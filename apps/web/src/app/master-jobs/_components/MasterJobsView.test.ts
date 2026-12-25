@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { masterJobTabs } from "./MasterJobsView";
 
@@ -18,4 +20,10 @@ describe("a master job's tabs by its freight mode (mock test S21-044)", () => {
     expect(labels("Air Freight", 1)).toEqual(["MAWB Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
     expect(masterJobTabs("Air Freight", 0)[0]!.key).toBe("mbl");
   });
+});
+
+// The browser's Back saves what is typed (KeepTyped) when another master job, or none, is already open.
+it("saves a field of MBL Details to the master job it was typed in, not to the one open by then", () => {
+  const view = readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8");
+  expect(view).toMatch(/<MblDetailsTab key=\{mj\.id\} masterJob=\{mj\} onSave=\{\(data\) => updateMasterJob\.mutateAsync\(\{ id: mj\.id, data \}\)\} \/>/);
 });

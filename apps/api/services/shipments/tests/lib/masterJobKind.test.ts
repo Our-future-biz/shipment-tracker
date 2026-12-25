@@ -188,6 +188,9 @@ describe("a master job takes shipments of one freight mode", () => {
   it("keeps a master job's and its shipments' modes together afterwards", () => {
     expect(masterModeProblem("MCZCONSOL00000003", "Rail Freight", [sea("CZLCL00000089")])).toMatch(/can't become Rail Freight: CZLCL00000089 on it is Sea Freight/);
     expect(masterModeProblem("MCZCONSOL00000003", "Sea Freight", [sea("CZLCL00000089")])).toBeNull();
+    // Several shipments: their modes by name, each once.
+    expect(masterModeProblem("MCZCONSOL00000003", "Air Freight", [sea("CZLCL00000089"), sea("CZLCL00000090", { freightMode: "Sea" })])).toMatch(/CZLCL00000089, CZLCL00000090 on it are Sea Freight - take them off/);
+    expect(masterModeProblem("MCZCONSOL00000003", "Air Freight", [sea("CZLCL00000089"), rail])).toMatch(/on it are Sea Freight or Rail Freight - take them off/);
     expect(houseModeProblem({ ...sea("CZLCL00000089"), freightMode: "Rail Freight" }, seaMaster, [])).toMatch(/Freight Mode stays Sea Freight/);
     expect(houseModeProblem(sea("CZLCL00000089"), consol, [sea("CZLCL00000084")])).toBeNull();
   });

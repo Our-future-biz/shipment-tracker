@@ -71,12 +71,12 @@ export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, co
                     {e.replaces && <div className={HINT}>The {e.sets} is {formatDate(e.replaces)} now</div>}
                     {e.resolvedAt && <Pill tone="slate" className="ml-2">Closed</Pill>}
                   </td>
-                  <td className={TD}>
+                  <td className={`${TD} break-words`}>
                     {e.place}
                     {e.vessel && <div className={HINT}>{e.vessel}</div>}
                     {e.containerNumber && <div className={`${HINT} ${REF}`}>{e.containerNumber}</div>}
                   </td>
-                  <td className={TD}>{e.note}</td>
+                  <td className={`${TD} break-words`}>{e.note}</td>
                   <td className={TD}>
                     {(() => {
                       const text = [e.source, e.by || (e.source ? "" : personOrSystem("")), businessDateTime(e.recordedAt)].filter(Boolean).join(" · ");

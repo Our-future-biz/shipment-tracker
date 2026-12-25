@@ -180,7 +180,7 @@ export function masterModeProblem(mczNumber: string, freightMode: string | null 
   const other = going(houses).filter((h) => (h.freightMode ?? "").trim() && !sameMode(h.freightMode, wanted));
   if (!other.length) return null;
   const jobs = other.map((h) => h.jobNumber).join(", ");
-  return `${mczNumber} can't become ${wanted}: ${jobs} on it ${other.length === 1 ? "is" : "are"} ${other[0]!.freightMode?.trim()}${other.length > 1 ? " or another mode" : ""} - take ${other.length === 1 ? "it" : "them"} off the master job first.`;
+  return `${mczNumber} can't become ${wanted}: ${jobs} on it ${other.length === 1 ? "is" : "are"} ${goingModesOf(other).join(" or ")} - take ${other.length === 1 ? "it" : "them"} off the master job first.`;
 }
 
 /**

@@ -119,7 +119,7 @@ function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits 
  * The tags of a job's open cargo claims on `today` (the Prague day). The same words twice - two
  * claims of one job at the same stage - are said once. Nothing when the claims could not be read.
  * `holidays`: the company's own days off, for the notice deadline's working day before. The
- * carrier must be told, on a road job the haulier.
+ * carrier must be told, on a road job the haulier. Each tag leads to the job's claims.
  */
 export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, today: string, holidays: readonly string[] = []): OpsSignal[] {
   const claims = facts.byJob?.get(job.id);
@@ -132,5 +132,6 @@ export function claimSignals(job: ClaimJob & { id: string }, facts: ClaimFacts, 
       if (seen.has(s.text)) return false;
       seen.add(s.text);
       return true;
-    });
+    })
+    .map((s) => ({ ...s, claimsOf: job.id }));
 }

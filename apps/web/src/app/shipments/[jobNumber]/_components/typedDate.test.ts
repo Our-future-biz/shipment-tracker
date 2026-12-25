@@ -10,6 +10,7 @@ import {
   parseTypedTime,
   readTypedDay,
   resolveDateTime,
+  typedDateNotSaved,
   yearOutOfReach,
   yearOutOfReachError,
 } from "./typedDate";
@@ -167,5 +168,17 @@ describe("resolveDateTime", () => {
   it("names the box that can't be read instead of keeping the old value", () => {
     expect(resolveDateTime(picked, { date: "26.11.202", time: null })).toEqual({ error: TYPE_DATE_HINT, box: "date" });
     expect(resolveDateTime(picked, { date: null, time: "1600" })).toEqual({ error: TYPE_TIME_HINT, box: "time" });
+  });
+});
+
+// The page left by the browser's Back with a date half typed: the editor is gone, so its Esc is not offered.
+describe("typedDateNotSaved", () => {
+  it("names the field and what was typed, and how a date is typed, with no Esc", () => {
+    expect(typedDateNotSaved("ETA Estimated", "26.1", TYPE_DATE_HINT)).toBe('ETA Estimated: "26.1" was not saved. Type the date as 26.11.2026');
+    expect(typedDateNotSaved("VGM Closing", "1600", TYPE_TIME_HINT)).toBe('VGM Closing: "1600" was not saved. Type the time as 16:00');
+    expect(typedDateNotSaved("Delivery Order", "26.11.2030", FUTURE_DAY_ERROR)).toBe('Delivery Order: "26.11.2030" was not saved. This date can\'t be in the future');
+    expect(typedDateNotSaved("ETD Estimated", "1.1.2099", yearOutOfReachError("2099-01-01"))).toBe(
+      `ETD Estimated: "1.1.2099" was not saved. 2099 is more than ${YEAR_SPAN} years from today. Type the date as 26.11.2026`,
+    );
   });
 });

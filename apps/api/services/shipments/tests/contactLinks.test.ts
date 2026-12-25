@@ -178,6 +178,14 @@ describe("linkContact", () => {
       });
     });
 
+    it("refuses an id sent alone that is no contact of the party, so the contact linked there stays; on create it is left out", async () => {
+      await expect(link({ shipperContactId: EVA.id }, { shipperId: ALFA, shipperContact: "Petr Masák", shipperContactId: PETR.id }, SHIPPER_CONTACT, "free")).rejects.toMatchObject({
+        code: "invalid_argument",
+        message: "Contact: pick a contact saved for this party in the Customer Database",
+      });
+      await expect(link({ shipperId: ALFA, shipperContactId: EVA.id }, undefined, SHIPPER_CONTACT, "free")).resolves.toEqual({ shipperId: ALFA, shipperContactId: null });
+    });
+
     it("on another party, clears a linked contact that is not the new party's, and keeps a typed one", async () => {
       await expect(link({ shipperId: BETA }, { shipperId: ALFA, shipperContact: "Petr Masák", shipperContactId: PETR.id }, SHIPPER_CONTACT, "free")).resolves.toEqual({
         shipperId: BETA,

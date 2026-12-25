@@ -19,6 +19,7 @@ import { RemeasuredCard } from "./RemeasuredCard";
 import { isAirFreight } from "@/lib/chargeBasis";
 import { ADD_BTN, CARD, EMPTY, EMPTY_STATE, HINT, LABEL_TEXT } from "@/styles/ui";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useOpenRows } from "@/hooks/useOpenRows";
 import { useIsMutating } from "@tanstack/react-query";
 import {
@@ -112,6 +113,15 @@ const dimLineKey = (l: CargoDimensionLine) => [
   l.adrLimitedQuantity === true,
 ];
 const dimsKey = (ls: CargoDimensionLine[]) => JSON.stringify(ls.filter((l) => !dimIsEmpty(l)).map(dimLineKey));
+
+/**
+ * Whether the dimension lines on screen hold something not sent yet (`sent`, as compared). A line in inches is
+ * rounded on its way from cm and back, so lines only drawn (`base`, in cm) are no change either.
+ */
+export function dimsTyped(lines: CargoDimensionLine[], at: { sent: string; base: CargoDimensionLine[] }): boolean {
+  const key = dimsKey(lines.map(lineInCm));
+  return key !== at.sent && key !== dimsKey(at.base.map(lineInUnit).map(lineInCm));
+}
 
 /**
  * The lines the next save of a table is held to (expectedCargoDimensions, expectedCargoItems) after a
@@ -436,6 +446,16 @@ export function CargoDetailsTab({
   };
   const persistItems = () => sendItems(itemsRef.current);
   const persistDims = () => sendDims(dimsRef.current);
+  // A line open with something in it that leaving its field would save.
+  const typedInItems = () => openRef.current.items.size > 0 && itemsKey(itemsRef.current) !== sentItems.current;
+  const typedInDims = () => openRef.current.dims.size > 0 && dimsTyped(dimsRef.current, { sent: sentDims.current, base: baseDims.current });
+  useKeepTyped(
+    () => typedInItems() || typedInDims(),
+    () => {
+      if (typedInItems()) persistItems();
+      if (typedInDims()) persistDims();
+    },
+  );
   // New loading plan: a line still being typed is sent, and the plan opens once the server has the
   // lines. A refused save keeps the user here, where the refusal is shown.
   const dimsSavedForPlan = () => {

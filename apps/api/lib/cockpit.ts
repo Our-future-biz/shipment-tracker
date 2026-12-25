@@ -15,7 +15,7 @@ export interface CockpitTag {
   kind?: string;
   /** The Trucking consignment it speaks of: the tag leads there (Shipments → Managers; Council Outlay 16, D4). */
   consignmentId?: string;
-  /** The shipment whose claims file it speaks of: the tag leads there (Trucking → Managers). */
+  /** The shipment whose claims file it speaks of: the tag leads there (Shipments → Managers, Trucking → Managers). */
   claimsOf?: string;
 }
 

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Input, Modal, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { DeleteOutlined } from "@ant-design/icons";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -65,6 +66,8 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
     }
   };
 
+  const belowCost = (value: string) => cost !== null && Math.round(Number(value) * 100) < Math.round(cost * 100);
+
   const leave = () => {
     const value = normaliseAmount(text);
     if (value === null || value === "") {
@@ -76,7 +79,7 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
       setText(amount);
       return;
     }
-    if (cost !== null && Math.round(Number(value) * 100) < Math.round(cost * 100)) {
+    if (belowCost(value)) {
       // one request per row: a second would be refused
       if (waiting) {
         message.warning(mine ? "A request for this row already waits for a manager — take it back to ask again" : "A request for this row already waits for a manager");
@@ -89,6 +92,16 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
     }
     void save(value);
   };
+
+  // The browser's Back takes away the window that asks why: less than the cost is not sent then, and that is said.
+  useKeepTyped(
+    () => !busy && text !== amount && Number(normaliseAmount(text) || NaN) !== Number(amount),
+    () => {
+      const value = normaliseAmount(text);
+      if (value && belowCost(value) && !waiting) message.warning(`Selling amount ${text} ${currency} was not saved: less than the cost needs a reason and a manager's approval`);
+      else leave();
+    },
+  );
 
   const cancel = () => {
     setAsking(null);

@@ -12,6 +12,7 @@ import { DEPARTMENT_FIELDS } from "@/lib/shipmentEditRule";
 import { CLEARABLE_DROPDOWNS, COLUMN_MAP, INCOTERM_FIELDS, SERVICE_NAME_HINTS, geoKindOf, getFilteredStatusOptions, incotermOptionsFor, splitDateTime } from "@/lib/columnConfig";
 import { GeoFlag, GeoSelect } from "@/components/GeoSelect";
 import { FadeText } from "@/components/FadeText";
+import { KeepTyped } from "@/components/KeepTyped";
 import { UserPicker } from "@/components/UserPicker";
 import { CustomerContactPicker } from "@/components/CustomerContactPicker";
 import { ContactHoverCard } from "@/components/ContactHoverCard";
@@ -27,7 +28,7 @@ import { personShown } from "@/lib/personNames";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { contactLinks, type ContactLinks } from "@/app/shipments/_lib/parties";
 import { DateTimeEditor } from "./DateTimeEditor";
-import { DATE_INPUT_FORMATS, leaveTypedDay, readTypedDay, yearOutOfReach } from "./typedDate";
+import { DATE_INPUT_FORMATS, leaveTypedDay, readTypedDay, typedDateNotSaved, yearOutOfReach } from "./typedDate";
 
 // Dates are stored as ISO "YYYY-MM-DD" (matches the native date input).
 // Still tolerate legacy "MM/DD/YY" values for display prefill.
@@ -91,9 +92,10 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
     finished.current = true;
     onCommit(day);
   };
+  const typedDay = () => leaveTypedDay(typed.current, escaped.current, blocked);
   const leave = () => {
     if (finished.current) return;
-    const left = leaveTypedDay(typed.current, escaped.current, blocked);
+    const left = typedDay();
     if ("close" in left) {
       finished.current = true;
       setOpen(false);
@@ -131,6 +133,18 @@ function DayEditor({ fieldKey, value, className, onCommit, onClose }: { fieldKey
           else save(read.day);
         }}
       >
+        <KeepTyped
+          unsaved={() => {
+            if (finished.current) return false;
+            const left = typedDay();
+            return "error" in left || ("day" in left && left.day !== iso);
+          }}
+          save={() => {
+            const left = typedDay();
+            if ("error" in left) return typedDateNotSaved(COLUMN_MAP.get(fieldKey)?.title ?? "Date", typed.current ?? "", left.error);
+            if ("day" in left) save(left.day);
+          }}
+        />
         <DatePicker
           size="small"
           autoFocus
@@ -332,6 +346,8 @@ function EditableCellBody({
   const [addingContact, setAddingContact] = useState(false);
   const [draft, setDraft] = useState("");
   const cancelledRef = useRef(false);
+  // Whether the text box is open: once saved or left by Esc, its text waits for nothing (KeepTyped).
+  const textOpen = useRef(false);
   const inputRef = useRef<InputRef>(null);
 
   const col = COLUMN_MAP.get(fieldKey);
@@ -380,6 +396,7 @@ function EditableCellBody({
   const startEditing = () => {
     if (locked) return;
     cancelledRef.current = false;
+    textOpen.current = true;
     openedOn.current = original;
     setProblem("");
     setDraft(original);
@@ -394,6 +411,7 @@ function EditableCellBody({
       return;
     }
     const next = fieldKey === "mrn" && typed !== saw ? cleanMrn(typed) : typed;
+    textOpen.current = false;
     setEditing(false);
     if (next !== saw) onCommit(fieldKey, next, undefined, saw);
   };
@@ -406,8 +424,20 @@ function EditableCellBody({
 
   const cancel = () => {
     cancelledRef.current = true;
+    textOpen.current = false;
     setEditing(false);
   };
+
+  const keepText = (
+    <KeepTyped
+      unsaved={() => textOpen.current && draft !== openedOn.current}
+      save={() => {
+        const why = fieldKey === "mrn" ? mrnProblem(draft) : "";
+        if (why) return `${col?.title ?? "MRN"}: "${draft}" was not saved. ${why}`;
+        commit(draft);
+      }}
+    />
+  );
 
   if (!editing) {
     const hasValue = original.length > 0;
@@ -559,7 +589,7 @@ function EditableCellBody({
   }
 
   if (isDate && col?.timeField) {
-    return <DateTimeEditor className={className} value={original} onCommit={commit} onCancel={cancel} />;
+    return <DateTimeEditor className={className} label={col.title} value={original} onCommit={commit} onCancel={cancel} />;
   }
 
   if (isDate) {
@@ -607,6 +637,7 @@ function EditableCellBody({
   if (multiline) {
     return (
       <div className={className}>
+        {keepText}
         <Input.TextArea
           autoFocus
           autoSize={{ minRows: 2, maxRows: 6 }}
@@ -627,6 +658,7 @@ function EditableCellBody({
 
   return (
     <div className={className}>
+      {keepText}
       <Input
         ref={inputRef}
         size="small"

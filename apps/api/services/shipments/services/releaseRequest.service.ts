@@ -27,7 +27,7 @@ import {
   withdrawnLine,
 } from "../lib/releaseRequest";
 import { DETAILS_REFUSAL } from "../lib/shipmentEditRule";
-import { userNameOf } from "../lib/userName";
+import { userNameOf, userNamesOf } from "../lib/userName";
 import { shipmentReleaseRequestRepository as requests, type ReleaseRequestRow } from "../repositories/shipmentReleaseRequest.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentService } from "./shipment.service";
@@ -66,6 +66,13 @@ const toItem = (r: ReleaseRequestRow, now: Date): ReleaseRequestItem => {
     closedByName: r.status === "closed" ? r.closedByName : "",
     closeReason: r.status === "closed" ? r.closeReason : "",
   };
+};
+
+// Whoever used an approval, by name as the others of the request are: the row keeps their e-mail, as a release's
+// stamp does, and it is shown only for one who is not found.
+const toItems = async (rows: readonly ReleaseRequestRow[], now: Date): Promise<ReleaseRequestItem[]> => {
+  const names = await userNamesOf(rows.map((r) => r.usedById));
+  return rows.map((r) => toItem({ ...r, usedByName: names.get(r.usedById ?? "")?.trim() || r.usedByName }, now));
 };
 
 // "Ask a manager to release" (lib/releaseRequest), built as the Customs Office request is
@@ -107,7 +114,7 @@ class ReleaseRequestService {
   /** The shipment's newest request of each thing asked, for the place the release is made from. */
   async latest(actor: Actor, shipmentId: string, now = new Date()): Promise<ReleaseRequestItem[]> {
     if (!isUuid(shipmentId)) return [];
-    return (await requests.latestForShipment(shipmentId, actor.companyID)).map((r) => toItem(r, now));
+    return toItems(await requests.latestForShipment(shipmentId, actor.companyID), now);
   }
 
   /**
@@ -119,7 +126,7 @@ class ReleaseRequestService {
     const rows = canDecideRelease(actor.role)
       ? await requests.listForManagers(actor.companyID, since, LIST_LIMIT)
       : await requests.listForUser(actor.companyID, actor.userID, since, LIST_LIMIT);
-    return rows.map((r) => toItem(r, now));
+    return toItems(rows, now);
   }
 
   /**
@@ -191,7 +198,7 @@ class ReleaseRequestService {
    */
   async myAnswers(actor: Actor, now = new Date()): Promise<ReleaseRequestItem[]> {
     const seenSince = new Date(now.getTime() - SEEN_KEEP_DAYS * DAY_MS);
-    return (await requests.answersFor(actor.companyID, actor.userID, seenSince, LIST_LIMIT)).map((r) => toItem(r, now));
+    return toItems(await requests.answersFor(actor.companyID, actor.userID, seenSince, LIST_LIMIT), now);
   }
 
   async markSeen(actor: Actor, id: string): Promise<void> {

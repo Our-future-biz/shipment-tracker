@@ -62,10 +62,6 @@ export function useMasterJob(id: string | null) {
     qc.invalidateQueries({ queryKey: ["master-job-tracking"] });
   };
 
-  const update = useMutation({
-    mutationFn: (data: MasterJobUpdate) => api.shipments.masterJobUpdate(id as string, data),
-    onSuccess: refresh,
-  });
   const setContainers = useMutation({
     mutationFn: (containers: MasterJobContainerLine[]) =>
       api.shipments.masterJobContainersUpdate(id as string, { containers }),
@@ -90,7 +86,6 @@ export function useMasterJob(id: string | null) {
     /** Why the master job could not be read, when that is not because it does not exist. */
     error: failed ? apiErrorMessage(query.error) : null,
     reload: query.refetch,
-    update,
     setContainers,
     linkShipments,
     unlinkShipment,

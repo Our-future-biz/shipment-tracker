@@ -107,6 +107,9 @@ interface PlanEditorProps {
   gone: boolean;
 }
 
+// Why the last save was refused: one message, replaced by the next refusal and taken away once it no longer holds.
+const SAVE_REFUSED = "loading-plan-save-refused";
+
 function PlanEditor({ saved, gone }: PlanEditorProps) {
   const router = useRouter();
   const message = useMessages();
@@ -161,6 +164,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
     show(planDraftOf(plan));
     setStored(plan);
     setNewer(null);
+    message.destroy(SAVE_REFUSED);
   };
   // The plan is read again whenever its page opens. A version newer than the one on screen is
   // taken over at once while nothing is unsaved here; otherwise the user is told and chooses.
@@ -327,6 +331,8 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
     };
   }, [created]);
   const openCreated = (plan: interfaces.LoadingPlanItem) => {
+    // What is on screen is saved in the new plan: a refusal from before is about neither (LP30-0256, LP30-0291).
+    message.destroy(SAVE_REFUSED);
     setCreated(plan);
     setGoTo(`/loading-planner/${plan.id}`);
   };
@@ -407,7 +413,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
   // "Save as copy": what is on screen becomes a new plan and the page moves to it; the plan it was made from stays as it was last saved.
   const handleCopy = async () => {
     const problem = saveProblem(name, lines);
-    if (problem) return void message.warning(problem);
+    if (problem) return void message.warning({ key: SAVE_REFUSED, content: problem });
     if (sending.current) return;
     sending.current = true;
     try {
@@ -417,7 +423,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
       setName((onScreen) => (onScreen === name ? copy.name : onScreen));
       openCreated(copy);
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      message.error({ key: SAVE_REFUSED, content: apiErrorMessage(err) });
     } finally {
       sending.current = false;
     }
@@ -426,7 +432,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
   const handleSave = async () => {
     const problem = saveProblem(name, lines);
     if (problem) {
-      message.warning(problem);
+      message.warning({ key: SAVE_REFUSED, content: problem });
       return;
     }
     if (sending.current) return;
@@ -440,6 +446,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
         // The job as it is called now; a link changed while the save was on its way stays changed.
         setLink((onScreen) => linkAfterSave(onScreen, savedNow));
         setNewer(null);
+        message.destroy(SAVE_REFUSED);
         message.success("Plan saved");
       } else {
         const first = await createPlan(input);
@@ -447,7 +454,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
         openCreated(first);
       }
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      message.error({ key: SAVE_REFUSED, content: apiErrorMessage(err) });
     } finally {
       sending.current = false;
     }
@@ -463,6 +470,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
       // A colleague deleted it first: it is gone as asked.
       void message.info(`Plan "${stored.name}" was already deleted`);
     }
+    message.destroy(SAVE_REFUSED);
     setDeleting(false);
     setGoTo("/loading-planner");
   };

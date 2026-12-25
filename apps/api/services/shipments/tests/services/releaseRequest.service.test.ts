@@ -230,7 +230,10 @@ describe("what a request says about itself", () => {
     expect((await requests.latest(user, SHIPMENT, NOW))[0]).toMatchObject({ status: "approved", usable: true, validUntil: "2026-11-24T09:00:00.000Z", usedAt: null, usedByName: "", closedAt: null });
     expect((await requests.latest(user, SHIPMENT, new Date("2026-11-24T09:00:01Z")))[0]).toMatchObject({ usable: false, validUntil: "2026-11-24T09:00:00.000Z" });
     repo.latestForShipment.mockResolvedValue([approved({ usedAt: new Date("2026-11-18T08:00:00Z"), usedById: user.userID, usedByName: "jan@firma.cz" })]);
-    expect((await requests.latest(user, SHIPMENT, NOW))[0]).toMatchObject({ usable: false, usedAt: "2026-11-18T08:00:00.000Z", usedByName: "jan@firma.cz", validUntil: "2026-11-24T09:00:00.000Z" });
+    expect((await requests.latest(user, SHIPMENT, NOW))[0]).toMatchObject({ usable: false, usedAt: "2026-11-18T08:00:00.000Z", usedByName: "Jan Novák", validUntil: "2026-11-24T09:00:00.000Z" });
+    // Not looked up: the e-mail the row keeps.
+    vi.mocked(auth.userLookup).mockRejectedValueOnce(new Error("auth is unreachable"));
+    expect((await requests.latest(user, SHIPMENT, NOW))[0]).toMatchObject({ usedByName: "jan@firma.cz" });
   });
 
   it("closed: nobody answered it - released without it, and when", async () => {

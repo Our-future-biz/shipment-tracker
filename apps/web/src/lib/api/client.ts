@@ -161,7 +161,7 @@ export namespace lib {
          */
         consignmentId?: string
         /**
-         * The shipment whose claims file it speaks of: the tag leads there (Trucking → Managers).
+         * The shipment whose claims file it speaks of: the tag leads there (Shipments → Managers, Trucking → Managers).
          */
         claimsOf?: string
     }

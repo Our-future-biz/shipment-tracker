@@ -5,6 +5,7 @@ import { AutoComplete } from "antd";
 import { PartyContactLink } from "./PartyContactLink";
 import { contactNamed, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import { FadeText } from "@/components/FadeText";
+import { KeepTyped } from "@/components/KeepTyped";
 import { ShipmentDetailsEditableContext } from "./EditableCell";
 import { EMPTY, LABEL, ROW } from "./detailStyles";
 
@@ -30,6 +31,8 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const justSelected = useRef(false);
+  // The contact the edit was opened on; null while the field is closed (KeepTyped).
+  const openedOn = useRef<string | null>(null);
 
   // Loaded only once the field is being edited ("" keeps the query off).
   const { contacts, loadError } = useCustomerContacts(editing && customerId ? customerId : "");
@@ -53,11 +56,16 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   const startEdit = () => {
     setDraft(value);
     justSelected.current = false;
+    openedOn.current = value;
     setEditing(true);
+  };
+  const close = () => {
+    openedOn.current = null;
+    setEditing(false);
   };
 
   const commit = (next: string, nextId: string | null) => {
-    setEditing(false);
+    close();
     if (next !== value || nextId !== (contactId ?? null)) onChange(next, nextId);
   };
 
@@ -67,7 +75,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
     const typed = draft.trim();
     if (justSelected.current || typed === value) {
       justSelected.current = false;
-      setEditing(false);
+      close();
       return;
     }
     commit(typed, contactNamed(contacts, typed)?.id ?? null);
@@ -77,6 +85,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
     <div className={ROW}>
       <span className={LABEL}>{label}</span>
       <div className="flex-1 min-w-0">
+        {editing && <KeepTyped unsaved={() => openedOn.current !== null && draft.trim() !== openedOn.current.trim()} save={commitDraft} />}
         {editing ? (
           <AutoComplete
             autoFocus
@@ -100,7 +109,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
             onBlur={commitDraft}
             onKeyDown={(e) => {
               if (e.key === "Enter") commitDraft();
-              if (e.key === "Escape") setEditing(false);
+              if (e.key === "Escape") close();
             }}
           />
         ) : value && customerId ? (

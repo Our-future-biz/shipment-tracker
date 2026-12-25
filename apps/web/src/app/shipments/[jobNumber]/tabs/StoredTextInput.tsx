@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import type { TextAfterSave } from "./lineSaves";
 
 interface StoredTextInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "defaultValue" | "value" | "onBlur"> {
@@ -32,6 +33,28 @@ export function StoredTextInput({ stored, onChange, onLeave, ...input }: StoredT
     latest.current = stored;
     if (ref.current && !typed.current) ref.current.value = stored;
   }, [stored]);
+  const leave = (el: HTMLInputElement) => {
+    if (!typed.current) {
+      if (!saving.current) el.value = latest.current;
+      return;
+    }
+    typed.current = false;
+    const text = el.value;
+    const sent = onLeave(el, base.current);
+    if (!sent) return;
+    saving.current += 1;
+    void sent.then((after) => {
+      saving.current -= 1;
+      // Typed in again, or written over by a reload, while the save ran: that is what the box goes on from.
+      if (!after || typed.current || el.value !== text) return;
+      if (after === "again") typed.current = true;
+      else el.value = latest.current;
+    });
+  };
+  useKeepTyped(
+    () => typed.current && !!ref.current && ref.current.value !== base.current,
+    () => ref.current && leave(ref.current),
+  );
   return (
     <input
       {...input}
@@ -42,25 +65,7 @@ export function StoredTextInput({ stored, onChange, onLeave, ...input }: StoredT
         typed.current = true;
         onChange?.(e);
       }}
-      onBlur={(e) => {
-        if (!typed.current) {
-          if (!saving.current) e.currentTarget.value = latest.current;
-          return;
-        }
-        typed.current = false;
-        const el = e.currentTarget;
-        const text = el.value;
-        const sent = onLeave(el, base.current);
-        if (!sent) return;
-        saving.current += 1;
-        void sent.then((after) => {
-          saving.current -= 1;
-          // Typed in again, or written over by a reload, while the save ran: that is what the box goes on from.
-          if (!after || typed.current || el.value !== text) return;
-          if (after === "again") typed.current = true;
-          else el.value = latest.current;
-        });
-      }}
+      onBlur={(e) => leave(e.currentTarget)}
     />
   );
 }

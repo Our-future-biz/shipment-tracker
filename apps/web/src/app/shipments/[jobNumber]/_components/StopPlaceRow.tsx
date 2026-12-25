@@ -3,6 +3,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { Input } from "antd";
 import { ShipmentDetailsEditableContext } from "./EditableCell";
+import { KeepTyped } from "@/components/KeepTyped";
 import { LockedBox } from "@/components/LockedBox";
 import { LABEL, ROW } from "./detailStyles";
 
@@ -32,13 +33,13 @@ export function StopPlaceRow({ postcode, country, onSave }: StopPlaceRowProps) {
   useEffect(() => setPostcodeDraft(postcode ?? ""), [postcode]);
   useEffect(() => setCountryDraft(country ?? ""), [country]);
 
+  const nextPostcode = postcodeDraft.trim();
+  const nextCountry = countryDraft.trim().toUpperCase();
+  const changed = nextPostcode !== (postcode ?? "") || nextCountry !== (country ?? "");
   const handleSave = () => {
     if (!open.current) return;
     setEditing(false);
-    const nextPostcode = postcodeDraft.trim();
-    const nextCountry = countryDraft.trim().toUpperCase();
-    if (nextPostcode === (postcode ?? "") && nextCountry === (country ?? "")) return;
-    onSave(nextPostcode, nextCountry);
+    if (changed) onSave(nextPostcode, nextCountry);
   };
 
   if (!editing) {
@@ -67,6 +68,7 @@ export function StopPlaceRow({ postcode, country, onSave }: StopPlaceRowProps) {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) handleSave();
         }}
       >
+        <KeepTyped unsaved={() => open.current && changed} save={handleSave} />
         <Input
           size="small"
           autoFocus

@@ -7,6 +7,7 @@ import { useMessages } from "@/lib/toast";
 import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useIsMutating } from "@tanstack/react-query";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ADD_BTN, CARD, EMPTY, EMPTY_STATE, LABEL_TEXT, REF } from "@/styles/ui";
@@ -39,7 +40,7 @@ const emptyContainer = (): ContainerLine => ({
 
 // A row nobody has typed into is never sent (it would become an empty container
 // and an empty panel in Cargo Details).
-const isBlankContainer = (c: ContainerLine) =>
+export const isBlankContainer = (c: ContainerLine) =>
   !c.containerNumber.trim() &&
   !c.sealNumber.trim() &&
   !c.type.trim() &&
@@ -47,6 +48,12 @@ const isBlankContainer = (c: ContainerLine) =>
   !c.packageType.trim() &&
   !c.grossWeight.trim() &&
   !c.volume.trim();
+
+/** How many containers the list holds, in words: an empty row, there only to type into, is none (SH30-0463, SH30-0645). */
+export const containerCountText = (rows: ContainerLine[], savedIds: ReadonlySet<string>): string => {
+  const n = rows.filter((c) => !isBlankContainer(c) || savedIds.has(c.id ?? "")).length;
+  return `${n} container${n === 1 ? "" : "s"}`;
+};
 
 // Show one empty row from the start so a new shipment has a ready-to-fill form
 // (no "Add container" click needed for the first). It stays local until edited,
@@ -65,6 +72,18 @@ type Field = "containerNumber" | "sealNumber" | "type" | "packages" | "packageTy
  */
 export function heldContainers(base: ContainerLine[], server: ContainerLine[], at: { redraw: boolean }): ContainerLine[] {
   return at.redraw ? server : base;
+}
+
+const sameFields = (a: ContainerLine, b: ContainerLine): boolean =>
+  (["containerNumber", "sealNumber", "type", "packages", "packageType", "grossWeight", "volume"] as const).every((k) => a[k] === b[k]);
+
+/** Whether the rows on screen hold something not sent yet: another value than in the containers they were drawn from or last sent as (`base`), or a new row with something in it. */
+export function containersTyped(rows: ContainerLine[], base: ContainerLine[]): boolean {
+  const known = new Map(base.map((c) => [c.id, c]));
+  return rows.some((r) => {
+    const was = known.get(r.id);
+    return was ? !sameFields(r, was) : !isBlankContainer(r);
+  });
 }
 
 // Centred columns with room between them, like the cargo tables.
@@ -140,14 +159,6 @@ export function ContainerDetailsTab({
   const inputRefs = useRef(new Map<string, Focusable>());
   const focusAfterRender = useRef<string | null>(null);
 
-  // Reset local edit state when navigating to a different shipment.
-  useEffect(() => {
-    setRows(withFirstRow(shipment.containers));
-    setEditing(new Set());
-    baseContainers.current = shipment.containers ?? [];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shipment.id]);
-
   // When the saved list changes (a save came back, a refused save was rolled back, another
   // screen changed it), show what is saved - once no save is pending and nothing is being
   // typed here (always after a refused save). A row unchanged keeps its object, so its
@@ -165,15 +176,13 @@ export function ContainerDetailsTab({
     baseContainers.current = heldContainers(baseContainers.current, saved, { redraw });
     if (!redraw) return;
     const savedById = new Map(saved.map((c) => [c.id, c]));
-    const same = (a: ContainerLine, b: ContainerLine) =>
-      (["containerNumber", "sealNumber", "type", "packages", "packageType", "grossWeight", "volume"] as const).every((k) => a[k] === b[k]);
     // In the order shown here: a saved row takes its saved values (keeping its object when
     // unchanged), a row deleted elsewhere goes, an unsaved row stays where it is; rows
     // added elsewhere come last.
     const next: ContainerLine[] = [];
     for (const r of local) {
       const s = savedById.get(r.id);
-      if (s) next.push(same(r, s) ? r : s);
+      if (s) next.push(sameFields(r, s) ? r : s);
       else if (!(force && refusedIds?.has(r.id) && !isBlankContainer(r)) && (isBlankContainer(r) || force)) next.push(r);
     }
     const shown = new Set(local.map((r) => r.id));
@@ -218,6 +227,17 @@ export function ContainerDetailsTab({
     });
   };
   const persist = () => save(rowsRef.current);
+  const sayInvalid = (typed: string) =>
+    messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. MSKU1234567`);
+  // The browser's Back with a number not finished: nothing can be saved, so it is said, as leaving its field would.
+  useKeepTyped(
+    () => containersTyped(rowsRef.current, baseContainers.current),
+    () => {
+      const unfinished = rowsRef.current.find((r) => !isValidContainerNumber(r.containerNumber));
+      if (unfinished) sayInvalid(unfinished.containerNumber);
+      else persist();
+    },
+  );
   const patch = (i: number, p: Partial<ContainerLine>) => {
     // Typing keeps the row open: without this the row with a freshly typed container
     // number would no longer count as "being edited" and would collapse mid-word.
@@ -233,7 +253,7 @@ export function ContainerDetailsTab({
     setRows(next);
     const typed = next[i]?.containerNumber ?? "";
     if (!isValidContainerNumber(typed)) {
-      messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. MSKU1234567`);
+      sayInvalid(typed);
       return;
     }
     save(next);
@@ -564,7 +584,7 @@ export function ContainerDetailsTab({
 
             <div className={`${COLS} px-2 pt-3 mt-1 text-[13px] font-semibold text-slate-900 border-t-2 border-slate-200`}>
               <span className={LABEL_TEXT}>
-                {shownRows.length} container{shownRows.length === 1 ? "" : "s"}
+                {containerCountText(shownRows, savedIds)}
               </span>
               <span />
               <span />

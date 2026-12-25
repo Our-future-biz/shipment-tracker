@@ -81,7 +81,8 @@ const write = (data: Record<string, unknown>, slot: ContactSlot, contact: LinkCo
 /**
  * Settles one contact of a write (`data`, changed in place) against the shipment as stored
  * (`existing`; none on create): the contact's id and its current name are written together.
- * - An id sent must be a contact of the party (the party of the same write, else the stored one).
+ * - An id sent must be a contact of the party (the party of the same write, else the stored one):
+ *   sent without a name to a shipment on file it is refused otherwise, in every mode.
  * - A name sent is matched to the party's contacts (exact, any case); see ContactMode for one that
  *   is no contact. A blank name, or a null id with no name, clears both.
  * - What the shipment already holds passes as it is, without asking the Customer Database.
@@ -130,8 +131,10 @@ export async function linkContact(
     const contact = (await contactsOfParty()).find((c) => c.id === sentId);
     if (contact) return write(data, slot, contact);
     if (mode === "strict") throw refusal(slot, partyId);
-    // Not a contact of the party (deleted since, or another party's): the name decides.
+    // Not a contact of the party (deleted since, or another party's): the name decides. Sent alone to a shipment
+    // on file it is refused: dropped without a word, it would take the contact linked there with it.
     if (sentText === undefined) {
+      if (existing) throw refusal(slot, partyId);
       data[slot.id] = null;
       if (mode === "lenient") data[slot.text] = "";
       return;

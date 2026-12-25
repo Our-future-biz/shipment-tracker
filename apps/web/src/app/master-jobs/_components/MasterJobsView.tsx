@@ -9,7 +9,7 @@ import { BTN, CARD } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { apiErrorMessage } from "@/lib/api";
-import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs } from "@/hooks/useMasterJobs";
+import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
@@ -68,6 +68,7 @@ export function MasterJobsView() {
   const { masterJobs, isLoading, isError } = useMasterJobs();
   const createMasterJob = useCreateMasterJob();
   const deleteMasterJob = useDeleteMasterJob();
+  const updateMasterJob = useUpdateMasterJob();
   // The master job (its id) asked to be deleted, so the question never carries over to another one opened.
   const [deleting, setDeleting] = useState<string | null>(null);
   const detail = useMasterJob(openId);
@@ -255,7 +256,9 @@ export function MasterJobsView() {
             ) : shownTab === "tracking" ? (
               <MasterJobTrackingTab />
             ) : (
-              <MblDetailsTab masterJob={mj} onSave={(data) => detail.update.mutateAsync(data)} />
+              // Keyed, and saved by its own id: what is typed belongs to the master job it was typed in, also when
+              // the browser's Back has opened another by the time it is sent (KeepTyped).
+              <MblDetailsTab key={mj.id} masterJob={mj} onSave={(data) => updateMasterJob.mutateAsync({ id: mj.id, data })} />
             )
           ) : detail.isLoading ? (
             <div className="flex justify-center p-20">

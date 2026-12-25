@@ -12,6 +12,11 @@ const claim = (over: Partial<CargoClaimFact> = {}): CargoClaimFact => ({ id: "c1
 const facts = (claims: CargoClaimFact[], limits: ClaimFacts["limits"] = ON): ClaimFacts => ({ byJob: new Map([["j1", claims]]), limits });
 const tags = (j: ReturnType<typeof job>, f: ClaimFacts, today = TODAY) => claimSignals(j, f, today).map((s) => `${s.urgent ? "URGENT" : "attention"} ${s.rank} ${s.kind} ${s.text}`);
 
+it("leads every tag to the job's claims", () => {
+  expect(claimSignals(job(), facts([claim()]), TODAY).map((s) => s.claimsOf)).toEqual(["j1"]);
+  expect(claimSignals(job(), facts([claim({ createdAt: new Date("2026-10-01T09:00:00Z") })], TIME_LIMITS_OFF), TODAY).map((s) => s.claimsOf)).toEqual(["j1"]);
+});
+
 describe("with the claim time limits on", () => {
   it("the carrier not notified is a warning from the claim's creation, URGENT from the day before the deadline and once it passed", () => {
     // Sea: 3 days from the 16th - the 19th.

@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { CargoDimensionLine } from "@/lib/cargo";
+import { lineInUnit, type CargoDimensionLine } from "@/lib/cargo";
 import { rowKey } from "@/lib/rowKey";
-import { heldLines, keptRows, redrawsLines, refusedAfterRedraw } from "./CargoDetailsTab";
+import { dimsTyped, heldLines, keptRows, redrawsLines, refusedAfterRedraw } from "./CargoDetailsTab";
 
 // After a "changed meanwhile" refusal, Cargo Details' next save of its dimension lines is held to
 // the lines the table was drawn from - never to fresher lines it did not show (round-4 review: an
@@ -65,4 +67,25 @@ describe("a new row being typed through a refused save", () => {
     expect(refusedAfterRedraw(refused, "read again", [line("12")])).toBeNull();
     expect(refusedAfterRedraw(null, "before", [])).toBeNull();
   });
+});
+
+describe("dimsTyped", () => {
+  it("is true once a figure is typed, and false for lines only drawn", () => {
+    const at = { sent: "", base };
+    expect(dimsTyped(base.map(lineInUnit), at)).toBe(false);
+    expect(dimsTyped([line("7")], at)).toBe(true);
+  });
+
+  it("takes the rounding of a line in inches for no change", () => {
+    const inches: CargoDimensionLine = { ...line("4"), dimensionUnit: "in", lengthCm: "121.92", widthCm: "101.6", heightCm: "33.33" };
+    const drawn = lineInUnit(inches);
+    expect(dimsTyped([drawn], { sent: "", base: [inches] })).toBe(false);
+    expect(dimsTyped([{ ...drawn, pieces: "5" }], { sent: "", base: [inches] })).toBe(true);
+  });
+});
+
+// The browser's Back took the tab away with the field never left, and a reload dropped it: the figure was gone unsaid.
+it("keeps what is typed in either table when the page is left without leaving the field", () => {
+  const tab = readFileSync(join(__dirname, "CargoDetailsTab.tsx"), "utf8");
+  expect(tab).toMatch(/useKeepTyped\(\s*\(\) => typedInItems\(\) \|\| typedInDims\(\),\s*\(\) => \{\s*if \(typedInItems\(\)\) persistItems\(\);\s*if \(typedInDims\(\)\) persistDims\(\);/);
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getCellConditionalStyle } from "@/lib/columnConfig";
 import { customerContactHref, dayBlocked, fillOnly } from "./EditableCell";
@@ -42,5 +44,21 @@ describe("the fill of a blank value", () => {
     expect(fillOnly({ color: "#b91c1c" })).toBeUndefined();
     expect(fillOnly({ color: "#b91c1c", fontWeight: 700, backgroundColor: "red" })).toEqual({ backgroundColor: "red" });
     expect(fillOnly(undefined)).toBeUndefined();
+  });
+});
+
+// A Vessel typed and its field not left was lost on a reload and on the browser's Back, unsaid.
+describe("what is typed in a field of the job page when the page is left without leaving the field", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+
+  it("is kept in every kind of typed field: text, address, date, date with a time, party, contact, postcode", () => {
+    for (const [file, times] of [["EditableCell.tsx", 2], ["DateTimeEditor.tsx", 1], ["CustomerLinkField.tsx", 1], ["PartyContactField.tsx", 1], ["StopPlaceRow.tsx", 1]] as const) {
+      expect(read(file).match(/<KeepTyped\b/g), file).toHaveLength(times);
+    }
+    expect(read("EditableCell.tsx").match(/\{keepText\}/g)).toHaveLength(2);
+  });
+
+  it("costs a closed cell nothing: a list has thousands", () => {
+    expect(read("EditableCell.tsx")).not.toMatch(/useKeepTyped\(/);
   });
 });

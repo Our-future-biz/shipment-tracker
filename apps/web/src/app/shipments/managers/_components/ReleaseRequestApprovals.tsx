@@ -1,7 +1,8 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
 import { ApprovalsCard } from "@/components/cockpit/ApprovalsCard";
-import { useReleaseRequestQueue } from "@/hooks/useReleaseRequests";
+import { useReleaseRequestQueue, type ReleaseRequestItem } from "@/hooks/useReleaseRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { isOwnReleaseRequest, OWN_RELEASE_REQUEST, RELEASE_APPROVAL_HINT, releaseAnsweredNote, releaseRequestHref, releaseWhatLabel } from "@/lib/paymentWarnings";
 import { canWithdrawApproval, releaseClosedNote } from "@/lib/releaseRequestQueue";
@@ -24,6 +25,25 @@ export function useReleaseRequestApprovals(): { waiting: number; isLoading: bool
   return { waiting, isLoading, isError };
 }
 
+// What became of an answered request, with "Withdraw approval…" while nobody used it (K20): withdrawn, it lets nothing
+// through. Once offered it stays mounted, its link hidden: the approval used while the dialog is open refreshes the
+// list, and the dialog would vanish with the server's "Not withdrawn: …" unsaid (as in ReleasePaymentWarning).
+function AnsweredNote({ request, note }: { request: ReleaseRequestItem; note: ReactNode }) {
+  const withdrawable = canWithdrawApproval(request);
+  const [offered, setOffered] = useState(withdrawable);
+  if (withdrawable && !offered) setOffered(true);
+  return (
+    <>
+      {note}
+      {offered && (
+        <div className={withdrawable ? "mt-1" : "hidden"}>
+          <WithdrawReleaseRequest request={request} kind="approval" />
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ReleaseRequestApprovals() {
   const releases = useReleaseRequestQueue();
   const { user } = useAuth();
@@ -39,18 +59,7 @@ export function ReleaseRequestApprovals() {
       answeredNote={(r) => {
         // Closed: what became of it, the manager's own reason for an approval kept (m19) - the card shows no closed request's comment.
         const note = r.status === "closed" ? releaseClosedNote(r) : releaseAnsweredNote(r);
-        if (!note && !canWithdrawApproval(r)) return null;
-        return (
-          <>
-            {note}
-            {/* K20: an approval nobody used can be taken back; it then lets nothing through. */}
-            {canWithdrawApproval(r) && (
-              <div className="mt-1">
-                <WithdrawReleaseRequest request={r} kind="approval" />
-              </div>
-            )}
-          </>
-        );
+        return note || canWithdrawApproval(r) ? <AnsweredNote request={r} note={note} /> : null;
       }}
       cannotDecide={(r) => (isOwnReleaseRequest(r, user?.id) ? OWN_RELEASE_REQUEST : null)}
       maxLength={500}

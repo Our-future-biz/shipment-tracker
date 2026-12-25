@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContainerLine } from "@/lib/cargo";
-import { heldContainers } from "./ContainerDetailsTab";
+import { containerCountText, containersTyped, heldContainers } from "./ContainerDetailsTab";
 
 // Review: a Container Details page opened before an accepted remeasurement (the only container 20 pcs
 // / 300 kg then, 18 / 250 / 34.65 since) kept its rows while a seal was typed, and the seal's save
@@ -28,5 +28,40 @@ describe("heldContainers", () => {
 
   it("takes the server's containers once the rows are drawn from them", () => {
     expect(heldContainers(drawn, accepted, { redraw: true })).toBe(accepted);
+  });
+});
+
+describe("containerCountText", () => {
+  const empty: ContainerLine = { ...box("", ""), id: "new", containerNumber: "", type: "", packageType: "" };
+
+  it("does not count the empty row kept to type into (SH30-0463, SH30-0645)", () => {
+    expect(containerCountText([empty], new Set())).toBe("0 containers");
+    expect(containerCountText([box("20", "300"), empty], new Set(["c1"]))).toBe("1 container");
+  });
+
+  it("counts a row as soon as something is in it, and a saved one also when emptied", () => {
+    expect(containerCountText([{ ...empty, type: "40' HC" }], new Set())).toBe("1 container");
+    expect(containerCountText([box("20", "300"), empty], new Set(["c1", "new"]))).toBe("2 containers");
+  });
+});
+
+// A seal typed and its field not left was lost on a reload and on the browser's Back, unsaid.
+describe("containersTyped", () => {
+  const saved = box("20", "300");
+  const empty: ContainerLine = { ...box("", ""), id: "new", containerNumber: "", type: "", packageType: "" };
+
+  it("is false for the rows as drawn, the empty row to type into included", () => {
+    expect(containersTyped([{ ...saved }, empty], [saved])).toBe(false);
+    expect(containersTyped([empty], [])).toBe(false);
+  });
+
+  it("does not take a figure the server works out itself for typing", () => {
+    expect(containersTyped([{ ...saved, teu: "" }], [{ ...saved, teu: "2" }])).toBe(false);
+  });
+
+  it("is true once a field differs, also emptied, and for a new row with something in it", () => {
+    expect(containersTyped([{ ...saved, sealNumber: "SEAL77" }], [saved])).toBe(true);
+    expect(containersTyped([{ ...saved, grossWeight: "" }], [saved])).toBe(true);
+    expect(containersTyped([saved, { ...empty, sealNumber: "SEAL77" }], [saved])).toBe(true);
   });
 });

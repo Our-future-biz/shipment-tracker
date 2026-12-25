@@ -44,3 +44,30 @@ describe("the Costs tab's filled-in amounts", () => {
     expect(tab).not.toMatch(/num\(r\.realAmount\)/);
   });
 });
+
+// SH30-1668: a reference typed and left with Cancel was still in the field the next time.
+describe("the Copy from quote dialog", () => {
+  it("opens with the shipment's own quote, or empty", () => {
+    const tab = readFileSync(join(__dirname, "CostsTab.tsx"), "utf8");
+    expect(tab).toContain('setQuoteInput(isSalesQuoteRef(salesNumber) ? salesNumber : "");');
+  });
+});
+
+// A real cost of 123 typed and its box not left was lost on a reload and on the browser's Back, unsaid.
+describe("what is typed in a cost box when the page is left without leaving the box", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+
+  it("is asked about and kept in every kind of box: amounts, texts, the vendor, an amount sold on at cost", () => {
+    for (const file of ["RealCostInput.tsx", "StoredTextInput.tsx", "CostsTab.tsx", "SoldAtCostAmount.tsx"]) {
+      expect(read(file), file).toMatch(/useKeepTyped\(/);
+    }
+  });
+
+  it("is saved before the box takes back what it shows, which the save is held to", () => {
+    const box = read("RealCostInput.tsx");
+    expect(box.indexOf("useKeepTyped(\n")).toBeGreaterThan(0);
+    expect(box.indexOf("useKeepTyped(\n")).toBeLessThan(box.indexOf("l.onShown(null)"));
+    // Only a layout effect's end still finds the box, and runs before the box's own.
+    expect(readFileSync(join(__dirname, "../../../../hooks/useAskWhileSaving.ts"), "utf8")).toMatch(/useLayoutEffect\(\(\) => \{\s*const stopAsking/);
+  });
+});

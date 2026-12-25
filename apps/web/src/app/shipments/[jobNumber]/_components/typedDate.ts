@@ -38,6 +38,10 @@ export function yearOutOfReach(day: string, now: Date = new Date()): boolean {
 export const yearOutOfReachError = (day: string) =>
   `${Number(day.slice(0, 4))} is more than ${YEAR_SPAN} years from today. ${TYPE_DATE_HINT}`;
 
+/** Said when the page is left (the browser's Back) with a date typed that can't be read: the message its box shows, without the Esc there is no box for any more. */
+export const typedDateNotSaved = (label: string, typed: string, error: string) =>
+  `${label}: "${typed}" was not saved. ${error.replace(/\. Esc keeps [^.]*$/, "")}`;
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /**

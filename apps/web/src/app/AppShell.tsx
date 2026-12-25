@@ -3,6 +3,7 @@
 import { useRouter, usePathname } from "next/navigation";
 import { Spin } from "antd";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { useAskWhileSaving } from "@/hooks/useAskWhileSaving";
 import { TopNav } from "@/components/TopNav";
 import { AppSidebar } from "@/components/AppSidebar";
 import { ServerUnreachable } from "@/components/ServerUnreachable";
@@ -43,6 +44,9 @@ export const AppShell = ({ children }: AppShellProps) => {
 
   // Every plain table keeps its column titles in view while its rows scroll (antd's tables do it themselves).
   useEffect(() => pinTableHeads(), []);
+
+  // Closing or reloading the page while a shipment is being saved asks first.
+  useAskWhileSaving();
 
   useEffect(() => {
     // A session that could not be checked is no session over: no redirect to the login page.

@@ -32,6 +32,7 @@ import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { invoicePdfSource, useInvoiceDocList, type InvoiceDoc } from "@/hooks/useInvoiceDocs";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
@@ -800,7 +801,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   };
   const openQuoteModal = () => {
     const salesNumber = (shipment.salesNumber ?? "").trim();
-    if (isSalesQuoteRef(salesNumber)) setQuoteInput(salesNumber);
+    // Nothing typed the time before is left in it (SH30-1668).
+    setQuoteInput(isSalesQuoteRef(salesNumber) ? salesNumber : "");
     setQuoteErr("");
     forgetQuoteAnswer();
     setQuoteModal(true);
@@ -1948,6 +1950,7 @@ function VendorCell({ row, locked, paid, className, onSave }: VendorCellProps) {
       setValue(back);
     });
   };
+  useKeepTyped(() => !sameSupplier(latest.current, sent.current), () => save(latest.current));
 
   return (
     <SupplierPicker

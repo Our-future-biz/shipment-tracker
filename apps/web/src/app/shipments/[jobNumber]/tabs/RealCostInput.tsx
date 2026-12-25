@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type InputHTMLAttributes } from "react";
+import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { amountEdited, amountInBox } from "@/lib/money";
 import { amountLeft, amountLoaded, amountRefused, type AmountBoxStep, type ShownAmount } from "./amountBox";
 
@@ -44,6 +45,52 @@ export function RealCostInput({ stored, onShown, onSave, onHold, ...input }: Rea
     latest.current.onShown = onShown;
   });
 
+  const leave = (el: HTMLInputElement) => {
+    const b = box.current;
+    const l = latest.current;
+    const before = b.focusText ?? amountInBox(b.drawn);
+    if (amountEdited(el.value, before) && onHold?.(el.value)) {
+      held.current = before;
+      b.focusText = null;
+      return;
+    }
+    const left = amountLeft(b, el.value, l.stored);
+    b.focusText = null;
+    take(el, b, left, l.onShown);
+    if (left.save === null) return;
+    b.saving += 1;
+    void onSave(left.save).then(
+      () => {
+        b.saving -= 1;
+        // The last own save answered: once the reload it waited for is drawn, a value that came while it ran
+        // and was held back (another's, written over it on a line that is not billed) shows.
+        if (b.saving === 0) {
+          setTimeout(() => {
+            const now = ref.current;
+            if (now && l.mounted && b.saving === 0) take(now, b, amountLoaded(b, now.value, l.stored), l.onShown);
+          }, 0);
+        }
+      },
+      () => {
+        b.saving -= 1;
+        const refused = amountRefused(l.stored);
+        if (!l.mounted) return;
+        take(el, b, refused, l.onShown);
+        // Back in the box meanwhile: what it shows now is what the user goes on from.
+        if (b.focusText !== null) b.focusText = refused.write;
+      },
+    );
+  };
+
+  // Before the effect below: the save goes on what the box shows, which that one takes back as the box goes. Text
+  // kept unsaved (onHold) is asked about too, but was said when the box was left.
+  useKeepTyped(
+    () => !!ref.current && (box.current.focusText !== null ? amountEdited(ref.current.value, box.current.focusText) : held.current !== null),
+    () => {
+      if (ref.current && box.current.focusText !== null) leave(ref.current);
+    },
+  );
+
   useLayoutEffect(() => {
     const l = latest.current;
     l.mounted = true;
@@ -72,43 +119,7 @@ export function RealCostInput({ stored, onShown, onSave, onHold, ...input }: Rea
         box.current.focusText = held.current ?? e.currentTarget.value;
         held.current = null;
       }}
-      onBlur={(e) => {
-        const el = e.currentTarget;
-        const b = box.current;
-        const l = latest.current;
-        const before = b.focusText ?? amountInBox(b.drawn);
-        if (amountEdited(el.value, before) && onHold?.(el.value)) {
-          held.current = before;
-          b.focusText = null;
-          return;
-        }
-        const left = amountLeft(b, el.value, l.stored);
-        b.focusText = null;
-        take(el, b, left, l.onShown);
-        if (left.save === null) return;
-        b.saving += 1;
-        void onSave(left.save).then(
-          () => {
-            b.saving -= 1;
-            // The last own save answered: once the reload it waited for is drawn, a value that came while it ran
-            // and was held back (another's, written over it on a line that is not billed) shows.
-            if (b.saving === 0) {
-              setTimeout(() => {
-                const now = ref.current;
-                if (now && l.mounted && b.saving === 0) take(now, b, amountLoaded(b, now.value, l.stored), l.onShown);
-              }, 0);
-            }
-          },
-          () => {
-            b.saving -= 1;
-            const refused = amountRefused(l.stored);
-            if (!l.mounted) return;
-            take(el, b, refused, l.onShown);
-            // Back in the box meanwhile: what it shows now is what the user goes on from.
-            if (b.focusText !== null) b.focusText = refused.write;
-          },
-        );
-      }}
+      onBlur={(e) => leave(e.currentTarget)}
     />
   );
 }

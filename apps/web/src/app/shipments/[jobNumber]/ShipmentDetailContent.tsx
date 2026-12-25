@@ -2146,7 +2146,9 @@ export function ShipmentDetailContent() {
             onTransitionEnd={(e) => e.target === e.currentTarget && setContainerFade(false)}
           >
           <DetailsGuard editable={detailsEditable}>
+          {/* Keyed as Cargo Details is: what is typed belongs to the shipment it was typed in. */}
           <ContainerDetailsTab
+            key={shipment.id}
             shipment={shipment}
             readOnly={!detailsEditable}
             // A refused save is said; the tab then shows the saved list again. Held to the containers

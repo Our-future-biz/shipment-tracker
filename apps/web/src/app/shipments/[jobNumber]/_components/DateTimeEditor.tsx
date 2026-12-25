@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button, DatePicker, TimePicker, Tooltip } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
-import { splitDateTime } from "@/lib/columnConfig";
-import { DATE_INPUT_FORMATS, leavesEditor, resolveDateTime, yearOutOfReach } from "./typedDate";
+import { KeepTyped } from "@/components/KeepTyped";
+import { joinDateTime, splitDateTime } from "@/lib/columnConfig";
+import { DATE_INPUT_FORMATS, leavesEditor, resolveDateTime, typedDateNotSaved, yearOutOfReach } from "./typedDate";
 
 const DATE_LABEL = "Date";
 const TIME_LABEL = "Time (optional)";
@@ -16,6 +17,8 @@ interface Props {
   onCommit: (next: string) => void;
   onCancel: () => void;
   className?: string;
+  /** The field's name, for a message once the editor is gone. */
+  label?: string;
 }
 
 /**
@@ -25,10 +28,12 @@ interface Props {
  * A typed date or time that can't be read keeps the editor open and says how to type it (user
  * council O4): saving the old value instead would let a corrected cut-off look saved.
  */
-export function DateTimeEditor({ value, onCommit, onCancel, className }: Props) {
+export function DateTimeEditor({ value, onCommit, onCancel, className, label = DATE_LABEL }: Props) {
   const initial = splitDateTime(value);
   const [date, setDateState] = useState<Dayjs | null>(initial.date && dayjs(initial.date).isValid() ? dayjs(initial.date) : null);
   const [time, setTimeState] = useState(initial.time);
+  // What the editor would save with nothing changed in it.
+  const [opened] = useState(() => (date ? joinDateTime(date.format("YYYY-MM-DD"), initial.time) : ""));
   const [timeOpen, setTimeOpen] = useState(false);
   const [error, setError] = useState<{ text: string; box: "date" | "time" } | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -56,13 +61,16 @@ export function DateTimeEditor({ value, onCommit, onCancel, className }: Props) 
     setTimeState(t);
   };
 
-  const save = () => {
-    if (finished.current) return;
+  const entered = () => {
     const { date: d, time: t } = latest.current;
-    const next = resolveDateTime(
+    return resolveDateTime(
       { date: d ? d.format("YYYY-MM-DD") : "", time: t },
       { date: typedText.current[DATE_LABEL], time: typedText.current[TIME_LABEL] },
     );
+  };
+  const save = () => {
+    if (finished.current) return;
+    const next = entered();
     if ("error" in next) {
       setError({ text: next.error, box: next.box });
       // Back into the box that can't be read: a click elsewhere or a Tab out took the focus, and Escape - which
@@ -117,6 +125,18 @@ export function DateTimeEditor({ value, onCommit, onCancel, className }: Props) 
           if (leavesEditor(e.relatedTarget as Element | null, wrapperRef.current)) setTimeout(save, 0);
         }}
       >
+        <KeepTyped
+          unsaved={() => {
+            if (finished.current) return false;
+            const next = entered();
+            return "error" in next || next.value !== opened;
+          }}
+          save={() => {
+            const next = entered();
+            if ("error" in next) return typedDateNotSaved(label, typedText.current[next.box === "date" ? DATE_LABEL : TIME_LABEL] ?? "", next.error);
+            save();
+          }}
+        />
         <DatePicker
           size="small"
           autoFocus
