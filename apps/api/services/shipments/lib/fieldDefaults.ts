@@ -250,8 +250,10 @@ export function freightModeOf(sent: string): string | null {
  * A person's write of a shipment's Status or Invoicing Status, or a shipment's or master job's Freight Mode, held to
  * the lists: the value to store (a Freight Mode and an Invoicing Status in the listed spelling), or a refusal. One sent as it is stored is no change and goes on
  * as it is, so a job keeping a value from before the lists (an old "active", "Sea FCL") is saved as before.
+ * `tradeDirection`: the job's, given when a status marked for another direction is to be refused, as the web's list
+ * offers only the direction's own (SHP-3250); left out where the write re-marks the status itself (statusForDirection).
  */
-export function listedChoice(field: "status" | "freightMode" | "invoicingStatus", sent: string, stored: string | null | undefined): { value: string } | { refusal: string } {
+export function listedChoice(field: "status" | "freightMode" | "invoicingStatus", sent: string, stored: string | null | undefined, tradeDirection?: string | null): { value: string } | { refusal: string } {
   if (sent.trim() === (stored ?? "").trim()) return { value: sent };
   if (field === "freightMode") {
     const mode = freightModeOf(sent);
@@ -264,7 +266,11 @@ export function listedChoice(field: "status" | "freightMode" | "invoicingStatus"
     return listed ? { value: listed } : { refusal: `Invoicing Status must be one of ${INVOICING_STATUSES.join(", ")}` };
   }
   const status = SHIPMENT_STATUSES.find((s) => s === sent.trim());
-  return status ? { value: status } : { refusal: `"${sent.trim()}" is not a shipment status: pick one of the Shipment Status list` };
+  if (!status) return { refusal: `"${sent.trim()}" is not a shipment status: pick one of the Shipment Status list` };
+  if (statusForDirection(status, tradeDirection) !== undefined) {
+    return { refusal: `"${status}" does not fit this job: its Trade Direction is ${tradeDirection}. Pick a status marked [${directionTag(tradeDirection)}]` };
+  }
+  return { value: status };
 }
 
 // The shipment's figures stored as numbers (Total Weight in tons, Total Volume, the Commercial Invoice Value), with

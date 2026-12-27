@@ -4,7 +4,8 @@ import { useMemo, useState } from "react";
 import { Alert, Input, Button, Popconfirm, Select, Space, Spin } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
-import { useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { SectionConflictError, sectionSaveError, useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseSection";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { useJobPosition } from "@/hooks/useJobPosition";
 import { useImportShipments } from "@/hooks/useWarehouse";
 import { apiErrorMessage } from "@/lib/api";
@@ -17,6 +18,8 @@ import { EMPTY, EMPTY_STATE, HINT, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styl
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { pickupAdvice } from "./pickupAdvice";
+import { draftAfterSave, draftConflict, rowsText, type PickupDraft } from "./pickupDraft";
+import { SavedMeanwhile } from "./SavedMeanwhile";
 import { PIN_BY_OPERATIONS, mayMakePin, pinControl } from "./pickupPin";
 import { bringInOutcome, mayBringIn, NOT_BROUGHT_IN, PICKUP_NOT_SET_UP } from "./bringIn";
 
@@ -137,10 +140,12 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
   const mayMake = mayMakePin(user?.role);
   const { settings } = useWarehouseSettings();
   const section = (sectionData && typeof sectionData === "object" ? sectionData : {}) as PickupSectionData;
-  // Shown only right after generating it here (the server hides it otherwise).
-  const [shownPin, setShownPin] = useState<string | null>(null);
-  const pinSet = !!(section.pin || section.pinCreatedAt || shownPin);
-  const pin = shownPin ?? section.pin ?? null;
+  // Shown only right after generating it here (the server hides it otherwise), and while it is still the PIN
+  // that works: one a colleague made since takes it off.
+  const [shownPin, setShownPin] = useState<{ pin: string; createdAt: string } | null>(null);
+  const pinSeen = section.pinCreatedAt ?? "";
+  const pinSet = !!(section.pin || pinSeen);
+  const pin = shownPin && shownPin.createdAt === pinSeen ? shownPin.pin : (section.pin ?? null);
   const locked = pinSet && (section.pinTries ?? 0) >= MAX_PIN_TRIES;
   const control = pinControl({ pinSet, mayMake });
   // Rows a Trucking trip filled ("From trip LCZ…") are read-only here and never sent back: the
@@ -149,12 +154,15 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
   // edit is a draft over it: a refetch never overwrites rows being typed.
   const stored = useMemo(() => storedRows(sectionData), [sectionData]);
   const tripRows = stored.tripRows;
-  const [draft, setDraft] = useState<Record<string, string>[] | null>(null);
-  const rows = draft ?? stored.ownRows;
+  const [draft, setDraft] = useState<PickupDraft | null>(null);
+  const rows = draft?.rows ?? stored.ownRows;
   const dirty = draft !== null;
+  const conflict = draftConflict(draft, stored.ownRows);
+  // Another tab, page or a reload would drop them: asked first.
+  useUnsavedGuard(dirty, "warehouse-pickup");
   const rowKeys = useListKeys(rows.length);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
-  const editRows = (change: (prev: Record<string, string>[]) => Record<string, string>[]) => setDraft((d) => change(d ?? stored.ownRows));
+  const editRows = (change: (prev: Record<string, string>[]) => Record<string, string>[]) => setDraft((d) => (d ? { ...d, rows: change(d.rows) } : { base: stored.ownRows, rows: change(stored.ownRows) }));
 
   const copyAdvice = async () => {
     if (!pin) return;
@@ -169,11 +177,14 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
   // The server makes the PIN (six digits). Operations make a new one at any time; the old one stops working.
   const generatePin = async () => {
     try {
-      const res = await generate.mutateAsync();
-      setShownPin(res.pin || null);
+      const res = await generate.mutateAsync(pinSeen);
+      const made = (res.section.data ?? {}) as PickupSectionData;
+      setShownPin(res.pin ? { pin: res.pin, createdAt: made.pinCreatedAt ?? "" } : null);
       messageApi.success(locked ? "New PIN generated — give it to the haulier now (it is not shown again)" : "PIN generated — give it to the haulier now (it is not shown again)");
     } catch (e) {
-      messageApi.error(`Failed to generate the PIN: ${apiErrorMessage(e)}`);
+      // A colleague made one meanwhile: it is shown as set now, with New PIN and its question.
+      if (e instanceof SectionConflictError) messageApi.warning(e.message);
+      else messageApi.error(`Failed to generate the PIN: ${apiErrorMessage(e)}`);
     }
   };
 
@@ -184,22 +195,24 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
     editRows((prev) => prev.filter((_, i) => i !== idx));
   };
   const handleSave = async () => {
+    if (!draft) return;
+    const sent = draft.rows;
     try {
-      await save({ rows: JSON.stringify(rows) });
-      setDraft(null);
+      await save({ data: { rows: JSON.stringify(sent) }, expected: JSON.stringify(draft.base) });
+      setDraft((d) => draftAfterSave(d, sent));
       setSavedAt(new Date());
       messageApi.success("Saved");
     } catch (e) {
-      messageApi.error(`Failed to save: ${apiErrorMessage(e)}`);
+      if (e instanceof SectionConflictError) messageApi.warning(sectionSaveError(e));
+      else messageApi.error(`Failed to save: ${apiErrorMessage(e)}`);
     }
   };
-  // Who collects is saved at once, with the rows as they stand on the page (the save takes both).
+  // Who collects is saved at once and alone: the rows stay as stored, and one being typed stays unsaved.
   const collection = section.collection === "customer" || section.collection === "us" ? section.collection : "";
   const byTrip = tripRows.length > 0;
   const saveCollection = async (value: string) => {
     try {
-      await save({ rows: JSON.stringify(rows), collection: value });
-      setDraft(null);
+      await save({ data: { collection: value } });
       setSavedAt(new Date());
       messageApi.success(value === "customer" ? "Saved — the customer's tracking link says \"Ready for pick-up\" once the cargo is ready" : "Saved");
     } catch (e) {
@@ -281,9 +294,16 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
         <Space size="small">
           <SaveStatus dirty={dirty} savedAt={savedAt} />
           <Button size="small" onClick={addRow}>+ Row</Button>
-          {dirty && <Button size="small" type="primary" onClick={handleSave} loading={isSaving}>Save</Button>}
+          {dirty && <Button size="small" type="primary" onClick={handleSave} loading={isSaving} disabled={conflict}>Save</Button>}
         </Space>
       </div>
+      {conflict && (
+        <SavedMeanwhile
+          theirs={rowsText(stored.ownRows)}
+          onUseTheirs={() => setDraft(null)}
+          onKeepMine={() => setDraft((d) => d && { ...d, base: stored.ownRows })}
+        />
+      )}
       <table className="w-full border-collapse text-[13px]">
         <thead>
           <tr>

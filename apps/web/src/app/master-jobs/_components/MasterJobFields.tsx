@@ -231,6 +231,10 @@ export function IncotermRow({ label, fieldKey, value, onCommit }: FieldRowProps)
               stopEditing();
               if ((v ?? "") !== saw) onCommit(fieldKey, v ?? "", undefined, saw);
             }}
+            // Closed by its arrow with nothing picked, it keeps the focus: back to the value, as Esc.
+            onOpenChange={(open) => {
+              if (!open) stopEditing();
+            }}
             onBlur={() => setEditing(false)}
           />
         </div>

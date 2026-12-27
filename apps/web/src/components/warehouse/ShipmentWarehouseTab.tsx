@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { replaceSearchParams } from "@/lib/urlParams";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { WAREHOUSE_SUB_PARAM, warehouseSubTabOf } from "./subTab";
 import { Input, Button, Modal, Tooltip } from "antd";
 import { useMessages, type Messages } from "@/lib/toast";
@@ -72,6 +73,8 @@ export function ShipmentWarehouseTab({ shipment }: { shipment: ShipmentItem }) {
   const searchParams = useSearchParams();
   const [subTab, setSubTabState] = useState<string>(() => warehouseSubTabOf(searchParams.get(WAREHOUSE_SUB_PARAM)));
   const setSubTab = (key: string) => {
+    // Unsaved pick-up rows are not dropped without asking.
+    if (key !== subTab && !confirmLeave()) return;
     setSubTabState(key);
     replaceSearchParams(pathname, { [WAREHOUSE_SUB_PARAM]: key === "pickup" ? "pickup" : null });
   };
@@ -423,11 +426,13 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
     if (informingRef.current || informBlocked) return;
     informingRef.current = true;
     try {
-      const { tagged } = await inform("");
+      const { tagged } = await inform({ note: "", seen: informedAt ?? "" });
       const told = informedText(tagged);
       messageApi[told.level](told.text);
     } catch (e) {
-      messageApi.error(`Operations not informed: ${apiErrorMessage(e)}`);
+      // Somebody informed them meanwhile: the hook has read who and when, and nothing went out twice.
+      if (e instanceof SectionConflictError) messageApi.warning(e.message);
+      else messageApi.error(`Operations not informed: ${apiErrorMessage(e)}`);
     } finally {
       informingRef.current = false;
     }

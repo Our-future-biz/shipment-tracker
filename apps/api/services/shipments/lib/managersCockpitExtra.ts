@@ -393,8 +393,8 @@ export const isUrgentForCustoms = (job: Pick<ExtraJob, "customsPriority" | "cust
 /**
  * Whether the job goes through customs as far as anyone can tell. A Trucking job (Domestic, or of
  * the Road Department) usually does not, yet reads "Waiting For Commercial Paperwork" all its
- * life: it counts only once it has an MRN or a customs deadline - the rule its Tracking tab hides
- * the Customs row by (lib/trackingTimeline).
+ * life: it counts only once it has an MRN or a customs deadline. (The Tracking tab hides its Customs
+ * row by a like rule, on every job: lib/trackingTimeline.)
  */
 const goesThroughCustoms = (job: Pick<ExtraJob, "tradeDirection" | "department" | "mrn" | "customsDeadline">) =>
   !isTruckingJob(job) || !!text(job.mrn) || !!text(job.customsDeadline);

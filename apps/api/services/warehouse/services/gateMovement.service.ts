@@ -87,7 +87,7 @@ import {
 } from "./overrideCustoms";
 import { pickupCollection, pickupWaitingFor, withPayment, type PickupPayment } from "./pickupReady";
 import { pickupPayment } from "./pickupPayment.service";
-import { dangerousChange, dangerousNoticePayload, dangerousToTell, DG_NOTICE_STAMP } from "./gateDangerous";
+import { dangerousChange, dangerousNoticePayload, dangerousToTell, DG_NOTICE_STAMP, unNumberTold } from "./gateDangerous";
 import { announcedPlates, notedPlates, handoverOf, handoverRefusal, handoverWords, liveOverrideRequest, overrideClearedByLine, overrideStep, TWO_PERSON_LINES, twoPersonLinesOf, type HandoverInput } from "./releaseProof";
 import { checkChangeProblem, legChangeProblem, mergeLegChange, TRIP_LEG_READ_ONLY, type GateCheckChange, type GateLegChange } from "./gateLegChange";
 import { reweighRepository } from "../repositories/reweigh.repository";
@@ -144,6 +144,7 @@ import {
   hashPickupPin,
   hasPickupPin,
   pickupPinMatches,
+  pinMadeMeanwhile,
   readPickup,
   setPickupLineSql,
   type PickupData,
@@ -1396,8 +1397,9 @@ class GateMovementService {
       if (dangerous.refusal) throw "denied" in dangerous.refusal ? APIError.permissionDenied(dangerous.refusal.denied) : APIError.invalidArgument(dangerous.refusal.refused);
       editEvents.push(...dangerous.events);
       // Told to the shipment the record belongs to after this save - also when a record already marked gets its
-      // shipment link in it (Review 5, M5: a walk-in marked DG and linked the next day told nobody). Once.
-      const tellShipment = dangerousToTell(before, { dangerousGoods: patch.dangerousGoods === undefined ? before.dangerousGoods : patch.dangerousGoods, shipmentId: shipmentLocked ?? null });
+      // shipment link in it (Review 5, M5: a walk-in marked DG and linked the next day told nobody) or its UN number (SHP-2575). Once.
+      const dangerousAfter = { dangerousGoods: patch.dangerousGoods === undefined ? before.dangerousGoods : patch.dangerousGoods, shipmentId: shipmentLocked ?? null, unNumber: patch.unNumber ?? before.unNumber };
+      const tellShipment = dangerousToTell(before, dangerousAfter);
       if (tellShipment) {
         await shipmentOutboxRepository.enqueue(tx, [
           {
@@ -1406,7 +1408,7 @@ class GateMovementService {
             shipmentId: tellShipment,
             kind: "exception",
             stamp: DG_NOTICE_STAMP,
-            payload: dangerousNoticePayload(before.positionRef || before.gateRef, patch.unNumber ?? before.unNumber),
+            payload: dangerousNoticePayload(before.positionRef || before.gateRef, unNumberTold(before, dangerousAfter)),
             actingUserId: userId,
             actingRole: role,
           },
@@ -2586,7 +2588,10 @@ class GateMovementService {
   // purpose); the old one stops working at once, the tries start again and the Pick-up PIN line of
   // the shipment's open gate rows goes back to Pending, logged. The PIN itself is never logged.
   // The PIN is returned here, once; only its hash is stored.
-  async generatePickupPin(shipmentId: string, companyId: string, userId: string) {
+  // `pinSeen`: when the PIN the caller's page shows was made ("" for none; left out by a page still open
+  // from before it was sent). A PIN made meanwhile is refused: from a page that knew nothing of it, a second
+  // one stopped the first without a word to whoever had given it to the haulier (SHP-2540).
+  async generatePickupPin(shipmentId: string, companyId: string, userId: string, pinSeen?: string) {
     if (!shipmentId.trim()) throw APIError.invalidArgument("A shipment is required");
     // Checked before it reaches SQL: Postgres answers a non-uuid in a uuid column with an error.
     if (!isUuid(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
@@ -2610,6 +2615,10 @@ class GateMovementService {
             ? { kind: "pickupPinRenewed", label: "New pick-up PIN generated in Shipments — the old one no longer works", at, by }
             : { kind: "pickupPinCreated", label: "Pick-up PIN generated in Shipments", at, by },
         ),
+      (stored) => {
+        const refusal = pinMadeMeanwhile(stored, pinSeen);
+        if (refusal) throw APIError.aborted(refusal);
+      },
     );
     log.info("warehouse: pick-up PIN generated", { shipmentId, kind: res.kind, by });
     return { row: res.row, pin };

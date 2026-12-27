@@ -88,7 +88,7 @@ describe("toItem", () => {
       shipmentJobNumber: null,
       roadMargin: null,
       // A new draft has no Shipping terms template yet.
-      sendBlocked: SHIPPING_TERMS_FIRST,
+      sendBlocked: expect.stringContaining(SHIPPING_TERMS_FIRST),
       permissions: { canEdit: true, canChangeOwner: "own", canDelete: true, canApproveMargin: false },
     });
   });
@@ -327,9 +327,11 @@ describe("toItem", () => {
 
 describe("shippingTermsGateMessage", () => {
   it("holds a quote until a Shipping terms template is chosen", () => {
-    expect(shippingTermsGateMessage({})).toBe(SHIPPING_TERMS_FIRST);
-    expect(shippingTermsGateMessage({ shippingTerms: "  " })).toBe(SHIPPING_TERMS_FIRST);
-    expect(shippingTermsGateMessage(null)).toBe(SHIPPING_TERMS_FIRST);
+    expect(shippingTermsGateMessage({})).toContain(SHIPPING_TERMS_FIRST);
+    // What to do when there is none to choose (SHP-0306).
+    expect(shippingTermsGateMessage({ serviceType: "Road" })).toBe(`${SHIPPING_TERMS_FIRST}. If there is none for Road yet, a manager adds one in Sales Settings, Terms & Conditions`);
+    expect(shippingTermsGateMessage({ shippingTerms: "  " })).toContain(SHIPPING_TERMS_FIRST);
+    expect(shippingTermsGateMessage(null)).toContain(SHIPPING_TERMS_FIRST);
     expect(shippingTermsGateMessage({ shippingTerms: "AIR EXPORT" })).toBeNull();
   });
 });

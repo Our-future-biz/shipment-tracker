@@ -1,8 +1,17 @@
-import { api } from "encore.dev/api";
+import { api, type Query } from "encore.dev/api";
 import { requireRole } from "../../../lib/rbac";
 import { gateMovementService } from "../services/gateMovement.service";
 import type { WarehouseSectionItem } from "../interfaces/interfaces";
 import { sectionItem } from "../services/warehouse.service";
+
+interface PickupPinGenerateRequest {
+  shipmentId: string;
+  /**
+   * When the PIN the page shows was made (`pinCreatedAt`), "none" while it shows none: refused (aborted) when
+   * another was made since. In the query, as a page still open from before this was asked sends no body.
+   */
+  pinSeen?: Query<string>;
+}
 
 interface PickupPinGenerateResponse {
   /** The pick-up section, without the PIN. */
@@ -16,9 +25,9 @@ interface PickupPinGenerateResponse {
 // old one stops working at once; logged with who made it.
 export const pickupPinGenerate = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/pickup-pin/:shipmentId" },
-  async ({ shipmentId }: { shipmentId: string }): Promise<PickupPinGenerateResponse> => {
+  async ({ shipmentId, pinSeen }: PickupPinGenerateRequest): Promise<PickupPinGenerateResponse> => {
     const { companyID, userID } = requireRole("superadmin", "admin", "manager", "user");
-    const { row, pin } = await gateMovementService.generatePickupPin(shipmentId, companyID, userID);
+    const { row, pin } = await gateMovementService.generatePickupPin(shipmentId, companyID, userID, pinSeen === "none" ? "" : pinSeen);
     return { section: sectionItem(row), pin };
   },
 );

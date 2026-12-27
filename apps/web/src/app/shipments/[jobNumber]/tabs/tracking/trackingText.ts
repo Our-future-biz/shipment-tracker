@@ -48,7 +48,9 @@ export interface TaxDateRates {
 export function taxDateParts(tax: TrackingTaxDate, rates: TaxDateRates | undefined): string[] {
   const invoiced = tax.invoiced === true;
   let date: string;
-  if (!tax.date) date = "No tax date (DUZP) yet: no date on this job says it";
+  // With no day on the job at all, an issued invoice still holds the one it was made with (SHP-1513).
+  if (!tax.date && invoiced) date = `Invoiced with no ${ACTUAL_OF[tax.basis] ?? "ATA or ATD"} recorded: the invoice holds its own tax date (DUZP)`;
+  else if (!tax.date) date = "No tax date (DUZP) yet: no date on this job says it";
   else if (tax.actual) date = `Tax date (DUZP) = ${BASIS_NAME[tax.basis]} ${formatDate(tax.date)}`;
   // An issued invoice holds its own tax date, whatever the estimate says now.
   else if (invoiced) date = `Invoiced with no ${ACTUAL_OF[tax.basis]} recorded: the invoice holds its own tax date (DUZP)`;

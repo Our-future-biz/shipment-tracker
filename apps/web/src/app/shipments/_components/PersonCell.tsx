@@ -45,6 +45,10 @@ export function PersonCell({ value, label, editable, style, onCommit }: PersonCe
             const next = personChange(value, email);
             if (next !== null) onCommit(next);
           }}
+          // Closed by its arrow with nothing picked, it keeps the focus: back to the name, as Esc.
+          onOpenChange={(open) => {
+            if (!open) setEditing(false);
+          }}
           onBlur={() => setEditing(false)}
         />
       </div>

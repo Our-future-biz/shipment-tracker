@@ -311,7 +311,7 @@ describe("the day and its two windows", () => {
 
 // What is still open - the one rule, the Shipments list's Needs Attention reads it too (lib/needsAttention):
 //   VGM / SI   by their closing date, unless Confirmed (VGM also: Not Applicable);
-//   AMS / ISF  when Pending, by their deadline; without one, 4 days before departure.
+//   AMS / ISF  when Pending, by their deadline; without one, 4 working days before departure.
 describe("the cut-offs: which are open", () => {
   it("has none without dates", () => {
     expect(due({})).toEqual([]);
@@ -339,11 +339,11 @@ describe("the cut-offs: which are open", () => {
     expect(due({ siClosing: "2026-11-18", shippingInstructions: "Confirmed (Green)" })).toEqual([]);
   });
 
-  it("AMS and ISF: only when Pending, by their deadline; without one, 4 days before the ETD", () => {
+  it("AMS and ISF: only when Pending, by their deadline; without one, 4 working days before the ETD", () => {
     for (const [status, deadline, key] of [["ams", "amsDeadline", "amsDeadline"], ["isf", "isfDeadline", "isfDeadline"]] as const) {
       expect(due({ [status]: "Pending (Red)", [deadline]: "2026-11-20" })).toEqual([`${key} 2 attention`]);
-      expect(due({ [status]: "pending", [deadline]: null, estimatedDeparture: "2026-11-23" })).toEqual([`${key} 1 urgent`]);
-      // Its own deadline wins over the 4 days before the ETD.
+      expect(due({ [status]: "pending", [deadline]: null, estimatedDeparture: "2026-11-25" })).toEqual([`${key} 1 urgent`]);
+      // Its own deadline wins over the 4 working days before the ETD.
       expect(due({ [status]: "Pending", [deadline]: "2026-11-21", estimatedDeparture: "2026-11-23" })).toEqual([`${key} 3 attention`]);
       expect(due({ [status]: "Pending", [deadline]: null, estimatedDeparture: null })).toEqual([]);
       expect(due({ [status]: "", [deadline]: "2026-11-20" })).toEqual([]);
@@ -457,11 +457,20 @@ describe("the cut-offs: a missed one stays", () => {
     expect(due({ ...overdue, estimatedDeparture: "2026-11-25", vgm: "Confirmed (Green)", shippingInstructions: "Confirmed", ams: "Filed", isf: "Filed" })).toEqual([]);
   });
 
-  it("an AMS without a deadline is overdue by the 4 days before its ETD, until \"ETD passed, no ATD\" takes over", () => {
-    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-20" })).toEqual(["amsDeadline -2 missed"]);
-    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-18" })).toEqual(["amsDeadline -4 missed"]);
-    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-17" })).toEqual(["amsDeadline -5 missed"]);
+  it("an AMS without a deadline is overdue by the 4 working days before its ETD, until \"ETD passed, no ATD\" takes over", () => {
+    // The 17th is a public holiday, and the weekend is not counted either.
+    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-20" })).toEqual(["amsDeadline -5 missed"]);
+    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-18" })).toEqual(["amsDeadline -7 missed"]);
+    expect(due({ ams: "Pending", estimatedDeparture: "2026-11-17" })).toEqual(["amsDeadline -7 missed"]);
     expect(due({ ams: "Pending", estimatedDeparture: "2026-11-16" })).toEqual([]);
+  });
+
+  it("counts the working days before the ETD over the holidays, the company's own too (SHP-0186)", () => {
+    // ETD Tue 29 Dec: 28, 23, 22 and 21 Dec are the working days before it - the 24th to the 27th are not.
+    const pending = job({ ams: "Pending", estimatedDeparture: "2026-12-29" });
+    const filed = (holidays: string[]) => cutoffsOf(pending, opsDay(at("2026-12-21", "10:00"), holidays), false).map((c) => `${c.date} ${c.state}`);
+    expect(filed([])).toEqual(["2026-12-21 urgent"]);
+    expect(filed(["2026-12-23"])).toEqual(["2026-12-18 missed"]);
   });
 
   it("a cut-off still ahead counts whatever the ETD says: only having left ends it", () => {
@@ -602,9 +611,9 @@ describe("the cut-offs: a filing with its time", () => {
     expect(states(all, NOW)).toEqual(["vgmClosing missed 10:00", "siClosing urgent 12:00", "amsDeadline urgent ", "isfDeadline missed 09:00", "closingDate urgent 18:00"]);
   });
 
-  it("AMS and ISF with no deadline typed are due 4 days before the ETD, a day with no time - whatever time stands in the empty deadline's field", () => {
-    // ETD 22 Nov: due today, all day.
-    const noDeadline = { ams: "Pending", amsDeadline: null, amsDeadlineTime: "08:00", isf: "Pending", isfDeadline: null, isfDeadlineTime: "08:00", estimatedDeparture: "2026-11-22" };
+  it("AMS and ISF with no deadline typed are due 4 working days before the ETD, a day with no time - whatever time stands in the empty deadline's field", () => {
+    // ETD Tue 24 Nov: due today, Wednesday, all day.
+    const noDeadline = { ams: "Pending", amsDeadline: null, amsDeadlineTime: "08:00", isf: "Pending", isfDeadline: null, isfDeadlineTime: "08:00", estimatedDeparture: "2026-11-24" };
     expect(cutoffsOf(job(noDeadline), opsDay(at(TODAY, "23:59")), false)).toEqual([
       { key: "amsDeadline", date: TODAY, time: "", days: 0, state: "urgent" },
       { key: "isfDeadline", date: TODAY, time: "", days: 0, state: "urgent" },
@@ -632,7 +641,7 @@ describe("the cut-off signals", () => {
     expect(tagsOf({ siClosing: "2026-11-17", shippingInstructions: "Pending" })).toEqual(["URGENT 41 SI overdue 1 day"]);
     expect(tagsOf({ ams: "Pending", amsDeadline: "2026-11-19" })).toEqual(["URGENT 44 AMS deadline tomorrow"]);
     expect(tagsOf({ isf: "Pending", isfDeadline: "2026-11-18" })).toEqual(["URGENT 44 ISF deadline today"]);
-    expect(tagsOf({ isf: "Pending", estimatedDeparture: "2026-11-19" })).toEqual(["URGENT 41 ISF overdue 3 days"]);
+    expect(tagsOf({ isf: "Pending", estimatedDeparture: "2026-11-19" })).toEqual(["URGENT 41 ISF overdue 6 days"]);
   });
 
   it("a filing shows its time when it has one; overdue since that time today, it says since when", () => {
@@ -668,7 +677,7 @@ describe("the cut-off signals", () => {
     expect(tagsOf({ siClosing: "2026-11-20" })).toEqual(["attention 200 SI closing on Fri 20.11."]);
     expect(tagsOf({ vgmClosing: "2026-11-23" })).toEqual(["attention 200 VGM closing on Mon 23.11."]);
     expect(tagsOf({ ams: "Pending", amsDeadline: "2026-11-20" })).toEqual(["attention 200 AMS deadline on Fri 20.11."]);
-    expect(tagsOf({ isf: "Pending", estimatedDeparture: "2026-11-25" })).toEqual(["attention 200 ISF deadline on Sat 21.11."]);
+    expect(tagsOf({ isf: "Pending", estimatedDeparture: "2026-11-27" })).toEqual(["attention 200 ISF deadline on Mon 23.11."]);
     expect(tagsOf({ closingDate: "2026-11-21", closingTime: "10:00" })).toEqual(["attention 200 Closing on Sat 21.11. 10:00"]);
     expect(tagsOf({ closingDate: "2026-11-24", vgmClosing: "2026-11-24", siClosing: "2026-12-01" })).toEqual([]);
   });

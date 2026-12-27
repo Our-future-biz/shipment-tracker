@@ -1,6 +1,7 @@
 "use client";
 
 import { Alert, Input, Select } from "antd";
+import { SearchSelect } from "@/components/SearchSelect";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import type { interfaces } from "@/lib/api/client";
 import { HINT, TD, TD_TOTAL, TH } from "@/styles/ui";
@@ -81,10 +82,9 @@ export function InvoiceLinesTable({ lines, matches, shipments, currency, total, 
                   <td className={`${TD} tabular-nums whitespace-nowrap`}>{l.bl || "—"}</td>
                   <td className={TD}>{l.item || "—"}</td>
                   <td className={`${TD} min-w-[220px]`}>
-                    <Select
+                    <SearchSelect
                       size="small"
                       className="w-full"
-                      showSearch
                       optionFilterProp="label"
                       placeholder="Choose a charge"
                       status={l.category ? undefined : "error"}

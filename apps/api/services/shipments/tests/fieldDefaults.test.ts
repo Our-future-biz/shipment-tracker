@@ -225,6 +225,17 @@ describe("listedChoice", () => {
     expect(listedChoice("status", "", "Billing [IMP]")).toEqual({ refusal: expect.any(String) });
   });
 
+  it("refuses a status marked for another direction than the job's (SHP-3250)", () => {
+    const was = "Booking Confirmation Pending [EXP]";
+    expect(listedChoice("status", "Billing [IMP]", was, "Export")).toEqual({ refusal: '"Billing [IMP]" does not fit this job: its Trade Direction is Export. Pick a status marked [EXP]' });
+    expect(listedChoice("status", "Billing [EXP]", was, "Domestic")).toEqual({ refusal: expect.stringMatching(/\[DOM\]/) });
+    expect(listedChoice("status", "Billing [EXP]", was, "Export")).toEqual({ value: "Billing [EXP]" });
+    // No mark, no direction yet, a direction with no steps of its own, or the old stored value sent back: as before.
+    expect(listedChoice("status", "Cancelled Shipment", was, "Export")).toEqual({ value: "Cancelled Shipment" });
+    for (const none of ["", null, undefined, "Cross Trade"]) expect(listedChoice("status", "Billing [IMP]", was, none)).toEqual({ value: "Billing [IMP]" });
+    expect(listedChoice("status", "Billing [IMP]", "Billing [IMP]", "Export")).toEqual({ value: "Billing [IMP]" });
+  });
+
   it("saves a value kept from before the lists again as it is", () => {
     expect(listedChoice("status", "active", "active")).toEqual({ value: "active" });
     expect(listedChoice("freightMode", "Sea FCL", "Sea FCL")).toEqual({ value: "Sea FCL" });

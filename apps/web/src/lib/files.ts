@@ -3,6 +3,9 @@ export function withoutEmptyFiles<T extends { size: number }>(picked: readonly T
   return { files: picked.filter((f) => f.size > 0), empty: picked.filter((f) => f.size === 0) };
 }
 
+/** Why an empty file is not added, in the server's own words. */
+export const EMPTY_FILE = "The file is empty";
+
 /**
  * The largest file the server takes, 37 MB: its requests end at 50 MB (the documents' `bodyLimit`), and a file
  * travels in one as base64, a third longer than it is.

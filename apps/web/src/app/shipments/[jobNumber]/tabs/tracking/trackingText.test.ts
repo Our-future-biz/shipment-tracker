@@ -47,6 +47,11 @@ describe("the tax-date line", () => {
     expect(taxDateParts(tax({ invoiced: null }), undefined)).toEqual(["Tax date (DUZP) = ATA 09.10.2026"]);
   });
 
+  it("says an invoiced job with no date holds the invoice's own tax date (SHP-1513)", () => {
+    const [date] = taxDateParts(tax({ basis: "none", date: null, actual: false, invoiced: true }), undefined);
+    expect(date).toBe("Invoiced with no ATA or ATD recorded: the invoice holds its own tax date (DUZP)");
+  });
+
   it("says when no date gives one, and a missing rate", () => {
     expect(taxDateParts(tax({ basis: "none", date: null, actual: false }), { ...rates, ratesMissing: true })).toEqual([
       "No tax date (DUZP) yet: no date on this job says it",

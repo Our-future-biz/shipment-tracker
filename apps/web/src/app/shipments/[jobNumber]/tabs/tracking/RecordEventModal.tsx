@@ -163,7 +163,23 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="tracking-day" className={LABEL_TEXT}>Date</label>
-            <DatePicker id="tracking-day" className="w-full mt-1" format="DD.MM.YYYY" value={day} onChange={setDay} allowClear={false} disabledDate={(d) => tooLate(d, kind)} />
+            <DatePicker
+              id="tracking-day"
+              className="w-full mt-1"
+              format="DD.MM.YYYY"
+              value={day}
+              onChange={setDay}
+              // A day typed that lies ahead never comes through onChange: the box showed it, and the day before it - today,
+              // most often - was saved as the ATA (SHP-3126). Taken as typed, it is refused with the reason below.
+              onCalendarChange={(d) => {
+                const typed = Array.isArray(d) ? d[0] : d;
+                if (typed) setDay(typed);
+              }}
+              status={tooLate(day, kind) ? "error" : undefined}
+              allowClear={false}
+              disabledDate={(d) => tooLate(d, kind)}
+            />
+            {tooLate(day, kind) && <p className={`${HINT} m-0 mt-1 !text-red-600`}>What has happened can&apos;t lie ahead: {formatDate(latestDay)} at the latest.</p>}
           </div>
           <div>
             <label htmlFor="tracking-time" className={LABEL_TEXT}>Time, Prague (if known)</label>

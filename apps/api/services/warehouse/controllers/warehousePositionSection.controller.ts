@@ -56,6 +56,8 @@ interface PositionMarkSentRequest {
   /** vgm | survey | remeasurement | inform_operations */
   what: string;
   note?: string;
+  /** inform_operations: when the page says Operations were last informed ("" for never): refused (aborted) when they were informed since. */
+  informedSeen?: string;
 }
 
 interface PositionMarkSentResponse {
@@ -74,10 +76,10 @@ interface PositionMarkSentResponse {
 // its Person in Charge and Holiday Cover - together with the record, or neither.
 export const warehousePositionMarkSent = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/positions/:taskId/mark-sent" },
-  async ({ taskId, what, note }: PositionMarkSentRequest): Promise<PositionMarkSentResponse> => {
+  async ({ taskId, what, note, informedSeen }: PositionMarkSentRequest): Promise<PositionMarkSentResponse> => {
     const { companyID, userID } = getAuthData()!;
     if (what === "inform_operations") {
-      const { row, tagged } = await warehouseService.informOperations(taskId, note ?? "", companyID, userID);
+      const { row, tagged } = await warehouseService.informOperations(taskId, note ?? "", companyID, userID, informedSeen);
       return { section: sectionItem(row), tagged };
     }
     return { section: sectionItem(await warehouseService.markSent(taskId, what, note ?? "", companyID, userID)), tagged: null };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CUSTOMS_CLEARED, EXPORT_TASKS, IMPORT_TASKS, freightKindOf, getActiveStage, getActiveStageFromTasks, getStageFromFacts, getTasksForDirection } from "./taskDefinitions";
+import { CUSTOMS_CLEARED, EXPORT_TASKS, IMPORT_TASKS, freightKindOf, getActiveStage, getActiveStageFromTasks, getStageFromFacts, getTasksForDirection, openTaskHint } from "./taskDefinitions";
 
 const doneSet = (keys: string[]) => (key: string) => keys.includes(key);
 
@@ -118,5 +118,19 @@ describe("getTasksForDirection", () => {
     // A Road Department job is a Trucking job, whatever its Freight Mode says (user council T9).
     expect(freightKindOf("Import", "Sea Freight", "Road Department")).toBe("road");
     expect(getTasksForDirection("Import", "Sea Freight", "Road Department")).toEqual(getTasksForDirection("Domestic", ""));
+  });
+});
+
+// SHP-0461: a click on Delivered opened the window for the date, and its hover text did not say so.
+describe("openTaskHint", () => {
+  const delivered = { key: "imp_delivered", description: "Shipment delivered to final destination" };
+
+  it("says a click on Delivered records the date, only where it does", () => {
+    expect(openTaskHint(delivered, true)).toBe("Click to record the delivery date");
+    expect(openTaskHint(delivered, false)).toBe("Shipment delivered to final destination");
+  });
+
+  it("leaves every other task its description", () => {
+    expect(openTaskHint({ key: "imp_cargo_shipped", description: "Cargo has been shipped" }, true)).toBe("Cargo has been shipped");
   });
 });

@@ -7,6 +7,8 @@ interface WarehouseInformOperationsRequest {
   shipmentId: string;
   /** Goes with the record and the chat message; optional. */
   note?: string;
+  /** When the page says Operations were last informed ("" for never): refused (aborted) when they were informed since. */
+  informedSeen?: string;
 }
 
 interface WarehouseInformOperationsResponse {
@@ -21,9 +23,9 @@ interface WarehouseInformOperationsResponse {
 // Cover - together, or neither.
 export const warehouseInformOperations = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/inform-operations/:shipmentId" },
-  async ({ shipmentId, note }: WarehouseInformOperationsRequest): Promise<WarehouseInformOperationsResponse> => {
+  async ({ shipmentId, note, informedSeen }: WarehouseInformOperationsRequest): Promise<WarehouseInformOperationsResponse> => {
     const { companyID, userID } = getAuthData()!;
-    const { row, tagged } = await warehouseService.informOperationsByShipment(shipmentId, note ?? "", companyID, userID);
+    const { row, tagged } = await warehouseService.informOperationsByShipment(shipmentId, note ?? "", companyID, userID, informedSeen);
     return { section: sectionItem(row), tagged };
   },
 );

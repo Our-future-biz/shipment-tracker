@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Checkbox, Input, Select } from "antd";
 import { Pill } from "@/components/Pill";
+import { SearchSelect } from "@/components/SearchSelect";
 import { SupplierPicker } from "@/components/SupplierPicker";
 import { EditOutlined, PlusOutlined } from "@ant-design/icons";
 import type { ExchangeRates } from "@/lib/exchangeRates";
@@ -147,11 +148,10 @@ export function FclBlockCard({
                     />
                   </td>
                   <td className={LINE_TD_CLASS}>
-                    <Select
+                    <SearchSelect
                       size="small"
                       className="w-full"
                       aria-label="Charge"
-                      showSearch
                       // Found by its name or by what the trade calls it ("trucking" → haulage).
                       filterOption={chargeMatches}
                       popupMatchSelectWidth={380}

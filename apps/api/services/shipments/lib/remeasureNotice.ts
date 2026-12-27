@@ -61,7 +61,25 @@ export function declaredFigures(s: { pcs?: string | null; totalWeightTons?: stri
   };
 }
 
-type ShipmentCargo = { pcs?: string | null; totalWeightTons?: string | null; totalVolumeCbm?: string | null; cargoDimensions?: readonly DimensionLine[] | null };
+type ShipmentCargo = {
+  pcs?: string | null;
+  totalWeightTons?: string | null;
+  totalVolumeCbm?: string | null;
+  cargoDimensions?: readonly DimensionLine[] | null;
+  containers?: readonly { grossWeight: string; volume: string }[] | null;
+  freightMode?: string | null;
+};
+
+/**
+ * What the shipment's containers say its cargo weighs (kg) or measures (m³) together; 0 while one of them
+ * does not say: the others' sum is then not the whole cargo's. An air job's container rows say nothing of
+ * its cargo (owner decision, 18 Nov 2026; the web's lib/cargo cargoContainers).
+ */
+function containersFigure(s: ShipmentCargo, key: "grossWeight" | "volume"): number {
+  if (chargeKindOf(s.freightMode, "") === "air") return 0;
+  const each = (s.containers ?? []).map((c) => cargoNum(c[key]));
+  return each.every((n) => n > 0) ? each.reduce((sum, n) => sum + n, 0) : 0;
+}
 
 /**
  * The shipment's figures as Shipments → Warehouse and Cargo Details compare the remeasurement with
@@ -69,18 +87,22 @@ type ShipmentCargo = { pcs?: string | null; totalWeightTons?: string | null; tot
  * the weight only in Total Weight) from its Pcs, Total Weight and Total Volume (council finding
  * N1) - else a figure 0 on one side would be skipped and a heavier remeasurement "match". Lacked
  * by any line with pieces, not only by all (review: 1 × 600 kg and 1 piece unweighed are not 600 kg
- * of cargo when Total Weight says 1.2 t), the typed figure is the cargo's while one is typed.
+ * of cargo when Total Weight says 1.2 t), the typed figure is the cargo's while one is typed - else
+ * the containers' Gross Weight or volume (SHP-0831: a container of 1,200 kg was compared as the 600 kg
+ * of its one weighed line).
  */
 export function dimensionFiguresFilled(s: ShipmentCargo): CargoFigures {
   const lines = s.cargoDimensions ?? [];
   const dims = dimensionFigures(lines);
   const typed = declaredFigures({ pcs: s.pcs, totalWeightTons: s.totalWeightTons, totalVolumeCbm: s.totalVolumeCbm });
+  const typedKg = typed.weightKg || round(containersFigure(s, "grossWeight"), 1);
+  const typedCbm = typed.volumeCbm || round(containersFigure(s, "volume"), 3);
   const lacks = (perPiece: (l: DimensionLine) => number) => lines.some((l) => cargoNum(l.pieces) > 0 && !(perPiece(l) > 0));
   const filled = (fromLines: number, fromTyped: number, perPiece: (l: DimensionLine) => number) => (fromTyped > 0 && lacks(perPiece) ? fromTyped : fromLines || fromTyped);
   return {
     colli: dims.colli || typed.colli,
-    weightKg: filled(dims.weightKg, typed.weightKg, (l) => cargoNum(l.weightPerPcKg)),
-    volumeCbm: filled(dims.volumeCbm, typed.volumeCbm, dimensionVolumePerPiece),
+    weightKg: filled(dims.weightKg, typedKg, (l) => cargoNum(l.weightPerPcKg)),
+    volumeCbm: filled(dims.volumeCbm, typedCbm, dimensionVolumePerPiece),
   };
 }
 

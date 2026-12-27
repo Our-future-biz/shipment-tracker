@@ -166,9 +166,9 @@ export interface MasterJobFacts {
  * What a Master Job made from a sailing takes from it: the vessel and voyage (not a week, which
  * names no vessel), the departure date as its ETD and the cut-off as its Closing Date - the four
  * facts "Copy to shipments" writes - and only where the Master Job has none of its own. The vessel
- * and the voyage go as a pair, only to a Master Job that has neither: the shipments' vessel with
- * the sailing's voyage would name a voyage of another ship, and the Master Job writes the pair onto
- * every house. Beside another ship's vessel the sailing's dates are not taken either: they belong
+ * and the voyage go as a pair to a Master Job that has neither; one that names the sailing's own ship
+ * and no voyage takes the voyage (SHP-2821). The voyage never goes beside another ship's vessel: it
+ * would name a voyage of that ship, and the Master Job writes the pair onto every house. Beside another ship's vessel the sailing's dates are not taken either: they belong
  * to the sailing's ship, and the card shows what differs. The ports and the HUB are not taken: a Master Job writes them onto every shipment,
  * and a shipment's own may rightly differ.
  */
@@ -179,7 +179,9 @@ export function factsForMasterJob(sailing: { vessel: string; voyage: string; dep
     out.vessel = sailing.vessel;
     if (sailing.voyage) out.voyage = sailing.voyage;
   }
-  const otherShip = named && !!has.vessel.trim() && has.vessel.trim().toLowerCase() !== sailing.vessel.trim().toLowerCase();
+  const sameShip = has.vessel.trim().toLowerCase() === sailing.vessel.trim().toLowerCase();
+  if (named && has.vessel.trim() && sameShip && !has.voyage.trim() && sailing.voyage) out.voyage = sailing.voyage;
+  const otherShip = named && !!has.vessel.trim() && !sameShip;
   if (otherShip) return out;
   if (sailing.departureDate && !has.estimatedDeparture) out.estimatedDeparture = sailing.departureDate;
   if (sailing.cutoffDate && !has.closingDate) out.closingDate = sailing.cutoffDate;

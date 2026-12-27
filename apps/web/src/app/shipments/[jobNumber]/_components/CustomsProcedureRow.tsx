@@ -105,6 +105,10 @@ export function CustomsProcedureRow({ label, value, shipmentId, customsOffice, o
                 onCommit("customsOffice", next ?? "");
                 setEditing(false);
               }}
+              // Closed by its arrow with nothing picked, it keeps the focus: back to the office, as Esc.
+              onOpenChange={(open) => {
+                if (!open) setEditing(false);
+              }}
               onBlur={() => setEditing(false)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") setEditing(false);

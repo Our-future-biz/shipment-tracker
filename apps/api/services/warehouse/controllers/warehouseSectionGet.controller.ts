@@ -17,7 +17,8 @@ export const warehouseSectionGet = api(
   { expose: true, auth: true, method: "GET", path: "/warehouse/sections/:shipmentId/:section" },
   async (req: WarehouseSectionGetRequest): Promise<WarehouseSectionGetResponse> => {
     // An unknown section is refused (toSection); a shipment id that is not a uuid has none.
-    const row = await warehouseService.getSection(req.shipmentId, req.section, getAuthData()!.companyID);
+    // So has a deleted shipment.
+    const row = await warehouseService.sectionForShipment(req.shipmentId, req.section, getAuthData()!.companyID);
     return { section: row ? sectionItem(row) : null };
   },
 );

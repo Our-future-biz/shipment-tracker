@@ -21,7 +21,7 @@ import { isDangerousShipment } from "@/lib/cargo";
 import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
 import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
 import { useShipment } from "@/hooks/useShipment";
-import { fileToBase64, notAddedMessage, tooLargeToSend } from "@/lib/files";
+import { EMPTY_FILE, fileToBase64, notAddedMessage, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
 import { foldIncludes } from "@/lib/fold";
 import { formatFileSize, docPlural, ExtBadge, CustomsPill } from "./docsShared";
 import { RequiredMilestones } from "./RequiredMilestones";
@@ -136,7 +136,10 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   // preset: the type of the Missing milestone that opened the picker; files dropped have none.
   const addFiles = (list: FileList | File[] | null, preset: string | null) => {
     if (!list || list.length === 0) return;
-    const next = Array.from(list).map((f) => {
+    // An empty file is refused here, by name: the server stores none, so its line could only ever fail (SHP-1903).
+    const picked = withoutEmptyFiles(Array.from(list));
+    if (picked.empty.length > 0) toast.error(notAddedMessage(picked.empty.map((f) => ({ name: f.name, reason: EMPTY_FILE }))));
+    const next = picked.files.map((f) => {
       const guess = preset || guessDocumentType(f.name);
       return { id: nextPendingId.current++, file: f, name: f.name, size: f.size, type: guess, guessed: !preset && !!guess, status: "waiting" as const };
     });
@@ -255,6 +258,9 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
 
   // Safety Paperwork is listed for dangerous goods, or once such a file is on the shipment.
   const shownGroups = DOCUMENT_GROUPS.filter((g) => g.title !== "Safety Paperwork" || dangerous || attachments.some((a) => documentGroupOf(a.documentType) === g));
+  // A search leaves only the groups it finds something in; what it finds nowhere is said once, for the whole list (SHP-1916).
+  const noMatch = attachments.length > 0 && filtered.length === 0;
+  const listedGroups = search.trim() && attachments.length > 0 ? shownGroups.filter((g) => filtered.some((a) => documentGroupOf(a.documentType) === g)) : shownGroups;
 
   return (
     // Adding files (with the required documents as milestones under it) and the list of files,
@@ -328,7 +334,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
               </button>
               <InboxOutlined aria-hidden className="text-slate-400 text-[18px]" />
               <span className="text-[14px] font-medium text-slate-700">Drag files here</span>
-              <span className="text-[13px] text-slate-500">PDF, XLSX, DOCX, JPG</span>
+              <span className="text-[13px] text-slate-500">PDF, Word, Excel, pictures and other files</span>
             </div>
           </div>
 
@@ -490,7 +496,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                   </th>
                 </tr>
               </thead>
-              {shownGroups.map((group, gi) => {
+              {listedGroups.map((group, gi) => {
                 const inGroup = (a: AttachmentFile) => documentGroupOf(a.documentType) === group;
                 const all = attachments.filter(inGroup);
                 const rows = filtered.filter(inGroup);
@@ -643,22 +649,27 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                           </td>
                         </tr>
                       ))
-                    ) : isLoading || all.length > 0 ? (
+                    ) : isLoading ? (
                       // An empty group is just its band (the count says 0); a line shows only while the
-                      // list loads, or when the search hides the group's files.
+                      // list loads.
                       <tr>
                         <td colSpan={6} className="px-2 py-2 text-[13px] text-slate-400">
-                          {isLoading ? (
-                            <span aria-hidden className="block h-4 w-1/2 rounded bg-slate-100 animate-pulse" />
-                          ) : (
-                            `No file matches “${search}”.`
-                          )}
+                          <span aria-hidden className="block h-4 w-1/2 rounded bg-slate-100 animate-pulse" />
                         </td>
                       </tr>
                     ) : null}
                   </tbody>
                 );
               })}
+              {noMatch && (
+                <tbody>
+                  <tr>
+                    <td colSpan={6} className="px-2 py-2 text-[13px] text-slate-400">
+                      No file matches “{search}”.
+                    </td>
+                  </tr>
+                </tbody>
+              )}
             </table>
           </div>
         </div>

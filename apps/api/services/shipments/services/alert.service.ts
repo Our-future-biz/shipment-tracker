@@ -62,6 +62,8 @@ class AlertService {
       totalWeightTons: current.totalWeightTons ?? null,
       totalVolumeCbm: current.totalVolumeCbm ?? null,
       cargoDimensions: current.cargoDimensions ?? [],
+      containers: current.containers ?? [],
+      freightMode: current.freightMode,
     };
     return rows.map((r) => {
       const shipment = readFigures(r.oldValue);

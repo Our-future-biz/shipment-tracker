@@ -10,7 +10,7 @@ import { gateMovementTable, type GateEvent, type GateReleaseLine } from "../sche
 import type { Tx } from "../repositories/warehouseSection.repository";
 import type { GateExceptionInput } from "../interfaces/gate.interfaces";
 import { gateMovementService } from "./gateMovement.service";
-import { EXCEPTION_GATE, EXCEPTION_TYPES, exceptionOpenedLabel, openExceptionsNote, setExceptionLineSql } from "./osd";
+import { EXCEPTION_GATE, EXCEPTION_TYPES, exceptionOpenedLabel, onlyContainer, openExceptionsNote, setExceptionLineSql } from "./osd";
 import { openedByTally } from "./containerRules";
 import { openedByReceipt } from "./positionReceipt";
 import { isManager, userName } from "./users";
@@ -40,7 +40,7 @@ const hhmm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/P
 // Locks the live movement until the transaction ends; null when there is none.
 async function lockMovement(tx: Tx, id: string, companyId: string) {
   const [row] = await tx
-    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId, shipmentOwner: t.shipmentOwner, gateRef: t.gateRef })
+    .select({ id: t.id, impRelease: t.impRelease, leftAt: t.leftAt, overridden: t.overridden, warehouseTaskId: t.warehouseTaskId, shipmentOwner: t.shipmentOwner, gateRef: t.gateRef, containerNumber: t.containerNumber })
     .from(t)
     .where(and(eq(t.id, id), eq(t.companyId, companyId), isNull(t.deletedAt)))
     .for("update");
@@ -169,7 +169,8 @@ export async function openExceptionInTx(tx: Tx, id: string, companyId: string, b
           type: f.type,
           pieces: String(f.pieces),
           note: (f.note ?? "").slice(0, 1000),
-          container: (f.container ?? "").trim().slice(0, 50),
+          // None picked: the record's own, when it names one only (SHP-2573).
+          container: ((f.container ?? "").trim() || onlyContainer(m.containerNumber)).slice(0, 50),
           ref: task.taskId || m.gateRef || "",
           held: held ? "true" : "false",
         },

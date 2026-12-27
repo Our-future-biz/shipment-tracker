@@ -890,6 +890,8 @@ export interface QuoteTotals {
   fxLocked: boolean;
   /** When they were stored. */
   lockedAt: string | null;
+  /** What stored them: the sending, or the winning of a quote that never went out. */
+  storedWhen: "sent" | "won";
 }
 
 // What the margin's percent is taken of. A quote in another currency with every line in CZK: the lines' own CZK sums, as
@@ -901,6 +903,12 @@ function marginShare(data: SalesQuoteData, selling: number, profit: number, live
   const sold = roundCents(sells.reduce((n, l) => n + roundCents(lineValue(l) * roe), 0));
   return { gain: roundCents(sold - roundCents(buys.reduce((n, l) => n + roundCents(lineValue(l)), 0))), sold };
 }
+
+/**
+ * What a quote's stored rates were stored by: its sending, or its becoming Won with no sending before it -
+ * a shipment created from a Draft (SHP-0304).
+ */
+export const ratesStoredWhen = (data: Pick<SalesQuoteData, "sentAt" | "decidedAt">): "sent" | "won" => (!data.sentAt && data.decidedAt ? "won" : "sent");
 
 export function computeTotals(data: SalesQuoteData, sheet: ExchangeRates, live?: LivePricing): QuoteTotals {
   const selling = sumLines(data.sellingLines, data, sheet, true, live);
@@ -920,6 +928,7 @@ export function computeTotals(data: SalesQuoteData, sheet: ExchangeRates, live?:
     fixingDate: data.fx?.fixingDate ?? (live?.fixingDate || null),
     fxLocked: !!data.fx,
     lockedAt: data.fx?.lockedAt ?? null,
+    storedWhen: ratesStoredWhen(data),
   };
 }
 
@@ -944,7 +953,7 @@ export function fxNote(totals: QuoteTotals): string {
   const adjustment = Math.round((totals.roePct - 100) * 1000) / 1000;
   if (totals.fxLocked) {
     const rates = adjustment ? `based on ${adjustment}% adjustment of the ČNB rates of ${day}` : `at the ČNB rates of ${day}`;
-    return `Totals in ${currency} ${rates} — stored when the quote was sent ${formatDate(totals.lockedAt ?? "")}.`;
+    return `Totals in ${currency} ${rates} — stored when the quote was ${totals.storedWhen} ${formatDate(totals.lockedAt ?? "")}.`;
   }
   const rates = adjustment ? `based on ${adjustment}% adjustment of ČNB rates (${day})` : `at today's ČNB rates (${day})`;
   return `Totals in ${currency} ${rates} — stored on the quote when it is sent.`;

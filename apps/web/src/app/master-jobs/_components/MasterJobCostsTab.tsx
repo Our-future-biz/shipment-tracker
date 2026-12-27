@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Alert, Checkbox, Segmented, Select, Spin, Tooltip } from "antd";
+import { Alert, Checkbox, Segmented, Spin, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { CopyOutlined, DeleteOutlined, LoadingOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
-import { amountFilledIn, money, normaliseAmount } from "@/lib/money";
+import { amountFilledIn, amountInBox, money, normaliseAmount } from "@/lib/money";
 import { useLatestRates } from "@/lib/fx";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { masterJobModeOf } from "../_lib/masterJobWords";
@@ -18,6 +18,7 @@ import { lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSave
 import { CostInput } from "./CostInput";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
+import { SearchSelect } from "@/components/SearchSelect";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
@@ -558,11 +559,10 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     />
                   </td>
                   <td className={`${CELL} max-w-[208px] ${categoryStays} group-hover:bg-slate-50`} title={fullTitle(line.category ? chargeLabel(line.category) : null)}>
-                    <Select
+                    <SearchSelect
                       variant="borderless"
                       className={`${CATEGORY_SELECT} ${control}`}
                       {...lockedProps}
-                      showSearch
                       optionFilterProp="label"
                       placeholder="—"
                       // null, not undefined, for none: the box would keep a pick that was refused (fault 117).
@@ -583,7 +583,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     <CostInput stored={line.estQty ?? ""} shown={shown} onSave={saveAmount("estQty")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-center ${input}`} title={fullTitle(line.estQty)} aria-label="Estimated quantity" />
                   </td>
                   <td className={CELL}>
-                    <CostInput stored={line.estAmount ?? ""} shown={shown} onSave={saveAmount("estAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-right ${input}`} title={fullTitle(line.estAmount)} aria-label="Estimated amount" />
+                    <CostInput stored={amountInBox(line.estAmount)} shown={shown} onSave={saveAmount("estAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-right ${input}`} title={fullTitle(amountInBox(line.estAmount))} aria-label="Estimated amount" />
                   </td>
                   <td className={CELL}>
                     <CurrencyPicker locked={locked} value={line.estCurrency} onChange={(v) => saveEstCurrency(line, v)} ariaLabel="Estimated currency" />
@@ -592,7 +592,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                     <CostInput stored={line.realQty ?? ""} shown={shown} onSave={saveAmount("realQty")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={billing} className={`${FIELD} text-center ${billingInput}`} title={fullTitle(line.realQty)} aria-label="Real quantity" />
                   </td>
                   <td className={CELL}>
-                    <CostInput stored={line.realAmount ?? ""} shown={shown} onSave={saveAmount("realAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={billing} className={`${FIELD} text-right ${billingInput}`} title={fullTitle(line.realAmount)} aria-label="Real Cost" />
+                    <CostInput stored={amountInBox(line.realAmount)} shown={shown} onSave={saveAmount("realAmount")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={billing} className={`${FIELD} text-right ${billingInput}`} title={fullTitle(amountInBox(line.realAmount))} aria-label="Real Cost" />
                   </td>
                   <td className={CELL}>
                     <CurrencyPicker locked={billing} value={line.realCurrency} onChange={(v) => !paidOn && save(line, { realCurrency: v })} ariaLabel="Real currency" />

@@ -56,6 +56,15 @@ export function containersSave(rows: readonly DraftContainer[], base: readonly M
   };
 }
 
+/** What a save did, in words: a container with no shipment picked is saved on the master job only (SHP-3209). */
+export function containersSavedText(saved: readonly MasterJobContainerLine[]): string {
+  const notCopied = saved.filter((c) => c.shipmentIds.length === 0).map(numberOf);
+  const copied = saved.length > notCopied.length;
+  const text = copied ? "Containers saved and copied to the shipments" : "Containers saved";
+  if (notCopied.length === 0) return text;
+  return `${text}. Not copied: no shipment is picked for ${notCopied.join(", ")}`;
+}
+
 /**
  * The rows once `sent` was saved: each stands on what was sent of it, so what was typed while the save was on
  * its way stays a change. `base` is what the server has now, as far as the page knows until it is read again.

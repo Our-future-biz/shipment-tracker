@@ -1,6 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import type { Actor } from "../../../lib/rbac";
+import { businessDay } from "../../../lib/businessDate";
 import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
 import type { CutoffDismissalItem } from "../interfaces/interfaces";
@@ -12,6 +13,7 @@ import { shipmentCutoffDismissalRepository as dismissals } from "../repositories
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import type { ShipmentCutoffDismissalRecord } from "../schemas/shipmentCutoffDismissal.schema";
+import { companyHolidays } from "./companyHolidays";
 
 const MIN_REASON = 3;
 const MAX_REASON = 500;
@@ -50,14 +52,16 @@ class CutoffDismissalActionsService {
     const job = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, actor.companyID) : null;
     if (!job) throw APIError.notFound("Shipment not found");
 
-    // Whether a cut-off is missed hangs on today and the time alone - no working day is counted -
-    // so the company's holidays need not be read. A Closing also on whether the cargo is in.
+    // A typed cut-off is missed by today and the time alone. An AMS / ISF with no deadline typed is due so many working
+    // days before the ETD: counted with the company's holidays, as both pages do, so the date stored is the one they show.
+    const holidays = (cutoff === "amsDeadline" || cutoff === "isfDeadline") && !job[cutoff] ? ((await companyHolidays(actor.companyID, businessDay(now))) ?? []) : [];
+    // A Closing also hangs on whether the cargo is in.
     // (Received at our warehouse says so on its own: then the timeline is not read.)
     const cargoIsIn = cutoff === "closingDate" ? (cargoIn(job, null) ?? cargoIn(job, await this.timelineOf(shipmentId, actor.companyID))) : false;
     if (cutoff === "closingDate" && cargoIsIn === null) {
       throw APIError.unavailable("Whether the cargo made its Closing could not be read just now: try again in a moment");
     }
-    const verdict = dismissable(cutoffsOf(job, opsDay(now), cargoIsIn), cutoff);
+    const verdict = dismissable(cutoffsOf(job, opsDay(now, holidays), cargoIsIn), cutoff);
     if ("refusal" in verdict) throw APIError.failedPrecondition(verdict.refusal);
 
     const created = await dismissals.createWithHistory(

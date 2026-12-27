@@ -2,8 +2,8 @@ import { addDays } from "../../../lib/businessDate";
 import type { ShipmentDeadline, ShipmentDueItem } from "../interfaces/interfaces";
 import { ETD_PASSED_AFTER_DAYS, PASSED_DATE_KEPT_DAYS } from "./cockpitThresholds";
 import { withoutDismissed, type CutoffDismissed } from "./cutoffDismissals";
-import { cargoIn, cutoffsOf, timelineFactsOf, type CutoffJob, type OpsDay, type TimelineFacts } from "./managersCockpit";
-import { hasLeft } from "./managersCockpitExtra";
+import { FILED_BEFORE_ETD_WORKING_DAYS, cargoIn, cutoffsOf, timelineFactsOf, type CutoffJob, type OpsDay, type TimelineFacts } from "./managersCockpit";
+import { hasLeft, workingDayEnd } from "./managersCockpitExtra";
 
 // The Shipments list's Needs Attention - the two cards above the grid, the Overview tile
 // "Needs Attention" and the list that tile opens - on the deadline rules of Shipments → Managers
@@ -167,6 +167,8 @@ export interface CandidateRange {
    * still hold one - the longest of those waits back - whatever the mode: the rule says which.
    */
   etdSince: string;
+  /** The latest ETD whose AMS / ISF with no deadline typed is due by `until` (FILED_BEFORE_ETD_WORKING_DAYS before it). */
+  filedEtdUntil: string;
 }
 
 /** The longest wait of any mode before "ETD passed, no ATD": a missed cut-off stays up to the day before it. */
@@ -178,4 +180,5 @@ export const candidateRange = (day: OpsDay): CandidateRange => ({
   until: day.attentionUntil,
   passedSince: addDays(day.today, -PASSED_DATE_KEPT_DAYS),
   etdSince: addDays(day.today, -(LONGEST_ETD_PASSED_AFTER_DAYS - 1)),
+  filedEtdUntil: workingDayEnd(day.attentionUntil, FILED_BEFORE_ETD_WORKING_DAYS, day.holidays),
 });

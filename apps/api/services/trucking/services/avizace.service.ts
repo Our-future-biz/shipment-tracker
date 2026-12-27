@@ -10,6 +10,7 @@ import { windowText } from "../lib/truckingDocs";
 import { userName } from "../lib/users";
 import { truckingOutboxRepository } from "../repositories/truckingOutbox.repository";
 import { CONSIGNMENT_CONFLICT, consignmentService, owed } from "./consignment.service";
+import { deliverDue } from "./truckingOutbox.service";
 
 // Avizace (announcing a delivery to the consignee): e-mail sending is off, so the app prepares the
 // text (Czech and English) to copy, and staff record how and when they told the consignee. A
@@ -54,6 +55,8 @@ class AvizaceService {
       // after 12 months, the job's note would keep the name for good (Test Council S10-09).
       await truckingOutboxRepository.enqueue(tx, actor.companyID, [owed(actor, c, "delivery_advice", { at: avizace.at, text: `By ${AVIZACE_CHANNEL_WORD[avizace.channel]}${window}` })]);
     });
+    // At once, as Trucking's other steps: the job's Tracking tells of the notice when it was given, not a minute later.
+    await deliverDue(c.id);
     return consignmentService.get(actor, id);
   }
 }

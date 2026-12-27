@@ -1,4 +1,4 @@
-import { COUNTRIES } from "./countries";
+import { COUNTRIES, flagOf } from "./countries";
 import { fold, foldIncludesWords } from "./fold";
 
 // How places and countries are written into shipments and quotes (mirrors apps/api/lib/geo/format.ts):
@@ -37,6 +37,16 @@ export function countryCodeOf(value: string, kind: GeoKind): string | null {
 export function placeCodeOf(value: string | null | undefined): string | null {
   return PLACE_RE.exec((value ?? "").trim())?.[1] ?? null;
 }
+
+/** The country (two letters) a stored place or country names; null for an airport, whose IATA code has none, and for free text. */
+export function countryOfValue(kind: GeoKind, value: string | null | undefined): string | null {
+  if (kind !== "place") return countryCodeOf(value ?? "", kind);
+  const code = placeCodeOf(value);
+  return code && code.length > 3 ? code.slice(0, 2) : null;
+}
+
+/** A known country's flag; "" for any other code. */
+export const countryFlag = (code: string | null | undefined): string => (code && COUNTRY_BY_CODE.has(code) ? flagOf(code) : "");
 
 /**
  * What a machine reading takes as the Trade Direction of cargo going to a stored place: operations

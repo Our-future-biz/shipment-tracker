@@ -69,7 +69,7 @@ import { useShipmentAlerts } from "@/hooks/useShipmentAlerts";
 import { ShipmentWarehouseTab } from "@/components/warehouse/ShipmentWarehouseTab";
 import { CustomsProcedureRow } from "./_components/CustomsProcedureRow";
 import { CustomsTab } from "./tabs/CustomsTab";
-import { ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, fillOnly, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
+import { APPROVED_BY_LOCKED_HINT, ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, fillOnly, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
 import { shipmentEmailSubject } from "../_lib/shipmentEmail";
 import { FROM_LINES_HINT, FROM_LINES_TITLE, lockedByLines } from "../_lib/cargoFromLines";
 import { airChargeableWeight, carrierCardTitle, equipmentCardTitle, fieldsForMode, houseReleaseWords, showsChargeableWeight, showsContainerTab, workflowHeading } from "./freightModeFields";
@@ -137,6 +137,7 @@ import {
   UNLINK_DESCRIPTION,
 } from "@/lib/paymentWarnings";
 import { warehouseReleaseHref } from "@/lib/warehouseLinks";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { invalidateReleaseRequests, readReleaseRequests, useReleasePass } from "@/hooks/useReleaseRequests";
 
 /** `links` go with a value that names a record: a picked contact's id. `saw`: the value the edit was opened on. */
@@ -415,7 +416,7 @@ function MemberRow({
       {fieldKey === "approvedBy" && approvedByLocked ? (
         <span
           className={`flex-1 min-w-0 truncate ${WRAP_NARROW} text-[13px] text-slate-900`}
-          title={[email, "The credit check is approved: only a manager can change or delete this"].filter(Boolean).join(" · ")}
+          title={[email, APPROVED_BY_LOCKED_HINT].filter(Boolean).join(" · ")}
         >
           {name || "—"}
         </span>
@@ -439,6 +440,10 @@ function MemberRow({
               setEditing(false);
               const next = personChange(value, email);
               if (next !== null) onCommit(fieldKey, next);
+            }}
+            // Closed by its arrow with nobody picked, the list keeps the focus: back to the plain value, as Esc.
+            onOpenChange={(open) => {
+              if (!open) setEditing(false);
             }}
             onBlur={() => setEditing(false)}
           />
@@ -1538,6 +1543,8 @@ export function ShipmentDetailContent() {
           activeKey={activeTab}
           // Every click, the open tab's too (onChange skips that): it still resets a jump to a container.
           onTabClick={(key) => {
+            // What a tab holds unsaved (Warehouse → Pick-up's rows) would go with it: asked first.
+            if (key !== activeTab && !confirmLeave()) return;
             stopGlide();
             setCargoFocusId(null);
             setActiveTab(key);
@@ -1940,7 +1947,9 @@ export function ShipmentDetailContent() {
                 {(() => {
                   // The money comes straight from the Costs Breakdown tab, in the billing currency.
                   // Without costs the row shows its empty "—", in the light grey every empty value has.
-                  const amount = (v: number) => (costs.totals.hasAny ? `${money(v)} ${costs.billingCur}` : "");
+                  // With rows that need a rate and no rates read, no figure is right: the row says so, not "—" (SHP-1323).
+                  const noRates = !costs.ratesLoading && !costs.fx && costs.totals.unconvertibleRowCount > 0;
+                  const amount = (v: number) => (noRates ? "The ČNB rates could not be loaded" : costs.totals.hasAny ? `${money(v)} ${costs.billingCur}` : "");
                   // The rest is the quote uploaded there; nothing else on this card is typed in. Ok while
                   // the quote is valid, Check once its date has passed (as Create shipment sets it).
                   const validUntil = costsQuote?.validUntil ?? null;

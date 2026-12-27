@@ -7,7 +7,9 @@ import { FileTextOutlined, PlusOutlined, WarningOutlined } from "@ant-design/ico
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { businessDateTime, businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useInvoicing } from "@/hooks/useInvoicing";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useShipmentClaims } from "@/hooks/useShipmentClaims";
+import { emailBehind, nameOf } from "@/lib/personNames";
 import { Pill } from "@/components/Pill";
 import { ADD_BTN, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, LINK, TD, TH } from "@/styles/ui";
 import { noticeWords } from "./tracking/trackingText";
@@ -39,6 +41,7 @@ const CELL = TD;
 export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   const { data, isLoading, loadError, reload, create, update, remove, confirmLate } = useShipmentClaims(shipment.id);
   const claims = data?.claims ?? [];
+  const names = usePeopleNames();
   // On a road job it is the haulier who is notified.
   const who = claimCarrierOf(shipment);
   // Until the answer says so, nothing can be added, changed or deleted here.
@@ -271,7 +274,16 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                       </div>
                     )}
                   </td>
-                  <td className={CELL}>{read(c.ownerName)}</td>
+                  {/* By name, the e-mail on hover, as people show everywhere (SHP-2333). */}
+                  <td className={CELL}>
+                    {c.ownerName ? (
+                      <span className="block truncate text-[13px] text-slate-900" title={emailBehind(c.ownerName, names) || c.ownerName}>
+                        {nameOf(c.ownerName, names)}
+                      </span>
+                    ) : (
+                      read("")
+                    )}
+                  </td>
                   {deleteCell(c)}
                 </tr>
               );

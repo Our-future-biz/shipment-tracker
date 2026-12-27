@@ -40,6 +40,7 @@ import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
 import { useShipment } from "@/hooks/useShipment";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { SearchSelect } from "@/components/SearchSelect";
 import { AppCard } from "@/components/AppCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Pill } from "@/components/Pill";
@@ -3102,11 +3103,10 @@ export function DocumentReadingWorkflow() {
             <div className={`${LABEL_TEXT} mb-1.5`}>
               Cost Category <span className="text-red-500">*</span>
             </div>
-            <Select
+            <SearchSelect
               className="w-full max-w-72"
               placeholder="Select category…"
               // Every mode's charges: typing finds one.
-              showSearch
               optionFilterProp="label"
               value={invoiceCategory || undefined}
               onChange={setInvoiceCategory}
@@ -3207,11 +3207,10 @@ export function DocumentReadingWorkflow() {
             <div className={`${LABEL_TEXT} mb-1.5`}>
               Cost Category <span className="text-red-500">*</span>
             </div>
-            <Select
+            <SearchSelect
               className="w-full max-w-72"
               placeholder="Select category…"
               // Every mode's charges: typing finds one.
-              showSearch
               optionFilterProp="label"
               value={invoiceCategory || undefined}
               onChange={setInvoiceCategory}

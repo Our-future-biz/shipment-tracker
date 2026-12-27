@@ -171,11 +171,24 @@ export function num(v: string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * "1.234,5" and "1,234.5" are 1234.5: a separator typed after a group of three digits is the decimal one, and
+ * those before it only grouped thousands. Read as two decimal marks, such a figure was saved a thousand times
+ * too small without a word (SHP-0906). Three groups with one and the same separator ("1.234.567") are a whole number.
+ */
+function withoutThousands(v: string): string {
+  const s = v.replace(/[^\d.,]/g, "");
+  if (/^[1-9]\d{0,2}(?:(?:\.\d{3}){2,}|(?:,\d{3}){2,})$/.test(s)) return s.replace(/[.,]/g, "");
+  // Key by key the box already holds "1.234.567" as 1234.567, so the separator typed next is judged after that too.
+  const grouped = /^([1-9]\d{0,2}(?:[.,]\d{3})+|[1-9]\d{3,}\.\d{3})[.,](\d*)$/.exec(s);
+  return grouped ? `${(grouped[1] ?? "").replace(/[.,]/g, "")}.${grouped[2] ?? ""}` : v;
+}
+
 // What a number field accepts while typing: digits only, plus — when decimals are allowed —
 // one decimal point (a typed comma becomes a point). Letters and other characters are dropped,
 // and the whole-number part keeps at most maxDigits digits (extra ones are cut off).
 export function numberInput(v: string, decimals = true, maxDigits = Infinity): string {
-  const s = v.replace(",", ".");
+  const s = (decimals ? withoutThousands(v) : v).replace(",", ".");
   if (!decimals) return s.replace(/\D/g, "").slice(0, maxDigits);
   const [whole = "", ...rest] = s.replace(/[^\d.]/g, "").split(".");
   const w = whole.slice(0, maxDigits);

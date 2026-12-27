@@ -861,6 +861,17 @@ describe("update", () => {
       expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ status: "active", freightMode: "Sea FCL" });
     });
 
+    it("refuses a Status marked for the other direction; one already stored is kept (SHP-3250)", async () => {
+      stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", status: "Booked [EXP]", tradeDirection: "Export" }));
+      await expect(edit({ status: "Billing [IMP]" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("does not fit this job") });
+      expect(repository.updateForCompany).not.toHaveBeenCalled();
+      await edit({ status: "Billing [EXP]" });
+      expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ status: "Billing [EXP]" });
+      stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", status: "Billing [IMP]", tradeDirection: "Export" }));
+      await edit({ status: "Billing [IMP]", vessel: "MSC Anna" });
+      expect(repository.updateForCompany).toHaveBeenCalledTimes(2);
+    });
+
     it("stores a Freight Mode in the list's spelling; the app's own write is not held to the lists", async () => {
       await edit({ freightMode: "Air" });
       expect(repository.updateForCompany.mock.calls[0]![2]).toMatchObject({ freightMode: "Air Freight" });
@@ -3480,6 +3491,14 @@ describe("a job's places on its page", () => {
   it("read by their port's name on a sea job", async () => {
     stored.set(SHIPMENT, row(old));
     expect(await shipmentService.getById(SHIPMENT, COMPANY)).toMatchObject({ pol: "Shanghai (CNSHA)", pod: "Ningbo (CNNGB)" });
+  });
+
+  // SHP-0576: one code had two names on one sea job.
+  it("read so in Origin and Destination too, and stay as stored on an air job", async () => {
+    stored.set(SHIPMENT, row({ ...old, origin: old.pol, destination: old.pod }));
+    expect(await shipmentService.getById(SHIPMENT, COMPANY)).toMatchObject({ origin: "Shanghai (CNSHA)", destination: "Ningbo (CNNGB)" });
+    stored.set(SHIPMENT, row({ ...old, freightMode: "Air Freight", origin: old.pol, destination: old.pod }));
+    expect(await shipmentService.getById(SHIPMENT, COMPANY)).toMatchObject({ origin: old.pol, destination: old.pod });
   });
 
   it("stay as stored on a Road Department job whose Freight Mode says sea", async () => {

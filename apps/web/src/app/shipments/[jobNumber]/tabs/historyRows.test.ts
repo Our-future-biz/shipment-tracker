@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
+import { handOverValue, historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
 
 const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.ShipmentHistoryEntry => ({
   id: "h1",
@@ -268,5 +268,62 @@ describe("a history named as the job page names it", () => {
   it("shows the e-mail of an account with no name once", () => {
     expect(historyWho(entry({ userName: "jana@cto.cz" }), true)).toEqual({ who: "jana@cto.cz", hint: "" });
     expect(historyWho(entry(), true)).toEqual({ who: "Jana Nováková", hint: "jana@cto.cz" });
+  });
+});
+
+describe("a dimension line in the history", () => {
+  const line = (over: object = {}) => JSON.stringify([{ containerId: "c1", pieces: "2", lengthCm: "121.92", widthCm: "101.6", heightCm: "101.6", dimensionUnit: "in", weightPerPcKg: "150", packageType: "", stackable: "", ...over }]);
+  const change = (oldValue: string, newValue: string) => historyRows([{ entries: [entry({ field: "cargoDimensions", oldValue, newValue })], namesKnown: true }])[0];
+
+  it("reads in the unit it was typed in, not its centimetres named inches (SHP-0752)", () => {
+    expect(historyValue(line())).toBe("2 × 48×40×40 in, 150 kg/pc");
+    expect(historyValue(line({ dimensionUnit: "cm" }))).toBe("2 × 121.92×101.6×101.6 cm, 150 kg/pc");
+    expect(historyValue(line({ heightCm: "" }))).toBe("2 × 48×40×? in, 150 kg/pc");
+  });
+
+  it("says a change of Stackable alone, and of the parts it left out (SHP-0753)", () => {
+    expect(change(line({ stackable: "Stackable / Overstowable" }), line({ stackable: "Not stackable / Not overstowable" }))).toMatchObject({
+      from: "2 × 48×40×40 in, 150 kg/pc, stackable",
+      to: "2 × 48×40×40 in, 150 kg/pc, not stackable",
+    });
+    expect(historyValue(line({ stackable: "no", palletType: "EUR", adrUn: "1203", adrClass: "3", adrPackingGroup: "II", adrLimitedQuantity: true }))).toBe(
+      "2 × 48×40×40 in, 150 kg/pc, pallet type EUR, not stackable, ADR UN1203 cl. 3 PG II LQ",
+    );
+  });
+
+  it("says a line only moved to another container, or out of one", () => {
+    expect(change(line(), line({ containerId: "c2" }))?.to).toBe("2 × 48×40×40 in, 150 kg/pc (moved to another container)");
+    expect(change(line(), line({ containerId: null }))?.to).toBe("2 × 48×40×40 in, 150 kg/pc (taken out of its container)");
+  });
+});
+
+// SHP-3247: the first reason of a job cancelled twice within minutes was not in the list.
+it("keeps a row per save of a Cancel Reason", () => {
+  const rows = historyRows([
+    {
+      entries: [
+        entry({ id: "2", field: "cancelReason", oldValue: "The customer cancelled", newValue: "A new date", changedAt: "2026-11-19T13:03:00.000Z" }),
+        entry({ id: "1", field: "cancelReason", oldValue: "", newValue: "The customer cancelled", changedAt: "2026-11-19T13:01:00.000Z" }),
+      ],
+      namesKnown: true,
+    },
+  ]);
+  expect(rows.map((r) => r.to)).toEqual(["A new date", "The customer cancelled"]);
+});
+
+// SHP-2954: the line named people by e-mail beside a "Who" that names them.
+describe("a hand-over's line", () => {
+  const names = new Map([["jan@cto.cz", "Jan Novák"], ["eva@cto.cz", "Eva Malá"]]);
+
+  it("names its people, an unknown one by the e-mail, and leaves the reason as typed", () => {
+    expect(handOverValue("jan@cto.cz → Eva@cto.cz; Holiday Cover nobody → old@cto.cz: ill: ask eva@cto.cz", names)).toBe(
+      "Jan Novák → Eva Malá; Holiday Cover nobody → old@cto.cz: ill: ask eva@cto.cz",
+    );
+  });
+
+  it("reads so in the list", () => {
+    const pages = [{ entries: [entry({ field: "handOver", label: "Handed over by a manager", oldValue: null, newValue: "jan@cto.cz → eva@cto.cz: ill" })], namesKnown: true }];
+    expect(historyRows(pages, undefined, names)[0]?.to).toBe("Jan Novák → Eva Malá: ill");
+    expect(historyRows(pages)[0]?.to).toBe("jan@cto.cz → eva@cto.cz: ill");
   });
 });

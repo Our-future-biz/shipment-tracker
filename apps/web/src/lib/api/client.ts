@@ -8442,9 +8442,14 @@ export namespace warehouse {
          * stops working at once, its tries start again and the Pick-up PIN line of the shipment's open
          * gate records goes back to Pending (a one-manager override in force is cleared with it); logged.
          */
-        public async pickupPinGenerate(shipmentId: string): Promise<controllers.PickupPinGenerateResponse> {
+        public async pickupPinGenerate(shipmentId: string, params: controllers.PickupPinGenerateRequest): Promise<controllers.PickupPinGenerateResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                pinSeen: params.pinSeen,
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/pickup-pin/${encodeURIComponent(shipmentId)}`)
+            const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/pickup-pin/${encodeURIComponent(shipmentId)}`, undefined, {query})
             return await resp.json() as controllers.PickupPinGenerateResponse
         }
 
@@ -13416,6 +13421,14 @@ export namespace controllers {
         sha256: string
     }
 
+    export interface PickupPinGenerateRequest {
+        /**
+         * When the PIN the page shows was made (`pinCreatedAt`), "none" while it shows none: refused (aborted) when
+         * another was made since. In the query, as a page still open from before this was asked sends no body.
+         */
+        pinSeen?: string
+    }
+
     export interface PickupPinGenerateResponse {
         /**
          * The pick-up section, without the PIN.
@@ -13651,6 +13664,10 @@ export namespace controllers {
         what: string
 
         note?: string
+        /**
+         * inform_operations: when the page says Operations were last informed ("" for never): refused (aborted) when they were informed since.
+         */
+        informedSeen?: string
     }
 
     export interface PositionMarkSentResponse {
@@ -17500,6 +17517,11 @@ export namespace controllers {
          * Goes with the record and the chat message; optional.
          */
         note?: string
+
+        /**
+         * When the page says Operations were last informed ("" for never): refused (aborted) when they were informed since.
+         */
+        informedSeen?: string
     }
 
     export interface WarehouseInformOperationsResponse {
@@ -17523,7 +17545,15 @@ export namespace controllers {
     }
 
     export interface WarehouseSectionUpsertRequest {
+        /**
+         * The pick-up's rows (JSON), who collects, or both; what is left out stays as stored.
+         */
         data: any
+
+        /**
+         * The rows people typed as the page last read them (JSON, as in `data`): refused (aborted) when a colleague saved others since.
+         */
+        expected?: string
     }
 
     export interface WarehouseSectionUpsertResponse {
@@ -27070,7 +27100,7 @@ export namespace interfaces {
         vgmClosingTime: string
         siClosingTime: string
         /**
-         * AMS / ISF filing deadlines as the carrier gives them (null: 4 days before ETD counts)
+         * AMS / ISF filing deadlines as the carrier gives them (null: 4 working days before ETD counts)
          */
         amsDeadline: string | null
 
@@ -33330,7 +33360,7 @@ export namespace interfaces {
         vgmClosingTime: string
         siClosingTime: string
         /**
-         * AMS / ISF filing deadlines as the carrier gives them (null: 4 days before ETD counts)
+         * AMS / ISF filing deadlines as the carrier gives them (null: 4 working days before ETD counts)
          */
         amsDeadline: string | null
 

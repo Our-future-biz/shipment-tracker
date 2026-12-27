@@ -22,7 +22,7 @@ import { QuotePicker } from "@/app/sales/_components/QuotePicker";
 import { QuoteStatusPill } from "@/app/sales/_components/QuoteStatusPill";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { SHIPMENT_SOURCE_STATUSES, shipmentFromQuoteBlockedText } from "@/app/sales/_lib/shipmentLink";
-import { quoteToCreateRequest, quotePreview } from "./quoteToShipment";
+import { quoteToCreateRequest, quotePreview, unNumberLeftOut } from "./quoteToShipment";
 import { copiedLinks } from "@/app/shipments/_lib/parties";
 import { CreditWarning } from "@/components/finance/CreditWarning";
 import type { controllers, interfaces } from "@/lib/api/client";
@@ -203,6 +203,7 @@ export const CreateShipmentWizard = ({
   // Why the picked quote cannot be made into a shipment (it is Lost or Replaced) - by the status it
   // is shown with.
   const blocked = selectedQuote ? shipmentFromQuoteBlockedText(selectedQuote.status) : null;
+  const leftOutUn = selectedQuote ? unNumberLeftOut(selectedQuote.data) : null;
 
   const sourceJob = source?.jobNumber ?? "";
 
@@ -503,6 +504,7 @@ export const CreateShipmentWizard = ({
 
               {/* A quote the wizard is opened for may be one no shipment is made from: the picker never offers one. */}
               {blocked && <Alert className="mt-3" type="warning" showIcon message={blocked} />}
+              {!blocked && leftOutUn && <Alert className="mt-3" type="warning" showIcon message={leftOutUn} />}
               {selectedQuote && !blocked && selectedQuote.status !== "won" && (
                 <Alert className="mt-3" type="info" showIcon message={`Creating the shipment marks ${selectedQuote.quoteNumber} Won.`} />
               )}

@@ -29,6 +29,7 @@ import { clockApplies, clockOf } from "./detentionClock";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { TrackingContainerClock } from "../interfaces/interfaces";
 import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, replacedBy, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
+import { PAPERWORK_PENDING, PAPERWORK_VERIFIED, PAPERWORK_WAITING } from "./managersCockpitExtra";
 import { ARRIVAL_LATE_AFTER_DAYS, DATE_MOVED_WINDOW_DAYS, EXPORT_DEPARTURE_LATE_AFTER_DAYS } from "./trackingThresholds";
 
 type Field = keyof ShipmentRecord & string;
@@ -94,6 +95,8 @@ interface RowSpec {
 }
 
 const CUSTOMS_KEY = "customs";
+/** The customs steps that follow the documents by themselves (services/shipment.service paperworkStatus). */
+const PAPERWORK_STEPS: readonly string[] = [PAPERWORK_WAITING, PAPERWORK_PENDING, PAPERWORK_VERIFIED];
 
 function rowsOf(s: ShipmentRecord): RowSpec[] {
   const isExport = s.tradeDirection.trim().toLowerCase() === "export";
@@ -117,7 +120,7 @@ function rowsOf(s: ShipmentRecord): RowSpec[] {
   const discharged: RowSpec = { key: "discharged", label: label("discharged"), leg: "main", place: podShown, event: "discharged", optional: true };
   const terminalOut: RowSpec = { key: "terminalOut", label: label("terminal_out"), leg: "destination", place: podShown, event: "terminal_out", optional: true };
   const hub: RowSpec = { key: "hub", label: "Arrived at HUB", leg: "destination", place: s.hub, event: "hub_arrived", optional: true };
-  const customs: RowSpec = { key: CUSTOMS_KEY, label: "Customs cleared", leg: atOrigin, event: "customs_released", optional: trucking };
+  const customs: RowSpec = { key: CUSTOMS_KEY, label: "Customs cleared", leg: atOrigin, event: "customs_released", optional: true };
   const gateIn: RowSpec = { key: "gateIn", label: "Gate in", basis: "ETA warehouse", leg: atOrigin, place: s.hub, planned: "etaWarehouse", actual: "warehouseReceivedDate", event: "gate_in", optional: true };
   const gateOut: RowSpec = { key: "gateOut", label: "Gate out", leg: atOrigin, place: s.hub, actual: "warehouseReleasedDate", event: "gate_out", optional: true };
   const delivered: RowSpec = {
@@ -245,8 +248,10 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
       detail = [done && actual ? "" : status, mrn && `MRN ${mrn}`].filter(Boolean).join(" · ");
       // Only a status somebody set has an author; the paperwork's own steps have none.
       recorded = done && event ? eventRecorded(event) : change?.newValue === status ? recordedOf("customsStatus") : null;
-      // A job that needs no customs still reads "waiting for paperwork": that alone doesn't show the row.
-      if (spec.optional && !done && !mrn && !planned) return null;
+      // Every job reads "waiting for paperwork" from the start, one that needs no customs too: a step the paperwork
+      // gives by itself doesn't show the row (SHP-1482). An MRN, a deadline, a clearance or a status set by hand does.
+      const byHand = !!recorded || (!!status && !PAPERWORK_STEPS.includes(status));
+      if (!done && !mrn && !planned && !byHand) return null;
     } else if (spec.optional && !planned && !actual && !proposal) {
       return null;
     }

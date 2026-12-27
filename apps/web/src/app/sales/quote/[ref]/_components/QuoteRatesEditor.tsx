@@ -3,7 +3,7 @@
 import type { CurrentExchangeRates } from "@/hooks/useExchangeRates";
 import { formatDate } from "@/lib/date";
 import { FX_DRAFT_STATUSES, type SalesQuoteData } from "@/app/sales/_lib/types";
-import { ratesNeeded } from "@/app/sales/_lib/salesQuote";
+import { ratesNeeded, ratesStoredWhen } from "@/app/sales/_lib/salesQuote";
 import { fmtRate } from "../_lib/fmtRate";
 import { LineBlock } from "./LineBlock";
 
@@ -35,7 +35,7 @@ export function QuoteRatesEditor({ data, exchange }: QuoteRatesEditorProps) {
               <span className="w-[120px] max-md:w-[72px] shrink-0 text-[13px] tabular-nums text-slate-700">{shown === undefined ? "—" : fmtRate(shown)}</span>
               {stamped !== undefined ? (
                 <span className="flex-1 min-w-0 text-xs text-slate-500">
-                  ČNB · {formatDate(data.fx?.fixingDate ?? "")} · stored when the quote was sent
+                  ČNB · {formatDate(data.fx?.fixingDate ?? "")} · stored when the quote was {ratesStoredWhen(data)}
                 </span>
               ) : !draft && own !== undefined ? (
                 <span className="flex-1 min-w-0 text-xs text-slate-500">Stored on this quote</span>

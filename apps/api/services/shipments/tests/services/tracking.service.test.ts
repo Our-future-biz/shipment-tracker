@@ -144,9 +144,12 @@ describe("the shipment's tracking", () => {
   });
 
   it("shows the customs status worked out from the paperwork", async () => {
+    // The row shows once there is something to say of customs: here its MRN (SHP-1482).
+    const declared = { ...shipment, mrn: "26CZ1" };
+    shipments.getByIdForCompany.mockResolvedValue(declared);
     const t = await trackingService.get("s1", ACTOR);
-    expect(service.customsStatusOf).toHaveBeenCalledWith(shipment, "c1");
-    expect(t.milestones.find((m) => m.key === "customs")?.detail).toBe("Waiting For Commercial Paperwork");
+    expect(service.customsStatusOf).toHaveBeenCalledWith(declared, "c1");
+    expect(t.milestones.find((m) => m.key === "customs")?.detail).toBe("Waiting For Commercial Paperwork · MRN 26CZ1");
   });
 
   it("says when the log holds more than it read", async () => {

@@ -59,6 +59,16 @@ describe("a sailing's Master Job (Council Outlay 14, C2)", () => {
     expect(factsForMasterJob(sailing, { vessel: " ", voyage: "", estimatedDeparture: null, closingDate: null })).toEqual({ vessel: "MSC Anna", voyage: "445W" });
   });
 
+  it("gives the sailing's voyage to a Master Job that names the same ship and no voyage (SHP-2821)", () => {
+    const sailing = { vessel: "TEST VESSEL", voyage: "TV01", departureDate: "2026-12-20", cutoffDate: null };
+    const has = { vessel: " test vessel", voyage: "", estimatedDeparture: "2026-12-20", closingDate: null };
+    expect(factsForMasterJob(sailing, has)).toEqual({ voyage: "TV01" });
+    expect(factsForMasterJob({ ...sailing, voyage: "" }, has)).toEqual({});
+    expect(factsForMasterJob(sailing, { ...has, voyage: "TV00" })).toEqual({});
+    // A week names no ship.
+    expect(factsForMasterJob({ ...sailing, vessel: "WEEK 51" }, { ...has, vessel: "WEEK 51" })).toEqual({});
+  });
+
   it("stands in the sailing's history", () => {
     const entry = changeEntry({ containerNo: 0, kind: "master_job", oldAmount: null, newAmount: null, oldNote: "", newNote: "MCZLCL00000012", changedByName: "Jana", changedAt: new Date("2026-11-24T09:00:00Z") });
     expect(entry?.text).toBe("Master Job: none → MCZLCL00000012");

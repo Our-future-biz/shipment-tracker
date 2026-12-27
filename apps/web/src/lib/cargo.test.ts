@@ -122,6 +122,16 @@ describe("numberInput", () => {
     expect(numberInput("1.2.3")).toBe("1.23");
     expect(numberInput(".5")).toBe(".5");
   });
+  it("reads the separator after a group of three as the decimal one, the ones before it as thousands (SHP-0906)", () => {
+    expect(["1.234,5", "1,234.5", "1 234,5", "12.345.678,9", "1.234.567", "1,234,567"].map((v) => numberInput(v))).toEqual(["1234.5", "1234.5", "1234.5", "12345678.9", "1234567", "1234567"]);
+    // Key by key, as the field hands back what it read so far.
+    const typed = (text: string) => [...text].reduce((shown, key) => numberInput(shown + key), "");
+    expect(["1.234,5", "1,234.5", "1234,5", "0,1234"].map(typed)).toEqual(["1234.5", "1234.5", "1234.5", "0.1234"]);
+    expect(["1.234.567,5", "1,234,567.5", "12.345.678,9"].map(typed)).toEqual(["1234567.5", "1234567.5", "12345678.9"]);
+    expect(["1234.56", "1234.567", "1234.5678"].map(typed)).toEqual(["1234.56", "1234.567", "1234.5678"]);
+    // One separator alone stays the decimal one, and a second one that follows no group of three is dropped.
+    expect(["1.234", "1,234", "0.123.4", "1.2.3"].map((v) => numberInput(v))).toEqual(["1.234", "1.234", "0.1234", "1.23"]);
+  });
   it("takes whole numbers only when decimals are off", () => {
     expect(numberInput("12.5", false)).toBe("125");
     expect(numberInput("-4", false)).toBe("4");

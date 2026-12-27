@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { collectionOf, PAYMENT_UNCHECKED_WAIT, PAYMENT_WAIT, pickupCollection, pickupPaymentOf, pickupWaitingFor, withPayment } from "./pickupReady";
 import { warehouseStates, type StateExtras, type StateRecord } from "./warehouseState";
-import { dangerousChange, dangerousNoticePayload, dangerousToTell } from "./gateDangerous";
+import { dangerousChange, dangerousNoticePayload, dangerousToTell, unNumberTold } from "./gateDangerous";
 import { pickupCollectionFromInput, readPickup } from "./pickupPin";
 import { liveOverrideRequest } from "./releaseProof";
 
@@ -100,6 +100,28 @@ describe("whom a save owes the word of dangerous goods (Review 5, M5)", () => {
     expect(dangerousToTell(null, { dangerousGoods: true, shipmentId: null })).toBeNull();
     expect(dangerousToTell(null, { dangerousGoods: null, shipmentId: "s1" })).toBeNull();
     expect(dangerousToTell({ dangerousGoods: true, shipmentId: "s1" }, { dangerousGoods: false, shipmentId: "s1" })).toBeNull();
+  });
+});
+
+// SHP-2575: the mark is told as it is set, before the gate can type the UN number.
+describe("a UN number typed after the mark was told", () => {
+  const marked = (unNumber: string, shipmentId: string | null = "s1") => ({ dangerousGoods: true, shipmentId, unNumber });
+
+  it("is told when filled in, and again when corrected, saying what it was", () => {
+    expect(dangerousToTell(marked(""), marked("UN1263 paint"))).toBe("s1");
+    expect(unNumberTold(marked(""), marked(" UN1263 paint "))).toBe("UN1263 paint");
+    expect(dangerousToTell(marked("UN1263"), marked("UN1993"))).toBe("s1");
+    expect(unNumberTold(marked("UN1263"), marked("UN1993"))).toBe("UN1993 (corrected, was UN1263)");
+  });
+
+  it("is not told again unchanged, taken out, or on a record of its own", () => {
+    expect(dangerousToTell(marked("UN1263"), marked("un 1263"))).toBeNull();
+    expect(dangerousToTell(marked("UN1263"), marked(""))).toBeNull();
+    expect(dangerousToTell(marked("", null), marked("UN1263", null))).toBeNull();
+  });
+
+  it("is told plainly to a shipment the record is linked to in the same save", () => {
+    expect(unNumberTold(marked("UN1263", null), marked("UN1993"))).toBe("UN1993");
   });
 });
 

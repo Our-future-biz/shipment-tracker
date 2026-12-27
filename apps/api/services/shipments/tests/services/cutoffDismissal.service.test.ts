@@ -5,7 +5,8 @@ const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const events = vi.hoisted(() => ({ factsOfKinds: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
-vi.mock("~encore/clients", () => ({ auth: { userLookup: vi.fn(async () => ({ users: [{ id: "m", name: "Eva Malá" }] })) } }));
+const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
+vi.mock("~encore/clients", () => ({ holidays, auth: { userLookup: vi.fn(async () => ({ users: [{ id: "m", name: "Eva Malá" }] })) } }));
 vi.mock("../../repositories/shipmentCutoffDismissal.repository", () => ({ shipmentCutoffDismissalRepository: repo }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({ shipmentTrackingEventRepository: events }));
@@ -69,6 +70,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   shipments.getByIdForCompany.mockResolvedValue(job({ siClosing: "2026-11-17" }));
   events.factsOfKinds.mockResolvedValue([]);
+  holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
   repo.createWithHistory.mockImplementation(async (values) => dismissal(values));
 });
 
@@ -112,12 +114,16 @@ describe("dismissing a missed cut-off", () => {
     expect(repo.createWithHistory).not.toHaveBeenCalled();
   });
 
-  it("dismisses a filing overdue since its time today, and AMS by the 4 days before the ETD when no deadline is typed", async () => {
+  it("dismisses a filing overdue since its time today, and AMS by the 4 working days before the ETD when no deadline is typed, the company's days off left out", async () => {
     shipments.getByIdForCompany.mockResolvedValue(job({ vgmClosing: "2026-11-18", vgmClosingTime: "10:00", ams: "Pending" }));
     await actions.dismiss(manager, SHIPMENT, { cutoff: "vgmClosing", reason: "Sent by phone" }, NOW);
     expect(repo.createWithHistory.mock.lastCall![0]).toMatchObject({ cutoff: "vgmClosing", cutoffDate: "2026-11-18" });
     await actions.dismiss(manager, SHIPMENT, { cutoff: "amsDeadline", reason: "Not a US job after all" }, NOW);
-    expect(repo.createWithHistory.mock.lastCall![0]).toMatchObject({ cutoff: "amsDeadline", cutoffDate: "2026-11-16" });
+    // ETD Fri 20 Nov: 19, 18, 16 and 13 Nov (the 17th is a public holiday).
+    expect(repo.createWithHistory.mock.lastCall![0]).toMatchObject({ cutoff: "amsDeadline", cutoffDate: "2026-11-13" });
+    holidays._internalHolidaysNational.mockResolvedValue({ dates: ["2026-11-16"] });
+    await actions.dismiss(manager, SHIPMENT, { cutoff: "amsDeadline", reason: "Not a US job after all" }, NOW);
+    expect(repo.createWithHistory.mock.lastCall![0]).toMatchObject({ cutoff: "amsDeadline", cutoffDate: "2026-11-12" });
   });
 
   it("refuses a cut-off that is not missed right now: due, done, or not on the job", async () => {

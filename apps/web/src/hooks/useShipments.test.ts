@@ -46,6 +46,13 @@ describe("what a shipment write leaves stale", () => {
     expect(masterJobs({ containers: [] })).toEqual({ queryKey: ["master-jobs"], refetchType: "active" });
   });
 
+  it("a date, direction or department that chooses the rates: the job's ČNB rates, asked for before the save (SHP-1403)", () => {
+    const stale = (data: Parameters<typeof invalidateAfterShipmentUpdate>[1]) => invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, data));
+    expect(stale({ actualArrival: "2026-12-10" })).toContainEqual(["fx", "job"]);
+    expect(stale({ department: "Road Department" })).toContainEqual(["fx", "job"]);
+    expect(stale({ vessel: "MSC ANNA" })).not.toContainEqual(["fx", "job"]);
+  });
+
   it("a new customer: the costs with their billing currency, and the invoice preview (OR30-1488)", () => {
     const keys = invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { customer: "Alfa", customerId: "c1" }));
     expect(keys).toEqual(expect.arrayContaining([["invoicing"], ["invoice-preview"]]));

@@ -165,15 +165,24 @@ export function quoteToCreateRequest(quoteNumber: string, data: SalesQuoteData, 
   return out;
 }
 
+const UN_NUMBER = /^\d{4}$/;
+const quoteUn = (adr: QuoteAdr): string => (adr.adrUn ?? "").trim().replace(/^UN\s*/i, "");
+
+/** The sentence for a UN number of the quote that stays behind (quoteAdr); null when there is none to say it of (SHP-0310). */
+export function unNumberLeftOut(data: SalesQuoteData): string | null {
+  const un = data.dangerous && data.adr ? quoteUn(data.adr) : "";
+  return !un || UN_NUMBER.test(un) ? null : `The UN number ${un} is not carried over to the shipment: a UN number has four digits.`;
+}
+
 /**
  * The ADR details a dangerous-goods quote names, as a shipment's cargo line takes them; undefined
  * when it names none. A UN number that is not four digits stays behind: the shipment would refuse it.
  */
 export function quoteAdr(data: SalesQuoteData): QuoteAdr | undefined {
   if (!data.dangerous || !data.adr) return undefined;
-  const un = (data.adr.adrUn ?? "").trim().replace(/^UN\s*/i, "");
+  const un = quoteUn(data.adr);
   const adr: QuoteAdr = {
-    adrUn: /^\d{4}$/.test(un) ? un : null,
+    adrUn: UN_NUMBER.test(un) ? un : null,
     adrClass: data.adr.adrClass?.trim() || null,
     adrPackingGroup: data.adr.adrPackingGroup ?? null,
     adrLimitedQuantity: data.adr.adrLimitedQuantity === true,

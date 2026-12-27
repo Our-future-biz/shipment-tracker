@@ -3,7 +3,7 @@ import { computeCargo, computeTotals } from "@/app/sales/_lib/salesQuote";
 import type { interfaces } from "@/lib/api/client";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 import { fmtMoney } from "@/lib/money";
-import { quotePreview, quoteToCreateRequest, shipmentToQuoteData } from "./quoteToShipment";
+import { quotePreview, quoteToCreateRequest, shipmentToQuoteData, unNumberLeftOut } from "./quoteToShipment";
 
 const NO_RATES = {} as ExchangeRates;
 type SalesQuoteData = Parameters<typeof quoteToCreateRequest>[1];
@@ -222,6 +222,11 @@ describe("quote ↔ shipment dangerous goods", () => {
     expect(bare.cargoDimensions).toBeUndefined();
     const badUn = quoteToCreateRequest("QCZ1", { dangerous: true, adr: { ...ADR, adrUn: "12" }, packages: [pallet] }, NO_RATES);
     expect(badUn.cargoDimensions?.[0]).toMatchObject({ adrUn: null, adrClass: "3" });
+    // And says so (SHP-0310): only of a number that stays behind.
+    expect(unNumberLeftOut({ dangerous: true, adr: { ...ADR, adrUn: "12" } })).toBe("The UN number 12 is not carried over to the shipment: a UN number has four digits.");
+    for (const data of [{ dangerous: true, adr: ADR }, { dangerous: true, adr: { ...ADR, adrUn: "" } }, { dangerous: false, adr: { ...ADR, adrUn: "12" } }, {}]) {
+      expect(unNumberLeftOut(data)).toBeNull();
+    }
   });
 
   it("takes nothing of ADR details left on a quote that is not dangerous", () => {

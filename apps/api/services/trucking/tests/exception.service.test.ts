@@ -41,6 +41,7 @@ vi.mock("../lib/users", () => ({ userName: vi.fn(async () => "Jana Nováková") 
 
 import { truckingConsignmentGet } from "../controllers/truckingConsignment.controller";
 import { avizaceService } from "../services/avizace.service";
+import { deliverDue } from "../services/truckingOutbox.service";
 import { exceptionService } from "../services/exception.service";
 import { consignmentService } from "../services/consignment.service";
 import { tariffRepository } from "../repositories/tariff.repository";
@@ -154,6 +155,8 @@ describe("avizace", () => {
     expect(store.outbox.filter((o) => o.kind === "delivery_advice")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ text: "By phone" }) })]);
     expect(d).toMatchObject({ avizaceNeeded: true, avizaceDone: true, avizace: { channel: "PHONE", contact: "Eva Nováková", by: "Jana Nováková" } });
     expect(eventsOf("avizace_recorded")).toHaveLength(1);
+    // The job is told at once, not by the next run of the outbox (SHP-1516).
+    expect(deliverDue).toHaveBeenCalledWith(c.id);
   });
 
   it("gives the job's timeline and the history the agreed window in Prague time", async () => {

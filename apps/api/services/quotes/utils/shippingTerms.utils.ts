@@ -6,10 +6,15 @@ import { isPlainObject } from "./quoteDocument.utils";
 
 export const SHIPPING_TERMS_FIRST = "Choose the Shipping terms template first (Shipping terms step): the quote can't be sent without it";
 
+/** What to do when there is no template to choose: a company starts with none for some freight modes (SHP-0306). */
+const termsMissing = (mode: string) => `If there is none for ${mode} yet, a manager adds one in Sales Settings, Terms & Conditions`;
+
 /** Why the quote can't move on for its Shipping terms; null once a template is chosen. */
 export function shippingTermsGateMessage(data: unknown): string | null {
   const name = isPlainObject(data) ? data.shippingTerms : undefined;
-  return typeof name === "string" && name.trim() ? null : SHIPPING_TERMS_FIRST;
+  if (typeof name === "string" && name.trim()) return null;
+  const mode = isPlainObject(data) && typeof data.serviceType === "string" ? data.serviceType.trim() : "";
+  return `${SHIPPING_TERMS_FIRST}. ${termsMissing(mode || "its freight mode")}`;
 }
 
 /**

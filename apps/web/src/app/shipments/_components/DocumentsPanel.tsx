@@ -13,7 +13,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadFailed } from "@/components/LoadFailed";
 import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
 import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
-import { fileToBase64, formatFileSize, tooLargeToSend } from "@/lib/files";
+import { EMPTY_FILE, fileToBase64, formatFileSize, tooLargeToSend } from "@/lib/files";
 import { useShipmentAttachments } from "@/hooks/useShipmentAttachments";
 import { documentTypeLabel, guessDocumentType } from "@/lib/documentTypes";
 import { ExtBadge } from "@/app/shipments/[jobNumber]/tabs/docsShared";
@@ -66,9 +66,9 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
     const failed: string[] = [];
     const guessed: string[] = [];
     for (const file of picked) {
-      const tooLarge = tooLargeToSend(file);
-      if (tooLarge) {
-        failed.push(`${file.name}: ${tooLarge}`);
+      const refusal = file.size === 0 ? EMPTY_FILE : tooLargeToSend(file);
+      if (refusal) {
+        failed.push(`${file.name}: ${refusal}`);
         continue;
       }
       const documentType = guessDocumentType(file.name);

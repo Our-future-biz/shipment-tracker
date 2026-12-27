@@ -10,7 +10,7 @@ import type { InputRef } from "antd";
 import dayjs from "dayjs";
 import { DEPARTMENT_FIELDS } from "@/lib/shipmentEditRule";
 import { CLEARABLE_DROPDOWNS, COLUMN_MAP, INCOTERM_FIELDS, SERVICE_NAME_HINTS, geoKindOf, getFilteredStatusOptions, incotermOptionsFor, splitDateTime } from "@/lib/columnConfig";
-import { GeoFlag, GeoSelect } from "@/components/GeoSelect";
+import { CountryFlag, GeoFlag, GeoSelect } from "@/components/GeoSelect";
 import { FadeText } from "@/components/FadeText";
 import { KeepTyped } from "@/components/KeepTyped";
 import { UserPicker } from "@/components/UserPicker";
@@ -194,6 +194,16 @@ export const ShipmentDetailsEditableContext = createContext(true);
  * the credit check is approved. Provided by the shipment page and per row by a grid.
  */
 export const ApprovedByLockedContext = createContext(false);
+
+/** Why Credit Check and Approved By are closed to a user once the credit check is approved (the server refuses the same). */
+const CREDIT_CHECK_LOCKED_HINT = "The credit check is approved: only a manager can change it";
+export const APPROVED_BY_LOCKED_HINT = "The credit check is approved: only a manager can change or delete this";
+/** Why Customer's Contact can't be picked on a job with no linked customer. */
+const NO_CUSTOMER_HINT = "Link the customer first";
+
+/** Said under a text box once it is full: the browser takes no more letters, and cuts a pasted text, without a word. */
+export const limitHint = (typed: string, maxLength: number | undefined): string =>
+  maxLength !== undefined && typed.length >= maxLength ? `At most ${maxLength} characters` : "";
 
 /** Whether the credit check around these cells is closed to this user: once approved, only a manager takes it back. */
 export const CreditCheckLockedContext = createContext(false);
@@ -397,7 +407,8 @@ export function EditableCell(props: EditableCellProps) {
   const approvedByLocked = useContext(ApprovedByLockedContext);
   const creditCheckLocked = useContext(CreditCheckLockedContext);
   if (props.lockedReason) return <EditableCellBody {...props} locked />;
-  if ((props.fieldKey === "approvedBy" && approvedByLocked) || (props.fieldKey === "creditCheck" && creditCheckLocked)) return <EditableCellBody {...props} locked />;
+  if (props.fieldKey === "approvedBy" && approvedByLocked) return <EditableCellBody {...props} locked lockedReason={APPROVED_BY_LOCKED_HINT} />;
+  if (props.fieldKey === "creditCheck" && creditCheckLocked) return <EditableCellBody {...props} locked lockedReason={CREDIT_CHECK_LOCKED_HINT} />;
   if (editable) return <EditableCellBody {...props} />;
   if (!DEPARTMENT_FIELDS.has(props.fieldKey)) return <EditableCellBody {...props} locked />;
   // A department's own field inside a read-only card: its picker isn't disabled with the card's.
@@ -424,10 +435,10 @@ function EditableCellBody({
   contactId: contactIdProp,
   emailSubject: emailSubjectProp,
   label: labelProp,
-  lockedReason,
+  lockedReason: lockedReasonProp,
   clearable = false,
   searchable = false,
-  locked = false,
+  locked: lockedProp = false,
 }: EditableCellProps & { locked?: boolean }) {
   const [editing, setEditing] = useState(false);
   // A contact cell stays open while its Add contact dialog is (the dialog takes the focus).
@@ -467,6 +478,11 @@ function EditableCellBody({
     [];
   const options = fieldKey === "status" ? offeredStatuses(columnOptions, cancelOk, value) : columnOptions;
   const original = value ?? "";
+  // With no linked customer and nobody stored there is nothing to pick or clear: the picker would open greyed, where
+  // it takes no focus and so never closes. A stored name can still be cleared.
+  const noCustomer = !lockedProp && isContact && !customerId && !original.trim();
+  const locked = lockedProp || noCustomer;
+  const lockedReason = lockedReasonProp ?? (noCustomer ? NO_CUSTOMER_HINT : undefined);
   // The value the edit was opened on. The shipment can be read again while the field is open: what the user
   // changed is judged by what they saw, so leaving the field untouched never puts the old value back.
   const openedOn = useRef(original);
@@ -508,6 +524,11 @@ function EditableCellBody({
   const stopEditing = () => {
     leaving();
     setEditing(false);
+  };
+
+  // A list closed by its arrow, with nothing picked, keeps the focus: no blur closes the editor, so this does, as Esc.
+  const closeWithList = (open: boolean) => {
+    if (!open && !addingContact) stopEditing();
   };
 
   const commit = (typed: string) => {
@@ -566,6 +587,8 @@ function EditableCellBody({
         onDoubleClick={locked ? undefined : startEditing}
         {...cellProps}
       >
+        {/* In the cards only: the list's columns have no room for it. */}
+        {geoKind && dateTimeBoxes && <CountryFlag kind={geoKind} value={original} className="mr-1.5 shrink-0" />}
         {multiline ? (
           // Address blocks keep their lines.
           <span className={textClass} style={textStyle}>
@@ -610,7 +633,8 @@ function EditableCellBody({
         )}
         {geoKind && <GeoFlag kind={geoKind} value={original} />}
         {isUser && hasValue && <UnlinkedPersonMark value={original} hint={locked ? "only the user in Handled By or Holiday Cover, or a manager, can pick one" : "double-click to pick one"} />}
-        {lockedReason && (
+        {/* A grid row says why on hover alone: a lock on every approved job would crowd its column. */}
+        {lockedReason && dateTimeBoxes && (
           <Tooltip title={lockedReason}>
             <LockOutlined className="ml-1.5 shrink-0 text-[11px] text-slate-400" aria-label={`Locked: ${lockedReason}`} />
           </Tooltip>
@@ -638,6 +662,7 @@ function EditableCellBody({
             const next = personChange(original, email);
             if (next !== null) onCommit(fieldKey, next, undefined, openedOn.current);
           }}
+          onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
       </div>
@@ -663,6 +688,7 @@ function EditableCellBody({
             setAddingContact(adding);
             if (!adding) setEditing(false);
           }}
+          onOpenChange={closeWithList}
           onBlur={() => {
             if (!addingContact) setEditing(false);
           }}
@@ -687,6 +713,7 @@ function EditableCellBody({
           className={PICKER_CLASS}
           value={original}
           onChange={(v) => commit(v)}
+          onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
       </div>
@@ -736,11 +763,15 @@ function EditableCellBody({
           // A Service Name, typed before it was a list, can still be emptied: cleared, it saves "" (review of system-23).
           allowClear={clearable || CLEARABLE_DROPDOWNS.has(fieldKey)}
           onChange={(v?: string) => commit(v ?? "")}
+          onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
       </div>
     );
   }
+
+  const full = limitHint(draft, col?.maxLength);
+  const fullNote = full && <div role="status" className="mt-1 text-[11px] leading-snug text-amber-700 whitespace-normal">{full}</div>;
 
   if (multiline) {
     return (
@@ -759,6 +790,7 @@ function EditableCellBody({
           }}
           onKeyDown={cancelOnEsc}
         />
+        {fullNote}
       </div>
     );
   }
@@ -789,6 +821,7 @@ function EditableCellBody({
         onKeyDown={cancelOnEsc}
       />
       {problem && <div role="alert" className="mt-1 text-[11px] leading-snug text-red-600 whitespace-normal">{problem}</div>}
+      {!problem && fullNote}
     </div>
   );
 }

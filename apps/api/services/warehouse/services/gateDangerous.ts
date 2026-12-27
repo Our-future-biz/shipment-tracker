@@ -68,14 +68,33 @@ export function dangerousChange(
  * goods, or null (Review 5, M5). The word goes with the mark being set on a linked record - and
  * also when a record already marked gets its shipment link (a walk-in marked DG and linked to its
  * job the next day), and when a record is made linked and marked (`before` is then nothing). Told
- * once: a later save of a record that stays marked and linked owes nothing.
+ * once, but for its UN number: the gate can type that only after the mark is set (and told), so a number
+ * filled in or corrected later is told as well (SHP-2575). Any other later save of a record that stays
+ * marked and linked owes nothing.
  */
-export function dangerousToTell(before: { dangerousGoods: boolean | null; shipmentId: string | null } | null, after: { dangerousGoods: boolean | null; shipmentId: string | null }): string | null {
+export function dangerousToTell(before: DangerousTold | null, after: DangerousTold): string | null {
   if (after.dangerousGoods !== true || !after.shipmentId) return null;
   const turnedOn = before?.dangerousGoods !== true;
   const newlyLinked = (before?.shipmentId ?? null) !== after.shipmentId;
-  return turnedOn || newlyLinked ? after.shipmentId : null;
+  return turnedOn || newlyLinked || newUnNumber(before?.unNumber, after.unNumber) ? after.shipmentId : null;
 }
+
+interface DangerousTold {
+  dangerousGoods: boolean | null;
+  shipmentId: string | null;
+  unNumber?: string;
+}
+
+const unKey = (un: string | undefined) => (un ?? "").replace(/\s+/g, "").toUpperCase();
+/** A UN number is there now that was not, or not this one (spaces and small letters are no other number). */
+const newUnNumber = (before: string | undefined, after: string | undefined) => unKey(after) !== "" && unKey(after) !== unKey(before);
+
+/** The UN number as the notice says it: a corrected one names the one told before it. */
+export const unNumberTold = (before: DangerousTold | null, after: DangerousTold): string => {
+  const [was, now] = [(before?.unNumber ?? "").trim(), (after.unNumber ?? "").trim()];
+  const corrected = before?.dangerousGoods === true && before.shipmentId === after.shipmentId && was !== "" && newUnNumber(was, now);
+  return corrected ? `${now} (corrected, was ${was})` : now;
+};
 
 /** The outbox payload that tells the shipment's people of dangerous goods found at the gate. */
 export const dangerousNoticePayload = (ref: string, unNumber: string): Record<string, string> => ({

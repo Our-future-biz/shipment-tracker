@@ -19,6 +19,8 @@ export const FX_KEYS = {
   runs: ["fx", "runs"] as const,
   ratesToday: ["fx", "rates-today"] as const,
   alerts: ["fx", "alerts"] as const,
+  /** Every job's rates. */
+  jobs: ["fx", "job"] as const,
   jobAll: (shipmentId: string) => ["fx", "job", shipmentId] as const,
   /** The job's dates are part of the key, so editing one refetches the rates. */
   job: (shipmentId: string, dates: string[]) => ["fx", "job", shipmentId, ...dates] as const,

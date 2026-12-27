@@ -133,6 +133,33 @@ export function readPickup(data: unknown): PickupData {
   };
 }
 
+const FILLED = ["haulier", "licensePlate", "driver"] as const;
+// The filled rows people typed, as text to compare: an empty row is only the page's place to type in.
+const typedRowsText = (rows: PickupRow[]) =>
+  JSON.stringify(rows.filter((r) => !r.source && FILLED.some((f) => r[f].trim())).map((r) => FILLED.map((f) => r[f].trim())));
+
+/**
+ * Whether the rows people typed changed since the page saving `rows` read them (`expected`) - to something
+ * other than what it saves. Rows of a Trucking trip and the PIN are not compared: neither is written by the save.
+ */
+export function pickupRowsChanged(stored: PickupRow[], expected: PickupRow[], rows: PickupRow[]): boolean {
+  const now = typedRowsText(stored);
+  return now !== typedRowsText(expected) && now !== typedRowsText(rows);
+}
+
+const WHEN = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Prague", day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" });
+/** " by Eva Clerk on 27/12/2026, 14:05": who and when, as far as each is known. */
+export function byAndWhen(by: string, at: string): string {
+  const day = new Date(at);
+  return `${by ? ` by ${by}` : ""}${Number.isNaN(day.getTime()) ? "" : ` on ${WHEN.format(day)}`}`;
+}
+
+/** Why no new PIN is made for a page that saw the PIN made at `seen` ("" for none): another was made meanwhile. Null when it may be. */
+export function pinMadeMeanwhile(stored: Pick<PickupData, "pinCreatedAt" | "pinCreatedBy">, seen: string | undefined): string | null {
+  if (seen === undefined || stored.pinCreatedAt === seen) return null;
+  return `A PIN was made meanwhile${byAndWhen(stored.pinCreatedBy, stored.pinCreatedAt)}, and it is the one that works. Make a new one only if that one is lost`;
+}
+
 /** A PIN is set (hashed, or plain from before hashing). */
 export const hasPickupPin = (p: { pin: string; pinHash: string }) => !!(p.pin || p.pinHash);
 

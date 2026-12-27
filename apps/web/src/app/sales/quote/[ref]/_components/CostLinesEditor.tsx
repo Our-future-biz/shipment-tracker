@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Input, InputNumber, Select } from "antd";
+import { SearchSelect } from "@/components/SearchSelect";
 import { SupplierPicker } from "@/components/SupplierPicker";
 import { PlusOutlined } from "@ant-design/icons";
 import type { ExchangeRates } from "@/lib/exchangeRates";
@@ -287,13 +288,12 @@ export function CostLinesEditor({
               return (
                 <tr key={lineKeys.keys[i]} className={lineWarn?.(i) ? "bg-amber-50" : undefined}>
                   <td className={LINE_TD_CLASS}>
-                    <Select
+                    <SearchSelect
                       size="small"
                       className="w-full"
                       aria-label="Service"
                       // Typing narrows the list ("oce" → Ocean freight), so nobody has to scroll for it;
                       // a charge is also found by what the trade calls it ("trucking" → haulage).
-                      showSearch
                       filterOption={chargeMatches}
                       // The charges of the quote's freight mode, whose names are longer than the column.
                       popupMatchSelectWidth={380}

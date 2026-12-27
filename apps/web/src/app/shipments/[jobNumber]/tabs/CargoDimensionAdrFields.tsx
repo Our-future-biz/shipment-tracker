@@ -27,6 +27,7 @@ const LABEL = "text-[13px] text-amber-800";
 export function CargoDimensionAdrFields({ line, onPatch, onCommit }: CargoDimensionAdrFieldsProps) {
   // A quote saved before may still hold "UN 1203": shown as its four digits (the server takes both).
   const unNumber = (line.adrUn ?? "").replace(/^UN\s*/i, "");
+  const badUnNumber = !!unNumber && !UN_NUMBER.test(unNumber.trim());
   const commitSoon = () => setTimeout(onCommit, 0);
 
   return (
@@ -40,11 +41,12 @@ export function CargoDimensionAdrFields({ line, onPatch, onCommit }: CargoDimens
           aria-label="UN number"
           // No maxLength: it would cut a pasted "UN 1203" to "UN 1" before the digits are taken.
           inputMode="numeric"
-          status={unNumber && !UN_NUMBER.test(unNumber.trim()) ? "error" : undefined}
+          status={badUnNumber ? "error" : undefined}
           value={unNumber}
           onChange={(e) => onPatch({ adrUn: e.target.value.replace(/\D/g, "").slice(0, 4) })}
           onBlur={onCommit}
         />
+        {badUnNumber && <span className="text-[12px] text-red-600">A UN number has four digits</span>}
       </label>
       <label className="flex items-center gap-1.5">
         <span className={LABEL}>Class</span>

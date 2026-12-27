@@ -1,4 +1,4 @@
-import { dimensionTotals, dimensionVolumePerPiece, num, roundFigure, shipmentDeclaredFigures, type CargoDimensionLine } from "@/lib/cargo";
+import { cargoContainers, dimensionTotals, dimensionVolumePerPiece, num, roundFigure, shipmentDeclaredFigures, type CargoDimensionLine } from "@/lib/cargo";
 import { figuresCompared, figuresDiffer, type CargoFigures } from "./RemeasureCompare";
 
 // The warehouse's saved remeasured lines (its job section's remeasure_rows: a JSON list of
@@ -139,18 +139,31 @@ export function remeasuredFigures(lines: RemeasuredLine[]): CargoFigures {
  * figure they lack - no kg per piece typed, the weight only in Total Weight - from its Pcs, Total
  * Weight and Total Volume, rounded as the remeasured figures are. Lacked by any line with pieces,
  * not only by all, the typed figure is the cargo's while one is typed: 1 × 600 kg and 1 piece
- * unweighed are not 600 kg of cargo when Total Weight says 1.2 t.
+ * unweighed are not 600 kg of cargo when Total Weight says 1.2 t. With none typed, the containers'
+ * Gross Weight or volume (SHP-0831).
  */
-export function shipmentCargoFigures(s: { cargoDimensions?: CargoDimensionLine[] | null; pcs?: string | null; totalWeightTons?: string | null; totalVolumeCbm?: string | null }): CargoFigures {
+export function shipmentCargoFigures(s: {
+  cargoDimensions?: CargoDimensionLine[] | null;
+  pcs?: string | null;
+  totalWeightTons?: string | null;
+  totalVolumeCbm?: string | null;
+  containers?: { id?: string | null; grossWeight: string; volume: string }[] | null;
+  freightMode?: string | null;
+}): CargoFigures {
   const lines = s.cargoDimensions ?? [];
   const t = dimensionTotals(lines);
   const typed = shipmentDeclaredFigures(s);
+  // Together, and only while every container says it: the sum of some is not the whole cargo's.
+  const ofContainers = (key: "grossWeight" | "volume") => {
+    const each = cargoContainers(s).map((c) => num(c[key]));
+    return each.every((n) => n > 0) ? each.reduce((sum, n) => sum + n, 0) : 0;
+  };
   const lacks = (perPiece: (l: CargoDimensionLine) => number) => lines.some((l) => num(l.pieces) > 0 && !(perPiece(l) > 0));
   const filled = (fromLines: number, fromTyped: number, perPiece: (l: CargoDimensionLine) => number) => (fromTyped > 0 && lacks(perPiece) ? fromTyped : fromLines || fromTyped);
   return roundedFigures({
     colli: t.pcs || num(typed.packages),
-    weightKg: filled(t.kg, num(typed.grossWeight), (l) => num(l.weightPerPcKg)),
-    volumeCbm: filled(t.m3, num(typed.volume), dimensionVolumePerPiece),
+    weightKg: filled(t.kg, num(typed.grossWeight) || ofContainers("grossWeight"), (l) => num(l.weightPerPcKg)),
+    volumeCbm: filled(t.m3, num(typed.volume) || ofContainers("volume"), dimensionVolumePerPiece),
   });
 }
 

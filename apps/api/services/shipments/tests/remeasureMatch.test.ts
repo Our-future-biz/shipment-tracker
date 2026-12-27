@@ -18,7 +18,7 @@ const warehouse = (figures: object) => JSON.stringify({ ...figures, comparedWith
 describe("shownCargo: the shipment as its page shows it", () => {
   it("takes the Pcs from the detail rows - containers first, then cargo items, then dimension lines - and the stored Pcs where they give none", () => {
     const stored = { pcs: "10", totalWeightTons: "1.2000", totalVolumeCbm: "5.0000" };
-    expect(shownCargo(stored, NO_ROWS)).toEqual({ pcs: "10", totalWeightTons: "1.2000", totalVolumeCbm: "5.0000", cargoDimensions: [] });
+    expect(shownCargo(stored, NO_ROWS)).toEqual({ pcs: "10", totalWeightTons: "1.2000", totalVolumeCbm: "5.0000", cargoDimensions: [], containers: [], freightMode: null });
     expect(shownCargo(stored, { ...NO_ROWS, dimensions: [line({ pieces: "7" })] }).pcs).toBe("7");
     expect(shownCargo(stored, { ...NO_ROWS, items: [item()], dimensions: [line()] }).pcs).toBe("8");
     expect(shownCargo(stored, { containers: [box()], items: [item()], dimensions: [line()] }).pcs).toBe("12");
@@ -31,9 +31,17 @@ describe("shownCargo: the shipment as its page shows it", () => {
   });
 
   it("keeps Total Weight and Total Volume as stored, and nothing for a field the row did not carry", () => {
-    expect(shownCargo({}, NO_ROWS)).toEqual({ pcs: null, totalWeightTons: null, totalVolumeCbm: null, cargoDimensions: [] });
+    expect(shownCargo({}, NO_ROWS)).toEqual({ pcs: null, totalWeightTons: null, totalVolumeCbm: null, cargoDimensions: [], containers: [], freightMode: null });
     const dims = [line()];
-    expect(shownCargo({ totalWeightTons: "2.0000", totalVolumeCbm: null }, { ...NO_ROWS, dimensions: dims })).toEqual({ pcs: "10", totalWeightTons: "2.0000", totalVolumeCbm: null, cargoDimensions: dims });
+    expect(shownCargo({ totalWeightTons: "2.0000", totalVolumeCbm: null }, { ...NO_ROWS, dimensions: dims })).toEqual({ pcs: "10", totalWeightTons: "2.0000", totalVolumeCbm: null, cargoDimensions: dims, containers: [], freightMode: null });
+  });
+});
+
+describe("the containers' figures (SHP-0831)", () => {
+  it("fill in the weight a cargo line lacks, so Alerts judge as the Warehouse tab does", () => {
+    const dims = [line({ pieces: "1", weightPerPcKg: "600", heightCm: "100" }), line({ pieces: "1", weightPerPcKg: "", heightCm: "100" })];
+    const shown = shownCargo({ freightMode: "Sea Freight" }, { containers: [box({ packages: "2", grossWeight: "1200", volume: "" })], items: [], dimensions: dims });
+    expect(matchesNow(shown, JSON.stringify({ colli: 2, weightKg: 1200, volumeCbm: 2, comparedWith: "dimensions" }))).toBe(true);
   });
 });
 

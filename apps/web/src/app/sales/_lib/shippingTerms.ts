@@ -77,6 +77,12 @@ const MODE_WORDS: Record<string, RegExp> = {
 };
 const DIRECTION_WORDS: Record<string, RegExp> = { Export: /\bexport\b/i, Import: /\bimport\b/i };
 
+/** Whether no template names the quote's freight mode, so there may be none to choose yet (SHP-0306); false before the mode is known. */
+export function noTemplateForMode(data: Pick<SalesQuoteData, "serviceType">, templates: readonly Pick<TermsTemplate, "name">[]): boolean {
+  const mode = data.serviceType ? MODE_WORDS[data.serviceType] : undefined;
+  return !!mode && !templates.some((t) => mode.test(t.name));
+}
+
 /**
  * The template made for the quote's freight mode, where there is exactly one: its name names the
  * mode, and the quote's direction or none ("FCL EXPORT" for a Sea FCL export). Chosen for a quote

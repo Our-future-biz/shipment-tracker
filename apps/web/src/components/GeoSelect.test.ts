@@ -15,6 +15,13 @@ describe("codedOption", () => {
     expect(text.indexOf("CNPVG")).toBeLessThan(text.indexOf("Shanghai Pudong"));
     expect(text).toContain("Shanghai Shi, CN");
   });
+
+  it("leads with the country's flag, and leaves no gap for a country not known", () => {
+    const flagged = renderToStaticMarkup(codedOption("CNPVG", "Shanghai", "CN", "CN").label as ReactElement);
+    expect(flagged.indexOf("🇨🇳")).toBeGreaterThan(-1);
+    expect(flagged.indexOf("🇨🇳")).toBeLessThan(flagged.indexOf("CNPVG"));
+    expect(renderToStaticMarkup(codedOption("XZABC", "High seas", "", "XZ").label as ReactElement)).not.toContain("aria-hidden");
+  });
 });
 
 // SA30-0738: "PORT OF HALIFAX, CANADA" stood in the closed box as its search word, "HALIFAX".

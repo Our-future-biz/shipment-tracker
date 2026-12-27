@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CostLine, SalesQuoteData } from "./types";
 import type { QuoteTotals } from "./salesQuote";
 import { chargeBasis } from "@/lib/chargeBasis";
-import { baseRef, computeCargo, fxClause as fxClauseOf, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, closedQuoteText, isDraftQuote, containerPricesNotice, chargesMinimumWm } from "./salesQuote";
+import { baseRef, computeCargo, fxClause as fxClauseOf, cyAtDestination, cyAtOrigin, cyTermsOf, fxNote, ratesStoredWhen, hasReefer, isReeferType, reeferMissing, followStored, followUpLines, quoteProfitIn, quoteFamily, lineRate, revisionRoot, routingMissing, routingNeeds, withLineBasis, withRate, withBasis, basisChangeNote, basisMismatches, basisOffered, basisUnits, computeTotals, isAirQuote, perBasisText, CONTAINER_UNIT, KG_UNIT, WM_UNIT, type SalesQuote, closedQuoteText, isDraftQuote, containerPricesNotice, chargesMinimumWm } from "./salesQuote";
 
 const quote = (quoteNumber: string): SalesQuote => ({ quoteNumber }) as SalesQuote;
 
@@ -180,7 +180,7 @@ describe("fxNote", () => {
   const totals = (over: Partial<QuoteTotals> = {}): QuoteTotals => ({
     currency: "EUR", selling: 0, buying: 0, profit: 0, margin: null,
     missingRates: [], missingSellingRates: [], missingBuyingRates: [],
-    roePct: 102, fixingDate: "2026-10-23", fxLocked: false, lockedAt: null,
+    roePct: 102, fixingDate: "2026-10-23", fxLocked: false, lockedAt: null, storedWhen: "sent",
     ...over,
   } as QuoteTotals);
 
@@ -194,6 +194,14 @@ describe("fxNote", () => {
     expect(fxNote(totals({ fxLocked: true, lockedAt: "2026-10-24T08:00:00Z" }))).toBe(
       "Totals in EUR based on 2% adjustment of the ČNB rates of 23.10.2026 — stored when the quote was sent 24.10.2026.",
     );
+  });
+
+  it("says won on a quote that became Won without being sent (SHP-0304)", () => {
+    expect(ratesStoredWhen({ decidedAt: "2026-12-14T08:00:00Z" })).toBe("won");
+    expect(ratesStoredWhen({ sentAt: "2026-12-10T08:00:00Z", decidedAt: "2026-12-14T08:00:00Z" })).toBe("sent");
+    // Nothing says it was decided: sent, as before the sending kept its time.
+    expect(ratesStoredWhen({})).toBe("sent");
+    expect(fxNote(totals({ fxLocked: true, lockedAt: "2026-12-14T08:00:00Z", storedWhen: "won" }))).toContain("— stored when the quote was won 14.12.2026.");
   });
 });
 

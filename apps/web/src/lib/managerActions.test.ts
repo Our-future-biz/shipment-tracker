@@ -14,6 +14,7 @@ import {
   handOverRequest,
   handOverResultText,
   handOverTarget,
+  handledByOfAll,
   handledByJobsHref,
   handledByWarning,
   nextWorkingDay,
@@ -71,6 +72,15 @@ describe("handOverPreview", () => {
     expect(rows[1]).toMatchObject({ handledBy: null, holidayCover: { from: "petr@firma.cz", to: "" } });
     expect(handOverChanging(rows)).toBe(2);
     expect(handOverChanging(handOverPreview([job()], { handledBy: "jan@firma.cz", holidayCover: null }))).toBe(0);
+  });
+});
+
+describe("handledByOfAll", () => {
+  it("is the one person every job is Handled By already, however stored - and nobody when they differ", () => {
+    expect(handledByOfAll([job(), job({ id: "s2", handledBy: "JAN@firma.cz — Jan Novák" })])).toBe("jan@firma.cz");
+    expect(handledByOfAll([job(), job({ id: "s2", handledBy: "eva@firma.cz" })])).toBe("");
+    expect(handledByOfAll([job(), job({ id: "s2", handledBy: "" })])).toBe("");
+    expect(handledByOfAll([])).toBe("");
   });
 });
 

@@ -880,9 +880,8 @@ describe("the Invoicing page's lists (User Council B4 / Q9)", () => {
 });
 
 describe("what Needs Attention reads", () => {
-  const RANGE = { from: "2026-11-18", until: "2026-11-23", passedSince: "2026-11-11", etdSince: "2026-11-17" };
+  const RANGE = { from: "2026-11-18", until: "2026-11-23", passedSince: "2026-11-11", etdSince: "2026-11-17", filedEtdUntil: "2026-11-27" };
   const col = (name: string) => `"shipment"."${name}"`;
-  const fourDaysBeforeEtd = `(${col("estimated_departure")} - 4)`;
 
   it("reads the company's active jobs with a plain date ahead in the two windows, or - on a job that has not left - a cut-off date in them, or one that passed while the ETD is not before etdSince, or lately with no ETD", async () => {
     await shipmentRepository.needsAttentionCandidates(COMPANY, RANGE, 2001);
@@ -893,16 +892,17 @@ describe("what Needs Attention reads", () => {
     const plain = ["cargo_readiness_date", "pickup_date", "estimated_departure", "estimated_arrival", "eta_warehouse", "planned_delivery_date"].map(col);
     // No status is asked: whether a cut-off's work is done is the rule's to say.
     const typed = ["closing_date", "vgm_closing", "si_closing", "ams_deadline", "isf_deadline"].map(col);
-    const cutoffs = [...typed, fourDaysBeforeEtd];
     // Left is an ATD, an ATA or an actual delivery: such a job has no cut-off.
     const notLeft = `${col("actual_departure")} IS NULL AND ${col("actual_arrival")} IS NULL AND ${col("actual_delivery_date")} IS NULL`;
     // A passed cut-off counts while "ETD passed, no ATD" may not have taken over: the ETD not before etdSince ...
-    const passedBeforeEtd = `(${col("estimated_departure")} >= ?::date AND (${cutoffs.map(passed).join(" OR ")}))`;
+    const passedBeforeEtd = `(${col("estimated_departure")} >= ?::date AND (${typed.map(passed).join(" OR ")}))`;
+    // An AMS / ISF with no deadline typed is due working days before the ETD: the ETD says so, ahead or passed.
+    const filingDue = `${col("estimated_departure")} BETWEEN ?::date AND ?::date`;
     // ... and with no ETD only for the days the rule keeps it: the typed dates, each within them.
     const passedLately = `(${col("estimated_departure")} IS NULL AND (${typed.map((date) => `(${date} >= ?::date AND ${date} < ?::date)`).join(" OR ")}))`;
     expect(sql.replace(/\$\d+/g, "?")).toBe(
       `(${LIVE.replace("$1", "?")} and "shipment"."invoicing_status" IS DISTINCT FROM 'Invoiced' AND "shipment"."status" IS DISTINCT FROM ? and ` +
-        `((${plain.map(ahead).join(" OR ")}) OR (${notLeft} AND ((${cutoffs.map(ahead).join(" OR ")}) OR ${passedBeforeEtd} OR ${passedLately}))))`,
+        `((${plain.map(ahead).join(" OR ")}) OR (${notLeft} AND ((${typed.map(ahead).join(" OR ")}) OR ${passedBeforeEtd} OR ${filingDue} OR ${passedLately}))))`,
     );
     // Every day is a parameter of the rule's (lib/needsAttention candidateRange) - never the database's today.
     expect(sql).not.toContain("now()");
@@ -911,9 +911,11 @@ describe("what Needs Attention reads", () => {
       COMPANY,
       "Cancelled Shipment",
       ...pairs,
-      ...pairs,
+      ...pairs.slice(2),
       RANGE.etdSince,
-      ...Array.from({ length: 6 }, () => RANGE.from),
+      ...Array.from({ length: 5 }, () => RANGE.from),
+      RANGE.etdSince,
+      RANGE.filedEtdUntil,
       ...Array.from({ length: 5 }, () => [RANGE.passedSince, RANGE.from]).flat(),
     ]);
   });

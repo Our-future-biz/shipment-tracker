@@ -500,6 +500,10 @@ export function CustomsTab({
     if (!q) return attachments;
     return attachments.filter((d) => (d.fileName ?? "").toLowerCase().includes(q));
   }, [attachments, search]);
+  // The search finds none of the files these lists hold, in any of them: said once, in the first card (SHP-1916).
+  const tabGroups = customsTabGroups(isDangerousShipment(shipment), attachments.map((a) => a.documentType));
+  const inTheTab = (d: { documentType: string }) => tabGroups.includes(documentGroupOf(d.documentType));
+  const nothingMatches = attachments.some(inTheTab) && !matching.some(inTheTab);
 
   return (
     <div className="flex flex-col gap-3">
@@ -618,10 +622,13 @@ export function CustomsTab({
           <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} dangerous={isDangerousShipment(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
         </section>
       )}
-      {section !== "details" && customsTabGroups(isDangerousShipment(shipment), attachments.map((a) => a.documentType)).map((group, index) => {
+      {section !== "details" && tabGroups.map((group, index) => {
         const inGroup = (d: { documentType: string }) => documentGroupOf(d.documentType) === group;
         const documents = attachments.filter(inGroup);
         const filtered = matching.filter(inGroup);
+        // A card whose files the search all hides is left out; the first one stays, as it holds the search.
+        const hiddenBySearch = documents.length > 0 && filtered.length === 0;
+        if (hiddenBySearch && index > 0) return null;
         // The commercial and the customs documents are approved or declined; shipping ones are not.
         const reviewed = group.types.some(isReviewedDocumentType);
         // A table that is not reviewed has no Customs review column at all.
@@ -883,14 +890,14 @@ export function CustomsTab({
               </table>
 
               {/* .empty */}
-              {filtered.length === 0 && (
+              {filtered.length === 0 && (!hiddenBySearch || nothingMatches) && (
                 <div className="px-4 py-9 text-center text-slate-400 text-[13px]">
                   {/* While the files are on their way, not "No … yet" (user council x2). */}
                   {documents.length === 0 && documentsLoading
                     ? "Loading documents…"
                     : documents.length === 0 && documentsFailed
                     ? <LoadFailed what="the documents" error={apiErrorMessage(documentsError)} onRetry={() => void reloadDocuments()} />
-                    : documents.length === 0
+                    : documents.length === 0 && !(index === 0 && nothingMatches)
                     ? `No ${group.title.toLowerCase()} yet — files marked ${group.types.map(documentTypeLabel).join(" or ")} in the Documents tab show up here.`
                     : `No file matches “${search}”.`}
                 </div>

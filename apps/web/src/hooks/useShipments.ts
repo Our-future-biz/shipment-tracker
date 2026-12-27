@@ -6,6 +6,7 @@ import { useIsMutating, useQuery, useMutation, useQueryClient, type QueryClient 
 import { invalidateQuoteLists } from "./useSalesQuotes";
 import { NEEDS_ATTENTION_KEY } from "./useShipmentsNeedingAttention";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
+import { FX_KEYS } from "./useFx";
 import { invoicingKeys } from "./useInvoicing";
 import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
@@ -214,6 +215,9 @@ export function invalidateCoLoadingViews(queryClient: QueryClient, movesBox: boo
   queryClient.invalidateQueries({ queryKey: CO_LOADING_KEY, refetchType: movesBox ? "active" : "none" });
 }
 
+/** What chooses a job's ČNB rates on the server: its dates, its direction and its department (costsRows jobFxDates). */
+const RATE_FIELDS = ["tradeDirection", "department", "estimatedArrival", "estimatedDeparture", "actualArrival", "actualDeparture", "plannedDeliveryDate", "actualDeliveryDate"] as const;
+
 /**
  * What a saved (or refused) shipment edit leaves stale. The shipments are read again once the last
  * pending write is done: a refetch between two queued writes would show the first one's data over
@@ -231,6 +235,9 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
     queryClient.invalidateQueries({ queryKey: invoicingKeys.all });
     queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.previewAll });
   }
+  // The page asks for the rates of the new day as soon as it is typed, before it is saved: that answer can still be
+  // the old day's, and Costs kept it until a reload (SHP-1403).
+  if (RATE_FIELDS.some((field) => data[field] !== undefined)) queryClient.invalidateQueries({ queryKey: FX_KEYS.jobs });
   // A sales quote remembers the shipment that carries its number.
   if (data.salesNumber !== undefined) invalidateQuoteLists(queryClient);
   // Only an import has Import Instructions (hooks/useImportInstructions).

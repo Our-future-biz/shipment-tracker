@@ -17,7 +17,7 @@ export const shipmentCutoffDismissalTable = pgTable(
     shipmentId: uuid("shipment_id").notNull(),
     // Which cut-off, by the shared rule's key.
     cutoff: text("cutoff").$type<CutoffKey>().notNull(),
-    // The date the cut-off had when it was dismissed (for AMS / ISF with no deadline typed: 4 days before the ETD).
+    // The date the cut-off had when it was dismissed (for AMS / ISF with no deadline typed: 4 working days before the ETD).
     cutoffDate: date("cutoff_date", { mode: "string" }).notNull(),
     reason: text("reason").notNull(),
     // Who dismissed it, as named then.

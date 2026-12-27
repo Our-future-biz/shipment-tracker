@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Alert, App, Input, Select, Checkbox, Tooltip, Modal, Popover, type InputRef } from "antd";
+import { Alert, App, Input, Checkbox, Tooltip, Modal, Popover, type InputRef } from "antd";
 import { RemeasureCostsNotice } from "./RemeasureCostsNotice";
+import { SearchSelect } from "@/components/SearchSelect";
 import { RemeasureNotToldNotice } from "@/components/finance/RemeasureNotToldNotice";
 import { ChargesToBillCard } from "@/components/finance/ChargesToBillCard";
 import { ReweighCostsNotice } from "@/components/finance/ReweighCostsNotice";
@@ -1026,7 +1027,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 const realCost = lockedField(realCostLocked);
                 // Why the row is as it is; its Real Cost cell says it too, beside its own mark (N3).
                 const rowTitle = billed
-                  ? `Billed: the buying costs stay as they are until the invoice is credited${invoicePaid ? "" : " - a supplier's invoice number can still be filled in, and with it its real cost while the line has none, until that supplier invoice is approved"}`
+                  ? `Billed: the buying costs stay as they are until the invoice is credited${invoicePaid ? ". Its supplier invoice is marked paid too: the real cost, invoice number and vendor also need the payment taken back on Finance → Accounts Payable" : " - a supplier's invoice number can still be filled in, and with it its real cost while the line has none, until that supplier invoice is approved"}`
                   : invoicePaid
                     ? "On a supplier invoice marked paid: its real cost, invoice number and vendor stay as paid until the payment is taken back on Finance → Accounts Payable"
                     : locked ? "Double-click to edit" : undefined;
@@ -1040,13 +1041,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   {...rowKeys(r.id, locked)}
                 >
                   <td className={CELL}>
-                    <Select
+                    <SearchSelect
                       value={r.category || undefined}
                       placeholder="—"
                       variant="borderless"
                       className={`${CATEGORY_SELECT}${locked || fromQuote ? ` ${CATEGORY_SELECT_LOCKED}` : ""}`}
                       options={ownDirectionFirst(chargeOptions(r.category, shipment.freightMode), shipment.tradeDirection)}
-                      showSearch
                       optionFilterProp="label"
                       popupMatchSelectWidth={380}
                       open={locked || fromQuote ? false : undefined}
@@ -1420,13 +1420,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     />
                   </td>
                   <td className={CELL}>
-                    <Select
+                    <SearchSelect
                       value={r.category || undefined}
                       placeholder="—"
                       variant="borderless"
                       className={`${CATEGORY_SELECT}${locked ? ` ${CATEGORY_SELECT_LOCKED}` : ""}`}
                       options={ownDirectionFirst(chargeOptions(r.category, shipment.freightMode), shipment.tradeDirection)}
-                      showSearch
                       optionFilterProp="label"
                       popupMatchSelectWidth={380}
                       open={locked ? false : undefined}

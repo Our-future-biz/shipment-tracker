@@ -18,7 +18,7 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { ResizableTh } from "@/components/ResizableTh";
 import { EMPTY_STATE, LABEL_TEXT } from "@/styles/ui";
 import { CARD_BODY_PADDED, MasterJobCard } from "./MasterJobFields";
-import { afterSave, blankContainer, containersSave, draftChanged, draftOf, isUntouched, rebaseDraft, type ContainersSave, type DraftContainer } from "../_lib/containerDraft";
+import { afterSave, blankContainer, containersSave, containersSavedText, draftChanged, draftOf, isUntouched, rebaseDraft, type ContainersSave, type DraftContainer } from "../_lib/containerDraft";
 import { LOCKED_CONTROL, LOCKED_INPUT, LOCKED_ROW, OPEN_ROW_ATTR, lockOnEnter, openOnKey, useOpenRow } from "../_lib/rowLock";
 
 interface MasterJobContainersProps {
@@ -167,7 +167,7 @@ function ContainersCard({ id, fromShipments, containers, shipments, onSave }: Ma
     try {
       await onSave(save);
       setEdit((e) => ({ ...e, ...afterSave(e.rows, sent, save) }));
-      message.success("Containers saved and copied to the shipments");
+      message.success(containersSavedText(save.containers));
     } catch (err) {
       message.error(`Saving the containers failed: ${apiErrorMessage(err)}`);
     } finally {

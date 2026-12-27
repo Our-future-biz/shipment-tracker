@@ -7,7 +7,7 @@ import { useDebounced } from "@/hooks/useDebounced";
 import { useAirportSearch, usePlaceSearch, useRecordPlacePick, useTerminalSearch } from "@/hooks/usePlaceSearch";
 import { COUNTRIES } from "@/lib/countries";
 import { airportWhere, inlandWhere, placeWhere, terminalWhere, whereOfCode } from "@/lib/placeWhere";
-import { countryCodeOf, countryLabel, countryMatches, countryValue, isUnmatched, placeCodeOf, UNMATCHED_HINT, type GeoKind } from "@/lib/places";
+import { countryCodeOf, countryFlag, countryLabel, countryMatches, countryOfValue, countryValue, isUnmatched, placeCodeOf, UNMATCHED_HINT, type GeoKind } from "@/lib/places";
 
 const COUNTRY_OPTIONS = COUNTRIES.map((c) => ({ code: c.code, label: countryLabel(c.code) }));
 
@@ -24,6 +24,8 @@ interface GeoSelectProps {
   /** The stored form: "Hamburg (DEHAM)", "Germany (DE)" or "DE"; "" when cleared. */
   onChange: (value: string) => void;
   onBlur?: () => void;
+  /** Told when the list opens and closes. */
+  onOpenChange?: (open: boolean) => void;
   autoFocus?: boolean;
   defaultOpen?: boolean;
   size?: "small" | "middle" | "large";
@@ -47,9 +49,21 @@ interface GeoSelectProps {
   "aria-label"?: string;
 }
 
+/** A country's flag, as the customer pages show it; nothing for a country not known. */
+function Flag({ country, className }: { country: string | null | undefined; className?: string }) {
+  const flag = countryFlag(country);
+  return flag ? (
+    <span aria-hidden className={className}>
+      {flag}
+    </span>
+  ) : null;
+}
+
 interface GeoOption {
   value: string;
   label: ReactNode;
+  /** The browser's hint, for a label that is no plain text. */
+  title?: string;
   code?: string;
   /** where it is, as the list says it at the side */
   where?: string;
@@ -57,12 +71,14 @@ interface GeoOption {
 
 // A place, airport or terminal: its code first, then its name, and where it is at the side. The code
 // leads so a long name cut by the list never hides it (user council O1 / S10, owner's answer Q3).
-export const codedOption = (code: string, name: string, where: string): GeoOption => ({
+// `country`: its two letters, for the flag before the code; none for one that has no flag.
+export const codedOption = (code: string, name: string, where: string, country?: string): GeoOption => ({
   value: `${name} (${code})`,
   where,
   label: (
     <span className="flex items-baseline justify-between gap-2">
       <span className="truncate">
+        <Flag country={country} className="mr-1.5" />
         <span className="font-medium">{code}</span> <span className="text-slate-400">-</span> {name}
       </span>
       <span className="shrink-0 text-xs text-slate-400 truncate max-w-[40%]">{where}</span>
@@ -101,6 +117,7 @@ export function GeoSelect({
   value,
   onChange,
   onBlur,
+  onOpenChange,
   autoFocus,
   defaultOpen,
   size = "middle",
@@ -154,17 +171,27 @@ export function GeoSelect({
 
   const options = useMemo((): (GeoOption | { label: ReactNode; options: GeoOption[] })[] => {
     if (kind !== "place") {
-      return COUNTRY_OPTIONS.map((c) => ({ value: countryValue(c.code, kind), label: c.label, code: c.code }));
+      return COUNTRY_OPTIONS.map((c) => ({
+        value: countryValue(c.code, kind),
+        label: (
+          <>
+            <Flag country={c.code} className="mr-1.5" />
+            {c.label}
+          </>
+        ),
+        title: c.label,
+        code: c.code,
+      }));
     }
-    const found: GeoOption[] = (places.data?.places ?? []).map((p) => codedOption(p.code, p.name, placeWhere(p)));
+    const found: GeoOption[] = (places.data?.places ?? []).map((p) => codedOption(p.code, p.name, placeWhere(p), p.countryCode));
     // Only the kinds this field offers: a search turned off still hands back what an earlier field
     // of another kind cached for the same text.
-    const airportOptions = (airports ? (airportList.data?.airports ?? []) : []).map((a) => codedOption(a.code, a.name, airportWhere(a)));
-    const terminalOptions = (terminals ? (terminalList.data?.terminals ?? []) : []).map((t) => codedOption(t.code, t.name, terminalWhere(t)));
-    const inlandOptions = (terminals ? (terminalList.data?.inland ?? []) : []).map((t) => codedOption(t.code, t.name, inlandWhere(t)));
+    const airportOptions = (airports ? (airportList.data?.airports ?? []) : []).map((a) => codedOption(a.code, a.name, airportWhere(a), a.countryCode));
+    const terminalOptions = (terminals ? (terminalList.data?.terminals ?? []) : []).map((t) => codedOption(t.code, t.name, terminalWhere(t), t.countryCode));
+    const inlandOptions = (terminals ? (terminalList.data?.inland ?? []) : []).map((t) => codedOption(t.code, t.name, inlandWhere(t), t.countryCode));
     // Keep the current place listed so the box shows it before anything is searched.
     const listed = [...airportOptions, ...terminalOptions, ...inlandOptions, ...found].some((o) => o.value === current);
-    const pinned: GeoOption[] = !debounced && current && !unmatched && !listed ? [{ value: current, label: <>{current}</> }] : [];
+    const pinned: GeoOption[] = !debounced && current && !unmatched && !listed ? [{ value: current, label: <><Flag country={countryOfValue(kind, current)} className="mr-1.5" />{current}</> }] : [];
     if (!airports && !terminals) return [...pinned, ...found];
     // By air airports, by sea container yards, and places in groups, so either kind of code can be picked.
     return [...pinned, ...optionGroups({ airports: airportOptions, terminals: terminalOptions, inland: inlandOptions, places: found }, placesFirst)];
@@ -196,7 +223,10 @@ export function GeoSelect({
       placeholder={unmatched ? current : (placeholder ?? (kind === "place" ? placePrompt(airports, terminals) : "Choose a country"))}
       value={selected}
       searchValue={shownSearch(search, unmatched, open)}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        onOpenChange?.(next);
+      }}
       onSearch={onSearch}
       options={options}
       labelRender={
@@ -241,6 +271,18 @@ function searchTextOf(text: string): string {
   return (text.split(/[,;/(]/)[0] ?? text)
     .replace(/^port\s+of\s+/i, "")
     .trim();
+}
+
+/** The flag beside a stored place or country. An airport is stored by its IATA code, which names no country: asked by that code. */
+export function CountryFlag({ kind, value, className }: { kind: GeoKind; value?: string | null; className?: string }) {
+  const code = kind === "place" ? placeCodeOf(value) : null;
+  if (code && /^[A-Z]{3}$/.test(code)) return <AirportFlag code={code} className={className} />;
+  return <Flag country={countryOfValue(kind, value)} className={className} />;
+}
+
+function AirportFlag({ code, className }: { code: string; className?: string }) {
+  const { data } = useAirportSearch(code);
+  return <Flag country={data?.airports.find((a) => a.code === code)?.countryCode} className={className} />;
 }
 
 /** The warning shown next to a place or country that is not from the database. */

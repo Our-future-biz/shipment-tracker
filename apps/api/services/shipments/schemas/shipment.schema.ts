@@ -151,7 +151,7 @@ export const shipmentTable = pgTable(
     vgmClosingTime: text("vgm_closing_time").notNull().default(""),
     siClosingTime: text("si_closing_time").notNull().default(""),
     // AMS / ISF filing deadlines as the carrier gives them; without one, Needs Attention
-    // counts 4 days before departure.
+    // counts 4 working days before departure.
     amsDeadline: date("ams_deadline", { mode: "string" }),
     amsDeadlineTime: text("ams_deadline_time").notNull().default(""),
     isfDeadline: date("isf_deadline", { mode: "string" }),

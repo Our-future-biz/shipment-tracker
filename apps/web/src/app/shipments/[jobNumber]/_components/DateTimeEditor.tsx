@@ -6,7 +6,7 @@ import { CheckOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { KeepTyped } from "@/components/KeepTyped";
 import { joinDateTime, splitDateTime } from "@/lib/columnConfig";
-import { DATE_INPUT_FORMATS, TIME_NEEDS_DATE, leavesEditor, resolveDateTime, typedDateNotSaved, yearOutOfReach } from "./typedDate";
+import { DATE_INPUT_FORMATS, TIME_NEEDS_DATE, leavesEditor, parseTypedDay, resolveDateTime, timeForDay, typedDateNotSaved, yearOutOfReach } from "./typedDate";
 
 const DATE_LABEL = "Date";
 const TIME_LABEL = "Time (optional)";
@@ -23,13 +23,14 @@ interface Props {
 
 /**
  * A date with an optional exact time (closings, AMS / ISF deadlines). Picking the day opens the
- * time; the time may stay empty. Saved by ✓, Enter, Tab out of it or a click elsewhere, as a date alone is
+ * time; the time may stay empty, and another day empties the stored one (timeForDay). Saved by ✓, Enter, Tab out of it or a click elsewhere, as a date alone is
  * (mock council S1-04); Escape leaves it as it was.
  * A typed date or time that can't be read keeps the editor open and says how to type it (user
  * council O4): saving the old value instead would let a corrected cut-off look saved.
  */
 export function DateTimeEditor({ value, onCommit, onCancel, className, label = DATE_LABEL }: Props) {
-  const initial = splitDateTime(value);
+  // The value the editor was opened on: the job read again meanwhile moves neither its day nor its time.
+  const [initial] = useState(() => splitDateTime(value));
   const [date, setDateState] = useState<Dayjs | null>(initial.date && dayjs(initial.date).isValid() ? dayjs(initial.date) : null);
   const [time, setTimeState] = useState(initial.time);
   // What the editor would save with nothing changed in it.
@@ -46,6 +47,13 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
   // The box's own text can't be read instead: hovering a day or an hour in an open panel writes a
   // preview into it, which is not what was picked.
   const typedText = useRef<Record<string, string | null>>({ [DATE_LABEL]: null, [TIME_LABEL]: null });
+  // Whether a time was given (or taken out) in this edit: it then stays whatever day is picked.
+  const timeGiven = useRef(false);
+  const followDay = (day: string) => {
+    const t = timeForDay(initial, day, latest.current.time, timeGiven.current || typedText.current[TIME_LABEL] !== null);
+    latest.current = { ...latest.current, time: t };
+    setTimeState(t);
+  };
   // A day or time set by its picker replaces what was typed into that box, and with it the box's
   // message; the other box's message stays while its text still can't be read.
   const setDate = (d: Dayjs | null) => {
@@ -53,8 +61,10 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
     typedText.current[DATE_LABEL] = null;
     setError((e) => (e?.box === "date" ? null : e));
     setDateState(d);
+    followDay(d ? d.format("YYYY-MM-DD") : "");
   };
   const setTime = (t: string) => {
+    if (t !== latest.current.time) timeGiven.current = true;
     latest.current = { ...latest.current, time: t };
     typedText.current[TIME_LABEL] = null;
     setError((e) => (e?.box === "time" ? null : e));
@@ -114,6 +124,9 @@ export function DateTimeEditor({ value, onCommit, onCancel, className, label = D
           if (label === DATE_LABEL || label === TIME_LABEL) {
             typedText.current[label] = box.value;
             setError(null);
+            // Shown at once, so a time still standing beside the new day is one that will be saved.
+            const day = label === DATE_LABEL ? parseTypedDay(box.value) : null;
+            if (day) followDay(day);
           }
         }}
         onKeyDown={(e) => {

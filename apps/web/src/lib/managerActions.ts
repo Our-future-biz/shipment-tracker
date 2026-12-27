@@ -85,6 +85,12 @@ export function handOverPreview(jobs: readonly HandOverJob[], target: HandOverTa
   }));
 }
 
+/** Who is Handled By on every one of the jobs already, by e-mail: the one person handing them over to changes nothing (SHP-2949). "" when they are not all one person's. */
+export function handledByOfAll(jobs: readonly HandOverJob[]): string {
+  const [first, ...others] = jobs.map((job) => personEmail(job.handledBy));
+  return first && others.every((email) => email === first) ? first : "";
+}
+
 /** How many jobs of a preview change at all. */
 export const handOverChanging = (rows: readonly HandOverPreviewRow[]): number => rows.filter((r) => r.handledBy || r.holidayCover).length;
 

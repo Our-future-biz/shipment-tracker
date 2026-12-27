@@ -17,7 +17,7 @@ import { CustomerContactDialog, type CustomerContactFormValues } from "@/app/cus
 // with its name), so a contact renamed later stays the same person. Without a linked customer
 // there is nothing to pick. A stored value that is no contact (old free text) is shown, marked.
 export interface CustomerContactPickerProps
-  extends Pick<SelectProps, "size" | "variant" | "className" | "autoFocus" | "defaultOpen" | "onBlur" | "popupMatchSelectWidth" | "style"> {
+  extends Pick<SelectProps, "size" | "variant" | "className" | "autoFocus" | "defaultOpen" | "onBlur" | "onOpenChange" | "popupMatchSelectWidth" | "style"> {
   /** The shipment's customer (Customer Database id); null when none is linked. */
   customerId?: string | null;
   /** The stored contact name ("" for nobody). */

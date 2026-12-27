@@ -12,7 +12,7 @@ import { RecordEventModal } from "../tabs/tracking/RecordEventModal";
 import { ReasonModal } from "../tabs/tracking/ReasonModal";
 import { TellCustomerModal } from "../tabs/tracking/TellCustomerModal";
 import type { NoticeKindValue } from "../tabs/tracking/customerDraft";
-import { SELF_TICKS, TICK_EVENTS, TICK_NOTICES, getTasksForDirection } from "./taskDefinitions";
+import { SELF_TICKS, TICK_EVENTS, TICK_NOTICES, getTasksForDirection, openTaskHint } from "./taskDefinitions";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { LINK } from "@/styles/ui";
@@ -31,6 +31,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
   const [recording, setRecording] = useState<{ kind: string; taskKey: string } | null>(null);
   const [telling, setTelling] = useState<{ kind: NoticeKindValue; taskKey: string } | null>(null);
   const [takingBack, setTakingBack] = useState<{ taskKey: string; label: string } | null>(null);
+  const asksDate = (taskKey: string) => !!tracking?.recordable.some((r) => r.kind === TICK_EVENTS[taskKey]);
   const tick = (taskKey: string) => {
     // A tick that means the customer was told opens that; the notice writes the tick.
     const notice = TICK_NOTICES[taskKey];
@@ -39,7 +40,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
       return;
     }
     const kind = TICK_EVENTS[taskKey];
-    if (kind && tracking?.recordable.some((r) => r.kind === kind)) setRecording({ kind, taskKey });
+    if (kind && asksDate(taskKey)) setRecording({ kind, taskKey });
     else if (!refusalOf(taskKey)) setCompleted(taskKey, true, user?.id);
   };
   const truckingJob = isDeliveryDated(shipment);
@@ -66,7 +67,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
           <div key={def.key} className={`flex items-center gap-2.5 min-h-[30px] -mx-2 px-2 rounded-md text-[13px] transition-colors ${
               i === nextIdx ? "bg-indigo-50/70" : "hover:bg-slate-50"
             }`}>
-            <Tooltip title={completed ? (mayTakeBack ? "Take back beside the date" : "Only a manager can take a tick back") : (refusal ?? def.description)}>
+            <Tooltip title={completed ? (mayTakeBack ? "Take back beside the date" : "Only a manager can take a tick back") : (refusal ?? openTaskHint(def, asksDate(def.key)))}>
               <input
                 type="checkbox"
                 checked={completed}

@@ -79,6 +79,15 @@ export const SELF_TICKS: Readonly<Record<string, string>> = {
   imp_delivered: "Delivered ticks itself when the delivery date is set",
 };
 
+/** What a click on a tick that asks for its date does, where the task's description doesn't say so. */
+const RECORD_HINTS: Readonly<Record<string, string>> = {
+  imp_delivered: "Click to record the delivery date",
+};
+
+/** The hover text of a task still to tick. `asksDate`: a click opens the window for its date. */
+export const openTaskHint = (task: Pick<TaskDef, "key" | "description">, asksDate: boolean): string =>
+  (asksDate && RECORD_HINTS[task.key]) || task.description;
+
 type FreightKind = "sea" | "air" | "rail" | "road";
 
 /**

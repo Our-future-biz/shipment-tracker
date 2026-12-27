@@ -1,7 +1,9 @@
 import type { interfaces } from "@/lib/api/client";
 import { COLUMNS } from "@/lib/columnConfig";
+import { lineInUnit, NOT_STACKABLE, STACKABLE } from "@/lib/cargo";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
+import { nameOf, NO_NAMES, type PeopleNames } from "@/lib/personNames";
 import { taskLabel } from "../_components/taskDefinitions";
 import { modeLabel, type JobMode } from "../freightModeFields";
 
@@ -104,21 +106,38 @@ const text = (v: unknown): string => (v === null || v === undefined || typeof v 
 const num = (v: unknown): string => figure(text(v));
 const join = (parts: readonly string[]): string => parts.filter(Boolean).join(", ");
 
-/** A Cargo Details dimension line: "1 × 120×80×100 cm, 300 kg/pc, Pallets, ADR UN1203 cl. 3". */
+/** Whether a line may be stacked, in words; also as it was kept before the two texts ("no"). "" when it doesn't say. */
+const stackability = (v: unknown): string => {
+  if (v === NOT_STACKABLE || v === "no" || v === false) return "not stackable";
+  return v === STACKABLE || v === "yes" || v === true ? "stackable" : "";
+};
+
+/**
+ * A Cargo Details dimension line: "1 × 120×80×100 cm, 300 kg/pc, Pallets, not stackable, ADR UN1203 cl. 3 PG II LQ".
+ * Its sizes are kept in cm whatever they were typed in, and read in the unit typed, as the tab shows them (SHP-0752).
+ */
 function dimensionLine(d: Item): string {
-  const sizes = [d.lengthCm, d.widthCm, d.heightCm].map(text);
-  const size = sizes.some(Boolean) ? `${sizes.map((s) => s || "?").join("×")} ${text(d.dimensionUnit) || "cm"}` : "";
+  const unit = text(d.dimensionUnit) === "in" ? "in" : "cm";
+  const shown = lineInUnit({ lengthCm: text(d.lengthCm), widthCm: text(d.widthCm), heightCm: text(d.heightCm), dimensionUnit: unit });
+  const sizes = [shown.lengthCm, shown.widthCm, shown.heightCm];
+  const size = sizes.some(Boolean) ? `${sizes.map((s) => s || "?").join("×")} ${unit}` : "";
   const pieces = text(d.pieces);
   const weight = num(d.weightPerPcKg) || num(d.weightPerPkg);
   const volume = num(d.volumePerPcM3) || num(d.volumePerPkg);
-  const adr = text(d.adrUn) ? `ADR UN${text(d.adrUn)}${text(d.adrClass) ? ` cl. ${text(d.adrClass)}` : ""}` : "";
+  const adr = [
+    text(d.adrUn) && `UN${text(d.adrUn)}`,
+    text(d.adrClass) && `cl. ${text(d.adrClass)}`,
+    text(d.adrPackingGroup) && `PG ${text(d.adrPackingGroup)}`,
+    d.adrLimitedQuantity === true && "LQ",
+  ].filter(Boolean);
   return join([
     size ? [pieces && `${pieces} ×`, size].filter(Boolean).join(" ") : pieces && `${pieces} colli`,
     weight && `${weight} kg/pc`,
     volume && `${volume} m³/pc`,
     text(d.packageType),
-    d.stackable === "no" || d.stackable === false ? "not stackable" : "",
-    adr,
+    text(d.palletType) && `pallet type ${text(d.palletType)}`,
+    stackability(d.stackable),
+    adr.length ? `ADR ${adr.join(" ")}` : "",
   ]);
 }
 
@@ -174,21 +193,40 @@ function itemLine(o: Item): string {
 
 const isItem = (v: unknown): v is Item => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** A list or record the history kept as JSON, a line per row; null when it is not one (or was cut and no longer reads). */
-function recordValue(v: string): string | null {
-  if (!/^[[{]/.test(v)) return null;
-  let parsed: unknown;
+/** What the history kept as JSON; undefined when it is no JSON (or was cut and no longer reads). */
+function parsedRecord(v: string): unknown {
+  if (!/^[[{]/.test(v)) return undefined;
   try {
-    parsed = JSON.parse(v);
+    return JSON.parse(v);
   } catch {
-    return null;
+    return undefined;
   }
-  if (Array.isArray(parsed)) {
-    if (parsed.length === 0) return "none";
-    const lines = parsed.map((row) => (isItem(row) ? itemLine(row) : text(row)) || "an empty line");
-    return lines.length > 1 ? lines.map((l, i) => `${i + 1}. ${l}`).join("\n") : (lines[0] ?? "none");
-  }
+}
+
+/** A list's rows, a line each; `note`: a word more on a row, by its place. */
+function listText(rows: readonly unknown[], note: (i: number) => string = () => ""): string {
+  const lines = rows.map((row, i) => ((isItem(row) ? itemLine(row) : text(row)) || "an empty line") + note(i));
+  return lines.length > 1 ? lines.map((l, i) => `${i + 1}. ${l}`).join("\n") : (lines[0] ?? "none");
+}
+
+/** A list or record the history kept as JSON, a line per row; null when it is not one. */
+function recordValue(v: string): string | null {
+  const parsed = parsedRecord(v);
+  if (Array.isArray(parsed)) return listText(parsed);
   return isItem(parsed) ? itemLine(parsed) || "none" : null;
+}
+
+/**
+ * What a list became when its rows read the same as before: which of them went to another container, the one part of
+ * a line its text has no name for. Null when none did.
+ */
+function movedRows(before: string | null | undefined, after: string | null | undefined): string | null {
+  const [was, now] = [before, after].map((v) => parsedRecord((v ?? "").trim()));
+  if (!Array.isArray(was) || !Array.isArray(now) || was.length !== now.length) return null;
+  const box = (row: unknown) => (isItem(row) ? text(row.containerId) : "");
+  const moved = (i: number) => box(was[i]) !== box(now[i]);
+  if (!now.some((_, i) => moved(i))) return null;
+  return listText(now, (i) => (!moved(i) ? "" : box(now[i]) ? " (moved to another container)" : " (taken out of its container)"));
 }
 
 /** The fields a document's receipt is ticked by hand in, kept as "yes" or "no". */
@@ -236,6 +274,16 @@ export function customerToldValue(informedId: string | null | undefined, madeAt:
   return when ? `Told (remeasurement of ${when})` : "Told";
 }
 
+// The server's key of a hand-over's line (shipments lib/handOver): "<from> → <to>; Holiday Cover <from> → <to>: <reason>".
+const HAND_OVER = "handOver";
+
+/** A hand-over's line with its people by name, as "Who" has them; an e-mail no user has stays. The reason is left as it was typed. */
+export function handOverValue(line: string, names: PeopleNames): string {
+  const end = line.indexOf(": ");
+  const people = end < 0 ? line : line.slice(0, end);
+  return people.replace(/[^\s;→]+@[^\s;→]+/g, (email) => nameOf(email, names)) + line.slice(people.length);
+}
+
 export interface HistoryRow {
   id: string;
   label: string;
@@ -257,12 +305,13 @@ export const ONE_EDIT_MS = 5 * 60 * 1000;
 
 // What is typed box by box, whose saves merge: a free-text or number column, and the job's lists of
 // detail rows. A dropdown, a tick, a status, a date, a person or a money field keeps a row per save, so a job
-// set to Cancelled and back within minutes says so (mock council S7-3).
+// set to Cancelled and back within minutes says so (mock council S7-3). So does a reason: it is saved by a button, and
+// each one is a statement of its own (SHP-3247).
 const MONEY_FIELDS: ReadonlySet<string> = new Set(["commercialInvoiceValue", "buying", "selling"]);
 const TYPED_FIELDS: ReadonlySet<string> = (() => {
   const typed = new Set<string>(Object.keys(LIST_TITLES));
   for (const col of COLUMNS) {
-    if (col.type !== "text" || MONEY_FIELDS.has(col.key) || YES_NO_FIELDS.has(col.key)) continue;
+    if (col.type !== "text" || MONEY_FIELDS.has(col.key) || YES_NO_FIELDS.has(col.key) || /reason$/i.test(col.key)) continue;
     typed.add(col.key);
     if (col.apiField) typed.add(col.apiField);
   }
@@ -285,9 +334,13 @@ function mergedRun(run: readonly HistoryRow[]): HistoryRow[] {
  * An id-only entry is left out; a run of saves of the same field by the same person, each within
  * ONE_EDIT_MS of the next, is one row: what it was before the first, what it became after the last. A run that
  * ends where it began (typed and taken out again) keeps its last save as a row of its own, so what was there shows.
- * `job` names its fields by its freight mode (historyLabel).
+ * `job` names its fields by its freight mode (historyLabel); `names` are the company's users by e-mail (handOverValue).
  */
-export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[], job?: JobMode): HistoryRow[] {
+export function historyRows(
+  pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[],
+  job?: JobMode,
+  names: PeopleNames = NO_NAMES,
+): HistoryRow[] {
   const rows: HistoryRow[] = [];
   // When each entry was made, by its id: a "customer told" names the remeasurement it answers by that entry's id.
   const madeAt = new Map(pages.flatMap((page) => page.entries.map((e) => [e.id, e.changedAt] as const)));
@@ -299,11 +352,18 @@ export function historyRows(pages: readonly Pick<interfaces.ShipmentHistoryPage,
     for (const e of page.entries) {
       if (idOnly(e)) continue;
       const { who, hint } = historyWho(e, page.namesKnown);
+      const from = historyValue(e.oldValue, e.field, job);
+      const to = historyValue(e.newValue, e.field, job);
+      const became = () => {
+        if (e.field === REMEASURE_CUSTOMER_TOLD) return customerToldValue(e.newValue, madeAt);
+        if (e.field === HAND_OVER) return handOverValue(to, names);
+        return (from === to && movedRows(e.oldValue, e.newValue)) || to;
+      };
       const row: HistoryRow = {
         id: e.id,
         label: historyLabel(e, job),
-        from: historyValue(e.oldValue, e.field, job),
-        to: e.field === REMEASURE_CUSTOMER_TOLD ? customerToldValue(e.newValue, madeAt) : historyValue(e.newValue, e.field, job),
+        from,
+        to: became(),
         cut: e.cut,
         who,
         whoHint: hint,

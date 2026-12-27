@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MasterJobContainerLine } from "@/hooks/useMasterJobs";
-import { afterSave, blankContainer, containersSave, draftChanged, draftOf, rebaseDraft, type DraftContainer } from "./containerDraft";
+import { afterSave, blankContainer, containersSave, containersSavedText, draftChanged, draftOf, rebaseDraft, type DraftContainer } from "./containerDraft";
 
 const line = (containerNumber: string, sealNumber = "", shipmentIds: string[] = [], id?: string): MasterJobContainerLine => ({
   ...(id ? { id } : {}),
@@ -40,6 +40,15 @@ describe("what a save sends", () => {
       renamed: [{ from: A, to: C }],
     });
     expect(containersSave(draftOf(base), base)).not.toHaveProperty("renamed");
+  });
+});
+
+describe("what is said once the containers are saved", () => {
+  it("names the ones not copied, as no shipment is picked for them (SHP-3209)", () => {
+    expect(containersSavedText([line(A, "", ["h1"])])).toBe("Containers saved and copied to the shipments");
+    expect(containersSavedText([line(A), line(B)])).toBe(`Containers saved. Not copied: no shipment is picked for ${A}, ${B}`);
+    expect(containersSavedText([line(A, "", ["h1"]), line(B)])).toBe(`Containers saved and copied to the shipments. Not copied: no shipment is picked for ${B}`);
+    expect(containersSavedText([])).toBe("Containers saved");
   });
 });
 

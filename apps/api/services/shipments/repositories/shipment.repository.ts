@@ -262,10 +262,6 @@ const RELEVANT_ETA = sql`CASE WHEN lower(${shipmentTable.tradeDirection}) = 'exp
 // cards, the Overview tile's count and the list the tile opens all come from it. No statement
 // here says what is due; needsAttentionCandidates only bounds what those rules read.
 
-// AMS and ISF with no deadline typed are due 4 days before the ETD (lib/managersCockpit
-// filedBeforeDeparture): that day is a cut-off date of the job, for the read's bounds.
-const FILED_BEFORE_DEPARTURE = sql`${shipmentTable.estimatedDeparture} - 4`;
-
 // A cancelled shipment drops out of every count, deadline and warning.
 const NOT_CANCELLED = sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`;
 
@@ -1424,9 +1420,10 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
    *
    * A cut-off's status is not asked: whether its work is done is the rule's to say, and so is how
    * the job travels (a missed cut-off of an air job goes a day sooner). AMS and ISF with no
-   * deadline typed are due 4 days before the ETD, so that day counts as a cut-off date.
+   * deadline typed are due 4 working days before the ETD (lib/managersCockpit filedBeforeDeparture):
+   * ahead or passed, the ETD itself says so - from `etdSince` to `filedEtdUntil`.
    */
-  async needsAttentionCandidates(companyId: string, range: { from: string; until: string; passedSince: string; etdSince: string }, limit: number) {
+  async needsAttentionCandidates(companyId: string, range: { from: string; until: string; passedSince: string; etdSince: string; filedEtdUntil: string }, limit: number) {
     const from = sql`${range.from}::date`;
     const until = sql`${range.until}::date`;
     const anyOf = (conditions: SQL[]) => sql`(${sql.join(conditions, sql` OR `)})`;
@@ -1439,13 +1436,13 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       shipmentTable.plannedDeliveryDate,
     ];
     const typedCutoffs = [shipmentTable.closingDate, shipmentTable.vgmClosing, shipmentTable.siClosing, shipmentTable.amsDeadline, shipmentTable.isfDeadline];
-    const cutoffDates = [...typedCutoffs, sql`(${FILED_BEFORE_DEPARTURE})`];
     const notLeft = sql`${shipmentTable.actualDeparture} IS NULL AND ${shipmentTable.actualArrival} IS NULL AND ${shipmentTable.actualDeliveryDate} IS NULL`;
     const dateAhead = anyOf(plainDates.map((date) => sql`${date} BETWEEN ${from} AND ${until}`));
-    const cutoffAhead = anyOf(cutoffDates.map((date) => sql`${date} BETWEEN ${from} AND ${until}`));
-    // Passed, on a job whose ETD "ETD passed, no ATD" may not have taken over yet: any of them, the day 4 days before the ETD too.
-    const passedBeforeEtd = sql`(${shipmentTable.estimatedDeparture} >= ${range.etdSince}::date AND ${anyOf(cutoffDates.map((date) => sql`${date} < ${from}`))})`;
-    // Passed, with no ETD: only lately (and there is no day 4 days before an ETD).
+    const cutoffAhead = anyOf(typedCutoffs.map((date) => sql`${date} BETWEEN ${from} AND ${until}`));
+    // Passed, on a job whose ETD "ETD passed, no ATD" may not have taken over yet: any of them.
+    const passedBeforeEtd = sql`(${shipmentTable.estimatedDeparture} >= ${range.etdSince}::date AND ${anyOf(typedCutoffs.map((date) => sql`${date} < ${from}`))})`;
+    const filingDue = sql`${shipmentTable.estimatedDeparture} BETWEEN ${range.etdSince}::date AND ${range.filedEtdUntil}::date`;
+    // Passed, with no ETD: only lately.
     const passedLately = sql`(${shipmentTable.estimatedDeparture} IS NULL AND ${anyOf(typedCutoffs.map((date) => sql`(${date} >= ${range.passedSince}::date AND ${date} < ${from})`))})`;
 
     return this.db
@@ -1490,7 +1487,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         eq(shipmentTable.companyId, companyId),
         isNull(shipmentTable.deletedAt),
         ACTIVE,
-        sql`(${dateAhead} OR (${notLeft} AND (${cutoffAhead} OR ${passedBeforeEtd} OR ${passedLately})))`,
+        sql`(${dateAhead} OR (${notLeft} AND (${cutoffAhead} OR ${passedBeforeEtd} OR ${filingDue} OR ${passedLately})))`,
       ))
       .orderBy(desc(shipmentTable.createdAt), desc(shipmentTable.id))
       .limit(limit);

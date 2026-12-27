@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { rowKey } from "@/lib/rowKey";
-import { Input, Button, AutoComplete, Select, Tooltip } from "antd";
+import { Input, Button, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
@@ -10,6 +10,7 @@ import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useIsMutating } from "@tanstack/react-query";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { SearchSelect } from "@/components/SearchSelect";
 import { ADD_BTN, CARD, EMPTY, EMPTY_STATE, LABEL_TEXT, REF } from "@/styles/ui";
 import { uuid } from "@/lib/uuid";
 import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
@@ -17,6 +18,7 @@ import {
   CHECK_DIGIT_HINT,
   CONTAINER_NUMBER_EXAMPLE,
   CONTAINER_NUMBER_HINT,
+  containerType,
   containerTypeOptions,
   num,
   fmtNum,
@@ -157,7 +159,7 @@ export function ContainerDetailsTab({
   // The containers the server has as far as this page knows: what it loaded or last drew again,
   // else what it last sent. Each save sends them along (heldContainers).
   const baseContainers = useRef<ContainerLine[]>(shipment.containers ?? []);
-  // antd Input and AutoComplete expose different ref classes; all we need from
+  // antd Input and Select expose different ref classes; all we need from
   // either is focus().
   const inputRefs = useRef(new Map<string, Focusable>());
   const focusAfterRender = useRef<string | null>(null);
@@ -471,18 +473,27 @@ export function ContainerDetailsTab({
                     onChange={(e) => patch(i, { sealNumber: e.target.value })}
                     onBlur={persist}
                   />
-                  <AutoComplete
+                  {/* Picked from the list only, as the master job's: text typed to find a type took the place of the saved one, and Esc emptied it (SHP-0899). */}
+                  <SearchSelect
                     ref={setInputRef(`${i}:type`)}
                     size="small"
-                    value={c.type}
+                    aria-label="Container type"
+                    value={containerType(c.type) || undefined}
                     placeholder="Select..."
+                    allowClear
+                    filterOption={false}
                     options={typeOptions}
-                    onFocus={() => setTypeQuery(c.type)}
+                    onOpenChange={(open) => {
+                      if (!open) setTypeQuery("");
+                    }}
                     onSearch={setTypeQuery}
-                    onChange={(v) => patch(i, { type: v })}
+                    onChange={(v?: string) => {
+                      patch(i, { type: v ?? "" });
+                      setTimeout(persist, 0);
+                    }}
                     onKeyDown={tabOutOfList(`${i}:sealNumber`, `${i}:packages`)}
                     onBlur={persist}
-                    className="w-full [&_input]:!text-center"
+                    className="w-full [&_.ant-select-selection-item]:!text-center [&_.ant-select-selection-placeholder]:!text-center"
                   />
                   <Input
                     ref={setInputRef(`${i}:packages`)}
@@ -494,12 +505,11 @@ export function ContainerDetailsTab({
                     onBlur={persist}
                   />
                   {/* Picked from the list only (typing filters it); free text is not taken. Its empty box says "Select...": a grey "Pallet(s)" looked picked but saved nothing (user council O22). */}
-                  <Select
+                  <SearchSelect
                     ref={setInputRef(`${i}:packageType`)}
                     size="small"
                     value={c.packageType || undefined}
                     placeholder="Select..."
-                    showSearch
                     allowClear
                     options={PACK_TYPE_OPTIONS}
                     onChange={(v?: string) => {

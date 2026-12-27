@@ -3,6 +3,7 @@
 import { Button, Spin } from "antd";
 import { HistoryOutlined } from "@ant-design/icons";
 import { apiErrorMessage } from "@/lib/api";
+import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useShipmentHistory } from "@/hooks/useShipmentHistory";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, TD, TH } from "@/styles/ui";
 import type { JobMode } from "../freightModeFields";
@@ -25,7 +26,7 @@ function Value({ text }: { text: string }) {
 
 export function HistoryTab({ shipmentId, job }: { shipmentId: string; /** The job, whose freight mode names its fields. */ job: JobMode }) {
   const { pages, isLoading, isError, error, refetch, hasOlder, loadOlder, loadingOlder } = useShipmentHistory(shipmentId);
-  const rows = historyRows(pages, job);
+  const rows = historyRows(pages, job, usePeopleNames());
 
   return (
     <section className={`${CARD} min-w-0 overflow-hidden`}>

@@ -279,7 +279,7 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   closingTime: string;
   vgmClosingTime: string;
   siClosingTime: string;
-  /** AMS / ISF filing deadlines as the carrier gives them (null: 4 days before ETD counts) */
+  /** AMS / ISF filing deadlines as the carrier gives them (null: 4 working days before ETD counts) */
   amsDeadline: string | null;
   amsDeadlineTime: string;
   isfDeadline: string | null;
@@ -435,7 +435,7 @@ export interface MasterJobItem {
   closingTime: string;
   vgmClosingTime: string;
   siClosingTime: string;
-  /** AMS / ISF filing deadlines as the carrier gives them (null: 4 days before ETD counts) */
+  /** AMS / ISF filing deadlines as the carrier gives them (null: 4 working days before ETD counts) */
   amsDeadline: string | null;
   amsDeadlineTime: string;
   isfDeadline: string | null;

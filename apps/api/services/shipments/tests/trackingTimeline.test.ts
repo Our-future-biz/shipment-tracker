@@ -90,7 +90,7 @@ const row = (t: ReturnType<typeof build>, key: string) => t.milestones.find((m) 
 describe("the milestones", () => {
   it("draws the planned dates of a job with no actual date, the first open step marked", () => {
     const t = build({ shipment: shipment({ estimatedDeparture: "2026-11-20", estimatedArrival: "2026-12-10" }) });
-    expect(t.milestones.map((m) => m.key)).toEqual(["departed", "arrived", "customs", "delivered"]);
+    expect(t.milestones.map((m) => m.key)).toEqual(["departed", "arrived", "delivered"]);
     expect(row(t, "departed")).toMatchObject({ state: "next", planned: "2026-11-20", actual: null, place: "Bremerhaven", lateDays: 0 });
     expect(row(t, "arrived")).toMatchObject({ state: "open", planned: "2026-12-10", taxDate: true });
   });
@@ -181,7 +181,7 @@ describe("the milestones", () => {
 describe("by direction and mode", () => {
   it("puts an export's customs and closings before it sails, the departure its tax date", () => {
     const t = build({
-      shipment: shipment({ tradeDirection: "Export", closingDate: "2026-11-10", estimatedDeparture: "2026-11-14" }),
+      shipment: shipment({ tradeDirection: "Export", mrn: "26CZ1", closingDate: "2026-11-10", estimatedDeparture: "2026-11-14" }),
     });
     expect(t.milestones.map((m) => m.key)).toEqual(["customs", "closing", "departed", "arrived"]);
     expect(row(t, "customs")?.leg).toBe("origin");
@@ -202,9 +202,9 @@ describe("by direction and mode", () => {
     expect(row(build({ shipment: shipment(road), customsStatus: CUSTOMS_CLEARED }), "customs")?.state).toBe("done");
   });
 
-  it("gives an international Road Freight import its departure, arrival and customs, dated by the ATA", () => {
+  it("gives an international Road Freight import its departure and arrival, dated by the ATA", () => {
     const t = build({ shipment: shipment({ freightMode: "Road Freight" }), customsStatus: "Waiting For Commercial Paperwork" });
-    expect(t.milestones.map((m) => m.key)).toEqual(expect.arrayContaining(["departed", "arrived", "customs", "delivered"]));
+    expect(t.milestones.map((m) => m.key)).toEqual(expect.arrayContaining(["departed", "arrived", "delivered"]));
     expect(row(t, "arrived")?.taxDate).toBe(true);
     expect(row(t, "pickup")).toBeUndefined();
   });
@@ -221,14 +221,25 @@ describe("customs", () => {
   });
 
   it("goes by the status the shipment shows, not the stored one", () => {
-    const t = build({ shipment: shipment({ customsStatus: CUSTOMS_CLEARED }), customsStatus: "Paperwork Verification Pending" });
+    const t = build({ shipment: shipment({ customsStatus: CUSTOMS_CLEARED, customsDeadline: "2026-11-10" }), customsStatus: "Paperwork Verification Pending" });
     expect(row(t, "customs")).toMatchObject({ actual: null, detail: "Paperwork Verification Pending", recorded: null });
     expect(row(t, "customs")?.state).not.toBe("done");
   });
 
   it("names nobody for the paperwork's own steps", () => {
-    const t = build({ customsStatus: "Waiting For Commercial Paperwork", audit: [audit("customsStatus", "", "Under Customs Clearance")] });
+    const t = build({ shipment: shipment({ customsDeadline: "2026-11-10" }), customsStatus: "Waiting For Commercial Paperwork", audit: [audit("customsStatus", "", "Under Customs Clearance")] });
     expect(row(t, "customs")?.recorded).toBeNull();
+  });
+
+  it("shows no row for the paperwork's own steps alone, whatever the mode (SHP-1482): only for an MRN, a deadline, a clearance or a status set by hand", () => {
+    for (const customsStatus of ["Waiting For Commercial Paperwork", "Paperwork Verification Pending", "Paperwork Verified"]) {
+      expect(row(build({ customsStatus }), "customs"), customsStatus).toBeUndefined();
+      expect(row(build({ shipment: shipment({ mrn: "26CZ1" }), customsStatus }), "customs"), customsStatus).toBeDefined();
+      expect(row(build({ shipment: shipment({ customsDeadline: "2026-11-10" }), customsStatus }), "customs"), customsStatus).toBeDefined();
+      expect(row(build({ customsStatus, audit: [audit("customsStatus", "", customsStatus)] }), "customs"), customsStatus).toBeDefined();
+    }
+    expect(row(build({ customsStatus: "Under Customs Clearance" }), "customs")).toBeDefined();
+    expect(row(build({ customsStatus: CUSTOMS_CLEARED }), "customs")?.state).toBe("done");
   });
 
   it("says where it stands until then", () => {

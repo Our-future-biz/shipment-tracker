@@ -39,11 +39,14 @@ export function FreeTimeCard({ shipment, clocks, mayChangeDetails, onOpen }: Fre
   const addCost = useMutation({
     mutationFn: async (clock: TrackingContainerClock) => {
       if (!costs || customerSaving) throw new Error(costsWhy);
+      // The estimate in the same currency: it stayed in CZK on a job billed in EUR (SHP-1626).
+      const currency = await billingCurrencyNow(queryClient, shipment.id);
       return api.invoicing.invoicingAddBuyingCost(shipment.id, {
         category: DETENTION_CODE,
         description: `Detention ${clock.containerNumber}: ${clock.chargeableDays} days after ${formatDate(clock.lastFreeDay)}`,
         realQty: String(clock.chargeableDays),
-        realCurrency: await billingCurrencyNow(queryClient, shipment.id),
+        realCurrency: currency,
+        estCurrency: currency,
         unit: "day",
         sortOrder: costs.costs.length,
       });

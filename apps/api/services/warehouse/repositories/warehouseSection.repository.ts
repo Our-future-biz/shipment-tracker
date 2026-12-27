@@ -2,7 +2,7 @@ import { eq, and, desc, isNull, isNotNull, inArray, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { warehouseSectionTable, type WarehouseSectionRecord } from "../schemas/warehouseSection.schema";
 import { warehouseTaskTable } from "../schemas/warehouseTask.schema";
-import { PICKUP_SECTION, readPickup, type PickupHistoryEntry, type PickupRow } from "../services/pickupPin";
+import { PICKUP_SECTION, readPickup, type PickupData, type PickupHistoryEntry, type PickupRow } from "../services/pickupPin";
 import { mergeUserPickupRows } from "../services/tripSource";
 import { TenantRepository } from "../../../lib/db/repository";
 
@@ -148,7 +148,8 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
 
   // "Mark as sent" (a resend is allowed): sets `key` to `value` and adds `entry` to the list
   // `<key>_history` (the latest MAX_SENT_HISTORY kept) in one UPDATE, so two sends at once both
-  // stay in the history. `after` runs in the same transaction.
+  // stay in the history. `after` runs in the same transaction; `check` sees the data as stored under the
+  // lock, before anything is written, and may refuse the send by throwing.
   async markSent(
     owner: SectionOwner,
     section: string,
@@ -157,10 +158,12 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
     value: string,
     entry: Record<string, string>,
     after?: (tx: Tx, row: WarehouseSectionRecord) => Promise<void>,
+    check?: (stored: unknown) => void,
   ): Promise<WarehouseSectionRecord> {
     return db.transaction(async (tx) => {
       await this.lockOwner(tx, companyId, owner, section);
       const cur = await this.ownRow(tx, companyId, owner, section);
+      check?.(cur.data);
       const histKey = `${key}_history`;
       const hist = sql`((CASE WHEN jsonb_typeof(${dataObj}->${histKey}) = 'array' THEN ${dataObj}->${histKey} ELSE '[]'::jsonb END) || ${JSON.stringify([entry])}::jsonb)`;
       const capped = sql`(SELECT COALESCE(jsonb_agg(x.e ORDER BY x.ord), '[]'::jsonb) FROM (
@@ -230,15 +233,17 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
   // after them (tripSource.mergeUserPickupRows). `check` sees the merged rows before they are
   // written (and may refuse them by throwing).
   // `collection`: who collects the cargo (Test Council S5-02), saved with the rows when the save sends it.
-  async upsertPickupRows(shipmentId: string, companyId: string, rows: PickupRow[], check?: (merged: PickupRow[]) => void, collection?: "customer" | "us" | ""): Promise<WarehouseSectionRecord> {
+  // `rows` null: only the collection is saved, the rows stay as stored.
+  async upsertPickupRows(shipmentId: string, companyId: string, rows: PickupRow[] | null, check?: (merged: PickupRow[], stored: PickupRow[]) => void, collection?: "customer" | "us" | ""): Promise<WarehouseSectionRecord> {
     return this.withPickupLock(shipmentId, companyId, (tx) =>
       this.writePickupRows(
         tx,
         shipmentId,
         companyId,
         (stored) => {
+          if (rows === null) return stored;
           const merged = mergeUserPickupRows(stored, rows);
-          check?.(merged);
+          check?.(merged, stored);
           return merged;
         },
         collection,
@@ -271,19 +276,22 @@ class WarehouseSectionRepository extends TenantRepository<typeof warehouseSectio
   // Sets a new pick-up PIN, the first or one in place of the current (Owl Council 2, S8: a lost PIN
   // is re-made at any time, not only once three wrong tries locked it; the callers are managers).
   // The old one stops working at once, tries start again at 0 and the change is added to the PIN
-  // history. `after` runs in the same transaction (the gate rows go back to Pending there).
+  // history. `after` runs in the same transaction (the gate rows go back to Pending there);
+  // `check` sees the pick-up as stored under the lock, before the change, and may refuse it by throwing.
   async setPickupPin(
     shipmentId: string,
     companyId: string,
     p: { pinHash: string; pinId: string; at: string; by: string },
     after: (tx: Tx, kind: PickupHistoryEntry["kind"]) => Promise<void>,
+    check?: (stored: PickupData) => void,
   ) {
     return this.withPickupLock(shipmentId, companyId, async (tx) => {
       const [cur] = await tx
-        .select({ id: s.id, hasPin: sql<boolean>`${pinSetSql(dataObj)}` })
+        .select({ id: s.id, data: s.data, hasPin: sql<boolean>`${pinSetSql(dataObj)}` })
         .from(s)
         .where(pickupRow(shipmentId, companyId))
         .for("update");
+      check?.(readPickup(cur?.data));
       const hasPin = !!cur && cur.hasPin;
       const kind: PickupHistoryEntry["kind"] = hasPin ? "renewed" : "created";
       const entry: PickupHistoryEntry = { kind, at: p.at, by: p.by };

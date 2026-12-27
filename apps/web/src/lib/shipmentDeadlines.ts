@@ -16,7 +16,7 @@ export interface Deadline {
   time: string;
 }
 
-// AMS / ISF Deadline: the date entered on the shipment, or 4 days before ETD when none is.
+// AMS / ISF Deadline: the date entered on the shipment, or 4 working days before ETD when none is.
 export const deadlineLabel = (field: string) => COLUMN_MAP.get(field)?.title ?? field;
 
 export const deadlineDayLabel = (daysLeft: number) => {

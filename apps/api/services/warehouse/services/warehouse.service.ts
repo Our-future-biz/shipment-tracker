@@ -1,10 +1,12 @@
 import { APIError } from "encore.dev/api";
 import { iso } from "../../../lib/db/serialize";
+import log from "encore.dev/log";
+import { shipments } from "~encore/clients";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { warehouseTaskRepository } from "../repositories/warehouseTask.repository";
 import { warehouseSectionRepository } from "../repositories/warehouseSection.repository";
 import { gateMovementRepository } from "../repositories/gateMovement.repository";
-import { MAX_PICKUP_ROWS, PICKUP_SECTION, pickupCollectionFromInput, pickupRowsFromInput, stripPickupSecrets } from "./pickupPin";
+import { MAX_PICKUP_ROWS, PICKUP_SECTION, byAndWhen, pickupCollectionFromInput, pickupRowsChanged, pickupRowsFromInput, stripPickupSecrets } from "./pickupPin";
 import { userName } from "./users";
 import { reweighRepository } from "../repositories/reweigh.repository";
 import { kgText, needsReweigh } from "./reweigh";
@@ -92,6 +94,7 @@ function badChange(section: string, c: SectionKeyChange): string | null {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECTION_LABELS: Record<string, string> = { job: "Shipment Details", customs: "Customs", invoicing: "Invoicing" };
+const PICKUP_ROWS_CHANGED = "A colleague saved the pick-up details meanwhile — their rows are shown; choose which to keep";
 /** What "Mark as sent" records (the field is `<kind>_sent`). */
 export const SENT_KINDS = ["vgm", "survey", "remeasurement", "inform_operations"] as const;
 const MAX_SENT_NOTE = 2_000;
@@ -102,6 +105,8 @@ export interface MarkSentOptions {
   entry?: Record<string, string>;
   /** History text instead of the field label, e.g. "VGM e-mailed to a@x.cz (3 photos)". */
   logLabel?: string;
+  /** Sees the section as stored under its lock, before the mark; an error refuses the send. */
+  check?: (stored: unknown) => void;
   /** Runs in the same transaction, after the section is marked and the History line added; an error undoes both. */
   after?: (tx: Tx, row: WarehouseSectionRecord) => Promise<void>;
 }
@@ -167,6 +172,25 @@ function sentAt(v: string): string | null {
   }
   return v;
 }
+
+/**
+ * Why Operations are not informed again from a page that saw them last informed at `seen` ("" for never):
+ * somebody informed them meanwhile, and the same notice would stand in the chat twice (SHP-2433). Null when
+ * they may be; `seen` left out (a page still open from before it was sent) asks nothing.
+ */
+export function informedMeanwhile(data: unknown, seen: string | undefined): string | null {
+  const d = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  const at = typeof d.inform_operations_sent === "string" ? d.inform_operations_sent : "";
+  if (seen === undefined || at === seen) return null;
+  const history = Array.isArray(d.inform_operations_sent_history) ? (d.inform_operations_sent_history as unknown[]) : [];
+  const last = history.at(-1) as { by?: unknown } | null | undefined;
+  return `Operations were informed meanwhile${byAndWhen(typeof last?.by === "string" ? last.by : "", at)} — inform again only if needed`;
+}
+
+const refuseInformedMeanwhile = (seen: string | undefined) => (stored: unknown) => {
+  const refusal = informedMeanwhile(stored, seen);
+  if (refusal) throw APIError.aborted(refusal);
+};
 
 /** A task row as the API returns it. */
 export const toTaskItem = (r: WarehouseTaskRecord): WarehouseTaskItem => ({
@@ -251,6 +275,23 @@ class WarehouseService {
     const task = await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId);
     const own = task ? await warehouseSectionRepository.findByTask(task.id, known, companyId) : null;
     return own ?? warehouseSectionRepository.findAdoptable(shipmentId, known, companyId);
+  }
+
+  /**
+   * A section as a shipment's page reads it: none once the shipment is deleted (SHP-2588). The rows of a
+   * position the gate stamped are kept then, and those of a removed one with it, so the row alone does not
+   * say so: Shipments is asked, only when there is a row to show. A check that fails hides nothing.
+   */
+  async sectionForShipment(shipmentId: string, section: string, companyId: string): Promise<WarehouseSectionRecord | null> {
+    const row = await this.getSection(shipmentId, section, companyId);
+    if (!row) return null;
+    try {
+      const { jobNumber } = await shipments._internalShipmentJobRef({ shipmentId });
+      return jobNumber === null ? null : row;
+    } catch (err) {
+      log.warn("warehouse: could not check that the shipment of a section still exists", { shipmentId, error: err instanceof Error ? err.message : String(err) });
+      return row;
+    }
   }
 
   /** The job section's remeasured lines and the time Operations were informed, for Shipments ("" when not set). */
@@ -343,11 +384,13 @@ class WarehouseService {
    * comparison compares - and the note, tagging the shipment's Person in Charge and Holiday Cover.
    * Both in one transaction: a notice that could not be posted records nothing (an error), so the
    * time never says Operations were told when they were not. A stand-alone position has no
-   * shipment and no chat: it is only recorded (tagged null).
+   * shipment and no chat: it is only recorded (tagged null). `seen`: when the caller's page says they
+   * were last informed (informedMeanwhile).
    */
-  async informOperations(taskId: string, note: string, companyId: string, userId: string): Promise<InformedOperations> {
+  async informOperations(taskId: string, note: string, companyId: string, userId: string, seen?: string): Promise<InformedOperations> {
     let tagged: string[] | null = null;
     const row = await this.recordSent(taskId, "inform_operations", note, companyId, userId, {
+      check: refuseInformedMeanwhile(seen),
       after: async (_tx, saved) => {
         if (saved.shipmentId) tagged = await tellAboutLines(saved.shipmentId, saved.data, "declared", (note ?? "").trim(), companyId);
       },
@@ -360,12 +403,12 @@ class WarehouseService {
    * position's when it has one; else the shipment's own section, with the shipment's notice compared
    * with its cargo dimension lines, as that screen compares them. The same one transaction.
    */
-  async informOperationsByShipment(shipmentId: string, note: string, companyId: string, userId: string): Promise<InformedOperations> {
+  async informOperationsByShipment(shipmentId: string, note: string, companyId: string, userId: string, seen?: string): Promise<InformedOperations> {
     if (!UUID.test(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     const text = (note ?? "").trim();
     if (text.length > MAX_SENT_NOTE) throw APIError.invalidArgument(`The note is too long (at most ${MAX_SENT_NOTE} characters)`);
     const task = await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId);
-    if (task) return this.informOperations(task.id, text, companyId, userId);
+    if (task) return this.informOperations(task.id, text, companyId, userId, seen);
     const by = await userName(userId);
     const at = new Date().toISOString();
     let tagged: string[] = [];
@@ -373,7 +416,7 @@ class WarehouseService {
     // company is refused there (not found), and nothing is recorded.
     const row = await warehouseSectionRepository.markSent({ kind: "shipment", shipmentId }, "job", companyId, "inform_operations_sent", at, { at, note: text, by }, async (_tx, saved) => {
       tagged = await tellAboutLines(shipmentId, saved.data, "dimensions", text, companyId);
-    });
+    }, refuseInformedMeanwhile(seen));
     return { row, tagged };
   }
 
@@ -421,6 +464,7 @@ class WarehouseService {
         );
         await opts.after?.(tx, row);
       },
+      opts.check,
     );
   }
 
@@ -453,15 +497,20 @@ class WarehouseService {
 
   // The pick-up save from Shipments: only the haulier / plate / driver rows. The PIN, its tries
   // and history are the server's (see gateMovementService.generatePickupPin) and stay as stored,
-  // whatever the client sends.
-  async upsertPickupRows(shipmentId: string, companyId: string, data: unknown) {
+  // whatever the client sends. `expected`: the typed rows as the page last read them - rows a colleague
+  // saved since are not written over (SHP-2543); left out by a page still open from before it was sent.
+  // Who collects may be saved alone, without the rows.
+  async upsertPickupRows(shipmentId: string, companyId: string, data: unknown, expected?: string) {
     if (!UUID.test(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
-    const rows = pickupRowsFromInput(data);
-    if (!rows) {
-      throw APIError.invalidArgument(`Pick-up rows must be a list of up to ${MAX_PICKUP_ROWS} rows with haulier, license plate and driver as text`);
-    }
     // Who collects the cargo (Test Council S5-02): saved with the rows when the save sends it.
     const collection = pickupCollectionFromInput(data);
+    const rowsSent = !!data && typeof data === "object" && (data as Record<string, unknown>).rows !== undefined;
+    const collectionOnly = !rowsSent && collection !== undefined;
+    const rows = collectionOnly ? null : pickupRowsFromInput(data);
+    const seen = expected === undefined ? undefined : pickupRowsFromInput({ rows: expected });
+    if ((!rows && !collectionOnly) || seen === null) {
+      throw APIError.invalidArgument(`Pick-up rows must be a list of up to ${MAX_PICKUP_ROWS} rows with haulier, license plate and driver as text`);
+    }
     if (collection === null) throw APIError.invalidArgument("Who collects the cargo must be the customer, us, or not set");
     // The shipment's first pick-up save: the shipment must exist in the caller's company.
     if (!(await warehouseSectionRepository.findPickup(shipmentId, companyId))) await assertShipmentExists(shipmentId);
@@ -470,9 +519,10 @@ class WarehouseService {
       shipmentId,
       companyId,
       rows,
-      (merged) => {
+      (merged, stored) => {
+        if (rows && seen && pickupRowsChanged(stored, seen, rows)) throw APIError.aborted(PICKUP_ROWS_CHANGED);
         if (merged.length > MAX_PICKUP_ROWS) {
-          throw APIError.invalidArgument(`At most ${MAX_PICKUP_ROWS} pick-up rows in all — ${merged.length - rows.length} of them are filled by Trucking trips`);
+          throw APIError.invalidArgument(`At most ${MAX_PICKUP_ROWS} pick-up rows in all — ${merged.length - (rows?.length ?? 0)} of them are filled by Trucking trips`);
         }
       },
       collection,

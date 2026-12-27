@@ -2,7 +2,7 @@ import { addDays, businessDay, businessMinutes, businessTime, isRealYmd } from "
 import { cockpitCard, rankRow, type CockpitSignal, type RankedRow } from "../../../lib/cockpit";
 import { highLoadAbove } from "../../../lib/cockpitPeopleRules";
 import { ROAD_DEPARTMENT } from "../../../lib/deliveryDated";
-import { weekday, workingDaysSince } from "../../../lib/workingDays";
+import { previousWorkingDay, weekday, workingDaysSince } from "../../../lib/workingDays";
 import type {
   OpsCockpitAudit,
   OpsCockpitDirection,
@@ -629,10 +629,10 @@ export function cargoIn(job: Pick<OpsCockpitJob, "warehouseReceivedDate">, timel
 // (Green)"), so it is matched by a fragment, in any case:
 //   VGM / SI   by their closing date, unless Confirmed (VGM also: Not Applicable, and Customer -
 //              the shipper files it with the carrier: no duty of ours);
-//   AMS / ISF  when Pending, by their deadline; without one, 4 days before the ETD;
+//   AMS / ISF  when Pending, by their deadline; without one, 4 working days before the ETD;
 //   Closing    the cargo closing date, until the cargo is in.
 // Each has a time of day beside its date ("HH:mm" on Prague's clock, "" for the date only): due
-// today, it is missed or overdue once that time has passed. The 4 days before the ETD have none.
+// today, it is missed or overdue once that time has passed. The 4 working days before the ETD have none.
 const statusHas = (status: string, fragment: string) => status.toLowerCase().includes(fragment);
 /** A VGM that is not ours to file: done (Confirmed), not needed (Not Applicable) or the shipper's own (Customer). */
 const vgmNotOurs = (vgm: string) => statusHas(vgm, "confirmed") || statusHas(vgm, "not applicable") || vgm.trim().toLowerCase() === "customer";
@@ -662,7 +662,17 @@ export type CutoffJob = Pick<
   | "actualArrival"
   | "actualDeliveryDate"
 >;
-const filedBeforeDeparture = (job: CutoffJob) => (job.estimatedDeparture ? addDays(job.estimatedDeparture, -4) : null);
+
+/** How many working days before the ETD an AMS / ISF with no deadline typed is due. */
+export const FILED_BEFORE_ETD_WORKING_DAYS = 4;
+
+/** That day: weekends, the Czech holidays and the company's own days off are not counted (SHP-0186), as in every other window here. */
+function filedBeforeDeparture(job: CutoffJob, holidays: readonly string[]): string | null {
+  if (!job.estimatedDeparture) return null;
+  let day = job.estimatedDeparture;
+  for (let i = 0; i < FILED_BEFORE_ETD_WORKING_DAYS; i++) day = previousWorkingDay(day, holidays);
+  return day;
+}
 
 export type CutoffKey = "vgmClosing" | "siClosing" | "amsDeadline" | "isfDeadline" | "closingDate";
 
@@ -673,7 +683,7 @@ interface CutoffDef {
   /** "VGM": what is overdue. */
   name: string;
   /** The date it is due by, with the time typed beside it ("" for none); null when it has no date or its work is done. */
-  at: (job: CutoffJob) => { date: string; time: string } | null;
+  at: (job: CutoffJob, holidays: readonly string[]) => { date: string; time: string } | null;
 }
 /** A date with its time, or null for no date: a time typed with no date is nothing. */
 const dueAt = (date: string | null, time: string) => (date ? { date, time } : null);
@@ -681,9 +691,9 @@ const dueAt = (date: string | null, time: string) => (date ? { date, time } : nu
 const CUTOFFS: readonly CutoffDef[] = [
   { key: "vgmClosing", due: "VGM closing", name: "VGM", at: (j) => (vgmNotOurs(j.vgm) ? null : dueAt(j.vgmClosing, j.vgmClosingTime)) },
   { key: "siClosing", due: "SI closing", name: "SI", at: (j) => (statusHas(j.shippingInstructions, "confirmed") ? null : dueAt(j.siClosing, j.siClosingTime)) },
-  // A deadline typed carries its own time; the 4 days before the ETD are a day, with none.
-  { key: "amsDeadline", due: "AMS deadline", name: "AMS", at: (j) => (statusHas(j.ams, "pending") ? (dueAt(j.amsDeadline, j.amsDeadlineTime) ?? dueAt(filedBeforeDeparture(j), "")) : null) },
-  { key: "isfDeadline", due: "ISF deadline", name: "ISF", at: (j) => (statusHas(j.isf, "pending") ? (dueAt(j.isfDeadline, j.isfDeadlineTime) ?? dueAt(filedBeforeDeparture(j), "")) : null) },
+  // A deadline typed carries its own time; the 4 working days before the ETD are a day, with none.
+  { key: "amsDeadline", due: "AMS deadline", name: "AMS", at: (j, holidays) => (statusHas(j.ams, "pending") ? (dueAt(j.amsDeadline, j.amsDeadlineTime) ?? dueAt(filedBeforeDeparture(j, holidays), "")) : null) },
+  { key: "isfDeadline", due: "ISF deadline", name: "ISF", at: (j, holidays) => (statusHas(j.isf, "pending") ? (dueAt(j.isfDeadline, j.isfDeadlineTime) ?? dueAt(filedBeforeDeparture(j, holidays), "")) : null) },
   { key: "closingDate", due: "Closing", name: "Closing", at: (j) => dueAt(j.closingDate, j.closingTime) },
 ];
 
@@ -737,7 +747,7 @@ const stillBeforeDeparture = (job: Pick<OpsCockpitJob, "estimatedDeparture" | "t
 export function cutoffsOf(job: CutoffJob, day: OpsDay, cargoIsIn: boolean | null): CutoffDue[] {
   if (hasLeft(job)) return [];
   return CUTOFFS.flatMap((def): CutoffDue[] => {
-    const due = def.at(job);
+    const due = def.at(job, day.holidays);
     if (!due) return [];
     const { date } = due;
     const isClosing = def.key === "closingDate";

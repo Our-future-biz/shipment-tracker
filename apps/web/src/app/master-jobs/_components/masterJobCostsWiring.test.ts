@@ -14,6 +14,11 @@ describe("the master job's filled-in amounts", () => {
     expect(tab).toMatch(/amountFilledIn\(l\.estAmount\) \|\| amountFilledIn\(l\.realAmount\)/);
     expect(tab).not.toMatch(/Number\(l(ine)?\.realAmount\)/);
   });
+
+  it("shows an amount as the shipment's Costs tab does, 1,250.50 (SHP-2750)", () => {
+    expect(tab).toMatch(/stored=\{amountInBox\(line\.estAmount\)\}/);
+    expect(tab).toMatch(/stored=\{amountInBox\(line\.realAmount\)\}/);
+  });
 });
 
 // The faults of the MJ30 test run that sit in how the tab is wired.

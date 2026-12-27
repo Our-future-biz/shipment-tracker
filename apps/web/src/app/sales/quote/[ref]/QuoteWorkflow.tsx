@@ -102,7 +102,7 @@ import { CostLinesEditor } from "./_components/CostLinesEditor";
 import { FclPricingEditor } from "./_components/FclPricingEditor";
 import { FclTruckingBlock } from "./_components/FclTruckingBlock";
 import { fclChanges, fclProfitBlock, inFclLayout, openingPatch, usesFclPricing, withContainerTypes, withFclPricing } from "../../_lib/fclPricing";
-import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
+import { deletedTermsBlock, fittingTemplate, noTemplateForMode, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
 import { containerSendBlock, leftPriceBlock } from "../../_lib/containerGate";
 import { incompleteBlock } from "../../_lib/quotedGate";
 import { editBlockedText } from "../../_lib/quoteEdit";
@@ -2201,6 +2201,12 @@ export function QuoteWorkflow() {
               )}
             </div>
           </InfoRow>
+          {/* No template is supplied for some freight modes: who makes one, and where (SHP-0306). */}
+          {termsLoaded && !locked && !draft.shippingTerms?.trim() && noTemplateForMode(draft, terms) && (
+            <div className="text-[12px] text-slate-500 -mt-1 mb-2">
+              No template names {serviceTypeLabel(draft.serviceType ?? "")} yet: a manager adds one in Sales Settings, Terms &amp; Conditions.
+            </div>
+          )}
           {termsOutdated && (
             <Alert
               type="info"

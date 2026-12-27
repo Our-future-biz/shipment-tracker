@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deletedTermsGateMessage } from "../../../../../api/services/quotes/utils/shippingTerms.utils";
-import { deletedTermsBlock, fittingTemplate, templateTerms, termsDifferFromTemplate, withTemplateTerms } from "./shippingTerms";
+import { deletedTermsBlock, fittingTemplate, noTemplateForMode, templateTerms, termsDifferFromTemplate, withTemplateTerms } from "./shippingTerms";
 
 const TEMPLATES = [
   { name: "Standard", includes: "Ocean freight", excludes: "Duties", subjectTo: "Space" },
@@ -59,6 +59,16 @@ describe("fittingTemplate (User Council S19)", () => {
     expect(fittingTemplate({ serviceType: "Sea FCL" }, named("FCL EXPORT", "FCL IMPORT"))).toBeNull();
     expect(fittingTemplate({ serviceType: "Air", direction: "Import" }, templates)).toBeNull();
     expect(fittingTemplate({ direction: "Export" }, templates)).toBeNull();
+  });
+});
+
+describe("noTemplateForMode (SHP-0306)", () => {
+  it("is true when no template names the quote's freight mode, whatever the direction", () => {
+    const templates = [{ name: "FCL EXPORT" }, { name: "AIR IMPORT" }];
+    expect(noTemplateForMode({ serviceType: "Road" }, templates)).toBe(true);
+    expect(noTemplateForMode({ serviceType: "Rail" }, [])).toBe(true);
+    expect(noTemplateForMode({ serviceType: "Air" }, templates)).toBe(false);
+    expect(noTemplateForMode({}, templates)).toBe(false);
   });
 });
 

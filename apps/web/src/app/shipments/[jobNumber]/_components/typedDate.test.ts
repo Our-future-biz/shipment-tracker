@@ -12,6 +12,7 @@ import {
   parseTypedTime,
   readTypedDay,
   resolveDateTime,
+  timeForDay,
   typedDateNotSaved,
   yearOutOfReach,
   yearOutOfReachError,
@@ -191,5 +192,23 @@ describe("typedDateNotSaved", () => {
     expect(typedDateNotSaved("ETD Estimated", "1.1.2099", yearOutOfReachError("2099-01-01"))).toBe(
       `ETD Estimated: "1.1.2099" was not saved. 2099 is more than ${YEAR_SPAN} years from today. Type the date as 26.11.2026`,
     );
+  });
+});
+
+// SHP-2642: a cut-off moved to another day kept the old hour, which nobody had confirmed for the new day.
+describe("timeForDay", () => {
+  const stored = { date: "2026-12-14", time: "10:00" };
+
+  it("empties the stored time on another day, and has it back on the stored day", () => {
+    expect(timeForDay(stored, "2026-12-15", "10:00", false)).toBe("");
+    expect(timeForDay(stored, "2026-12-14", "10:00", false)).toBe("10:00");
+    expect(timeForDay(stored, "2026-12-14", "", false)).toBe("10:00");
+    expect(timeForDay(stored, "", "10:00", false)).toBe("");
+  });
+
+  it("keeps a time given in this edit, before or after the day is moved, and one taken out", () => {
+    expect(timeForDay(stored, "2026-12-15", "12:30", true)).toBe("12:30");
+    expect(timeForDay(stored, "2026-12-14", "", true)).toBe("");
+    expect(timeForDay({ date: "", time: "" }, "2026-12-15", "09:00", true)).toBe("09:00");
   });
 });

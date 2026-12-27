@@ -71,7 +71,7 @@ import { isUuid } from "../../../lib/uuid";
 import { checkHouseBlFigures } from "../lib/houseBlFigures";
 import { publicFields } from "../lib/rows";
 import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
-import { jobPortText } from "../lib/jobPorts";
+import { jobFieldShown, jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
 import { withOpenInvoice } from "../lib/openInvoices";
 import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, reviveModeProblem } from "../lib/masterJobKind";
@@ -543,12 +543,13 @@ async function customsInvoiceJobIds(companyId: string, search: string | undefine
 }
 
 // The API shape of an enriched shipment: dates as ISO strings, no tenant/soft-delete columns.
-// A sea job's POL / POD holding a carrier code saved before the pickers named it as its port reads
+// A sea job's POL, POD, Origin or Destination holding a carrier code saved before the pickers named it as its port reads
 // "Shanghai (CNSHA)", not "Shanghai Hongqiao International Apt (CNSHA)": shown so, stored as it is
 // (mock council S4-1). A sea job as the field defaults judge it: a Trucking job's stay as stored (lib/jobPorts).
 function toShipmentItem(s: EnrichedShipment): ShipmentItem {
   const { createdAt, updatedAt, ...rest } = publicFields(s);
-  return { ...rest, pol: jobPortText(rest.pol, rest), pod: jobPortText(rest.pod, rest), createdAt: iso(createdAt), updatedAt: iso(updatedAt) };
+  const place = (text: string) => jobPortText(text, rest);
+  return { ...rest, pol: place(rest.pol), pod: place(rest.pod), origin: place(rest.origin), destination: place(rest.destination), createdAt: iso(createdAt), updatedAt: iso(updatedAt) };
 }
 
 // Checked before anything is written, so a bad number never leaves a half-saved shipment. `stored`:
@@ -669,15 +670,17 @@ function sanitizeTypedFields<T extends BlankablePriority>(
 /**
  * A person's Status, Freight Mode and Invoicing Status, held to the lists (lib/fieldDefaults listedChoice); a Freight
  * Mode and an Invoicing Status are stored in the list's spelling. `existing`: the job as it is, none for one being created.
+ * A status of another direction is refused, but not where this write sets the direction: it then moves to the new side (update, create).
  */
 function assertListedChoices(
-  data: { status?: string | null; freightMode?: string | null; invoicingStatus?: string | null },
-  existing?: Pick<ShipmentRecord, "status" | "freightMode" | "invoicingStatus">,
+  data: { status?: string | null; freightMode?: string | null; invoicingStatus?: string | null; tradeDirection?: string | null },
+  existing?: Pick<ShipmentRecord, "status" | "freightMode" | "invoicingStatus" | "tradeDirection">,
 ): void {
+  const keptDirection = existing && (data.tradeDirection === undefined || data.tradeDirection === existing.tradeDirection) ? existing.tradeDirection : undefined;
   for (const field of ["status", "freightMode", "invoicingStatus"] as const) {
     const sent = data[field];
     if (typeof sent !== "string") continue;
-    const choice = listedChoice(field, sent, existing?.[field]);
+    const choice = listedChoice(field, sent, existing?.[field], keptDirection);
     if ("refusal" in choice) throw APIError.invalidArgument(choice.refusal);
     data[field] = choice.value;
   }
@@ -2073,7 +2076,7 @@ class ShipmentService {
           const saw = extras.expected.customsStatus ?? "";
           shown.customsStatus = AFTER_VERIFIED.includes(now) || AFTER_VERIFIED.includes(saw) ? now : saw;
         }
-        const shownAs = (field: string, value: string) => (field === "pol" || field === "pod" ? jobPortText(value, current) : value);
+        const shownAs = (field: string, value: string) => jobFieldShown(field, value, current);
         const changed = changedSince(extras.expected, { ...data, ...shipmentData }, shown, shownAs);
         if (changed.length > 0) throw APIError.aborted(changedRefusal(existing.jobNumber)).withDetails({ changed });
       }
@@ -2546,7 +2549,7 @@ class ShipmentService {
     const read = await this.cargoDetailsOf(id, actor.companyID);
     const items = (await cargoItemRepository.listByShipmentId(id, actor.companyID)).map(toCargoItemLine);
     const { pcs } = shownCargo(existing, { containers: read.containers, items, dimensions: [...read.lines] });
-    const before = dimensionFiguresFilled({ pcs, totalWeightTons: existing.totalWeightTons, totalVolumeCbm: existing.totalVolumeCbm, cargoDimensions: [...read.lines] });
+    const before = dimensionFiguresFilled({ pcs, totalWeightTons: existing.totalWeightTons, totalVolumeCbm: existing.totalVolumeCbm, cargoDimensions: [...read.lines], containers: read.containers, freightMode: existing.freightMode });
     const after = roundedFigures(exactFiguresOf(remeasured));
     await shipmentRepository.writeTurn(id, actor.companyID, async (tx) => {
       // A delete that had the turn first: no acceptance is recorded on a deleted job (review of system-23).

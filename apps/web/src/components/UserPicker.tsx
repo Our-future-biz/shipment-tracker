@@ -11,7 +11,7 @@ import { isUnlinkedPerson, sortedUsers, userByEmail, userMatches } from "@/lib/p
 export interface UserPickerProps
   extends Pick<
     SelectProps,
-    "size" | "variant" | "className" | "disabled" | "autoFocus" | "defaultOpen" | "onBlur" | "placeholder" | "style" | "popupMatchSelectWidth"
+    "size" | "variant" | "className" | "disabled" | "autoFocus" | "defaultOpen" | "onBlur" | "onOpenChange" | "placeholder" | "style" | "popupMatchSelectWidth"
   > {
   /** The stored e-mail ("" for nobody). */
   value?: string | null;
@@ -25,7 +25,7 @@ export interface UserPickerProps
   id?: string;
 }
 
-export function UserPicker({ value, onChange, placeholder = "Pick a user", "aria-label": ariaLabel, mark, ...rest }: UserPickerProps) {
+export function UserPicker({ value, onChange, placeholder = "Pick a user", "aria-label": ariaLabel, mark, onOpenChange, ...rest }: UserPickerProps) {
   const { users, isLoading, loaded, isError, refetch } = useUsers();
   // A list that could not be read is asked for again each time the picker opens; nobody is said to be missing from it.
   const failed = isError && !loaded;
@@ -66,6 +66,7 @@ export function UserPicker({ value, onChange, placeholder = "Pick a user", "aria
       )}
       onOpenChange={(open) => {
         if (open && failed) void refetch();
+        onOpenChange?.(open);
       }}
       notFoundContent={isLoading ? "Loading users…" : failed ? "The users could not be loaded. Open the list again to retry." : "No user matches"}
       onChange={(email?: string) => onChange?.(email ?? "")}

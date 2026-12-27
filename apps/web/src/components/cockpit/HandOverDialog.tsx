@@ -7,6 +7,7 @@ import { useHandOver, type HandOverResult } from "@/hooks/useShipmentManagerActi
 import { apiErrorMessage } from "@/lib/api";
 import {
   actionReasonOk,
+  handledByOfAll,
   handOverChanging,
   handOverPreview,
   handOverProblem,
@@ -82,6 +83,7 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
   const rows = handOverPreview(jobs, target);
   const changing = handOverChanging(rows);
   const sending = handOver.isPending;
+  const handledAlready = handledByOfAll(jobs);
   // The choice as a whole, whatever the jobs (one is enough to judge it): what the jobs are listed anew for.
   const chosen = handOverProblem(choice, 1) === null ? target : null;
   const chosenKey = chosen ? `${chosen.handledBy ?? ""}|${chosen.holidayCover ?? "-"}` : "";
@@ -197,7 +199,15 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
               <label htmlFor={handledById} className={`block mb-1 ${LABEL_TEXT}`}>
                 New Handled By
               </label>
-              <UserPicker id={handledById} className="w-full" value={handledBy} onChange={setHandledBy} placeholder="Leave as it is" disabled={sending} />
+              <UserPicker
+                id={handledById}
+                className="w-full"
+                value={handledBy}
+                onChange={setHandledBy}
+                placeholder="Leave as it is"
+                disabled={sending}
+                mark={(u) => (u.email.trim().toLowerCase() === handledAlready ? { text: `Already Handled By on ${jobs.length === 1 ? "this job" : "these jobs"}`, disabled: true } : null)}
+              />
               <div className={`${HINT} mt-1`}>One of the company&apos;s users. Left empty, Handled By stays as it is.</div>
             </div>
           )}

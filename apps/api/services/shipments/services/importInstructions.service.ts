@@ -4,6 +4,7 @@ import { customers } from "~encore/clients";
 import { appUrl } from "../../../lib/appUrl";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { businessDay, businessTime } from "../../../lib/businessDate";
+import { countryName } from "../../../lib/geo/format";
 import { isUuid } from "../../../lib/uuid";
 import type { ImportInstructionAnswers, ImportInstructionState, ImportInstructionWaiting, PublicImportInstructionForm } from "../interfaces/importInstructions";
 import { hashLinkToken, looksLikeLinkToken, newLinkToken } from "../lib/customerLink";
@@ -40,7 +41,9 @@ const invalid = () => APIError.notFound(IMPORT_LINK_INVALID);
 /** The moment as the app and the customer's page show it: Prague's day and time. */
 const confirmedText = (at: Date) => `${czDay(businessDay(at))} ${businessTime(at)}`;
 const iso = (at: Date | null) => at?.toISOString() ?? null;
-const addressText = (a: { street: string; postalCode: string; city: string; country: string }) => [a.street, [a.postalCode, a.city].filter(Boolean).join(" "), a.country].filter(Boolean).join(", ");
+/** An address in one line; its country, stored as a code ("DE"), by name, and anything else stored there as it is. */
+const addressText = (a: { street: string; postalCode: string; city: string; country: string }) =>
+  [a.street, [a.postalCode, a.city].filter(Boolean).join(" "), countryName(a.country.trim().toUpperCase()) ?? a.country].filter(Boolean).join(", ");
 
 class ImportInstructionsService {
   private async requireShipment(shipmentId: string, companyId: string) {

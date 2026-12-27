@@ -27,6 +27,12 @@ export function exceptionOpenedLabel(type: string, pieces: number, held: boolean
   return `Exception: ${type} ${pieces} colli${held ? " — cargo on hold" : ""}`;
 }
 
+/** The container number of a gate record when it names exactly one; "" for none or several ("TGHU7654321, MSCU1234560"). */
+export function onlyContainer(raw: string | null | undefined): string {
+  const numbers = (raw ?? "").split(/[,;/+\n]/).map((n) => n.trim()).filter(Boolean);
+  return numbers.length === 1 && (numbers[0]!.match(/[a-z]{4}/gi) ?? []).length <= 1 ? numbers[0]! : "";
+}
+
 const t = gateMovementTable;
 const lineJson = (line: GateReleaseLine) => sql`${JSON.stringify(line)}::jsonb`;
 

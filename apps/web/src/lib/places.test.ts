@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { COUNTRIES } from "./countries";
-import { countryMatches, countryRank, isUnmatched, nearestCountry, placeCodeOf, tradeDirectionTo } from "./places";
+import { countryFlag, countryMatches, countryOfValue, countryRank, isUnmatched, nearestCountry, placeCodeOf, tradeDirectionTo } from "./places";
 
 describe("the Trade Direction of cargo going to a place", () => {
   it("is an import to the Czech Republic and an export anywhere else", () => {
@@ -76,5 +76,23 @@ describe("the search of a country picker", () => {
 
   it("keeps the list's order until something is typed", () => {
     expect(found(" ")).toEqual(COUNTRIES.map((c) => c.code));
+  });
+});
+
+describe("the country and flag of a stored value", () => {
+  it("is read from the code in brackets", () => {
+    expect(countryOfValue("place", "Shanghai (CNSHA)")).toBe("CN");
+    expect(countryOfValue("place", "Duisburg DIT (DE-IT116)")).toBe("DE");
+    expect(countryOfValue("country", "China (CN)")).toBe("CN");
+    expect(countryOfValue("countryCode", "DE")).toBe("DE");
+    expect(countryFlag("CN")).toBe("🇨🇳");
+  });
+
+  it("is none for an airport's code, free text or a country not known", () => {
+    expect(countryOfValue("place", "Václav Havel Airport Prague (PRG)")).toBeNull();
+    expect(countryOfValue("place", "PORT OF HALIFAX")).toBeNull();
+    expect(countryOfValue("country", null)).toBeNull();
+    expect(countryFlag("XZ")).toBe("");
+    expect(countryFlag(null)).toBe("");
   });
 });

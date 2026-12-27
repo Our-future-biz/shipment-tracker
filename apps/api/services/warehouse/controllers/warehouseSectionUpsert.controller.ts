@@ -7,7 +7,10 @@ interface WarehouseSectionUpsertRequest {
   shipmentId: string;
   /** "job" | "customs" | "pickup" | "invoicing" */
   section: string;
+  /** The pick-up's rows (JSON), who collects, or both; what is left out stays as stored. */
   data: unknown;
+  /** The rows people typed as the page last read them (JSON, as in `data`): refused (aborted) when a colleague saved others since. */
+  expected?: string;
 }
 
 interface WarehouseSectionUpsertResponse {
@@ -32,7 +35,7 @@ export const warehouseSectionUpsert = api(
       throw APIError.failedPrecondition(`The ${section} section is saved field by field (PATCH /warehouse/sections/:shipmentId/${section})`);
     }
     // Pick-up: only the rows are saved; the PIN is made by the server (pickupPinGenerate).
-    const row = await warehouseService.upsertPickupRows(req.shipmentId, getAuthData()!.companyID, req.data);
+    const row = await warehouseService.upsertPickupRows(req.shipmentId, getAuthData()!.companyID, req.data, req.expected);
     return { section: sectionItem(row) };
   },
 );

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrCode, isAPIError } from "@/lib/api";
 import { tabOutOfList } from "@/lib/tabOutOfList";
 import { rowKey } from "@/lib/rowKey";
-import { Input, Button, AutoComplete, Select, Checkbox, Tooltip } from "antd";
+import { Input, Button, Select, Checkbox, Tooltip } from "antd";
 import { CargoDimensionAdrFields } from "./CargoDimensionAdrFields";
 import { CheckPill, CHECK_PILL_CLASS, type CheckAgainst } from "@/app/shipments/_components/CargoCheck";
 import { houseBlDeclaredFigures, readHouseBlFigures } from "@/components/warehouse/houseBlFigures";
@@ -14,6 +14,8 @@ import { PlusOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadingPlansCard } from "@/components/LoadingPlansCard";
+import { SearchSelect } from "@/components/SearchSelect";
+import { foldIncludes } from "@/lib/fold";
 import { SectionCard } from "@/components/SectionCard";
 import { RemeasuredCard } from "./RemeasuredCard";
 import { isAirFreight } from "@/lib/chargeBasis";
@@ -216,17 +218,7 @@ function withPanelRows<T>(rows: T[], panelKeys: string[], keyFn: (r: T) => strin
   return missing.length === 0 ? rows : [...rows, ...missing.map((k) => mk(k === NONE ? null : k))];
 }
 
-const currencyOptions = (query: string) => {
-  const q = (query ?? "").toLowerCase().trim();
-  return CURRENCIES.filter((c) => c.code.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)).map((c) => ({
-    value: c.code,
-    label: (
-      <span>
-        {c.code} <span className="text-slate-400 text-xs">{c.name}</span>
-      </span>
-    ),
-  }));
-};
+const CURRENCY_OPTIONS = CURRENCIES.map((c) => ({ value: c.code, name: c.name }));
 
 // minmax(0, …): every row keeps the same column widths, whatever a cell holds. The space
 // between columns is inside each cell (not a grid gap), so the column bands below meet
@@ -1078,14 +1070,13 @@ export function CargoDetailsTab({
                     />
                     <Input size="small" className="text-center" aria-label="Colli" value={l.pieces} inputMode="numeric" onChange={(e) => patchItem(idx, { pieces: numberInput(e.target.value, false) })} onBlur={persistItems} />
                     {/* Picked from the list only (typing filters it); free text is not taken. Its empty box says "Select...": a grey "Pallet(s)" looked picked but saved nothing (user council O22). */}
-                    <Select
+                    <SearchSelect
                       size="small"
                       className={CENTERED_SELECT}
                       aria-label="Package type"
                       onKeyDown={tabOutOfList}
                       value={l.packageType || undefined}
                       placeholder="Select..."
-                      showSearch
                       allowClear
                       options={PACK_TYPE_OPTIONS}
                       onChange={(v?: string) => {
@@ -1097,15 +1088,27 @@ export function CargoDetailsTab({
                     {/* Numbers only: digits and one decimal point. */}
                     <Input size="small" className="text-center" aria-label="Gross weight (kg)" value={l.grossWeight} inputMode="decimal" onChange={(e) => patchItem(idx, { grossWeight: numberInput(e.target.value) })} onBlur={persistItems} />
                     <Input size="small" className="text-center" aria-label="Line value" value={l.commercialInvoiceValue} placeholder="12 500" inputMode="decimal" onChange={(e) => patchItem(idx, { commercialInvoiceValue: numberInput(e.target.value) })} onBlur={persistItems} />
-                    <AutoComplete
+                    {/* Picked from the list only, found by code or name: "eu" typed behind the USD there was saved as "USDEU" (SHP-0736). */}
+                    <SearchSelect<string, (typeof CURRENCY_OPTIONS)[number]>
                       size="small"
-                      className="w-full [&_input]:!text-center"
+                      className={CENTERED_SELECT}
                       aria-label="Currency"
                       onKeyDown={tabOutOfList}
-                      value={l.currency}
-                      placeholder="USD"
-                      options={currencyOptions(l.currency)}
-                      onChange={(v) => patchItem(idx, { currency: (v ?? "").toUpperCase() })}
+                      value={l.currency || undefined}
+                      placeholder="Select..."
+                      allowClear
+                      options={CURRENCY_OPTIONS}
+                      filterOption={(input, o) => foldIncludes(`${o?.value ?? ""} ${o?.name ?? ""}`, input)}
+                      optionRender={(o) => (
+                        <span>
+                          {o.data.value} <span className="text-slate-400 text-xs">{o.data.name}</span>
+                        </span>
+                      )}
+                      popupMatchSelectWidth={false}
+                      onChange={(v?: string) => {
+                        patchItem(idx, { currency: v ?? "" });
+                        setTimeout(persistItems, 0);
+                      }}
                       onBlur={persistItems}
                     />
                     <RowActionsMenu label="Description line actions" onCopy={() => copyItem(idx)} onDelete={() => askDelete({ table: "items", line: l })} />

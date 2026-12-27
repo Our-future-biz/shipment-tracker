@@ -12,7 +12,7 @@ import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useMasterJobDocuments, type MasterJobDocumentItem } from "@/hooks/useMasterJobDocuments";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
-import { base64ToBlob, fileToBase64, notAddedMessage, saveBlob, tooLargeToSend } from "@/lib/files";
+import { EMPTY_FILE, base64ToBlob, fileToBase64, notAddedMessage, saveBlob, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
 import { foldIncludes } from "@/lib/fold";
 import { COMMERCIAL_PAPERWORK_WORDS, docsDownloadNotice, houseDocsDownload, type DocsDownloadWords } from "../_lib/shipmentDocsDownload";
 import { masterJobModeOf } from "../_lib/masterJobWords";
@@ -115,7 +115,10 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
 
   const addFiles = (list: FileList | File[] | null) => {
     if (!list || list.length === 0) return;
-    const next = Array.from(list).map((f) => {
+    // An empty file is refused here, by name: the server stores none, so its line could only ever fail (SHP-1903).
+    const picked = withoutEmptyFiles(Array.from(list));
+    if (picked.empty.length > 0) toast.error(notAddedMessage(picked.empty.map((f) => ({ name: f.name, reason: EMPTY_FILE }))));
+    const next = picked.files.map((f) => {
       const guess = guessDocumentType(f.name);
       return { id: nextPendingId.current++, file: f, name: f.name, size: f.size, type: guess, guessed: !!guess, status: "waiting" as const };
     });
@@ -197,6 +200,9 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
 
   // The shipment's groups; Safety Paperwork only once such a file is here (a master job has no dangerous-goods flag).
   const shownGroups = DOCUMENT_GROUPS.filter((g) => g.title !== "Safety Paperwork" || documents.some((d) => documentGroupOf(d.documentType) === g));
+  // A search leaves only the groups it finds something in; what it finds nowhere is said once, for the whole list (SHP-1916).
+  const noMatch = documents.length > 0 && filtered.length === 0;
+  const listedGroups = search.trim() && documents.length > 0 ? shownGroups.filter((g) => filtered.some((d) => documentGroupOf(d.documentType) === g)) : shownGroups;
 
   return (
     <div className="flex flex-col gap-3 min-w-0">
@@ -252,7 +258,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
               </button>
               <InboxOutlined aria-hidden className="text-slate-400 text-[18px]" />
               <span className="text-[14px] font-medium text-slate-700">Drag files here</span>
-              <span className="text-[13px] text-slate-500">PDF, XLSX, DOCX, JPG</span>
+              <span className="text-[13px] text-slate-500">PDF, Word, Excel, pictures and other files</span>
             </div>
           </div>
 
@@ -427,7 +433,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                     </th>
                   </tr>
                 </thead>
-                {shownGroups.map((group, gi) => {
+                {listedGroups.map((group, gi) => {
                   const inGroup = (d: MasterJobDocumentItem) => documentGroupOf(d.documentType) === group;
                   const all = documents.filter(inGroup);
                   const rows = filtered.filter(inGroup);
@@ -501,22 +507,27 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                             </td>
                           </tr>
                         ))
-                      ) : isLoading || all.length > 0 ? (
+                      ) : isLoading ? (
                         // An empty group is just its band (the count says 0); a line shows only while the
-                        // list loads, or when the search hides the group's files.
+                        // list loads.
                         <tr>
                           <td colSpan={5} className="px-2 py-2 text-[13px] text-slate-400">
-                            {isLoading ? (
-                              <span aria-hidden className="block h-4 w-1/2 rounded bg-slate-100 animate-pulse" />
-                            ) : (
-                              `No file matches “${search}”.`
-                            )}
+                            <span aria-hidden className="block h-4 w-1/2 rounded bg-slate-100 animate-pulse" />
                           </td>
                         </tr>
                       ) : null}
                     </tbody>
                   );
                 })}
+                {noMatch && (
+                  <tbody>
+                    <tr>
+                      <td colSpan={5} className="px-2 py-2 text-[13px] text-slate-400">
+                        No file matches “{search}”.
+                      </td>
+                    </tr>
+                  </tbody>
+                )}
               </table>
             </div>
           )}

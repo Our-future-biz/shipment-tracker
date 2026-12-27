@@ -122,6 +122,15 @@ export function leavesEditor(next: Element | null, editor: Element | null): bool
 }
 
 /**
+ * The time a date + time editor holds once its day is `day`: a cut-off moved to another day loses its stored hour,
+ * so nobody trusts the old one (SHP-2642). The stored day, or a time given in this edit (`timeGiven`), keeps it.
+ */
+export function timeForDay(stored: { date: string; time: string }, day: string, time: string, timeGiven: boolean): string {
+  if (timeGiven) return time;
+  return day === stored.date ? stored.time : "";
+}
+
+/**
  * The value a date + time editor saves ("YYYY-MM-DD HH:MM", "YYYY-MM-DD" or ""), or the box that
  * can't be read and why. `picked` is what the pickers hold; `typed` is what was typed into each box
  * since its picker last set it (null: nothing), which counts over the picked value.

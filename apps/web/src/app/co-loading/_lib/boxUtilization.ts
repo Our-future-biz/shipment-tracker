@@ -194,9 +194,10 @@ export function fillWords(fill: BoxFill): string {
 /**
  * What a shipment brings into a box, by the box's own rule (server lib/boxUtilization,
  * dimensionFiguresFilled): its Dimensions lines, a figure they lack from its typed totals. Link
- * shipments and a row whose box is still being read say what the box will count.
+ * shipments and a row whose box is still being read say what the box will count. The server counts a
+ * shipment there without its containers' figures, so they are left out here too.
  */
-export const boxCargoOf = (s: Parameters<typeof shipmentCargoFigures>[0]): { colli: number; weightKg: number; volumeCbm: number } => shipmentCargoFigures(s);
+export const boxCargoOf = (s: Parameters<typeof shipmentCargoFigures>[0]): { colli: number; weightKg: number; volumeCbm: number } => shipmentCargoFigures({ ...s, containers: null });
 
 /** What shipments about to be linked would add to the box. */
 export interface AddedCargo {

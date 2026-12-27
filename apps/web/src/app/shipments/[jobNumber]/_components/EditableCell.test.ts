@@ -1,8 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import { getCellConditionalStyle } from "@/lib/columnConfig";
-import { customerContactHref, dayBlocked, fillOnly } from "./EditableCell";
+
+vi.mock("@/lib/api", () => ({ api: {} }));
+
+import { ApprovedByLockedContext, CreditCheckLockedContext, EditableCell, customerContactHref, dayBlocked, fillOnly, limitHint } from "./EditableCell";
 
 describe("customerContactHref", () => {
   it("picks the contact out by its id when the shipment keeps one", () => {
@@ -68,5 +73,43 @@ describe("what is typed in a field of the job page when the page is left without
 
   it("costs a closed cell nothing: a list has thousands", () => {
     expect(read("EditableCell.tsx")).not.toMatch(/useKeepTyped\(/);
+  });
+});
+
+describe("a field closed to the user says why", () => {
+  type Cell = Parameters<typeof EditableCell>[0];
+  const cell = (props: Partial<Cell> & { fieldKey: string }) => createElement(EditableCell, { onCommit: () => {}, ...props });
+  const shown = (props: Partial<Cell> & { fieldKey: string }) => renderToStaticMarkup(cell(props));
+
+  it("on an approved credit check, on the card and in the list (SHP-0530)", () => {
+    for (const dateTimeBoxes of [true, false]) {
+      const credit = renderToStaticMarkup(createElement(CreditCheckLockedContext.Provider, { value: true }, cell({ fieldKey: "creditCheck", value: "Green", dateTimeBoxes })));
+      expect(credit).toContain("The credit check is approved: only a manager can change it");
+      const approved = renderToStaticMarkup(createElement(ApprovedByLockedContext.Provider, { value: true }, cell({ fieldKey: "approvedBy", dateTimeBoxes })));
+      expect(approved).toContain("The credit check is approved: only a manager can change or delete this");
+    }
+  });
+
+  it("on the contact of a job with no linked customer, unless a name is stored to clear (SHP-0543)", () => {
+    const none = shown({ fieldKey: "customerPic", customerId: null, value: "" });
+    expect(none).toContain("Link the customer first");
+    expect(none).not.toContain("cursor-pointer");
+    expect(shown({ fieldKey: "customerPic", customerId: "k1", value: "" })).toContain("Double-click to edit");
+    expect(shown({ fieldKey: "customerPic", customerId: null, value: "Petr" })).toContain("cursor-pointer");
+  });
+
+  it("shows a place's flag on the card, not in the list (SHP-0573)", () => {
+    expect(shown({ fieldKey: "pol", value: "Shanghai (CNSHA)" })).toContain("🇨🇳");
+    expect(shown({ fieldKey: "pol", value: "Shanghai (CNSHA)", dateTimeBoxes: false })).not.toContain("🇨🇳");
+    expect(shown({ fieldKey: "cargoOrigin", value: "China (CN)" })).toContain("🇨🇳");
+  });
+});
+
+// SHP-0563: the 51st character of a phone was dropped without a word.
+describe("limitHint", () => {
+  it("says the longest text once it is reached, and nothing before or without a limit", () => {
+    expect(limitHint("x".repeat(49), 50)).toBe("");
+    expect(limitHint("x".repeat(50), 50)).toBe("At most 50 characters");
+    expect(limitHint("x".repeat(5000), undefined)).toBe("");
   });
 });

@@ -166,6 +166,24 @@ describe("the shipment's figures the remeasurement is held against", () => {
     // Nothing typed to fill in with: the lines' part is all there is.
     expect(shipmentCargoFigures({ cargoDimensions: partly })).toEqual({ colli: 2, weightKg: 600, volumeCbm: 0.96 });
   });
+
+  // SHP-0831: the container says 1,200 kg, one line of two is weighed (600 kg), no Total Weight is typed.
+  it("are the containers' Gross Weight and volume after the typed totals, when every container says it", () => {
+    const partly = [
+      dim({ pieces: "1", lengthCm: "100", widthCm: "100", heightCm: "100", weightPerPcKg: "600" }),
+      dim({ pieces: "1", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "" }),
+    ];
+    const box = { id: "c1", grossWeight: "1200", volume: "2" };
+    const job = { pcs: "", totalWeightTons: null, totalVolumeCbm: null, freightMode: "Sea Freight", cargoDimensions: partly, containers: [box] };
+    expect(shipmentCargoFigures(job)).toEqual({ colli: 2, weightKg: 1200, volumeCbm: 2 });
+    expect(shipmentCargoFigures({ ...job, containers: [box, { ...box, id: "c2", grossWeight: "300" }] }).weightKg).toBe(1500);
+    // The typed Total Weight goes first; a container without a figure, or an air job's, says nothing.
+    expect(shipmentCargoFigures({ ...job, totalWeightTons: "1.1" }).weightKg).toBe(1100);
+    expect(shipmentCargoFigures({ ...job, containers: [box, { id: "c2", grossWeight: "", volume: "" }] })).toEqual({ colli: 2, weightKg: 600, volumeCbm: 1 });
+    expect(shipmentCargoFigures({ ...job, freightMode: "Air Freight" }).weightKg).toBe(600);
+    // Every line weighed: the lines are the cargo's.
+    expect(shipmentCargoFigures({ ...job, cargoDimensions: [partly[0]!] }).weightKg).toBe(600);
+  });
 });
 
 // Council finding m7: "120." and ".5" are numbers here as on the server.

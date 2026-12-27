@@ -1030,7 +1030,7 @@ describe("transition", () => {
   it("refuses Ready to send and Quoted before a Shipping terms template is chosen, writing nothing; Lost is let", async () => {
     stored = quote({ data: { reference: REF, quoteStatus: "draft", salesOwner: "martin@forwarder.cz", timeline: [], shippingTerms: " " } });
     for (const to of ["ready_to_send", "quoted"] as const) {
-      await expect(salesQuoteService.transition(martin, REF, { to })).rejects.toMatchObject({ code: "failed_precondition", message: SHIPPING_TERMS_FIRST });
+      await expect(salesQuoteService.transition(martin, REF, { to })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(SHIPPING_TERMS_FIRST) });
     }
     expect(repository.writeLifecycle).not.toHaveBeenCalled();
     await expect(salesQuoteService.transition(martin, REF, { to: "lost", lostReason: "Price: too high" })).resolves.toMatchObject({ changed: true });

@@ -86,7 +86,18 @@ describe("creating a link", () => {
   it("pre-fills what is known, with the billing address and the customer's numbers", async () => {
     const { url } = await service.createLink(ID, creator, NOW);
     expect(url).toMatch(/\/import-instructions\/[\w-]{43}$/);
-    expect(repository.replaceOpen).toHaveBeenCalledWith(expect.objectContaining({ prefill: { description: "Parts", deliveryAddress: "", companyId: "12345678", vatId: "CZ12345678", billingAddress: "Bill 2, 11000 Praha, CZ" }, expiresAt: new Date("2026-11-23T10:00:00Z"), createdByUserId: CREATOR }));
+    expect(repository.replaceOpen).toHaveBeenCalledWith(expect.objectContaining({ prefill: { description: "Parts", deliveryAddress: "", companyId: "12345678", vatId: "CZ12345678", billingAddress: "Bill 2, 11000 Praha, Czechia" }, expiresAt: new Date("2026-11-23T10:00:00Z"), createdByUserId: CREATOR }));
+  });
+
+  it("names the billing address's country, and keeps one stored by its name (SHP-2501)", async () => {
+    const billed = async (country: string) => {
+      vi.mocked(customers.addressList).mockResolvedValueOnce({ data: [{ types: ["Billing"], street: "Bill 2", postalCode: "11000", city: "Praha", country }] } as never);
+      await service.createLink(ID, creator, NOW);
+      return (repository.replaceOpen.mock.lastCall as unknown as [{ prefill: { billingAddress: string } }])[0].prefill.billingAddress;
+    };
+    expect(await billed("DE")).toBe("Bill 2, 11000 Praha, Germany");
+    expect(await billed("Czech Republic")).toBe("Bill 2, 11000 Praha, Czech Republic");
+    expect(await billed("")).toBe("Bill 2, 11000 Praha");
   });
 
   it("still works when the customer can't be read", async () => {
