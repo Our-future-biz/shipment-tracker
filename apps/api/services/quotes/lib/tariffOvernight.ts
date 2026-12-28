@@ -124,9 +124,10 @@ export interface OfferSummary {
 }
 
 /**
- * What the tariffs answer for a route: their offers, or why they refused to price it (null when they did
- * not), and the tariffs that can't price it for a reason other than having no rate (our hub is not set,
- * the consignment is over the heaviest band).
+ * What the tariffs answer for a route: their offers, and the tariffs that can't price it for a reason
+ * other than having no rate (our hub is not set, the consignment is over the heaviest band). `refused`
+ * is why the whole route was refused when no tariff is named in `refusals`; with refusals it is only the
+ * first of them (tariffs _quoteTariffs.controller).
  */
 export interface OffersAsked {
   offers: OfferSummary[];
@@ -299,7 +300,9 @@ export function actionForLapsed(pick: LinePick, data: Doc, tariffId: string | nu
   const freight = lines.filter((l) => l.basis === "container");
   // Every container it was priced for is gone from the quote: there is nothing to price again.
   if (tariffId && freight.length && freight.every(withoutBoxes)) return { ...pick, do: "keep" };
-  const refusal = asked?.refusals?.find((r) => r.tariffId === tariffId)?.reason ?? asked?.refused ?? null;
+  // `refused` is the whole route's refusal only when no tariff is named: with refusals it is just the
+  // first of them, and another tariff's reason says nothing of this one.
+  const refusal = asked?.refusals?.length ? (asked.refusals.find((r) => r.tariffId === tariffId)?.reason ?? null) : (asked?.refused ?? null);
   if (tariffId && (!asked || refusal !== null)) return { ...pick, do: "unchecked", reason: refusal || reason };
   const byHand = lines.some((l) => l.priceByHand === true);
   const same = tariffId && asked ? asked.offers.filter((o) => o.tariffId === tariffId) : [];

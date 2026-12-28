@@ -565,6 +565,11 @@ describe("a lapsed tariff, as the mock test run found it", () => {
     expect(actionForLapsed({ ref: OLD }, quote, "t1", { ...answer, refusals: [{ tariffId: "t3", reason: "x" }] }).do).toBe("remove");
   });
 
+  it("is removed when nothing is offered and only another tariff is refused: `refused` is then that tariff's reason", () => {
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", { offers: [], refused: "x", refusals: [{ tariffId: "t3", reason: "x" }] }).do).toBe("remove");
+    expect(actionForLapsed({ ref: OLD }, quote, "t1", { offers: [], refused: "No rail tariffs for this port", refusals: [] })).toEqual({ ref: OLD, do: "unchecked", reason: "No rail tariffs for this port" });
+  });
+
   it("does not count a rate whose containers were deleted (fault 80)", () => {
     const empty = { ...freight, containerType: "20' DC", qty: 0, unitPrice: 500, amount: 0 };
     const data = { ...quote, buyingLines: [...quote.buyingLines, empty] };

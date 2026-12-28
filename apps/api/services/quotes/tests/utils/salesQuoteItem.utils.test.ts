@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SalesQuoteRecord } from "../../schemas/quote.schema";
-import { shownDocument, STATES_UNAVAILABLE, toItem } from "../../utils/salesQuoteItem.utils";
-import { SHIPPING_TERMS_FIRST, shippingTermsGateMessage } from "../../utils/shippingTerms.utils";
+import { shownDocument, STATES_UNAVAILABLE, TEMPLATES_UNAVAILABLE_MESSAGE, toItem } from "../../utils/salesQuoteItem.utils";
+import { deletedTermsGateMessage, SHIPPING_TERMS_FIRST, shippingTermsGateMessage } from "../../utils/shippingTerms.utils";
+import { pricedCargoGateMessage } from "../../utils/pricedCargo.utils";
 
 // 10 October 2026, noon in Prague.
 const NOW = new Date("2026-10-10T10:00:00.000Z");
@@ -338,10 +339,31 @@ describe("shippingTermsGateMessage", () => {
 
 describe("toItem's sendBlocked: the gates the sending is refused by, said beforehand", () => {
   it("holds a Sea LCL quote priced below 1 W/M, so no shipment is made from it either, but not a Won quote's revision", () => {
-    const data = { serviceType: "Sea LCL", shippingTerms: "Standard", sellingLines: [{ type: "Freight", currency: "EUR", basis: "wm", qty: 0.2, unitPrice: 5500, amount: 1100 }] };
+    // 1 cbm of cargo: priced for 1 W/M, the line is in step with it.
+    const data = { serviceType: "Sea LCL", shippingTerms: "Standard", cbm: 1, sellingLines: [{ type: "Freight", currency: "EUR", basis: "wm", qty: 0.2, unitPrice: 5500, amount: 1100 }] };
     expect(toItem(row({ data }), emails, manager, NOW).sendBlocked).toMatch(/^It is priced for 0.2 W\/M/);
     expect(toItem(row({ data: { ...data, sellingLines: [{ ...data.sellingLines[0], qty: 1, amount: 5500 }] } }), emails, manager, NOW).sendBlocked ?? "").not.toMatch(/W\/M/);
     expect(toItem(row({ status: "won", data: { ...data, wonRevisionOf: "QCZ20261010001" } }), emails, manager, NOW).sendBlocked ?? "").not.toMatch(/W\/M/);
+  });
+
+  it("holds a quote priced for another cargo than it has now, as the transition does, so no shipment is made from it either - but not a Won quote's revision", () => {
+    const data = { serviceType: "Sea LCL", shippingTerms: "Standard", cbm: 14.4, sellingLines: [{ type: "Freight", currency: "EUR", basis: "wm", qty: 7, unitPrice: 50, amount: 350 }] };
+    expect(pricedCargoGateMessage(data)).toMatch(/^It is priced for 7 W\/M, and its cargo is 14.4 W\/M now/);
+    expect(toItem(row({ data }), emails, manager, NOW).sendBlocked).toBe(pricedCargoGateMessage(data));
+    expect(toItem(row({ status: "won", data: { ...data, wonRevisionOf: "QCZ20261010001" } }), emails, manager, NOW).sendBlocked ?? "").not.toMatch(/W\/M/);
+  });
+
+  it("holds a quote whose Shipping terms template was deleted, when the templates were asked, as the transition does (SA30-4265)", () => {
+    const data = { serviceType: "Air", shippingTerms: "AIR EXPORT" };
+    const withTemplates = (templates: readonly string[] | typeof STATES_UNAVAILABLE, status = "draft", more: object = {}) =>
+      toItem(row({ status, data: { ...data, ...more } }), emails, manager, NOW, undefined, undefined, undefined, undefined, templates).sendBlocked;
+    expect(withTemplates(["SEA EXPORT"])).toBe(deletedTermsGateMessage(data, ["SEA EXPORT"]));
+    expect(withTemplates(["air export"])).toBeNull();
+    // Not known, it holds the quote too - never let through unasked.
+    expect(withTemplates(STATES_UNAVAILABLE)).toBe(TEMPLATES_UNAVAILABLE_MESSAGE);
+    // Not asked: nothing to say; a Won quote's revision keeps the terms it was won with.
+    expect(toItem(row({ data }), emails, manager, NOW).sendBlocked).toBeNull();
+    expect(withTemplates(["SEA EXPORT"], "won", { wonRevisionOf: "QCZ20261010001" })).toBeNull();
   });
 
   it("holds a container too heavy for its type until the quote is won - a Won quote's revision keeps its cargo (SA30-1187)", () => {

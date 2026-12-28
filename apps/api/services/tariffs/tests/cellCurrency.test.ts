@@ -86,4 +86,10 @@ describe("isTariffCurrency", () => {
     expect(["EUR", "CZK", "PLN"].every(isTariffCurrency)).toBe(true);
     expect(["XYZ", "EU", "eur"].some(isTariffCurrency)).toBe(false);
   });
+
+  it("knows only CZK and the currencies of ČNB's daily fixing, the rates the fx service imports", () => {
+    expect(["ILS", "ISK", "RON", "ZAR", "USD"].every(isTariffCurrency)).toBe(true);
+    // BGN is no longer published, RUB stopped in 2022, the others are not in the fixing; XDR is no price's currency.
+    expect(["BGN", "RUB", "AED", "SAR", "TWD", "VND", "XDR"].some(isTariffCurrency)).toBe(false);
+  });
 });

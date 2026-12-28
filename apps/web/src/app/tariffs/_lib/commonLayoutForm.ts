@@ -1,5 +1,4 @@
 import type { interfaces } from "@/lib/api/client";
-import { CURRENCIES } from "@/lib/cargo";
 import { COUNTRIES } from "@/lib/countries";
 import { formatNumber } from "@/lib/number";
 import { validityText } from "./railTariffs";
@@ -21,9 +20,14 @@ export const isCountryCode = (text: string) => COUNTRY_CODES.has(text.trim().toU
 /** Whether the text is a UN/LOCODE as far as it can be told here: its form, and a country there is. The server knows the places. */
 export const isLocode = (text: string) => /^[A-Z]{2}[A-Z0-9]{3}$/.test(text) && isCountryCode(text.slice(0, 2));
 
-// The currencies a tariff may be in: those the app offers for money and the others the Czech National Bank
-// quotes (the server's list, services/tariffs/lib/cellCurrency), so a price can be converted on a quote.
-const CURRENCY_CODES: ReadonlySet<string> = new Set([...CURRENCIES.map((c) => c.code), "BGN", "ILS", "ISK", "RON"]);
+// The currencies a tariff may be in: CZK and those of the Czech National Bank's daily fixing, the only rates
+// the app imports, so a price can be converted on a quote. Not BGN (no longer published after 2025), RUB
+// (stopped in 2022) or XDR (no currency a price is in). The server's twin is TARIFF_CURRENCIES in
+// apps/api/services/tariffs/lib/cellCurrency.ts: keep the two the same.
+const CURRENCY_CODES: ReadonlySet<string> = new Set([
+  "CZK", "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK",
+  "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR",
+]);
 
 /** Why the text is not a currency, as the end of a sentence; null when it is one. */
 export function currencyProblem(text: string, example: string): string | null {

@@ -88,7 +88,11 @@ interface QuoteOffersRequest {
 
 interface QuoteOffersResponse {
   offers: QuoteOfferSummary[];
-  /** Why the tariffs refused to price the route (a port without rail tariffs, a consignment out of range, our hub not set); null when they did not */
+  /**
+   * With no refusals, why the tariffs refused to price the whole route (a port without rail tariffs, a
+   * consignment out of range). With refusals, the first of their reasons when nothing is offered, so it
+   * names one tariff, not the route. Null when nothing was refused, or when something is offered.
+   */
   refused: string | null;
   /** The tariffs that serve the route but gave no offer, each with why; another tariff's offer does not make a reason go away */
   refusals: TariffRefusal[];

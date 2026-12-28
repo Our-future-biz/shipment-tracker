@@ -169,6 +169,9 @@ describe("convertOcean: currencies, ports of one name, checks", () => {
     const surcharge = (currency: string) => parseOceanLayout(tidyOceanLayout({ ...LAYOUT, surcharges: [{ code: "THC", name: "Terminal handling", amount: 100, currency, basis: "container" }] })).surcharges[0]!;
     const found = (currency: string) => convertOcean([sheet("Far East", { 10: { B: "POL", C: "POD" }, 11: { B: "HAM", C: "Shanghai", D: 1 } })], { ...LAYOUT, tables: [table], surcharges: [surcharge(currency)] }).findings.filter((f) => f.code === "surcharge_currency");
     expect(found("EGP")).toEqual([expect.objectContaining({ level: "error", message: expect.stringContaining("EGP") })]);
+    // Not in ČNB's daily fixing (AED), or no longer (BGN): no rate to convert it with.
+    expect(found("AED")).toEqual([expect.objectContaining({ level: "error", message: expect.stringContaining("AED") })]);
+    expect(found("BGN")).toEqual([expect.objectContaining({ level: "error", message: expect.stringContaining("BGN") })]);
     expect(surcharge("RMB").currency).toBe("CNY");
     expect(found("RMB")).toEqual([]);
   });

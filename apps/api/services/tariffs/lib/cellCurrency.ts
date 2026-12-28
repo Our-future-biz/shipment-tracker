@@ -9,13 +9,16 @@ const WORDS = new Set(["ALL", "CUP", "GEL", "MOP", "PEN", "SOS", "TOP"]);
 
 const ISO_CODES = new Set(Intl.supportedValuesOf("currency"));
 
-/** The currencies a tariff may be in: those the app offers for money (web lib/cargo.ts) and those the Czech National Bank quotes, so a price can be converted. */
-const TARIFF_CURRENCIES = new Set(
-  (
-    "CZK USD EUR INR CNY GBP JPY CHF PLN HUF SEK NOK DKK CAD AUD NZD SGD HKD KRW TWD THB VND MYR IDR PHP AED SAR TRY ZAR BRL MXN RUB " +
-    "BGN ILS ISK RON"
-  ).split(" "),
-);
+/**
+ * The currencies a tariff may be in: CZK and those of the Czech National Bank's daily fixing, the only
+ * rates the fx service imports, so a price can be converted on a quote. Not BGN, which ČNB stopped
+ * publishing after 2025, nor RUB (stopped in 2022), nor XDR, which is no currency a price is in. The
+ * web's twin is CURRENCY_CODES in apps/web/src/app/tariffs/_lib/commonLayoutForm.ts: keep the two the same.
+ */
+const TARIFF_CURRENCIES: ReadonlySet<string> = new Set([
+  "CZK", "AUD", "BRL", "CAD", "CHF", "CNY", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK",
+  "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR",
+]);
 
 export const isTariffCurrency = (code: string): boolean => TARIFF_CURRENCIES.has(code);
 

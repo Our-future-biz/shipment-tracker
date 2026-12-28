@@ -79,7 +79,7 @@ import {
   type StatusChange,
 } from "../utils/quoteLifecycle.utils";
 import { isJobNumberWord, searchTokens, unescapeLike } from "../utils/quoteSearch.utils";
-import { holdsSending, shownDocument, STATES_UNAVAILABLE, STATES_UNAVAILABLE_MESSAGE, toItem, type LinkedStates } from "../utils/salesQuoteItem.utils";
+import { holdsSending, shownDocument, STATES_UNAVAILABLE, STATES_UNAVAILABLE_MESSAGE, TEMPLATES_UNAVAILABLE_MESSAGE, toItem, type LinkedStates, type TemplateNames } from "../utils/salesQuoteItem.utils";
 import { ownerBackfillService } from "./ownerBackfill.service";
 import { companyUsers } from "../../../lib/companyUsers";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
@@ -480,7 +480,20 @@ async function termsTemplateNames(): Promise<string[]> {
     return (await sales.termsList()).data.map((t) => t.name);
   } catch (err) {
     log.warn(err, "the Shipping terms templates could not be read");
-    throw APIError.unavailable("Whether the quote's Shipping terms template is still in Sales Settings could not be read — try again in a moment");
+    throw APIError.unavailable(TEMPLATES_UNAVAILABLE_MESSAGE);
+  }
+}
+
+// The same names for one quote as it is handed out, so its sendBlocked holds a deleted template as the
+// transition does (Create shipment trusts it): asked only while its prices are open, and not of a Won
+// quote's revision, whose terms were won with it. STATES_UNAVAILABLE when Sales Settings does not answer.
+async function templatesFor(row: SalesQuoteRecord, at: Date): Promise<TemplateNames | undefined> {
+  if (!holdsSending(row, at) || isWonRevision(row.status, row.data)) return undefined;
+  try {
+    return (await sales.termsList()).data.map((t) => t.name);
+  } catch (err) {
+    log.warn("the Shipping terms templates could not be read", { error: err instanceof Error ? err.message : String(err) });
+    return STATES_UNAVAILABLE;
   }
 }
 
@@ -680,15 +693,16 @@ class SalesQuoteService {
     // of a variant or revision: the page then does not offer the delete the server refuses. Asked
     // of a Draft only - nothing else is deleted.
     const draft = stored.status === "draft";
-    const [margins, states, replaces, followUps, nextSailings, data] = await Promise.all([
+    const [margins, states, templates, replaces, followUps, nextSailings, data] = await Promise.all([
       marginsFor(actor.companyID, [stored], at),
       linkedStatesOf([stored], at),
+      templatesFor(stored, at),
       draft ? salesQuoteRepository.liveReplacedBy(actor.companyID, stored.quoteNumber) : null,
       draft ? salesQuoteRepository.liveFollowUps(actor.companyID, [stored.quoteNumber]) : null,
       nextSailingsOf(stored.data),
       isPlainObject(stored.data) && isTariffCheckable(stored.status, stored.data) ? withTariffDays(stored.data, stored.quoteNumber, at) : stored.data,
     ]);
-    return { ...toItem({ ...stored, data }, people.emails, actor, at, margins, states, replaces, followUps?.get(stored.quoteNumber) ?? null), nextSailings };
+    return { ...toItem({ ...stored, data }, people.emails, actor, at, margins, states, replaces, followUps?.get(stored.quoteNumber) ?? null, templates), nextSailings };
   }
 
   // The sales quotes of the company: one page of a filtered, sorted list, or - with afterId -

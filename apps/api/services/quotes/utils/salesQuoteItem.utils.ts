@@ -4,9 +4,10 @@ import { canApproveMargin, ownerChangeRight, quoteDeletePermission, quoteEditRef
 import { freightModeGateMessage, marginGateMessage, roadMargin, type MarginContext } from "../lib/roadMargin";
 import { containerGateMessage } from "./containerGate.utils";
 import { lclMinimumGateMessage } from "./lclMinimum.utils";
+import { pricedCargoGateMessage } from "./pricedCargo.utils";
 import { fclProfitGateMessage } from "./fclProfit.utils";
 import { inquiryGateMessage } from "./warehouseInquiry.utils";
-import { shippingTermsGateMessage } from "./shippingTerms.utils";
+import { deletedTermsGateMessage, shippingTermsGateMessage } from "./shippingTerms.utils";
 import { tariffDirectionGateMessage, tariffRecheckGateMessage, tariffUpdateGateMessage } from "./tariffDirection.utils";
 import { customerGate, linkedCustomerIds, linkedSupplierIds, supplierGate, type LinkedSupplierState } from "./supplierApproval.utils";
 import type { RoadMargin, SalesQuoteItem } from "../interfaces/interfaces";
@@ -30,6 +31,15 @@ export const STATES_UNAVAILABLE_MESSAGE = "Where the customer and the suppliers 
  */
 export type LinkedStates = ReadonlyMap<string, LinkedSupplierState> | typeof STATES_UNAVAILABLE;
 
+/** Sales Settings could not be asked which Shipping terms templates there are: the transition and sendBlocked alike. */
+export const TEMPLATES_UNAVAILABLE_MESSAGE = "Whether the quote's Shipping terms template is still in Sales Settings could not be read — try again in a moment";
+
+/**
+ * The names of the company's Shipping terms templates; STATES_UNAVAILABLE when Sales Settings did not
+ * answer. Left out when it was not asked.
+ */
+export type TemplateNames = readonly string[] | typeof STATES_UNAVAILABLE;
+
 /** Whether the quote's prices are open now, so the gates hold it (and where its customer stands is asked). */
 export function holdsSending(row: SalesQuoteRecord, now: Date): boolean {
   const state = stateOf(row);
@@ -40,10 +50,18 @@ export function holdsSending(row: SalesQuoteRecord, now: Date): boolean {
  * Why the quote cannot go out now - or be Won without going out - or null. Only a quote whose
  * prices are open is held (a draft, ready to send, a revision, a Won quote's revision): one that
  * went out passed the gates when it was sent, and is not held again (Council Outlay 6). The gates
- * the transition holds it by, in its words; `customers` is where the companies the quotes are for
- * stand (customerGate), left out when it was not asked.
+ * the transition holds it by, in its words and its order; `states` is where the companies the quotes
+ * are linked to stand (customerGate), `templates` the Shipping terms templates there are, each left
+ * out when it was not asked.
  */
-function sendBlockedOf(row: SalesQuoteRecord, shown: string, margin: RoadMargin | null, margins?: MarginContext, states?: LinkedStates): string | null {
+function sendBlockedOf(
+  row: SalesQuoteRecord,
+  shown: string,
+  margin: RoadMargin | null,
+  margins?: MarginContext,
+  states?: LinkedStates,
+  templates?: TemplateNames,
+): string | null {
   if (!pricesOpen(row, shown)) return null;
   const mode = freightModeGateMessage(row.data);
   if (mode) return mode;
@@ -51,12 +69,21 @@ function sendBlockedOf(row: SalesQuoteRecord, shown: string, margin: RoadMargin 
   if (profit) return profit;
   const terms = shippingTermsGateMessage(row.data);
   if (terms) return terms;
-  // Not a Won quote's revision: its cargo was won with it, and new prices are not held for it.
-  const container = isWonRevision(row.status, row.data) ? null : containerGateMessage(row.data);
+  // Not a Won quote's revision: its cargo and its terms were won with it, and new prices are not held for it.
+  const wonRevision = isWonRevision(row.status, row.data);
+  // A template deleted since it was chosen; not known, it holds the quote too.
+  if (templates && !wonRevision) {
+    const deleted = templates === STATES_UNAVAILABLE ? TEMPLATES_UNAVAILABLE_MESSAGE : deletedTermsGateMessage(row.data, templates);
+    if (deleted) return deleted;
+  }
+  const container = wonRevision ? null : containerGateMessage(row.data);
   if (container) return container;
   // Nor are its prices, won as they are.
-  const minimum = isWonRevision(row.status, row.data) ? null : lclMinimumGateMessage(row.data);
+  const minimum = wonRevision ? null : lclMinimumGateMessage(row.data);
   if (minimum) return minimum;
+  // Nor priced for a cargo changed since by a document read (DR30-2215): Create shipment trusts this.
+  const cargo = wonRevision ? null : pricedCargoGateMessage(row.data);
+  if (cargo) return cargo;
   const direction = tariffDirectionGateMessage(row.data);
   if (direction) return direction;
   const tariffUpdate = tariffUpdateGateMessage(row.data);
@@ -132,7 +159,8 @@ export function shownDocument(data: unknown): unknown {
  * none of the quotes read; `states` where the companies the quotes are linked to stand (LinkedStates);
  * `replaces` the live Replaced quote this one is the revision of, when that was looked up (a
  * Draft's, for the delete - quoteDeletePermission); `followedBy` the first live quote that follows
- * on from this one (a variant or a revision), when that was looked up - for the delete too.
+ * on from this one (a variant or a revision), when that was looked up - for the delete too;
+ * `templates` the names of the Shipping terms templates there are (TemplateNames), when they were asked.
  */
 export function toItem(
   row: SalesQuoteRecord,
@@ -143,6 +171,7 @@ export function toItem(
   states?: LinkedStates,
   replaces?: string | null,
   followedBy?: string | null,
+  templates?: TemplateNames,
 ): SalesQuoteItem {
   const state = stateOf(row);
   const today = businessDay(now);
@@ -179,7 +208,7 @@ export function toItem(
     shipmentId: state.shipmentId,
     shipmentJobNumber: state.shipmentJobNumber,
     roadMargin: margin ? shownMargin(margin, userEmails) : null,
-    sendBlocked: sendBlockedOf(row, shown, margin, margins, states),
+    sendBlocked: sendBlockedOf(row, shown, margin, margins, states, templates),
     permissions: {
       ...editPermission(actor, state, ownerName),
       ...ownerPermission(actor, state, row.data),
