@@ -33,6 +33,9 @@ export const useNoticeboard = () => {
   const update = useMutation({
     mutationFn: ({ id, input }: { id: string; input: UpdateAnnouncementInput }) => api.auth.announcementUpdate(id, input),
     onSuccess: invalidate,
+    // Refused as a colleague changed or deleted it since, or stored though its answer never came: the board then
+    // shows it as it is now.
+    onError: () => void invalidate(),
   });
   const remove = useMutation({ mutationFn: (id: string) => api.auth.announcementDelete(id), onSuccess: invalidate });
   const attach = useMutation({

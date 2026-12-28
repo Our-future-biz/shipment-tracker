@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ErrCode, api, apiErrorMessage, isAPIError, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { sendHeld } from "@/lib/heldSaves";
@@ -27,6 +27,13 @@ const linkTo = (masterJobId: string, link: LinkShipments) =>
 
 const LIST_KEY = ["master-jobs"] as const;
 const detailKey = (id: string) => ["master-jobs", "one", id] as const;
+
+/**
+ * What a write on a master job leaves stale - its fields, its containers, the shipments on it: the master jobs, the
+ * shipments, where the houses stand, and the sailings. A sailing's Master Job card shows all three, and left as it
+ * was, its "Copy to master job" was refused as changed meanwhile.
+ */
+export const afterMasterJobWrite = (qc: QueryClient) => void invalidateAfterMasterJobLink(qc);
 
 /** Mutation key of the field saves of master jobs: closing the page is asked about while one runs (askWhileSaving). */
 export const MASTER_JOB_WRITE_KEY = ["master-job-write"] as const;
@@ -88,12 +95,8 @@ export function useMasterJob(id: string | null) {
   const masterJob = notFound ? null : (query.data?.masterJob ?? null);
   const failed = !masterJob && !notFound && query.isError;
 
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: LIST_KEY });
-    qc.invalidateQueries({ queryKey: ["shipments"] });
-    // Where the houses stand (Linked shipments → Status): linking, unlinking and dates change it.
-    qc.invalidateQueries({ queryKey: ["master-job-tracking"] });
-  };
+  // Where the houses stand (Linked shipments → Status) is read again too: linking, unlinking and dates change it.
+  const refresh = () => afterMasterJobWrite(qc);
 
   // Held to the containers the page started from (expectedContainers): others by now refuse the save, and the
   // refusal brings what they are, shown at once. The master job is the one the save was made on, also when
@@ -167,9 +170,7 @@ export function useUpdateMasterJob() {
     // a read after an earlier one put the old value back over the one still waiting.
     onSettled: () => {
       if (qc.isMutating({ mutationKey: MASTER_JOB_WRITE_KEY }) > 1) return;
-      qc.invalidateQueries({ queryKey: LIST_KEY });
-      qc.invalidateQueries({ queryKey: ["shipments"] });
-      qc.invalidateQueries({ queryKey: ["master-job-tracking"] });
+      afterMasterJobWrite(qc);
     },
   });
 }

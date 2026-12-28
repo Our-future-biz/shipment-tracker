@@ -3677,6 +3677,7 @@ export namespace shipments {
             this.masterJobCommercialPaperwork = this.masterJobCommercialPaperwork.bind(this)
             this.masterJobContainersUpdate = this.masterJobContainersUpdate.bind(this)
             this.masterJobCreate = this.masterJobCreate.bind(this)
+            this.masterJobDelete = this.masterJobDelete.bind(this)
             this.masterJobDocumentContent = this.masterJobDocumentContent.bind(this)
             this.masterJobDocumentCreate = this.masterJobDocumentCreate.bind(this)
             this.masterJobDocumentDelete = this.masterJobDocumentDelete.bind(this)
@@ -10665,6 +10666,18 @@ export namespace controllers {
          * After the gate-out a new plate is sent to the shipments of the positions that left in it.
          */
         plate?: string
+
+        /**
+         * Why the seal is changed: on the papers of an import container once it is gated in or its customs step is
+         * recorded (Test Council S5-03), or of an export container closed and not gone out yet. A manager's change,
+         * kept in the container's history.
+         */
+        sealChangeReason?: string
+
+        /**
+         * The seal the form was opened with, sent with a changed one: another by now, the save is refused (aborted, details.seal).
+         */
+        expectedSeal?: string
     }
 
     export interface ContainerVoidResponse {
