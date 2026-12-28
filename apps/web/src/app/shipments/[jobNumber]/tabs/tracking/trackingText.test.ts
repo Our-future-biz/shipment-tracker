@@ -118,10 +118,10 @@ describe("who may record, close or strike", () => {
 });
 
 describe("the notice a moved date asks for", () => {
-  it("is a delivery advice for the delivery date, an ETA change for the rest", () => {
+  it("is a delivery advice for the delivery date, the warehouse its own, an ETA change for the ETA", () => {
     expect(noticeKindOfMoved("plannedDeliveryDate")).toBe("delivery_advice");
     expect(noticeKindOfMoved("estimatedArrival")).toBe("eta_change");
-    expect(noticeKindOfMoved("etaWarehouse")).toBe("eta_change");
+    expect(noticeKindOfMoved("etaWarehouse")).toBe("warehouse_eta_change");
   });
 });
 

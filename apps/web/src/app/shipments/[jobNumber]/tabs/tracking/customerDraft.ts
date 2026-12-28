@@ -14,6 +14,7 @@ export const NOTICE_KIND_OPTIONS = [
   { value: "status", label: "Status update" },
   { value: "arrival_notice", label: "Arrival notice" },
   { value: "eta_change", label: "ETA change" },
+  { value: "warehouse_eta_change", label: "ETA warehouse change" },
   { value: "delivery_advice", label: "Delivery advice" },
   { value: "pod_sent", label: "POD sent" },
   { value: "draft_sent", label: "BoL draft sent" },
@@ -24,6 +25,9 @@ export const NOTICE_KIND_OPTIONS = [
 ] as const;
 
 export type NoticeKindValue = (typeof NOTICE_KIND_OPTIONS)[number]["value"];
+
+/** The kind the server records: a changed warehouse ETA has its own message, and is an ETA change on record (its subject says which). */
+export const recordedKind = (kind: NoticeKindValue): string => (kind === "warehouse_eta_change" ? "eta_change" : kind);
 
 export interface DraftText {
   subject: string;
@@ -47,6 +51,10 @@ const BODY: Record<NoticeKindValue, Record<NoticeLanguage, { subject: string; le
   eta_change: {
     en: { subject: "new ETA {eta}", lead: "The estimated arrival of your shipment {reference} has changed to {eta}." },
     cs: { subject: "nové ETA {eta}", lead: "předpokládaný příjezd Vaší zásilky {reference} se změnil na {eta}." },
+  },
+  warehouse_eta_change: {
+    en: { subject: "new ETA warehouse {warehouse}", lead: "The estimated arrival of your shipment {reference} at the warehouse has changed to {warehouse}." },
+    cs: { subject: "nové ETA sklad {warehouse}", lead: "předpokládaný příjezd Vaší zásilky {reference} do skladu se změnil na {warehouse}." },
   },
   delivery_advice: {
     en: { subject: "delivery advice", lead: "Your shipment {reference} is planned for delivery on {delivery}." },
@@ -92,7 +100,7 @@ const FACT_LABELS: Record<NoticeLanguage, { mode: string; containers: string; ro
 // With no person to name: Czech says hello without a name, English needs someone to be dear.
 const NO_CONTACT: Record<NoticeLanguage, string> = { en: "Sir or Madam", cs: "" };
 
-export type DraftValues = Record<"contact" | "reference" | "eta" | "delivery" | "facts" | "sender" | "sailing", string>;
+export type DraftValues = Record<"contact" | "reference" | NoticeDateKey | "facts" | "sender" | "sailing", string>;
 
 /** A Co-Loading sailing a shipment was moved to, as a roll notice names it. */
 export interface DraftSailing {
@@ -101,12 +109,61 @@ export interface DraftSailing {
   departureDate: string | null;
 }
 
+/** The dates a notice gives and keeps: each a day (YYYY-MM-DD), null for none. */
+export type NoticeDateKey = "eta" | "warehouse" | "delivery";
+export type NoticeDates = Record<NoticeDateKey, string | null>;
+
+const NOTICE_DATE_NAMES: Record<NoticeDateKey, string> = { eta: "ETA", warehouse: "ETA warehouse", delivery: "Delivery" };
+const NOTICE_DATE_KEYS = ["eta", "warehouse", "delivery"] as const;
+
+/** The job's dates a notice gives, as the page has them. */
+export function noticeDates(shipment: ShipmentItem, milestones: readonly TrackingMilestone[]): NoticeDates {
+  const planned = (key: string) => milestones.find((m) => m.key === key)?.planned || null;
+  return { eta: planned("arrived"), warehouse: shipment.etaWarehouse || null, delivery: planned("delivered") };
+}
+
+/** "ETA 04.01.2027 · Delivery 11.01.2027": the dates there are, of the ones named. */
+export const noticeDatesText = (dates: NoticeDates, keys: readonly NoticeDateKey[] = NOTICE_DATE_KEYS): string =>
+  keys.filter((key) => dates[key]).map((key) => `${NOTICE_DATE_NAMES[key]} ${formatDate(dates[key])}`).join(" · ");
+
+/** The dates that differ, in words: "ETA 04.01.2027 → 07.01.2027"; "" when none does. */
+export const movedDatesText = (from: NoticeDates, to: NoticeDates): string =>
+  NOTICE_DATE_KEYS.filter((key) => from[key] !== to[key])
+    .map((key) => `${NOTICE_DATE_NAMES[key]} ${formatDate(from[key]) || "none"} → ${formatDate(to[key]) || "none"}`)
+    .join(" · ");
+
+/**
+ * The dates a message tells: the ones it was written with, not the job's own by now - a colleague may have moved one
+ * since (28 Dec 2026, no. 31). A date the user put right in the text (the new one is there, the old one is not) is
+ * told as it is now.
+ */
+export function datesTold(writtenWith: NoticeDates, now: NoticeDates, text: string): NoticeDates {
+  const told = (key: NoticeDateKey) => {
+    const old = writtenWith[key];
+    const current = now[key];
+    const putRight = !!current && text.includes(formatDate(current)) && !(old && text.includes(formatDate(old)));
+    return putRight ? current : old;
+  };
+  return { eta: told("eta"), warehouse: told("warehouse"), delivery: told("delivery") };
+}
+
+/**
+ * The dates of a rolled shipment that lie before the new sailing leaves: the old sailing's, impossible now, so the
+ * message leaves them out (28 Dec 2026, no. 33). None once it has departed.
+ */
+export function datesBeforeSailing(dates: NoticeDates, milestones: readonly TrackingMilestone[], sailing: DraftSailing | null): NoticeDateKey[] {
+  const leaves = sailing?.departureDate;
+  if (!leaves || milestones.some((m) => m.key === "departed" && m.actual)) return [];
+  return NOTICE_DATE_KEYS.filter((key) => !!dates[key] && dates[key]! < leaves);
+}
+
 const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: "odjezd" };
 
 /**
  * What each placeholder stands for on this shipment. `sailing` is the Co-Loading sailing it is on
  * now, given for a roll notice: a move writes none of the new sailing's dates onto the shipment, so
- * its ETD is taken from the sailing, and an ETA before that departure - the old sailing's - is left out.
+ * its ETD is taken from the sailing, and the dates before that departure - the old sailing's - are left out.
+ * `dates`: the dates the message is written with, when they are not the job's own now.
  */
 export function draftValues(
   shipment: ShipmentItem,
@@ -115,30 +172,32 @@ export function draftValues(
   contactName: string,
   sender: string,
   sailing: DraftSailing | null = null,
+  dates: NoticeDates = noticeDates(shipment, milestones),
 ): DraftValues {
   const row = (key: string) => milestones.find((m) => m.key === key);
   const labels = FACT_LABELS[language];
   const departed = row("departed");
   const arrived = row("arrived");
-  const delivered = row("delivered");
   const containers = (shipment.containers ?? []).map((c) => c.containerNumber).filter(Boolean).join(", ");
   const fromSailing = sailing !== null && !departed?.actual;
   const etd = fromSailing ? (sailing.departureDate ?? "") : (departed?.planned ?? "");
-  const etaBeforeEtd = fromSailing && !!etd && !!arrived?.planned && arrived.planned < etd;
+  const leftOut = datesBeforeSailing(dates, milestones, sailing);
+  const day = (key: NoticeDateKey) => (leftOut.includes(key) ? "" : formatDate(dates[key]));
   const facts: [string, string][] = [
     [labels.mode, [shipment.freightMode, shipment.tradeDirection].filter(Boolean).join(" ")],
     [labels.containers, containers],
     [labels.route, [shipment.pol, shipment.pod].filter(Boolean).join(" → ")],
     departed?.actual ? [labels.atd, formatDate(departed.actual)] : [labels.etd, formatDate(etd)],
-    arrived?.actual ? [labels.ata, formatDate(arrived.actual)] : [labels.eta, etaBeforeEtd ? "" : formatDate(arrived?.planned)],
-    [labels.hub, formatDate(shipment.etaWarehouse)],
-    [labels.delivery, formatDate(delivered?.planned)],
+    arrived?.actual ? [labels.ata, formatDate(arrived.actual)] : [labels.eta, day("eta")],
+    [labels.hub, day("warehouse")],
+    [labels.delivery, day("delivery")],
   ];
   return {
     contact: contactName.trim() || NO_CONTACT[language],
     reference: shipmentEmailSubject(shipment),
-    eta: formatDate(arrived?.planned),
-    delivery: formatDate(delivered?.planned),
+    eta: day("eta"),
+    warehouse: day("warehouse"),
+    delivery: day("delivery"),
     facts: facts.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n"),
     sender,
     sailing: sailing ? [sailingTitle(sailing), sailing.departureDate ? `${DEPARTING[language]} ${formatDate(sailing.departureDate)}` : ""].filter(Boolean).join(", ") : "",
@@ -163,22 +222,42 @@ export function fillDraft(text: DraftText, values: DraftValues): DraftText {
 }
 
 /**
- * Why a notice cannot be marked as told yet: an arrival notice or an ETA change with no ETA, a delivery advice
+ * Why a notice cannot be marked as told yet: an arrival notice or an ETA change with no such ETA, a delivery advice
  * with no planned delivery, would tell the customer no date at all (SHP-1802). Null when nothing is missing.
  */
-export function missingDateOf(kind: NoticeKindValue, values: Pick<DraftValues, "eta" | "delivery">): string | null {
-  if ((kind === "arrival_notice" || kind === "eta_change") && !values.eta.trim()) return "This job has no ETA yet, so the notice gives the customer no arrival date. Add the ETA in Shipment Details first.";
-  if (kind === "delivery_advice" && !values.delivery.trim()) return "This job has no planned delivery date yet, so the notice gives the customer no date. Add it in Shipment Details first.";
+export function missingDateOf(kind: NoticeKindValue, dates: NoticeDates): string | null {
+  if ((kind === "arrival_notice" || kind === "eta_change") && !dates.eta) return "This job has no ETA yet, so the notice gives the customer no arrival date. Add the ETA in Shipment Details first.";
+  if (kind === "warehouse_eta_change" && !dates.warehouse) return "This job has no ETA Warehouse/HUB yet, so the notice gives the customer no date. Add it in Shipment Details first.";
+  if (kind === "delivery_advice" && !dates.delivery) return "This job has no planned delivery date yet, so the notice gives the customer no date. Add it in Shipment Details first.";
   return null;
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// What a line says a date is, before the date. A warehouse's arrival is the warehouse's, whatever "arrival" stands by it.
+const DATE_CUES: readonly [NoticeDateKey, RegExp][] = [
+  ["warehouse", /warehouse|sklad/i],
+  ["delivery", /deliver|doruč|dodá/i],
+  ["eta", /\bETA\b|arriv|příjezd|přije|doraz/i],
+];
+
+/** Which of the dates sharing a day the words before it mean; null when they name none of them, or more than one. */
+function dateMeant(before: string, keys: readonly NoticeDateKey[]): NoticeDateKey | null {
+  const named = DATE_CUES.filter(([, cue]) => cue.test(before)).map(([key]) => key);
+  const meant = named.includes("warehouse") ? named.filter((key) => key !== "eta") : named;
+  return meant.length === 1 && keys.includes(meant[0]!) ? meant[0]! : null;
+}
+
+const WRITTEN_DATE = /\d{1,2}\. ?\d{1,2}\. ?\d{4}/g;
+
+/** The dates written out in a kept wording, each once: the same in every job's message, so the user is told of them. */
+export const fixedDates = (text: DraftText): string[] => [...new Set(`${text.subject}\n${text.message}`.match(WRITTEN_DATE) ?? [])];
+
 /**
  * The other way round: what a user wrote, with this shipment's values back as placeholders, to keep
  * as their wording. Only a value standing as a whole word goes back ("Eva" in "Evaluation" stays),
- * and a value two placeholders share (the ETA on the day of the planned delivery) stays as written:
- * which one was meant can't be told.
+ * and a date two placeholders share (the ETA on the day of the planned delivery) goes back as the one the words
+ * before it on its line name (28 Dec 2026, no. 30). Where they don't tell, it stays as written: see fixedDates.
  */
 export function toTemplate(text: DraftText, values: DraftValues): DraftText {
   const keysOf = new Map<string, (keyof DraftValues)[]>();
@@ -186,11 +265,19 @@ export function toTemplate(text: DraftText, values: DraftValues): DraftText {
     if (!value.trim()) continue;
     keysOf.set(value, [...(keysOf.get(value) ?? []), key]);
   }
-  const keyOf = new Map([...keysOf].filter(([, keys]) => keys.length === 1).map(([value, [key]]) => [value, key!]));
-  if (keyOf.size === 0) return { ...text };
+  if (keysOf.size === 0) return { ...text };
   // The longest first, in one pass: a reference or the facts can hold the shorter values.
-  const alternatives = [...keyOf.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
+  const alternatives = [...keysOf.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp);
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternatives.join("|")})(?![\\p{L}\\p{N}_])`, "gu");
-  const back = (s: string) => s.replace(pattern, (value) => `{${keyOf.get(value)}}`);
+  const isDate = (key: keyof DraftValues): key is NoticeDateKey => (NOTICE_DATE_KEYS as readonly string[]).includes(key);
+  // The words that lead up to a value: its line, from the last date or value on it ("Delivery" in a customer's name is no cue).
+  const wordsBefore = (s: string, at: number) =>
+    s.slice(s.lastIndexOf("\n", at - 1) + 1, at).replace(pattern, (value) => (keysOf.get(value)!.some(isDate) ? "\u0000" : "")).replace(WRITTEN_DATE, "\u0000").split("\u0000").pop()!;
+  const back = (s: string) =>
+    s.replace(pattern, (value: string, at: number) => {
+      const keys = keysOf.get(value)!;
+      const key = keys.length === 1 ? keys[0]! : keys.every(isDate) ? dateMeant(wordsBefore(s, at), keys) : null;
+      return key ? `{${key}}` : value;
+    });
   return { subject: back(text.subject), message: back(text.message) };
 }

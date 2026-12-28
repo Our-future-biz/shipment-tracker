@@ -30,6 +30,19 @@ describe("telling the customer", () => {
     expect(notices.createForCompany).toHaveBeenCalledWith("c1", expect.objectContaining({ shipmentId: "s1", kind: "status", channel: "email", toldTo: "jana@alza.cz", etaPod: "2026-10-09", etaWarehouse: null, plannedDelivery: "2026-10-14", toldById: "u1" }));
   });
 
+  it("keeps the dates the message gave, not the ones a colleague changed since, and logs those", async () => {
+    await record({ kind: "arrival_notice", dates: { etaPod: "2026-10-04", etaWarehouse: "2026-10-06", plannedDelivery: null } });
+    expect(notices.createForCompany).toHaveBeenCalledWith("c1", expect.objectContaining({ etaPod: "2026-10-04", etaWarehouse: "2026-10-06", plannedDelivery: null }));
+    expect(customersClient._internalNoteFromShipment).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining("ETA 04.10.2026, ETA warehouse 06.10.2026") }));
+  });
+
+  it("refuses a told date that is none", async () => {
+    for (const day of ["", "4.10.2026", "2026-02-31"]) {
+      await expect(record({ dates: { etaPod: day, etaWarehouse: null, plannedDelivery: null } })).rejects.toThrow("is no date");
+    }
+    expect(notices.createForCompany).not.toHaveBeenCalled();
+  });
+
   it("refuses what isn't a shipment, a kind or a channel", async () => {
     shipments.getByIdForCompany.mockResolvedValueOnce(null);
     await expect(record()).rejects.toThrow("Shipment not found");

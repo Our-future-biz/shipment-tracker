@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, missingDateOf, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, datesBeforeSailing, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -139,11 +139,100 @@ describe("a notice with no date to give (SHP-1802)", () => {
   });
 
   it("cannot be marked as told without the date it is about", () => {
-    expect(missingDateOf("arrival_notice", noEta)).toMatch(/no ETA/);
-    expect(missingDateOf("eta_change", noEta)).toMatch(/no ETA/);
-    expect(missingDateOf("delivery_advice", noEta)).toMatch(/no planned delivery/);
-    expect(missingDateOf("status", noEta)).toBeNull();
-    expect(missingDateOf("arrival_notice", values)).toBeNull();
-    expect(missingDateOf("delivery_advice", values)).toBeNull();
+    const none = { eta: null, warehouse: null, delivery: null };
+    expect(missingDateOf("arrival_notice", none)).toMatch(/no ETA/);
+    expect(missingDateOf("eta_change", none)).toMatch(/no ETA/);
+    expect(missingDateOf("warehouse_eta_change", { ...none, eta: "2026-10-16" })).toMatch(/no ETA Warehouse/);
+    expect(missingDateOf("delivery_advice", none)).toMatch(/no planned delivery/);
+    expect(missingDateOf("status", none)).toBeNull();
+    const all = noticeDates(shipment, milestones);
+    for (const { value } of NOTICE_KIND_OPTIONS) expect(missingDateOf(value, all)).toBeNull();
+  });
+});
+
+describe("a wording kept on a job whose dates share a day (28 Dec 2026, no. 30)", () => {
+  const same = { ...values, eta: "05.01.2027", warehouse: "05.01.2027", delivery: "05.01.2027", facts: "ETA: 05.01.2027\nPlanned delivery: 05.01.2027" };
+  const other = { ...values, eta: "04.01.2027", warehouse: "06.01.2027", delivery: "11.01.2027" };
+
+  it("keeps every built-in message as it is, in both languages", () => {
+    for (const { value } of NOTICE_KIND_OPTIONS) {
+      for (const language of ["en", "cs"] as const) {
+        const kept = toTemplate(fillDraft(standardDraft(value, language), same), same);
+        expect(fixedDates(kept)).toEqual([]);
+        expect(fillDraft(kept, other)).toEqual(fillDraft(standardDraft(value, language), other));
+      }
+    }
+  });
+
+  it("tells them apart by the words before each, on one line or in the details", () => {
+    const written = { subject: "", message: "It arrives on 05.01.2027 and is delivered on 05.01.2027.\nETA: 05.01.2027\nETA warehouse: 05.01.2027\nPlánované doručení: 05.01.2027" };
+    expect(toTemplate(written, same).message).toBe("It arrives on {eta} and is delivered on {delivery}.\nETA: {eta}\nETA warehouse: {warehouse}\nPlánované doručení: {delivery}");
+  });
+
+  it("takes no cue from the customer's own words", () => {
+    const named = { ...same, reference: "CZ42 // Delivery 7" };
+    expect(toTemplate({ subject: "CZ42 // Delivery 7 · 05.01.2027", message: "" }, named).subject).toBe("{reference} · 05.01.2027");
+  });
+
+  it("names the dates left written out", () => {
+    expect(fixedDates({ subject: "New date 05.01.2027", message: "On 5. 1. 2027 or 05.01.2027, {eta}" })).toEqual(["05.01.2027", "5. 1. 2027"]);
+  });
+});
+
+describe("the dates a message tells (28 Dec 2026, no. 31)", () => {
+  const written = { eta: "2027-01-04", warehouse: "2027-01-06", delivery: null };
+  const now = { ...written, eta: "2027-01-07" };
+
+  it("are the ones it was written with, though the job's moved since", () => {
+    expect(datesTold(written, now, "due to arrive on 04.01.2027")).toEqual(written);
+    expect(datesTold(written, now, "it is on its way")).toEqual(written);
+    expect(movedDatesText(written, now)).toBe("ETA 04.01.2027 → 07.01.2027");
+    expect(movedDatesText(written, { ...written, warehouse: null, delivery: "2027-01-11" })).toBe("ETA warehouse 06.01.2027 → none · Delivery none → 11.01.2027");
+    expect(movedDatesText(now, now)).toBe("");
+  });
+
+  it("are the new ones once the user put them right in the text", () => {
+    expect(datesTold(written, now, "due to arrive on 07.01.2027")).toEqual(now);
+    expect(datesTold(written, now, "arrives on 07.01.2027\nETA: 04.01.2027")).toEqual(written);
+  });
+
+  it("are listed as they are kept", () => {
+    expect(noticeDatesText(now)).toBe("ETA 07.01.2027 · ETA warehouse 06.01.2027");
+    expect(noticeDatesText({ eta: null, warehouse: null, delivery: null })).toBe("");
+  });
+});
+
+describe("a rolled shipment's old dates (28 Dec 2026, no. 33)", () => {
+  const job = { ...shipment, etaWarehouse: "2026-12-30" } as ShipmentItem;
+  const old = [
+    { key: "departed", planned: "2026-12-17", actual: null },
+    { key: "arrived", planned: "2026-12-28", actual: null },
+    { key: "delivered", planned: "2027-01-05", actual: null },
+  ] as TrackingMilestone[];
+  const later = { vessel: "TEST VESSEL", voyage: "052E", departureDate: "2027-01-14" };
+
+  it("leaves out each date before the new departure, the warehouse's and the delivery's too", () => {
+    const rolled = draftValues(job, old, "en", "", "", later);
+    expect(rolled.facts).not.toMatch(/ETA|Planned delivery|ETA warehouse/);
+    expect([rolled.eta, rolled.warehouse, rolled.delivery]).toEqual(["", "", ""]);
+    expect(datesBeforeSailing(noticeDates(job, old), old, later)).toEqual(["eta", "warehouse", "delivery"]);
+  });
+
+  it("keeps the ones on or after it, and all of them with no departure known or once it departed", () => {
+    const right = { eta: "2027-01-14", warehouse: "2027-02-20", delivery: "2027-01-05" };
+    expect(datesBeforeSailing(right, old, later)).toEqual(["delivery"]);
+    expect(datesBeforeSailing(right, old, { ...later, departureDate: null })).toEqual([]);
+    expect(datesBeforeSailing(right, old, null)).toEqual([]);
+    expect(datesBeforeSailing(right, [{ key: "departed", planned: null, actual: "2027-01-14" }] as TrackingMilestone[], later)).toEqual([]);
+  });
+});
+
+describe("a moved warehouse ETA (28 Dec 2026, no. 34)", () => {
+  it("has its own message, and is on record as an ETA change", () => {
+    const { subject, message } = fillDraft(standardDraft("warehouse_eta_change", "en"), values);
+    expect(subject).toBe("CZ42 // 4711 · new ETA warehouse 20.10.2026");
+    expect(message).toContain("at the warehouse has changed to 20.10.2026.");
+    expect(recordedKind("warehouse_eta_change")).toBe("eta_change");
+    expect(recordedKind("delivery_advice")).toBe("delivery_advice");
   });
 });

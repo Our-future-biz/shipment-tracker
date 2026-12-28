@@ -10989,6 +10989,15 @@ export namespace controllers {
          * The checklist tick this notice comes with.
          */
         taskKey?: string
+
+        /**
+         * The dates the message gave (YYYY-MM-DD, null for none); left out: the job's dates as they stand.
+         */
+        dates?: {
+            etaPod: string | null
+            etaWarehouse: string | null
+            plannedDelivery: string | null
+        }
     }
 
     export interface CustomerRestoreResponse {

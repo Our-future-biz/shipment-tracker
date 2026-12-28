@@ -34,6 +34,8 @@ export interface CustomerNoticeInput {
   subject?: string;
   note?: string;
   taskKey?: string;
+  /** The dates the message gave; left out: the job's dates as they stand. */
+  dates?: { etaPod: string | null; etaWarehouse: string | null; plannedDelivery: string | null };
 }
 
 const BELL_KEY = ["tracking-bell"] as const;

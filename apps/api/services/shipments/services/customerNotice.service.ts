@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { assertMaxChars } from "../../../lib/textLength";
-import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesToTell, isNoticeChannel, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeKind } from "../lib/customerNotice";
+import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesToTell, isNoticeChannel, isNoticeDay, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeDates, type NoticeKind } from "../lib/customerNotice";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
@@ -17,13 +17,17 @@ export interface CustomerNoticeInput {
   note?: string;
   /** The checklist tick this notice comes with. */
   taskKey?: string;
+  /** The dates the message gave, as the person had them before them; left out: the job's dates now. */
+  dates?: NoticeDates;
 }
 
 class CustomerNoticeService {
   /**
    * Somebody says the customer was told. Their word is what is recorded, as "Mark as sent" is for
    * a quote: the message itself goes out from their own mail program or by phone. The notice keeps
-   * a copy of the dates as they stand, which is what later moves are measured against.
+   * a copy of the dates told, which is what later moves are measured against: the ones the message was
+   * written with, not the job's own at this moment - a colleague may have moved one since, and the
+   * customer does not know that one (Shipments faults of 28 Dec 2026, no. 31).
    */
   async record(shipmentId: string, companyId: string, userId: string, input: CustomerNoticeInput): Promise<ShipmentCustomerNoticeRecord> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
@@ -38,6 +42,8 @@ class CustomerNoticeService {
     assertMaxChars(toldTo, 500, "Who was told");
     assertMaxChars(subject, 500, "The subject");
     assertMaxChars(note, 1000, "The note");
+    const dates = input.dates ?? datesToTell(shipment);
+    if (Object.values(dates).some((day) => day !== null && !isNoticeDay(day))) throw APIError.invalidArgument("A date told to the customer is no date");
     const row = await shipmentCustomerNoticeRepository.createForCompany(companyId, {
       shipmentId,
       kind: input.kind,
@@ -45,24 +51,26 @@ class CustomerNoticeService {
       toldTo,
       subject,
       note,
-      ...datesToTell(shipment),
+      etaPod: dates.etaPod,
+      etaWarehouse: dates.etaWarehouse,
+      plannedDelivery: dates.plannedDelivery,
       toldById: userId,
     });
     const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
     if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
-    await this.logWithCustomer(shipment, input.kind, input.channel, toldTo);
+    await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, dates);
     return row;
   }
 
   // Sales' "Last contact" becomes true for what matters to them (D13). The notice stands either way:
   // a Customer Database that can't be reached must not make the user tell the customer twice.
-  private async logWithCustomer(shipment: ShipmentRecord, kind: NoticeKind, channel: NoticeChannel, toldTo: string): Promise<void> {
+  private async logWithCustomer(shipment: ShipmentRecord, kind: NoticeKind, channel: NoticeChannel, toldTo: string, dates: NoticeDates): Promise<void> {
     if (!shipment.customerId || !LOGGED_NOTICE_KINDS.has(kind)) return;
     try {
       await customers._internalNoteFromShipment({
         customerId: shipment.customerId,
         type: noteTypeOf(channel),
-        content: communicationLogText(kind, shipment.jobNumber, toldTo, datesToTell(shipment)),
+        content: communicationLogText(kind, shipment.jobNumber, toldTo, dates),
       });
     } catch (err) {
       log.warn(err, `tracking: "${NOTICE_KINDS[kind]}" did not reach the Communication log`, { shipmentId: shipment.id });

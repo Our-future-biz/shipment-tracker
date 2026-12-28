@@ -130,8 +130,14 @@ export function mayRecordKind(tracking: { mayChangeDetails: boolean; recordable:
   return tracking.mayChangeDetails || tracking.recordable.some((r) => r.kind === kind);
 }
 
-/** The notice a moved date the customer was told of asks for: a delivery date its advice, an ETA its change. */
-export const noticeKindOfMoved = (field: string): "delivery_advice" | "eta_change" => (field === "plannedDeliveryDate" ? "delivery_advice" : "eta_change");
+/**
+ * The notice a moved date the customer was told of asks for: a delivery date its advice, an ETA its change, and the
+ * warehouse's ETA its own - an ETA change would say the ETA moved to the day it always had (28 Dec 2026, no. 34).
+ */
+export function noticeKindOfMoved(field: string): "delivery_advice" | "warehouse_eta_change" | "eta_change" {
+  if (field === "plannedDeliveryDate") return "delivery_advice";
+  return field === "etaWarehouse" ? "warehouse_eta_change" : "eta_change";
+}
 
 /** A kind of event a person records for a day ahead: only a new ETD or ETA is a plan (the server's `planned`). */
 export const mayLieAhead = (sets: string | undefined): boolean => sets === "ETD" || sets === "ETA";

@@ -52,6 +52,14 @@ export function datesToTell(s: Pick<ShipmentRecord, "estimatedArrival" | "etaWar
   return { etaPod: s.estimatedArrival, etaWarehouse: s.etaWarehouse, plannedDelivery: s.plannedDeliveryDate };
 }
 
+export type NoticeDates = ReturnType<typeof datesToTell>;
+
+/** A real calendar day, as the database takes it: "2027-01-04", not "2027-02-31". */
+export function isNoticeDay(day: string): boolean {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+  return !!at && !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === day;
+}
+
 export interface ToldDifference {
   what: string;
   field: "estimatedArrival" | "etaWarehouse" | "plannedDeliveryDate";

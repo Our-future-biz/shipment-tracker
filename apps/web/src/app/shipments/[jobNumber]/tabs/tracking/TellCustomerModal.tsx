@@ -7,14 +7,31 @@ import { AppModal } from "@/components/AppModal";
 import { useShipmentSailingOnPage } from "@/hooks/useCoLoadingServices";
 import { findContact, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { useTrackingActions, type ShipmentTracking } from "@/hooks/useShipmentTracking";
+import { shipmentTrackingKey, useTrackingActions, type ShipmentTracking } from "@/hooks/useShipmentTracking";
 import { api, apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { formatDate } from "@/lib/date";
 import { mailtoLink } from "@/lib/mailto";
 import { useToast } from "@/lib/toast";
-import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { NOTICE_KIND_OPTIONS, draftValues, fillDraft, missingDateOf, standardDraft, toTemplate, type DraftText, type NoticeKindValue, type NoticeLanguage } from "./customerDraft";
+import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
+import {
+  NOTICE_KIND_OPTIONS,
+  datesBeforeSailing,
+  datesTold,
+  draftValues,
+  fillDraft,
+  fixedDates,
+  missingDateOf,
+  movedDatesText,
+  noticeDates,
+  noticeDatesText,
+  recordedKind,
+  standardDraft,
+  toTemplate,
+  type DraftText,
+  type NoticeDates,
+  type NoticeKindValue,
+  type NoticeLanguage,
+} from "./customerDraft";
 
 const PREF_KEY = "tracking-email-templates";
 type MyTexts = Record<string, DraftText>;
@@ -50,11 +67,12 @@ interface TellCustomerModalProps {
 
 /**
  * The app can't send e-mail: this drafts the message for the user's own mail program, or for a phone
- * call, and then records their word that the customer was told, with the dates as they stand.
+ * call, and then records their word that the customer was told, with the dates the message gave.
  */
 export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, onClose }: TellCustomerModalProps) {
   const { user } = useAuth();
   const toast = useToast();
+  const queryClient = useQueryClient();
   const { tellCustomer } = useTrackingActions(shipment.id);
   const { contacts } = useCustomerContacts(shipment.customerId ?? "");
   const { texts, ready, save } = useMyTexts();
@@ -74,7 +92,9 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const [message, setMessage] = useState("");
   // The draft the user wrote in is theirs: nothing loading later (their own wording, the contacts,
   // the dates read anew) fills it in again; another kind or language starts it afresh.
-  const [draftTyped, setDraftTyped] = useState(false);
+  // So is one copied or opened in their mail program. Null while neither; else the dates it was written with, which
+  // are the ones the customer is told, whatever the job's become meanwhile (28 Dec 2026, no. 31).
+  const [writtenWith, setWrittenWith] = useState<NoticeDates | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -82,14 +102,26 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (shipment.customerPic ?? "");
   // The Co-Loading sailing it is on now, as the page's header has read it (no request of its own): a roll notice names it and its departure.
   const sailingNow = useShipmentSailingOnPage(shipment);
+  const rolledTo = kind === "rolled" ? sailingNow : null;
+  const datesNow = useMemo(() => noticeDates(shipment, tracking.milestones), [shipment, tracking.milestones]);
   const values = useMemo(
-    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", kind === "rolled" ? sailingNow : null),
-    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, kind, sailingNow],
+    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", rolledTo, writtenWith ?? datesNow),
+    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, rolledTo, writtenWith, datesNow],
   );
+  // By phone the message is not used: what is said is what the dialog shows now.
+  const told = writtenWith && channel === "email" ? datesTold(writtenWith, datesNow, `${subject}\n${message}`) : datesNow;
+  const movedSince = movedDatesText(told, datesNow);
+  const leftOut = datesBeforeSailing(told, tracking.milestones, rolledTo);
   const draftKey = `${kind}:${language}`;
   // An arrival notice with no ETA (a delivery advice with no delivery date) tells the customer no date: it is
   // said above the message, and it is not marked as told until the date is there (SHP-1802).
-  const missingDate = missingDateOf(kind, values);
+  const missingDate = missingDateOf(kind, told);
+
+  // The ETA and the delivery come with the tracking, the page reads the shipment again by itself: read the tracking with
+  // it, and as the dialog opens (the Tasks panel's may be a minute old), so a date a colleague moved is seen here.
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: shipmentTrackingKey(shipment.id) });
+  }, [queryClient, shipment.id, shipment.estimatedArrival, shipment.etaWarehouse, shipment.plannedDeliveryDate]);
 
   // The customer's person in charge, once the contacts are here; the user can change it.
   useEffect(() => {
@@ -101,42 +133,61 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
 
   // A kind and language start from its wording, filled in as far as what has loaded tells.
   useEffect(() => {
-    if (draftTyped) return;
+    if (writtenWith) return;
     const filled = fillDraft(texts[draftKey] ?? standardDraft(kind, language), values);
     setSubject(filled.subject);
     setMessage(filled.message);
-  }, [draftKey, kind, language, texts, values, draftTyped]);
+  }, [draftKey, kind, language, texts, values, writtenWith]);
 
   const pickKind = (next: NoticeKindValue) => {
     setKind(next);
-    setDraftTyped(false);
+    setWrittenWith(null);
   };
   const pickLanguage = (next: NoticeLanguage) => {
     setLanguage(next);
-    setDraftTyped(false);
+    setWrittenWith(null);
+  };
+  const keepWritten = () => setWrittenWith((dates) => dates ?? datesNow);
+
+  const keepWording = () => {
+    const wording = toTemplate({ subject, message }, values);
+    save.mutate(
+      { ...texts, [draftKey]: wording },
+      {
+        onSuccess: () => {
+          // A placeholder the user typed ({eta}) is filled in here too, not sent as it stands.
+          const filled = fillDraft(wording, values);
+          setSubject((now) => (now === subject ? filled.subject : now));
+          setMessage((now) => (now === message ? filled.message : now));
+          toast.success("Saved as your wording");
+        },
+        onError: (err) => toast.error(apiErrorMessage(err)),
+      },
+    );
   };
 
-  const copy = () =>
-    navigator.clipboard.writeText(`${subject}\n\n${message}`).then(
+  const copy = () => {
+    keepWritten();
+    void navigator.clipboard.writeText(`${subject}\n\n${message}`).then(
       () => toast.success("Copied to clipboard"),
       () => toast.error("Could not copy the message"),
     );
+  };
 
   const markTold = () => {
     setError(null);
     tellCustomer.mutate(
-      { kind, channel, toldTo: (channel === "email" ? to : spokeTo).trim() || undefined, subject: channel === "email" ? subject.trim() || undefined : undefined, note: note.trim() || undefined, taskKey },
+      { kind: recordedKind(kind), channel, toldTo: (channel === "email" ? to : spokeTo).trim() || undefined, subject: channel === "email" ? subject.trim() || undefined : undefined, note: note.trim() || undefined, taskKey, dates: { etaPod: told.eta, etaWarehouse: told.warehouse, plannedDelivery: told.delivery } },
       { onSuccess: onClose, onError: (err) => setError(apiErrorMessage(err)) },
     );
   };
 
   const otherEmails = contacts.filter((c) => c.email.trim() && c.email.trim().toLowerCase() !== to.trim().toLowerCase()).map((c) => ({ value: c.email.trim(), label: c.email.trim() }));
   const toOptions = contacts.filter((c) => c.email.trim()).map((c) => ({ value: c.email.trim(), label: `${[c.firstName, c.lastName].filter(Boolean).join(" ") || c.name} <${c.email.trim()}>` }));
-  const told = [
-    tracking.milestones.find((m) => m.key === "arrived")?.planned && `ETA ${formatDate(shipment.estimatedArrival)}`,
-    shipment.etaWarehouse && `ETA warehouse ${formatDate(shipment.etaWarehouse)}`,
-    shipment.plannedDeliveryDate && `Delivery ${formatDate(shipment.plannedDeliveryDate)}`,
-  ].filter(Boolean);
+  // A left-out date stays on record as the last one known, so putting it right brings "Customer not told".
+  const toldText = noticeDatesText(told);
+  const leftOutText = noticeDatesText(told, leftOut);
+  const fixed = texts[draftKey] ? fixedDates(texts[draftKey]) : [];
 
   return (
     <AppModal
@@ -151,7 +202,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
           {channel === "email" && (
             <>
               <Button onClick={copy}>Copy</Button>
-              <Button href={mailtoLink({ to, cc: cc.join(","), subject, message })} target="_blank" rel="noreferrer">
+              <Button href={mailtoLink({ to, cc: cc.join(","), subject, message })} target="_blank" rel="noreferrer" onClick={keepWritten}>
                 Open in mail
               </Button>
             </>
@@ -165,6 +216,22 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
         {missingDate && <Alert type="warning" showIcon message={missingDate} />}
+        {movedSince && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`The job's dates changed since this message was written: ${movedSince}`}
+            description={
+              <>
+                Marking it told keeps the dates the message was written with.{" "}
+                <button type="button" onClick={() => setWrittenWith(null)} className={`${LINK} cursor-pointer bg-transparent border-none p-0`}>
+                  Write it again with the new dates
+                </button>
+              </>
+            }
+          />
+        )}
+        {leftOutText && <Alert type="info" showIcon message={`Not in the message, as before the new departure: ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="notice-kind" className={LABEL_TEXT}>What</label>
@@ -229,7 +296,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
                 value={subject}
                 onChange={(e) => {
                   setSubject(e.target.value);
-                  setDraftTyped(true);
+                  keepWritten();
                 }}
               />
             </div>
@@ -241,12 +308,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
                   type="link"
                   disabled={!ready}
                   loading={save.isPending}
-                  onClick={() =>
-                    save.mutate(
-                      { ...texts, [draftKey]: toTemplate({ subject, message }, values) },
-                      { onSuccess: () => toast.success("Saved as your wording"), onError: (err) => toast.error(apiErrorMessage(err)) },
-                    )
-                  }
+                  onClick={keepWording}
                 >
                   Keep this as my wording
                 </Button>
@@ -258,9 +320,18 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
                 value={message}
                 onChange={(e) => {
                   setMessage(e.target.value);
-                  setDraftTyped(true);
+                  keepWritten();
                 }}
               />
+              {fixed.length > 0 && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="mt-1"
+                  message={`Your own wording has ${fixed.join(", ")} written in it, the same for every job`}
+                  description="For each job's own date, write {eta}, {warehouse} or {delivery} in its place and keep the wording again."
+                />
+              )}
               <p className={`${HINT} m-0 mt-1`}>A long message may be cut by a mail program: use Copy then. Attach files in your mail program.</p>
             </div>
           </>
@@ -270,7 +341,11 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
           <Input id="notice-note" className="mt-1" maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
         <p className={`${HINT} m-0`}>
-          {told.length > 0 ? `Marking it told keeps these dates: ${told.join(" · ")}. If one moves later, you are told.` : "This job has no ETA or delivery date to keep yet."}
+          {leftOutText
+            ? "Once the dates left out are put right, you are reminded to tell the customer the new ones."
+            : toldText
+              ? `Marking it told keeps these dates: ${toldText}. If one moves later, you are told.`
+              : "This job has no ETA or delivery date to keep yet."}
         </p>
       </div>
     </AppModal>

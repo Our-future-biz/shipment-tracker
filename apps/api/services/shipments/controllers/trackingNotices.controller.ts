@@ -34,9 +34,11 @@ interface CustomerNoticeRecordRequest {
   note?: string & MaxLen<4000>;
   /** The checklist tick this notice comes with. */
   taskKey?: string;
+  /** The dates the message gave (YYYY-MM-DD, null for none); left out: the job's dates as they stand. */
+  dates?: { etaPod: string | null; etaWarehouse: string | null; plannedDelivery: string | null };
 }
 
-// Somebody says the customer was told, with a copy of the dates as they stand. Open to any user:
+// Somebody says the customer was told, with a copy of the dates told. Open to any user:
 // none of the shipment's details change. An arrival notice, a draft sent or a B/L provided ticks
 // its task on the job's checklist: the one taskKey names, else the one of the job's Trade Direction.
 export const customerNoticeRecord = api(
