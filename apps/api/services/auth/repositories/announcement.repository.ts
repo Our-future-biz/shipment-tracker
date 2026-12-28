@@ -117,6 +117,26 @@ class AnnouncementRepository extends TenantRepository<typeof announcementTable> 
       .limit(limit);
   }
 
+  // The live post's text and priority as they are now, with who last changed them, named as on the board; null
+  // when it is gone. Sent with the refusal of an edit made over an older version.
+  async getVersion(id: string, companyId: string) {
+    const [row] = await this.db
+      .select({
+        severity: announcementTable.severity,
+        title: announcementTable.title,
+        body: announcementTable.body,
+        updatedAt: announcementTable.updatedAt,
+        editedAt: announcementTable.editedAt,
+        editorName: editorTable.displayName,
+        editorEmail: editorTable.email,
+      })
+      .from(announcementTable)
+      .leftJoin(editorTable, eq(editorTable.id, announcementTable.editedById))
+      .where(and(eq(announcementTable.id, id), eq(announcementTable.companyId, companyId), isNull(announcementTable.deletedAt)))
+      .limit(1);
+    return row ?? null;
+  }
+
   // The post a press of Post already stored, if any (also one deleted since: it is not posted again).
   async findByPostKey(companyId: string, authorId: string, postKey: string) {
     const [row] = await this.db

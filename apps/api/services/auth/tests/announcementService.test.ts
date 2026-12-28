@@ -12,6 +12,7 @@ const posts = vi.hoisted(() => ({
   countForAudience: vi.fn(),
   findByPostKey: vi.fn(),
   saveEdit: vi.fn(),
+  getVersion: vi.fn(),
   listAnnouncedBefore: vi.fn(),
   waive: vi.fn(),
   markRead: vi.fn(),
@@ -279,9 +280,20 @@ describe("editing a notice (DA30, faults 9, 10 and 50)", () => {
   const opened = new Date("2026-12-01T10:00:00.123Z");
   const current = { id: "post-1", authorId: manager.userID, title: "Port closed", body: "Until Monday", severity: "info", updatedAt: opened };
   const saved = new Date("2026-12-02T10:00:00Z");
+  // The notice as a colleague left it meanwhile.
+  const theirs = {
+    severity: "warning",
+    title: "Port open",
+    body: "From Tuesday",
+    updatedAt: new Date("2026-12-01T11:00:00.456Z"),
+    editedAt: new Date("2026-12-01T11:00:00.450Z"),
+    editorName: "",
+    editorEmail: "eva@firma.cz",
+  };
   beforeEach(() => {
     posts.getByIdForCompany.mockResolvedValue(current);
     posts.saveEdit.mockResolvedValue({ ...current, updatedAt: saved });
+    posts.getVersion.mockResolvedValue(theirs);
   });
   const edit = (patch: Record<string, unknown>) => announcementService.update(manager, "post-1", patch);
 
@@ -295,8 +307,33 @@ describe("editing a notice (DA30, faults 9, 10 and 50)", () => {
     expect(posts.saveEdit).not.toHaveBeenCalled();
     posts.saveEdit.mockResolvedValue(null);
     await expect(edit({ title: "Port open", seenUpdatedAt: opened.toISOString() })).rejects.toThrow("changed after you opened it");
-    posts.getByIdForCompany.mockResolvedValueOnce(current).mockResolvedValueOnce(null);
+    posts.getVersion.mockResolvedValueOnce(null);
     await expect(edit({ title: "Port open" })).rejects.toThrow("The notice was deleted");
+  });
+
+  it("says with the refusal how the notice is now, so the dialog can keep the editor's text or take that one", async () => {
+    const now = {
+      current: { severity: "warning", title: "Port open", body: "From Tuesday", updatedAt: "2026-12-01T11:00:00.456Z", editedAt: "2026-12-01T11:00:00.450Z", editedByName: "eva@firma.cz" },
+    };
+    // Before the write: the version seen is not the stored one.
+    await expect(edit({ title: "Port shut", seenUpdatedAt: "2026-12-01T09:00:00.000Z" })).rejects.toMatchObject({ code: "failed_precondition", details: now });
+    expect(posts.saveEdit).not.toHaveBeenCalled();
+    // During it: the write found another version.
+    posts.saveEdit.mockResolvedValue(null);
+    await expect(edit({ title: "Port shut", seenUpdatedAt: opened.toISOString() })).rejects.toMatchObject({ code: "failed_precondition", details: now });
+    // Read again for the refusal, in the editor's company.
+    expect(posts.getVersion).toHaveBeenCalledTimes(2);
+    expect(posts.getVersion).toHaveBeenCalledWith("post-1", COMPANY);
+    // Its text never edited, only asked to be read again: nobody is named.
+    posts.getVersion.mockResolvedValue({ ...theirs, editedAt: null, editorName: null, editorEmail: null });
+    await expect(edit({ title: "Port shut", seenUpdatedAt: opened.toISOString() })).rejects.toMatchObject({ details: { current: { editedAt: null, editedByName: null } } });
+  });
+
+  it("is not found, not changed, when the notice was deleted meanwhile, before the write or during it", async () => {
+    posts.getVersion.mockResolvedValue(null);
+    await expect(edit({ title: "Port shut", seenUpdatedAt: "2026-12-01T09:00:00.000Z" })).rejects.toMatchObject({ code: "not_found" });
+    posts.saveEdit.mockResolvedValue(null);
+    await expect(edit({ title: "Port shut", seenUpdatedAt: opened.toISOString() })).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("takes the same save sent again, its first answer lost, for the one already stored", async () => {

@@ -47,6 +47,12 @@ describe.skipIf(!process.env.AUTH_DB_TESTS)("the noticeboard in the database", (
     ]);
     expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
     const won = results.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<{ updatedAt: string }>;
+    // The other one is told how the notice is now: the text that won, by whom, at the version it made.
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({
+      code: "failed_precondition",
+      details: { current: { title: expect.stringMatching(/^Port (half )?open$/), updatedAt: won.value.updatedAt, editedByName: expect.stringContaining("@test.local") } },
+    });
     await board.update(author, id, { body: "Until Friday", seenUpdatedAt: won.value.updatedAt });
     const [shown] = (await board.list(reader)).announcements;
     expect(shown).toMatchObject({ body: "Until Friday", editedAt: expect.any(String), editedByName: expect.stringContaining("@test.local") });

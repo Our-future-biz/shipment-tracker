@@ -69,6 +69,17 @@ export interface AnnouncementInfo {
   attachments: AnnouncementAttachmentInfo[];
 }
 
+// A notice as it is now, sent with the refusal of an edit made over an older version (details.current), so the
+// editor can keep their own text over it or take it, there in the dialog. Named as on the board.
+export interface AnnouncementVersion {
+  severity: string;
+  title: string;
+  body: string;
+  updatedAt: string;
+  editedAt: string | null;
+  editedByName: string | null;
+}
+
 // Who a post is addressed to and how far it has got: its audience split by whether they opened it.
 export interface AnnouncementReadReceipts {
   read: { name: string; email: string; readAt: string }[];
@@ -143,8 +154,8 @@ function checkSeverity(severity: string): string {
 }
 
 const postNotFound = () => APIError.notFound("The notice was deleted, or is no longer addressed to you");
-const changedMeanwhile = () =>
-  APIError.failedPrecondition("The notice was changed after you opened it here. Copy what you wrote, close the window and open Edit again to start from the current text");
+const changedMeanwhile = (current: AnnouncementVersion) =>
+  APIError.failedPrecondition("The notice was changed after you opened it here: its current text is shown, keep yours or take theirs and save again").withDetails({ current });
 // The same audience reads the same on every notice, in whatever order its parts were picked.
 const inOrder = (names: string[]) => names.sort((a, b) => a.localeCompare(b, "cs"));
 const unique = (values: readonly string[]) => [...new Set(values.filter(Boolean))];
@@ -256,15 +267,30 @@ class AnnouncementService {
     if (seenUpdatedAt && seenUpdatedAt.getTime() !== existing.updatedAt.getTime()) {
       // The same save sent again, as the answer to the first one was lost: all it asks for is stored already.
       const stored = !changed && (!readAgain || existing.announcedAt > seenUpdatedAt);
-      if (!stored) throw changedMeanwhile();
+      if (!stored) throw await this.#staleEdit(actor, id);
       return { updatedAt: existing.updatedAt.toISOString() };
     }
     if (!changed && !readAgain) return { updatedAt: existing.updatedAt.toISOString() };
     const edited = changed ? { ...changes, editedAt: new Date(), editedById: actor.userID } : {};
     const row = await announcementRepository.saveEdit(id, actor.companyID, edited, { seenUpdatedAt, readAgain });
     // Changed or deleted between the check above and the write.
-    if (!row) throw (await announcementRepository.getByIdForCompany(id, actor.companyID)) ? changedMeanwhile() : postNotFound();
+    if (!row) throw await this.#staleEdit(actor, id);
     return { updatedAt: row.updatedAt.toISOString() };
+  }
+
+  // The refusal of an edit made over an older version, with the notice as it is now: read again here, so a
+  // colleague's change made since the check is in it too. One deleted meanwhile is not found.
+  async #staleEdit(actor: Actor, id: string): Promise<APIError> {
+    const now = await announcementRepository.getVersion(id, actor.companyID);
+    if (!now) return postNotFound();
+    return changedMeanwhile({
+      severity: now.severity,
+      title: now.title,
+      body: now.body,
+      updatedAt: now.updatedAt.toISOString(),
+      editedAt: now.editedAt?.toISOString() ?? null,
+      editedByName: now.editedAt ? now.editorName || now.editorEmail : null,
+    });
   }
 
   async addAttachment(actor: Actor, id: string, input: AnnouncementAttachmentInput): Promise<AnnouncementAttachmentInfo> {

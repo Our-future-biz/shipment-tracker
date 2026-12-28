@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import { allOrSome, answerLost, changedFields, isRaised, noticeAudience, noticeTarget, noticeUnsaved } from "./NoticePostModal";
+import { resolveConflict } from "../_lib/noticeConflict";
 
 const source = readFileSync(join(__dirname, "NoticePostModal.tsx"), "utf8");
 
@@ -118,5 +119,36 @@ describe("a post whose answer never came", () => {
     expect(answerLost(new TypeError("Failed to fetch"))).toBe(true);
     expect(answerLost(new APIError(502, { code: ErrCode.Unknown, message: "request failed" }))).toBe(true);
     expect(answerLost(new APIError(400, { code: ErrCode.InvalidArgument, message: "Choose the organization's own branches" }))).toBe(false);
+  });
+});
+
+describe("a notice a colleague changed while it was open here (review of system-30)", () => {
+  const opened = { severity: "info", title: "Port closed", body: "Until Monday" };
+  const theirs = { severity: "info", title: "Port closed", body: "Until Friday", updatedAt: "2026-12-01T11:00:00.456Z", editedAt: "2026-12-01T11:00:00.450Z", editedByName: "Eva" };
+  const typed = { ...opened, title: "Port shut" };
+
+  it("kept, saves only what the author changed, over the version they have seen", () => {
+    const next = resolveConflict("mine", theirs, { base: opened, form: typed });
+    // The colleague's new text of a field the author left alone stays: it is not put back to the opening text.
+    expect(changedFields(next.form, next.stored)).toEqual({ title: "Port shut" });
+    expect(noticeUnsaved(next.form, next.stored, false)).toBe(true);
+  });
+
+  it("taken over, leaves nothing of the author's to save", () => {
+    const next = resolveConflict("theirs", theirs, { base: opened, form: typed });
+    expect(changedFields(next.form, next.stored)).toEqual({});
+    expect(noticeUnsaved(next.form, next.stored, false)).toBe(false);
+  });
+
+  it("keeps what was typed, shows their version, and holds Save until the author chooses", () => {
+    expect(source).toMatch(/if \(current\) setConflict\(\{ current, message: apiErrorMessage\(err\) \}\)/);
+    expect(source).toMatch(/disabled=\{!!conflict\} onClick=\{\(\) => void handleSubmit\(\)\}/);
+    // Either choice makes the next save one over the version shown, and drops the question.
+    const resolve = source.slice(source.indexOf("const resolve = "), source.indexOf("};", source.indexOf("const resolve = ")));
+    expect(resolve).toMatch(/resolveConflict\(choice, conflict\.current, \{ base: saved \?\? initialValues, form: form\.getFieldsValue\(\["severity", "title", "body"\]\) \}\)/);
+    expect(resolve).toMatch(/version\.current = next\.version;\s*setSaved\(next\.stored\);\s*form\.setFieldsValue\(next\.form\);/);
+    expect(resolve).toMatch(/setConflict\(null\)/);
+    expect(source).toMatch(/resolve\("mine"\)/);
+    expect(source).toMatch(/resolve\("theirs"\)/);
   });
 });

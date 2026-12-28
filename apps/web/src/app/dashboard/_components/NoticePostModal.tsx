@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Modal, Form, Input, Button, Checkbox } from "antd";
+import { Alert, Modal, Form, Input, Button, Checkbox } from "antd";
 import { CloseOutlined, ExclamationCircleFilled, InfoCircleFilled, LockOutlined, PaperClipOutlined, TeamOutlined } from "@ant-design/icons";
 import type { ReactNode } from "react";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
@@ -19,8 +19,10 @@ import type { Announcement, AnnouncementAttachment, NewAnnouncementInput, Update
 import { SEVERITIES } from "../_lib/boards";
 import { branchesInCountries, branchOptions } from "../_lib/branches";
 import { checkFiles, droppedFolders } from "../_lib/noticeFiles";
+import { currentVersionOf, resolveConflict, versionNote, type NoticeVersion } from "../_lib/noticeConflict";
 import { noticeReach } from "../_lib/noticeReach";
 import { fileIcon } from "./NoticeAttachmentList";
+import { NoticeSeverityTag } from "./NoticeSeverityTag";
 import { OrgUnitsLoadFailed } from "./OrgUnitsLoadFailed";
 import { UnitsSelect } from "./UnitsSelect";
 
@@ -284,11 +286,25 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         body: "",
       };
 
-  // What the notice holds on the server, once a save went through without all of its documents.
+  // What the notice holds on the server, once a save went through without all of its documents, or once the
+  // author has seen a colleague's version of it.
   const [saved, setSaved] = useState<Partial<NoticeFormValues> | null>(null);
 
   // The version of the notice this dialog works from: a colleague's change since then stops the save.
   const version = useRef(editing?.updatedAt);
+  // A colleague's version the last save was refused over, with the server's words, shown until the author keeps
+  // their own text over it or takes it. Save waits for that choice.
+  const [conflict, setConflict] = useState<{ current: NoticeVersion; message: string } | null>(null);
+  // Either way the next save is made over that version, which the author has now seen: never over one unseen. Keep
+  // mine keeps only what the author changed since the dialog opened (or last stood), and takes theirs for the rest.
+  const resolve = (choice: "mine" | "theirs") => {
+    if (!conflict) return;
+    const next = resolveConflict(choice, conflict.current, { base: saved ?? initialValues, form: form.getFieldsValue(["severity", "title", "body"]) });
+    version.current = next.version;
+    setSaved(next.stored);
+    form.setFieldsValue(next.form);
+    setConflict(null);
+  };
 
   const keptAttachments = [...(editing?.attachments ?? []), ...uploaded].filter((a) => !removedIds.includes(a.id));
 
@@ -456,7 +472,10 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       toast.success(`${editing ? "Notice updated" : "Notice posted"}${whyNotShown(id)}`);
       onClose();
     } catch (err) {
-      toast.error(noticeSaved ? `The notice is saved, but something went wrong after that: ${apiErrorMessage(err)}` : `Failed to save the notice: ${apiErrorMessage(err)}`);
+      // A colleague changed it meanwhile: what was typed stays, and their version is shown beside it.
+      const current = currentVersionOf(err);
+      if (current) setConflict({ current, message: apiErrorMessage(err) });
+      else toast.error(noticeSaved ? `The notice is saved, but something went wrong after that: ${apiErrorMessage(err)}` : `Failed to save the notice: ${apiErrorMessage(err)}`);
       // It may be refused for a unit a colleague has just removed: no longer offered, and marked where it was picked.
       if (!noticeSaved) readAudienceAgain();
       if (!noticeSaved && !locked && answerLost(err)) setMaybePosted(true);
@@ -550,7 +569,7 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
             <Button disabled={saving} onClick={handleClose}>
               Cancel
             </Button>
-            <Button type="primary" loading={saving} onClick={() => void handleSubmit()}>
+            <Button type="primary" loading={saving} disabled={!!conflict} onClick={() => void handleSubmit()}>
               {locked ? "Save" : "Post"}
             </Button>
           </div>
@@ -559,6 +578,35 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       width={600}
       destroyOnHidden
     >
+      {conflict && (
+        <Alert
+          type="warning"
+          showIcon
+          className="mt-2 mb-2"
+          message={conflict.message}
+          description={
+            <div className="mt-1">
+              <div className={`[overflow-wrap:anywhere] ${HINT}`}>{versionNote(conflict.current)}</div>
+              <div className="mt-2 flex items-start gap-2">
+                <NoticeSeverityTag severity={conflict.current.severity} />
+                <span className="min-w-0 flex-1 self-center text-[13px] font-semibold text-slate-900 [overflow-wrap:anywhere]">{conflict.current.title}</span>
+              </div>
+              <p className="mt-1.5 mb-0 max-h-40 overflow-y-auto text-[13px] leading-relaxed text-slate-700 whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {conflict.current.body || <span className="text-slate-400">No further details.</span>}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="small" disabled={saving} onClick={() => resolve("mine")}>
+                  Keep mine
+                </Button>
+                <Button size="small" disabled={saving} onClick={() => resolve("theirs")}>
+                  Take theirs
+                </Button>
+              </div>
+              <div className={`mt-1.5 ${HINT}`}>Keep mine keeps what you changed and takes their text for the rest. Take theirs puts their text in place of yours.</div>
+            </div>
+          }
+        />
+      )}
       <Form form={form} layout="vertical" requiredMark={requiredMark} className="pt-2" preserve={false} initialValues={initialValues} disabled={saving} onValuesChange={handleValuesChange}>
         {locked ? (
           <Form.Item label={fieldLabel("For")} className="!mb-4">
