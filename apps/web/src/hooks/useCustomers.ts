@@ -190,6 +190,8 @@ export const useCustomer = (id: string | null) => {
     supplierTermsFromTrucking: query.data?.supplierTermsFromTrucking ?? false,
     /** Never saved here and Trucking's copy could not be read: not to be edited until a reload reads it. */
     supplierTermsUnavailable: query.data?.supplierTermsUnavailable ?? false,
+    /** Managers: the changes of the company and its contacts that could not be passed on for good; null when none. */
+    unsent: query.data?.unsent ?? null,
     updateCustomer: updateMutation.mutateAsync,
     deleteCustomer: deleteMutation.mutateAsync,
     uploadLogo: uploadLogoMutation.mutateAsync,

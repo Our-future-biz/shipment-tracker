@@ -45,7 +45,7 @@ To check:
 
 - Search the logs for `for good` (a row given up on: "failed for good", "not published for good", "not passed on for good", "was not sent for good"), `waiting longer than expected` (Trucking and the gate), and `run failed` (a whole delivery, publish or push run that stopped on an error).
 - Count the outbox rows by status (SQL in the database doc). A `pending` row whose `next_attempt_at` is long past means no delivery is running.
-- Consignments show "Not sent to the job" under Needs attention. A manager can use **Send again** on a consignment, a trip or a gate record.
+- Consignments show "Not sent to the job" under Needs attention. A manager can use **Send again** on a consignment, a trip, a gate record or a company in the Customer Database (its changes and its contacts', `POST /customers/:id/send-again`).
 
 ### ČNB exchange rates
 

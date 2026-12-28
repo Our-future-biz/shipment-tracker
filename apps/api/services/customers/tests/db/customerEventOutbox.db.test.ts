@@ -38,4 +38,80 @@ describe.skipIf(!process.env.CUSTOMERS_DB_TESTS)("a customer's change events", (
       await db.delete(customerTable).where(eq(customerTable.companyId, company));
     }
   });
+
+  // "Send again" on a company's page (review of system-30): only its own failed events, of its own company.
+  it("that failed for good are found per customer and company, and sent again with a fresh count", async () => {
+    const { db } = await import("../../db/db");
+    const { customerRepository } = await import("../../repositories/customer.repository");
+    const { customerEventOutboxRepository } = await import("../../repositories/customerEventOutbox.repository");
+    const { customerEventOutboxTable: outbox } = await import("../../schemas/customerEventOutbox.schema");
+    const { customerTable } = await import("../../schemas/customer.schema");
+    const { eq, inArray } = await import("drizzle-orm");
+    const [company, stranger] = [randomUUID(), randomUUID()];
+    const [alfa] = await db.insert(customerTable).values({ companyId: company, ico: "", companyName: "Alfa" }).returning();
+    const [beta] = await db.insert(customerTable).values({ companyId: company, ico: "", companyName: "Beta" }).returning();
+    try {
+      await customerRepository.updateForCompany(alfa!.id, company, { companyName: "Alfa 2" });
+      await customerRepository.updateForCompany(beta!.id, company, { companyName: "Beta 2" });
+      for (const customerId of [alfa!.id, beta!.id]) {
+        for (const row of await customerEventOutboxRepository.claimDue(10, customerId)) await customerEventOutboxRepository.markFailed(row.id, row.attempts, "down");
+      }
+      const failed = await customerEventOutboxRepository.failedOfCustomer(company, alfa!.id);
+      expect(failed.map((r) => (r.event as { companyName: string }).companyName)).toEqual(["Alfa 2"]);
+      expect(await customerEventOutboxRepository.failedOfCustomer(stranger, alfa!.id)).toEqual([]);
+      // Another company's "Send again" with these ids changes nothing.
+      expect(await customerEventOutboxRepository.requeueFailed(stranger, failed.map((r) => r.id), null)).toEqual([]);
+      const requeued = await customerEventOutboxRepository.requeueFailed(company, failed.map((r) => r.id), null);
+      expect(requeued.map((r) => [r.status, r.attempts, r.lastError])).toEqual([["pending", 0, ""]]);
+      const rows = await db.select().from(outbox).where(inArray(outbox.customerId, [alfa!.id, beta!.id]));
+      expect(rows.map((r) => [r.customerId === alfa!.id ? "Alfa" : "Beta", r.status]).sort()).toEqual([["Alfa", "pending"], ["Beta", "failed"]]);
+    } finally {
+      await db.delete(outbox).where(eq(outbox.companyId, company));
+      await db.delete(customerTable).where(eq(customerTable.companyId, company));
+    }
+  });
+
+  // Re-review of system-30: an older failure stayed failed, shown and warned about every minute, after a newer
+  // change of the same record was published (the subscribers read the record as it is now).
+  it("that failed for good are owed no more once a newer change of the same record was sent", async () => {
+    const { db } = await import("../../db/db");
+    const { customerRepository } = await import("../../repositories/customer.repository");
+    const { customerEventOutboxRepository: repo } = await import("../../repositories/customerEventOutbox.repository");
+    const { customerEventOutboxTable: outbox } = await import("../../schemas/customerEventOutbox.schema");
+    const { customerTable } = await import("../../schemas/customer.schema");
+    const { SUPERSEDED_NOTE } = await import("../../../../lib/outbox/outboxRepository");
+    const { asc, eq } = await import("drizzle-orm");
+    const [company, stranger] = [randomUUID(), randomUUID()];
+    const [alfa] = await db.insert(customerTable).values({ companyId: company, ico: "", companyName: "Alfa" }).returning();
+    const [beta] = await db.insert(customerTable).values({ companyId: company, ico: "", companyName: "Beta" }).returning();
+    const failOne = async (customerId: string) => {
+      const [row] = await repo.claimDue(10, customerId);
+      await repo.markFailed(row!.id, row!.attempts, "down");
+    };
+    try {
+      await customerRepository.updateForCompany(alfa!.id, company, { companyName: "Alfa 2" });
+      await failOne(alfa!.id);
+      await customerRepository.updateForCompany(beta!.id, company, { companyName: "Beta 2" });
+      await failOne(beta!.id);
+      expect((await repo.unsentHealth(10, company)).failed).toBe(2);
+      await customerRepository.updateForCompany(alfa!.id, company, { companyName: "Alfa 3" });
+      const [newer] = await repo.claimDue(10, alfa!.id);
+      expect(await repo.markSent(newer!.id, newer!.attempts)).toBe("pending");
+      // Another company's call names none of these rows.
+      expect(await repo.supersedeFailedBy(stranger, newer!.id)).toBe(0);
+      expect(await repo.supersedeFailedBy(company, newer!.id)).toBe(1);
+      const rows = await db.select().from(outbox).where(eq(outbox.companyId, company)).orderBy(asc(outbox.createdAt));
+      expect(rows.map((r) => [(r.event as { companyName: string }).companyName, r.status, r.status === "cancelled" ? r.lastError : ""])).toEqual([
+        ["Alfa 2", "cancelled", SUPERSEDED_NOTE],
+        ["Beta 2", "failed", ""],
+        ["Alfa 3", "sent", ""],
+      ]);
+      expect((await repo.unsentHealth(10, company)).failed).toBe(1);
+      expect(await repo.failedOfCustomer(company, alfa!.id)).toEqual([]);
+      expect((await repo.failedOfCustomer(company, beta!.id)).map((r) => (r.event as { companyName: string }).companyName)).toEqual(["Beta 2"]);
+    } finally {
+      await db.delete(outbox).where(eq(outbox.companyId, company));
+      await db.delete(customerTable).where(eq(customerTable.companyId, company));
+    }
+  });
 });

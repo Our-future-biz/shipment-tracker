@@ -31,6 +31,8 @@ vi.mock("../services/ares.service", () => ({ aresService: { lookup: vi.fn() } })
 // (repositories/customerEventOutbox.repository.test.ts) and published in services/customerEvents.service.test.ts.
 const publishOwed = vi.hoisted(() => vi.fn());
 vi.mock("../services/customerEvents.service", () => ({ deliverCustomerEvents: publishOwed }));
+// What failed to be passed on, on a manager's page (services/customerSendAgain.service.test.ts).
+vi.mock("../services/customerSendAgain.service", () => ({ customerUnsent: vi.fn(async () => null) }));
 const userLookup = vi.hoisted(() => vi.fn());
 // The company's users and departments: who sits in Sales (a new customer's sales owner, mock council R12).
 const usersList = vi.hoisted(() => vi.fn(async (): Promise<{ users: { id: string; departmentId: string | null }[] }> => ({ users: [] })));

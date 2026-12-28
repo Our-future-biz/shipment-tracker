@@ -691,6 +691,7 @@ export namespace customers {
             this.customerPeopleNormalize = this.customerPeopleNormalize.bind(this)
             this.customerRestore = this.customerRestore.bind(this)
             this.customerSeatNormalize = this.customerSeatNormalize.bind(this)
+            this.customerSendAgain = this.customerSendAgain.bind(this)
             this.customerShipmentFinancials = this.customerShipmentFinancials.bind(this)
             this.customerSiteCreate = this.customerSiteCreate.bind(this)
             this.customerSiteDelete = this.customerSiteDelete.bind(this)
@@ -995,6 +996,16 @@ export namespace customers {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/customers/seats/normalize`)
             return await resp.json() as interfaces.CustomerSeatNormalizeResult
+        }
+
+        /**
+         * Managers: "Send again" for the changes of a company and its contacts that could not be passed on for good
+         * (the names quotes, sales, shipments and trucking copy).
+         */
+        public async customerSendAgain(id: string): Promise<controllers.CustomerSendAgainResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/customers/${encodeURIComponent(id)}/send-again`)
+            return await resp.json() as controllers.CustomerSendAgainResponse
         }
 
         /**
@@ -10891,6 +10902,12 @@ export namespace controllers {
          * may be emptier than Trucking's, so they are not to be edited until a reload can read them.
          */
         supplierTermsUnavailable: boolean
+
+        /**
+         * Managers: the changes of the company and its contacts that could not be passed on for good, so quotes,
+         * sales, shipments and trucking still show the old names; null when none, and for anyone else.
+         */
+        unsent: interfaces.CustomerUnsent | null
     }
 
     export interface CustomerListPrefGetResponse {
@@ -10972,6 +10989,18 @@ export namespace controllers {
 
     export interface CustomerRestoreResponse {
         customer: interfaces.CustomerItem
+    }
+
+    export interface CustomerSendAgainResponse {
+        /**
+         * How many failed changes were sent again
+         */
+        requeued: number
+
+        /**
+         * What is still failed afterwards; null when nothing
+         */
+        unsent: interfaces.CustomerUnsent | null
     }
 
     export interface CustomerListMoneyResponse {
@@ -12755,7 +12784,7 @@ export namespace controllers {
          */
         text?: string
         /**
-         * The file, at most 20 MB; a picture at most 5 MB.
+         * The file, at most 20 MB; a picture at most 7 MB.
          */
         fileBase64?: string
         fileName?: string
@@ -22746,6 +22775,26 @@ export namespace interfaces {
      * literal unions so Encore validates requests against them and the web client gets them.
      */
     export type CustomerStatus = "Active" | "Prospect" | "Inactive"
+
+    /**
+     * What a company and its contacts could not pass on to the services that copy their names, for good.
+     */
+    export interface CustomerUnsent {
+        /**
+         * How many changes
+         */
+        count: number
+
+        /**
+         * What, in words: "company name and account type", "contact Petr Masák"
+         */
+        what: string[]
+
+        /**
+         * The latest error, in our own wording
+         */
+        lastError: string
+    }
 
     /**
      * How many live companies each view of the list holds.

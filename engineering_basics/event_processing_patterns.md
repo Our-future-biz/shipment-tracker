@@ -105,7 +105,7 @@ The outbox tables:
 |---|---|
 | `shipment_event_outbox` (shipments) | publishes `shipment-deleted` |
 | `quote_event_outbox` (quotes) | publishes `quote-renamed` |
-| `customer_event_outbox` (customers) | publishes `customer-changed` and `contact-changed`; a newer change of the same record cancels one still waiting |
+| `customer_event_outbox` (customers) | publishes `customer-changed` and `contact-changed`; a newer change of the same record cancels one still waiting; a manager sends those that failed again from the company's page |
 | `warehouse_gate_event_outbox` (warehouse) | publishes `warehouse-gate-stamped` |
 | `warehouse_shipment_outbox` (warehouse) | calls Shipments: received / released dates and plates from gate stamps |
 | `shipment_push_outbox` (shipments) | calls Trucking, Warehouse and Invoicing: a job's changes passed on to its consignments and gate records, and a new customer to its billing currency |
@@ -117,10 +117,11 @@ An outbox that calls another service makes the call **as the user who caused it*
 ### The shared outbox code (`apps/api/lib/outbox`)
 
 - **`outbox.columns.ts`**: `outboxColumns` (`acting_user_id`, `acting_role`, `status`, `attempts`, `next_attempt_at`, `locked_until`, `last_error`, `sent_at`) and `outboxStatusCheck` (`status IN ('pending', 'sent', 'failed', 'cancelled')`). An outbox table also spreads `defaultTableColumns` and `tenantColumns`, and has its own target and payload columns.
-- **`outboxRepository.ts`**: `OutboxRepository` (extends `TenantRepository`). Construct it with `{ orderKey, sentAfterCancelNote, wholeValueKinds? }`.
+- **`outboxRepository.ts`**: `OutboxRepository` (extends `TenantRepository`). Construct it with `{ orderKey, sentAfterCancelNote, wholeValueKinds?, kindColumn? }` (`kindColumn`: the column the kinds are read from, `kind` unless named otherwise; `customer_event_outbox` uses `topic`).
   - `claimDueRows(limit, scope?)` takes due `pending` rows with `FOR UPDATE SKIP LOCKED`, holds them for 2 minutes and adds one to `attempts`. The claim count is the token: only the run holding the latest claim can settle a row. Rows of one `orderKey` (for example one `shipment_id`) go out in creation order, one at a time. The key may be several columns: `shipment_push_outbox` orders by `shipment_id` and `target`, so a target that cannot be reached holds up only its own rows. A row that failed for good does not hold the later ones back.
   - `markSent`, `markRetry`, `markFailed`.
   - `failedWhere` and `requeueFailed` (for "Send again"). `wholeValueKinds` cancels a failed row instead of resending it when a newer value of the same kind was sent since.
+  - `supersedeFailedBy(companyId, sentId)`: after a row was sent, cancels the older failed rows of its order key that it makes obsolete, as "Send again" would. The customers outbox calls it on every event sent, so a failure is not shown or warned about once a newer change of the same record went out.
   - `unsentHealth`, `stalePending` (for warnings and the warehouse managers' cockpit).
 - **`outboxDelivery.ts`**: pure delivery logic, with no database and no Encore runtime. `deliverOutboxRow(row, handlers)` sends one row and settles it as `sent`, `retry` or `failed`. `runOutboxDelivery({ claim, deliver, onError })` runs up to 5 rounds of 20 rows and never throws.
 - **`outboxRetry.ts`**: `OUTBOX_MAX_ATTEMPTS = 15`; the next try after 2, 4, 8 … minutes, never more than 60. Error codes that a retry cannot fix (`not_found`, `invalid_argument`, `permission_denied`, `unauthenticated`, `failed_precondition`) fail the row at once.

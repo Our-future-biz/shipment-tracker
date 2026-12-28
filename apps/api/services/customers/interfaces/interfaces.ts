@@ -224,6 +224,21 @@ export interface CustomerDetail {
    * may be emptier than Trucking's, so they are not to be edited until a reload can read them.
    */
   supplierTermsUnavailable: boolean;
+  /**
+   * Managers: the changes of the company and its contacts that could not be passed on for good, so quotes,
+   * sales, shipments and trucking still show the old names; null when none, and for anyone else.
+   */
+  unsent: CustomerUnsent | null;
+}
+
+/** What a company and its contacts could not pass on to the services that copy their names, for good. */
+export interface CustomerUnsent {
+  /** How many changes */
+  count: number;
+  /** What, in words: "company name and account type", "contact Petr Masák" */
+  what: string[];
+  /** The latest error, in our own wording */
+  lastError: string;
 }
 
 /** How many live companies each view of the list holds. */

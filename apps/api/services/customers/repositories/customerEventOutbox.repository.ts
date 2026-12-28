@@ -43,9 +43,16 @@ export async function oweContactsChanged(tx: Tx, rows: ContactRecord[], deleted:
 
 // The change events the Customer Database owes (schemas/customerEventOutbox). Claiming and settling come
 // from the shared OutboxRepository; the events of one customer, and of one contact, go out in order.
+// Every event is a whole value: the subscribers read the record as it is now, so a newer event of the same
+// record that was sent makes an older failed one obsolete (supersedeFailedBy, and "Send again").
 class CustomerEventOutboxRepository extends OutboxRepository<typeof customerEventOutboxTable> {
   constructor() {
-    super(db, customerEventOutboxTable, "customer_event_outbox", { orderKey: "subject_id", sentAfterCancelNote: "published just before it was cancelled" });
+    super(db, customerEventOutboxTable, "customer_event_outbox", {
+      orderKey: "subject_id",
+      sentAfterCancelNote: "published just before it was cancelled",
+      kindColumn: "topic",
+      wholeValueKinds: ["customer-changed", "contact-changed"] satisfies CustomerEventOutboxRecord["topic"][],
+    });
   }
 
   // Takes up to `limit` due rows; with `customerId`, only that customer's and its contacts' (the publish straight after a change).
@@ -53,6 +60,11 @@ class CustomerEventOutboxRepository extends OutboxRepository<typeof customerEven
     const ids = await this.claimDueRows(limit, customerId ? sql`AND x.customer_id = ${customerId}` : sql``);
     if (!ids.length) return [];
     return db.select().from(o).where(inArray(o.id, ids)).orderBy(asc(o.createdAt), asc(o.id));
+  }
+
+  /** The events of a customer and of its contacts that failed for good, oldest first ("Send again"). */
+  async failedOfCustomer(companyId: string, customerId: string): Promise<CustomerEventOutboxRecord[]> {
+    return this.failedWhere(companyId, eq(o.customerId, customerId));
   }
 }
 

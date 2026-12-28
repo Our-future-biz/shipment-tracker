@@ -1,8 +1,9 @@
+import { appMeta } from "encore.dev";
 import { api } from "encore.dev/api";
 import { CronJob } from "encore.dev/cron";
-import { deliverCustomerEvents, startCustomerEventTimer, warnStaleCustomerEvents } from "../services/customerEvents.service";
+import { deliverCustomerEvents, startCustomerEventTimer, timerWarns, warnStaleCustomerEvents } from "../services/customerEvents.service";
 
-startCustomerEventTimer();
+startCustomerEventTimer({ warn: timerWarns(appMeta().environment) });
 
 interface CustomerEventOutboxResponse {
   sent: number;

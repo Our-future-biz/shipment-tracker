@@ -47,6 +47,7 @@ import { changedMeanwhile, sameMoney, sameSet } from "../lib/changedMeanwhile";
 import { customerDeleteRefusal, type CustomerUses } from "../lib/customerInUse";
 import { billingCurrencies } from "../lib/billingCurrencies";
 import { supplierTermsService } from "./supplierTerms.service";
+import { customerUnsent } from "./customerSendAgain.service";
 
 /**
  * The currencies a customer is billed in: those the Customer Database offers (the web's CURRENCIES,
@@ -472,12 +473,12 @@ class CustomerService {
 
   /**
    * A company as its page reads it: a haulier's terms as they are shown (Trucking's copy while none were saved
-   * here), and what the signed-in user (`role`) may do with it.
+   * here), what the signed-in user (`role`) may do with it, and for a manager the changes not passed on.
    */
   async detail(id: string, companyId: string, role: string): Promise<CustomerDetail> {
     const customer = await this.get(id, companyId);
     const supplier = isSupplier(customer.roles);
-    const { terms, fromTrucking, truckingUnavailable } = await supplierTermsService.shown(customer);
+    const [{ terms, fromTrucking, truckingUnavailable }, unsent] = await Promise.all([supplierTermsService.shown(customer), customerUnsent(companyId, id, role)]);
     return {
       customer: { ...customer, supplierTerms: terms },
       canRateSupplier: canRateSupplier(role) && supplier,
@@ -485,6 +486,7 @@ class CustomerService {
       canClearScreening: canManageSales(role),
       supplierTermsFromTrucking: fromTrucking,
       supplierTermsUnavailable: truckingUnavailable,
+      unsent,
     };
   }
 

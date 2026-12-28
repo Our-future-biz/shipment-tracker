@@ -44,6 +44,8 @@ export interface OutboxRepositoryOptions {
    * sent, and "Send again" cancels it instead of sending the older value over the newer one.
    */
   wholeValueKinds?: readonly string[];
+  /** The column (SQL name) the kinds are read from: "kind", unless the table names it otherwise ("topic"). */
+  kindColumn?: string;
   /**
    * Kinds whose payload is the whole value of one source under the order key - the lines of one
    * consignment or trip in a job's Costs Breakdown (the target replaces them by sourceRef), one
@@ -54,7 +56,7 @@ export interface OutboxRepositoryOptions {
   wholeValueBySource?: readonly { kinds: readonly string[]; key: string }[];
 }
 
-/** last_error of a failed row "Send again" cancelled because a newer value of it went out. */
+/** last_error of a failed row cancelled because a newer value of it went out ("Send again", or supersedeFailedBy). */
 export const SUPERSEDED_NOTE = "Not sent again: a later update of the same value was sent since";
 
 // A claimed row is held this long; a delivery that dies leaves it to the next run after that.
@@ -150,7 +152,7 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
   async requeueFailed(companyId: string, ids: string[], replace: ReplaceActors | null) {
     if (!ids.length) return [];
     const o = this.table;
-    await this.cancelSuperseded(companyId, ids);
+    await this.cancelSuperseded(companyId, sql`x.id IN (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`);
     const gone = replace?.gone.length ? replace.gone : null;
     const actor = (col: string, value: string) =>
       gone ? sql`CASE WHEN acting_user_id IN (${sql.join(gone.map((g) => sql`${g}`), sql`, `)}) THEN ${value} ELSE ${sql.identifier(col)} END` : sql.identifier(col);
@@ -169,40 +171,55 @@ export abstract class OutboxRepository<TTable extends OutboxTable> extends Tenan
     return rows as InferSelectModel<TTable>[];
   }
 
+  /**
+   * After the row `sentId` was sent: the company's failed rows of its order key that it makes obsolete
+   * (cancelSuperseded) are cancelled at once, so they are no longer shown, warned about or sent again.
+   * For an outbox whose rows are read as whole values; returns how many were cancelled.
+   */
+  async supersedeFailedBy(companyId: string, sentId: string): Promise<number> {
+    const sameKey = sameOrderKey(this.outbox.orderKey);
+    return this.cancelSuperseded(companyId, sql`EXISTS (SELECT 1 FROM ${this.table} y WHERE y.id = ${sentId} AND y.company_id = x.company_id AND ${sameKey})`);
+  }
+
   // A failed row of a whole-value kind with a newer row of the same kind and order key already sent:
   // what it would set is out of date, so it is cancelled rather than sent over the newer value. The
-  // same for a whole value of one source: a newer row of its group with the same source.
-  private async cancelSuperseded(companyId: string, ids: string[]) {
+  // same for a whole value of one source: a newer row of its group with the same source. `scope`
+  // narrows the failed rows (it refers to them as `x`). Returns how many were cancelled.
+  private async cancelSuperseded(companyId: string, scope: SQL): Promise<number> {
     const o = this.table;
     const sameKey = sameOrderKey(this.outbox.orderKey);
-    const idList = sql.join(ids.map((i) => sql`${i}`), sql`, `);
+    const kind = sql.identifier(this.outbox.kindColumn ?? "kind");
+    let cancelled = 0;
     const kinds = this.outbox.wholeValueKinds;
     if (kinds?.length) {
-      await this.db.execute(sql`
+      const res = await this.db.execute(sql`
         UPDATE ${o} x SET status = 'cancelled', locked_until = NULL, last_error = ${SUPERSEDED_NOTE}, updated_at = now()
-        WHERE x.company_id = ${companyId} AND x.id IN (${idList})
+        WHERE x.company_id = ${companyId} AND ${scope}
           AND x.status = 'failed' AND x.deleted_at IS NULL
-          AND x.kind IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})
+          AND x.${kind} IN (${sql.join(kinds.map((k) => sql`${k}`), sql`, `)})
           AND EXISTS (
             SELECT 1 FROM ${o} y
-            WHERE ${sameKey} AND y.kind = x.kind AND y.status = 'sent' AND y.deleted_at IS NULL
+            WHERE y.company_id = x.company_id AND ${sameKey} AND y.${kind} = x.${kind} AND y.status = 'sent' AND y.deleted_at IS NULL
               AND (y.created_at, y.id) > (x.created_at, x.id))`);
+      cancelled += res.rowCount ?? 0;
     }
     for (const group of this.outbox.wholeValueBySource ?? []) {
       if (!group.kinds.length) continue;
       const groupKinds = sql.join(group.kinds.map((k) => sql`${k}`), sql`, `);
-      await this.db.execute(sql`
+      const res = await this.db.execute(sql`
         UPDATE ${o} x SET status = 'cancelled', locked_until = NULL, last_error = ${SUPERSEDED_NOTE}, updated_at = now()
-        WHERE x.company_id = ${companyId} AND x.id IN (${idList})
+        WHERE x.company_id = ${companyId} AND ${scope}
           AND x.status = 'failed' AND x.deleted_at IS NULL
-          AND x.kind IN (${groupKinds})
+          AND x.${kind} IN (${groupKinds})
           AND EXISTS (
             SELECT 1 FROM ${o} y
-            WHERE ${sameKey} AND y.kind IN (${groupKinds})
+            WHERE y.company_id = x.company_id AND ${sameKey} AND y.${kind} IN (${groupKinds})
               AND y.payload ->> ${group.key}::text = x.payload ->> ${group.key}::text
               AND y.status = 'sent' AND y.deleted_at IS NULL
               AND (y.created_at, y.id) > (x.created_at, x.id))`);
+      cancelled += res.rowCount ?? 0;
     }
+    return cancelled;
   }
 
   // Rows not delivered in time: failed for good, or still pending after `minutes`. Counts and the

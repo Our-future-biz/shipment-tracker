@@ -8,6 +8,7 @@ import { useCustomer } from "@/hooks/useCustomers";
 import { CUSTOMER_DETAIL_TABS, CUSTOMER_TAB_ALIASES } from "../_lib/constants";
 import { useCustomerListHref } from "../_lib/customerListHref";
 import { CustomerHeader } from "./_components/CustomerHeader";
+import { CustomerSendAgain } from "./_components/CustomerSendAgain";
 import { OverviewTab } from "./_tabs/OverviewTab";
 import { AddressesTab } from "./_tabs/AddressesTab";
 import { ContactsTab } from "./_tabs/ContactsTab";
@@ -101,6 +102,7 @@ export function CustomerDetailContent() {
       </div>
 
       <div className="p-6">
+        <CustomerSendAgain customerId={id} />
         {activeTab === "overview" && <OverviewTab customerId={id} onSelectTab={handleSelectTab} />}
         {activeTab === "contacts" && <ContactsTab customerId={id} country={customer.country} />}
         {activeTab === "sites" && <SitesTab customerId={id} />}

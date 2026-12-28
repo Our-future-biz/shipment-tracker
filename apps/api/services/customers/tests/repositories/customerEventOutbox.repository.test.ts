@@ -6,7 +6,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 // that can't be published is never lost (before, the edit was saved, the user was told "Failed to save" and
 // the quotes kept the old name). Run against a stand-in for the database that records the writes.
 const fake = vi.hoisted(() => {
-  const state = { inTx: false, owed: [] as { inTx: boolean; topic: unknown; subjectId: unknown; customerId: unknown; event: unknown }[], cancels: [] as unknown[], returning: {} as Record<string, unknown[]>, found: [] as unknown[] };
+  const state = { inTx: false, owed: [] as { inTx: boolean; topic: unknown; subjectId: unknown; customerId: unknown; event: unknown }[], cancels: [] as unknown[], returning: {} as Record<string, unknown[]>, found: [] as unknown[], executed: [] as unknown[] };
   return { state, tableName: (_table: unknown): string => "" };
 });
 vi.mock("../../db/db", () => {
@@ -30,6 +30,11 @@ vi.mock("../../db/db", () => {
   };
   return {
     db: {
+      // The outbox's own statements (OutboxRepository), recorded as written.
+      execute: async (query: unknown) => {
+        fake.state.executed.push(query);
+        return { rows: [], rowCount: 1 };
+      },
       transaction: async (work: (t: typeof tx) => Promise<unknown>) => {
         fake.state.inTx = true;
         try {
@@ -45,6 +50,8 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 
 import { contactRepository } from "../../repositories/contact.repository";
 import { customerRepository } from "../../repositories/customer.repository";
+import { customerEventOutboxRepository } from "../../repositories/customerEventOutbox.repository";
+import { SUPERSEDED_NOTE } from "../../../../lib/outbox/outboxRepository";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const ALFA = { id: "c1", companyId: COMPANY, companyName: "Alfa s.r.o.", label: "KEY ACCOUNT" };
@@ -59,7 +66,7 @@ const contactEvent = (over: object = {}) => ({
 
 beforeEach(() => {
   fake.tableName = (table) => getTableName(table as Table);
-  Object.assign(fake.state, { inTx: false, owed: [], cancels: [], returning: { customer: [ALFA], contact: [PETR] }, found: [{ ...ALFA, deletedAt: new Date() }] });
+  Object.assign(fake.state, { inTx: false, owed: [], cancels: [], returning: { customer: [ALFA], contact: [PETR] }, found: [{ ...ALFA, deletedAt: new Date() }], executed: [] });
 });
 
 describe("the event a change of a customer owes", () => {
@@ -111,5 +118,31 @@ describe("the older events a change cancels", () => {
       expect(sql).toMatch(/"company_id" = \$1/);
       expect(params[0]).toBe(COMPANY);
     }
+  });
+});
+
+// Re-review of system-30: a failure stayed failed (shown, warned about every minute) after a newer change of the same
+// record was published, though the subscribers read the record as it is now and the copies were current.
+describe("the older failures a change sent makes obsolete", () => {
+  it("are the company's failed events of the same record and topic, older than the one sent", async () => {
+    await expect(customerEventOutboxRepository.supersedeFailedBy(COMPANY, "o9")).resolves.toBe(1);
+    expect(fake.state.executed).toHaveLength(1);
+    const { sql, params } = new PgDialect().sqlToQuery(fake.state.executed[0] as SQL);
+    expect(sql).toMatch(/SET status = 'cancelled'/);
+    expect(sql).toMatch(/WHERE x\.company_id = \$\d+/);
+    expect(sql).toContain(`y.id = $`);
+    expect(sql).toContain(`y."subject_id" = x."subject_id"`);
+    expect(sql).toContain(`x."topic" IN (`);
+    expect(sql).toContain(`y.company_id = x.company_id AND y."subject_id" = x."subject_id" AND y."topic" = x."topic" AND y.status = 'sent'`);
+    expect(sql).toContain("(y.created_at, y.id) > (x.created_at, x.id)");
+    expect(sql).toContain("x.status = 'failed'");
+    expect(params).toEqual(expect.arrayContaining([SUPERSEDED_NOTE, COMPANY, "o9", "customer-changed", "contact-changed"]));
+  });
+
+  it("are cancelled by \"Send again\" too, instead of being published again", async () => {
+    await customerEventOutboxRepository.requeueFailed(COMPANY, ["o1"], null);
+    const [cancel] = fake.state.executed.map((q) => new PgDialect().sqlToQuery(q as SQL));
+    expect(cancel!.sql).toContain(`x."topic" IN (`);
+    expect(cancel!.params).toEqual(expect.arrayContaining([SUPERSEDED_NOTE, COMPANY, "o1"]));
   });
 });

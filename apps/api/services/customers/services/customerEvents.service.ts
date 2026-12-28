@@ -24,7 +24,10 @@ const handlers: OutboxHandlers<CustomerEventOutboxRecord> = {
     log.warn("customers: change will be published again", { outboxId: row.id, topic: row.topic, error: err instanceof Error ? err.message : String(err) });
   },
   async onSent(row) {
-    await customerEventOutboxRepository.markSent(row.id, row.attempts);
+    if (!(await customerEventOutboxRepository.markSent(row.id, row.attempts))) return;
+    // An older change of the same record that failed for good is owed no more: not shown, warned about or sent again.
+    const superseded = await customerEventOutboxRepository.supersedeFailedBy(row.companyId, row.id);
+    if (superseded) log.info("customers: older changes not published are superseded", { outboxId: row.id, topic: row.topic, superseded });
   },
 };
 
@@ -59,9 +62,13 @@ export async function warnStaleCustomerEvents(): Promise<number> {
 const TICK_MS = 60_000;
 let started = false;
 
-// Encore cron jobs do not fire under `encore run`, so a minute timer does the same job locally.
-export function startCustomerEventTimer(): void {
+/** Whether the minute timer warns too: only where the cron does not fire (`encore run`), or the warning comes twice a minute. */
+export const timerWarns = (env: { cloud: string }): boolean => env.cloud === "local";
+
+// Encore cron jobs do not fire under `encore run`, so a minute timer does the same job locally. In the cloud
+// both run (claiming rows with SKIP LOCKED keeps them apart) and the cron alone warns (`warn`).
+export function startCustomerEventTimer({ warn }: { warn: boolean }): void {
   if (started || process.env.VITEST) return;
   started = true;
-  setInterval(() => void deliverCustomerEvents().then(() => warnStaleCustomerEvents()), TICK_MS).unref();
+  setInterval(() => void deliverCustomerEvents().then(() => (warn ? warnStaleCustomerEvents() : 0)), TICK_MS).unref();
 }
