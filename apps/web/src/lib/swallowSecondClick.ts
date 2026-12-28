@@ -13,9 +13,11 @@ export function swallowSecondClick(target: Pick<Window, "addEventListener" | "re
     e.preventDefault();
   };
   const events = ["mousedown", "click", "dblclick"] as const;
-  for (const name of events) target.addEventListener(name, swallow, true);
+  // The options object, not a bare `true`: Node's EventTarget (the tests) removes nothing when given a bare `true`.
+  const capture = { capture: true } as const;
+  for (const name of events) target.addEventListener(name, swallow, capture);
   setTimeout(() => {
-    for (const name of events) target.removeEventListener(name, swallow, true);
+    for (const name of events) target.removeEventListener(name, swallow, capture);
   }, DOUBLE_CLICK_MS);
 }
 
