@@ -26,6 +26,8 @@ import {
   PACK_TYPE_OPTIONS,
   numberInput,
   settledGrossWeight,
+  figureRead,
+  figureReadKey,
   WEIGHT_READ_KEY,
 } from "@/lib/cargo";
 
@@ -260,8 +262,19 @@ export function ContainerDetailsTab({
     rowsRef.current = next;
     setRows(next);
   };
+  // The same for a Volume typed: it stays as it reads, and how is said (figureRead).
+  const typedVolumes = useRef(new Map<string | undefined, string>());
+  const sayVolumes = () => {
+    for (const r of rowsRef.current) {
+      const before = typedVolumes.current.get(r.id);
+      const read = before === undefined ? null : figureRead({ what: "Volume", before, text: r.volume, unit: "m³" });
+      if (read) void messageApi[read.type]({ key: figureReadKey("Volume"), content: read.said });
+    }
+    typedVolumes.current.clear();
+  };
   const persist = () => {
     settleWeights();
+    sayVolumes();
     save(rowsRef.current);
   };
   const sayInvalid = (typed: string) =>
@@ -569,7 +582,10 @@ export function ContainerDetailsTab({
                     className="text-center"
                     value={c.volume}
                     inputMode="decimal"
-                    onChange={(e) => patch(i, { volume: numberInput(e.target.value) })}
+                    onChange={(e) => {
+                      if (!typedVolumes.current.has(c.id)) typedVolumes.current.set(c.id, c.volume);
+                      patch(i, { volume: numberInput(e.target.value) });
+                    }}
                     onBlur={persist}
                   />
                   {rowMenu(c, i)}

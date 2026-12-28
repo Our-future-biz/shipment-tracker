@@ -30,6 +30,7 @@ import {
   NOT_STACKABLE,
   numberInput,
   readAsDecimal,
+  figureRead,
   settledGrossWeight,
   twoWayWeight,
   STACKABLE,
@@ -167,6 +168,27 @@ describe("twoWayWeight", () => {
   });
   it("only says how a weight per piece reads", () => {
     expect(readAsDecimal("Weight per piece", { thousands: "1234", decimal: "1.2340" })).toBe("Weight per piece read as 1.234 kg. If you meant 1,234 kg, type 1234");
+  });
+});
+
+describe("figureRead (28 Dec 2026, no. 10)", () => {
+  const read = (what: Parameters<typeof figureRead>[0]["what"], typed: string, unit: string, before = "") => figureRead({ what, before, text: numberInput(typed), unit });
+
+  it("warns of a size or a line value that may be meant as thousands, and how to type them", () => {
+    expect(read("Length", "1,234", "cm")).toEqual({ type: "warning", said: "Length read as 1.234 cm. If you meant 1,234 cm, type 1234" });
+    expect(read("Height", "1.200", "in")).toEqual({ type: "warning", said: "Height read as 1.2 in. If you meant 1,200 in, type 1200" });
+    expect(read("Line value", "12,500", "USD")).toEqual({ type: "warning", said: "Line value read as 12.5 USD. If you meant 12,500 USD, type 12500" });
+    expect(read("Line value", "12,500", "")?.said).toBe("Line value read as 12.5. If you meant 12,500, type 12500");
+  });
+
+  it("only tells how a volume was read", () => {
+    expect(read("Volume", "33,125", "m³")).toEqual({ type: "info", said: "Volume read as 33.125 m³" });
+  });
+
+  it("says nothing of a number that reads one way, was put back as it was, or a size with no room for thousands", () => {
+    for (const typed of ["", "1234", "120.5", "0.500", "1,234.5"]) expect(read("Length", typed, "cm")).toBeNull();
+    expect(read("Width", "120,500", "cm")).toBeNull();
+    expect(read("Line value", "12.500", "USD", "12.500")).toBeNull();
   });
 });
 

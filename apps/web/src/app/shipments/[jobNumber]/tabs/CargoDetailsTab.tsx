@@ -35,6 +35,10 @@ import {
   fmtNum,
   numberInput,
   readAsDecimal,
+  figureRead,
+  figureReadKey,
+  SIZE_DIGITS,
+  type TypedFigure,
   settledGrossWeight,
   twoWayWeight,
   WEIGHT_READ_KEY,
@@ -446,7 +450,21 @@ export function CargoDetailsTab({
   // line's gross weight with what it held before (settledGrossWeight), a Dimensions line's with what was typed.
   const typedItemWeights = useRef(new Map<string, string>());
   const typedDimWeights = useRef(new Map<string, { per: "piece" | "total"; text: string }>());
+  // The other figures typed since the last save, by row and kind: they stay as they read, and how is said (figureRead).
+  const typedFigures = useRef(new Map<string, TypedFigure>());
+  const noteFigure = (row: string, figure: TypedFigure) => {
+    const key = `${row}|${figure.what}`;
+    typedFigures.current.set(key, { ...figure, before: typedFigures.current.get(key)?.before ?? figure.before });
+  };
+  const sayFigures = () => {
+    for (const figure of typedFigures.current.values()) {
+      const read = figureRead(figure);
+      if (read) void messageApi[read.type]({ key: figureReadKey(figure.what), content: read.said });
+    }
+    typedFigures.current.clear();
+  };
   const persistItems = () => {
+    sayFigures();
     const next = itemsRef.current.map((l) => {
       const settled = typedItemWeights.current.has(rowKey(l)) ? settledGrossWeight(l.grossWeight, typedItemWeights.current.get(rowKey(l))) : null;
       if (!settled) return l;
@@ -461,6 +479,7 @@ export function CargoDetailsTab({
     sendItems(next);
   };
   const persistDims = () => {
+    sayFigures();
     const next = dimsRef.current.map((l) => {
       const typed = typedDimWeights.current.get(rowKey(l));
       if (!typed) return l;
@@ -516,6 +535,12 @@ export function CargoDetailsTab({
   const patchDim = (idx: number, p: Partial<CargoDimensionLine>) => {
     openDims.open(idx);
     setDims((r) => r.map((l, j) => (j === idx ? withoutTypedVolumeWhenSized({ ...l, ...p }) : l)));
+  };
+
+  const patchSize = (idx: number, line: CargoDimensionLine, what: "Length" | "Width" | "Height", field: "lengthCm" | "widthCm" | "heightCm", typed: string) => {
+    const text = numberInput(typed, true, SIZE_DIGITS);
+    noteFigure(rowKey(line), { what, before: line[field], text, unit: line.dimensionUnit === "in" ? "in" : "cm" });
+    patchDim(idx, { [field]: text });
   };
 
   // "All pieces": a total typed for a line is stored as its per-piece share. Only once the line has
@@ -929,13 +954,13 @@ export function CargoDetailsTab({
                         />
                       </div>
                       <div>
-                        <Input size="small" className={EDIT_FIELD} aria-label="Length" inputMode="decimal" value={l.lengthCm} onChange={(e) => patchDim(idx, { lengthCm: numberInput(e.target.value, true, 4) })} onBlur={persistDims} />
+                        <Input size="small" className={EDIT_FIELD} aria-label="Length" inputMode="decimal" value={l.lengthCm} onChange={(e) => patchSize(idx, l, "Length", "lengthCm", e.target.value)} onBlur={persistDims} />
                       </div>
                       <div>
-                        <Input size="small" className={EDIT_FIELD} aria-label="Width" inputMode="decimal" value={l.widthCm} onChange={(e) => patchDim(idx, { widthCm: numberInput(e.target.value, true, 4) })} onBlur={persistDims} />
+                        <Input size="small" className={EDIT_FIELD} aria-label="Width" inputMode="decimal" value={l.widthCm} onChange={(e) => patchSize(idx, l, "Width", "widthCm", e.target.value)} onBlur={persistDims} />
                       </div>
                       <div>
-                        <Input size="small" className={EDIT_FIELD} aria-label="Height" inputMode="decimal" value={l.heightCm} onChange={(e) => patchDim(idx, { heightCm: numberInput(e.target.value, true, 4) })} onBlur={persistDims} />
+                        <Input size="small" className={EDIT_FIELD} aria-label="Height" inputMode="decimal" value={l.heightCm} onChange={(e) => patchSize(idx, l, "Height", "heightCm", e.target.value)} onBlur={persistDims} />
                       </div>
                       <div>
                         {/* The unit of the three sizes: the numbers stay as typed, only their unit changes. */}
@@ -999,13 +1024,21 @@ export function CargoDetailsTab({
                                   : undefined
                             }
                             value={typedTotals[rowKey(l)]?.m3 ?? totalText(num(l.volumePerPcM3), piecesOf(l), 3)}
-                            onChange={(e) => patchTotal(idx, l, "m3", numberInput(e.target.value, true, 5))}
+                            onChange={(e) => {
+                              const text = numberInput(e.target.value, true, 5);
+                              noteFigure(rowKey(l), { what: "Volume", before: typedTotals[rowKey(l)]?.m3 ?? totalText(num(l.volumePerPcM3), piecesOf(l), 3), text, unit: "m³" });
+                              patchTotal(idx, l, "m3", text);
+                            }}
                             onBlur={() => leaveTotal(l)}
                           />
                         </div>
                       ) : (
                         <div>
-                          <Input size="small" className={EDIT_FIELD} aria-label="Volume per piece (m³)" inputMode="decimal" placeholder="m³" value={l.volumePerPcM3 ?? ""} onChange={(e) => patchDim(idx, { volumePerPcM3: numberInput(e.target.value, true, 4) })} onBlur={persistDims} />
+                          <Input size="small" className={EDIT_FIELD} aria-label="Volume per piece (m³)" inputMode="decimal" placeholder="m³" value={l.volumePerPcM3 ?? ""} onChange={(e) => {
+                            const text = numberInput(e.target.value, true, 4);
+                            noteFigure(rowKey(l), { what: "Volume", before: l.volumePerPcM3 ?? "", text, unit: "m³" });
+                            patchDim(idx, { volumePerPcM3: text });
+                          }} onBlur={persistDims} />
                         </div>
                       )}
                       <div>
@@ -1141,7 +1174,11 @@ export function CargoDetailsTab({
                         if (!typedItemWeights.current.has(rowKey(l))) typedItemWeights.current.set(rowKey(l), l.grossWeight);
                         patchItem(idx, { grossWeight: numberInput(e.target.value) });
                       }} onBlur={persistItems} />
-                    <Input size="small" className="text-center" aria-label="Line value" value={l.commercialInvoiceValue} placeholder="12 500" inputMode="decimal" onChange={(e) => patchItem(idx, { commercialInvoiceValue: numberInput(e.target.value) })} onBlur={persistItems} />
+                    <Input size="small" className="text-center" aria-label="Line value" value={l.commercialInvoiceValue} placeholder="12 500" inputMode="decimal" onChange={(e) => {
+                        const text = numberInput(e.target.value);
+                        noteFigure(rowKey(l), { what: "Line value", before: l.commercialInvoiceValue, text, unit: l.currency });
+                        patchItem(idx, { commercialInvoiceValue: text });
+                      }} onBlur={persistItems} />
                     {/* Picked from the list only, found by code or name: "eu" typed behind the USD there was saved as "USDEU" (SHP-0736). */}
                     <SearchSelect<string, (typeof CURRENCY_OPTIONS)[number]>
                       size="small"

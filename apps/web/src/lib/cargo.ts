@@ -210,9 +210,39 @@ export function twoWayWeight(typed: string): { thousands: string; decimal: strin
 /** One message on screen for all of these: the newest takes the last one's place, so a table of weights typed one after another does not pile them up. */
 export const WEIGHT_READ_KEY = "weight-read";
 
-/** Said when a weight that reads two ways is left as decimals: what it is, and how to type the other one. */
-export const readAsDecimal = (what: "Gross weight" | "Weight per piece", w: { thousands: string; decimal: string }): string =>
-  `${what} read as ${Number(w.decimal)} kg. If you meant ${withThousands(w.thousands)} kg, type ${w.thousands}`;
+/** Said when a number that reads two ways is left as decimals: what it is, and how to type the other one. */
+export const readAsDecimal = (what: string, w: { thousands: string; decimal: string }, unit = "kg"): string => {
+  const inUnit = unit && ` ${unit}`;
+  return `${what} read as ${Number(w.decimal)}${inUnit}. If you meant ${withThousands(w.thousands)}${inUnit}, type ${w.thousands}`;
+};
+
+/** A figure typed into a field that stays the decimal number it reads as: what it is, what the field held before, and its unit. */
+export interface TypedFigure {
+  what: "Length" | "Width" | "Height" | "Line value" | "Volume";
+  before: string;
+  text: string;
+  unit: string;
+}
+
+/** The most digits a size takes before the point. */
+export const SIZE_DIGITS = 4;
+
+/**
+ * What to say of a figure once its field is left (28 Dec 2026, no. 10): a size or a line value typed "1,234" may be
+ * meant as thousands, so it is a warning with how to type that; not for a size the field has no room for ("120,500"
+ * cm). A volume is only told as read: three decimals are its usual form, and thousands of m³ are no box. Null for one
+ * that reads one way only, or was put back as it was.
+ */
+export function figureRead({ what, before, text, unit }: TypedFigure): { type: "warning" | "info"; said: string } | null {
+  const w = text === before ? null : twoWayWeight(text);
+  if (!w) return null;
+  if (what === "Volume") return { type: "info", said: `Volume read as ${Number(w.decimal)} ${unit}` };
+  if (what !== "Line value" && w.thousands.length > SIZE_DIGITS) return null;
+  return { type: "warning", said: readAsDecimal(what, w, unit) };
+}
+
+/** One message per kind of figure: a length typed after a width does not take the width's place, the next line's length takes this one's. */
+export const figureReadKey = (what: TypedFigure["what"]) => `figure-read:${what}`;
 
 /**
  * A gross weight once its field is left: what it is saved as and what to tell the user, null when it reads one
