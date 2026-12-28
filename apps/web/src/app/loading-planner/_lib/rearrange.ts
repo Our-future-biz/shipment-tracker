@@ -44,7 +44,7 @@ interface Score {
 
 /** Up to this many stacks every layout is looked through; with more, a fair number of them. */
 const ALL_LAYOUTS_UP_TO = 4;
-/** A layout in balance is nearly always among the first hundred; the rest are for a load that cannot be balanced, to come as near as it can. */
+/** A layout in balance is nearly always among the first hundred; the rest are for a load that cannot be balanced, to come as near as it can, or that balances only on more stretches of floor to bed than it had. */
 const MOST_SAMPLES = 1500;
 /** The time a load may take, as stacks times layouts: one of very many stacks is tried in fewer. */
 const MOST_PLACED = 12_000;
@@ -248,9 +248,17 @@ function eachLayout(stacks: readonly Stack[], container: ContainerSpec, samples:
 
 /**
  * The pieces of a load arranged better, or null when none better is found: fewer pinned pieces away
- * from their end, or as few and in balance where the load was not. Never on a floor that then needs
- * more bedding (or, still out of balance, in more places), nor with other cargo reaching further in among the pinned: cargo pinned to the doors
- * after all the rest stays after it. A load with cargo standing out over its floor stays as it is.
+ * from their end, or as few and in balance where the load was not (or clearly nearer to it). Never on
+ * a floor that then needs more bedding, nor with other cargo reaching further in among the pinned:
+ * cargo pinned to the doors after all the rest stays after it. A load with cargo standing out over
+ * its floor stays as it is.
+ *
+ * Bringing a load into balance should not turn one bedding instruction into several, so the
+ * overloaded stretches of floor (floorOverloads) count next: still out of balance, a layout never has
+ * more of them than the load as it stands; in balance, of two with as many pins kept the one with
+ * fewer wins. The search ends at the first layout with every pin kept, in balance and with no more
+ * stretches than the load had. Where no layout in balance has so few, the one in balance with the
+ * fewest is given: balance comes first.
  *
  * `rankOf`: 0 for a line pinned to the front wall, 2 to the doors, 1 for any other. `waysOf`: the
  * ways a line may lie in this container. `allowed`: whether the load may stand so for all else than
@@ -270,24 +278,32 @@ export function rearranged(pieces: readonly PlacedPiece[], container: ContainerS
   const asLoaded = [...pieces];
   const bedding = loadBedding({ container, pieces: asLoaded }, true);
   const overloads = (moved: PlacedPiece[]) => floorOverloads({ container, pieces: moved, totalWeightKg: 0 }).length;
+  const ownOverloads = overloads(asLoaded);
   const mixed = mixedIn(asPlanned);
   const start = scoreOf(asPlanned, container);
-  let best = start;
+  let [best, bestOverloads] = [start, ownOverloads];
   let found: PlacedPiece[] | null = null;
   /** Weighs a layout, its stacks moved to the middle; true when nothing is left to improve. */
   const consider = (layout: readonly Place[]): boolean => {
     const places = layout.map((p) => ({ ...p }));
     towardsMiddle(places, container);
     const score = scoreOf(places, container);
-    if (!better(score, best) || mixedIn(places) > mixed) return false;
+    // In balance with as many pins kept as the layout found: it can win only on fewer stretches of floor to bed.
+    const asGood = found !== null && score.away === best.away && score.past === 0 && best.past === 0;
+    if ((!asGood && !better(score, best)) || mixedIn(places) > mixed) return false;
     // One way within its limit stays so: it is not given up to come nearer the other way.
     if (score.away === start.away && ((start.along === 0 && score.along > 0) || (start.across === 0 && score.across > 0))) return false;
     const moved = piecesOf(places);
-    if (!floorHolds(moved, container) || loadBedding({ container, pieces: moved }, true) > bedding) return false;
-    if (score.past > 0 && overloads(moved) > overloads(asLoaded)) return false;
+    if (!floorHolds(moved, container)) return false;
+    // A layout as good is weighed on its stretches before its bedding: most have no fewer, and are left at that.
+    let stretches = asGood ? overloads(moved) : null;
+    if (stretches !== null && stretches >= bestOverloads) return false;
+    if (loadBedding({ container, pieces: moved }, true) > bedding) return false;
+    stretches ??= overloads(moved);
+    if (score.past > 0 && stretches > ownOverloads) return false;
     if (!allowed(moved)) return false;
-    [best, found] = [score, moved];
-    return best.away === 0 && best.past === 0;
+    [best, bestOverloads, found] = [score, stretches, moved];
+    return best.away === 0 && best.past === 0 && bestOverloads <= ownOverloads;
   };
   // The load as it stands, its stacks only moved, before any other layout of it.
   if (!consider(asPlanned) && stacks.length <= MOST_TO_LAY_OUT) {
