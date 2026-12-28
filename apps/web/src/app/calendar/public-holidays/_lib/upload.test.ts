@@ -15,6 +15,15 @@ describe("the files taken", () => {
     expect(refusalOf({ name: "a.csv", size: 0 })).toBe("The file is empty.");
     expect(refusalOf({ name: "a.pdf", size: 21 * 1024 * 1024 })).toBe("Larger than 20 MB.");
   });
+
+  it("refuses a picture larger than the AI takes before it is uploaded, in the server's words; a PDF only past 20 MB", () => {
+    const tooLarge = "The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF";
+    expect(refusalOf({ name: "a.png", size: 8 * 1024 * 1024 })).toBe(tooLarge);
+    expect(refusalOf({ name: "a.png", size: 6 * 1024 * 1024 })).toBeNull();
+    expect(refusalOf({ name: "a.JPG", size: 7 * 1024 * 1024 })).toBeNull();
+    expect(refusalOf({ name: "a.JPG", size: 7 * 1024 * 1024 + 1 })).toBe(tooLarge);
+    expect(refusalOf({ name: "a.pdf", size: 15 * 1024 * 1024 })).toBeNull();
+  });
 });
 
 describe("the preview", () => {

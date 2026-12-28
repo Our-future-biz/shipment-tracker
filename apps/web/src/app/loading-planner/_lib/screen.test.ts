@@ -271,7 +271,12 @@ describe("cargo read from a document", () => {
     expect(readFileProblem({ name: "archive.zip", size: 1000 })).toContain("cannot be read");
     expect(readFileProblem({ name: "scan.pdf", size: 21 * 1024 * 1024 })).toBe("The file is larger than 20 MB.");
     expect(readFileProblem({ name: "empty.txt", size: 0 })).toBe("The file is empty.");
-    expect(readFileProblem({ name: "photo.jpg", size: 6 * 1024 * 1024 })).toBe("A picture may be at most 5 MB. Make it smaller, or save it as a PDF.");
-    expect(readFileProblem({ name: "scan.pdf", size: 6 * 1024 * 1024 })).toBeNull();
+    // A picture is held to what the AI takes, in the server's words; a PDF only to the file limit.
+    const tooLarge = "The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF";
+    expect(readFileProblem({ name: "photo.jpg", size: 8 * 1024 * 1024 })).toBe(tooLarge);
+    expect(readFileProblem({ name: "photo.jpg", size: 6 * 1024 * 1024 })).toBeNull();
+    expect(readFileProblem({ name: "photo.png", size: 7 * 1024 * 1024 })).toBeNull();
+    expect(readFileProblem({ name: "photo.png", size: 7 * 1024 * 1024 + 1 })).toBe(tooLarge);
+    expect(readFileProblem({ name: "scan.pdf", size: 15 * 1024 * 1024 })).toBeNull();
   });
 });

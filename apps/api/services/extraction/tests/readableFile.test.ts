@@ -18,6 +18,7 @@ vi.mock("../services/extraction.service", () => ({
 }));
 
 import { APIError } from "encore.dev/api";
+import { MAX_AI_PICTURE_BYTES } from "../../../lib/aiPicture";
 import { extractBooking } from "../controllers/extractBooking.controller";
 import { extractCustoms } from "../controllers/extractCustoms.controller";
 import { extractDocument } from "../controllers/extractDocument.controller";
@@ -65,6 +66,25 @@ describe("a file that can't be read", () => {
     read.mockRejectedValueOnce(APIError.unavailable("busy"));
     await expect(extractCustoms({ fileBase64: PDF, fileName: "a.pdf" })).rejects.toThrow("busy");
     expect(takeOff).toHaveBeenCalledTimes(1);
+  });
+
+  // A picture of `bytes` bytes, a PNG by its own first bytes.
+  const pngOf = (bytes: number) => Buffer.concat([Buffer.from(PNG, "base64"), Buffer.alloc(bytes - Buffer.from(PNG, "base64").length)]).toString("base64");
+
+  it.each(Object.entries(readers))("is refused by %s before it is counted when it is a picture larger than the AI takes", async (_name, reader) => {
+    await expect(reader({ fileBase64: pngOf(MAX_AI_PICTURE_BYTES + 1), fileName: "scan.png" })).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: "The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF",
+    });
+    expect(chargeReading).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("reads a picture of exactly the most the AI takes", async () => {
+    const picture = pngOf(MAX_AI_PICTURE_BYTES);
+    await extractDocument({ fileBase64: picture, fileName: "scan.png" });
+    expect(chargeReading).toHaveBeenCalledWith("u1", 1);
+    expect(read).toHaveBeenCalledWith(picture, "scan.png");
   });
 
   it("counts one that can", async () => {

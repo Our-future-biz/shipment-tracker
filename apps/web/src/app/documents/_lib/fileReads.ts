@@ -1,3 +1,4 @@
+import { AI_PICTURE_TOO_LARGE, tooLargeForAi } from "@/lib/aiPicture";
 import { formatFileSize } from "@/lib/files";
 
 // Reading a file is a paid AI call, one request per file: a file too large for the request is
@@ -12,6 +13,12 @@ const READABLE = /\.(pdf|jpe?g|png)$/i;
 
 /** Why a file dropped or picked is no kind the reading takes, or null when it is one. */
 export const fileTypeProblem = (name: string): string | null => (READABLE.test(name) ? null : `${name} is not a PDF, JPG or PNG file. Save it as PDF and add it again.`);
+
+/**
+ * Why a picture is larger than the AI reads, naming it, or null. Said before it is uploaded for nothing, for a
+ * pre-alert's files too: the server would leave it out.
+ */
+export const pictureProblem = (file: { name: string; size: number }): string | null => (tooLargeForAi(file) ? `${file.name}: ${AI_PICTURE_TOO_LARGE}` : null);
 
 /** Why a file can't be read in a request of its own, or null when it can. */
 export function readFileProblem(file: { name: string; size: number }): string | null {

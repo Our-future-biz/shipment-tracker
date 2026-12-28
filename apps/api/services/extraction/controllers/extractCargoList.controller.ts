@@ -7,7 +7,7 @@ import { readCargoList } from "../services/cargoList.service";
 interface ExtractCargoListRequest {
   /** A pasted cargo list. Give this or a file, not both. */
   text?: string & MaxLen<100000>;
-  /** The file, at most 20 MB; a picture at most 5 MB. */
+  /** The file, at most 20 MB; a picture at most 7 MB. */
   fileBase64?: string;
   fileName?: string & MaxLen<300>;
 }

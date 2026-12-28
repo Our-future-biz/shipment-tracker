@@ -36,6 +36,7 @@ import { classifyPages, extractFromPages } from "../services/extraction.service"
 import { APIError } from "../../../lib/tests/encoreApi.stub";
 import { splitPdfToPages } from "../lib/pdf";
 import { PAGES_PER_HOUR } from "../lib/readingBudget";
+import { MAX_AI_PICTURE_BYTES } from "../../../lib/aiPicture";
 
 const alice = { companyId: "c1", userId: "u1" };
 /** What extractFromPages gives for a reply that could be read: `extracted`, null when it held none of the fields. */
@@ -419,6 +420,25 @@ describe("a pre-alert with something that can't be read (DR30)", () => {
     expect(prep.skippedFiles?.map((f) => f.fileName)).toEqual(["photo.pdf", "broken.pdf", "broken.png", "list.docx", "locked.pdf"]);
     expect(prep.skippedFiles![0]!.reason).toMatch(/picture, not a PDF/);
     expect(prep.skippedFiles![4]!.reason).toMatch(/protected/);
+  });
+
+  it("leaves out a picture larger than the AI takes before the pages are counted, and reads one of exactly that size", async () => {
+    const pngOf = (bytes: number) => Buffer.concat([Buffer.from(PNG, "base64"), Buffer.alloc(bytes - 8)]).toString("base64");
+    vi.mocked(classifyPages).mockClear();
+    const prep = await prepare([{ fileBase64: pngOf(MAX_AI_PICTURE_BYTES + 1), fileName: "big.png" }, { fileBase64: pngOf(MAX_AI_PICTURE_BYTES), fileName: "fits.png" }], who("una"));
+    expect(prep.files).toEqual([{ fileName: "fits.png", pageCount: 1 }]);
+    expect(prep.skippedFiles).toEqual([{ fileName: "big.png", reason: "the picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF" }]);
+    expect(vi.mocked(classifyPages).mock.calls.flatMap(([pages]) => pages.map((p) => p.fileName))).toEqual(["fits.png"]);
+    // Only the picture read was counted: the other pages of the hour are all still there.
+    await expect(prepare([pdf(200)], who("una"))).resolves.toBeDefined();
+    await expect(prepare([pdf(PAGES_PER_HOUR - 200 - 1)], who("una"))).resolves.toBeDefined();
+
+    vi.mocked(classifyPages).mockClear();
+    await expect(prepare([{ fileBase64: pngOf(MAX_AI_PICTURE_BYTES + 1), fileName: "big.png" }], who("una"))).rejects.toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringContaining("None of the files could be read: big.png (the picture is larger than 7 MB"),
+    });
+    expect(classifyPages).not.toHaveBeenCalled();
   });
 
   it("is refused by name when no file can be read, before the AI is asked", async () => {

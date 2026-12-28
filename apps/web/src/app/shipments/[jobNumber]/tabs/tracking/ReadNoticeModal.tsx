@@ -5,6 +5,7 @@ import { Alert, Button, Checkbox, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { noticeAsNow, readTrackingNotice, useTrackingActions, type ReadNotice, type TrackingReadFact } from "@/hooks/useShipmentTracking";
+import { AI_PICTURE_TOO_LARGE, tooLargeForAi } from "@/lib/aiPicture";
 import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { fileToBase64, formatFileSize } from "@/lib/files";
@@ -124,7 +125,10 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
                   accept={ACCEPT}
                   className="sr-only"
                   onChange={(e) => {
-                    setFile(e.target.files?.[0] ?? null);
+                    const chosen = e.target.files?.[0] ?? null;
+                    // A picture larger than the AI reads is said here, not uploaded and read for nothing.
+                    if (chosen && tooLargeForAi(chosen)) setError(AI_PICTURE_TOO_LARGE);
+                    else setFile(chosen);
                     e.target.value = "";
                   }}
                 />

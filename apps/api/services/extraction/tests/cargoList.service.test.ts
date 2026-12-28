@@ -203,7 +203,7 @@ describe("readCargoList", () => {
       [{ text: "  pallets  " }, "The text is too short to hold a cargo list."],
       [{ fileBase64: "QUJD", fileName: "archive.zip" }, "This kind of file cannot be read. Use a PDF, a picture (PNG, JPG), an .xlsx workbook, or a .csv or .txt file."],
       [{ fileBase64: base64OfBytes(21 * 1024 * 1024), fileName: "list.pdf" }, "The file is larger than 20 MB. Send a smaller file, or paste the cargo list as text."],
-      [{ fileBase64: base64OfBytes(6 * 1024 * 1024), fileName: "photo.png" }, "The picture is larger than 5 MB. Save it smaller (a lower resolution or a JPG) and try again."],
+      [{ fileBase64: base64OfBytes(8 * 1024 * 1024), fileName: "photo.png" }, "The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF"],
       [{ fileBase64: Buffer.from("not a workbook").toString("base64"), fileName: "list.xlsx" }, "The Excel file could not be opened. Save it as .xlsx and try again."],
     ];
     for (const [source, message] of refused) {

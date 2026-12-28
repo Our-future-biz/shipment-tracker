@@ -6,6 +6,7 @@ import { FileSearchOutlined, UploadOutlined, WarningOutlined } from "@ant-design
 import { AppModal } from "@/components/AppModal";
 import { PillTabs } from "@/components/SectionCard";
 import { useCargoReading } from "@/hooks/useCargoReading";
+import { MAX_AI_PICTURE_MB } from "@/lib/aiPicture";
 import { apiErrorMessage } from "@/lib/api";
 import { FileUnreadableError } from "@/lib/files";
 import type { lib } from "@/lib/api/client";
@@ -149,7 +150,7 @@ export function ReadCargoModal({ open, onClose, unit, existing, onAdd }: ReadCar
                 <span className="text-[13px] text-slate-700">{file ? file.name : <span className={EMPTY}>No file chosen</span>}</span>
               </div>
               <p className={`${HINT} m-0`}>
-                A PDF, a picture (PNG, JPG), an Excel workbook (.xlsx), or a .csv or .txt file, up to {MAX_READ_FILE_MB} MB. A packing list or a quote request works best.
+                A PDF, a picture (PNG, JPG; up to {MAX_AI_PICTURE_MB} MB), an Excel workbook (.xlsx), or a .csv or .txt file, up to {MAX_READ_FILE_MB} MB. A packing list or a quote request works best.
               </p>
             </div>
           ) : (

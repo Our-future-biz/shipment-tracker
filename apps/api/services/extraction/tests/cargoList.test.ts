@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
+import { AI_PICTURE_TOO_LARGE, MAX_AI_PICTURE_BYTES } from "../../../lib/aiPicture";
 import {
   MAX_CARGO_LINES,
   MAX_CARGO_TEXT,
@@ -100,19 +101,21 @@ describe("files", () => {
     expect(cargoFileKind("archive.zip")).toBe("unknown");
   });
 
-  it("refuses, before any reading, a kind it does not read, a picture over 5 MB and a file over 20 MB", () => {
+  it("refuses, before any reading, a kind it does not read, a picture over 7 MB and a file over 20 MB", () => {
     const base64OfBytes = (bytes: number) => "A".repeat(Math.ceil((bytes * 4) / 3));
     expect(cargoFileProblem("archive.zip", "AAAA")).toContain("This kind of file cannot be read");
-    expect(cargoFileProblem("photo.jpg", base64OfBytes(6 * 1024 * 1024))).toBe("The picture is larger than 5 MB. Save it smaller (a lower resolution or a JPG) and try again.");
-    expect(cargoFileProblem("photo.jpg", base64OfBytes(4 * 1024 * 1024))).toBeNull();
+    expect(cargoFileProblem("photo.jpg", base64OfBytes(8 * 1024 * 1024))).toBe(
+      "The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF",
+    );
+    expect(cargoFileProblem("photo.jpg", base64OfBytes(6 * 1024 * 1024))).toBeNull();
     // Exactly the limit is still taken, a byte more is not.
     const file = (bytes: number) => Buffer.alloc(bytes).toString("base64");
-    expect(cargoFileProblem("photo.jpg", file(5 * 1024 * 1024))).toBeNull();
-    expect(cargoFileProblem("photo.jpg", file(5 * 1024 * 1024 + 1))).toContain("larger than 5 MB");
+    expect(cargoFileProblem("photo.jpg", file(MAX_AI_PICTURE_BYTES))).toBeNull();
+    expect(cargoFileProblem("photo.jpg", file(MAX_AI_PICTURE_BYTES + 1))).toBe(AI_PICTURE_TOO_LARGE);
     expect(cargoFileProblem("list.pdf", file(20 * 1024 * 1024))).toBeNull();
     expect(cargoFileProblem("list.pdf", file(20 * 1024 * 1024 + 1))).toContain("larger than 20 MB");
     // A PDF may be larger than a picture, up to the file limit.
-    expect(cargoFileProblem("list.pdf", base64OfBytes(6 * 1024 * 1024))).toBeNull();
+    expect(cargoFileProblem("list.pdf", base64OfBytes(15 * 1024 * 1024))).toBeNull();
     expect(cargoFileProblem("list.pdf", base64OfBytes(21 * 1024 * 1024))).toBe("The file is larger than 20 MB. Send a smaller file, or paste the cargo list as text.");
   });
 

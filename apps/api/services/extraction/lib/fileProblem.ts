@@ -1,3 +1,4 @@
+import { AI_PICTURE_TOO_LARGE_REASON, isTooLargeForAi } from "../../../lib/aiPicture";
 import { sniffFileType } from "../../../lib/fileType";
 
 /** What an uploaded file is by its own bytes, or why it can't be read: a wrong name or a broken file is told, not sent to the AI. */
@@ -8,6 +9,8 @@ export function fileProblem(fileBase64: string, named: string): { mediaType: str
   const real = sniffFileType(Buffer.from(fileBase64.slice(0, 64), "base64"));
   if (real === "application/pdf") return { reason: "it is a PDF, not a picture - rename it to .pdf" };
   if (real === "image/heic") return { reason: "it is a HEIC picture - save it as JPG" };
+  // The AI would refuse it only once it has been sent and counted.
+  if (real?.startsWith("image/") && isTooLargeForAi(fileBase64)) return { reason: AI_PICTURE_TOO_LARGE_REASON };
   return real ? { mediaType: real } : { reason: "the file is damaged and can't be opened" };
 }
 

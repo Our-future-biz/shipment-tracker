@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { secret } from "encore.dev/config";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { AI_PICTURE_TOO_LARGE, MAX_AI_PICTURE_BYTES } from "../../../lib/aiPicture";
 import type { HolidayLeftOut, HolidayPreviewRow, HolidayReadResult as ReadResult } from "../interfaces/interfaces";
 import { HOLIDAY_KEYS, cleanRow, isBlankRow, isUsableRow, leftOutReason, parseRowsJson, previewRow } from "../lib/rows";
 import { UnreadableFileError, parseCsv, readTables, readWorkbook, textOfFile, toText, type SheetTable, type TablesRead } from "../lib/spreadsheet";
@@ -19,8 +20,6 @@ const IMAGE_TYPES: Record<string, "image/png" | "image/jpeg" | "image/gif" | "im
 
 /** The largest file read, as the Upload tab says; past it the AI and the server's memory are the limit. */
 const MAX_FILE_MB = 20;
-/** The largest picture: the AI provider takes 10 MB of base64, which is 7.5 MB of file. */
-const MAX_PICTURE_MB = 7;
 /** The most rows left out that are listed one by one; the count says how many there are. */
 const LISTED_LEFT_OUT = 200;
 const COLUMNS =
@@ -132,7 +131,7 @@ export async function readHolidayFile(fileBase64: string, fileName: string): Pro
   if (ext === "pdf") return rowsOfDocument({ type: "document", source: { type: "base64", media_type: "application/pdf", data: fileBase64 } }, "document");
   const picture = IMAGE_TYPES[ext];
   if (picture) {
-    if (buffer.length > MAX_PICTURE_MB * 1024 * 1024) throw APIError.invalidArgument(`The picture is larger than ${MAX_PICTURE_MB} MB, the most the AI takes. Save it smaller (a lower resolution or a JPG), or as a PDF.`);
+    if (buffer.length > MAX_AI_PICTURE_BYTES) throw APIError.invalidArgument(AI_PICTURE_TOO_LARGE);
     return rowsOfDocument({ type: "image", source: { type: "base64", media_type: picture, data: fileBase64 } }, "image");
   }
   throw APIError.invalidArgument("Unsupported file. Use Excel (.xlsx), CSV, PDF, PNG, JPG, GIF or WEBP.");

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fileTypeProblem, READ_FILE_MAX_BYTES, readEachFile, readFileProblem } from "./fileReads";
+import { fileTypeProblem, pictureProblem, READ_FILE_MAX_BYTES, readEachFile, readFileProblem } from "./fileReads";
 
 describe("a file read on its own", () => {
   it("is read while its base64 request stays within the server's 50 MB", () => {
@@ -13,6 +13,18 @@ describe("a file read on its own", () => {
       "scan.pdf is 40.0 MB; a file of at most 37.0 MB can be read. Split it, or save it smaller.",
     );
     expect(readFileProblem({ name: "scan.pdf", size: READ_FILE_MAX_BYTES + 1 })).not.toBeNull();
+  });
+});
+
+describe("a picture", () => {
+  it("is refused before it is uploaded when the AI would not take it, naming it; a PDF is held only to the request", () => {
+    expect(pictureProblem({ name: "scan.png", size: 8 * 1024 * 1024 })).toBe(
+      "scan.png: The picture is larger than 7 MB, the most the AI takes - save it smaller (a lower resolution or a JPG), or as a PDF",
+    );
+    expect(pictureProblem({ name: "scan.jpg", size: 6 * 1024 * 1024 })).toBeNull();
+    expect(pictureProblem({ name: "scan.jpg", size: 7 * 1024 * 1024 })).toBeNull();
+    expect(pictureProblem({ name: "scan.jpg", size: 7 * 1024 * 1024 + 1 })).not.toBeNull();
+    expect(pictureProblem({ name: "bl.pdf", size: 15 * 1024 * 1024 })).toBeNull();
   });
 });
 

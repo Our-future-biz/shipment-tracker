@@ -10,6 +10,7 @@ import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { usePublicHolidays } from "@/hooks/usePublicHolidays";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
+import { MAX_AI_PICTURE_MB } from "@/lib/aiPicture";
 import { fileToBase64 } from "@/lib/files";
 import { CARD, CARD_BAR, CARD_TITLE, HINT, ICON_BTN_GHOST } from "@/styles/ui";
 import { MAX_MB, READABLE, batchesOf, holidaysIn, refusalOf, toCheckFirst, type PreviewRow } from "../_lib/upload";
@@ -204,9 +205,10 @@ export function HolidaysUploadTab({ onSaved }: HolidaysUploadTabProps) {
           </p>
           <p className="ant-upload-text">Drop holiday lists here, or click to choose files</p>
           <p className="ant-upload-hint">
-            Excel (.xlsx), CSV or text, PDF, screenshots and photos (PNG, JPG; up to 7 MB). Up to {MAX_MB} MB each. A table with the
-            columns Country, Country code, National holiday, National start date, National end date, Regional holiday, Regional start
-            date, Regional end date and Region(s) is read directly; anything else is read by AI. You check the rows before they are saved.
+            Excel (.xlsx), CSV or text, PDF, screenshots and photos (PNG, JPG; up to {MAX_AI_PICTURE_MB} MB). Up to {MAX_MB} MB each.
+            A table with the columns Country, Country code, National holiday, National start date, National end date, Regional holiday,
+            Regional start date, Regional end date and Region(s) is read directly; anything else is read by AI. You check the rows before
+            they are saved.
           </p>
         </Upload.Dragger>
 

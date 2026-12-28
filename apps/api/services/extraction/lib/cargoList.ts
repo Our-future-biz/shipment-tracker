@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import ExcelJS from "exceljs";
+import { AI_PICTURE_TOO_LARGE, MAX_AI_PICTURE_BYTES } from "../../../lib/aiPicture";
 import { zipUnpackedBytes } from "../../../lib/zipSize";
 
 // Reading a cargo list (a packing list, a quote request, a pasted e-mail) into the lines the
@@ -29,9 +30,8 @@ const MAX_COLLI = 2000;
 const MAX_SIZE_MM = 100_000;
 const MAX_WEIGHT_KG = 1_000_000;
 
-/** The largest file that is read, and the largest picture: the AI provider takes none over 5 MB. */
+/** The largest file that is read; a picture may be no larger than the AI takes (lib/aiPicture). */
 export const MAX_CARGO_FILE_BYTES = 20 * 1024 * 1024;
-export const MAX_CARGO_PICTURE_BYTES = 5 * 1024 * 1024;
 
 // How far a workbook may unpack and how many filled cells are looked at: many times any packing
 // list's, few enough to keep the server well.
@@ -82,7 +82,7 @@ export function cargoFileProblem(fileName: string, fileBase64: string): string |
   // The file's own size: the "=" at the end of its base64 is no part of it.
   const bytes = Buffer.byteLength(fileBase64, "base64");
   if (bytes > MAX_CARGO_FILE_BYTES) return "The file is larger than 20 MB. Send a smaller file, or paste the cargo list as text.";
-  if (kind === "image" && bytes > MAX_CARGO_PICTURE_BYTES) return "The picture is larger than 5 MB. Save it smaller (a lower resolution or a JPG) and try again.";
+  if (kind === "image" && bytes > MAX_AI_PICTURE_BYTES) return AI_PICTURE_TOO_LARGE;
   return null;
 }
 

@@ -1,4 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
+import { AI_PICTURE_TOO_LARGE, tooLargeForAi } from "@/lib/aiPicture";
 import type { HolidayRow } from "./holidays";
 
 // What the Upload tab does with files and the rows read from them, apart from the screen.
@@ -21,6 +22,8 @@ export function refusalOf(file: Pick<File, "name" | "size">): string | null {
   if (!READABLE.test(file.name)) return "This kind of file can't be read. Use Excel (.xlsx), CSV, text, PDF, PNG, JPG, GIF or WEBP.";
   if (file.size === 0) return "The file is empty.";
   if (file.size > MAX_MB * 1024 * 1024) return `Larger than ${MAX_MB} MB.`;
+  // The AI takes a smaller picture than a file: said before a large one is uploaded for nothing.
+  if (tooLargeForAi(file)) return AI_PICTURE_TOO_LARGE;
   return null;
 }
 
