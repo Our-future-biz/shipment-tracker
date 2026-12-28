@@ -7,6 +7,7 @@
 // browser's cache may have missed the change - and is loaded again (components/SessionChangedNotice).
 
 import { ACTING_COMPANY_KEY, actingCompanyId, actingCompanyStoredHere } from "@/lib/actingCompany";
+import { dirtyScreens } from "@/lib/confirmLeave";
 
 const KEY = "auth_token";
 
@@ -35,6 +36,18 @@ let endedUser: string | null = null;
 // page goes on as the company it was loaded with, as its unsaved changes are that company's. A company chosen
 // there since counts as before: another one loads the page again.
 let noneChosenYet = false;
+
+// Kept in the browser: which token the server refused last (its signature alone, no use to anybody). The first tab
+// to find it so takes the token out of the storage, and the others would take that for a sign-out there.
+const REFUSED_KEY = "refused_session";
+const signatureOf = (token: string): string => token.slice(token.lastIndexOf(".") + 1);
+function noteRefused(token: string): void {
+  try {
+    localStorage.setItem(REFUSED_KEY, signatureOf(token));
+  } catch {
+    // Storage full: the other tabs take it for a sign-out here.
+  }
+}
 
 // Kept in the tab, as the login page is often another page load: the session the page had ended by itself
 // (the server refused its token), so the login page says so. A sign-out, or a session again, takes it away.
@@ -129,15 +142,20 @@ export function startSession(token: string): void {
  * only while it is still this page's - one another tab signed in with since is that tab's session.
  * `pageStays`: a request's 401 on a page that keeps what was typed, whose user's next sign-in in
  * another tab it takes over (pageSessionChanged); a sign-out or a refused restore does not.
+ * `refused`: the server ended it, which the other tabs are told (takeSessionEndedElsewhere).
  */
-export function dropSessionToken({ pageStays = false }: { pageStays?: boolean } = {}): void {
+export function dropSessionToken({ pageStays = false, refused = pageStays }: { pageStays?: boolean; refused?: boolean } = {}): void {
   const mine = sessionToken();
   endedUser = pageStays ? (tokenUser(mine) ?? endedUser) : null;
   noneChosenYet = false;
   pageToken = null;
   clearSessionEndedNote();
   try {
-    if (localStorage.getItem(KEY) === mine) localStorage.removeItem(KEY);
+    if (localStorage.getItem(KEY) === mine) {
+      // Before the token goes: another tab sees them in this order.
+      if (refused && mine) noteRefused(mine);
+      localStorage.removeItem(KEY);
+    }
   } catch {
     // Storage refused: there is nothing stored to drop.
   }
@@ -196,19 +214,31 @@ export function sessionStillStored(page: SessionCopy, stored: SessionCopy, here:
   return sameToken && sameCompany;
 }
 
+/** Why a request of a page whose session changed in another tab was not sent (lib/api's authFetcher). */
+export const SESSION_CHANGED_MESSAGE = "your session changed in another tab - the page is loaded again";
+
+// The server ended this page's session, and another tab found it first and took the token away: a page with unsaved
+// changes that can say so (components/SessionChangedNotice) stays with them, as if its own request had been refused.
+function takeSessionEndedElsewhere(stored: string | null): void {
+  const mine = sessionToken();
+  if (mine === null || stored === mine || readStorage(REFUSED_KEY) !== signatureOf(mine)) return;
+  if (dirtyScreens.size === 0 || endListeners.size === 0) return;
+  dropSessionToken({ pageStays: true });
+  // Signed in again since: nothing is left to say, or the page is another user's now.
+  if (stored === null) reportPageSessionEnd();
+}
+
 /**
  * Whether the storage now holds another session than the one this page works in: another tab
  * signed out, signed in or chose another company. False when the storage cannot be read: nothing
  * is shared with other tabs then.
  */
-/** Why a request of a page whose session changed in another tab was not sent (lib/api's authFetcher). */
-export const SESSION_CHANGED_MESSAGE = "your session changed in another tab - the page is loaded again";
-
 export function pageSessionChanged(): boolean {
   if (typeof window === "undefined") return false;
   const token = readStorage(KEY);
   const company = readStorage(ACTING_COMPANY_KEY);
   if (token === undefined || company === undefined) return false;
+  takeSessionEndedElsewhere(token);
   const waiting = sessionToken() === null && endedUser !== null;
   if (company !== null) noneChosenYet = false;
   // This page's session ended and the same user signed in again in another tab, for the same
@@ -230,9 +260,12 @@ export function pageSessionChanged(): boolean {
   );
 }
 
+/** The user this page is of, also once its session ended while the page stays; null for nobody. */
+export const pageUser = (): string | null => tokenUser(sessionToken()) ?? endedUser;
+
 /** Whether the session stored now is another user's than this page's: its address is not theirs to be loaded with. */
 export function pageTakenByAnotherUser(): boolean {
-  const mine = tokenUser(sessionToken()) ?? endedUser;
+  const mine = pageUser();
   const now = tokenUser(readStorage(KEY));
   return mine !== null && now !== null && mine !== now;
 }

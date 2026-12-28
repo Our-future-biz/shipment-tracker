@@ -57,6 +57,7 @@ const DEPARTMENTS = [
   { id: LCL, name: "LCL" },
 ];
 
+const POSTED = new Date("2026-12-01T10:00:00.123Z");
 const post = (input: Record<string, unknown>) => announcementService.create(manager, { title: "Port closed", ...input } as never);
 const stored = () => posts.createForCompany.mock.calls[0]![1] as Record<string, unknown>;
 
@@ -65,7 +66,7 @@ beforeEach(() => {
   org.countries.listByName.mockResolvedValue(COUNTRIES);
   org.branches.listByName.mockResolvedValue(BRANCHES);
   org.departments.listByName.mockResolvedValue(DEPARTMENTS);
-  posts.createForCompany.mockImplementation(async () => ({ id: "post-1" }));
+  posts.createForCompany.mockImplementation(async () => ({ id: "post-1", createdAt: POSTED }));
   users.getByIdInCompany.mockResolvedValue({ departmentId: null, branchId: null, reportsToUserId: null });
 });
 
@@ -73,7 +74,7 @@ describe("an audience notice from a page loaded before several could be chosen (
   it("takes its one branch as a list of one, not as a notice to everyone", async () => {
     const created = await post({ scope: "audience", branchId: BRNO });
     expect(stored()).toMatchObject({ scope: "audience", countryCodes: [], branchIds: [BRNO], departmentIds: [] });
-    expect(created).toEqual({ id: "post-1", target: "Brno" });
+    expect(created).toEqual({ id: "post-1", target: "Brno", updatedAt: POSTED.toISOString() });
   });
 
   it("takes its one country and department too, merged with any lists, each once", async () => {
@@ -252,25 +253,26 @@ describe("the same press of Post sent twice (DA30, fault 39)", () => {
   const postKey = "77777777-7777-4777-8777-777777777777";
 
   it("gives back the notice already stored", async () => {
-    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "company", countryCodes: [], branchIds: [], departmentIds: [] });
-    expect(await post({ scope: "company", postKey })).toEqual({ id: "stored", target: "All" });
+    // Changed by a colleague since: the version given back is the one it was posted as, so an edit over it is refused.
+    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "company", countryCodes: [], branchIds: [], departmentIds: [], createdAt: POSTED, updatedAt: new Date("2026-12-01T11:00:00Z") });
+    expect(await post({ scope: "company", postKey })).toEqual({ id: "stored", target: "All", updatedAt: POSTED.toISOString() });
     expect(posts.findByPostKey).toHaveBeenCalledWith(COMPANY, manager.userID, postKey);
     expect(posts.createForCompany).not.toHaveBeenCalled();
   });
 
   it("also when the branch it went to was removed since", async () => {
-    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "audience", countryCodes: [], branchIds: [BRNO], departmentIds: [] });
+    posts.findByPostKey.mockResolvedValue({ id: "stored", scope: "audience", countryCodes: [], branchIds: [BRNO], departmentIds: [], createdAt: POSTED });
     org.branches.listByName.mockResolvedValue([]);
     org.branches.namesByIds.mockResolvedValue([BRANCHES[0]]);
     org.countries.namesByCodes.mockResolvedValue([]);
     org.departments.namesByIds.mockResolvedValue([]);
-    expect(await post({ scope: "audience", branchIds: [BRNO], postKey })).toEqual({ id: "stored", target: "Brno" });
+    expect(await post({ scope: "audience", branchIds: [BRNO], postKey })).toMatchObject({ id: "stored", target: "Brno" });
   });
 
   it("also when both arrive at once, and stores a first one with its key", async () => {
-    posts.findByPostKey.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "twin" });
+    posts.findByPostKey.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "twin", createdAt: POSTED });
     posts.createForCompany.mockRejectedValue(Object.assign(new Error("duplicate"), { code: "23505" }));
-    expect(await post({ scope: "company", postKey })).toEqual({ id: "twin", target: "All" });
+    expect(await post({ scope: "company", postKey })).toEqual({ id: "twin", target: "All", updatedAt: POSTED.toISOString() });
     expect(stored()).toMatchObject({ postKey });
     await expect(post({ scope: "company", postKey: "nonsense" })).rejects.toMatchObject({ code: "invalid_argument" });
   });

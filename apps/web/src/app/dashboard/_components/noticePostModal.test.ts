@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
-import { allOrSome, answerLost, changedFields, isRaised, noticeAudience, noticeTarget, noticeUnsaved } from "./NoticePostModal";
+import { allOrSome, answerLost, changedFields, finishPost, isRaised, noticeAudience, noticeTarget, noticeUnsaved, sentBefore } from "./NoticePostModal";
 import { resolveConflict } from "../_lib/noticeConflict";
 
 const source = readFileSync(join(__dirname, "NoticePostModal.tsx"), "utf8");
@@ -150,5 +150,67 @@ describe("a notice a colleague changed while it was open here (review of system-
     expect(resolve).toMatch(/setConflict\(null\)/);
     expect(source).toMatch(/resolve\("mine"\)/);
     expect(source).toMatch(/resolve\("theirs"\)/);
+  });
+});
+
+describe("a new notice an admin changed before its author finished it (DA31, fault 1)", () => {
+  const first = { severity: "info", title: "Port closed", body: "Until Monday" };
+  const second = { ...first, body: "Until Friday" };
+
+  // The server's side of an edit (announcement.service update), for the notice as `now` holds it.
+  const server = (now: typeof first & { updatedAt: string; by?: string }) => {
+    const calls: unknown[] = [];
+    const save = async ({ seenUpdatedAt, ...changes }: { seenUpdatedAt?: string; severity?: string; title?: string; body?: string }) => {
+      calls.push({ seenUpdatedAt, ...changes });
+      const changed = Object.entries(changes).some(([key, text]) => now[key as keyof typeof first] !== text);
+      if (changed && seenUpdatedAt !== now.updatedAt) {
+        const { by = null, ...current } = now;
+        throw new APIError(400, { code: ErrCode.FailedPrecondition, message: "changed", details: { current: { ...current, editedAt: now.updatedAt, editedByName: by } } });
+      }
+      if (changed) Object.assign(now, changes, { updatedAt: "saved" });
+      return { updatedAt: now.updatedAt };
+    };
+    return { now, calls, save };
+  };
+
+  it("sends no text over it when the author pressed Post again with the same one, and still learns of a deletion", async () => {
+    const s = server({ ...first, body: "An admin's text", updatedAt: "admin", by: "Admin" });
+    // The version goes on being the one posted: the author has not seen the admin's.
+    expect(await finishPost({ ...first }, [first], "posted", s.save)).toBe("posted");
+    expect(s.calls).toEqual([{ seenUpdatedAt: "posted" }]);
+    expect(s.now.body).toBe("An admin's text");
+  });
+
+  it("is refused with the admin's version when the author changed it too, and Keep mine keeps the author's change", async () => {
+    const s = server({ ...first, title: "Port shut", updatedAt: "admin", by: "Admin" });
+    const err = await finishPost(second, [first], "posted", s.save).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(APIError);
+    expect(s.calls).toHaveLength(1);
+    const current = { ...first, title: "Port shut", updatedAt: "admin", editedAt: null, editedByName: null };
+    expect(resolveConflict("mine", current, { base: sentBefore(second, [first]), form: second }).form).toEqual({ ...second, title: "Port shut" });
+  });
+
+  it("stores what the author changed after the lost answer", async () => {
+    const s = server({ ...first, updatedAt: "posted" });
+    expect(await finishPost(second, [first], "posted", s.save)).toBe("saved");
+    expect(s.now.body).toBe("Until Friday");
+  });
+
+  it("stores the first text again when a second answer was lost and the author went back to it", async () => {
+    // The second try is stored: the author's own, so no box asks about it.
+    const s = server({ ...second, updatedAt: "second", by: "Author" });
+    expect(await finishPost({ ...first }, [first, second], "posted", s.save)).toBe("saved");
+    expect(s.now.body).toBe("Until Monday");
+  });
+
+  it("hands on any other failure, a deleted notice or an answer lost again", async () => {
+    const lost = new TypeError("Failed to fetch");
+    await expect(finishPost(second, [first], "posted", () => Promise.reject(lost))).rejects.toBe(lost);
+  });
+
+  it("takes the notice for posted only once its text is stored, or a colleague's version is shown", () => {
+    const create = source.slice(source.indexOf("const created = await onCreate"), source.indexOf("noticeSaved = true"));
+    expect(create.match(/setCreatedId\(/g)).toHaveLength(1);
+    expect(create).toMatch(/if \(currentVersionOf\(err\)\) \{\s+posted\(created\.updatedAt\);\s+setSaved\(sentBefore\(text, tried\)\);\s+\}\s+throw err;/);
   });
 });

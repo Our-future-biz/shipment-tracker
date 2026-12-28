@@ -28,6 +28,7 @@ import {
   isAwayOn,
   isDay,
   isDraftChanged,
+  lastDayAfter,
   typedDay,
   updateRequest,
   userIdOf,
@@ -132,6 +133,8 @@ function Dialog({ person, self, onClose }: { person: AwayPerson; self: boolean; 
   const remove = useAbsenceDelete();
   const [editing, setEditing] = useState<UserAbsence | null>(null);
   const [draft, setDraft] = useState<AbsenceDraft>(EMPTY_DRAFT);
+  // The last day as the user chose it, or as the absence had it: the draft's may have been moved along with From.
+  const pickedTo = useRef(EMPTY_DRAFT.toDate);
   const [error, setError] = useState("");
   // Asked before what was typed is lost.
   const [askDiscard, setAskDiscard] = useState(false);
@@ -163,11 +166,13 @@ function Dialog({ person, self, onClose }: { person: AwayPerson; self: boolean; 
   const startEdit = (a: UserAbsence) => {
     setEditing(a);
     setDraft(draftOf(a));
+    pickedTo.current = a.toDate;
     setError("");
   };
   const stopEdit = () => {
     setEditing(null);
     setDraft(EMPTY_DRAFT);
+    pickedTo.current = EMPTY_DRAFT.toDate;
     setError("");
   };
 
@@ -285,10 +290,7 @@ function Dialog({ person, self, onClose }: { person: AwayPerson; self: boolean; 
               <DayField
                 id={fromId}
                 value={draft.fromDate}
-                onChange={(fromDate) =>
-                  // A To before the new From is moved along: one click less for a one-day absence.
-                  set(isDay(draft.toDate) && isDay(fromDate) && draft.toDate < fromDate ? { fromDate, toDate: fromDate } : { fromDate })
-                }
+                onChange={(fromDate) => set({ fromDate, toDate: lastDayAfter(fromDate, pickedTo.current) })}
                 disabled={saving}
               />
             </div>
@@ -296,7 +298,16 @@ function Dialog({ person, self, onClose }: { person: AwayPerson; self: boolean; 
               <label htmlFor={toId} className={`block mb-1 ${LABEL_TEXT}`}>
                 To
               </label>
-              <DayField id={toId} value={draft.toDate} onChange={(toDate) => set({ toDate })} disabled={saving} notBefore={isDay(draft.fromDate) ? draft.fromDate : undefined} />
+              <DayField
+                id={toId}
+                value={draft.toDate}
+                onChange={(toDate) => {
+                  pickedTo.current = toDate;
+                  set({ toDate });
+                }}
+                disabled={saving}
+                notBefore={isDay(draft.fromDate) ? draft.fromDate : undefined}
+              />
             </div>
           </div>
           <div className={`${HINT} -mt-1`}>Both days included.</div>

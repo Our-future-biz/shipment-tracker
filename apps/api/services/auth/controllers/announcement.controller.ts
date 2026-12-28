@@ -83,6 +83,8 @@ interface AnnouncementCreateResponse {
   id: string;
   // Whom the post went to, worded as on the board ("Czechia · Prague Office", "All").
   target: string;
+  // The version it was posted as: what a save of the same dialog after it sends as seenUpdatedAt.
+  updatedAt: string;
 }
 
 export const announcementCreate = api(

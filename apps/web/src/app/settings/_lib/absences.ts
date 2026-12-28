@@ -88,6 +88,13 @@ export function typedDay(text: string): string {
   return day.isValid() ? day.format("YYYY-MM-DD") : text;
 }
 
+/**
+ * The last day away once the first one is changed: one before it is moved along, one click less for a one-day
+ * absence. `picked` is the last day as the user chose it, so a first day on the way to another - typed digit by
+ * digit, or picked by mistake - moves it only while it stands.
+ */
+export const lastDayAfter = (fromDate: string, picked: string): string => (isDay(picked) && isDay(fromDate) && picked < fromDate ? fromDate : picked);
+
 /** Whether the form holds something closing it would lose. `editing`: the absence being changed, if one is. */
 export function isDraftChanged(draft: AbsenceDraft, editing: UserAbsence | null): boolean {
   const start = editing ? draftOf(editing) : EMPTY_DRAFT;

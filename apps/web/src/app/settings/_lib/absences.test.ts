@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_DRAFT,
@@ -14,6 +16,7 @@ import {
   draftOf,
   isAwayOn,
   isDraftChanged,
+  lastDayAfter,
   typedDay,
   updateRequest,
   userIdOf,
@@ -216,5 +219,31 @@ describe("absences: the cover against the users", () => {
     expect(coverMark(days, "u-jana", "u-petr", all)).toEqual({ text: "Away too: 24.11.2026–25.11.2026", disabled: false });
     expect(coverMark({ fromDate: "2026-12-01", toDate: "2026-12-02" }, "u-jana", "u-petr", all)).toBeNull();
     expect(coverMark({ fromDate: "2026-11-23", toDate: "" }, "u-jana", "u-petr", all)).toBeNull();
+  });
+});
+
+describe("absences: the last day while the first one is corrected (DA31, fault 2)", () => {
+  // The draft's last day after each value the From field goes through.
+  const after = (picked: string, ...froms: string[]) => froms.map((from) => lastDayAfter(from, picked));
+
+  it("moves along with a later first day, and comes back once that one is corrected", () => {
+    expect(after("2027-01-08", "2027-01-30", "2027-01-05")).toEqual(["2027-01-30", "2027-01-08"]);
+  });
+
+  it("is not left a year ahead by a date retyped part by part: 04.01. to 30.12.2026", () => {
+    expect(after("2027-01-08", "2027-01-30", "2027-12-30", "2026-12-30").at(-1)).toBe("2027-01-08");
+  });
+
+  it("stays as picked while the first day is half typed, and when none is picked yet", () => {
+    expect(after("2027-01-08", "3.1", "")).toEqual(["2027-01-08", "2027-01-08"]);
+    expect(after("", "2027-01-30")).toEqual([""]);
+    expect(after("8.1", "2027-01-30")).toEqual(["8.1"]);
+  });
+
+  it("goes by the day the user chose, not by the one the dialog moved it to, and by none after a save", () => {
+    const dialog = readFileSync(join(__dirname, "../_components/AwayDialog.tsx"), "utf8");
+    expect(dialog).toMatch(/onChange=\{\(fromDate\) => set\(\{ fromDate, toDate: lastDayAfter\(fromDate, pickedTo\.current\) \}\)\}/);
+    // Chosen in the field, taken from the absence being changed, and forgotten with the form.
+    expect(dialog.match(/pickedTo\.current = (.*);/g)).toEqual(["pickedTo.current = a.toDate;", "pickedTo.current = EMPTY_DRAFT.toDate;", "pickedTo.current = toDate;"]);
   });
 });

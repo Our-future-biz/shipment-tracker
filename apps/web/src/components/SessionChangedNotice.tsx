@@ -5,7 +5,8 @@ import { Button } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { actingCompanyStoredHere, forgetChoiceStoredHere } from "@/lib/actingCompany";
 import { leaveAppTold, somethingUnsaved, stayAfterAll } from "@/lib/confirmLeave";
-import { noteSessionEnded, onPageSessionChange, onPageSessionEnd, pageSessionChanged, pageTakenByAnotherUser, sessionToken } from "@/lib/auth/pageSession";
+import { keepReturnPath } from "@/lib/auth/returnTo";
+import { noteSessionEnded, onPageSessionChange, onPageSessionEnd, pageSessionChanged, pageTakenByAnotherUser, pageUser, sessionToken } from "@/lib/auth/pageSession";
 
 // Long enough to read the notice, short enough that nobody works on in a page about to go.
 const RELOAD_AFTER_MS = 2000;
@@ -22,6 +23,8 @@ const reload = () => {
 
 const leaveUnsaved = () => {
   leaveAppTold();
+  // Kept already when the page's own request was refused, not when another tab found the session ended.
+  keepReturnPath(window.location.pathname + window.location.search, pageUser() ?? "");
   noteSessionEnded();
   window.location.href = "/login";
 };
@@ -37,6 +40,7 @@ const leaveUnsaved = () => {
  *
  * A session the server ended (a new password, 24 hours) on a page with unsaved changes loads nothing: the
  * page stays with what is on it, and the same user's sign-in in another tab is its session again (MJ30-2999).
+ * So does one whose session another tab found ended first; a sign-out there still loads the page again.
  */
 export function SessionChangedNotice() {
   const [changed, setChanged] = useState(false);

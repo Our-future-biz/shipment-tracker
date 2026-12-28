@@ -37,6 +37,24 @@ describe.skipIf(!process.env.AUTH_DB_TESTS)("the noticeboard in the database", (
     expect(await board.list(reader)).toMatchObject({ total: 3, viewer: { canPost: false } });
   });
 
+  it("holds back the author's second try once somebody changed the notice the first one stored (DA31, fault 1)", async () => {
+    const { board, author, person, reader } = await setUp();
+    const admin = await person("admin");
+    const postKey = randomUUID();
+    const first = await board.create(author, { ...notice, postKey });
+    expect((await board.list(author)).announcements[0]!.updatedAt).toBe(first.updatedAt);
+    await board.update(admin, first.id, { body: "Until Friday", seenUpdatedAt: first.updatedAt });
+    // The answer to the first try was lost: the second gives the version it was posted as.
+    const again = await board.create(author, { ...notice, postKey });
+    expect(again).toEqual(first);
+    await board.update(author, again.id, { seenUpdatedAt: again.updatedAt });
+    await expect(board.update(author, again.id, { body: "Until Sunday", seenUpdatedAt: again.updatedAt })).rejects.toMatchObject({
+      code: "failed_precondition",
+      details: { current: { body: "Until Friday" } },
+    });
+    expect((await board.list(reader)).announcements[0]).toMatchObject({ body: "Until Friday" });
+  });
+
   it("lets one of two edits of the same version through", async () => {
     const { board, author, reader } = await setUp();
     const { id } = await board.create(author, notice);

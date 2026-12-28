@@ -221,8 +221,10 @@ class AnnouncementService {
     return { viewer, announcements, total };
   }
 
-  // Returns the new post's id and whom it went to, worded as on the board.
-  async create(actor: Actor, input: AnnouncementInput): Promise<{ id: string; target: string }> {
+  // Returns the new post's id, whom it went to, worded as on the board, and the version it was posted as. For one
+  // stored before (the same press sent again) that is the version of then, not of now: an edit made over it is
+  // refused when a colleague changed the notice since.
+  async create(actor: Actor, input: AnnouncementInput): Promise<{ id: string; target: string; updatedAt: string }> {
     assertMaxChars(input.title, 200, "The title");
     assertMaxChars(input.body, 20000, "The text");
     const title = checkTitle(input.title);
@@ -231,7 +233,7 @@ class AnnouncementService {
     const alreadyPosted = () => (postKey ? announcementRepository.findByPostKey(actor.companyID, actor.userID, postKey) : null);
     // Before the audience is checked: a branch it was posted to may have been removed since.
     const before = await alreadyPosted();
-    if (before) return { id: before.id, target: (await this.#audienceNames(actor.companyID, [before])).label(before) };
+    if (before) return { id: before.id, target: (await this.#audienceNames(actor.companyID, [before])).label(before), updatedAt: before.createdAt.toISOString() };
     const { label, ...columns } = await this.#resolveTarget(actor.companyID, input);
     try {
       const row = await announcementRepository.createForCompany(actor.companyID, {
@@ -242,11 +244,11 @@ class AnnouncementService {
         authorId: actor.userID,
         postKey,
       });
-      return { id: row.id, target: label };
+      return { id: row.id, target: label, updatedAt: row.createdAt.toISOString() };
     } catch (err) {
       // The same press sent twice at once: the other one stored it.
       const twin = isUniqueViolation(err) ? await alreadyPosted() : null;
-      if (twin) return { id: twin.id, target: label };
+      if (twin) return { id: twin.id, target: label, updatedAt: twin.createdAt.toISOString() };
       throw err;
     }
   }

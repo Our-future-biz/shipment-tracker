@@ -115,7 +115,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
         const outcome = sessionCheckOutcome(res.status);
         // The server refused the token: the session is over, and the login page opens.
         if (outcome === "ended") {
-          dropSessionToken();
+          dropSessionToken({ refused: true });
           noteSessionEnded();
           return;
         }

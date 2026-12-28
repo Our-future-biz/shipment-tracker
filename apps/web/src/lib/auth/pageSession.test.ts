@@ -274,6 +274,76 @@ describe("a page whose session ended, signed in again in another tab (SAL-0365, 
     expect(page.pageSessionChanged()).toBe(true);
   });
 
+  describe("found ended by another tab first (DA31, fault 3)", () => {
+    // Two tabs of Ann's; something is typed in this one, and it can say that the session ended.
+    const twoTabs = async ({ typed = true } = {}) => {
+      localStorage.setItem("auth_token", jwt("user-ann", 1));
+      const other = await loadPage();
+      other.sessionToken();
+      const page = await loadPage();
+      page.sessionToken();
+      const { dirtyScreens } = await import("@/lib/confirmLeave");
+      if (typed) dirtyScreens.add("notice");
+      const ended = vi.fn();
+      page.onPageSessionEnd(ended);
+      return { other, page, ended };
+    };
+
+    it("stays with what was typed, and works on in the same user's next sign-in", async () => {
+      const { other, page, ended } = await twoTabs();
+      other.dropSessionToken({ pageStays: true });
+      expect(page.pageSessionChanged()).toBe(false);
+      expect(page.pageSessionChanged()).toBe(false);
+      expect(ended).toHaveBeenCalledOnce();
+      expect(page.sessionToken()).toBeNull();
+      expect(page.pageUser()).toBe("user-ann");
+      localStorage.setItem("auth_token", jwt("user-ann", 2));
+      expect(page.pageSessionChanged()).toBe(false);
+      expect(page.sessionToken()).toBe(jwt("user-ann", 2));
+    });
+
+    it("also when the other tab was refused as it loaded, and when the user signed in before this one looked", async () => {
+      const { other, page, ended } = await twoTabs();
+      other.dropSessionToken({ refused: true });
+      localStorage.setItem("auth_token", jwt("user-ann", 2));
+      expect(page.pageSessionChanged()).toBe(false);
+      expect(page.sessionToken()).toBe(jwt("user-ann", 2));
+      expect(ended).not.toHaveBeenCalled();
+    });
+
+    it("is loaded again after a sign-out there, when somebody else signs in, or with nothing typed", async () => {
+      const signedOut = await twoTabs();
+      signedOut.other.dropSessionToken();
+      expect(signedOut.page.pageSessionChanged()).toBe(true);
+      expect(signedOut.ended).not.toHaveBeenCalled();
+
+      const taken = await twoTabs();
+      taken.other.dropSessionToken({ pageStays: true });
+      localStorage.setItem("auth_token", jwt("user-bob", 2));
+      expect(taken.page.pageSessionChanged()).toBe(true);
+      expect(taken.page.pageTakenByAnotherUser()).toBe(true);
+
+      const blank = await twoTabs({ typed: false });
+      blank.other.dropSessionToken({ pageStays: true });
+      expect(blank.page.pageSessionChanged()).toBe(true);
+    });
+
+    it("keeps no token for it, only the signature of the refused one", async () => {
+      const { other } = await twoTabs();
+      other.dropSessionToken({ pageStays: true });
+      expect(localStorage.getItem("refused_session")).toBe("sig1");
+    });
+
+    it("drops the refused token also when the storage is full", async () => {
+      const { other } = await twoTabs();
+      vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+      other.dropSessionToken({ pageStays: true });
+      expect(localStorage.getItem("auth_token")).toBeNull();
+    });
+  });
+
   describe("a superadmin's page of a company chosen to work as", () => {
     const ann = (n: number, role = "superadmin") => jwt("user-ann", n, { role });
     // The page worked as company X, and the server refused its token: it stays with its unsaved changes.

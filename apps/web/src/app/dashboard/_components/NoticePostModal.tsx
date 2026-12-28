@@ -19,7 +19,7 @@ import type { Announcement, AnnouncementAttachment, NewAnnouncementInput, Update
 import { SEVERITIES } from "../_lib/boards";
 import { branchesInCountries, branchOptions } from "../_lib/branches";
 import { checkFiles, droppedFolders } from "../_lib/noticeFiles";
-import { currentVersionOf, resolveConflict, versionNote, type NoticeVersion } from "../_lib/noticeConflict";
+import { currentVersionOf, resolveConflict, versionNote, type NoticeText, type NoticeVersion } from "../_lib/noticeConflict";
 import { noticeReach } from "../_lib/noticeReach";
 import { fileIcon } from "./NoticeAttachmentList";
 import { NoticeSeverityTag } from "./NoticeSeverityTag";
@@ -33,7 +33,7 @@ interface NoticePostModalProps {
   // Null closes the dialog. The owner gives the dialog a new `key` for every opening.
   target: NoticePostTarget | null;
   onClose: () => void;
-  onCreate: (input: NewAnnouncementInput) => Promise<{ id: string; target: string }>;
+  onCreate: (input: NewAnnouncementInput) => Promise<{ id: string; target: string; updatedAt: string }>;
   onUpdate: (args: { id: string; input: UpdateAnnouncementInput }) => Promise<{ updatedAt: string }>;
   onAddAttachment: (args: { id: string; file: File }) => Promise<{ attachment: AnnouncementAttachment }>;
   onRemoveAttachment: (attachmentId: string) => Promise<unknown>;
@@ -90,6 +90,44 @@ export function changedFields(v: Pick<NoticeFormValues, "severity" | "title" | "
   const changes: UpdateAnnouncementInput = {};
   for (const key of ["severity", "title", "body"] as const) if ((v[key] ?? "").trim() !== (stored[key] ?? "").trim()) changes[key] = v[key] ?? "";
   return changes;
+}
+
+/**
+ * The text a post sent again is judged against. The server may hold that of any earlier try whose answer was lost
+ * (`sent`), so a field counts as changed by the author when it differs from one of them.
+ */
+export function sentBefore(v: NoticeText, sent: readonly NoticeText[]): NoticeText {
+  const before = { severity: v.severity, title: v.title, body: v.body };
+  for (const text of sent) for (const key of ["severity", "title", "body"] as const) if (key in changedFields(v, text)) before[key] = text[key];
+  return before;
+}
+
+/**
+ * Brings a notice an earlier try stored to the text as it is now. Only what the author changed since is sent, as an
+ * edit of the version posted (`postedAs`): the server refuses it once a colleague changed the notice. Returns the
+ * version the author has seen, which the next save is made over.
+ */
+export async function finishPost(
+  v: NoticeText,
+  sent: readonly NoticeText[],
+  postedAs: string,
+  save: (input: UpdateAnnouncementInput) => Promise<{ updatedAt: string }>,
+): Promise<string> {
+  const changes = changedFields(v, sentBefore(v, sent));
+  const saveOver = async (seenUpdatedAt: string) => {
+    // Sent with nothing changed too: a notice deleted meanwhile is refused. Its answer then names the version as it
+    // is now, which the author may not have seen.
+    const { updatedAt } = await save({ ...changes, seenUpdatedAt });
+    return Object.keys(changes).length ? updatedAt : seenUpdatedAt;
+  };
+  try {
+    return await saveOver(postedAs);
+  } catch (err) {
+    // Changed since by one of the author's own tries, not by a colleague: nothing of anybody else's is lost.
+    const now = currentVersionOf(err);
+    if (!now || !sent.some((text) => !Object.keys(changedFields(now, text)).length)) throw err;
+    return saveOver(now.updatedAt);
+  }
 }
 
 /** Whether a save failed without the server refusing it: it may be stored. */
@@ -255,7 +293,8 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   const [uploaded, setUploaded] = useState<AnnouncementAttachment[]>([]);
   // The key a new post is sent with, kept for a retry: when only the answer of the first try was lost, the
   // server gives back the notice it stored instead of posting it twice. Another audience is another notice.
-  const attempt = useRef<{ postKey?: string; audience: string } | null>(null);
+  // `sent`: the text of each try so far, one of which that notice was stored with.
+  const attempt = useRef<{ postKey?: string; audience: string; sent: NoticeText[] } | null>(null);
   // A new post whose last word from the server never came: it may be on the board all the same.
   const [maybePosted, setMaybePosted] = useState(false);
   // Whether everyone is to read an edited notice again; null until the author says, it then goes by the priority.
@@ -451,15 +490,30 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
         const audience = JSON.stringify(noticeTarget(v));
         const again = attempt.current?.audience === audience;
         // A page opened over plain http (a phone on the office network) has no randomUUID: it posts without a key.
-        const { postKey } = (attempt.current = again ? attempt.current! : { postKey: "randomUUID" in crypto ? crypto.randomUUID() : undefined, audience });
+        const { postKey, sent } = (attempt.current = again ? attempt.current! : { postKey: "randomUUID" in crypto ? crypto.randomUUID() : undefined, audience, sent: [] });
         const text = { severity: v.severity, title: v.title, body: v.body ?? "" };
+        const tried = [...sent];
+        sent.push(text);
         const created = await onCreate({ ...noticeTarget(v), ...text, postKey });
         id = created.id;
-        // It may be the one the first try stored, with the text as it was then.
-        if (again) version.current = (await onUpdate({ id, input: text })).updatedAt;
-        setCreatedId(id);
-        // Worded by the server, the same as the post will show on the board.
-        setCreatedFor(created.target);
+        const posted = (seen: string) => {
+          version.current = seen;
+          setCreatedId(created.id);
+          // Worded by the server, the same as the post will show on the board.
+          setCreatedFor(created.target);
+        };
+        try {
+          // It may be the one an earlier try stored, with the text as it was then.
+          posted(tried.length ? await finishPost(text, tried, created.updatedAt, (input) => onUpdate({ id: created.id, input })) : created.updatedAt);
+        } catch (err) {
+          // Shown beside what was typed, below. After any other failure the next Post is a try like this one: the
+          // notice may hold either text, or be deleted.
+          if (currentVersionOf(err)) {
+            posted(created.updatedAt);
+            setSaved(sentBefore(text, tried));
+          }
+          throw err;
+        }
       }
       noticeSaved = true;
       setSaved({ severity: v.severity, title: v.title, body: v.body });
