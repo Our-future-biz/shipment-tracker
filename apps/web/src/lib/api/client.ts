@@ -26961,6 +26961,12 @@ export namespace interfaces {
          * The day that invoice was marked paid (yyyy-mm-dd): its real cost, number and vendor then stay as paid; null while unpaid
          */
         invoicePaidOn: string | null
+
+        /**
+         * Where else the supplier invoice is that this save put the line on: numbers of jobs and of other master jobs. Two
+         * different invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
+         */
+        invoiceAlsoOn?: string[]
     }
 
     /**

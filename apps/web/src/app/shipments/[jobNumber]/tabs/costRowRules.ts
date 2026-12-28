@@ -166,14 +166,3 @@ export function pricedByQuote<T extends { sourceQuoteNumber: string }>(buying: r
 /** Said of those rows, or "" when there are none. */
 export const leftToQuote = (n: number): string =>
   n ? `${n} buying ${n === 1 ? "row" : "rows"} from the quote ${n === 1 ? "was" : "were"} not copied: the quote's selling lines are here already` : "";
-
-/**
- * Said after a save that put a line on a supplier invoice other jobs are on too, or "" (fault no. 19). Often right -
- * one invoice for several jobs - so it is only said; with a mistyped number two invoices would be paid as one.
- */
-export function invoiceAlsoOnText(cost: { invoiceNumber: string; vendor: string; invoiceAlsoOn?: string[] }): string {
-  const on = cost.invoiceAlsoOn ?? [];
-  if (!on.length) return "";
-  const where = on.length > 3 ? `${on.slice(0, 3).join(", ")} and ${on.length - 3} more` : on.join(", ");
-  return `Invoice ${cost.invoiceNumber.trim()}${cost.vendor.trim() ? ` of ${cost.vendor.trim()}` : ""} is also on ${where}: Accounts Payable takes them as one invoice. If yours is another invoice, correct the number.`;
-}

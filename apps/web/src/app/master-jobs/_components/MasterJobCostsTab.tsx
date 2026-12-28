@@ -32,7 +32,7 @@ import { MASTER_JOB_COSTS_WRITE_KEY } from "@/hooks/useMasterJobs";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
 import { formatDate } from "@/lib/date";
-import { apInvoiceHref } from "@/lib/accountsPayable";
+import { apInvoiceHref, invoiceAlsoOnText } from "@/lib/accountsPayable";
 import { ResizableTh } from "@/components/ResizableTh";
 
 type View = interfaces.MasterJobCostsView;
@@ -197,6 +197,9 @@ export function MasterJobCostsTab({ masterJob }: Props) {
       const own: OwnSaves = ownSaves.current.get(shown.line.id) ?? new Map();
       noteOwnSave(own, patch, Date.now());
       ownSaves.current.set(shown.line.id, own);
+      const saved = view.lines.find((l) => l.id === shown.line.id);
+      const alsoOn = saved ? invoiceAlsoOnText(saved) : "";
+      if (alsoOn) message.warning(alsoOn);
       applied(view);
     },
     onError: failed("Could not save the change"),

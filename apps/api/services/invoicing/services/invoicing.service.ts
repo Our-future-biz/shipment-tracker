@@ -37,6 +37,7 @@ import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines } from "../li
 import { qtyOrOne } from "../lib/invoiceCalc";
 import { supplierInvoiceRepository, type NumberedLine } from "../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "./supplierInvoice.service";
+import { invoiceAlsoOn, namesItsInvoice } from "./invoiceAlsoOn";
 import { invoiceCostRepository, type BeforeLineWrite, type RealCostAsRead } from "../repositories/invoiceCost.repository";
 import { additionalChargeRepository } from "../repositories/additionalCharge.repository";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
@@ -326,25 +327,6 @@ type CostWriter = Parameters<typeof invoiceCostRepository.createForCompany>[2];
 const bookedAlready = (what: "Invoice" | "Credit note", invoiceNumber: string, where: string) =>
   APIError.failedPrecondition(`${what} ${invoiceNumber} of this supplier is booked already on ${where}: see it on Finance → Accounts Payable`);
 
-/**
- * Where else a supplier invoice is, to warn of it (InvoiceCostItem.invoiceAlsoOn): the numbers of its other jobs, and
- * "a Master Job" for a master job's line (its shares on the jobs are that line). Never stops the save it goes with.
- */
-async function invoiceAlsoOn(companyId: string, supplierInvoiceId: string, shipmentId: string): Promise<string[]> {
-  try {
-    const [lines, masterLines] = await Promise.all([
-      supplierInvoiceRepository.costLinesOf(companyId, [supplierInvoiceId]),
-      supplierInvoiceRepository.masterLinesOf(companyId, [supplierInvoiceId]),
-    ]);
-    const ids = [...new Set(lines.filter((l) => l.shipmentId !== shipmentId && !l.sourceMasterJobRef).map((l) => l.shipmentId))];
-    const jobs = ids.length ? (await shipments._internalShipmentBasics({ ids })).shipments.map((s) => s.jobNumber) : [];
-    return [...jobs, ...(masterLines.length ? ["a Master Job"] : [])];
-  } catch (err) {
-    log.warn(err, "the other jobs of a supplier invoice could not be read", { shipmentId });
-    return [];
-  }
-}
-
 /** Who sets a paid day, looked up only when one is set. */
 async function payer(changes: Partial<NewInvoiceCostRecord>, actorUserId: string) {
   return changes.paidOn ? { userId: actorUserId, email: await userEmailOf(actorUserId) } : null;
@@ -630,7 +612,7 @@ class InvoicingService {
     const keepDecided = lateFix || leftInvoice?.status === "booked";
     // A number or supplier typed anew may put the line on a supplier invoice other jobs are on too: said once saved.
     // Reading a document asks before (postInvoiceLines); a typed one goes on, as one invoice for several jobs is common.
-    const namesInvoice = leavesItsInvoice(changes, current) || (changes.vendor !== undefined && changes.vendor !== current.vendor);
+    const namesInvoice = namesItsInvoice(changes, current);
     await assertSupplierCompany(changes.supplierCustomerId, current.supplierCustomerId);
     if (current.sourceQuoteNumber && quoteFixedChanged(current, changes).length) {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: its category, description and estimate stay as the quote has them`);
@@ -679,7 +661,7 @@ class InvoicingService {
     }
     if (!row) throw APIError.notFound("Buying cost not found");
     const cost = await this.matched(row, companyId, actorUserId, "typed");
-    const alsoOn = cost.supplierInvoiceId && namesInvoice ? await invoiceAlsoOn(companyId, cost.supplierInvoiceId, shipmentId) : [];
+    const alsoOn = cost.supplierInvoiceId && namesInvoice ? await invoiceAlsoOn(companyId, cost.supplierInvoiceId, { shipmentId }) : [];
     return alsoOn.length ? { ...cost, invoiceAlsoOn: alsoOn } : cost;
   }
 

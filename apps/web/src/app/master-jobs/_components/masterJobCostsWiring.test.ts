@@ -44,6 +44,10 @@ describe("the master job's cost rows", () => {
     expect(tab).toMatch(/afterCostId: line\.id/);
   });
 
+  it("say so when the invoice number saved is on other jobs too (28 Dec 2026, no. 19)", () => {
+    expect(tab).toMatch(/invoiceAlsoOnText\(saved\)[^\n]*\n\s*if \(alsoOn\) message\.warning\(alsoOn\)/);
+  });
+
   it("take a refused category off a new line again (fault 117)", () => {
     // undefined would leave the box to itself, and it keeps what was picked.
     expect(tab).toMatch(/value=\{line\.category \|\| null\}/);
