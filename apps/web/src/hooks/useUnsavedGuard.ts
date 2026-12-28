@@ -19,6 +19,7 @@ let ownBack = false;
 type MarkedState = Record<string, unknown> & { __whUnsaved?: string };
 const historyState = (): MarkedState => (window.history.state && typeof window.history.state === "object" ? (window.history.state as MarkedState) : {});
 const pushMarker = (mark: string) => window.history.pushState({ ...historyState(), __whUnsaved: mark }, "", window.location.href);
+const markOf = (screen: string) => `wh-unsaved:${screen}`;
 
 export function useUnsavedGuard(dirty: boolean, screen = "remeasurement") {
   useEffect(() => (dirty ? guardScreen(screen) : undefined), [dirty, screen]);
@@ -56,7 +57,7 @@ export function guardScreen(screen: string): () => void {
     e.preventDefault();
     e.stopPropagation();
   };
-  const mark = `wh-unsaved:${screen}`;
+  const mark = markOf(screen);
   let leaving = false;
   const onPopState = () => {
     if (ownBack) {
@@ -106,5 +107,63 @@ export function guardScreen(screen: string): () => void {
       window.addEventListener("popstate", clear);
       window.history.back();
     }
+  };
+}
+
+/** The forms of one drawer that hold something not saved (guardForms). */
+export interface TypedForms {
+  has(form: string): boolean;
+  readonly size: number;
+  add(form: string): void;
+  delete(form: string): void;
+  /**
+   * The drawer closes, what is typed in it given up: `close` runs once the guard's marker entry is off the
+   * history. Closing writes the address (its ?invoice= goes); written over the marker, the page's own entry
+   * would keep the drawer's address, and Back would open the drawer again.
+   */
+  letGo(close: () => void): void;
+}
+
+/**
+ * The forms of one drawer that hold something not saved, by the form's name. While any does, the drawer is
+ * guarded as one screen: the menu, the bell, the main search, signing out or another company, a link, Back
+ * and closing the tab ask first, not only the drawer's own close. One guard for all its forms, so the question
+ * comes once, and a form saved or emptied leaves the others guarded.
+ */
+export function guardForms(screen: string): TypedForms {
+  const forms = new Set<string>();
+  let unguard: (() => void) | null = null;
+  const follow = () => {
+    if (forms.size && !unguard) unguard = guardScreen(screen);
+    else if (!forms.size && unguard) {
+      unguard();
+      unguard = null;
+    }
+  };
+  return {
+    has: (form) => forms.has(form),
+    get size() {
+      return forms.size;
+    },
+    add(form) {
+      forms.add(form);
+      follow();
+    },
+    delete(form) {
+      forms.delete(form);
+      follow();
+    },
+    letGo(close) {
+      // Taken off, the guard goes Back off its marker by itself (guardScreen): the drawer closes when that has landed.
+      const marked = !!unguard && !isLeavingApp() && historyState().__whUnsaved === markOf(screen);
+      forms.clear();
+      follow();
+      if (!marked) return close();
+      const landed = () => {
+        window.removeEventListener("popstate", landed);
+        close();
+      };
+      window.addEventListener("popstate", landed);
+    },
   };
 }

@@ -168,3 +168,77 @@ describe("the unsaved-changes guard and the Back button", () => {
     expect(browser.current()).toEqual({ url: "/list", marked: false });
   });
 });
+
+// A drawer's forms (Accounts Receivable, Accounts Payable): guarded as one screen while any holds something typed,
+// and the drawer closed by writing its address once the guard is off the history.
+describe("the guard of a drawer's forms", () => {
+  let browser: ReturnType<typeof standInBrowser>;
+  let guards: typeof import("@/hooks/useUnsavedGuard");
+  let leave: typeof import("@/lib/confirmLeave");
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    browser = standInBrowser();
+    vi.stubGlobal("window", browser.window);
+    vi.stubGlobal("document", new EventTarget());
+    vi.resetModules();
+    guards = await import("@/hooks/useUnsavedGuard");
+    leave = await import("@/lib/confirmLeave");
+    // The list with an invoice's drawer open.
+    browser.window.history.replaceState({}, "", "/receivables?invoice=1");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("has the menu, the bell and the main search ask while a form holds something typed, once for two forms", async () => {
+    const typed = guards.guardForms("receivable-drawer");
+    expect(leave.somethingUnsaved()).toBe(false);
+    typed.add("payment");
+    typed.add("take-back");
+    expect(leave.somethingUnsaved()).toBe(true);
+    // One marker for the drawer, however many of its forms hold something.
+    expect(browser.addresses()).toEqual(["/list", "/receivables?invoice=1", "/receivables?invoice=1"]);
+    // One form saved: the other is still guarded.
+    typed.delete("payment");
+    browser.confirm.mockReturnValueOnce(false);
+    expect(leave.confirmLeave("/shipments")).toBe(false);
+    expect(browser.confirm).toHaveBeenCalledTimes(1);
+    expect(leave.somethingUnsaved()).toBe(true);
+    // The last one emptied: nothing is asked any more, and the marker is taken off.
+    typed.delete("take-back");
+    await settle();
+    expect(leave.somethingUnsaved()).toBe(false);
+    expect(browser.current()).toEqual({ url: "/receivables?invoice=1", marked: false });
+    expect(leave.confirmLeave("/shipments")).toBe(true);
+    expect(browser.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the drawer once its marker is off the history, so Back leaves the list instead of opening the drawer again", async () => {
+    const typed = guards.guardForms("receivable-drawer");
+    typed.add("payment");
+    const close = vi.fn(() => browser.window.history.replaceState({}, "", "/receivables"));
+    typed.letGo(close);
+    expect(close).not.toHaveBeenCalled();
+    await settle();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(browser.current()).toEqual({ url: "/receivables", marked: false });
+    expect(leave.somethingUnsaved()).toBe(false);
+    // The form goes with the drawer: nothing more happens.
+    typed.delete("payment");
+    await settle();
+    expect(browser.current()).toEqual({ url: "/receivables", marked: false });
+    browser.window.history.back();
+    await settle();
+    expect(browser.current().url).toBe("/list");
+    expect(browser.confirm).not.toHaveBeenCalled();
+  });
+
+  it("closes at once when nothing is typed", () => {
+    const close = vi.fn();
+    guards.guardForms("payable-drawer").letGo(close);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(browser.addresses()).toEqual(["/list", "/receivables?invoice=1"]);
+  });
+});

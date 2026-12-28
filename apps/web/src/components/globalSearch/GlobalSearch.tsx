@@ -33,7 +33,8 @@ export function GlobalSearch() {
   const boxRef = useRef<HTMLDivElement>(null);
 
   const query = useDebounced(text.trim(), 200);
-  const groups = useGlobalSearch(query, DROPDOWN_LIMIT);
+  // A kind that failed is asked again only while the list is open: the box keeps its text after it is closed.
+  const groups = useGlobalSearch(query, DROPDOWN_LIMIT, open);
   const shown = groups.filter((g) => g.hits.length > 0);
   const hits = useMemo(() => shown.flatMap((g) => g.hits), [shown]);
   const loading = groups.some((g) => g.isLoading);

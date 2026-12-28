@@ -51,7 +51,12 @@ describe("Shipment Details saved field by field", () => {
         { key: "notes", value: "D", expected: "A" },
       ]),
     ).rejects.toThrow(/notes/);
-    expect((await warehouseService.getSection(s, "job", c))!.data).toEqual({ notes: "B", vgm_sent: sent });
+    const data = (await warehouseService.getSection(s, "job", c))!.data as Record<string, string>;
+    expect(data).toEqual({ notes: "B", vgm_sent: expect.any(String) });
+    // The mark is the server's: sent at the save, not at the time the client wrote.
+    const mark = JSON.parse(data.vgm_sent!) as { timestamp: string; note: string; by: string };
+    expect(mark).toMatchObject({ note: "", by: "" });
+    expect(mark.timestamp).not.toBe("2026-10-14T10:00:00Z");
   });
 
   it("starts a deleted section afresh", async () => {

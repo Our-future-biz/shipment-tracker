@@ -19,6 +19,7 @@ import { containerDetailsHref } from "@/app/shipments/_lib/containerLink";
 import type { QuoteStatus } from "@/app/sales/_lib/types";
 import { searchKindAllowed } from "./searchAccess";
 import { matchPages, menuPages } from "./searchPages";
+import { searchRefetchInterval } from "./searchRefresh";
 import { cutSearchText } from "./searchText";
 import type { SearchGroup, SearchHit, SearchKind } from "./searchTypes";
 
@@ -204,8 +205,8 @@ const invoices: Source<interfaces.SearchInvoiceItem> = {
 
 const SOURCES = [shipments, masterJobs, coLoading, containers, warehouse, customers, quotes, loadingPlans, invoices] as const;
 
-/** `allowed` false leaves a kind out for this user (it is not asked, and shows no group). */
-function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed = true): SearchGroup {
+/** `allowed` false leaves a kind out for this user (it is not asked, and shows no group). `shown`: its results are on screen. */
+function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed: boolean, shown: boolean): SearchGroup {
   const enabled = allowed && q.length >= MIN_QUERY;
   const query = useQuery({
     queryKey: ["global-search", source.kind, q, limit],
@@ -213,8 +214,9 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
     enabled,
     // An answer that could not search everything is asked again the next time, not kept for the half minute.
     staleTime: ({ state }) => (state.data?.customsInvoicesNotRead ? 0 : 30_000),
-    // Nor does the same text typed again ask anew, so while the text stands it is asked by itself until it is whole.
-    refetchInterval: ({ state }) => (state.status === "error" || state.data?.customsInvoicesNotRead ? 5_000 : false),
+    // Nor does the same text typed again ask anew, so while the text stands it is asked by itself until it is whole -
+    // while its results are shown.
+    refetchInterval: ({ state }) => searchRefetchInterval({ shown, failing: state.status === "error", notRead: !!state.data?.customsInvoicesNotRead }),
     // Keep the last answer while the next text is asked, so the list doesn't blink empty.
     placeholderData: (prev) => prev,
   });
@@ -239,9 +241,10 @@ function useSourceGroup<T>(source: Source<T>, q: string, limit: number, allowed 
  * Everything the main search finds for `text`, by kind and in a fixed order: the app's pages the
  * user's menu lists, then shipments, master jobs, Co-Loading services and sailings, containers, Warehouse records,
  * companies, quotes, loading plans and invoices - at most
- * `limit` of each. Each kind is asked on its own, so one that answers first shows first.
+ * `limit` of each. Each kind is asked on its own, so one that answers first shows first. `shown`: the results are
+ * on screen (the top bar's list open); a kind that failed is asked again by itself only then.
  */
-export function useGlobalSearch(text: string, limit: number): SearchGroup[] {
+export function useGlobalSearch(text: string, limit: number, shown = true): SearchGroup[] {
   // The results page takes its text from the address, which may be longer than the server takes.
   const q = cutSearchText(text);
   const { user } = useAuth();
@@ -262,15 +265,15 @@ export function useGlobalSearch(text: string, limit: number): SearchGroup[] {
   // is judged by the kind (searchKindAllowed), so a source added or moved in the list keeps its rule.
   const role = user?.role;
   const found = [
-    useSourceGroup(SOURCES[0], q, limit, searchKindAllowed(SOURCES[0].kind, role)),
-    useSourceGroup(SOURCES[1], q, limit, searchKindAllowed(SOURCES[1].kind, role)),
-    useSourceGroup(SOURCES[2], q, limit, searchKindAllowed(SOURCES[2].kind, role)),
-    useSourceGroup(SOURCES[3], q, limit, searchKindAllowed(SOURCES[3].kind, role)),
-    useSourceGroup(SOURCES[4], q, limit, searchKindAllowed(SOURCES[4].kind, role)),
-    useSourceGroup(SOURCES[5], q, limit, searchKindAllowed(SOURCES[5].kind, role)),
-    useSourceGroup(SOURCES[6], q, limit, searchKindAllowed(SOURCES[6].kind, role)),
-    useSourceGroup(SOURCES[7], q, limit, searchKindAllowed(SOURCES[7].kind, role)),
-    useSourceGroup(SOURCES[8], q, limit, searchKindAllowed(SOURCES[8].kind, role)),
+    useSourceGroup(SOURCES[0], q, limit, searchKindAllowed(SOURCES[0].kind, role), shown),
+    useSourceGroup(SOURCES[1], q, limit, searchKindAllowed(SOURCES[1].kind, role), shown),
+    useSourceGroup(SOURCES[2], q, limit, searchKindAllowed(SOURCES[2].kind, role), shown),
+    useSourceGroup(SOURCES[3], q, limit, searchKindAllowed(SOURCES[3].kind, role), shown),
+    useSourceGroup(SOURCES[4], q, limit, searchKindAllowed(SOURCES[4].kind, role), shown),
+    useSourceGroup(SOURCES[5], q, limit, searchKindAllowed(SOURCES[5].kind, role), shown),
+    useSourceGroup(SOURCES[6], q, limit, searchKindAllowed(SOURCES[6].kind, role), shown),
+    useSourceGroup(SOURCES[7], q, limit, searchKindAllowed(SOURCES[7].kind, role), shown),
+    useSourceGroup(SOURCES[8], q, limit, searchKindAllowed(SOURCES[8].kind, role), shown),
   ];
   return [pages, ...found];
 }

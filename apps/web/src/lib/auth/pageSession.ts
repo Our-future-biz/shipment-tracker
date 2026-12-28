@@ -30,6 +30,12 @@ let pageToken: string | null | undefined = typeof window === "undefined" ? undef
 // leaves nothing typed to keep: the page is loaded again into the next session, as before.
 let endedUser: string | null = null;
 
+// A sign-in stores no company to work as (lib/auth/AuthContext's login): while this page waits for its user's
+// sign-in, and once it took one over until a company is chosen there, none stored is nothing chosen yet. The
+// page goes on as the company it was loaded with, as its unsaved changes are that company's. A company chosen
+// there since counts as before: another one loads the page again.
+let noneChosenYet = false;
+
 // Kept in the tab, as the login page is often another page load: the session the page had ended by itself
 // (the server refused its token), so the login page says so. A sign-out, or a session again, takes it away.
 const ENDED_KEY = "session_ended";
@@ -76,14 +82,19 @@ export function clearSessionEndedNote(): void {
  * Null for anything that cannot be read so.
  */
 export function tokenUser(token: string | null | undefined): string | null {
+  const sub = tokenClaim(token, "sub");
+  return typeof sub === "string" && sub ? sub : null;
+}
+
+// One value of a token's payload, read as tokenUser reads its user.
+function tokenClaim(token: string | null | undefined, name: string): unknown {
   const payload = token?.split(".")[1];
-  if (!payload) return null;
+  if (!payload) return undefined;
   try {
     const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(payload.length / 4) * 4, "="));
-    const sub: unknown = JSON.parse(json)?.sub;
-    return typeof sub === "string" && sub ? sub : null;
+    return JSON.parse(json)?.[name];
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -102,6 +113,7 @@ export function sessionToken(): string | null {
 export function startSession(token: string): void {
   pageToken = token;
   endedUser = null;
+  noneChosenYet = false;
   clearSessionEndedNote();
   try {
     localStorage.setItem(KEY, token);
@@ -121,6 +133,7 @@ export function startSession(token: string): void {
 export function dropSessionToken({ pageStays = false }: { pageStays?: boolean } = {}): void {
   const mine = sessionToken();
   endedUser = pageStays ? (tokenUser(mine) ?? endedUser) : null;
+  noneChosenYet = false;
   pageToken = null;
   clearSessionEndedNote();
   try {
@@ -163,6 +176,8 @@ export interface StoredHere {
   companyStoredHere?: string | null;
   /** False when this page's sign-in could not be stored. */
   tokenShared?: boolean;
+  /** True when no company stored is nothing chosen yet: the page waits for its user's sign-in elsewhere, or took one over. */
+  noneChosenYet?: boolean;
 }
 
 /**
@@ -174,7 +189,10 @@ export interface StoredHere {
  */
 export function sessionStillStored(page: SessionCopy, stored: SessionCopy, here: StoredHere = {}): boolean {
   const sameToken = here.tokenShared === false || stored.token === page.token;
-  const sameCompany = stored.company === page.company || (here.companyStoredHere !== undefined && stored.company === here.companyStoredHere);
+  const sameCompany =
+    stored.company === page.company ||
+    (here.companyStoredHere !== undefined && stored.company === here.companyStoredHere) ||
+    (here.noneChosenYet === true && stored.company === null);
   return sameToken && sameCompany;
 }
 
@@ -191,18 +209,24 @@ export function pageSessionChanged(): boolean {
   const token = readStorage(KEY);
   const company = readStorage(ACTING_COMPANY_KEY);
   if (token === undefined || company === undefined) return false;
+  const waiting = sessionToken() === null && endedUser !== null;
+  if (company !== null) noneChosenYet = false;
   // This page's session ended and the same user signed in again in another tab, for the same
-  // company: the page works on in that session, so its Retry sends what is still unsaved.
-  if (sessionToken() === null && endedUser !== null && token !== null && tokenUser(token) === endedUser && company === actingCompanyId()) {
+  // company - or, for a page of a company chosen to work as, for none yet, as every sign-in starts,
+  // while the user is still a superadmin: the page works on in that session, as the company it was
+  // loaded with, so its Retry sends what is still unsaved.
+  const companyKept = company === actingCompanyId() || (company === null && tokenClaim(token, "role") === "superadmin");
+  if (waiting && token !== null && tokenUser(token) === endedUser && companyKept) {
     pageToken = token;
     tokenShared = true;
     endedUser = null;
+    noneChosenYet = company === null;
     clearSessionEndedNote();
   }
   return !sessionStillStored(
     { token: sessionToken(), company: actingCompanyId() },
     { token, company },
-    { companyStoredHere: actingCompanyStoredHere(), tokenShared },
+    { companyStoredHere: actingCompanyStoredHere(), tokenShared, noneChosenYet: waiting || noneChosenYet },
   );
 }
 

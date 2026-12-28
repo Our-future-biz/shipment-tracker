@@ -154,6 +154,30 @@ function checkChanges(section: string, changes: SectionKeyChange[]) {
 const savedExtras = (changes: SectionKeyChange[]): Record<string, string> =>
   changes.some((c) => c.key === "remeasure_rows") ? { remeasure_rows_saved_at: new Date().toISOString() } : {};
 
+// The "sent" marks a Shipment Details save may set: a job with no warehouse position keeps its sends there.
+const SENT_FIELDS = new Set(["vgm_sent", "survey_sent", "remeasurement_sent"]);
+const marksSent = (section: string, changes: SectionKeyChange[]) => section === "job" && changes.some((c) => SENT_FIELDS.has(c.key) && c.value);
+
+/**
+ * A "sent" mark saved field by field is stamped here, as markSent stamps a position's: sent now (`at`), by the
+ * caller (`by`). Only its note is the client's - the name and the time it sends could be anybody's.
+ */
+export function stampSentMarks(section: string, changes: SectionKeyChange[], by: string, at: string): SectionKeyChange[] {
+  if (!marksSent(section, changes)) return changes;
+  return changes.map((c) => (SENT_FIELDS.has(c.key) && c.value ? { ...c, value: JSON.stringify({ timestamp: at, note: sentNote(c.value), by }) } : c));
+}
+
+// The note of a sent mark as the client wrote it ({ timestamp, note, by }); "" for a plain time or anything else.
+function sentNote(value: string): string {
+  try {
+    const p: unknown = JSON.parse(value);
+    const note = p && typeof p === "object" ? (p as { note?: unknown }).note : undefined;
+    return typeof note === "string" ? note : "";
+  } catch {
+    return "";
+  }
+}
+
 function settled(res: { row: WarehouseSectionRecord; conflicts: null } | { row: null; conflicts: string[] }) {
   if (res.row) return res.row;
   if (!res.conflicts.length) throw APIError.aborted("The section changed meanwhile — reload and save again");
@@ -330,7 +354,8 @@ class WarehouseService {
     if (!UUID.test(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     const task = await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId);
     if (task) return this.patchSectionByTask(task.id, section, companyId, changes, userId);
-    const res = await warehouseSectionRepository.patchKeys({ kind: "shipment", shipmentId }, section, companyId, changes, {
+    const by = marksSent(section, changes) ? await userName(userId) : "";
+    const res = await warehouseSectionRepository.patchKeys({ kind: "shipment", shipmentId }, section, companyId, stampSentMarks(section, changes, by, new Date().toISOString()), {
       // The shipment's first section row: the shipment must exist in the caller's company.
       onCreate: async () => {
         await assertShipmentExists(shipmentId);
@@ -350,7 +375,7 @@ class WarehouseService {
       { kind: "task", taskId: task.id, shipmentId: task.shipmentId },
       section,
       companyId,
-      changes,
+      stampSentMarks(section, changes, by, new Date().toISOString()),
       {
         extra: savedExtras(changes),
         after: (tx) =>

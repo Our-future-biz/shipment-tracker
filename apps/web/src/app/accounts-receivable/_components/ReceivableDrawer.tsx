@@ -9,6 +9,7 @@ import { Fact, Section } from "@/components/finance/DrawerParts";
 import { StaleNotice } from "@/components/finance/StaleNotice";
 import { Pill } from "@/components/Pill";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { guardForms } from "@/hooks/useUnsavedGuard";
 import { useEscapeCloses } from "@/hooks/useEscapeCloses";
 import { invoicePdfSource } from "@/hooks/useInvoiceDocs";
 import { useReceivable, useReceivableActions, useReceivableMail, useReceivableNotices, useReceivableSeen, type ReceivableDetail } from "@/hooks/useReceivables";
@@ -482,10 +483,11 @@ export function ReceivableDrawer({ id, onClose, autoRemindersSince = null }: { i
   }, [id, row, notices.data, markSeen]);
 
   const chips = row ? markChips(row) : [];
-  // The forms that hold something not saved: closing the drawer asks before it is lost.
-  const [typed] = useState(() => new Set<string>());
+  // The forms that hold something not saved: closing the drawer asks before it is lost, and so does every other way
+  // out of the page while they do.
+  const [typed] = useState(() => guardForms("receivable-drawer"));
   const close = () => {
-    if (mayLose(typed)) onClose();
+    if (mayLose(typed)) typed.letGo(onClose);
   };
   useEscapeCloses(!!id, close);
   return (

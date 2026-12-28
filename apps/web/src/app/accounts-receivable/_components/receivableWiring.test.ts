@@ -98,3 +98,12 @@ describe("people by name (mock test run)", () => {
     expect(source("CustomersTable.tsx")).toContain("<PersonName email={c.salesOwner}");
   });
 });
+
+describe("the drawer's forms with something typed", () => {
+  it("are guarded app-wide as one screen, and the drawer closes once the guard is off the history", () => {
+    const drawer = source("ReceivableDrawer.tsx");
+    expect(drawer).toContain('const [typed] = useState(() => guardForms("receivable-drawer"));');
+    expect(drawer).toContain("if (mayLose(typed)) typed.letGo(onClose);");
+    expect(drawer).toContain("<TypedProvider value={typed}>");
+  });
+});

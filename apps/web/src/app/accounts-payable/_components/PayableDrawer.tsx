@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, Drawer, Spin, Tooltip } from "antd";
 import { FileTextOutlined } from "@ant-design/icons";
@@ -17,6 +17,7 @@ import { amountsText } from "@/lib/amounts";
 import { formatAmount } from "@/lib/money";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { useEscapeCloses } from "@/hooks/useEscapeCloses";
+import { guardForms } from "@/hooks/useUnsavedGuard";
 import { useSupplierInvoice, useSupplierInvoiceSeen } from "@/hooks/useSupplierInvoices";
 import { BTN, EMPTY, HINT, LINK, MODAL_TITLE, REF, TD, TH } from "@/styles/ui";
 import { MarkPills } from "./MarkPills";
@@ -329,15 +330,16 @@ export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onC
     markSeen([id]);
   }, [id, invoice, markSeen]);
 
-  // A click beside the drawer or Esc never throws away a typed reason or detail unasked.
-  const typed = useRef(false);
-  const noteTyped = useCallback((value: boolean) => {
-    typed.current = value;
-  }, []);
+  // A click beside the drawer or Esc never throws away a typed reason or detail unasked, nor does any other way out
+  // of the page while the form holds one. One form is open at a time (PayableActions).
+  const [typed] = useState(() => guardForms("payable-drawer"));
+  const noteTyped = useCallback((value: boolean) => (value ? typed.add("form") : typed.delete("form")), [typed]);
   const close = () => {
-    if (typed.current && !window.confirm(LEAVE_TEXT)) return;
-    onClose();
+    if (typed.size && !window.confirm(LEAVE_TEXT)) return;
+    typed.letGo(onClose);
   };
+  // Its lines joined another invoice: the drawer goes on with that one, its address written as closing writes it.
+  const moved = (invoiceId: string) => typed.letGo(() => onMoved(invoiceId));
 
   // Gone since it was opened (its last line deleted, or joined to another invoice): said, instead of the old figures.
   const gone = query.isError && isNotFound(query.error);
@@ -404,7 +406,7 @@ export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onC
             }}
           />
           <Section title="Actions">
-            <PayableActions key={invoice.id} invoice={invoice} canDecide={detail.canDecide} onTyped={noteTyped} onMoved={onMoved} />
+            <PayableActions key={invoice.id} invoice={invoice} canDecide={detail.canDecide} onTyped={noteTyped} onMoved={moved} />
           </Section>
           <Section title={`Lines (${invoice.lines.length})`}>
             <div className="rounded-lg border border-slate-200 overflow-hidden">

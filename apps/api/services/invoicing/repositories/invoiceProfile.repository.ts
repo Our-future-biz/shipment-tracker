@@ -45,7 +45,9 @@ class InvoiceProfileRepository extends TenantRepository<typeof t> {
         : await tx.insert(t).values({ companyId, ...data }).onConflictDoNothing().returning();
       if (!row) return null;
       const changes = changesFrom(before ?? null);
-      if (changes.length) await tx.insert(c).values({ companyId, changedById: by.userId, changedByName: by.userEmail, changes });
+      // Recorded at the row's own new version, not at the database's clock: a form tells a colleague's save from its
+      // own by comparing the two (settings' changedBy), and the app's clock and the database's may differ.
+      if (changes.length) await tx.insert(c).values({ companyId, changedById: by.userId, changedByName: by.userEmail, changes, createdAt: row.updatedAt });
       return row;
     });
   }

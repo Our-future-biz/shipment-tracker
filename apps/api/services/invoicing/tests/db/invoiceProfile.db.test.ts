@@ -22,7 +22,8 @@ describe("saving the issuer details", () => {
     const companyId = randomUUID();
     const first = await save(companyId, "Praha", "");
     expect(first?.city).toBe("Praha");
-    expect((await save(companyId, "Brno", profileVersion(first)))?.city).toBe("Brno");
+    const second = await save(companyId, "Brno", profileVersion(first));
+    expect(second?.city).toBe("Brno");
     // The first form's version again: refused, with nothing written.
     expect(await save(companyId, "Ostrava", profileVersion(first))).toBeNull();
     expect((await invoiceProfileRepository.getByCompany(companyId))?.city).toBe("Brno");
@@ -31,6 +32,9 @@ describe("saving the issuer details", () => {
       ["Brno@test.cz", [{ field: "City", from: "Praha", to: "Brno" }]],
       ["Praha@test.cz", [{ field: "City", from: "", to: "Praha" }]],
     ]);
+    // Each recorded at the version its save made, on the first save and on a later one: a form's own save is then
+    // never "after" the version it saved (settings' changedBy), whatever the app's and the database's clocks say.
+    expect(changes.map((c) => c.createdAt.toISOString())).toEqual([profileVersion(second), profileVersion(first)]);
     expect(await invoiceProfileRepository.listChanges(randomUUID(), 50)).toEqual([]);
     expect((await invoiceProfileRepository.listChanges(companyId, 1)).map((c) => c.changedByName)).toEqual(["Brno@test.cz"]);
   });

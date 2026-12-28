@@ -125,7 +125,9 @@ describe("sections stored per position", () => {
       byTask(c, taskId, [{ key: "vgm_sent", value: "x", expected: "" }]),
     ]);
     const row = (await warehouseService.getSectionByTask(taskId, "job", c))!;
-    expect(row.data).toEqual({ notes: "fragile", vgm_sent: "x" });
+    // The mark is recorded as the server's: sent at the save, by the caller (unknown to the fake users here).
+    expect(row.data).toEqual({ notes: "fragile", vgm_sent: expect.any(String) });
+    expect(JSON.parse((row.data as Record<string, string>).vgm_sent!)).toEqual({ timestamp: expect.any(String), note: "", by: "" });
     expect(row.version).toBe(2);
     await expect(byTask(c, taskId, [{ key: "notes", value: "other", expected: "" }])).rejects.toThrow(/Changed meanwhile: notes/);
   });

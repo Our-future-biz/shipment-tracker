@@ -225,7 +225,7 @@ describe("a page whose session ended, signed in again in another tab (SAL-0365, 
   afterEach(() => vi.unstubAllGlobals());
 
   // A token as the server signs it: header.payload.signature, the payload naming the user in `sub`.
-  const jwt = (sub: string, n = 1) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n })).replace(/=+$/, "")}.sig${n}`;
+  const jwt = (sub: string, n = 1, claims: Record<string, string> = {}) => `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, n, ...claims })).replace(/=+$/, "")}.sig${n}`;
 
   it("reads the user of a token, and nothing of what is no token", async () => {
     const { tokenUser } = await loadPage();
@@ -272,5 +272,64 @@ describe("a page whose session ended, signed in again in another tab (SAL-0365, 
     page.sessionToken();
     localStorage.setItem("auth_token", jwt("user-ann", 2));
     expect(page.pageSessionChanged()).toBe(true);
+  });
+
+  describe("a superadmin's page of a company chosen to work as", () => {
+    const ann = (n: number, role = "superadmin") => jwt("user-ann", n, { role });
+    // The page worked as company X, and the server refused its token: it stays with its unsaved changes.
+    const endedAs = async (company: string) => {
+      localStorage.setItem("auth_token", ann(1));
+      localStorage.setItem("acting_company", company);
+      const page = await loadPage();
+      page.sessionToken();
+      page.actingCompanyId();
+      page.dropSessionToken({ pageStays: true });
+      return page;
+    };
+
+    it("works on as that company in the same user's new sign-in, which chose none yet", async () => {
+      const page = await endedAs("company-x");
+      // The sign-in in a new tab drops the company chosen in this browser, then stores its token.
+      localStorage.removeItem("acting_company");
+      expect(page.pageSessionChanged()).toBe(false);
+      localStorage.setItem("auth_token", ann(2));
+      expect(page.pageSessionChanged()).toBe(false);
+      expect(page.sessionToken()).toBe(ann(2));
+      expect(page.actingCompanyId()).toBe("company-x");
+    });
+
+    it("is loaded again when another company is chosen there, at the sign-in or after it", async () => {
+      const page = await endedAs("company-x");
+      localStorage.setItem("acting_company", "company-y");
+      localStorage.setItem("auth_token", ann(2));
+      expect(page.pageSessionChanged()).toBe(true);
+      expect(page.sessionToken()).toBeNull();
+
+      const later = await endedAs("company-x");
+      localStorage.removeItem("acting_company");
+      localStorage.setItem("auth_token", ann(3));
+      expect(later.pageSessionChanged()).toBe(false);
+      localStorage.setItem("acting_company", "company-y");
+      expect(later.pageSessionChanged()).toBe(true);
+    });
+
+    it("counts the user's own company chosen there after the page's one as another choice", async () => {
+      const page = await endedAs("company-x");
+      localStorage.removeItem("acting_company");
+      localStorage.setItem("auth_token", ann(2));
+      expect(page.pageSessionChanged()).toBe(false);
+      localStorage.setItem("acting_company", "company-x");
+      expect(page.pageSessionChanged()).toBe(false);
+      localStorage.removeItem("acting_company");
+      expect(page.pageSessionChanged()).toBe(true);
+    });
+
+    it("is loaded again when the user signing in is no superadmin any more: the server would not work as that company", async () => {
+      const page = await endedAs("company-x");
+      localStorage.removeItem("acting_company");
+      localStorage.setItem("auth_token", ann(2, "admin"));
+      expect(page.pageSessionChanged()).toBe(true);
+      expect(page.sessionToken()).toBeNull();
+    });
   });
 });
