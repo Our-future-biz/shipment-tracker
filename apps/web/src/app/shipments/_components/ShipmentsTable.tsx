@@ -1426,6 +1426,7 @@ export const ShipmentsTable = ({
 
       {cancelling && (
         <CancelReasonDialog
+          shipmentId={cancelling.id}
           jobNumber={cancelling.jobNumber}
           initial={cancelling.cancelReason}
           onClose={() => setCancelling(null)}

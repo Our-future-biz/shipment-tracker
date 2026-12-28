@@ -182,6 +182,7 @@ const toSellingItem = (r: InvoiceSellingCostRecord): SellingCostItem => ({
   currency: r.currency,
   invoice: r.invoice,
   sourceBuyId: r.sourceBuyId,
+  sourceQuoteNumber: r.sourceQuoteNumber,
   vatCode: r.vatCode,
   sortOrder: r.sortOrder,
   sourceTruckingRef: r.sourceTruckingRef,
@@ -324,6 +325,25 @@ type CostWriter = Parameters<typeof invoiceCostRepository.createForCompany>[2];
 
 const bookedAlready = (what: "Invoice" | "Credit note", invoiceNumber: string, where: string) =>
   APIError.failedPrecondition(`${what} ${invoiceNumber} of this supplier is booked already on ${where}: see it on Finance → Accounts Payable`);
+
+/**
+ * Where else a supplier invoice is, to warn of it (InvoiceCostItem.invoiceAlsoOn): the numbers of its other jobs, and
+ * "a Master Job" for a master job's line (its shares on the jobs are that line). Never stops the save it goes with.
+ */
+async function invoiceAlsoOn(companyId: string, supplierInvoiceId: string, shipmentId: string): Promise<string[]> {
+  try {
+    const [lines, masterLines] = await Promise.all([
+      supplierInvoiceRepository.costLinesOf(companyId, [supplierInvoiceId]),
+      supplierInvoiceRepository.masterLinesOf(companyId, [supplierInvoiceId]),
+    ]);
+    const ids = [...new Set(lines.filter((l) => l.shipmentId !== shipmentId && !l.sourceMasterJobRef).map((l) => l.shipmentId))];
+    const jobs = ids.length ? (await shipments._internalShipmentBasics({ ids })).shipments.map((s) => s.jobNumber) : [];
+    return [...jobs, ...(masterLines.length ? ["a Master Job"] : [])];
+  } catch (err) {
+    log.warn(err, "the other jobs of a supplier invoice could not be read", { shipmentId });
+    return [];
+  }
+}
 
 /** Who sets a paid day, looked up only when one is set. */
 async function payer(changes: Partial<NewInvoiceCostRecord>, actorUserId: string) {
@@ -608,6 +628,9 @@ class InvoicingService {
     const leftInvoice = leaving ? await supplierInvoiceRepository.byId(companyId, current.supplierInvoiceId as string) : null;
     if (keepsItsInvoice(leftInvoice)) throw APIError.failedPrecondition(BILLED_LATE_DECIDED);
     const keepDecided = lateFix || leftInvoice?.status === "booked";
+    // A number or supplier typed anew may put the line on a supplier invoice other jobs are on too: said once saved.
+    // Reading a document asks before (postInvoiceLines); a typed one goes on, as one invoice for several jobs is common.
+    const namesInvoice = leavesItsInvoice(changes, current) || (changes.vendor !== undefined && changes.vendor !== current.vendor);
     await assertSupplierCompany(changes.supplierCustomerId, current.supplierCustomerId);
     if (current.sourceQuoteNumber && quoteFixedChanged(current, changes).length) {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: its category, description and estimate stay as the quote has them`);
@@ -655,7 +678,9 @@ class InvoicingService {
       throw APIError.aborted(asRead ? BILLED_REAL_COST_CHANGED : LINE_CHANGED);
     }
     if (!row) throw APIError.notFound("Buying cost not found");
-    return this.matched(row, companyId, actorUserId, "typed");
+    const cost = await this.matched(row, companyId, actorUserId, "typed");
+    const alsoOn = cost.supplierInvoiceId && namesInvoice ? await invoiceAlsoOn(companyId, cost.supplierInvoiceId, shipmentId) : [];
+    return alsoOn.length ? { ...cost, invoiceAlsoOn: alsoOn } : cost;
   }
 
   // A row copied from a quote is not deleted: the estimate stays the quote's.

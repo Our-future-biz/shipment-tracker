@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, invoiceAlsoOnText, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
 import { chargeOptions } from "@/lib/chargeCodes";
 
 // A stand-in for an element: its tag, its type and the selectors it sits inside.
@@ -183,5 +183,34 @@ describe("copiedWithoutAmount (MJ30-1988)", () => {
     // A master job's share of 120.00 EUR real, with no estimate.
     expect(copiedWithoutAmount([{ estAmount: "100.00" }, { estAmount: "" }])).toBe("1 copied row has no estimate, so its selling amount is empty: type it in");
     expect(copiedWithoutAmount([{ estAmount: "" }, { estAmount: null }])).toMatch(/^2 copied rows have no estimate/);
+  });
+});
+
+// Shipments faults of 28 Dec 2026.
+describe("Copy from buying after Copy from quote (no. 17)", () => {
+  const quoted = { id: "q", sourceQuoteNumber: "QCZ1" };
+  const byHand = { id: "h", sourceQuoteNumber: "" };
+
+  it("leaves the quote's buying rows out while its selling lines are here, and copies the others", () => {
+    expect(pricedByQuote([quoted, byHand], [{ sourceQuoteNumber: "QCZ1" }, { sourceQuoteNumber: "" }])).toEqual([quoted]);
+  });
+
+  it("copies them too when selling has no line of a quote", () => {
+    expect(pricedByQuote([quoted, byHand], [{ sourceQuoteNumber: "" }])).toEqual([]);
+    expect(pricedByQuote([quoted, byHand], [])).toEqual([]);
+  });
+
+  it("says how many were left out", () => {
+    expect(leftToQuote(0)).toBe("");
+    expect(leftToQuote(1)).toBe("1 buying row from the quote was not copied: the quote's selling lines are here already");
+    expect(leftToQuote(3)).toMatch(/^3 buying rows from the quote were not copied/);
+  });
+});
+
+describe("invoiceAlsoOnText (no. 19)", () => {
+  it("names the invoice and where else it is, and says nothing without it", () => {
+    expect(invoiceAlsoOnText({ invoiceNumber: "FV-1", vendor: "MSC" })).toBe("");
+    expect(invoiceAlsoOnText({ invoiceNumber: " FV-1", vendor: "MSC", invoiceAlsoOn: ["CZ1", "a Master Job"] })).toMatch(/^Invoice FV-1 of MSC is also on CZ1, a Master Job: /);
+    expect(invoiceAlsoOnText({ invoiceNumber: "FV-1", vendor: "", invoiceAlsoOn: ["CZ1", "CZ2", "CZ3", "CZ4", "CZ5"] })).toMatch(/^Invoice FV-1 is also on CZ1, CZ2, CZ3 and 2 more: /);
   });
 });

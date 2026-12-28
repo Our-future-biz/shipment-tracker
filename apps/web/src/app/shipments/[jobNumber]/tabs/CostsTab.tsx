@@ -25,7 +25,7 @@ import { masterJobTagOf } from "./masterJobTag";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { uuid } from "@/lib/uuid";
 import { StoredTextInput } from "./StoredTextInput";
-import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, ownDirectionFirst, placeForNewRow, typedNumbersAfterSave } from "./costRowRules";
+import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, invoiceAlsoOnText, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
@@ -430,7 +430,11 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     mutationKey: costsWriteKey,
     mutationFn: async ({ id, ...params }: { id: string } & controllers.UpdateBuyingRequest) =>
       api.invoicing.invoicingUpdateBuyingCost(shipment.id, id, cleanAmounts(params)),
-    onSuccess: invalidateBuy,
+    onSuccess: ({ cost }) => {
+      const alsoOn = invoiceAlsoOnText(cost);
+      if (alsoOn) message.warning(alsoOn);
+      return invalidateBuy();
+    },
     onError: showSaveError(() => invalidateBuy()),
   });
   // What each box of a line shows (AmountInput): its save goes on that, not on the row as last loaded.
@@ -771,13 +775,17 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
 
   /* ── Copy from buying ──
      Always copies Estimated (Qty × Est. Amount in the estimated currency) — Real is never
-     used. Rows copied before are skipped (linked by sourceBuyId). */
+     used. Rows copied before are skipped (linked by sourceBuyId), and so are a quote's while its
+     selling lines are here (pricedByQuote). */
   const copyFromBuying = async () => {
     const already = new Set(sellRows.map((r) => r.sourceBuyId).filter(Boolean));
+    const quotePricedIds = new Set(pricedByQuote(data?.costs ?? [], data?.sellingCosts ?? []).map((c) => c.id));
     // A master job's demurrage reaches selling through its split: a manager may have approved taking it off.
-    const rows = buyRows.filter((r) => !already.has(r.id) && !truckingRefs.has(r.id) && !(masterJobRows.has(r.id) && r.category === "container_demurrage") && (r.category || num(r.estAmount)));
+    const copyable = buyRows.filter((r) => !already.has(r.id) && !truckingRefs.has(r.id) && !(masterJobRows.has(r.id) && r.category === "container_demurrage") && (r.category || num(r.estAmount)));
+    const rows = copyable.filter((r) => !quotePricedIds.has(r.id));
+    const left = leftToQuote(copyable.length - rows.length);
     if (!rows.length) {
-      message.info(already.size ? "All buying rows are already copied" : "No buying costs to copy");
+      message.info(left ? left : already.size ? "All buying rows are already copied" : "No buying costs to copy");
       return;
     }
     // A single empty row is dropped when copying, so it isn't left over as an extra.
@@ -801,6 +809,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     ]);
     await invalidate();
     message.success(`Copied ${rows.length} row(s) from buying`);
+    if (left) message.info(left);
     // Real is never used: a row with no estimate comes with no amount, and that is said.
     const noAmount = copiedWithoutAmount(rows);
     if (noAmount) message.warning(noAmount);

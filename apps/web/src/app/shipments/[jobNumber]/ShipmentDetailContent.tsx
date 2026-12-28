@@ -102,6 +102,7 @@ import {
 } from "@/styles/ui";
 import { MasterJobDialog } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
+import { OpenInvoicesNotice } from "../_components/OpenInvoicesNotice";
 import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
 import { asksBillingRelease } from "../_components/billingRelease";
@@ -1587,6 +1588,7 @@ export function ShipmentDetailContent() {
         )}
         {/* A cancelled job says why on every tab (D22); the reason is changed in the Shipment Overview card. */}
         <CancelledNotice shipment={shipment} />
+        {isCancelled(shipment.status) && <OpenInvoicesNotice shipmentId={shipment.id} className="mb-4" />}
         {activeTab === "details" && (
           <DetailsGuard editable={detailsEditable}>
           <div className="space-y-4">
@@ -2255,6 +2257,7 @@ export function ShipmentDetailContent() {
 
       {cancelAsk && (
         <CancelReasonDialog
+          shipmentId={shipment.id}
           jobNumber={shipment.jobNumber}
           mode={cancelAsk}
           initial={shipment.cancelReason}

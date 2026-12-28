@@ -4,9 +4,11 @@ import { useState } from "react";
 import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { OpenInvoicesNotice } from "./OpenInvoicesNotice";
 import { CANCEL_REASON_MAX, cancelReasonOk } from "./cancelReason";
 
 interface CancelReasonDialogProps {
+  shipmentId: string;
   /** The job's reference, named in the title. */
   jobNumber?: string | null;
   /** "cancel": the status is being set to Cancelled Shipment; "change": the reason of a cancelled job is changed. */
@@ -23,7 +25,7 @@ interface CancelReasonDialogProps {
  * Shipment, in the grid or on its page, and sent with the status in one write. Nothing is saved
  * without a reason; closing the dialog leaves the status as it was.
  */
-export function CancelReasonDialog({ jobNumber, mode = "cancel", initial, onClose, onConfirm }: CancelReasonDialogProps) {
+export function CancelReasonDialog({ shipmentId, jobNumber, mode = "cancel", initial, onClose, onConfirm }: CancelReasonDialogProps) {
   const [reason, setReason] = useState(initial ?? "");
   const ok = cancelReasonOk(reason);
   const confirm = () => {
@@ -48,6 +50,7 @@ export function CancelReasonDialog({ jobNumber, mode = "cancel", initial, onClos
         </div>
       }
     >
+      {mode === "cancel" && <OpenInvoicesNotice shipmentId={shipmentId} asking className="mb-3" />}
       <label className="flex flex-col gap-1.5 py-1">
         <span className={LABEL_TEXT}>Reason</span>
         <Input.TextArea

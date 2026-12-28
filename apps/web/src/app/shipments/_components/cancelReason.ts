@@ -1,6 +1,7 @@
 import { CANCELLED_STATUS, isCancelled } from "@/lib/enums";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
-import type { controllers } from "@/lib/api/client";
+import { fmtMoney } from "@/lib/money";
+import type { controllers, interfaces } from "@/lib/api/client";
 
 // Cancelling a shipment asks why (Council Outlay 11, D22): the server refuses a write that sets
 // "Cancelled Shipment" on a job that was not cancelled unless the reason comes in the same write.
@@ -20,6 +21,17 @@ export const cancelReasonOk = (reason: string): boolean => reason.trim().length 
 
 /** The one write that cancels the job with its reason. */
 export const cancelUpdate = (reason: string): controllers.ShipmentUpdateRequest => ({ status: CANCELLED_STATUS, cancelReason: reason.trim() });
+
+type InvoiceDoc = Pick<interfaces.InvoiceDocItem, "kind" | "status" | "number" | "gross" | "currency">;
+
+/** The job's invoices still standing: issued and not credited to the end (Invoicing's isOpenInvoice). */
+export const openInvoicesOf = <T extends InvoiceDoc>(docs: readonly T[]): T[] => docs.filter((d) => d.kind === "invoice" && d.status === "issued");
+
+/** "Invoice INV-1 (12,000.00 CZK) is still valid". */
+export function openInvoicesText(open: readonly InvoiceDoc[]): string {
+  const named = open.map((d) => `${d.number} (${fmtMoney(Number(d.gross), d.currency, true)})`).join(", ");
+  return open.length === 1 ? `Invoice ${named} is still valid` : `${open.length} invoices are still valid: ${named}`;
+}
 
 /** Whether the job is cancelled, so its page shows why (lib/enums has it, for the other features). */
 export { isCancelled };

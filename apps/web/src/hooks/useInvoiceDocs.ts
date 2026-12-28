@@ -93,11 +93,15 @@ export function useInvoiceDocs(shipmentId: string, params: { customerId?: string
   };
 }
 
-/** Issued invoices and credit notes of a shipment (newest last). */
-export function useInvoiceDocList(shipmentId: string) {
+/**
+ * Issued invoices and credit notes of a shipment (newest last). `readAgain`: read from the server when the caller
+ * opens, whatever is held - a colleague may have issued one since.
+ */
+export function useInvoiceDocList(shipmentId: string, { readAgain = false }: { readAgain?: boolean } = {}) {
   return useQuery({
     queryKey: INVOICE_KEYS.docs(shipmentId),
     queryFn: () => api.invoicing.invoiceDocList(shipmentId),
+    ...(readAgain ? { refetchOnMount: "always" as const } : {}),
   });
 }
 

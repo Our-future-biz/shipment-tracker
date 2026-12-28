@@ -12,7 +12,7 @@ const selling = (id: string, partial: Partial<interfaces.SellingCostItem> = {}):
   amount: "100.00",
   currency: "CZK",
   invoice: true,
-  sourceBuyId: null,
+  sourceBuyId: null, sourceQuoteNumber: "",
   vatCode: null,
   sortOrder: 0,
   sourceTruckingRef: null,

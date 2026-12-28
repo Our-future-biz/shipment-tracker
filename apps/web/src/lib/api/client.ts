@@ -25798,6 +25798,12 @@ export namespace interfaces {
          */
         lateRealCostOpen?: boolean
 
+        /**
+         * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
+         * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
+         */
+        invoiceAlsoOn?: string[]
+
         sortOrder: number
         /**
          * The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then.
@@ -32784,6 +32790,11 @@ export namespace interfaces {
         currency: string
         invoice: boolean
         sourceBuyId: string | null
+        /**
+         * The sales quote the row was copied from; "" for any other row.
+         */
+        sourceQuoteNumber: string
+
         /**
          * VAT code on the invoice; null = the default by the customer's country and the trade direction (defaultVatCode)
          */

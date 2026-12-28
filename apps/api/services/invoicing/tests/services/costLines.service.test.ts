@@ -19,6 +19,8 @@ vi.mock("../../repositories/supplierInvoice.repository", () => ({
     sharesFollowPaid: vi.fn(async () => undefined),
     paidDays: vi.fn(async () => new Map<string, string>()),
     byId: vi.fn(async (_c: string, id: string) => apInvoices.get(id) ?? null),
+    costLinesOf: vi.fn(async () => []),
+    masterLinesOf: vi.fn(async () => []),
   },
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -26,7 +28,8 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 // A selling line's status follow-up (the signed-in user, the outbox) is not what these tests are about.
 vi.mock("../../services/sellingStatusFollow", () => ({ statusesFollow: () => ({ after: async () => undefined, deliver: async () => undefined }) }));
 const customerGet = vi.hoisted(() => vi.fn());
-vi.mock("~encore/clients", () => ({ quotes: { salesQuoteGet: vi.fn() }, customers: { customerGet }, auth: { userLookup: vi.fn(async () => ({ users: [{ id: "u1", email: "Jana@OurFuture.biz" }] })) } }));
+const shipmentBasics = vi.hoisted(() => vi.fn(async ({ ids }: { ids: string[] }) => ({ shipments: ids.map((id) => ({ id, jobNumber: `JOB ${id}` })) })));
+vi.mock("~encore/clients", () => ({ shipments: { _internalShipmentBasics: shipmentBasics }, quotes: { salesQuoteGet: vi.fn() }, customers: { customerGet }, auth: { userLookup: vi.fn(async () => ({ users: [{ id: "u1", email: "Jana@OurFuture.biz" }] })) } }));
 vi.mock("../../repositories/customsInvoice.repository", () => ({ customsInvoiceLineRepository: {}, customsInvoiceRepository: {} }));
 vi.mock("../../../../lib/shipmentRefs", () => ({ assertShipmentExists: vi.fn(async () => ({ jobNumber: "CZ00000001" })) }));
 vi.mock("../../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: {} }));
@@ -967,5 +970,45 @@ describe("a line whose category is stored in old words (fault 292)", () => {
       await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { category: "ocean_freight", was: { category: shown } })).resolves.toMatchObject({ category: "ocean_freight" });
       await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { category: "storage", was: { category: shown } })).rejects.toMatchObject({ code: "aborted" });
     }
+  });
+});
+
+// Shipments faults of 28 Dec 2026, no. 19: a number typed on one job joined another job's invoice with nothing said.
+describe("a typed invoice number that is on other jobs too", () => {
+  /** A line of SHIP_A that Accounts Payable has on the invoice "inv-1", with what else is on it. */
+  const lineOnInvoice = async (others: { shipmentId: string; sourceMasterJobRef?: string }[], masterLines: unknown[] = []) => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", vendor: "MSC" });
+    Object.assign(rows.at(-1)!, { supplierInvoiceId: "inv-1" });
+    vi.mocked(supplierInvoiceRepository.costLinesOf).mockResolvedValue([{ shipmentId: SHIP_A, sourceMasterJobRef: null }, ...others.map((o) => ({ sourceMasterJobRef: null, ...o }))] as never);
+    vi.mocked(supplierInvoiceRepository.masterLinesOf).mockResolvedValue(masterLines as never);
+    return line.id;
+  };
+
+  it("is saved, and answered with the other jobs, each once", async () => {
+    const id = await lineOnInvoice([{ shipmentId: SHIP_B }, { shipmentId: SHIP_B }]);
+    const saved = await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1", received: true });
+    expect(saved).toMatchObject({ invoiceNumber: "FV-1", invoiceAlsoOn: [`JOB ${SHIP_B}`] });
+    // A supplier corrected afterwards may join another invoice as well.
+    expect(await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { vendor: "Maersk" })).toMatchObject({ invoiceAlsoOn: [`JOB ${SHIP_B}`] });
+  });
+
+  it("names a master job, not the jobs that carry its shares", async () => {
+    const id = await lineOnInvoice([{ shipmentId: SHIP_B, sourceMasterJobRef: "master:1:2" }], [{}]);
+    expect(await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1" })).toMatchObject({ invoiceAlsoOn: ["a Master Job"] });
+  });
+
+  it("says nothing when only this job is on it, or the save is of something else", async () => {
+    const alone = await lineOnInvoice([]);
+    expect(await invoicingService.updateBuyingCost(alone, COMPANY, SHIP_A, { invoiceNumber: "FV-1" })).not.toHaveProperty("invoiceAlsoOn");
+    const other = await lineOnInvoice([{ shipmentId: SHIP_B }]);
+    expect(await invoicingService.updateBuyingCost(other, COMPANY, SHIP_A, { realAmount: "10.00" })).not.toHaveProperty("invoiceAlsoOn");
+  });
+
+  it("is saved also when the other jobs cannot be read", async () => {
+    const id = await lineOnInvoice([{ shipmentId: SHIP_B }]);
+    shipmentBasics.mockRejectedValueOnce(new Error("down"));
+    const saved = await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1" });
+    expect(saved.invoiceNumber).toBe("FV-1");
+    expect(saved).not.toHaveProperty("invoiceAlsoOn");
   });
 });

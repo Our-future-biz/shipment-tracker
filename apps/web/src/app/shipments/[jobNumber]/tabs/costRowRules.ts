@@ -153,3 +153,27 @@ export function copiedWithoutAmount(rows: readonly { estAmount: string | null }[
     ? "1 copied row has no estimate, so its selling amount is empty: type it in"
     : `${n} copied rows have no estimate, so their selling amounts are empty: type them in`;
 }
+
+/**
+ * The buying rows Copy from buying leaves out: a quote's, while selling holds lines of a quote. The quote's own
+ * selling lines are their price, and nothing links the two, so copied as well they were charged twice (Shipments
+ * faults of 28 Dec 2026, no. 17). A job has the lines of one quote at a time: another one replaces them.
+ */
+export function pricedByQuote<T extends { sourceQuoteNumber: string }>(buying: readonly T[], selling: readonly { sourceQuoteNumber: string }[]): T[] {
+  return selling.some((s) => s.sourceQuoteNumber) ? buying.filter((b) => b.sourceQuoteNumber) : [];
+}
+
+/** Said of those rows, or "" when there are none. */
+export const leftToQuote = (n: number): string =>
+  n ? `${n} buying ${n === 1 ? "row" : "rows"} from the quote ${n === 1 ? "was" : "were"} not copied: the quote's selling lines are here already` : "";
+
+/**
+ * Said after a save that put a line on a supplier invoice other jobs are on too, or "" (fault no. 19). Often right -
+ * one invoice for several jobs - so it is only said; with a mistyped number two invoices would be paid as one.
+ */
+export function invoiceAlsoOnText(cost: { invoiceNumber: string; vendor: string; invoiceAlsoOn?: string[] }): string {
+  const on = cost.invoiceAlsoOn ?? [];
+  if (!on.length) return "";
+  const where = on.length > 3 ? `${on.slice(0, 3).join(", ")} and ${on.length - 3} more` : on.join(", ");
+  return `Invoice ${cost.invoiceNumber.trim()}${cost.vendor.trim() ? ` of ${cost.vendor.trim()}` : ""} is also on ${where}: Accounts Payable takes them as one invoice. If yours is another invoice, correct the number.`;
+}

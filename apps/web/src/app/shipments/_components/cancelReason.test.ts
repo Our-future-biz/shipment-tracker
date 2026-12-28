@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { CANCEL_REASON_MAX, asksCancelReason, cancelOffered, cancelReasonOk, cancelUpdate, isCancelled, offeredStatuses } from "./cancelReason";
+import { CANCEL_REASON_MAX, asksCancelReason, cancelOffered, cancelReasonOk, cancelUpdate, isCancelled, offeredStatuses, openInvoicesOf, openInvoicesText } from "./cancelReason";
 
 // Council Outlay 11, D22: cancelling a shipment asks why, and sends the reason with the status.
 describe("cancelling a shipment", () => {
@@ -49,5 +49,20 @@ describe("Cancelled Shipment on an invoiced job", () => {
     expect(offeredStatuses(options, false, "Booked [EXP]")).toEqual(["Booked [EXP]"]);
     expect(offeredStatuses(options, false, CANCELLED_STATUS)).toEqual(options);
     expect(offeredStatuses(options, true, "Booked [EXP]")).toEqual(options);
+  });
+});
+
+// Shipments faults of 28 Dec 2026, no. 24: an invoiced job was cancelled with nothing said of its open invoice.
+describe("the open invoices of a job being cancelled", () => {
+  const doc = (kind: "invoice" | "credit_note", status: "issued" | "credited" | "cancelled", number: string) => ({ kind, status, number, gross: "12000.00", currency: "CZK" });
+
+  it("are those issued and not credited or cancelled, never a credit note", () => {
+    const open = doc("invoice", "issued", "INV-1");
+    expect(openInvoicesOf([open, doc("invoice", "credited", "INV-2"), doc("invoice", "cancelled", "INV-3"), doc("credit_note", "issued", "CN-1")])).toEqual([open]);
+  });
+
+  it("are named with their amounts", () => {
+    expect(openInvoicesText([doc("invoice", "issued", "INV-1")])).toBe("Invoice INV-1 (12,000.00 CZK) is still valid");
+    expect(openInvoicesText([doc("invoice", "issued", "INV-1"), doc("invoice", "issued", "INV-2")])).toBe("2 invoices are still valid: INV-1 (12,000.00 CZK), INV-2 (12,000.00 CZK)");
   });
 });
