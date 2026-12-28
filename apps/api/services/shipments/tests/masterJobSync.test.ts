@@ -203,6 +203,17 @@ describe("houseContainerLines", () => {
     expect(other!.id).not.toBe("c1");
   });
 
+  it("gives a corrected number to the house's own row of the old one, without keeping that row beside it", () => {
+    // The master job listed the old number without the house, which had a row of its own for it.
+    const given = [{ containerNumber: "MSKU1234560", sealNumber: "", type: "", shipmentIds: [] }];
+    const next = [{ ...given[0]!, containerNumber: "MSKU1234565", shipmentIds: ["a"] }];
+    const house = [line("MSKU1234560", { id: "c1", packages: "10", grossWeight: "3400" }), line("ABCU1111111", { id: "own" })];
+    expect(houseContainerLines("a", house, next, given, new Map([["MSKU1234565", "MSKU1234560"]]))).toEqual([
+      { ...house[0], containerNumber: "MSKU1234565" },
+      house[1],
+    ]);
+  });
+
   it("leaves a house alone when the master job has nothing for it", () => {
     expect(houseContainerLines("c", [line("ABCU1111111")], mbl)).toBeNull();
     expect(houseContainerLines("c", [], [])).toBeNull();

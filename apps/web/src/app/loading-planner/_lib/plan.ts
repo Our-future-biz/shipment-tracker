@@ -889,8 +889,15 @@ function mayHold(container: ContainerSpec, lines: readonly CargoLine[]): boolean
   return sum(lines.map((line) => (line.lengthMm * line.widthMm) / high(line))) <= usableLength(container) * container.internalW;
 }
 
-/** The bin as it will be loaded, centred (balanced), leaving the bin itself as it is. */
-const settled = (bin: Bin): Bin => balanced({ ...bin, pieces: bin.pieces.map((piece) => ({ ...piece })) });
+/**
+ * The bin as it will be loaded, centred (balanced), leaving the bin itself as it is. Its stack weights go with the copied
+ * pieces: by the pieces left where they were, the bedding of the copy as it moves would be that of the bin unmoved.
+ */
+const settled = (bin: Bin): Bin => {
+  const copies = new Map(bin.pieces.map((piece) => [piece, { ...piece }]));
+  const stackKg = new Map([...bin.stackKg].map(([base, weightKg]) => [copies.get(base) ?? base, weightKg]));
+  return balanced({ ...bin, pieces: [...copies.values()], stackKg });
+};
 
 /**
  * Whether a load is no more out of gauge in another container, by the app's one table (`byTable`) where

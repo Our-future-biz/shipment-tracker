@@ -299,10 +299,12 @@ export function houseContainerLines(
   const before = new Map(given.map((c) => [numberOf(c), c]));
   // Cargo with no container (keptCargo leaves it so) goes into the first one the shipment is newly given.
   const loose = house.filter((l) => !numberOf(l) && !l.sealNumber.trim() && !l.type.trim());
-  const packed = new Set<ContainerLine>();
+  // The house rows a master job's container took: the loose cargo, and the row a corrected number took over. Such a row
+  // with the old number the master job never gave the house is not kept beside it as the house's own as well.
+  const taken = new Set<ContainerLine>();
   const intoNew = () => {
-    const line = loose.find((l) => !packed.has(l));
-    if (line) packed.add(line);
+    const line = loose.find((l) => !taken.has(l));
+    if (line) taken.add(line);
     return line ?? newLine();
   };
   const lines = assigned.flatMap((c) => {
@@ -311,7 +313,8 @@ export function houseContainerLines(
     const rows = house.filter((l) => numberOf(l) === oldNumberOf(c));
     if (oldNumberOf(c) === numberOf(c) && stays("sealNumber") && stays("type")) return rows;
     const match = rows.at(-1) ?? house.find((l) => numberOf(l) === numberOf(c));
-    const kept = (key: "sealNumber" | "type") => {
+    if (match) taken.add(match);
+    const kept =(key: "sealNumber" | "type") => {
       if (match && stays(key)) return match[key];
       // Blank on the master job: cleared there (it had one before), else simply not known there.
       return c[key] || (was?.[key] ? "" : (match?.[key] ?? ""));
@@ -320,7 +323,7 @@ export function houseContainerLines(
     const same = match && numberOf(match) === numberOf(line) && match.sealNumber === line.sealNumber && match.type === line.type;
     return [same ? match : line];
   });
-  const all = [...lines, ...house.filter((l) => !masters.has(numberOf(l)) && !packed.has(l))];
+  const all = [...lines, ...house.filter((l) => !masters.has(numberOf(l)) && !taken.has(l))];
   // The same rows as they are: nothing to write.
   return all.length === house.length && all.every((l) => house.includes(l)) ? null : all;
 }
