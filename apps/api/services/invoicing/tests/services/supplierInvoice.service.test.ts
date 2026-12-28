@@ -480,6 +480,12 @@ describe("markPaid", () => {
     await expect(service.markPaid(manager, INV, 3, "2026-11-15")).resolves.toBeDefined();
   });
 
+  it("does not pay a supplier deleted from the Customer Database, as it is not approved for one", async () => {
+    clients.supplierFacts.mockResolvedValue({ suppliers: [] });
+    await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/was deleted from the Customer Database/) });
+    expect(repo.decide).not.toHaveBeenCalled();
+  });
+
   it("does not pay when the claims can't be read", async () => {
     clients.costClaims.mockRejectedValue(new Error("shipments down"));
     await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ code: "unavailable" });
@@ -1353,6 +1359,15 @@ describe("attachDocument", () => {
     repo.setDocument.mockResolvedValue(true);
     await service.attachDocument(clerk, INV, doc);
     expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, { documentShipmentId: SHIP_A, documentAttachmentId: doc.attachmentId, documentName: "msc.pdf" }, null);
+  });
+
+  it("lets only a manager put another file in the place of an approved invoice's document", async () => {
+    repo.byId.mockResolvedValue(header({ status: "approved", documentShipmentId: SHIP_A, documentAttachmentId: OTHER_INV, documentName: "old.pdf" }));
+    repo.setDocument.mockResolvedValue(true);
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/only a manager/) });
+    expect(repo.setDocument).not.toHaveBeenCalled();
+    await service.attachDocument(manager as typeof clerk, INV, doc);
+    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.objectContaining({ documentAttachmentId: doc.attachmentId }), expect.objectContaining({ action: "details_changed" }));
   });
 
   it("leaves a paid or a refused invoice's document as it was", async () => {

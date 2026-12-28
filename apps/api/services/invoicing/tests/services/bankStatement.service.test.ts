@@ -840,9 +840,9 @@ describe("what still waits on a statement", () => {
       repo.takenBackKinds.mockResolvedValue({ takenBack: new Set(["pay-a"]), reversed: new Set(), amounts: new Map([["pay-a", 1210]]), takenBackAt: new Map([["pay-a", new Date("2026-11-19T09:00:00Z")]]) });
     });
 
-    it("waits again on the page and in the list", async () => {
+    it("waits again on the page and in the list, for what was taken back (the 790 set aside stays so)", async () => {
       const d = await service.detail(manager, ST);
-      expect(d.entries[0]).toMatchObject({ reopened: true, unallocated: 2000 });
+      expect(d.entries[0]).toMatchObject({ reopened: true, unallocated: 1210 });
       expect(d.statement.counts.toDecide).toBe(1);
       repo.list.mockResolvedValue([statement()]);
       repo.statusCounts.mockResolvedValue([{ statementId: ST, status: "ignored", n: 1 }]);
@@ -855,10 +855,26 @@ describe("what still waits on a statement", () => {
       await service.confirm(manager, ST, E1, { version: 3, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] });
       expect(repo.confirm).toHaveBeenCalledWith(COMPANY, E1, 3, expect.anything(), expect.any(Function), true);
       repo.ignore.mockResolvedValue(entry());
-      expect((await code(service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 790 }))).code).toBe("aborted");
+      expect((await code(service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 2000 }))).code).toBe("aborted");
       expect(repo.ignore).not.toHaveBeenCalled();
-      await service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 2000 });
+      await service.ignore(manager, ST, E1, { version: 3, reason: "A deposit", free: 1210 });
       expect(repo.ignore).toHaveBeenCalledWith(COMPANY, E1, 3, expect.objectContaining({ reason: "A deposit" }), true);
+    });
+
+    it("confirmed again, it stays set aside and waits no more; the same confirm sent again notes nothing", async () => {
+      const again = { ...aside(), version: 4, allocations: [...aside().allocations, { invoiceId: INV_A, number: "INV-A", amount: 1210, paymentId: "pay-a2", round: 2 }] } as ReturnType<typeof entry>;
+      repo.entryOf.mockResolvedValue(again);
+      repo.entriesOf.mockResolvedValue([again]);
+      repo.takenBackKinds.mockResolvedValue({
+        takenBack: new Set(["pay-a"]),
+        reversed: new Set(),
+        amounts: new Map([["pay-a", 1210], ["pay-a2", 1210]]),
+        takenBackAt: new Map([["pay-a", new Date("2026-11-19T09:00:00Z")]]),
+        notedAt: new Map([["pay-a", new Date("2026-11-17T09:00:00Z")], ["pay-a2", new Date("2026-11-20T09:00:00Z")]]),
+      });
+      expect((await service.detail(manager, ST)).entries[0]).toMatchObject({ status: "ignored", reopened: false, unallocated: 0 });
+      await service.confirm(manager, ST, E1, { version: 3, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] });
+      expect(repo.confirm).not.toHaveBeenCalled();
     });
   });
 

@@ -1,3 +1,4 @@
+import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { fx } from "~encore/clients";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
@@ -22,8 +23,8 @@ class JobCostTotalsService {
   /**
    * Many customers' jobs at once, each in its customer's currency, for the Customer Database list: the same totals
    * as forJobs. READ ONLY: the rates are asked of fx's read that fixes none (looking at the list must not fix the
-   * rates of every job), and only of the jobs that need one. A job fx cannot value has no totals; so has every job
-   * that needs a rate when fx does not answer.
+   * rates of every job), and only of the jobs that need one. A job fx cannot value has no totals; fx not answering
+   * fails the call, so the list says the figures could not be loaded rather than that a rate is missing.
    */
   async forCustomerJobs(companyId: string, jobs: CustomerJobInput[]): Promise<ShipmentCostTotals[]> {
     const ids = [...new Set(jobs.map((j) => j.shipmentId))];
@@ -59,7 +60,7 @@ class JobCostTotalsService {
     }));
   }
 
-  /** The rates of these jobs as their Costs Breakdown shows them, fixing none; a job that could not be read is left out. */
+  /** The rates of these jobs as their Costs Breakdown shows them, fixing none; a job that could not be read is left out, fx not answering throws. */
   private async readRates(companyId: string, jobs: CustomerJobInput[], currencies: string[]): Promise<Map<string, CzkRates>> {
     if (!jobs.length) return new Map();
     // An open invoice holds the job's fixed rates where they are.
@@ -86,8 +87,9 @@ class JobCostTotalsService {
       if (read.unreadable.length) log.warn("customer list money: job rates not readable", { count: read.unreadable.length });
       return new Map(read.jobs.map((j) => [j.shipmentId, Object.fromEntries(j.rates.map((r) => [r.currency, r.rate]))]));
     } catch (err) {
+      // Not as a job with no rate: an outage would read as "no ČNB rate for EUR" on every foreign-currency job.
       log.warn(err, "customer list money: job rates not readable", { count: jobs.length });
-      return new Map();
+      throw APIError.unavailable("The ČNB rates of the jobs could not be read just now: try again in a moment");
     }
   }
 

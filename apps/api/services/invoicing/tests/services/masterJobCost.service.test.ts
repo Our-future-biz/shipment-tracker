@@ -473,15 +473,22 @@ describe("a cost added while somebody deletes the master job (fault 23)", () => 
 });
 
 describe("a copy of a line (fault 121)", () => {
-  it("is refused in plain words when its line was deleted meanwhile", async () => {
-    costs.createAfter.mockResolvedValue(null);
+  it("is refused in plain words when its line was deleted meanwhile, before an approval is taken back for it", async () => {
+    costs.get.mockResolvedValue(null);
     await expect(masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", afterCostId: LINE })).rejects.toMatchObject({
       code: "not_found",
       message: expect.stringContaining("deleted meanwhile"),
     });
+    expect(supplierInvoiceService.beforeLineChange).not.toHaveBeenCalled();
+    expect(costs.createAfter).not.toHaveBeenCalled();
+    // Deleted between that look and the write: refused under the lock all the same.
+    costs.get.mockResolvedValue(line());
+    costs.createAfter.mockResolvedValue(null);
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", afterCostId: LINE })).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("deleted meanwhile") });
   });
 
   it("is added below its line in one write, with the shipments left out of it", async () => {
+    costs.get.mockResolvedValue(line());
     costs.createAfter.mockResolvedValue({ id: "copy" });
     await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", excludedShipmentIds: ["s1", "gone"], afterCostId: LINE });
     expect(costs.createAfter).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight", excludedShipmentIds: ["s1"] }, LINE);

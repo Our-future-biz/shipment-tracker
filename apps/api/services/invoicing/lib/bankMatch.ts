@@ -434,7 +434,10 @@ export function decidableProblem(entry: { status: BankEntryStatus; decidedBy: st
 export interface EntryAllocationState {
   /** Allocated on payments not taken back */
   live: number;
-  /** The entry's amount less what is live and what went back (a reversed payment): what a new confirmation may put on invoices */
+  /**
+   * The entry's amount less what is live and what went back (a reversed payment): what a new confirmation may put on
+   * invoices. Its rest set aside, only what was taken back by mistake since, less what was confirmed again since
+   */
   free: number;
   /**
    * Confirmed, or its rest set aside, a payment of it taken back by mistake since then, and something free: a manager may
@@ -457,6 +460,8 @@ export interface PaymentsNow {
   amounts?: ReadonlyMap<string, number>;
   /** When each one taken back was */
   takenBackAt?: ReadonlyMap<string, Date>;
+  /** When each one was noted: one noted after an entry was set aside came from confirming it again since */
+  notedAt?: ReadonlyMap<string, Date>;
 }
 
 /** The part of an allocation that went back to the customer (its payment is smaller now by a part refund). */
@@ -473,35 +478,42 @@ export const storedEntryState = (e: { status: BankEntryStatus; amount: string | 
  * `takenBack`: the entry's payments taken back since. `reversed`: those of them taken back as reversed (mock test council
  * P8: a bank return or a refund) - the money went back to the customer, so it is not free on the entry to put on
  * another invoice; only a payment noted by mistake frees its amount. `now`: the payments' amounts as they are - a part
- * refund makes one smaller, and that part went back whatever becomes of the rest - and when each was taken back: an
- * entry set aside waits again only for what was taken back after that.
+ * refund makes one smaller, and that part went back whatever becomes of the rest - when each was noted and when each was
+ * taken back: an entry set aside waits again only for what was taken back after that, less what was confirmed of it again
+ * since (it stays set aside then); the rest set aside stays so.
  */
 export function entryAllocationState(
   entry: { status: BankEntryStatus; amount: number; allocations: readonly BankEntryAllocation[]; decidedAt?: Date | null },
   takenBack: ReadonlySet<string>,
   reversed: ReadonlySet<string> = new Set(),
-  now: Pick<PaymentsNow, "amounts" | "takenBackAt"> = {},
+  now: Pick<PaymentsNow, "amounts" | "takenBackAt" | "notedAt"> = {},
 ): EntryAllocationState {
   const roundOf = (a: BankEntryAllocation) => (Number.isInteger(a.round) && a.round! > 0 ? a.round! : 1);
   const mistaken = (a: BankEntryAllocation) => takenBack.has(a.paymentId) && !reversed.has(a.paymentId);
+  const { decidedAt } = entry;
+  const sinceDecided = (at: Date | undefined) => !!decidedAt && (at?.getTime() ?? 0) > decidedAt.getTime();
   let live = 0;
   let gone = 0;
+  // Set aside: what was taken back by mistake since frees money again, and what was confirmed again since uses it.
+  let freedSince = 0;
+  let usedSince = 0;
   for (const a of entry.allocations) {
     const refunded = cents(refundedOf(a, now.amounts));
     const kept = cents(Number(a.amount)) - refunded;
     gone += refunded;
     if (!takenBack.has(a.paymentId)) live += kept;
     else if (!mistaken(a)) gone += kept;
+    if (sinceDecided(now.notedAt?.get(a.paymentId))) usedSince += cents(Number(a.amount)) - (mistaken(a) ? kept : 0);
+    else if (mistaken(a) && sinceDecided(now.takenBackAt?.get(a.paymentId))) freedSince += kept;
   }
-  const free = Math.max(0, cents(entry.amount) - live - gone);
+  const unallocated = Math.max(0, cents(entry.amount) - live - gone);
+  const free = entry.status === "ignored" ? Math.min(unallocated, Math.max(0, freedSince - usedSince)) : unallocated;
   const last = entry.allocations.reduce((max, a) => Math.max(max, roundOf(a)), 0);
   const anyTakenBack = entry.allocations.some(mistaken);
-  const { decidedAt } = entry;
-  const sinceAside = !!decidedAt && entry.allocations.some((a) => mistaken(a) && (now.takenBackAt?.get(a.paymentId)?.getTime() ?? 0) > decidedAt.getTime());
   return {
     live: live / 100,
     free: free / 100,
-    reopened: free > 0 && ((entry.status === "confirmed" && anyTakenBack) || (entry.status === "ignored" && sinceAside)),
+    reopened: free > 0 && ((entry.status === "confirmed" && anyTakenBack) || entry.status === "ignored"),
     overpaid: entry.status === "confirmed" && entry.allocations.length > 0 && !anyTakenBack && free > 0,
     lastRound: entry.allocations.filter((a) => roundOf(a) === last),
     nextRound: last + 1,

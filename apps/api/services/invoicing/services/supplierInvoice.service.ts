@@ -800,6 +800,7 @@ class SupplierInvoiceService {
       // A line with no real cost: nothing to pay yet (User Council A1; any line, mock council M2).
       missingAmount: await missingAmountOf(h.kind, costLines, masterLines),
       vatStop: vatStopOf(facts),
+      supplierGone: !!supplierId && facts === null,
     });
     if (problem) throw APIError.failedPrecondition(problem);
     const by = await userEmailOf(actor.userID);
@@ -941,6 +942,11 @@ class SupplierInvoiceService {
     const h = await this.header(actor, id);
     const before = refusal(h);
     if (before) throw before;
+    // Another file in the place of one: its history says so.
+    const replaces = !!h.documentAttachmentId && h.documentAttachmentId.toLowerCase() !== doc.attachmentId.toLowerCase();
+    // As its details, once approved only a manager puts another file in its place: the approved file is kept on the
+    // job, and a swap would free it to be deleted. The first file of an approved invoice is anyone's to keep.
+    if (replaces && h.status === "approved" && !this.canDecide(actor)) throw APIError.permissionDenied("This invoice is approved: only a manager changes it now");
     let file: PayableDocumentFile | null;
     try {
       file = (await shipments._internalAttachmentLink({ shipmentId: doc.shipmentId, attachmentId: doc.attachmentId })).file;
@@ -950,8 +956,6 @@ class SupplierInvoiceService {
     }
     if (!file) throw APIError.invalidArgument("This file is not among the shipment's documents");
     const documentName = doc.name.trim().slice(0, 300);
-    // Another file in the place of one: its history says so.
-    const replaces = !!h.documentAttachmentId && h.documentAttachmentId.toLowerCase() !== doc.attachmentId.toLowerCase();
     const kept = await repo.setDocument(
       actor.companyID,
       h.id,

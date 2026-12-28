@@ -442,8 +442,15 @@ describe("payments to compare a statement with, a statement removed, what export
     const now = await repo.takenBackKinds(a, ids);
     expect(now.amounts.get(ids[0]!)).toBe(10000);
     expect(now.takenBackAt.get(ids[0]!)).toBeInstanceOf(Date);
+    expect(now.notedAt.get(ids[0]!)).toBeInstanceOf(Date);
     expect(await repo.confirm(a, reopened[0]!.id, reopened[0]!.version, decision, async () => [])).toBeNull();
-    expect(await repo.confirm(a, reopened[0]!.id, reopened[0]!.version, decision, async () => reopened[0]!.allocations, true)).toMatchObject({ status: "confirmed" });
+    // Confirmed again for what was taken back: its rest stays set aside, as decided then.
+    expect(await repo.confirm(a, reopened[0]!.id, reopened[0]!.version, decision, async () => reopened[0]!.allocations, true)).toMatchObject({
+      status: "ignored",
+      decisionReason: "a deposit",
+      decidedAt: reopened[0]!.decidedAt,
+      version: reopened[0]!.version + 1,
+    });
   });
 
   it("a removal waits for a haulier payment being noted from an entry, and then finds it; none is noted after a removal", async () => {

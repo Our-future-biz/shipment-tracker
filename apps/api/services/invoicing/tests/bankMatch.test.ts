@@ -320,8 +320,21 @@ describe("what waits on an entry decided before (219, 221, 227)", () => {
   const aside = { status: "ignored" as const, amount: 13000, allocations: [line(12100, "p")], decidedAt: new Date("2026-11-20T10:00:00Z") };
   const at = (iso: string) => ({ takenBackAt: new Map([["p", new Date(iso)]]) });
 
-  it("its rest set aside, then its payment taken back by mistake: it waits again, for all that is free", () => {
-    expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-21T10:00:00Z"))).toMatchObject({ reopened: true, free: 13000, nextRound: 2 });
+  it("its rest set aside, then its payment taken back by mistake: it waits again, only for what was taken back", () => {
+    expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-21T10:00:00Z"))).toMatchObject({ reopened: true, free: 12100, nextRound: 2 });
+  });
+  it("its rest set aside, its payment taken back by mistake and confirmed again: the rest stays set aside", () => {
+    const noted = (again: number) => ({ ...aside, allocations: [line(12100, "p"), { ...line(again, "p2"), round: 2 }] });
+    const now = (over: { p2TakenBack?: string } = {}) => ({
+      takenBackAt: new Map([["p", new Date("2026-11-21T10:00:00Z")], ...(over.p2TakenBack ? [["p2", new Date(over.p2TakenBack)] as const] : [])]),
+      notedAt: new Map([["p", new Date("2026-11-19T10:00:00Z")], ["p2", new Date("2026-11-22T10:00:00Z")]]),
+    });
+    // 13,000: 12,100 on INV-1, 900 set aside; the 12,100 taken back by mistake and confirmed again.
+    expect(entryAllocationState(noted(12100), new Set(["p"]), new Set(), now())).toMatchObject({ live: 12100, free: 0, reopened: false });
+    // Confirmed again for less: what is left of the 12,100 waits, the 900 does not.
+    expect(entryAllocationState(noted(12000), new Set(["p"]), new Set(), now())).toMatchObject({ free: 100, reopened: true, nextRound: 3 });
+    // The second confirmation taken back by mistake too: the 12,100 waits again, still not the 900.
+    expect(entryAllocationState(noted(12100), new Set(["p", "p2"]), new Set(), now({ p2TakenBack: "2026-11-23T10:00:00Z" }))).toMatchObject({ free: 12100, reopened: true });
   });
   it("taken back before it was set aside, reversed, or still paid: it stays set aside", () => {
     expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-19T10:00:00Z")).reopened).toBe(false);

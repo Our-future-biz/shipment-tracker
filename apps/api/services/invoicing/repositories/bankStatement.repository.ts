@@ -310,7 +310,9 @@ class BankStatementRepository {
   /**
    * Confirms an open entry from the version the manager saw: the entry is taken first (a second click or a second
    * manager waits here, then finds the version moved and gets null), then `work` notes the payments in the same
-   * transaction and answers what was noted, which is stored on the entry. Anything `work` throws rolls all back.
+   * transaction and answers what was noted, which is stored on the entry. Anything `work` throws rolls all back. An
+   * entry whose rest was set aside, confirmed again for what was taken back since, stays set aside as it was decided:
+   * the rest stays aside, and what frees money again is counted from that decision (lib/bankMatch entryAllocationState).
    */
   async confirm(
     companyId: string,
@@ -322,11 +324,15 @@ class BankStatementRepository {
   ): Promise<BankStatementEntryRecord | null> {
     return db.transaction(async (tx) => {
       const now = new Date();
-      const [taken] = await tx
-        .update(e)
-        .set({ status: "confirmed", version: version + 1, decidedAt: now, decidedByUserId: decision.userId, decidedBy: decision.by, decisionReason: "", updatedAt: now })
-        .where(and(eq(e.companyId, companyId), eq(e.id, entryId), eq(e.version, version), isNull(e.deletedAt), DECIDABLE_NOW(reopened)))
-        .returning();
+      const of = and(eq(e.companyId, companyId), eq(e.id, entryId), eq(e.version, version), isNull(e.deletedAt));
+      const [aside] = reopened ? await tx.update(e).set({ version: version + 1, updatedAt: now }).where(and(of, eq(e.status, "ignored"))).returning() : [];
+      const [taken] = aside
+        ? [aside]
+        : await tx
+            .update(e)
+            .set({ status: "confirmed", version: version + 1, decidedAt: now, decidedByUserId: decision.userId, decidedBy: decision.by, decisionReason: "", updatedAt: now })
+            .where(and(of, DECIDABLE_NOW(reopened)))
+            .returning();
       if (!taken) return null;
       const allocations = await work(tx);
       const [row] = await tx.update(e).set({ allocations }).where(eq(e.id, taken.id)).returning();
@@ -435,28 +441,33 @@ class BankStatementRepository {
   /**
    * Of these payments, those taken back since, and of them those taken back as reversed (P8: the money went back to the
    * customer - it is not free on the entry again), when each was, and every payment's amount as it is now (a part refund
-   * makes it smaller, receivable.repository takeBackPart). One taken back before migration 0039 was a mistake.
+   * makes it smaller, receivable.repository takeBackPart) and when it was noted. One taken back before migration 0039 was a mistake.
    */
-  async takenBackKinds(companyId: string, paymentIds: string[]): Promise<{ takenBack: Set<string>; reversed: Set<string>; amounts: Map<string, number>; takenBackAt: Map<string, Date> }> {
+  async takenBackKinds(
+    companyId: string,
+    paymentIds: string[],
+  ): Promise<{ takenBack: Set<string>; reversed: Set<string>; amounts: Map<string, number>; takenBackAt: Map<string, Date>; notedAt: Map<string, Date> }> {
     const ids = [...new Set(paymentIds)];
     const takenBack = new Set<string>();
     const reversed = new Set<string>();
     const amounts = new Map<string, number>();
     const takenBackAt = new Map<string, Date>();
+    const notedAt = new Map<string, Date>();
     for (const batch of chunks(ids, 5000)) {
       const rows = await db
-        .select({ id: rp.id, kind: rp.takenBackKind, amount: rp.amount, at: rp.takenBackAt })
+        .select({ id: rp.id, kind: rp.takenBackKind, amount: rp.amount, at: rp.takenBackAt, noted: rp.createdAt })
         .from(rp)
         .where(and(eq(rp.companyId, companyId), inArray(rp.id, batch)));
       for (const r of rows) {
         amounts.set(r.id, Number(r.amount));
+        notedAt.set(r.id, r.noted);
         if (!r.at) continue;
         takenBack.add(r.id);
         takenBackAt.set(r.id, r.at);
         if (r.kind === "reversed") reversed.add(r.id);
       }
     }
-    return { takenBack, reversed, amounts, takenBackAt };
+    return { takenBack, reversed, amounts, takenBackAt, notedAt };
   }
 
   /** When the company last read a bank statement (null: never) - the automatic reminders wait for a recent one (P11). */

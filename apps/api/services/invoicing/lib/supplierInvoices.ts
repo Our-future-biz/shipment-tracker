@@ -495,9 +495,12 @@ export function paymentProblem(input: {
   missingAmount?: string | null;
   /** vatStopOf's reason: a supplier the register warns of is not paid, whenever it was approved */
   vatStop?: string;
+  /** Linked to a company the Customer Database no longer has: its VAT checks can't be asked, as for an approval */
+  supplierGone?: boolean;
 }): string | null {
   if (input.status !== "approved") return "Approve the invoice first: only an approved invoice is paid";
   if (input.paidOn) return `This invoice is marked paid already (${dayText(input.paidOn)})`;
+  if (input.supplierGone) return SUPPLIER_GONE;
   if (input.vatStop) return input.vatStop;
   if (input.missingAmount) return input.missingAmount;
   if (input.noAmount) return NO_AMOUNT;

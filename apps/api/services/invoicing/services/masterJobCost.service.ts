@@ -92,6 +92,8 @@ const LINE_CHANGED =
 
 const TOO_HIGH = "quantity × amount comes to more than 999,999,999,999.99";
 
+const copiedLineGone = () => APIError.notFound("this line was deleted meanwhile by someone else, so nothing was copied");
+
 /** Refuses a quantity and an amount that together come to more than a share can hold (faults 130, 134): only a side being changed. */
 function assertLineTotals(line: Partial<NewMasterJobCostRecord>, changes: Partial<NewMasterJobCostRecord>): void {
   const est = changes.estQty !== undefined || changes.estAmount !== undefined;
@@ -387,12 +389,15 @@ class MasterJobCostService {
     const splitMethod = values.splitMethod ?? "wm";
     if (excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod);
     await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds });
+    // A copy of a line deleted meanwhile is refused before an approval is taken back for it (createAfter refuses it again
+    // under the lock, for one deleted in between).
+    if (afterCostId !== undefined && !(isUuid(afterCostId) && (await masterJobCostRepository.get(afterCostId.toLowerCase(), companyId, masterJobId)))) throw copiedLineGone();
     await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, masterJobId }, values);
     const added =
       afterCostId === undefined
         ? await masterJobCostRepository.create(companyId, masterJobId, values)
         : await masterJobCostRepository.createAfter(companyId, masterJobId, values, afterCostId.toLowerCase());
-    if (!added) throw APIError.notFound("this line was deleted meanwhile by someone else, so nothing was copied");
+    if (!added) throw copiedLineGone();
     // Deleted by somebody else while the cost was being added: the cost goes again, before its invoice is booked (fault 23).
     // Only when it is known to be gone; when that can't be read, the cost stays.
     try {
