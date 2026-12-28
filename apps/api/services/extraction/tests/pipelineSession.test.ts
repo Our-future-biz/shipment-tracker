@@ -38,6 +38,8 @@ import { splitPdfToPages } from "../lib/pdf";
 import { PAGES_PER_HOUR } from "../lib/readingBudget";
 
 const alice = { companyId: "c1", userId: "u1" };
+/** What extractFromPages gives for a reply that could be read: `extracted`, null when it held none of the fields. */
+const gave = (extracted: Record<string, string> | null) => ({ extracted, cut: false });
 
 describe("pipeline sessions", () => {
   it("belong to the user and company that started them", () => {
@@ -70,7 +72,7 @@ describe("what one pre-alert may cost", () => {
     const { sessionId } = await prepare([pdf(2)], carol);
     vi.mocked(extractFromPages).mockClear();
     // One record per part (extractFromPages reads one object), no longer a list of them.
-    vi.mocked(extractFromPages).mockResolvedValueOnce({ "MBL Number": "MSCU1" }).mockResolvedValueOnce({ Shipper: "ACME", "Personal Reference": "H1" });
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ "MBL Number": "MSCU1" })).mockResolvedValueOnce(gave({ Shipper: "ACME", "Personal Reference": "H1" }));
     const mbl = await extractMbl(sessionId, carol);
     expect(await extractMbl(sessionId, carol)).toEqual(mbl);
     const first = await extractHblBatch(sessionId, 0, carol);
@@ -111,6 +113,29 @@ describe("reading a pre-alert's parts", () => {
     expect(classifyPages).toHaveBeenCalledTimes(1);
   });
 
+  // Review of system-30: a pre-alert the AI could not sort kept all its pages charged, so two tries used up the hour.
+  it("charges only the pages sent to be sorted when the AI does not sort them", async () => {
+    const ole = { companyId: "c1", userId: "ole" };
+    vi.mocked(classifyPages).mockRejectedValueOnce(APIError.unavailable("The AI could not read the document just now."));
+    await expect(prepare([pdf(200)], ole)).rejects.toMatchObject({ code: "unavailable" });
+    // The first chunk, 8 pages, was sent: 8 of the hour's pages are used.
+    await expect(prepare([pdf(200)], ole)).resolves.toBeDefined();
+    await expect(prepare([pdf(PAGES_PER_HOUR - 200 - 8 + 1)], ole)).rejects.toMatchObject({ code: "resource_exhausted" });
+    await expect(prepare([pdf(PAGES_PER_HOUR - 200 - 8)], ole)).resolves.toBeDefined();
+  });
+
+  // Review of system-30: a Master B/L whose reply was cut off was answered as one with nothing on it, and kept so for the session.
+  it("fails a Master B/L whose reply could not be read, and reads it again when asked again", async () => {
+    const gil = { companyId: "c1", userId: "gil" };
+    vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "MBL", ref: "" }, { page: 2, type: "HBL", ref: "H1" }]);
+    const { sessionId } = await prepare([pdf(2)], gil);
+    vi.mocked(extractFromPages).mockReset();
+    vi.mocked(extractFromPages).mockResolvedValueOnce({ extracted: null, cut: true }).mockResolvedValueOnce(gave({ "Master BoL Number": "MEDU123" }));
+    await expect(extractMbl(sessionId, gil)).rejects.toMatchObject({ code: "unavailable", message: expect.stringMatching(/cut off/) });
+    expect((await extractMbl(sessionId, gil)).mblInfo).toMatchObject({ "Master BoL Number": "MEDU123" });
+    expect(extractFromPages).toHaveBeenCalledTimes(2);
+  });
+
   it("makes no shipment of a House B/L nothing was read from, and shares nothing of a Master B/L nothing was read from", async () => {
     const fay = { companyId: "c1", userId: "fay" };
     vi.mocked(classifyPages).mockResolvedValueOnce([
@@ -120,7 +145,7 @@ describe("reading a pre-alert's parts", () => {
     ]);
     const { sessionId } = await prepare([pdf(3)], fay);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ Shipper: "ACME", "Personal Reference": "H2" });
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave(null)).mockResolvedValueOnce(gave(null)).mockResolvedValueOnce(gave({ Shipper: "ACME", "Personal Reference": "H2" }));
     expect(await extractMbl(sessionId, fay)).toEqual({ mblInfo: null, existingMasterJob: null });
     const batch = await extractHblBatch(sessionId, 0, fay);
     expect(batch.shipments).toEqual([{ Shipper: "ACME", "Personal Reference": "H2" }]);
@@ -145,9 +170,9 @@ describe("what a pre-alert made already", () => {
     const { sessionId } = await prepare([pdf(3)], gus);
     vi.mocked(extractFromPages).mockReset();
     vi.mocked(extractFromPages)
-      .mockResolvedValueOnce({ "Master BoL Number": "HLCUX6TEST001" })
-      .mockResolvedValueOnce({ "House BoL Number": "HBLTEST-A1" })
-      .mockResolvedValueOnce({ "House BoL Number": "hbltest a2" });
+      .mockResolvedValueOnce(gave({ "Master BoL Number": "HLCUX6TEST001" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "HBLTEST-A1" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "hbltest a2" }));
     return sessionId;
   }
 
@@ -213,8 +238,8 @@ describe("the master job of a pre-alert with no Master B/L page", () => {
     const { sessionId } = await prepare([pdf(3)], hal);
     vi.mocked(extractFromPages).mockReset();
     vi.mocked(extractFromPages)
-      .mockResolvedValueOnce({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" })
-      .mockResolvedValueOnce({ "House BoL Number": "H2", "Master BoL Number": "MEDU123" });
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H2", "Master BoL Number": "MEDU123" }));
     expect(await extractMbl(sessionId, hal)).toEqual({ mblInfo: null, message: "No MBL pages found" });
     expect((await extractHblBatch(sessionId, 0, hal)).existingMasterJob).toEqual({ id: "mj9", number: "MCZCONSOL99990009" });
     expect(readingMatches).toHaveBeenLastCalledWith({ houseBols: [], masterBol: "MEDU123" });
@@ -239,10 +264,10 @@ describe("the master job of a pre-alert with no Master B/L page", () => {
     const { sessionId } = await prepare([pdf(4)], hal);
     vi.mocked(extractFromPages).mockReset();
     vi.mocked(extractFromPages)
-      .mockResolvedValueOnce({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" })
-      .mockResolvedValueOnce({ "House BoL Number": "H2", "Master BoL Number": "MEDU123" })
-      .mockResolvedValueOnce({ "House BoL Number": "H3", "Master BoL Number": "MEDU123" })
-      .mockResolvedValueOnce({ "House BoL Number": "H4", "Master BoL Number": "MEDU999" });
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H2", "Master BoL Number": "MEDU123" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H3", "Master BoL Number": "MEDU123" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H4", "Master BoL Number": "MEDU999" }));
     await extractMbl(sessionId, hal);
     expect((await extractHblBatch(sessionId, 0, hal)).existingMasterJob).toEqual({ id: "mj9", number: "MCZCONSOL99990009" });
     expect((await extractHblBatch(sessionId, 1, hal)).existingMasterJob).toEqual({ id: "mj8", number: "MCZCONSOL99990008" });
@@ -261,8 +286,8 @@ describe("the master job of a pre-alert with no Master B/L page", () => {
     const { sessionId } = await prepare([pdf(2)], hal);
     vi.mocked(extractFromPages).mockReset();
     vi.mocked(extractFromPages)
-      .mockResolvedValueOnce({ "Master BoL Number": "MEDU777" })
-      .mockResolvedValueOnce({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" });
+      .mockResolvedValueOnce(gave({ "Master BoL Number": "MEDU777" }))
+      .mockResolvedValueOnce(gave({ "House BoL Number": "H1", "Master BoL Number": "MEDU123" }));
     await extractMbl(sessionId, hal);
     expect((await extractHblBatch(sessionId, 0, hal)).existingMasterJob).toBeNull();
     readingMatches.mockReset();
@@ -286,7 +311,7 @@ describe("the shipment a house has already", () => {
     vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "HBL", ref: "H1" }, { page: 2, type: "HBL", ref: "H2" }]);
     const { sessionId } = await prepare([{ fileBase64: "2", fileName: "2.pdf" }], who);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce({ "House BoL Number": "H1" }).mockResolvedValueOnce({ "House BoL Number": "H2" });
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ "House BoL Number": "H1" })).mockResolvedValueOnce(gave({ "House BoL Number": "H2" }));
     expect((await extractHblBatch(sessionId, 0, who)).existing).toStrictEqual([
       { id: "id-H1", number: "CZ-H1", masterJob: { id: "mj30", number: "MCZCONSOL00000030", masterBol: "" } },
       { id: "id-H2", number: "CZ-H2", cancelled: true },
@@ -303,7 +328,7 @@ describe("a Master B/L or air waybill of a pre-alert", () => {
     vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "MBL", ref: "" }, { page: 2, type: "HBL", ref: "H1" }]);
     const { sessionId } = await prepare([{ fileBase64: "2", fileName: "alert.pdf" }], who);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce(mbl).mockResolvedValueOnce(house);
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave(mbl)).mockResolvedValueOnce(gave(house));
     canonicalize.mockClear();
     const master = await extractMbl(sessionId, who);
     const batch = await extractHblBatch(sessionId, 0, who);
@@ -340,8 +365,8 @@ describe("what a House B/L has only from the Master B/L's page", () => {
     vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "MBL", ref: "" }, ...houses.map((_, i) => ({ page: i + 2, type: "HBL", ref: `H${i}` }))]);
     const { sessionId } = await prepare([{ fileBase64: String(houses.length + 1), fileName: "alert.pdf" }], who);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce(mbl && { ...mbl });
-    for (const house of houses) vi.mocked(extractFromPages).mockResolvedValueOnce({ ...house });
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave(mbl && { ...mbl }));
+    for (const house of houses) vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ ...house }));
     await extractMbl(sessionId, who);
     const first = await extractHblBatch(sessionId, 0, who);
     // Asked again it says the same, though the houses are filled by then.
@@ -407,9 +432,9 @@ describe("a pre-alert with something that can't be read (DR30)", () => {
     vi.mocked(classifyPages).mockResolvedValueOnce([{ page: 1, type: "HBL", ref: "H1" }, { page: 2, type: "HBL", ref: "H2" }, { page: 3, type: "HBL", ref: "H2" }]);
     const { sessionId } = await prepare([pdf(3)], jan);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce({ Shipper: "ONE" }).mockRejectedValueOnce(APIError.unavailable("no answer"));
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ Shipper: "ONE" })).mockRejectedValueOnce(APIError.unavailable("no answer"));
     await expect(extractHblBatch(sessionId, 0, jan)).rejects.toMatchObject({ code: "unavailable" });
-    vi.mocked(extractFromPages).mockResolvedValueOnce({ Shipper: "TWO" });
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ Shipper: "TWO" }));
     // Asked twice at once: one reading.
     const [again, twin] = await Promise.all([extractHblBatch(sessionId, 0, jan), extractHblBatch(sessionId, 0, jan)]);
     expect(again.shipments.map((s) => s.Shipper)).toEqual(["ONE", "TWO"]);
@@ -440,7 +465,7 @@ describe("a pre-alert with something that can't be read (DR30)", () => {
     const lea = who("lea");
     vi.mocked(classifyPages).mockImplementation(async (pages) => pages.map((p) => ({ page: p.pageNum, type: "MBL", ref: "" })));
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockImplementation(async () => ({ "Master BoL Number": "M1", "Estimated Arrival": "05/04/2027" }));
+    vi.mocked(extractFromPages).mockImplementation(async () => gave({ "Master BoL Number": "M1", "Estimated Arrival": "05/04/2027" }));
     const seven = await extractMbl((await prepare([pdf(7)], lea)).sessionId, lea);
     expect(vi.mocked(extractFromPages).mock.calls[0]![0]).toHaveLength(7);
     expect(seven.unreadPages).toBeUndefined();
@@ -461,7 +486,7 @@ describe("a pre-alert with something that can't be read (DR30)", () => {
     const prep = await prepare([pdf(5)], max);
     expect(prep.missingHouseBols).toEqual(["H3", "H4"]);
     vi.mocked(extractFromPages).mockReset();
-    vi.mocked(extractFromPages).mockResolvedValueOnce({ "House BoL Number": "H1" }).mockResolvedValueOnce({ "House BoL Number": "H3" }).mockResolvedValueOnce(null);
+    vi.mocked(extractFromPages).mockResolvedValueOnce(gave({ "House BoL Number": "H1" })).mockResolvedValueOnce(gave({ "House BoL Number": "H3" })).mockResolvedValueOnce(gave(null));
     const batch = await extractHblBatch(prep.sessionId, 0, max);
     expect(batch.unreadHouseBols).toEqual(["H2"]);
     // The page without a number turned out to be H3.

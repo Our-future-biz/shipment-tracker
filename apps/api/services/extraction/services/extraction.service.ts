@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import { APIError } from "encore.dev/api";
+import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { askAi, MODEL, replyText } from "../lib/anthropic";
 import { pdfProblem } from "../lib/fileProblem";
@@ -66,6 +66,8 @@ async function extractViaVision(
   validFields: string[],
   userPrompt: string,
   maxTokens = 2048,
+  /** What to answer when the AI refuses the file itself (askAi's badFile). */
+  badFile?: string,
 ): Promise<Reply> {
   const response = await askAi({
     model: MODEL,
@@ -75,9 +77,12 @@ async function extractViaVision(
       role: "user",
       content: [mediaBlock(fileBase64, mediaType), { type: "text", text: userPrompt }],
     }],
-  }, "document reading");
+  }, "document reading", badFile);
   return replyFields(response, validFields);
 }
+
+// A PDF the AI refuses that opens and has no password: nothing more is known of it, and trying again never helps.
+const REFUSED_PDF = "The AI cannot read this PDF: it may be damaged or too long. Print the pages needed to a new PDF and read that one.";
 
 // The most of a document's text one reading takes (about 30 pages, some 30,000 tokens): what is past it is
 // told (textCut), never dropped in silence. At 15,000 characters the total of a long invoice was cut off.
@@ -161,8 +166,11 @@ async function readDocument(
   }
 
   // Fallback: send PDF as image to vision (Claude can read PDFs directly)
-  const { extracted, shortened } = await readWithin(viaVision, reading, shorter).catch(async (err: unknown) => {
-    // The AI refuses a damaged or a locked PDF as it does when it is busy: which of them it is, is told apart here.
+  const viaPdf = (prompt: string, fields: string[], tokens: number) => extractViaVision(fileBase64, mediaType, prompt, fields, userPrompt, tokens, REFUSED_PDF);
+  const { extracted, shortened } = await readWithin(viaPdf, reading, shorter).catch(async (err: unknown) => {
+    // The AI refuses a damaged PDF as it does a locked one: which of them it is, is told apart here. Only a
+    // refusal is: an AI that is down, busy or slow says nothing of the file, and is answered as unavailable.
+    if (!(err instanceof APIError && err.code === ErrCode.InvalidArgument)) throw err;
     if (!(await opensAsPdf(fileBase64))) throw APIError.invalidArgument(asSentence(pdfProblem(fileBase64)));
     throw (await needsPassword(fileBase64)) ? APIError.invalidArgument(LOCKED_PDF) : err;
   });
@@ -443,11 +451,20 @@ export async function classifyPages(
   return classesByPage(pages, entries);
 }
 
+/** What a reading of pages gave: its record, and whether its reply could be read at all. */
+export interface PagesReading {
+  /** The record read; null when the reply holds none of the fields. */
+  extracted: Record<string, string> | null;
+  /** The reply ran past its token limit or holds no JSON: nothing could be read of it, which is not the same as pages without the fields. */
+  cut: boolean;
+}
+
 /**
  * ONE record read from pages sent together - the pages of one House B/L, or of the Master B/L - or
  * null when the reply holds none of the fields: an empty answer is nothing read, not a shipment.
  * The reply is read as one object, so a "[3]" inside a value is not taken for the whole reply; one
- * that still splits the document into a list gives its first object.
+ * that still splits the document into a list gives its first object. A reply cut off or without JSON
+ * is said (`cut`), so the caller can tell it from pages that hold none of the fields.
  */
 export async function extractFromPages(
   pages: Array<{ base64: string; mediaType: string }>,
@@ -455,7 +472,7 @@ export async function extractFromPages(
   userPrompt: string,
   validFields: string[],
   maxTokens = 8192,
-): Promise<Record<string, string> | null> {
+): Promise<PagesReading> {
   const pageBlocks: Anthropic.ContentBlockParam[] = pages.map((p) => mediaBlock(p.base64, p.mediaType));
 
   const response = await askAi({
@@ -473,5 +490,7 @@ export async function extractFromPages(
 
   const parsed = parseFirstObjectFromResponse(replyText(response));
   const extracted = parsed ? filterExtracted(parsed, validFields) : {};
-  return Object.keys(extracted).length > 0 ? extracted : null;
+  const cut = response.stop_reason === "max_tokens" || !parsed;
+  if (cut) log.warn("extraction: a reply on pages was cut off or held no JSON", { stopReason: response.stop_reason, pages: pages.length });
+  return { extracted: Object.keys(extracted).length > 0 ? extracted : null, cut };
 }

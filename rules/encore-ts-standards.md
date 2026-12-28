@@ -89,8 +89,10 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   as `notFound("No record has this id")`, as an id of the right form that names nothing is, instead
   of a 500 that carried the query's text in development. A value Postgres can't take (NUL in a text,
   a number too large, a text for a number) is answered `invalidArgument` with the reason, and any other
-  failed query is thrown on without its SQL and values, so neither reaches the log. A service whose
-  endpoints take ids in the path without checking their form registers it too.
+  failed query is thrown on without its SQL and values, so neither reaches the endpoint's answer or the
+  log of it. The guard sees only what an endpoint throws: an error a handler logs itself, or one in a
+  subscription or a timer, may still carry them. A service whose endpoints take ids in the path without
+  checking their form registers it too.
 
 - **Warehouse** has its own guard instead. There is no company switch: every company works in it.
   A warehouse account reaches only what floor mode calls: the endpoint names in

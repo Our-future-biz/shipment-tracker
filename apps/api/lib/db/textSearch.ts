@@ -54,23 +54,29 @@ export function escapeLike(text: string): string {
   return text.replace(/[\\%_]/g, "\\$&");
 }
 
-// More words than this are not looked for, and no word longer than this: what one search may
-// cost the database is bounded. As many words as the 200 characters a search takes can hold, so none
-// is left out unsaid (mock test MJ30-2798). A word typed twice is looked for once.
+// What one search may cost the database is bounded here, whatever a list's endpoint lets through (each word is one
+// more LIKE over a row's whole text): no more words than this, none longer than this, and no more characters in all
+// than this. As many words as a search of 200 characters can hold, so none of them is left out unsaid (mock test
+// MJ30-2798). A word typed twice is looked for once.
 const MAX_TOKENS = 100;
 const MAX_TOKEN_LENGTH = 50;
+const MAX_SEARCH_CHARACTERS = 200;
 
 /**
  * The words of a search text, as the list query looks for them: folded and escaped for LIKE.
  * Every one of them has to occur somewhere in a quote's searched text.
  */
 export function searchTokens(text: string): string[] {
-  return (
-    [...new Set(foldDiacritics(text).split(/\s+/).filter(Boolean))]
-      .slice(0, MAX_TOKENS)
-      // Cut by character, and before escaping: a pattern must not end in half an escape.
-      .map((word) => escapeLike(Array.from(word).slice(0, MAX_TOKEN_LENGTH).join("")))
-  );
+  const words: string[] = [];
+  let characters = 0;
+  for (const typed of [...new Set(foldDiacritics(text).split(/\s+/).filter(Boolean))].slice(0, MAX_TOKENS)) {
+    // Cut by character, and before escaping: a pattern must not end in half an escape.
+    const word = Array.from(typed).slice(0, MAX_TOKEN_LENGTH);
+    characters += word.length;
+    if (characters > MAX_SEARCH_CHARACTERS) break;
+    words.push(escapeLike(word.join("")));
+  }
+  return words;
 }
 
 /** `text` folded in SQL exactly as foldDiacritics folds a JavaScript string (the same steps and constants). */

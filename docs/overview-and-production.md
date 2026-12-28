@@ -226,6 +226,7 @@ flowchart LR
 | `quotes-tariff-check` | 02:00 | Re-prices unsent quotes against current tariffs. |
 | `shipments-user-links` | 02:30 | Fills in user ids for Handled By and Holiday Cover. |
 | `invoicing-receivable-reminders` | 09:00 | Payment reminders 1 and 2 (skipped while e-mail is off). |
+| `trucking-accrual-month` | 20:00 | Closes last month's haulier accrual from its 3rd working day, for each company no manager closed it for. |
 | `trucking-retention`, `warehouse-handover-retention` | daily | GDPR: erase driver and contact data after 12 months. |
 | `trucking-vat-register` | daily | Checks unpaid hauliers in the Czech VAT register. |
 

@@ -147,27 +147,38 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     throw APIError.invalidArgument(`None of the files could be read: ${skippedFiles.map((f) => `${f.fileName} (${f.reason})`).join(", ")}`);
   }
   // Every page is read by Claude: counted against the user's hourly reading budget.
-  chargeReading(owner.userId, rawPages.length);
+  const takeOff = chargeReading(owner.userId, rawPages.length);
 
   // Classify pages in chunks so we never send an unbounded request, each page's class taken by its
   // number (a reply that skips a page shifts no other). A chunk the AI does not answer ends the
   // reading as unavailable: its pages would be filed under guessed types, and every chunk after it
-  // would wait out the same timeout before failing too.
+  // would wait out the same timeout before failing too. The pages it never sent are then taken off
+  // the budget again, as no session holds them and trying again reads them all; those sent stay
+  // counted, so a pre-alert the AI always fails on is still bounded by the hour (DR30, fault 3).
   const types: string[] = [];
   const refs: string[] = [];
   const manifestHouseBols: string[] = [];
-  for (let i = 0; i < rawPages.length; i += CLASSIFY_CHUNK) {
-    const chunk = rawPages
-      .slice(i, i + CLASSIFY_CHUNK)
-      .map((p, j) => ({ pageNum: i + j + 1, base64: p.base64, mediaType: p.mediaType, fileName: p.fileName }));
-    const classified = new Map((await classifyPages(chunk)).map((c) => [c.page, c]));
-    for (const page of chunk) {
-      // A page the classifier gave no class is read as a House B/L, the most common kind.
-      const found = classified.get(page.pageNum);
-      types.push(found?.type || "HBL");
-      refs.push(found?.ref ?? "");
-      manifestHouseBols.push(...(found?.houseBols ?? []));
+  let sent = 0;
+  try {
+    for (let i = 0; i < rawPages.length; i += CLASSIFY_CHUNK) {
+      const chunk = rawPages
+        .slice(i, i + CLASSIFY_CHUNK)
+        .map((p, j) => ({ pageNum: i + j + 1, base64: p.base64, mediaType: p.mediaType, fileName: p.fileName }));
+      sent += chunk.length;
+      const classified = new Map((await classifyPages(chunk)).map((c) => [c.page, c]));
+      for (const page of chunk) {
+        // A page the classifier gave no class is read as a House B/L, the most common kind.
+        const found = classified.get(page.pageNum);
+        types.push(found?.type || "HBL");
+        refs.push(found?.ref ?? "");
+        manifestHouseBols.push(...(found?.houseBols ?? []));
+      }
     }
+  } catch (err) {
+    // Taken off whole and the pages sent charged again: they fit, as all of them did.
+    takeOff();
+    chargeReading(owner.userId, sent);
+    throw err;
   }
 
   const sessionPages: PipelinePage[] = rawPages.map((p, i) => ({
@@ -328,14 +339,18 @@ async function readMbl(session: PipelineSession): Promise<MblRead> {
   chargeAgain(session, [{ key: "mbl", pages: pages.length }]);
   let mblInfo: Record<string, string> | null;
   try {
-    // Null when nothing was read from them: no Master B/L details to share with the House B/Ls.
-    mblInfo = await extractFromPages(
+    const read = await extractFromPages(
       pages,
       MBL_PROMPT,
       `These ${pages.length} page(s) are one Master Bill of Lading. Return a single JSON object with the fields that are on it.`,
       MBL_FIELDS,
       4096,
     );
+    // A reply cut off or without JSON read nothing of the pages: failed, so it is read again when asked again,
+    // and not kept for the session as a Master B/L without details.
+    if (read.cut) throw APIError.unavailable("The AI's answer was cut off or could not be read. Please try again.");
+    // Null when nothing was read from them: no Master B/L details to share with the House B/Ls.
+    mblInfo = read.extracted;
   } catch (err) {
     session.failed.add("mbl");
     throw err;
@@ -439,7 +454,8 @@ async function readHblBatch(session: PipelineSession, hbls: PipelinePage[][], ba
       const key = from + i;
       const earlier = session.hblReads.get(key);
       if (earlier !== undefined) return earlier;
-      const shipment = await extractFromPages(
+      // Only the record counts here: a House B/L nothing was read from, its reply cut off or not, is named among those not read (unreadHouseBols).
+      const { extracted: shipment } = await extractFromPages(
         pages.map((p) => ({ base64: p.base64, mediaType: p.mediaType })),
         MASTER_JOB_PROMPT,
         pages.length === 1

@@ -1,6 +1,6 @@
 import { api } from "encore.dev/api";
 import { CronJob } from "encore.dev/cron";
-import { deliverCustomerEvents, startCustomerEventTimer } from "../services/customerEvents.service";
+import { deliverCustomerEvents, startCustomerEventTimer, warnStaleCustomerEvents } from "../services/customerEvents.service";
 
 startCustomerEventTimer();
 
@@ -14,7 +14,12 @@ interface CustomerEventOutboxResponse {
 // contact-changed events not published straight after their change.
 export const _cronCustomerEventOutbox = api(
   { expose: false, auth: false, method: "POST", path: "/internal/customers/event-outbox/deliver" },
-  async (): Promise<CustomerEventOutboxResponse> => deliverCustomerEvents(),
+  async (): Promise<CustomerEventOutboxResponse> => {
+    const done = await deliverCustomerEvents();
+    // Monitoring: events failed for good, or still pending after 10 minutes, are logged as a warning.
+    await warnStaleCustomerEvents();
+    return done;
+  },
 );
 
 export const customersEventOutbox = new CronJob("customers-event-outbox", {

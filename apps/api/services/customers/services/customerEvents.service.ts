@@ -37,6 +37,25 @@ export async function deliverCustomerEvents(customerId?: string) {
   });
 }
 
+/** A change event still waiting after this many minutes is warned about, as is one that failed for good. */
+const STALE_PENDING_MINUTES = 10;
+
+/**
+ * Logs a warning when change events failed for good or wait longer than STALE_PENDING_MINUTES: the services
+ * that copy the names show the old ones meanwhile. Returns how many. Never throws.
+ */
+export async function warnStaleCustomerEvents(): Promise<number> {
+  try {
+    const { failed, stalePending, oldestPending } = await customerEventOutboxRepository.unsentHealth(STALE_PENDING_MINUTES);
+    if (failed) log.warn("customers: changes of customers and contacts were not published for good", { failed });
+    if (stalePending) log.warn("customers: changes of customers and contacts are waiting longer than expected", { count: stalePending, oldest: oldestPending, minutes: STALE_PENDING_MINUTES });
+    return failed + stalePending;
+  } catch (err) {
+    log.error(err, "customers: event outbox health check failed");
+    return 0;
+  }
+}
+
 const TICK_MS = 60_000;
 let started = false;
 
@@ -44,5 +63,5 @@ let started = false;
 export function startCustomerEventTimer(): void {
   if (started || process.env.VITEST) return;
   started = true;
-  setInterval(() => void deliverCustomerEvents(), TICK_MS).unref();
+  setInterval(() => void deliverCustomerEvents().then(() => warnStaleCustomerEvents()), TICK_MS).unref();
 }

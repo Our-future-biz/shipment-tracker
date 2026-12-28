@@ -13,25 +13,27 @@ const owed = { actingUserId: "", actingRole: "", createdAt: sql`clock_timestamp(
 
 // The events the subjects still wait to have sent are obsolete once a newer one is owed: the services read the
 // record as it is, not the event's copy. Cancelled, so the newer one goes out at once instead of waiting for the
-// older one's next try - up to an hour after messaging was down.
-async function cancelOlder(tx: Tx, topic: CustomerEventOutboxRecord["topic"], subjectIds: string[]): Promise<void> {
+// older one's next try - up to an hour after messaging was down. Only the company's own rows, as every query.
+async function cancelOlder(tx: Tx, companyId: string, topic: CustomerEventOutboxRecord["topic"], subjectIds: string[]): Promise<void> {
   await tx
     .update(o)
     .set({ status: "cancelled", lockedUntil: null, lastError: "Not sent: a newer change of the same record is", updatedAt: sql`now()` })
-    .where(and(inArray(o.subjectId, subjectIds), eq(o.topic, topic), eq(o.status, "pending")));
+    .where(and(eq(o.companyId, companyId), inArray(o.subjectId, subjectIds), eq(o.topic, topic), eq(o.status, "pending")));
 }
 
 /** The event a customer's edit, delete (`deleted`) or restore owes the services that copy its name, in the change's own transaction. */
 export async function oweCustomerChanged(tx: Tx, row: CustomerRecord, deleted: boolean): Promise<void> {
   const { companyId, id: customerId, companyName, label } = row;
-  await cancelOlder(tx, "customer-changed", [customerId]);
+  await cancelOlder(tx, companyId, "customer-changed", [customerId]);
   await tx.insert(o).values({ companyId, customerId, subjectId: customerId, topic: "customer-changed", event: { companyId, customerId, companyName, label, deleted }, ...owed });
 }
 
 /** The same for contact people: edited, deleted, or deleted and brought back with their customer. */
 export async function oweContactsChanged(tx: Tx, rows: ContactRecord[], deleted: boolean): Promise<void> {
   if (!rows.length) return;
-  await cancelOlder(tx, "contact-changed", rows.map((r) => r.id));
+  for (const companyId of new Set(rows.map((r) => r.companyId))) {
+    await cancelOlder(tx, companyId, "contact-changed", rows.filter((r) => r.companyId === companyId).map((r) => r.id));
+  }
   await tx.insert(o).values(
     rows.map(({ companyId, customerId, id: contactId, name, email, phone }) => ({
       companyId, customerId, subjectId: contactId, topic: "contact-changed" as const, event: { companyId, customerId, contactId, name, email, phone, deleted }, ...owed,

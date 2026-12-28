@@ -732,16 +732,16 @@ class ContainerService {
 
   /**
    * Where an export box's houses are booked now - their sailings and the box's Master Job - for the
-   * close and the gate-out (Test Council S5-05). Null for an import box and when Co-Loading does not
-   * answer: the warehouse's own stamp is never failed because another service could not be asked.
+   * close and the gate-out (Test Council S5-05). Null for an import box. What Co-Loading or the Master
+   * Job does not answer is left out (undefined), and only the checks that need it go without it: the
+   * warehouse's own stamp is never failed because another service could not be asked.
    */
-  private async bookedNow(id: string, companyId: string): Promise<{ sailings: Map<string, ContainerSailing>; masterJobs: Map<string, MasterJobBox> | undefined; linePositions: GateMovementRow[] } | null> {
+  private async bookedNow(id: string, companyId: string): Promise<{ sailings: Map<string, ContainerSailing> | undefined; masterJobs: Map<string, MasterJobBox> | undefined; linePositions: GateMovementRow[] } | null> {
     const c = await containerRepository.findById(id, companyId);
     if (!c || containerKind(c.direction) !== "export") return null;
     const links = await containerPositionRepository.listForContainers([id], companyId);
     const movements = await gateMovementRepository.findByIdsAny(links.map((l) => l.movementId), companyId);
     const [sailings, masterJobs] = await Promise.all([sailingsFor(movements.map((m) => m.shipmentId).filter((x): x is string => !!x)), masterJobsFor(c.masterJobId ? [c.masterJobId] : [])]);
-    if (!sailings) return null;
     return { sailings, masterJobs, linePositions: await gateMovementRepository.listForShipments(lineOf(c, masterJobs) ?? [], companyId) };
   }
 
@@ -809,7 +809,8 @@ class ContainerService {
     let at = now;
     const shipmentIds = new Set<string>();
     // Where the box's houses are booked now (Test Council S5-05), asked before the locks are taken: Co-Loading is
-    // another service. Null when it is not asked, or could not be: the stamp then goes by its other checks alone.
+    // another service. Null when it is not asked; what could not be read is left out of it, and the stamp then goes
+    // by its other checks alone (a shipment not stuffed needs only the Master Job, the sailings only Co-Loading).
     const booked = kind === "close" || kind === "gateOut" ? await this.bookedNow(id, companyId) : null;
     // The stuffed houses follow their shipments before an export box leaves, as a position does before its WH release:
     // also before the locks. One whose shipment did not answer is among what a manager lets the box go without.
@@ -839,7 +840,7 @@ class ContainerService {
       // rolled or taken off in Co-Loading since. It holds the close and the gate-out; a manager says why it goes anyway.
       const houseRows = new Map(booked ? (await gateMovementRepository.findByIdsAny(links.map((l) => l.movementId), companyId)).map((m) => [m.id, m]) : []);
       const offSailing =
-        booked && containerKind(c.direction) === "export"
+        booked?.sailings && containerKind(c.direction) === "export"
           ? sailingIssues(houseBookings(links, houseRows, booked.sailings), lineOf(c, booked.masterJobs), (c.masterJobId && booked.masterJobs?.get(c.masterJobId)?.mczNumber) || c.masterJob)
               .filter((x) => x.stuffed)
               .map((x) => x.issue)

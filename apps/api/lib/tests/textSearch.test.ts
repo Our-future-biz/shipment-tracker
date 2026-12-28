@@ -36,3 +36,17 @@ describe("storedPattern", () => {
     expect(new PgDialect().sqlToQuery(foldedHolds(sql`t`, word!)).params).toEqual([storedPattern("50%_\\")]);
   });
 });
+
+describe("searchTokens", () => {
+  // Review of system-30: a list whose search field takes any length made a LIKE over the whole text of each row
+  // for every word of a long text. The bound is here, whatever the endpoint lets through.
+  it("looks for no more words than a search of 200 characters can hold, whatever the text", () => {
+    const words = Array.from({ length: 150 }, (_, n) => `word${String(n).padStart(9, "0")}`);
+    const text = words.join(" ");
+    expect(text.length).toBeGreaterThan(2000);
+    const tokens = searchTokens(text);
+    // 15 words of 13 characters are 195 of them; a 16th would pass 200.
+    expect(tokens).toEqual(words.slice(0, 15));
+    expect(tokens.join("").length).toBeLessThanOrEqual(200);
+  });
+});

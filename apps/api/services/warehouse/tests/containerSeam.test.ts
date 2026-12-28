@@ -370,6 +370,15 @@ describe("the seam in the warehouse (database)", () => {
     const [issue] = (await containerService.detail(box.id, c)).closeIssues;
     expect(issue).toMatch(/also has CZLCL00000014 \(no position in the warehouse\), not stuffed here/);
     await expect(containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" })).rejects.toMatchObject({ code: "permission_denied" });
+    // Review of system-30: Co-Loading not answering let the close go without this check, which needs the master job alone.
+    const { shipments } = await import("~encore/clients");
+    let sailingsAsked = 0;
+    vi.mocked(shipments._internalCoLoadingSailingsOf).mockImplementationOnce(async () => {
+      sailingsAsked++;
+      throw new Error("co-loading down");
+    });
+    await expect(containerService.stamp(box.id, c, user, "user", "close", { seal: "S1" })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(sailingsAsked).toBe(1);
     const closed = await containerService.stamp(box.id, c, user, "manager", "close", { seal: "S1", overrideReason: "it follows by the next box", issuesSeen: [issue!] });
     expect(closed.container.closeIssues).toEqual([]);
     // The line gone from the master job: the house in the box is on no line of it (fault 171).

@@ -127,7 +127,7 @@ Do not set an address by hand (`QUOTES_DB_URL=$(encore db conn-uri …) npx vite
 | `QUOTES_DB_TESTS=1` | `services/quotes/tests/db/`: `quoteRename`, `quoteNumberIndexes`, `quoteDuplicateDelete`, `quoteFollowUps` |
 | `CUSTOMERS_DB_TESTS=1` | `services/customers/tests/db/`: `customerEventOutbox` |
 | `HOLIDAYS_DB_TESTS=1` | `services/holidays/tests/db/`: `publicHoliday` |
-| `AUTH_DB_TESTS=1` | `services/auth/tests/db/`: `orgUnit` |
+| `AUTH_DB_TESTS=1` | `services/auth/tests/db/`: `orgUnit`, `announcement` |
 | `QUOTES_DB_URL`, `SALES_DB_URL` (set by `test:db:urls`) | `services/quotes/tests/db/quoteCustomerLinks*.db.test.ts`, `services/sales/tests/db/` |
 
 With any of the first four flags set, the files run one after another (`fileParallelism` in `vitest.config.ts`), because they share tables, the outboxes above all. `QUOTES_DB_TESTS`, `CUSTOMERS_DB_TESTS`, `HOLIDAYS_DB_TESTS` or `AUTH_DB_TESTS` alone does not turn that on.

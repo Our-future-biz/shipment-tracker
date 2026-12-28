@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const create = vi.hoisted(() => vi.fn());
 const pdfText = vi.hoisted(() => ({ value: "" }));
+// Whether pdf-lib opens the PDF, for a reading the AI fails on.
+const pdfOpens = vi.hoisted(() => ({ value: true }));
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth: { placeLookup: vi.fn() } }));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn() } }));
@@ -9,19 +11,23 @@ vi.mock("../lib/anthropic", () => ({
   MODEL: "test",
   replyText: (response: { content: { text: string }[] }) => response.content.map((block) => block.text).join(""),
   getClient: () => ({ messages: { create } }),
-  // The readings ask through askAi (its timeout and error mapping are tested in anthropic.test).
-  askAi: (params: unknown) => create(params),
+  // The readings ask through askAi (its timeout and error mapping are tested in anthropic.test), with what to
+  // answer when the AI refuses the file.
+  askAi: (params: unknown, _what: string, badFile?: string) => create(params, badFile),
 }));
 vi.mock("../lib/pdf", () => ({
   detectMediaType: (name: string) => (name.endsWith(".png") ? "image/png" : "application/pdf"),
   isImageType: (mediaType: string) => mediaType.startsWith("image/"),
   isPdfType: (mediaType: string) => mediaType === "application/pdf",
   extractTextFromPdf: async () => pdfText.value,
+  opensAsPdf: async () => pdfOpens.value,
+  needsPassword: async () => false,
 }));
 
 import { extractCustomsFromFile, extractFromTextByDestination, extractInvoiceFromFile } from "../services/extraction.service";
 import { INVOICE_HEADER_PROMPT } from "../lib/prompts";
 import { MAX_DOCUMENT_TEXT } from "../services/extraction.service";
+import { APIError } from "../../../lib/tests/encoreApi.stub";
 
 const reply = (text: string, stop_reason = "end_turn") => ({ content: [{ type: "text", text }], stop_reason });
 const HEADER = { total_amount: "3650.41", currency: "USD", vendor: "GLOBELINK", invoice_number: "AS260707595" };
@@ -32,6 +38,7 @@ const TEXT = "DEBIT NOTE AS260707595 GLOBELINK total USD 3,650.41";
 beforeEach(() => {
   create.mockReset();
   pdfText.value = "";
+  pdfOpens.value = true;
 });
 
 /** The first bytes of a PNG picture. */
@@ -120,5 +127,26 @@ describe("a file that is not what its name says", () => {
   it("is named with the reason, and the AI is not asked", async () => {
     await expect(extractInvoiceFromFile(PNG, "photo.pdf")).rejects.toThrow("It is a picture, not a PDF - rename it to .jpg or .png");
     await expect(extractInvoiceFromFile("aGVsbG8=", "scan.png")).rejects.toThrow("The file is damaged and can't be opened");
+  });
+});
+
+// Review of system-30: an AI that did not answer on a scan pdf-lib can't open was told as a damaged file.
+describe("a scanned PDF the AI does not read", () => {
+  const SCAN = "aGVsbG8=";
+
+  it("is unavailable when the AI does not answer, whatever pdf-lib makes of the file", async () => {
+    pdfOpens.value = false;
+    create.mockRejectedValue(APIError.unavailable("The AI could not read the document just now. Please try again in a moment."));
+    await expect(extractCustomsFromFile(SCAN, "scan.pdf")).rejects.toMatchObject({ code: "unavailable" });
+  });
+
+  it("is named for what it is when the AI refuses it: damaged, or a PDF the AI cannot read", async () => {
+    // askAi answers a refusal with what the caller said to answer.
+    create.mockImplementation(async (_params: unknown, badFile?: string) => {
+      throw APIError.invalidArgument(badFile ?? "no answer for a refusal was given");
+    });
+    await expect(extractCustomsFromFile(SCAN, "scan.pdf")).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/^The AI cannot read this PDF/) });
+    pdfOpens.value = false;
+    await expect(extractCustomsFromFile(SCAN, "scan.pdf")).rejects.toMatchObject({ code: "invalid_argument", message: "The PDF is damaged and can't be opened" });
   });
 });

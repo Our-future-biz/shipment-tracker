@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const create = vi.hoisted(() => vi.fn());
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth: { placeLookup: vi.fn() } }));
-vi.mock("encore.dev/log", () => ({ default: { error: vi.fn() } }));
+vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock("../lib/anthropic", () => ({
   MODEL: "test",
   replyText: (response: { content: { text: string }[] }) => response.content.map((block) => block.text).join(""),
@@ -82,18 +82,24 @@ describe("reading one House B/L or Master B/L from its pages", () => {
   it("reads the reply as one object, even when a value holds square brackets", async () => {
     // "[3]" is a JSON list of its own: read list-first, the reply was a shipment with nothing in it.
     create.mockResolvedValueOnce(reply({ Shipper: "ACME", "Seal Number": "[3]" }));
-    expect(await read()).toEqual({ Shipper: "ACME", "Seal Number": "[3]" });
+    expect(await read()).toEqual({ extracted: { Shipper: "ACME", "Seal Number": "[3]" }, cut: false });
   });
 
   it("takes the first object of a reply that split the document into a list", async () => {
     create.mockResolvedValueOnce(reply([{ Shipper: "ACME", "Personal Reference": "H1" }, { Shipper: "ACME" }]));
-    expect(await read()).toEqual({ Shipper: "ACME", "Personal Reference": "H1" });
+    expect(await read()).toEqual({ extracted: { Shipper: "ACME", "Personal Reference": "H1" }, cut: false });
   });
 
-  it("reads nothing from an empty object, one with none of the fields, or a reply with no JSON", async () => {
-    create.mockResolvedValueOnce(reply({})).mockResolvedValueOnce(reply({ Unknown: "x", Shipper: " " })).mockResolvedValueOnce(reply("I cannot read these pages."));
-    expect(await read()).toBeNull();
-    expect(await read()).toBeNull();
-    expect(await read()).toBeNull();
+  it("reads nothing from an empty object or one with none of the fields", async () => {
+    create.mockResolvedValueOnce(reply({})).mockResolvedValueOnce(reply({ Unknown: "x", Shipper: " " }));
+    expect(await read()).toEqual({ extracted: null, cut: false });
+    expect(await read()).toEqual({ extracted: null, cut: false });
+  });
+
+  // Review of system-30: a Master B/L whose reply was cut off was answered as one with nothing on it, for the session.
+  it("says a reply cut off or with no JSON was not read, apart from pages without the fields", async () => {
+    create.mockResolvedValueOnce({ ...reply(`{"Shipper": "ACME", "Consignee": "BE`), stop_reason: "max_tokens" }).mockResolvedValueOnce(reply("I cannot read these pages."));
+    expect(await read()).toEqual({ extracted: null, cut: true });
+    expect(await read()).toEqual({ extracted: null, cut: true });
   });
 });

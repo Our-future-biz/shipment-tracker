@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getTableName, type Table } from "drizzle-orm";
+import { getTableName, type SQL, type Table } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 
 // Every change of a name other services copy writes the event it owes in its own transaction, so an event
 // that can't be published is never lost (before, the edit was saved, the user was told "Failed to save" and
 // the quotes kept the old name). Run against a stand-in for the database that records the writes.
 const fake = vi.hoisted(() => {
-  const state = { inTx: false, owed: [] as { inTx: boolean; topic: unknown; subjectId: unknown; customerId: unknown; event: unknown }[], returning: {} as Record<string, unknown[]>, found: [] as unknown[] };
+  const state = { inTx: false, owed: [] as { inTx: boolean; topic: unknown; subjectId: unknown; customerId: unknown; event: unknown }[], cancels: [] as unknown[], returning: {} as Record<string, unknown[]>, found: [] as unknown[] };
   return { state, tableName: (_table: unknown): string => "" };
 });
 vi.mock("../../db/db", () => {
@@ -13,7 +14,11 @@ vi.mock("../../db/db", () => {
     select: () => ({ from: () => ({ where: () => ({ for: async () => fake.state.found, limit: () => Object.assign(Promise.resolve(fake.state.found), { for: async () => fake.state.found }) }) }) }),
     update: (table: unknown) => ({
       set: (set: Record<string, unknown>) => ({
-        where: () => Object.assign(Promise.resolve(undefined), { returning: async () => (fake.state.returning[fake.tableName(table)] ?? []).map((row) => ({ ...(row as object), ...set })) }),
+        where: (where: unknown) => {
+          // The older events a change cancels, by the condition they are found with.
+          if (fake.tableName(table) === "customer_event_outbox") fake.state.cancels.push(where);
+          return Object.assign(Promise.resolve(undefined), { returning: async () => (fake.state.returning[fake.tableName(table)] ?? []).map((row) => ({ ...(row as object), ...set })) });
+        },
       }),
     }),
     insert: (table: unknown) => ({
@@ -54,7 +59,7 @@ const contactEvent = (over: object = {}) => ({
 
 beforeEach(() => {
   fake.tableName = (table) => getTableName(table as Table);
-  Object.assign(fake.state, { inTx: false, owed: [], returning: { customer: [ALFA], contact: [PETR] }, found: [{ ...ALFA, deletedAt: new Date() }] });
+  Object.assign(fake.state, { inTx: false, owed: [], cancels: [], returning: { customer: [ALFA], contact: [PETR] }, found: [{ ...ALFA, deletedAt: new Date() }] });
 });
 
 describe("the event a change of a customer owes", () => {
@@ -91,5 +96,20 @@ describe("the event a change of a contact owes", () => {
   it("is written with a delete, with the last details it had", async () => {
     await contactRepository.softDeleteForCompany("k1", COMPANY);
     expect(fake.state.owed).toEqual([contactEvent({ deleted: true })]);
+  });
+});
+
+// Review of system-30: the update that cancels them named no company (CLAUDE.md: every query on a tenant table does).
+describe("the older events a change cancels", () => {
+  it("are looked for among the company's own", async () => {
+    await customerRepository.updateForCompany("c1", COMPANY, { companyName: "Alfa Group s.r.o." });
+    await contactRepository.updateInCustomer("k1", COMPANY, "c1", { email: "masak@alfa.cz" });
+    const dialect = new PgDialect();
+    const cancels = fake.state.cancels.map((where) => dialect.sqlToQuery(where as SQL));
+    expect(cancels).toHaveLength(2);
+    for (const { sql, params } of cancels) {
+      expect(sql).toMatch(/"company_id" = \$1/);
+      expect(params[0]).toBe(COMPANY);
+    }
   });
 });
