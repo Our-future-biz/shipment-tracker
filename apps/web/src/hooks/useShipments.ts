@@ -132,6 +132,11 @@ export function heldTo(fieldKey: string, value: string, saw: string, shipment?: 
 
 /** Mutation key of every shipment write, so a reader can wait for writes of shipments only. */
 export const SHIPMENT_WRITE_KEY = ["shipment-write"] as const;
+/**
+ * The saves of a shipment's Costs Breakdown lines (add, change, delete): closing the page is asked about while one runs
+ * (askWhileSaving). A key of its own, not under SHIPMENT_WRITE_KEY: Cargo and Container Details wait for those only.
+ */
+export const SHIPMENT_COSTS_WRITE_KEY = ["shipment-costs-write"] as const;
 
 /** Whether a pending shipment write (its variables) gives this shipment its customer or another one. */
 export function changesCustomerOf(shipmentId: string, variables: unknown): boolean {

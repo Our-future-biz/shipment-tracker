@@ -7,7 +7,7 @@ vi.mock("@/lib/auth/pageSession", async (original) => ({ ...(await original<obje
 
 import { askOnUnload, askWhileSaving } from "./useAskWhileSaving";
 import { MASTER_JOB_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY } from "./useMasterJobs";
-import { SHIPMENT_WRITE_KEY } from "./useShipments";
+import { SHIPMENT_COSTS_WRITE_KEY, SHIPMENT_WRITE_KEY } from "./useShipments";
 
 // SH30-1058, SH30-1474: a page reloaded while saves were still waiting their turn lost them unsaid.
 describe("closing or reloading the page while a shipment is being saved", () => {
@@ -58,6 +58,14 @@ describe("closing or reloading the page while a shipment is being saved", () => 
     ["buying cost", [...MASTER_JOB_COSTS_WRITE_KEY, "m1"]],
   ])("is asked about for a master job's %s too", async (_what, key) => {
     const write = save(key);
+    expect(asked()).toBe(true);
+    await write();
+    expect(asked()).toBe(false);
+  });
+
+  // Review of system-30: a line of a shipment's Costs Breakdown still being saved was lost on a reload unasked.
+  it("is asked about for a line of a shipment's Costs Breakdown too", async () => {
+    const write = save([...SHIPMENT_COSTS_WRITE_KEY, "s1"]);
     expect(asked()).toBe(true);
     await write();
     expect(asked()).toBe(false);

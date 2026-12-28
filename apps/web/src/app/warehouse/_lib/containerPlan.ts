@@ -265,6 +265,23 @@ export const candidateCancelled = (c: MatchBox, m: MatchHouse): boolean =>
   !!m.releaseGates?.some((x) => x.g === CANCELLED_GATE) || (!!m.shipmentId && !!c.fromMasterJob?.cancelledShipmentIds?.includes(m.shipmentId));
 
 /**
+ * The ref of the first house picked in the New container form when that position's shipment is cancelled, else null:
+ * the form asks before it is linked, as the stuffing plan and the stripping tally do. A box made there has no Master
+ * Job, so only the position's own record can say it.
+ */
+export function cancelledFirstHouse(movements: readonly ({ id: string; positionRef: string; gateRef: string } & MatchHouse)[], movementId: string | null | undefined): string | null {
+  const m = movementId ? movements.find((x) => x.id === movementId) : undefined;
+  return m && candidateCancelled({}, m) ? m.positionRef || m.gateRef : null;
+}
+
+/**
+ * The ticked positions still offered, in the list's order. The ticks are kept while the picker is closed and opened
+ * again; one whose position has left the list since (put in another box, received) is neither counted nor sent: the
+ * server would refuse the whole batch for it.
+ */
+export const offeredPicks = <M extends { id: string }>(picked: readonly string[], candidates: readonly M[]): M[] => candidates.filter((m) => picked.includes(m.id));
+
+/**
  * Why a position belongs in this container by its papers, or null when it does not.
  * - Its shipment is on the container's Master Job line (Owl Council 2, L7), or its own container
  *   number is the container's.

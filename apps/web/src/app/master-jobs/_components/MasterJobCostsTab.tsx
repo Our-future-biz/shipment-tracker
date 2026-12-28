@@ -55,9 +55,8 @@ const CATEGORY = "w-[208px] min-w-[208px] max-w-[208px]";
 const STAYS = "lg:!sticky lg:left-0 lg:z-[1] bg-white print:!static";
 const STAYS_MAX = 208;
 const ROOM_FOR_FOCUS = "scroll-pl-2 scroll-pr-6 lg:scroll-pl-[216px]";
-/* On paper every column fits the page's width: the page is printed lying, and where the browser keeps it standing the
-   table is smaller. A ticked box prints as ticked. */
-const LYING_PAGE = "@media print { @page { size: A4 landscape } }";
+/* On paper every column fits the page's width: the page is printed lying (the costs-landscape mark, globals.css), and
+   where the browser keeps it standing the table is smaller. A ticked box prints as ticked. */
 const PRINTED = "print:[zoom:0.4] print:landscape:[zoom:0.6] [print-color-adjust:exact]";
 const HEAD = `${TH} !px-[6px] overflow-hidden text-ellipsis`;
 const SPLIT_LINE = "border-l-[3px] border-l-slate-900";
@@ -445,8 +444,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      <style>{LYING_PAGE}</style>
+    <div className="costs-landscape flex flex-col gap-4">
       {loadError}
       <SectionCard
         title="Buying costs"

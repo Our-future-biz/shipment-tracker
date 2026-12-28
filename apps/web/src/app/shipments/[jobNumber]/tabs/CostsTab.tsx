@@ -13,7 +13,7 @@ import { CloseOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, Rollback
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
-import { useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
+import { SHIPMENT_COSTS_WRITE_KEY, useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
 import { billingCurrencyNow } from "@/hooks/useInvoicing";
 import { businessDayOf, formatDate, formatDateTime } from "@/lib/date";
 import { amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
@@ -403,10 +403,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     }
   };
 
+  // Every line save carries it: closing the page while one is on its way is asked about (askWhileSaving).
+  const costsWriteKey = [...SHIPMENT_COSTS_WRITE_KEY, shipment.id];
+
   /* ── Buying costs ── */
   // a new row: Qty = 1, currencies of the chosen billing currency - on Real only when the
   // shipment's estimate comes from its quote
   const addBuy = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: () => addOnce("buying", buyRows, async (lineId) => {
       const currency = await billingCurrencyNow(queryClient, shipment.id);
       return api.invoicing.invoicingAddBuyingCost(shipment.id, {
@@ -420,6 +424,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     onError: showError("Could not add the buying cost"),
   });
   const updateBuy = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: async ({ id, ...params }: { id: string } & controllers.UpdateBuyingRequest) =>
       api.invoicing.invoicingUpdateBuyingCost(shipment.id, id, cleanAmounts(params)),
     onSuccess: invalidateBuy,
@@ -446,6 +451,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     return !!why;
   };
   const deleteBuy = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: (id: string) => api.invoicing.invoicingDeleteBuyingCost(shipment.id, id),
     onSuccess: invalidateBuy,
     onError: showError("Could not delete the row"),
@@ -454,6 +460,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   /* ── Selling costs ── */
   // a new row: Qty = 1, the billing currency, ticked for Invoice
   const addSell = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: async (params: controllers.AddSellingRequest = {}) =>
       addOnce("selling", sellRows, async (lineId) => api.invoicing.invoicingAddSellingCost(shipment.id, cleanAmounts({
         lineId, qty: "1", currency: await billingCurrencyNow(queryClient, shipment.id), invoice: true,
@@ -463,6 +470,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     onError: showError("Could not add the selling cost"),
   });
   const updateSell = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: async ({ id, ...params }: { id: string } & controllers.UpdateSellingRequest) =>
       api.invoicing.invoicingUpdateSellingCost(shipment.id, id, cleanAmounts(params)),
     onSuccess: invalidate,
@@ -473,6 +481,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     lineSaves(row.id, shownParts(row, drawnOf(row.id), change, SELL_PARTS), change, (was) => updateSell.mutateAsync({ id: row.id, ...change, ...(Object.keys(was).length ? { was } : {}) }));
   const saveSellNow = (row: SellingRow, change: controllers.UpdateSellingRequest) => void saveSell(row, change).catch(() => undefined);
   const deleteSell = useMutation({
+    mutationKey: costsWriteKey,
     mutationFn: (id: string) => api.invoicing.invoicingDeleteSellingCost(shipment.id, id),
     onSuccess: invalidate,
     onError: showError("Could not delete the row"),

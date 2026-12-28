@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   addBlocked,
+  cancelledFirstHouse,
   candidateCancelled,
+  offeredPicks,
   countedHouses,
   tickNewMatches,
   DRY_BOX_CAPACITY,
@@ -217,6 +219,30 @@ describe("positions that belong in the box by their papers", () => {
     const rows = [{ id: "p1", shipmentId: "s1", releaseGates: [{ g: "Job not cancelled" }] }, { id: "p2", shipmentId: "s2" }, { id: "p3", shipmentId: "s3", releaseGates: [{ g: "Customs" }] }];
     expect(rows.map((m) => candidateCancelled(read, m))).toEqual([true, true, false]);
     expect(matchedFirst(read, rows).matching).toEqual(["p3"]);
+  });
+
+  // Review of system-30: the New container form offered a cancelled shipment's position as its first house unmarked, and linked it without asking.
+  it("names a cancelled shipment's position picked as a new container's first house, so the form asks first", () => {
+    const list = [
+      { id: "p1", positionRef: "WCZ2026000001", gateRef: "G1", releaseGates: [{ g: "Job not cancelled" }] },
+      { id: "p2", positionRef: "", gateRef: "G2", releaseGates: [{ g: "Job not cancelled" }] },
+      { id: "p3", positionRef: "WCZ2026000003", gateRef: "G3", releaseGates: [{ g: "Customs" }] },
+    ];
+    expect(cancelledFirstHouse(list, "p1")).toBe("WCZ2026000001");
+    expect(cancelledFirstHouse(list, "p2")).toBe("G2");
+    expect(cancelledFirstHouse(list, "p3")).toBeNull();
+    // No first house, or one no longer listed.
+    expect(cancelledFirstHouse(list, null)).toBeNull();
+    expect(cancelledFirstHouse(list, "gone")).toBeNull();
+  });
+
+  // Review of system-30: a tick kept from an earlier opening of the stripping tally's picker was counted in "Add N" and
+  // sent after its position had left the list, and the server refused the whole batch.
+  it("counts and sends only the ticks still offered, in the list's order", () => {
+    const offered = [{ id: "b" }, { id: "a" }, { id: "c" }];
+    expect(offeredPicks(["a", "gone", "b"], offered).map((m) => m.id)).toEqual(["b", "a"]);
+    expect(offeredPicks(["gone"], offered)).toEqual([]);
+    expect(offeredPicks([], offered)).toEqual([]);
   });
 
   it("ticks one that matches later, and leaves an unticked one unticked", () => {

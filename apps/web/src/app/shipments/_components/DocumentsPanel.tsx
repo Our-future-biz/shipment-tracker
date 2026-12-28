@@ -14,6 +14,7 @@ import { LoadFailed } from "@/components/LoadFailed";
 import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
 import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
 import { EMPTY_FILE, fileToBase64, formatFileSize, tooLargeToSend } from "@/lib/files";
+import { foldIncludes } from "@/lib/fold";
 import { useShipmentAttachments } from "@/hooks/useShipmentAttachments";
 import { documentTypeLabel, guessDocumentType } from "@/lib/documentTypes";
 import { ExtBadge } from "@/app/shipments/[jobNumber]/tabs/docsShared";
@@ -47,7 +48,8 @@ export function DocumentsPanel({ shipmentId }: { shipmentId: string }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { attachments, isLoading, isLoadingError, error, refetch, refresh, previewSource } = useShipmentAttachments(shipmentId);
-  const files = attachments.filter((a) => a.fileName.toLowerCase().includes(search.trim().toLowerCase()));
+  // Without the diacritics, as the Documents tab: "zadost" finds "Žádost.pdf".
+  const files = attachments.filter((a) => foldIncludes(a.fileName, search));
 
   // The file is removed from storage too, so Delete asks first (as in the Documents tab).
   const { asked: confirmDelete, ask: askDelete, close: closeDelete, reading: deleteReading } = useDocumentQuestion(shipmentId);

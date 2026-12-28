@@ -12,7 +12,7 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, candidateCancelled, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst } from "@/app/warehouse/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, candidateCancelled, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, offeredPicks } from "@/app/warehouse/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -367,10 +367,14 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
         )}
       </Card>
 
-      {!gone && <AddHouses container={c} matching={matching} candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => api.addPositions.mutateAsync(picked).then(() => {
-        toast.success(`${picked.length} house${picked.length === 1 ? "" : "s"} added`);
-        setPicked([]);
-      }).catch((e) => toast.error(errorMessage(e, "Failed to add the houses")))} />}
+      {!gone && <AddHouses container={c} matching={matching} candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => {
+        // Only the ticks still offered (as the stuffing plan): one whose position left the list since would have the batch refused.
+        const adding = offeredPicks(picked, candidates).map((m) => m.id);
+        api.addPositions.mutateAsync(adding).then(() => {
+          toast.success(`${adding.length} house${adding.length === 1 ? "" : "s"} added`);
+          setPicked([]);
+        }).catch((e) => toast.error(errorMessage(e, "Failed to add the houses")));
+      }} />}
 
       <ReasonModal
         open={!!reasonFor}
@@ -440,7 +444,9 @@ function AddHouses({
   const [show, setShow] = useState(false);
   // A cancelled shipment is added only once the person confirms it.
   const [confirming, setConfirming] = useState(false);
-  const cancelledPicked = candidates.filter((m) => picked.includes(m.id) && candidateCancelled(container, m));
+  // The ticks kept from an earlier opening count only while their positions are still offered.
+  const pickedRows = offeredPicks(picked, candidates);
+  const cancelledPicked = pickedRows.filter((m) => candidateCancelled(container, m));
   const addPicked = () => {
     onAdd();
     setConfirming(false);
@@ -456,7 +462,7 @@ function AddHouses({
           onClick={() => {
             // Opened with those on the master job's line or booked under this container number ticked; one with only the
             // same Master B/L is offered unticked (Test Council S5-07: one Master B/L may cover two boxes).
-            setPicked((p) => (p.length ? p : matching));
+            setPicked((p) => (offeredPicks(p, candidates).length ? p : matching));
             setShow(true);
           }}
         >
@@ -466,8 +472,8 @@ function AddHouses({
         <Modal
           open
           title="Add houses to the container"
-          okText={`Add ${picked.length || ""}`}
-          okButtonProps={{ disabled: !picked.length }}
+          okText={`Add ${pickedRows.length || ""}`}
+          okButtonProps={{ disabled: !pickedRows.length }}
           confirmLoading={saving}
           onCancel={() => setShow(false)}
           onOk={() => (cancelledPicked.length ? setConfirming(true) : addPicked())}

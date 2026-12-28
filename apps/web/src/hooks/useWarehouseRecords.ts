@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { gateKeys, invalidateAfterGateEvent, warehouseRecordKeys } from "./warehouseKeys";
+import { afterSealToMasterJob, gateKeys, invalidateAfterGateEvent, warehouseRecordKeys } from "./warehouseKeys";
 
 export type WarehouseContainer = interfaces.WarehouseContainerItem;
 export type DockSlot = interfaces.WarehouseDockSlotItem;
@@ -54,14 +54,21 @@ function useRecords<Item, Input>({ key, list, create, update, remove }: RecordAp
 
 const w = api.warehouse;
 
-export const useWarehouseContainers = () =>
-  useRecords<WarehouseContainer, interfaces.WarehouseContainerInput>({
+export const useWarehouseContainers = () => {
+  const queryClient = useQueryClient();
+  return useRecords<WarehouseContainer, interfaces.WarehouseContainerInput>({
     key: "containers",
     list: async () => (await w.warehouseContainerList()).containers,
     create: (input) => w.warehouseContainerCreate(input),
-    update: (id, input) => w.warehouseContainerUpdate(id, input),
+    // A closed box's changed seal is written onto its Master Job's line too.
+    update: (id, input) =>
+      w.warehouseContainerUpdate(id, input).then((res) => {
+        if (input.seal !== undefined) void afterSealToMasterJob(queryClient);
+        return res;
+      }),
     remove: (id) => w.warehouseContainerDelete(id),
   });
+};
 
 export const useDockSlots = () =>
   useRecords<DockSlot, interfaces.WarehouseDockSlotInput>({
@@ -219,6 +226,10 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   const stamp = useMutation({
     mutationFn: (input: { kind: ContainerStampKind; seal?: string; plate?: string; overrideReason?: string; issuesSeen?: string[] }) => w.warehouseContainerStamp(id!, input).then(withContainer),
+    // The close sends the box's seal to its Master Job.
+    onSuccess: (_res, input) => {
+      if (input.kind === "close") void afterSealToMasterJob(queryClient);
+    },
     // Refused: the gate-out read the houses' shipments first, so what holds the box may have changed.
     onError: () => void queryClient.invalidateQueries({ queryKey: containerKey(id ?? "") }),
   });
@@ -236,6 +247,9 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   const update = useMutation({
     mutationFn: (input: interfaces.WarehouseContainerInput) => w.warehouseContainerUpdate(id!, input).then(withContainer),
+    onSuccess: (_res, input) => {
+      if (input.seal !== undefined) void afterSealToMasterJob(queryClient);
+    },
   });
   // The seam (Owl Council 2, step 10): the customs step before stripping, the VGM from the houses, the seal back to the Master Job.
   const customsUnload = useMutation({
@@ -249,6 +263,7 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   const sealBack = useMutation({
     mutationFn: () => w.warehouseContainerSealBack(id!).then(withContainer),
+    onSuccess: () => void afterSealToMasterJob(queryClient),
   });
 
   return {

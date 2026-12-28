@@ -9,7 +9,7 @@ import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "
 import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { candidateCancelled, countedHouses, dropHouse, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, moveHouse, overFill, planCandidates, planTotals, tickNewMatches } from "@/app/warehouse/_lib/containerPlan";
+import { candidateCancelled, countedHouses, dropHouse, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, moveHouse, offeredPicks, overFill, planCandidates, planTotals, tickNewMatches } from "@/app/warehouse/_lib/containerPlan";
 import { issueSentence } from "@/app/warehouse/_lib/containerSeam";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -54,7 +54,7 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
   // A cancelled shipment is added only once the person confirms it.
   const [confirming, setConfirming] = useState(false);
   // Without one that is no longer offered (added elsewhere, released since): the server would refuse them all for it.
-  const pickedRows = candidates.filter((m) => picked.includes(m.id));
+  const pickedRows = offeredPicks(picked, candidates);
   const cancelledPicked = pickedRows.filter((m) => candidateCancelled(c, m));
   // Against what the container takes as the server says it: the app's one capacity table, planned as Co-Loading plans.
   const projected = planTotals(c.totals, [

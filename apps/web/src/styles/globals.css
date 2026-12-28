@@ -234,6 +234,16 @@ thead.table-head-pinned {
   margin: 10mm;
 }
 
+/* A screen marked costs-landscape (a master job's Costs Breakdown) prints lying, so every column fits the page's width.
+   The page name goes on the root: the whole printout lies, the master job's header above the tab with it. On the
+   marked element itself it would force a page break before the tab and leave the header on a standing page. */
+@page costs-landscape {
+  size: A4 landscape;
+}
+html:has(.costs-landscape) {
+  page: costs-landscape;
+}
+
 /* One row height for the warehouse grids (AppGrid), whatever the cells contain
    (the Shipments grid's documents-icon column sets it at 42px), so they line up the same. */
 .app-grid .ant-table-tbody > tr > td.ant-table-cell {

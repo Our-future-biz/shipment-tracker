@@ -33,6 +33,7 @@ import { getFieldValue, useShipmentMutations, type ShipmentItem } from "@/hooks/
 import { DetailCard, RoRow, makeStyleFor, type CommitFn } from "../ShipmentDetailContent";
 import { fmtNum, isDangerousShipment, shipmentWeightKg, withThousands } from "@/lib/cargo";
 import { formatDateTime } from "@/lib/date";
+import { foldIncludes } from "@/lib/fold";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import type { interfaces } from "@/lib/api/client";
 import { FileCell, CustomsPill, docPlural } from "./docsShared";
@@ -496,9 +497,9 @@ export function CustomsTab({
   // Memoised so the `?? []` fallback does not hand the memo below a new array
   // (and therefore a new dependency) on every render.
   const matching = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return attachments;
-    return attachments.filter((d) => (d.fileName ?? "").toLowerCase().includes(q));
+    if (!search.trim()) return attachments;
+    // Without the diacritics, as the Documents tab: "zadost" finds "Žádost.pdf".
+    return attachments.filter((d) => foldIncludes(d.fileName ?? "", search));
   }, [attachments, search]);
   // The search finds none of the files these lists hold, in any of them: said once, in the first card (SHP-1916).
   const tabGroups = customsTabGroups(isDangerousShipment(shipment), attachments.map((a) => a.documentType));

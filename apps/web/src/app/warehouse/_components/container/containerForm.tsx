@@ -6,9 +6,10 @@ import type { WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { ErrCode, isAPIError, type interfaces } from "@/lib/api/client";
 import { PACKINGS } from "@/app/warehouse/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { addBlocked, EQUIPMENT_TYPES } from "@/app/warehouse/_lib/containerPlan";
+import { addBlocked, cancelledFirstHouse, candidateCancelled, EQUIPMENT_TYPES } from "@/app/warehouse/_lib/containerPlan";
 import { sealShown } from "@/app/warehouse/_lib/containerSeam";
-import { RecordFormModal, type FieldDef } from "../tabs/shared";
+import { KEEP_OPEN, RecordFormModal, type FieldDef } from "../tabs/shared";
+import { CancelledConfirm } from "./CancelledConfirm";
 
 // The container's record form (Containers tab and the container page): register / details and the
 // unloading / loading schedule. The houses are managed on the container page (stuffing plan /
@@ -83,16 +84,18 @@ export function ContainerFormModal({
   // As the form was opened: the page reads the container again behind it, the typed fields stay (RecordFormModal).
   const [opened, setOpened] = useState(container);
   const [blind] = useState(() => sealEntry(container) !== "shown");
+  // A cancelled shipment's position becomes the first house only once the person confirms it: `answer` settles the save.
+  const [asking, setAsking] = useState<{ ref: string; answer: (yes: boolean) => void } | null>(null);
 
   // A new container's first house: positions that may go into it (either direction; the server
-  // takes the container's direction from the position when none is chosen).
+  // takes the container's direction from the position when none is chosen). A cancelled shipment's is marked.
   const positionOptions = useMemo(
     () =>
       movements
         .filter((m) => m.warehouseTaskId && (addBlocked(m, "Loading") === null || addBlocked(m, "Unloading") === null))
         .map((m) => ({
           value: m.id,
-          label: `${m.positionRef || m.gateRef}${m.customer ? ` — ${m.customer}` : ""} · ${m.visit === "výdej" ? TERMS.outbound : TERMS.inbound}`,
+          label: `${m.positionRef || m.gateRef}${m.customer ? ` — ${m.customer}` : ""} · ${m.visit === "výdej" ? TERMS.outbound : TERMS.inbound}${candidateCancelled({}, m) ? " · cancelled" : ""}`,
         })),
     [movements],
   );
@@ -155,37 +158,51 @@ export function ContainerFormModal({
         ]
       : [mczNumber ? `Made from master job ${mczNumber} — that link does not change here.` : ""];
 
+  const answer = (yes: boolean) => {
+    asking?.answer(yes);
+    setAsking(null);
+  };
+
   return (
-    <RecordFormModal<interfaces.WarehouseContainerInput>
-      open
-      title={container ? `Container ${container.number}` : "New container"}
-      note={notes.filter(Boolean).join(" ") || undefined}
-      fields={fields}
-      initial={container ? (blind ? { ...container, seal: "" } : container) : { direction: "Unloading", scheduleStatus: "Scheduled" }}
-      saving={saving}
-      onCancel={onClose}
-      onSubmit={async (values) => {
-        // A cleared first house means "no house yet".
-        if (!opened) return onSubmit("movementId" in values ? { ...values, movementId: values.movementId || null } : values);
-        const changes = containerChanges(opened, blind, values);
-        if (Object.keys(changes).length === 0) return;
-        try {
-          await onSubmit(changes);
-        } catch (e) {
-          // The refusal names the seal the container has now: the next save is judged against that one.
-          const now: unknown = isAPIError(e) && e.code === ErrCode.Aborted ? e.details?.seal : undefined;
-          if (typeof now === "string") setOpened({ ...opened, seal: now });
-          throw e;
-        }
-      }}
-      onDelete={onDelete}
-      // The first house sets the direction: outbound cargo is stripped from an import container,
-      // inbound cargo stuffed into an export one.
-      onValuesChange={(changed, set) => {
-        const m = changed.movementId ? movements.find((x) => x.id === changed.movementId) : undefined;
-        if (m) set({ direction: m.visit === "výdej" ? "Unloading" : "Loading" });
-      }}
-      okText={container ? "Save" : "Create"}
-    />
+    <>
+      <RecordFormModal<interfaces.WarehouseContainerInput>
+        open
+        title={container ? `Container ${container.number}` : "New container"}
+        note={notes.filter(Boolean).join(" ") || undefined}
+        fields={fields}
+        initial={container ? (blind ? { ...container, seal: "" } : container) : { direction: "Unloading", scheduleStatus: "Scheduled" }}
+        saving={saving}
+        onCancel={onClose}
+        onSubmit={async (values) => {
+          if (!opened) {
+            // A cleared first house means "no house yet".
+            const input = "movementId" in values ? { ...values, movementId: values.movementId || null } : values;
+            // Declined, nothing is saved and the form stays as typed.
+            const cancelled = cancelledFirstHouse(movements, input.movementId);
+            if (cancelled && !(await new Promise<boolean>((settle) => setAsking({ ref: cancelled, answer: settle })))) return KEEP_OPEN;
+            return onSubmit(input);
+          }
+          const changes = containerChanges(opened, blind, values);
+          if (Object.keys(changes).length === 0) return;
+          try {
+            await onSubmit(changes);
+          } catch (e) {
+            // The refusal names the seal the container has now: the next save is judged against that one.
+            const now: unknown = isAPIError(e) && e.code === ErrCode.Aborted ? e.details?.seal : undefined;
+            if (typeof now === "string") setOpened({ ...opened, seal: now });
+            throw e;
+          }
+        }}
+        onDelete={onDelete}
+        // The first house sets the direction: outbound cargo is stripped from an import container,
+        // inbound cargo stuffed into an export one.
+        onValuesChange={(changed, set) => {
+          const m = changed.movementId ? movements.find((x) => x.id === changed.movementId) : undefined;
+          if (m) set({ direction: m.visit === "výdej" ? "Unloading" : "Loading" });
+        }}
+        okText={container ? "Save" : "Create"}
+      />
+      <CancelledConfirm open={!!asking} refs={asking ? [asking.ref] : []} loading={false} onClose={() => answer(false)} onConfirm={() => answer(true)} />
+    </>
   );
 }

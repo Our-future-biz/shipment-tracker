@@ -32,6 +32,12 @@ describe("the steps of the page", () => {
     expect(view).toContain('if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump(target);');
   });
 
+  // Review of system-30: Delete sent no `unchangedSince`, so a master job a colleague changed meanwhile was deleted all the same.
+  it("delete the master job as it was shown when Delete was clicked", () => {
+    expect(view).toContain("setDeleting({ id: mj.id, unchangedSince: mj.updatedAt })");
+    expect(view).toContain("await deleteMasterJob.mutateAsync({ id, unchangedSince });");
+  });
+
   it("create one master job for a double click", () => {
     expect(view).toMatch(/if \(creatingOne\.current\) return;\s*creatingOne\.current = true;/);
   });

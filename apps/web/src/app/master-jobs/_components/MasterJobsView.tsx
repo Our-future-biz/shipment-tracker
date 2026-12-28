@@ -77,7 +77,8 @@ export function MasterJobsView() {
   const deleteMasterJob = useDeleteMasterJob();
   const updateMasterJob = useUpdateMasterJob();
   // The master job (its id) asked to be deleted, so the question never carries over to another one opened.
-  const [deleting, setDeleting] = useState<string | null>(null);
+  // The master job as the page showed it when Delete was clicked: the server refuses the delete once it has changed since.
+  const [deleting, setDeleting] = useState<{ id: string; unchangedSince: string } | null>(null);
   const detail = useMasterJob(openId);
   // The tab is in the URL, as on a shipment: a reload or a link opens it. MBL Details, the
   // first, is left out, so a master job opened from the list starts there.
@@ -136,9 +137,9 @@ export function MasterJobsView() {
   const mj = detail.masterJob;
 
   // Only an empty one is deleted: the server says what it still has.
-  const handleDelete = async (id: string, mczNumber: string) => {
+  const handleDelete = async ({ id, unchangedSince }: { id: string; unchangedSince: string }, mczNumber: string) => {
     try {
-      await deleteMasterJob.mutateAsync({ id });
+      await deleteMasterJob.mutateAsync({ id, unchangedSince });
       message.success(`${mczNumber} deleted`);
       if (stillOn(id)) replaceQuery(pathname, listParamsOf(window.location.search));
     } catch (err) {
@@ -199,7 +200,7 @@ export function MasterJobsView() {
           <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8">
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
-              <button type="button" className={BTN} onClick={() => setDeleting(mj.id)}>
+              <button type="button" className={BTN} onClick={() => setDeleting({ id: mj.id, unchangedSince: mj.updatedAt })}>
                 <DeleteOutlined />
                 Delete
               </button>
@@ -208,7 +209,7 @@ export function MasterJobsView() {
 
           {mj && (
             <ConfirmModal
-              open={deleting === mj.id}
+              open={deleting?.id === mj.id}
               danger
               title={`Delete ${mj.mczNumber}?`}
               description="Only an empty master job can be deleted: one with no shipments, costs, documents or warehouse containers. This cannot be undone."
@@ -219,7 +220,9 @@ export function MasterJobsView() {
               onClose={() => {
                 if (!deleteMasterJob.isPending) setDeleting(null);
               }}
-              onConfirm={() => void handleDelete(mj.id, mj.mczNumber)}
+              onConfirm={() => {
+                if (deleting) void handleDelete(deleting, mj.mczNumber);
+              }}
             />
           )}
 

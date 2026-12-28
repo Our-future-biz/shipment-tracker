@@ -121,3 +121,11 @@ export function invalidateAfterGateEvent(qc: QueryClient): Promise<unknown> {
     qc.invalidateQueries({ queryKey: managersCockpitKey }),
   ]);
 }
+
+/**
+ * After a write that may put a container's seal on its Master Job's line (a closed box's seal changed, its close, the
+ * seal sent back): the master jobs are marked old, not read at once - each is read again when it is next shown.
+ */
+export function afterSealToMasterJob(qc: QueryClient): Promise<void> {
+  return qc.invalidateQueries({ queryKey: ["master-jobs"], refetchType: "none" });
+}

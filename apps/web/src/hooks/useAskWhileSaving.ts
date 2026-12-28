@@ -5,11 +5,11 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isLeavingApp, savingScreens, typedChecks } from "@/lib/confirmLeave";
 import { sessionToken } from "@/lib/auth/pageSession";
 import { MASTER_JOB_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY } from "@/hooks/useMasterJobs";
-import { SHIPMENT_WRITE_KEY } from "@/hooks/useShipments";
+import { SHIPMENT_COSTS_WRITE_KEY, SHIPMENT_WRITE_KEY } from "@/hooks/useShipments";
 
 const SCREEN = "shipment-writes";
 /** The saves that wait for one another, and are lost while they wait when the page is closed. */
-const WAITING = [SHIPMENT_WRITE_KEY, MASTER_JOB_WRITE_KEY, MASTER_JOB_COSTS_WRITE_KEY];
+const WAITING = [SHIPMENT_WRITE_KEY, SHIPMENT_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY, MASTER_JOB_COSTS_WRITE_KEY];
 
 /**
  * Closing or reloading the page is asked about while `unsaved` says so; the end of the session names it too

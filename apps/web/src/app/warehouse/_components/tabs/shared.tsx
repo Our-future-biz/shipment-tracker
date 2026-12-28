@@ -185,6 +185,9 @@ export type FieldDef = {
   validate?: (value: string) => string | null;
 };
 
+/** What a form's onSubmit resolves with when it saved nothing on purpose (a confirmation it asked was declined): the form stays open as typed. */
+export const KEEP_OPEN = Symbol("keep the form open");
+
 // Create / edit form for a warehouse record, laid out in two columns with optional sections.
 export function RecordFormModal<V extends object>({
   open,
@@ -243,7 +246,7 @@ export function RecordFormModal<V extends object>({
     ) as V;
     setError("");
     try {
-      await onSubmit(cleaned);
+      if ((await onSubmit(cleaned)) === KEEP_OPEN) return;
       onCancel();
     } catch (e) {
       const msg = errorMessage(e, "Failed to save");

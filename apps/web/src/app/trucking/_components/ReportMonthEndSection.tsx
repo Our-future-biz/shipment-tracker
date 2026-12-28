@@ -138,7 +138,7 @@ const MonthEnd = ({ asked }: { asked: string | null }) => {
                           <span className={REF}>{accrualCarriedText(a)}</span>
                           {a.internal && <span className={`ml-1 ${HINT}`}>(internal)</span>}
                         </td>
-                        <td className={`${TD} whitespace-nowrap ${a.invoice ? "text-amber-700" : "text-slate-500"}`}>{accrualInvoiceText(a.invoice)}</td>
+                        <td className={`${TD} whitespace-nowrap ${a.invoice ? "!text-amber-700" : "!text-slate-500"}`}>{accrualInvoiceText(a.invoice)}</td>
                         {m.closed && <td className={`${TD} whitespace-nowrap ${a.now === "SETTLED" ? "!text-emerald-700" : ""}`}>{accrualNowText(a.now)}</td>}
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatMoney(a.amount, a.currency)}</td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{czk(a.amountCzk)}</td>
@@ -244,7 +244,7 @@ const MonthEnd = ({ asked }: { asked: string | null }) => {
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{percentText(w.onTimePercent)}</td>
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{w.sellCzk ? czk(w.sellCzk) : "—"}</td>
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{w.costCzk ? czk(w.costCzk) : "—"}</td>
-                    <td className={`${TD} text-right tabular-nums ${w.marginCzk < 0 ? "text-red-600" : ""}`}>{w.sellCzk || w.costCzk ? czk(w.marginCzk) : "—"}</td>
+                    <td className={`${TD} text-right tabular-nums ${w.marginCzk < 0 ? "!text-red-600" : ""}`}>{w.sellCzk || w.costCzk ? czk(w.marginCzk) : "—"}</td>
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{percentText(w.marginPercent)}</td>
                   </tr>
                 ))}
