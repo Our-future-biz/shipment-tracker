@@ -25,6 +25,8 @@ import {
   type ContainerLine,
   PACK_TYPE_OPTIONS,
   numberInput,
+  settledGrossWeight,
+  WEIGHT_READ_KEY,
 } from "@/lib/cargo";
 
 // A new row gets its id here, so every save names it and the server keeps that id
@@ -88,6 +90,22 @@ export function containersTyped(rows: ContainerLine[], base: ContainerLine[]): b
   return rows.some((r) => {
     const was = known.get(r.id);
     return was ? !sameFields(r, was) : !isBlankContainer(r);
+  });
+}
+
+/**
+ * The list a save sends. A container number not finished yet holds back only itself: its row goes with the
+ * number it had in the containers the page knows (`base`), and a new row waits until its number is finished.
+ * It used to hold back the whole list, so a seal typed in another row looked saved and was lost.
+ * A saved row stays in the list even when emptied, so clearing a number never deletes the container (and its
+ * cargo); only a row never saved and never typed into is left out.
+ */
+export function containersToSave(rows: ContainerLine[], base: ContainerLine[], savedIds: ReadonlySet<string | undefined>): ContainerLine[] {
+  const known = new Map(base.map((c) => [c.id, c]));
+  return rows.flatMap((r) => {
+    if (isValidContainerNumber(r.containerNumber)) return !isBlankContainer(r) || savedIds.has(r.id) ? [r] : [];
+    const was = known.get(r.id);
+    return was ? [{ ...r, containerNumber: was.containerNumber }] : [];
   });
 }
 
@@ -210,15 +228,11 @@ export function ContainerDetailsTab({
     }
   });
 
-  // Nothing is saved while any row holds a container number of the wrong shape.
-  // Sends the non-blank rows unless that exact list was just sent. A refused save is
+  // Sends the rows (containersToSave) unless that exact list was just sent. A refused save is
   // reported by the caller; the saved list then shows again (effect above).
   const save = (list: ContainerLine[]) => {
-    if (!list.every((r) => isValidContainerNumber(r.containerNumber))) return;
-    // A saved row stays in the list even when emptied, so clearing a number never deletes
-    // the container (and its cargo); only a row never saved and never typed into is left out.
     const savedNow = new Set((shipmentRef.current.containers ?? []).map((c) => c.id));
-    const payload = list.filter((r) => !isBlankContainer(r) || savedNow.has(r.id));
+    const payload = containersToSave(list, baseContainers.current, savedNow);
     const key = JSON.stringify(payload);
     if (key === lastSent.current) return;
     lastSent.current = key;
@@ -231,16 +245,34 @@ export function ContainerDetailsTab({
       setTimeout(() => resync(true, refusedIds), 50);
     });
   };
-  const persist = () => save(rowsRef.current);
+  // Rows (by id) whose Gross Weight was typed since the last save, with what it held before: only those are read
+  // again, never a stored weight (settledGrossWeight).
+  const typedWeights = useRef(new Map<string | undefined, string>());
+  const settleWeights = () => {
+    const next = rowsRef.current.map((r) => {
+      const settled = typedWeights.current.has(r.id) ? settledGrossWeight(r.grossWeight, typedWeights.current.get(r.id)) : null;
+      if (!settled) return r;
+      messageApi.warning({ key: WEIGHT_READ_KEY, content: settled.said });
+      return settled.weight === r.grossWeight ? r : { ...r, grossWeight: settled.weight };
+    });
+    typedWeights.current.clear();
+    if (next.every((r, i) => r === rowsRef.current[i])) return;
+    rowsRef.current = next;
+    setRows(next);
+  };
+  const persist = () => {
+    settleWeights();
+    save(rowsRef.current);
+  };
   const sayInvalid = (typed: string) =>
     messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`);
-  // The browser's Back with a number not finished: nothing can be saved, so it is said, as leaving its field would.
+  // The browser's Back with a number not finished: the rest is saved and the number is said, as leaving its field would.
   useKeepTyped(
     () => containersTyped(rowsRef.current, baseContainers.current),
     () => {
       const unfinished = rowsRef.current.find((r) => !isValidContainerNumber(r.containerNumber));
+      persist();
       if (unfinished) sayInvalid(unfinished.containerNumber);
-      else persist();
     },
   );
   const patch = (i: number, p: Partial<ContainerLine>) => {
@@ -285,8 +317,7 @@ export function ContainerDetailsTab({
   };
   // Deleting the last remaining row just clears it (reference-UI behavior); the
   // backend cascades the removed container's cargo lines.
-  // While another row holds an unfinished number nothing can be saved, so the delete
-  // waits too rather than vanishing here but staying on the server.
+  // While another row holds an unfinished number the delete waits until it is finished or cleared.
   const remove = (i: number) => {
     const filtered = rowsRef.current.filter((_, j) => j !== i);
     const bad = filtered.find((r) => !isValidContainerNumber(r.containerNumber));
@@ -526,7 +557,10 @@ export function ContainerDetailsTab({
                     className="text-center"
                     value={c.grossWeight}
                     inputMode="decimal"
-                    onChange={(e) => patch(i, { grossWeight: numberInput(e.target.value) })}
+                    onChange={(e) => {
+                      if (!typedWeights.current.has(c.id)) typedWeights.current.set(c.id, c.grossWeight);
+                      patch(i, { grossWeight: numberInput(e.target.value) });
+                    }}
                     onBlur={persist}
                   />
                   <Input

@@ -29,6 +29,9 @@ import {
   containerType,
   NOT_STACKABLE,
   numberInput,
+  readAsDecimal,
+  settledGrossWeight,
+  twoWayWeight,
   STACKABLE,
   shipmentStackability,
   shipmentWeightKg,
@@ -140,6 +143,30 @@ describe("numberInput", () => {
     expect(numberInput("12345", false, 4)).toBe("1234");
     expect(numberInput("99999.5", true, 4)).toBe("9999.5");
     expect(numberInput("1234", true, 4)).toBe("1234");
+  });
+});
+
+describe("twoWayWeight", () => {
+  it("finds a weight that reads as thousands or as decimals, and how to type each", () => {
+    expect(twoWayWeight(numberInput("24,500"))).toEqual({ thousands: "24500", decimal: "24.5" });
+    expect(twoWayWeight(numberInput("24.500"))).toEqual({ thousands: "24500", decimal: "24.5" });
+    expect(twoWayWeight("1.234")).toEqual({ thousands: "1234", decimal: "1.2340" });
+    // What the message says to type is taken as it is.
+    expect(twoWayWeight("24.5")).toBeNull();
+    expect(twoWayWeight("1.2340")).toBeNull();
+  });
+  it("leaves a weight that reads one way only", () => {
+    expect(["", "24500", "24.50", "0.500", "1152.125", "24."].map(twoWayWeight)).toEqual([null, null, null, null, null, null]);
+  });
+  it("reads a gross weight as thousands, and says so with what to type instead", () => {
+    expect(settledGrossWeight("24.500", "")).toEqual({ weight: "24500", said: "Gross weight read as 24,500 kg. If you meant 24.5 kg, type 24.5" });
+    expect(settledGrossWeight("24.5", "")).toBeNull();
+  });
+  it("keeps a gross weight that is put back as it was, and says how it reads", () => {
+    expect(settledGrossWeight("850.125", "850.125")).toEqual({ weight: "850.125", said: "Gross weight read as 850.125 kg. If you meant 850,125 kg, type 850125" });
+  });
+  it("only says how a weight per piece reads", () => {
+    expect(readAsDecimal("Weight per piece", { thousands: "1234", decimal: "1.2340" })).toBe("Weight per piece read as 1.234 kg. If you meant 1,234 kg, type 1234");
   });
 });
 

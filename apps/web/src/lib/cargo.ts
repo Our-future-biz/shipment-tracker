@@ -195,6 +195,37 @@ export function numberInput(v: string, decimals = true, maxDigits = Infinity): s
   return rest.length ? `${w}.${rest.join("")}` : w;
 }
 
+/**
+ * A weight typed as up to three digits, one separator and three more ("24,500"; the box shows 24.500) says
+ * two things: 24 500 kg, as a Bill of Lading and the app's own totals write it, or 24.5 kg. Returns both as
+ * plain numbers, null for a weight that reads one way only. Asked once the field is left, never key by key.
+ */
+export function twoWayWeight(typed: string): { thousands: string; decimal: string } | null {
+  if (!/^[1-9]\d{0,2}\.\d{3}$/.test(typed)) return null;
+  const decimal = String(Number(typed));
+  // Three real decimals would read as thousands again: one more digit makes them plain.
+  return { thousands: typed.replace(".", ""), decimal: /\.\d{3}$/.test(decimal) ? `${decimal}0` : decimal };
+}
+
+/** One message on screen for all of these: the newest takes the last one's place, so a table of weights typed one after another does not pile them up. */
+export const WEIGHT_READ_KEY = "weight-read";
+
+/** Said when a weight that reads two ways is left as decimals: what it is, and how to type the other one. */
+export const readAsDecimal = (what: "Gross weight" | "Weight per piece", w: { thousands: string; decimal: string }): string =>
+  `${what} read as ${Number(w.decimal)} kg. If you meant ${withThousands(w.thousands)} kg, type ${w.thousands}`;
+
+/**
+ * A gross weight once its field is left: what it is saved as and what to tell the user, null when it reads one
+ * way only. `before` is what the field held when typing began: the same text put back is the weight that was
+ * there (850.125 opened and left as it was), so it stays and is only said; any other is read as thousands.
+ */
+export function settledGrossWeight(typed: string, before: string | undefined): { weight: string; said: string } | null {
+  const w = twoWayWeight(typed);
+  if (!w) return null;
+  if (typed === before) return { weight: typed, said: readAsDecimal("Gross weight", w) };
+  return { weight: w.thousands, said: `Gross weight read as ${withThousands(w.thousands)} kg. If you meant ${Number(w.decimal)} kg, type ${w.decimal}` };
+}
+
 // "All pieces" in Cargo Details: weight and volume typed for all the pieces of a dimension line are
 // stored per piece. A line without pieces has no totals - there is nothing to share one over - so
 // its pieces count 0, as the totals row and the server count them.

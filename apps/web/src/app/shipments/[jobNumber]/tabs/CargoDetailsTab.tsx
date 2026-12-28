@@ -22,6 +22,7 @@ import { isAirFreight } from "@/lib/chargeBasis";
 import { ADD_BTN, CARD, EMPTY, EMPTY_STATE, HINT, LABEL_TEXT } from "@/styles/ui";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
+import { useMessages } from "@/lib/toast";
 import { useOpenRows } from "@/hooks/useOpenRows";
 import { useIsMutating } from "@tanstack/react-query";
 import {
@@ -33,6 +34,10 @@ import {
   num,
   fmtNum,
   numberInput,
+  readAsDecimal,
+  settledGrossWeight,
+  twoWayWeight,
+  WEIGHT_READ_KEY,
   piecesOf,
   perPieceText,
   totalText,
@@ -436,8 +441,49 @@ export function CargoDetailsTab({
       if (dimsSaving.current === saving) dimsSaving.current = null;
     });
   };
-  const persistItems = () => sendItems(itemsRef.current);
-  const persistDims = () => sendDims(dimsRef.current);
+  const messageApi = useMessages();
+  // Weights typed since the last save, by row key: only those are read again, never a stored one. A Description
+  // line's gross weight with what it held before (settledGrossWeight), a Dimensions line's with what was typed.
+  const typedItemWeights = useRef(new Map<string, string>());
+  const typedDimWeights = useRef(new Map<string, { per: "piece" | "total"; text: string }>());
+  const persistItems = () => {
+    const next = itemsRef.current.map((l) => {
+      const settled = typedItemWeights.current.has(rowKey(l)) ? settledGrossWeight(l.grossWeight, typedItemWeights.current.get(rowKey(l))) : null;
+      if (!settled) return l;
+      messageApi.warning({ key: WEIGHT_READ_KEY, content: settled.said });
+      return settled.weight === l.grossWeight ? l : { ...l, grossWeight: settled.weight };
+    });
+    typedItemWeights.current.clear();
+    if (next.some((l, i) => l !== itemsRef.current[i])) {
+      itemsRef.current = next;
+      setItems(next);
+    }
+    sendItems(next);
+  };
+  const persistDims = () => {
+    const next = dimsRef.current.map((l) => {
+      const typed = typedDimWeights.current.get(rowKey(l));
+      if (!typed) return l;
+      // One small piece may well weigh 1.234 kg: it is said, not changed. All of a line together is a gross weight.
+      if (typed.per === "piece") {
+        const two = twoWayWeight(typed.text);
+        if (!two) return l;
+        messageApi.warning({ key: WEIGHT_READ_KEY, content: readAsDecimal("Weight per piece", two) });
+        return l;
+      }
+      // A stored total is shown to two decimals at most, so one that reads two ways was always typed.
+      const settled = settledGrossWeight(typed.text, undefined);
+      if (!settled) return l;
+      messageApi.warning({ key: WEIGHT_READ_KEY, content: settled.said });
+      return { ...l, weightPerPcKg: perPieceText(num(settled.weight), piecesOf(l)) };
+    });
+    typedDimWeights.current.clear();
+    if (next.some((l, i) => l !== dimsRef.current[i])) {
+      dimsRef.current = next;
+      setDims(next);
+    }
+    sendDims(next);
+  };
   // A line open with something in it that leaving its field would save.
   const typedInItems = () => openRef.current.items.size > 0 && itemsKey(itemsRef.current) !== sentItems.current;
   const typedInDims = () => openRef.current.dims.size > 0 && dimsTyped(dimsRef.current, { sent: sentDims.current, base: baseDims.current });
@@ -478,6 +524,7 @@ export function CargoDetailsTab({
     const pieces = piecesOf(line);
     if (!pieces) return;
     setTypedTotals((t) => ({ ...t, [rowKey(line)]: { ...t[rowKey(line)], [field]: text } }));
+    if (field === "kg") typedDimWeights.current.set(rowKey(line), { per: "total", text });
     const share = perPieceText(num(text), pieces);
     patchDim(idx, field === "kg" ? { weightPerPcKg: share } : { volumePerPcM3: share });
   };
@@ -921,7 +968,11 @@ export function CargoDetailsTab({
                             onBlur={() => leaveTotal(l)}
                           />
                         ) : (
-                          <Input size="small" className={EDIT_FIELD} aria-label="Weight per piece (kg)" inputMode="decimal" value={l.weightPerPcKg} onChange={(e) => patchDim(idx, { weightPerPcKg: numberInput(e.target.value, true, 5) })} onBlur={persistDims} />
+                          <Input size="small" className={EDIT_FIELD} aria-label="Weight per piece (kg)" inputMode="decimal" value={l.weightPerPcKg} onChange={(e) => {
+                            const text = numberInput(e.target.value, true, 5);
+                            typedDimWeights.current.set(rowKey(l), { per: "piece", text });
+                            patchDim(idx, { weightPerPcKg: text });
+                          }} onBlur={persistDims} />
                         )}
                       </div>
                       {/* Worked out from the sizes, so plain text as in the read row; without all three it is typed (at most 4 digits before the point). */}
@@ -1086,7 +1137,10 @@ export function CargoDetailsTab({
                       onBlur={persistItems}
                     />
                     {/* Numbers only: digits and one decimal point. */}
-                    <Input size="small" className="text-center" aria-label="Gross weight (kg)" value={l.grossWeight} inputMode="decimal" onChange={(e) => patchItem(idx, { grossWeight: numberInput(e.target.value) })} onBlur={persistItems} />
+                    <Input size="small" className="text-center" aria-label="Gross weight (kg)" value={l.grossWeight} inputMode="decimal" onChange={(e) => {
+                        if (!typedItemWeights.current.has(rowKey(l))) typedItemWeights.current.set(rowKey(l), l.grossWeight);
+                        patchItem(idx, { grossWeight: numberInput(e.target.value) });
+                      }} onBlur={persistItems} />
                     <Input size="small" className="text-center" aria-label="Line value" value={l.commercialInvoiceValue} placeholder="12 500" inputMode="decimal" onChange={(e) => patchItem(idx, { commercialInvoiceValue: numberInput(e.target.value) })} onBlur={persistItems} />
                     {/* Picked from the list only, found by code or name: "eu" typed behind the USD there was saved as "USDEU" (SHP-0736). */}
                     <SearchSelect<string, (typeof CURRENCY_OPTIONS)[number]>
