@@ -58,6 +58,34 @@ const asReadOf = (read: RealCostAsRead | undefined) =>
       ]
     : [];
 
+/** What runs first in a line's write, in its transaction: the approval its supplier invoice loses by it (services/supplierInvoice beforeLineChange). */
+export type BeforeLineWrite = (tx: Tx) => Promise<void>;
+
+/** A write that wrote nothing it was asked for, and what it answers then (writtenOrRolledBack). */
+class NothingWritten extends Error {
+  constructor(readonly answer: unknown) {
+    super("nothing written");
+  }
+}
+
+/**
+ * `work` in a transaction of its own. When `written` says its answer wrote nothing it was asked for - a line changed
+ * meanwhile or gone, a copy replaced, a repeat - it is rolled back, with what ran in it first (an approval taken back,
+ * BeforeLineWrite), and that answer is given all the same; otherwise it all commits.
+ */
+async function writtenOrRolledBack<T>(work: (tx: Tx) => Promise<T>, written: (answer: T) => boolean): Promise<T> {
+  try {
+    return await db.transaction(async (tx) => {
+      const answer = await work(tx);
+      if (!written(answer)) throw new NothingWritten(answer);
+      return answer;
+    });
+  } catch (err) {
+    if (err instanceof NothingWritten) return err.answer as T;
+    throw err;
+  }
+}
+
 // Rows entered in Costs Breakdown itself (not pushed by Trucking, not a master job's share).
 const ENTERED_HERE = [isNull(t.sourceTruckingRef), isNull(t.sourceMasterJobRef)];
 
@@ -250,18 +278,20 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   /**
    * A line added by hand, under the shipment's billing-currency lock (shared): a currency following a new customer
    * waits for it. `values.id`, the page's own key of a line it adds, answers the line added the first time when sent
-   * again after a lost answer (fault 293); null when the shipment has no live line of that id.
+   * again after a lost answer (fault 293); null when the shipment has no live line of that id - rolled back then, with
+   * what `before` did (it runs after the lock, before the first row: the one lock order, billingCurrencyLock.repository).
    */
-  async addLine(companyId: string, values: InsertForCompany<typeof t>): Promise<InvoiceCostRecord | null> {
-    return db.transaction(async (tx) => {
+  async addLine(companyId: string, values: InsertForCompany<typeof t>, before?: BeforeLineWrite): Promise<InvoiceCostRecord | null> {
+    return writtenOrRolledBack(async (tx) => {
       await billingCurrencyLock(tx, companyId, values.shipmentId, "shared");
+      await before?.(tx);
       const insert = tx.insert(t).values({ ...values, companyId });
       if (!values.id) return (await insert.returning())[0]!;
       const [row] = await insert.onConflictDoNothing({ target: t.id }).returning();
       if (row) return row;
       const [added] = await tx.select().from(t).where(lineOf(values.id, companyId, values.shipmentId)).limit(1);
       return added ?? null;
-    });
+    }, (row) => !!row);
   }
 
   /** A live line of the shipment that may be written here (not one of Trucking's), or null. */
@@ -293,6 +323,26 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return row ?? null;
   }
 
+  /**
+   * updateLine in a transaction of its own that runs `before` first: the approval the line's supplier invoice loses by
+   * the change (services/supplierInvoice beforeLineChange). A line not written - changed meanwhile, or gone - rolls that
+   * back too and answers null; one written commits both.
+   */
+  async updateLineAfter(
+    id: string,
+    companyId: string,
+    shipmentId: string,
+    data: Partial<NewInvoiceCostRecord>,
+    receivedStamp: Date | undefined,
+    realCostAsRead: RealCostAsRead | undefined,
+    before: BeforeLineWrite,
+  ): Promise<InvoiceCostRecord | null> {
+    return writtenOrRolledBack(async (tx) => {
+      await before(tx);
+      return this.updateLine(id, companyId, shipmentId, data, receivedStamp, realCostAsRead, tx);
+    }, (row) => !!row);
+  }
+
   /** A line of the shipment deleted here (not one of Trucking's or a master job's), or null. */
   async findDeletedLine(id: string, companyId: string, shipmentId: string): Promise<InvoiceCostRecord | null> {
     const [row] = await this.db.select().from(t).where(deletedLineOf(id, companyId, shipmentId)).limit(1);
@@ -302,19 +352,22 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   /**
    * Brings a deleted line back as it was, at `sortOrder` when given - under the shipment's billing-currency lock
    * (shared), as a line added. "replaced": a quote was copied since the line's own copy, and its lines took its place.
+   * `before` runs after the locks, before the first row; "replaced", or no deleted line to bring back (null), rolls back
+   * what it did.
    */
-  async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number): Promise<InvoiceCostRecord | "replaced" | null> {
-    return db.transaction(async (tx) => {
+  async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number, before?: BeforeLineWrite): Promise<InvoiceCostRecord | "replaced" | null> {
+    return writtenOrRolledBack(async (tx): Promise<InvoiceCostRecord | "replaced" | null> => {
       await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await importQuoteLock(tx, shipmentId);
-      if (await replacedByLaterCopy(tx, t, id, companyId, shipmentId)) return "replaced" as const;
+      await before?.(tx);
+      if (await replacedByLaterCopy(tx, t, id, companyId, shipmentId)) return "replaced";
       const [row] = await tx
         .update(t)
         .set({ deletedAt: null, updatedAt: new Date(), ...(sortOrder === undefined ? {} : { sortOrder }) })
         .where(deletedLineOf(id, companyId, shipmentId))
         .returning();
       return row ?? null;
-    });
+    }, (row) => !!row && row !== "replaced");
   }
 
   async softDeleteLine(id: string, companyId: string, shipmentId: string): Promise<boolean> {
@@ -386,7 +439,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * twice. With `fillEstimates` a row's real cost goes onto the open estimate row of its shipment and
    * charge (openEstimateRows); any other is a new row after the shipment's own lines. Every row written
    * is marked postedFromLines. Answers, per row, whether it went onto an estimate. The shipments'
-   * billing-currency locks (shared) come before those, and the invoice number's own lock first of all.
+   * billing-currency locks (shared) come before those, and the invoice number's own lock first of all. `before` runs
+   * once they are held, before `check` and the first row; a repeat rolls back what it did.
    */
   async addInvoiceRows(
     companyId: string,
@@ -403,13 +457,16 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       received?: boolean;
       /** It is a credit note: only another credit of the number repeats it (lib/invoiceLines isSameDocument) */
       creditNote?: boolean;
+      /** The approval of the invoice the rows come to, taken back in their transaction (BeforeLineWrite) */
+      before?: BeforeLineWrite;
     },
   ): Promise<"repeated" | { ontoEstimate: boolean[] }> {
-    return this.db.transaction(async (tx) => {
+    return writtenOrRolledBack(async (tx): Promise<"repeated" | { ontoEstimate: boolean[] }> => {
       const shipmentIds = [...new Set(rows.map((r) => r.shipmentId))].sort();
       await supplierInvoiceNumberLock(tx, companyId, invoiceNumber);
       for (const id of shipmentIds) await billingCurrencyLock(tx, companyId, id, "shared");
       for (const id of shipmentIds) await truckingLinesLock(tx, id);
+      await opts.before?.(tx);
       await opts.check();
       if (!opts.allowRepeat) {
         const earlier = new Set((await this.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber, tx)).filter((r) => isSameDocument(r, opts.creditNote === true)).map((r) => `${r.shipmentId} ${r.category}`));
@@ -470,7 +527,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
         await tx.insert(t).values(values);
       }
       return { ontoEstimate };
-    });
+    }, (answer) => answer !== "repeated");
   }
 
   /**

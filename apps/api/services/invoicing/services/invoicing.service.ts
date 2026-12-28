@@ -37,7 +37,7 @@ import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines } from "../li
 import { qtyOrOne } from "../lib/invoiceCalc";
 import { supplierInvoiceRepository, type NumberedLine } from "../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "./supplierInvoice.service";
-import { invoiceCostRepository, type RealCostAsRead } from "../repositories/invoiceCost.repository";
+import { invoiceCostRepository, type BeforeLineWrite, type RealCostAsRead } from "../repositories/invoiceCost.repository";
 import { additionalChargeRepository } from "../repositories/additionalCharge.repository";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
 import { billingOverrideRepository } from "../repositories/billingOverride.repository";
@@ -550,9 +550,11 @@ class InvoicingService {
     await assertShipmentExists(shipmentId);
     await assertSupplierCompany(changes.supplierCustomerId, null);
     if (setsEstimate(values) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
-    // A line with a number joins its supplier invoice: not a paid one, and an approved one is approved again.
-    await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, values);
-    const created = await invoiceCostRepository.addLine(companyId, values);
+    // A line with a number joins its supplier invoice: not a paid one, and an approved one is approved again - in the
+    // line's own write, so a line not added (sent again for a line deleted since) keeps the approval.
+    const created = await invoiceCostRepository.addLine(companyId, values, (tx) =>
+      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, values, undefined, tx),
+    );
     if (!created) throw APIError.alreadyExists(LINE_GONE);
     return this.matched(created, companyId, actorUserId, "typed");
   }
@@ -611,13 +613,15 @@ class InvoicingService {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: its category, description and estimate stay as the quote has them`);
     }
     if (!current.sourceQuoteNumber && setsEstimate(changes) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
-    // A line of a supplier invoice (Accounts Payable): paid for the whole invoice there, kept as paid once it is.
-    await supplierInvoiceService.beforeLineChange(
+    // A line of a supplier invoice (Accounts Payable): paid for the whole invoice there, kept as paid once it is. What it
+    // refuses is refused here, first; an approval it takes back is taken back in the write's own transaction below, so a
+    // write refused as changed meanwhile keeps it, and one that goes through never leaves the invoice approved unseen.
+    const asked = [
       { companyID: companyId, userID: actorUserId },
       current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1],
       { ...changes, ...unlinkOnVendorChange(current, changes) },
-      keepDecided ? { keepDecided: true } : undefined,
-    );
+    ] as const;
+    await supplierInvoiceService.beforeLineChange(...asked, { ...(keepDecided ? { keepDecided: true } : {}), checkOnly: true });
     const now = new Date();
     const receipt = receiptChanges(current, changes, now, businessDay(now), await payer(changes, actorUserId));
     // Ticking Received is stamped by the database, from the row as it is when written: the line read above may
@@ -637,7 +641,9 @@ class InvoicingService {
     const condition = asRead || lineCondition || openInvoiceId ? { ...asRead, ...lineCondition, ...(openInvoiceId ? { openInvoiceId } : {}) } : undefined;
     let row: InvoiceCostRecord | null;
     try {
-      row = await invoiceCostRepository.updateLine(id, companyId, shipmentId, { ...changes, ...unlinkOnVendorChange(current, changes), ...receipt }, stamp, condition);
+      row = await invoiceCostRepository.updateLineAfter(id, companyId, shipmentId, { ...changes, ...unlinkOnVendorChange(current, changes), ...receipt }, stamp, condition, (tx) =>
+        supplierInvoiceService.beforeLineChange(...asked, keepDecided ? { keepDecided: true } : undefined, tx),
+      );
     } catch (err) {
       // The database refused a paid day on a line someone unticked Received on meanwhile.
       if (constraintOf(err) === "invoice_cost_paid_check") throw APIError.failedPrecondition("Its invoice is no longer ticked Received: reload, then mark it paid again");
@@ -676,9 +682,11 @@ class InvoicingService {
     const deleted = await invoiceCostRepository.findDeletedLine(id, companyId, shipmentId);
     if (!deleted) throw APIError.notFound("Deleted buying cost not found");
     if (!deleted.sourceQuoteNumber && setsEstimate(deleted) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
-    // Back onto its invoice: not a paid one (it would bill more than was paid), an approved one is approved again.
-    await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, { ...deleted, supplierInvoiceId: null });
-    const row = await invoiceCostRepository.restoreLine(id, companyId, shipmentId, sortOrder);
+    // Back onto its invoice: not a paid one (it would bill more than was paid), an approved one is approved again - in
+    // the line's own write, so a line not brought back (replaced by a later copy, or back already) keeps the approval.
+    const row = await invoiceCostRepository.restoreLine(id, companyId, shipmentId, sortOrder, (tx) =>
+      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, { ...deleted, supplierInvoiceId: null }, undefined, tx),
+    );
     if (row === "replaced") throw APIError.failedPrecondition("This line was replaced by another copy of a quote: bringing it back would count its cost twice");
     if (!row) throw APIError.notFound("Deleted buying cost not found");
     return this.matched(row, companyId, actorUserId, "typed");
@@ -711,12 +719,13 @@ class InvoicingService {
     if (billed && (changes.estAmount !== undefined || changes.estCurrency !== undefined)) throw APIError.failedPrecondition(BILLED);
     // Checked again under the shipment's trucking-lines lock, so a Trucking push running at the
     // same moment can't slip its line in between the check and this write.
-    return truckingLinesRepository.withShipmentLock(companyId, shipmentId, async () => {
+    return truckingLinesRepository.withShipmentLock(companyId, shipmentId, async (tx) => {
       await assertNotKeptByTrucking(companyId, [shipmentId], code);
       const plan = await this.planCost(shipmentId, companyId, code, changes, billed, opts.replace === true);
-      await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, plan.line, plan.write);
-      // withShipmentLock holds the billing-currency lock already: a plain insert, which asks for none of its own.
-      return this.writeCost(companyId, plan);
+      // An approval is taken back in the lock's transaction, after its locks: a write that then fails keeps it.
+      await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, plan.line, plan.write, undefined, tx);
+      // withShipmentLock holds the billing-currency lock already: a plain write in its transaction, which asks for none of its own.
+      return this.writeCost(companyId, plan, tx);
     }).then((row) => this.matched(row, companyId, actorUserId, "reading"));
   }
 
@@ -863,9 +872,10 @@ class InvoicingService {
         if (supplierCustomerId) Object.assign(changes, { supplierCustomerId, received: true });
         plans.push(await this.planCost(l.shipmentId, companyId, code, changes, l.billed, overwrite.has(l.shipmentId)));
       }
-      // What Accounts Payable refuses for one part refuses them all, before any approval is taken back.
+      // What Accounts Payable refuses for one part refuses them all, before any approval is taken back; the approvals
+      // are taken back in the parts' transaction, so a part that fails keeps them all.
       for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write, { checkOnly: true });
-      for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write);
+      for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write, undefined, tx);
       for (const p of plans) await this.writeCost(companyId, p, tx);
       return lines;
     }, input.invoiceNumber);
@@ -955,13 +965,16 @@ class InvoicingService {
     if (earlier.size && rows.some((r) => earlier.has(key(r))) && !input.allowRepeat) throw repeatedRefusal();
     // Refused before Accounts Payable is touched, so a post that writes nothing takes no approval back.
     if (bookedElsewhere.length && !input.allowRepeat) throw elsewhereRefusal(bookedElsewhere);
-    // Not onto a paid invoice, whatever is allowed; an approved one is approved again (D8, D11).
-    await supplierInvoiceService.beforeLineChange(
-      { companyID: companyId, userID: actorUserId },
-      { supplierInvoiceId: null, shipmentId: shipmentIds[0] ?? "" },
-      { invoiceNumber, vendor: input.vendor ?? "", supplierCustomerId },
-      { creditNote },
-    );
+    // Not onto a paid invoice, whatever is allowed; an approved one is approved again (D8, D11) - in the rows' own
+    // transaction once its locks are held, before what is checked again there: a post refused there keeps the approval.
+    const before: BeforeLineWrite = (tx) =>
+      supplierInvoiceService.beforeLineChange(
+        { companyID: companyId, userID: actorUserId },
+        { supplierInvoiceId: null, shipmentId: shipmentIds[0] ?? "" },
+        { invoiceNumber, vendor: input.vendor ?? "", supplierCustomerId },
+        { creditNote },
+        tx,
+      );
     // Both checked again under the locks: another post of the invoice may have been written meanwhile.
     const check = async () => {
       await kept();
@@ -973,7 +986,7 @@ class InvoicingService {
       companyId,
       invoiceNumber,
       rows.map((r) => ({ shipmentId: r.shipmentId, category: r.category, description: r.description, realAmount: r.amount, realCurrency: r.currency })),
-      { vendor: input.vendor?.trim() ?? "", fillEstimates: !creditNote, allowRepeat: input.allowRepeat === true, check, supplierCustomerId, received: true, creditNote },
+      { vendor: input.vendor?.trim() ?? "", fillEstimates: !creditNote, allowRepeat: input.allowRepeat === true, check, supplierCustomerId, received: true, creditNote, before },
     );
     if (written === "repeated") throw repeatedRefusal();
     // Booked on Accounts Payable (D6): the invoice record takes what was read of the document as a whole.

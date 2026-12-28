@@ -115,8 +115,9 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         rows.push(row);
         return row;
       },
-      // A line added by hand: the same row, its lock aside (repositories tests).
-      async addLine(companyId: string, values: Partial<Row>) {
+      // A line added by hand: the same row, its lock aside (repositories tests); Accounts Payable's hook first in its write.
+      async addLine(companyId: string, values: Partial<Row>, before?: (tx: unknown) => Promise<void>) {
+        await before?.(TX);
         return this.createForCompany(companyId, values);
       },
       async findByCategory(shipmentId: string, companyId: string, category: string) {
@@ -163,10 +164,24 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         Object.assign(row, data, receivedStamp ? { receivedAt } : {});
         return stamped(before, row);
       },
+      // The write in its own transaction, Accounts Payable's hook first in it (what the hook takes back is the repository's to roll back).
+      async updateLineAfter(
+        id: string,
+        companyId: string,
+        shipmentId: string,
+        data: Partial<Row>,
+        receivedStamp: Date | undefined,
+        asRead: Partial<Pick<Row, "realQty" | "realAmount" | "realCurrency">> & { openInvoiceId?: string },
+        before: (tx: unknown) => Promise<void>,
+      ) {
+        await before(TX);
+        return this.updateLine(id, companyId, shipmentId, data, receivedStamp, asRead);
+      },
       async findDeletedLine(id: string, companyId: string, shipmentId: string) {
         return rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && r.deletedAt) ?? null;
       },
-      async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number) {
+      async restoreLine(id: string, companyId: string, shipmentId: string, sortOrder?: number, before?: (tx: unknown) => Promise<void>) {
+        await before?.(TX);
         const row = rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && r.deletedAt);
         if (!row) return null;
         Object.assign(row, { deletedAt: null }, sortOrder === undefined ? {} : { sortOrder });
@@ -351,10 +366,20 @@ describe("splitCost", () => {
       if (writers.length === 3) throw new Error("connection lost");
       return create(companyId, values, writer);
     });
+    asked.mockClear();
     await expect(split()).rejects.toThrow("connection lost");
     spy.mockRestore();
     expect(writers).toEqual([TX, TX, TX]);
     expect(rows).toEqual([]);
+    // The approvals were taken back in that transaction too, so they go with it: checked first, then taken back there.
+    expect(asked.mock.calls.map(([, , , opts, tx]) => [opts?.checkOnly === true, tx])).toEqual([
+      [true, undefined],
+      [true, undefined],
+      [true, undefined],
+      [false, TX],
+      [false, TX],
+      [false, TX],
+    ]);
     // Tried again, each part is there once.
     await split();
     expect(rows.map((r) => r.realAmount)).toEqual(["33.34", "33.33", "33.33"]);

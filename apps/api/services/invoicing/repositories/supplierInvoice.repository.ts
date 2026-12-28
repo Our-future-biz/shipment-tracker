@@ -31,7 +31,7 @@ import {
 } from "../lib/supplierInvoices";
 import { masterJobRef } from "../lib/masterJobSplit";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** Which lines a sync looks at: a few shipments' or master jobs' after a write, or the whole company's. */
 export type SyncScope = { shipmentIds: string[] } | { masterJobIds: string[] } | { all: true };
@@ -756,8 +756,8 @@ class SupplierInvoiceRepository {
     return [...costLines.map((l) => ({ ...l, masterJobId: null })), ...masterLines.map((l) => ({ ...l, shipmentId: null, postedFromLines: false }))];
   }
 
-  async byId(companyId: string, id: string): Promise<SupplierInvoiceRecord | null> {
-    const [row] = await db.select().from(t).where(and(LIVE(companyId), eq(t.id, id))).limit(1);
+  async byId(companyId: string, id: string, reader: Tx | typeof db = db): Promise<SupplierInvoiceRecord | null> {
+    const [row] = await reader.select().from(t).where(and(LIVE(companyId), eq(t.id, id))).limit(1);
     return row ?? null;
   }
 
@@ -897,7 +897,9 @@ class SupplierInvoiceRepository {
 
   /**
    * Moves the invoice from `from` to the values given, only while it still is as read (status and version): two
-   * managers at once can't both decide it. Answers the row written, or null when it changed meanwhile.
+   * managers at once can't both decide it. Answers the row written, or null when it changed meanwhile. `outer`: the
+   * transaction of a cost line's write (an approval a line change takes back, services/supplierInvoice backToBooked) -
+   * decided in a savepoint of it, it commits with the line and is rolled back with a line not written.
    */
   async decide(
     companyId: string,
@@ -905,8 +907,9 @@ class SupplierInvoiceRepository {
     values: Partial<NewSupplierInvoiceRecord>,
     event: EventInput,
     work?: (tx: Tx) => Promise<void>,
+    outer?: Tx,
   ): Promise<SupplierInvoiceRecord | null> {
-    return db.transaction(async (tx) => {
+    const run = async (tx: Tx) => {
       // The lock sync takes: a decision and a sync of the same company's lines never run interleaved (no deadlock).
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`supplier-invoice:${companyId}`}))`);
       const [row] = await tx
@@ -918,7 +921,8 @@ class SupplierInvoiceRepository {
       if (work) await work(tx);
       await this.addEvent(tx, companyId, row.id, event);
       return row;
-    });
+    };
+    return outer ? outer.transaction(run) : db.transaction(run);
   }
 
   /**
@@ -1086,13 +1090,24 @@ class SupplierInvoiceRepository {
     });
   }
 
-  /** Keeps the read document with an invoice that is neither paid nor refused (checked in the write); `event`: what its history is told, when another file was there. */
-  async setDocument(companyId: string, id: string, doc: Pick<NewSupplierInvoiceRecord, "documentShipmentId" | "documentAttachmentId" | "documentName">, event: EventInput | null = null): Promise<boolean> {
+  /**
+   * Keeps the read document with an invoice that is neither paid nor refused, only while it still has the status and the
+   * file `asRead` says (checked in the write: one approved, or given another file, meanwhile is not written - false);
+   * `event`: what its history is told, when another file was there.
+   */
+  async setDocument(
+    companyId: string,
+    id: string,
+    doc: Pick<NewSupplierInvoiceRecord, "documentShipmentId" | "documentAttachmentId" | "documentName">,
+    asRead: Pick<SupplierInvoiceRecord, "status" | "documentAttachmentId">,
+    event: EventInput | null = null,
+  ): Promise<boolean> {
     return db.transaction(async (tx) => {
+      const sameFile = asRead.documentAttachmentId ? eq(t.documentAttachmentId, asRead.documentAttachmentId) : isNull(t.documentAttachmentId);
       const rows = await tx
         .update(t)
         .set({ ...doc, updatedAt: new Date() })
-        .where(and(LIVE(companyId), eq(t.id, id), isNull(t.paidOn), ne(t.status, "refused")))
+        .where(and(LIVE(companyId), eq(t.id, id), isNull(t.paidOn), ne(t.status, "refused"), eq(t.status, asRead.status), sameFile))
         .returning({ id: t.id });
       if (rows.length && event) await this.addEvent(tx, companyId, id, event);
       return rows.length > 0;

@@ -32,6 +32,9 @@ vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { c
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: {} }));
 vi.mock("../../repositories/quoteCostImport.repository", () => ({ quoteCostImportRepository: {} }));
 const trucking = vi.hoisted(() => ({ kept: new Set<string>() }));
+// The transaction an invoice's rows are written in, and how each such write ended.
+const TX = vi.hoisted(() => ({ tx: "the rows' write" }));
+const ended = vi.hoisted(() => [] as string[]);
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesRepository: {
     hasBuyingOfCategories: async (_c: string, shipmentId: string, categories: string[]) => categories.some((c) => trucking.kept.has(`${shipmentId}|${c}`)),
@@ -90,7 +93,8 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
     async createForCompany(companyId: string, values: Partial<Row>) {
       return add({ ...values, companyId });
     },
-    async addLine(companyId: string, values: Partial<Row>) {
+    async addLine(companyId: string, values: Partial<Row>, before?: (tx: unknown) => Promise<void>) {
+      await before?.(TX);
       return add({ ...values, companyId });
     },
     async findByCategory(shipmentId: string, companyId: string, category: string) {
@@ -117,14 +121,25 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
       companyId: string,
       invoiceNumber: string,
       written: { shipmentId: string; category: string; description: string; realAmount: string; realCurrency: string }[],
-      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: () => Promise<void>; creditNote?: boolean },
+      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: () => Promise<void>; creditNote?: boolean; before?: (tx: unknown) => Promise<void> },
     ) {
-      await opts.check();
+      // As the repository runs it: the locks, Accounts Payable's hook, the check again; a refusal there, or a repeat, rolls it all back.
+      await opts.before?.(TX);
+      try {
+        await opts.check();
+      } catch (err) {
+        ended.push("rolled back");
+        throw err;
+      }
       const ids = [...new Set(written.map((r) => r.shipmentId))];
       if (!opts.allowRepeat) {
         const earlier = new Set((await repo.ofInvoiceNumber(companyId, ids, invoiceNumber)).filter((r) => isSameDocument(r, opts.creditNote === true)).map((r) => `${r.shipmentId} ${r.category}`));
-        if (written.some((r) => earlier.has(`${r.shipmentId} ${r.category}`))) return "repeated" as const;
+        if (written.some((r) => earlier.has(`${r.shipmentId} ${r.category}`))) {
+          ended.push("rolled back");
+          return "repeated" as const;
+        }
       }
+      ended.push("committed");
       const estimates = opts.fillEstimates ? await repo.openEstimateRows(companyId, ids, [...new Set(written.map((r) => r.category))]) : [];
       const targets = ontoEstimates(written, estimates);
       const ontoEstimate = written.map((r, i) => {
@@ -175,6 +190,7 @@ const post = (over: Partial<Parameters<typeof invoicingService.postInvoiceLines>
 
 beforeEach(() => {
   rows.length = 0;
+  ended.length = 0;
   trucking.kept.clear();
   houses.mockReset();
   houses.mockResolvedValue({ houses: HOUSES });
@@ -387,6 +403,39 @@ describe("the same supplier's invoice booked already on other jobs (Accounts Pay
     store.add({ companyId: COMPANY, shipmentId: B, category: "ocean_freight", realAmount: "10.00", invoiceNumber: "AS260707595", vendor: "GLOBELINK" });
     await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("another job") });
     expect(rows).toHaveLength(1);
+  });
+});
+
+// The approval of the supplier invoice the rows come to is taken back in their own transaction, once its locks are held
+// and before what is checked again there: a post refused there keeps it (the repository rolls it all back).
+describe("the approval a post takes back (Accounts Payable)", () => {
+  const asked = () => vi.mocked(supplierInvoiceService.beforeLineChange);
+
+  it("is taken back in the rows' transaction, and commits with them", async () => {
+    asked().mockClear();
+    await post();
+    expect(asked().mock.calls.map((call) => call[4])).toEqual([TX]);
+    expect(ended).toEqual(["committed"]);
+  });
+
+  it("goes with a post refused under the locks: a repeat that landed meanwhile, or the invoice booked elsewhere meanwhile", async () => {
+    await post();
+    ended.length = 0;
+    asked().mockClear();
+    // The first post's rows are not seen before the locks, only under them.
+    vi.spyOn(costRepo.invoiceCostRepository, "ofInvoiceNumber").mockResolvedValueOnce([]);
+    await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("is already on one of these shipments") });
+    expect(asked().mock.lastCall?.[4]).toBe(TX);
+    expect(ended).toEqual(["rolled back"]);
+    expect(rows).toHaveLength(1);
+
+    rows.length = 0;
+    ended.length = 0;
+    vi.mocked(supplierInvoiceRepository.linesOfNumber).mockResolvedValueOnce([]);
+    store.add({ companyId: COMPANY, shipmentId: B, category: "ocean_freight", realAmount: "10.00", invoiceNumber: "AS260707595", vendor: "GLOBELINK" });
+    await expect(post()).rejects.toMatchObject({ message: expect.stringContaining("another job") });
+    expect(asked().mock.lastCall?.[4]).toBe(TX);
+    expect(ended).toEqual(["rolled back"]);
   });
 });
 

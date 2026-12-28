@@ -163,8 +163,12 @@ const sameAllocations = (allocations: readonly BankEntryAllocation[], items: { i
   return a.length === b.length && a.every((x, i) => x === b[i]);
 };
 
-/** Its last confirmation stands: confirmed, or its rest set aside after one (repositories/bankStatement confirm). */
-const standsConfirmed = (e: Pick<BankStatementEntryRecord, "status" | "allocations">) => e.status === "confirmed" || (e.status === "ignored" && e.allocations.length > 0);
+/**
+ * Its last confirmation stands: confirmed, or its rest set aside and confirmed again since, none of that taken back
+ * (repositories/bankStatement confirm; lib/bankMatch lastRoundStands). One set aside after its round was taken back is
+ * decided by the set-aside: a confirm of that round again is refused as decided.
+ */
+const standsConfirmed = (e: Pick<BankStatementEntryRecord, "status">, state: EntryAllocationState) => e.status === "confirmed" || (e.status === "ignored" && state.lastRoundStands);
 
 /** What waits on a statement beside its entries' own states. */
 type Waiting = Pick<BankStatementCounts, "hauliersToDecide" | "hauliersTwice" | "returned" | "overpaid">;
@@ -671,7 +675,7 @@ class BankStatementService {
     const state = await this.stateOf(actor, entry);
     // An overpaid entry seen as it is now is decided further; from the version before, it is the first confirm sent again.
     const further = state.reopened || (state.overpaid && entry.version === input.version);
-    if (standsConfirmed(entry) && !further && sameAllocations(state.lastRound, items)) return this.detail(actor, statementId);
+    if (standsConfirmed(entry, state) && !further && sameAllocations(state.lastRound, items)) return this.detail(actor, statementId);
     this.refuseDecided(entry, state);
     if (!entry.credit) throw APIError.failedPrecondition("This entry is money out of the account: it is not a customer's payment");
     if (entry.version !== input.version) throw changedMeanwhile();
@@ -735,7 +739,7 @@ class BankStatementService {
     if (!row) {
       const { entry: now } = await this.entry(actor, statementId, entryId);
       const nowState = await this.stateOf(actor, now);
-      if (standsConfirmed(now) && !nowState.reopened && sameAllocations(nowState.lastRound, items)) return this.detail(actor, statementId);
+      if (standsConfirmed(now, nowState) && !nowState.reopened && sameAllocations(nowState.lastRound, items)) return this.detail(actor, statementId);
       this.refuseDecided(now, nowState);
       throw changedMeanwhile();
     }

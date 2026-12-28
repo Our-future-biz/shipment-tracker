@@ -1,15 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getTableColumns } from "drizzle-orm";
 
 // The writes of a master job's cost lines, down to the statements Postgres gets (a real query builder over a stand-in
-// connection that answers the lines read with the ones given).
-const fake = vi.hoisted(() => ({ sent: [] as { sql: string; params: unknown[] }[], lines: [] as unknown[][] }));
+// connection that answers the lines read with the ones given, a line written with `written`, and an invoice decided
+// with `decided`).
+const fake = vi.hoisted(() => ({ sent: [] as { sql: string; params: unknown[] }[], lines: [] as unknown[][], written: [] as unknown[][], decided: [] as unknown[][] }));
 vi.mock("../../db/db", async () => {
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const connection = {
     query: async (query: string | { text: string }, params?: unknown[]) => {
       const sql = typeof query === "string" ? query : query.text;
       fake.sent.push({ sql, params: params ?? [] });
-      return { rows: sql.startsWith('select "id", "sort_order"') ? fake.lines : [], rowCount: 0, fields: [] };
+      const rows = sql.startsWith('select "id", "sort_order"')
+        ? fake.lines
+        : sql.startsWith("select coalesce(max(")
+          ? [[fake.lines.length]]
+          : /^(update|insert into) "master_job_cost".* returning /.test(sql)
+          ? fake.written
+          : sql.startsWith('update "supplier_invoice"')
+            ? fake.decided
+            : [];
+      return { rows, rowCount: rows.length, fields: [] };
     },
   };
   return { db: drizzle({ client: connection as never }) };
@@ -21,20 +32,33 @@ vi.mock("../../repositories/sellingAmountRequest.repository", () => ({ sellingAm
 vi.mock("../../repositories/truckingLines.repository", () => ({ truckingLinesLock: {} }));
 
 import { masterJobCostRepository as repo } from "../../repositories/masterJobCost.repository";
+import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
+import { masterJobCostTable } from "../../schemas/masterJobCost.schema";
+import { supplierInvoiceTable } from "../../schemas/supplierInvoice.schema";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const MASTER = "3d55a500-d6f8-4def-8e95-82e77493cabb";
+const INVOICE = "5d0c7a1e-3b2f-4e6d-9a8c-1f2e3d4c5b6a";
 const statements = (verb: string) => fake.sent.filter((s) => s.sql.startsWith(verb));
+
+/** A row as the driver gives it: the table's columns in order, from the values given (null for the rest). */
+const rowOf = (table: Parameters<typeof getTableColumns>[0], values: Record<string, unknown>) => Object.keys(getTableColumns(table)).map((k) => values[k] ?? null);
+
+/** What was sent, in order: a lock by what it locks, any other statement by its first words. */
+const steps = () =>
+  fake.sent.map((s) => (s.sql.includes("pg_advisory_xact_lock") ? `lock ${String(s.params[0]).split(":")[0]}` : s.sql.split(" ").slice(0, 2).join(" ")));
 
 beforeEach(() => {
   fake.sent.length = 0;
   fake.lines = [["a", 0], ["b", 1], ["c", 2]];
+  fake.written = [rowOf(masterJobCostTable, { id: "new", masterJobId: MASTER, companyId: COMPANY })];
+  fake.decided = [rowOf(supplierInvoiceTable, { id: INVOICE, companyId: COMPANY, status: "booked", version: 4 })];
 });
 
 describe("a line saved from a screen (decision 1)", () => {
   it("is written only while it still has what the change was judged on", async () => {
     await repo.update("a", COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00", realQty: null, excludedShipmentIds: ["s1", "s3"] });
-    const { sql, params } = fake.sent[0]!;
+    const { sql, params } = statements("update")[0]!;
     expect(sql).toMatch(/"company_id" = \$\d+/);
     expect(sql).toMatch(/"real_amount" = \$\d+ and "master_job_cost"\."real_qty" is null and "master_job_cost"\."excluded_shipment_ids" = \$\d+\)/);
     expect(params).toEqual(expect.arrayContaining(["1150", "1200.00", '{"s1","s3"}', COMPANY, MASTER]));
@@ -54,6 +78,58 @@ describe("a copy of a line (fault 121)", () => {
     await expect(repo.createAfter(COMPANY, MASTER, { category: "ocean_freight" }, "gone")).resolves.toBeNull();
     expect(statements("update")).toEqual([]);
     expect(statements("insert")).toEqual([]);
+  });
+});
+
+// The approval of the supplier invoice a line is on, or comes to, is taken back (services/supplierInvoice
+// beforeLineChange) in the line's own write: a write that is refused, or fails, keeps it.
+describe("the approval a line's write takes back", () => {
+  const takeBack = (tx: Parameters<typeof supplierInvoiceRepository.decide>[5]) =>
+    supplierInvoiceRepository.decide(COMPANY, { id: INVOICE, status: "approved", version: 3 }, { status: "booked" }, { action: "line_changed" }, undefined, tx).then(() => undefined);
+
+  it("is taken back first in the line's transaction, under the company's supplier-invoice lock, and commits with the line", async () => {
+    await expect(repo.update("a", COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00" }, takeBack)).resolves.toMatchObject({ id: "new" });
+    expect(steps()).toEqual(["begin", "savepoint sp1", "lock supplier-invoice", 'update "supplier_invoice"', 'insert into', "release savepoint", 'update "master_job_cost"', "commit"]);
+  });
+
+  it("is rolled back with a line changed meanwhile: nothing written, and the save answered as refused", async () => {
+    fake.written = [];
+    await expect(repo.update("a", COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00" }, takeBack)).resolves.toBeNull();
+    expect(steps().at(-2)).toBe('update "master_job_cost"');
+    expect(steps().at(-1)).toBe("rollback");
+    expect(steps()).not.toContain("commit");
+  });
+
+  it("is rolled back when anything after it in the write fails", async () => {
+    const failing = async () => {
+      throw new Error("connection lost");
+    };
+    await expect(repo.update("a", COMPANY, MASTER, { realAmount: "1150" }, {}, async (tx) => {
+      await takeBack(tx);
+      await failing();
+    })).rejects.toThrow("connection lost");
+    expect(steps().at(-1)).toBe("rollback");
+    expect(statements('update "master_job_cost"')).toEqual([]);
+  });
+
+  it("for a copy, comes after the master job's lock and the read of its lines, before its first row; never for a copy of a line gone", async () => {
+    await repo.createAfter(COMPANY, MASTER, { category: "ocean_freight" }, "a", takeBack);
+    const done = steps();
+    expect(done.slice(0, 4)).toEqual(["begin", "lock master-job-costs", 'select "id",', "savepoint sp1"]);
+    expect(done.indexOf("lock supplier-invoice")).toBeLessThan(done.indexOf('update "master_job_cost"'));
+    expect(done.at(-1)).toBe("commit");
+
+    fake.sent.length = 0;
+    await expect(repo.createAfter(COMPANY, MASTER, { category: "ocean_freight" }, "gone", takeBack)).resolves.toBeNull();
+    expect(steps()).not.toContain("lock supplier-invoice");
+    expect(steps().at(-1)).toBe("rollback");
+  });
+
+  it("for a new line, comes first in the transaction the line is added in", async () => {
+    await repo.create(COMPANY, MASTER, { category: "ocean_freight" }, takeBack);
+    const done = steps();
+    expect(done.slice(0, 3)).toEqual(["begin", "savepoint sp1", "lock supplier-invoice"]);
+    expect(done.slice(-2)).toEqual(['insert into', "commit"]);
   });
 });
 

@@ -878,6 +878,41 @@ describe("what still waits on a statement", () => {
     });
   });
 
+  // Its round taken back by mistake before the set-aside: the set-aside decided it, and that round stands no more.
+  describe("set aside after its payment was taken back by mistake", () => {
+    const pay = { invoiceId: INV_A, number: "INV-A", amount: 1210, paymentId: "pay-a", round: 1 };
+    const aside = () => entry({ status: "ignored", version: 3, decidedBy: "petr@cto.cz", decidedAt: new Date("2026-11-20T09:00:00Z"), allocations: [pay] });
+    beforeEach(() => {
+      repo.takenBackKinds.mockResolvedValue({
+        takenBack: new Set(["pay-a"]),
+        reversed: new Set(),
+        amounts: new Map([["pay-a", 1210]]),
+        takenBackAt: new Map([["pay-a", new Date("2026-11-19T09:00:00Z")]]),
+        notedAt: new Map([["pay-a", new Date("2026-11-17T09:00:00Z")]]),
+      });
+    });
+
+    it("refuses that round confirmed again as set aside already, never answering it as noted", async () => {
+      repo.entryOf.mockResolvedValue(aside());
+      expect(await code(service.confirm(manager, ST, E1, { version: 3, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] }))).toMatchObject({
+        code: "failed_precondition",
+        message: expect.stringMatching(/set aside already by petr@cto\.cz/),
+      });
+      expect(repo.confirm).not.toHaveBeenCalled();
+    });
+
+    it("refuses it as well when the set-aside landed while the confirm, read as to decide again, was written", async () => {
+      // Read confirmed with its payment taken back (to decide again); set aside by another manager before the write.
+      repo.entryOf.mockResolvedValueOnce(entry({ status: "confirmed", version: 3, decidedAt: new Date("2026-11-18T09:00:00Z"), allocations: [pay] })).mockResolvedValue(aside());
+      repo.confirm.mockResolvedValue(null);
+      expect(await code(service.confirm(manager, ST, E1, { version: 3, items: [{ invoiceId: INV_A, receivableVersion: 4, amount: 1210 }] }))).toMatchObject({
+        code: "failed_precondition",
+        message: expect.stringMatching(/set aside already/),
+      });
+      expect(repo.confirm).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("a payment that came back names the payment it was, until that is taken back as reversed (222)", async () => {
     const back = entry({ credit: false, reversal: true, status: "not_incoming", amount: "1210.00" });
     repo.entriesOf.mockResolvedValue([back]);

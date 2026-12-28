@@ -718,14 +718,17 @@ class ReceivableRepository {
   /**
    * A line: a payment or one carried over counts at once (confirmed now, unless given); a write-off or bank charge waits
    * for a second manager (never confirmed here). null when its idempotency key was used already (the request it repeats
-   * wrote it).
+   * wrote it). Noted on the app's clock, as a bank entry's decision and a payment's take-back are: lib/bankMatch
+   * entryAllocationState tells a payment confirmed from an entry after it was set aside by these times, which the
+   * database's clock (its default) would set apart from them by any skew between the two.
    */
   async insertPayment(tx: Tx, values: NewReceivablePaymentRecord): Promise<ReceivablePaymentRecord | null> {
     const kind = values.kind ?? "payment";
-    const confirmedAt = kind === "write_off" || kind === "bank_charge" ? null : (values.confirmedAt ?? new Date());
+    const now = new Date();
+    const confirmedAt = kind === "write_off" || kind === "bank_charge" ? null : (values.confirmedAt ?? now);
     const [row] = await tx
       .insert(p)
-      .values({ ...values, kind, confirmedAt })
+      .values({ ...values, createdAt: values.createdAt ?? now, kind, confirmedAt })
       .onConflictDoNothing()
       .returning();
     return row ?? null;

@@ -2,7 +2,7 @@ import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { fx, shipments } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
-import { masterJobCostRepository, type SplitRowValues } from "../repositories/masterJobCost.repository";
+import { masterJobCostRepository, type BeforeLineWrite, type SplitRowValues } from "../repositories/masterJobCost.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { truckingLinesRepository } from "../repositories/truckingLines.repository";
 import { sameCostCodes } from "../utils/truckingLines.utils";
@@ -389,14 +389,16 @@ class MasterJobCostService {
     const splitMethod = values.splitMethod ?? "wm";
     if (excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod);
     await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds });
-    // A copy of a line deleted meanwhile is refused before an approval is taken back for it (createAfter refuses it again
-    // under the lock, for one deleted in between).
+    // A copy of a line deleted meanwhile is refused at once (createAfter refuses it again under the lock, for one deleted
+    // in between, before the approval is taken back).
     if (afterCostId !== undefined && !(isUuid(afterCostId) && (await masterJobCostRepository.get(afterCostId.toLowerCase(), companyId, masterJobId)))) throw copiedLineGone();
-    await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, masterJobId }, values);
+    // The invoice the line comes to, approved, is approved again: taken back in the line's own write, so a copy refused
+    // there keeps the approval.
+    const before: BeforeLineWrite = (tx) => supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, masterJobId }, values, {}, tx);
     const added =
       afterCostId === undefined
-        ? await masterJobCostRepository.create(companyId, masterJobId, values)
-        : await masterJobCostRepository.createAfter(companyId, masterJobId, values, afterCostId.toLowerCase());
+        ? await masterJobCostRepository.create(companyId, masterJobId, values, before)
+        : await masterJobCostRepository.createAfter(companyId, masterJobId, values, afterCostId.toLowerCase(), before);
     if (!added) throw copiedLineGone();
     // Deleted by somebody else while the cost was being added: the cost goes again, before its invoice is booked (fault 23).
     // Only when it is known to be gone; when that can't be read, the cost stays.
@@ -433,8 +435,11 @@ class MasterJobCostService {
     // shipment out and in again, and putting a line back in the split as it was taken out (fault 132), stay possible.
     const next = { ...current, ...changes } as MasterJobCostRecord;
     if (next.category && newCodeOrSplit) await assertNotKeptByTruckingFor(companyId, houses, next);
-    await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], changes);
-    const row = await masterJobCostRepository.update(id, companyId, masterJobId, changes, asReadNow(current, shown));
+    // An approved invoice the line is on, or comes to, is approved again - in the line's own write: a write refused as
+    // changed meanwhile keeps the approval, and one that goes through never leaves the invoice approved unseen.
+    const row = await masterJobCostRepository.update(id, companyId, masterJobId, changes, asReadNow(current, shown), (tx) =>
+      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], changes, {}, tx),
+    );
     if (!row) {
       if (await masterJobCostRepository.get(id, companyId, masterJobId)) throw APIError.aborted(LINE_CHANGED);
       throw APIError.notFound("Master job cost not found");

@@ -15,8 +15,9 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 //   6. the invoice's own row              credited, cancelled, a request on it (lockInvoiceRow)
 //   7. trucking-lines:<shipment>          a push and its real cost, selling written, invoiced or approved (truckingLinesLock)
 //   8. supplier-invoice:<company>         Accounts Payable matching, deciding or paying an invoice (supplierInvoicesLock)
-// A write may leave out those it doesn't need. 8 is last as an approval is taken back on a connection of its own while
-// the posting holds 2, 3 and 7 (invoicing.service upsertCost): whoever holds 8 asks for none of the others.
+// A write may leave out those it doesn't need. 8 is last as a cost line's write takes an approval back in its own
+// transaction, after its other locks (a posting holds 2, 3 and 7 then) and before its first row (supplierInvoiceService
+// beforeLineChange `tx`): whoever holds 8 asks for none of the others.
 
 // A shipment's billing currency follows a new customer only while nothing is on its billing yet
 // (services/billingStart). The billing-currency lock keeps that look and the move together. A write that

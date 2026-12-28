@@ -75,6 +75,30 @@ describe("a payment (decide with the invoice's credits)", () => {
   });
 });
 
+// A bank entry's decision and a payment's take-back are stamped on the app's clock: a payment is noted on it too, so
+// lib/bankMatch entryAllocationState compares times of one clock (never the database's now() against the app's).
+describe("a payment noted", () => {
+  it("is stamped with the app's clock, not the database's default, as is the moment it counts from", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-22T10:00:00.123Z"));
+    try {
+      const { db } = await import("../../db/db");
+      await repo.insertPayment(db as never, { companyId: COMPANY, invoiceId: INV, kind: "payment", paidOn: "2026-11-21", amount: "1210.00" });
+    } finally {
+      vi.useRealTimers();
+    }
+    const insert = fake.sent.find((x) => x.sql.startsWith('insert into "receivable_payment"'))!;
+    const columns = insert.sql.slice(insert.sql.indexOf("(") + 1, insert.sql.indexOf(")")).split(", ");
+    const valueOf = (column: string) => {
+      const placeholders = insert.sql.slice(insert.sql.indexOf("values (") + 8).split(")")[0]!.split(", ");
+      const at = placeholders[columns.indexOf(`"${column}"`)]!;
+      return at.startsWith("$") ? insert.params[Number(at.slice(1)) - 1] : at;
+    };
+    expect(valueOf("created_at")).toBe("2026-11-22T10:00:00.123Z");
+    expect(valueOf("confirmed_at")).toBe("2026-11-22T10:00:00.123Z");
+  });
+});
+
 describe("the carry-over (D15)", () => {
   it("writes each paid invoice in a transaction of its own, under its credit lock and then the company's, its credits read again there", async () => {
     const reads: { inTx: boolean; at: number }[] = [];

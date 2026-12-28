@@ -36,9 +36,14 @@ const fake = vi.hoisted(() => {
     ...on(false),
     transaction: async (work: (t: typeof tx) => Promise<unknown>) => {
       state.steps.push({ did: "begin" });
-      const done = await work(tx);
-      state.steps.push({ did: "commit" });
-      return done;
+      try {
+        const done = await work(tx);
+        state.steps.push({ did: "commit" });
+        return done;
+      } catch (err) {
+        state.steps.push({ did: "rollback" });
+        throw err;
+      }
     },
   };
   return { state, db, tx };
@@ -102,8 +107,9 @@ describe("the lock", () => {
 describe("a write onto the billing takes it shared, in its own transaction, before it writes", () => {
   it("a buying line added by hand, and one brought back", async () => {
     await invoiceCostRepository.addLine(C, { shipmentId: S, category: "ocean_freight" });
+    // The stand-in finds no deleted line to bring back: nothing is, and its transaction is rolled back.
     await invoiceCostRepository.restoreLine("row", C, S);
-    expect(steps()).toEqual(["begin", shared(), "insert invoice_cost", "commit", "begin", shared(), `lock import-quote:${S}`, "update invoice_cost", "commit"]);
+    expect(steps()).toEqual(["begin", shared(), "insert invoice_cost", "commit", "begin", shared(), `lock import-quote:${S}`, "update invoice_cost", "rollback"]);
   });
 
   it("another shipment's estimates copied, before the shipment's trucking-lines lock", async () => {

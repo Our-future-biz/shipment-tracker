@@ -336,6 +336,22 @@ describe("what waits on an entry decided before (219, 221, 227)", () => {
     // The second confirmation taken back by mistake too: the 12,100 waits again, still not the 900.
     expect(entryAllocationState(noted(12100), new Set(["p", "p2"]), new Set(), now({ p2TakenBack: "2026-11-23T10:00:00Z" }))).toMatchObject({ free: 12100, reopened: true });
   });
+  it("its latest confirmation stands only while none of it is taken back, and - set aside - it came after that", () => {
+    const noted = (iso: string) => ({ notedAt: new Map([["p", new Date(iso)]]) });
+    const again = { ...aside, allocations: [line(12100, "p"), { ...line(12100, "p2"), round: 2 }] };
+    const since = { notedAt: new Map([["p", new Date("2026-11-19T10:00:00Z")], ["p2", new Date("2026-11-22T10:00:00Z")]]) };
+    // Taken back by mistake before the set-aside: the set-aside decided the entry, not that round.
+    expect(entryAllocationState(aside, new Set(["p"]), new Set(), { ...at("2026-11-19T10:00:00Z"), ...noted("2026-11-18T10:00:00Z") }).lastRoundStands).toBe(false);
+    // Noted before the set-aside and standing: the set-aside came after it.
+    expect(entryAllocationState(aside, new Set(), new Set(), noted("2026-11-18T10:00:00Z")).lastRoundStands).toBe(false);
+    // Confirmed again since the set-aside: that round stands, until it is taken back.
+    expect(entryAllocationState(again, new Set(["p"]), new Set(), since).lastRoundStands).toBe(true);
+    expect(entryAllocationState(again, new Set(["p", "p2"]), new Set(), since).lastRoundStands).toBe(false);
+    // Confirmed: its round stands while none of it is taken back.
+    expect(entryAllocationState({ ...aside, status: "confirmed" }, new Set()).lastRoundStands).toBe(true);
+    expect(entryAllocationState({ ...aside, allocations: [] }, new Set()).lastRoundStands).toBe(false);
+  });
+
   it("taken back before it was set aside, reversed, or still paid: it stays set aside", () => {
     expect(entryAllocationState(aside, new Set(["p"]), new Set(), at("2026-11-19T10:00:00Z")).reopened).toBe(false);
     expect(entryAllocationState(aside, new Set(["p"]), new Set(["p"]), at("2026-11-21T10:00:00Z")).reopened).toBe(false);

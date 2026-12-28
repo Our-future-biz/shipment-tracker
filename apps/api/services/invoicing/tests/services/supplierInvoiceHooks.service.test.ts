@@ -21,13 +21,26 @@ vi.mock("../../repositories/billingSettings.repository", () => ({ billingSetting
 vi.mock("../../repositories/billingOverride.repository", () => ({ billingOverrideRepository: {} }));
 vi.mock("../../repositories/generatedInvoice.repository", () => ({ generatedInvoiceRepository: {} }));
 const billing = vi.hoisted(() => ({ billed: new Set<string>() }));
+// The transaction a buying line is written in, whether the next such write is refused (changed meanwhile), and the
+// writes rolled back.
+const WRITE_TX = vi.hoisted(() => ({ tx: "the line's write" }));
+const refuseNext = vi.hoisted(() => ({ value: false }));
+const rolledBack = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { countOpenInvoices: vi.fn(async (shipmentId: string) => (billing.billed.has(shipmentId) ? 1 : 0)) } }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: {} }));
 vi.mock("../../repositories/quoteCostImport.repository", () => ({ quoteCostImportRepository: {} }));
 vi.mock("../../repositories/truckingLines.repository", () => ({
   truckingLinesRepository: {
     hasBuyingOfCategories: async () => false,
-    withShipmentLock: async <T>(_c: string, _s: string, work: () => Promise<T>) => work(),
+    // One transaction (WRITE_TX): what fails in it rolls it all back.
+    withShipmentLock: async <T>(_c: string, _s: string, work: (tx: unknown) => Promise<T>) => {
+      try {
+        return await work(WRITE_TX);
+      } catch (err) {
+        rolledBack.push(WRITE_TX);
+        throw err;
+      }
+    },
   },
 }));
 vi.mock("../../repositories/invoiceCost.repository", async () => {
@@ -77,8 +90,15 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         rows.push(row);
         return row;
       },
-      // A line added by hand: the same row, its lock aside (repositories tests).
-      async addLine(companyId: string, values: Partial<Row>) {
+      // A line added by hand: the same row, its lock aside (repositories tests), Accounts Payable's hook first in its
+      // write (WRITE_TX); one not added (sent again for a line deleted since) rolls that back.
+      async addLine(companyId: string, values: Partial<Row>, before?: (tx: unknown) => Promise<void>) {
+        await before?.(WRITE_TX);
+        if (refuseNext.value) {
+          refuseNext.value = false;
+          rolledBack.push(WRITE_TX);
+          return null;
+        }
         return this.createForCompany(companyId, values);
       },
       // As the database answers it: the first live line of the code entered on the job, by its order.
@@ -111,10 +131,28 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         Object.assign(row, data);
         return row;
       },
+      // The write in its own transaction (WRITE_TX), Accounts Payable's hook first in it; a line changed meanwhile (refused)
+      // rolls back what the hook wrote there too.
+      async updateLineAfter(id: string, companyId: string, shipmentId: string, data: Partial<Row>, _stamp: unknown, _asRead: unknown, before: (tx: unknown) => Promise<void>) {
+        await before(WRITE_TX);
+        if (refuseNext.value) {
+          refuseNext.value = false;
+          rolledBack.push(WRITE_TX);
+          return null;
+        }
+        return this.updateLine(id, companyId, shipmentId, data);
+      },
       async findDeletedLine(id: string, companyId: string, shipmentId: string) {
         return rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && r.deletedAt) ?? null;
       },
-      async restoreLine(id: string, companyId: string, shipmentId: string) {
+      // Brought back in its write (WRITE_TX), Accounts Payable's hook first; one replaced by a later copy rolls that back.
+      async restoreLine(id: string, companyId: string, shipmentId: string, _sortOrder?: number, before?: (tx: unknown) => Promise<void>) {
+        await before?.(WRITE_TX);
+        if (refuseNext.value) {
+          refuseNext.value = false;
+          rolledBack.push(WRITE_TX);
+          return "replaced" as const;
+        }
         const row = rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && r.deletedAt);
         if (!row) return null;
         row.deletedAt = null;
@@ -144,6 +182,8 @@ beforeEach(() => {
   rows.length = 0;
   billing.billed.clear();
   asked.length = 0;
+  refuseNext.value = false;
+  rolledBack.length = 0;
   ap.beforeLineChange.mockReset().mockImplementation(async (who: unknown, line: Record<string, unknown>, changes: unknown) => {
     asked.push({ actor: who, line: { ...line }, changes: changes === "delete" ? changes : { ...(changes as object) } });
   });
@@ -173,6 +213,28 @@ describe("adding, changing, deleting and restoring a buying line", () => {
     expect(rows[0]!.realAmount).toBe("100.00");
   });
 
+  it("takes an approval back in the transaction the line is written in, after a check made before anything is worked out", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+    rows[0]!.supplierInvoiceId = INV;
+    ap.beforeLineChange.mockClear();
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00" }, "u-clerk");
+    // First only what it refuses (no approval taken back), then the take-back itself, in the write's transaction.
+    expect(ap.beforeLineChange.mock.calls.map((call) => [call[3], call[4]])).toEqual([[{ checkOnly: true }, undefined], [undefined, WRITE_TX]]);
+    expect(rows[0]!.realAmount).toBe("120.00");
+  });
+
+  it("rolls the take-back back with a write refused as changed meanwhile: the save is refused, the lines not matched", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+    rows[0]!.supplierInvoiceId = INV;
+    ap.afterLineWrite.mockClear();
+    refuseNext.value = true;
+    await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00", realAmountWas: "100" }, "u-clerk")).rejects.toMatchObject({ code: "aborted" });
+    expect(ap.beforeLineChange.mock.lastCall?.[4]).toBe(WRITE_TX);
+    expect(rolledBack).toEqual([WRITE_TX]);
+    expect(rows[0]!.realAmount).toBe("100.00");
+    expect(ap.afterLineWrite).not.toHaveBeenCalled();
+  });
+
   it("asks before a line is deleted, keeps it when refused, and matches the lines after", async () => {
     const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
     ap.afterLineWrite.mockClear();
@@ -189,6 +251,49 @@ describe("adding, changing, deleting and restoring a buying line", () => {
     await invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A, undefined, "u-clerk");
     expect(live()).toHaveLength(1);
     expect(ap.afterLineWrite).toHaveBeenLastCalledWith(actor, { shipmentIds: [SHIP_A] }, "typed");
+  });
+});
+
+// Accounts Payable's take-back runs in the line's own write: a write refused or failing there keeps the approval.
+describe("the approval the other buying writes take back", () => {
+  const takenIn = () => ap.beforeLineChange.mock.calls.map((call) => call[4]);
+  const LINE_ID = "9a1c6f8e-2b7d-4c1e-8f3a-5d6b7c8e9f01";
+
+  it("a line added: in its write; one not added (sent again for a line deleted since) keeps it", async () => {
+    await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+    expect(takenIn()).toEqual([WRITE_TX]);
+    refuseNext.value = true;
+    await expect(invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk", LINE_ID)).rejects.toMatchObject({ code: "already_exists" });
+    expect(takenIn()).toEqual([WRITE_TX, WRITE_TX]);
+    expect(rolledBack).toEqual([WRITE_TX]);
+    expect(live()).toHaveLength(1);
+  });
+
+  it("a line brought back: in its write; one replaced by a later copy keeps it", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+    await invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A, "u-clerk");
+    ap.beforeLineChange.mockClear();
+    refuseNext.value = true;
+    await expect(invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A, undefined, "u-clerk")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("replaced by another copy") });
+    expect(takenIn()).toEqual([WRITE_TX]);
+    expect(rolledBack).toEqual([WRITE_TX]);
+    expect(live()).toHaveLength(0);
+    await invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A, undefined, "u-clerk");
+    expect(takenIn()).toEqual([WRITE_TX, WRITE_TX]);
+    expect(live()).toHaveLength(1);
+  });
+
+  it("a cost posted by its charge code: in the lock's transaction, its write in it too, both gone when the write fails", async () => {
+    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "950.00", realCurrency: "EUR", invoiceNumber: "F-1" }, "u-clerk");
+    expect(takenIn()).toEqual([WRITE_TX]);
+    // The line it goes onto deleted between the plan and the write: refused, the take-back with it.
+    const spy = vi.spyOn(costRepo.invoiceCostRepository, "updateLine").mockResolvedValueOnce(null);
+    await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "960.00", invoiceNumber: "F-1" }, "u-clerk")).rejects.toMatchObject({ code: "not_found" });
+    expect(spy.mock.lastCall?.[6]).toBe(WRITE_TX);
+    spy.mockRestore();
+    expect(takenIn()).toEqual([WRITE_TX, WRITE_TX]);
+    expect(rolledBack).toEqual([WRITE_TX]);
+    expect(live()).toEqual([expect.objectContaining({ realAmount: "950.00" })]);
   });
 });
 

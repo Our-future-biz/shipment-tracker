@@ -670,6 +670,14 @@ describe("setDetails", () => {
     repo.decide.mockResolvedValueOnce(null);
     await expect(service.setDetails(clerk, INV, 3, { dueDate: "2026-12-01" })).rejects.toMatchObject({ code: "aborted" });
   });
+
+  // decide writes only while the invoice has the status and the version the check read (an approval moves both): a
+  // clerk's change read while it waited is not written onto one approved meanwhile.
+  it("writes a clerk's change only onto the invoice as the check read it", async () => {
+    repo.decide.mockResolvedValueOnce(null);
+    await expect(service.setDetails(clerk, INV, 3, { dueDate: "2026-12-01" })).rejects.toMatchObject({ code: "aborted", message: expect.stringMatching(/changed meanwhile/) });
+    expect(lastDecision().current).toMatchObject({ status: "booked", version: 3 });
+  });
 });
 
 describe("forMe (the bell, D10)", () => {
@@ -913,6 +921,28 @@ describe("beforeLineChange", () => {
     await service.beforeLineChange(actor, fresh, { invoiceNumber: "FV-1", vendor: "MSC" }, { creditNote: true });
     expect(repo.byId).not.toHaveBeenCalled();
     await expect(service.beforeLineChange(actor, fresh, { invoiceNumber: "FV-1", vendor: "MSC" })).rejects.toMatchObject({ message: expect.stringMatching(/marked paid already/) });
+  });
+
+  // The line write's transaction (repositories masterJobCost update, invoiceCost updateLineAfter): the approval is
+  // taken back in it, so a write refused there keeps it.
+  it("sends it back in the line write's transaction when given one, read again there when it changed meanwhile", async () => {
+    const tx = TX as unknown as Parameters<typeof service.beforeLineChange>[4];
+    repo.byId.mockResolvedValue(header({ status: "approved" }));
+    await service.beforeLineChange(actor, line(), { realAmount: "1100.00" }, {}, tx);
+    expect(repo.decide.mock.calls.at(-1)![5]).toBe(TX);
+    repo.decide.mockResolvedValueOnce(null);
+    repo.byId.mockResolvedValueOnce(header({ status: "approved" })).mockResolvedValueOnce(header({ status: "approved", version: 4 }));
+    await service.beforeLineChange(actor, line(), { realAmount: "1100.00" }, {}, tx);
+    expect(repo.byId).toHaveBeenLastCalledWith(COMPANY, INV, TX);
+    expect(repo.decide.mock.calls.at(-1)![5]).toBe(TX);
+    expect(lastDecision().current).toMatchObject({ version: 4 });
+    // A line joining an approved invoice: the same.
+    repo.idOf.mockResolvedValue(OTHER_INV as never);
+    repo.byId.mockResolvedValue(header({ id: OTHER_INV, status: "approved" }));
+    await service.beforeLineChange(actor, { supplierInvoiceId: null, shipmentId: SHIP_A } as Parameters<typeof service.beforeLineChange>[1], { invoiceNumber: "FV-9", vendor: "MSC" }, {}, tx);
+    expect(lastDecision().current).toMatchObject({ id: OTHER_INV });
+    expect(repo.decide.mock.calls.at(-1)![5]).toBe(TX);
+    repo.idOf.mockResolvedValue(null as never);
   });
 
   it("only checks when asked to: an approval is not taken back", async () => {
@@ -1351,14 +1381,15 @@ describe("attachDocument", () => {
     repo.byId.mockResolvedValue(header({ documentShipmentId: SHIP_A, documentAttachmentId: OTHER_INV, documentName: "old.pdf" }));
     repo.setDocument.mockResolvedValue(true);
     await service.attachDocument(clerk, INV, doc);
-    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.anything(), expect.objectContaining({ action: "details_changed", by: "u-clerk@test.cz", payload: { document: { from: "old.pdf", to: "msc.pdf" } } }));
+    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.anything(), expect.anything(), expect.objectContaining({ action: "details_changed", by: "u-clerk@test.cz", payload: { document: { from: "old.pdf", to: "msc.pdf" } } }));
   });
 
   it("keeps the read document with an invoice that waits or is approved", async () => {
     repo.byId.mockResolvedValue(header({ status: "approved" }));
     repo.setDocument.mockResolvedValue(true);
     await service.attachDocument(clerk, INV, doc);
-    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, { documentShipmentId: SHIP_A, documentAttachmentId: doc.attachmentId, documentName: "msc.pdf" }, null);
+    // Written only while it is still approved and has no file, as read.
+    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, { documentShipmentId: SHIP_A, documentAttachmentId: doc.attachmentId, documentName: "msc.pdf" }, { status: "approved", documentAttachmentId: null }, null);
   });
 
   it("lets only a manager put another file in the place of an approved invoice's document", async () => {
@@ -1367,7 +1398,7 @@ describe("attachDocument", () => {
     await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/only a manager/) });
     expect(repo.setDocument).not.toHaveBeenCalled();
     await service.attachDocument(manager as typeof clerk, INV, doc);
-    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.objectContaining({ documentAttachmentId: doc.attachmentId }), expect.objectContaining({ action: "details_changed" }));
+    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.objectContaining({ documentAttachmentId: doc.attachmentId }), { status: "approved", documentAttachmentId: OTHER_INV }, expect.objectContaining({ action: "details_changed" }));
   });
 
   it("leaves a paid or a refused invoice's document as it was", async () => {
@@ -1382,5 +1413,24 @@ describe("attachDocument", () => {
     repo.byId.mockResolvedValueOnce(header({ status: "approved" })).mockResolvedValueOnce(header({ status: "approved", paidOn: "2026-11-17" }));
     repo.setDocument.mockResolvedValue(false);
     await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/marked paid \(17\.11\.2026\)/) });
+  });
+
+  // The write holds the status and the file the check read: a swap the check let through is not written over what came meanwhile.
+  it("refuses a clerk's swap when the invoice was approved between the read and the write", async () => {
+    const waiting = header({ status: "booked", documentShipmentId: SHIP_A, documentAttachmentId: OTHER_INV, documentName: "old.pdf" });
+    repo.byId.mockResolvedValueOnce(waiting).mockResolvedValueOnce({ ...waiting, status: "approved", version: 4 });
+    repo.setDocument.mockResolvedValue(false);
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringMatching(/only a manager/) });
+    expect(repo.setDocument).toHaveBeenCalledWith(COMPANY, INV, expect.anything(), { status: "booked", documentAttachmentId: OTHER_INV }, expect.anything());
+  });
+
+  it("says it changed meanwhile when another file was put in its place, or it was approved for a first file", async () => {
+    repo.byId.mockResolvedValueOnce(header()).mockResolvedValueOnce(header({ documentShipmentId: SHIP_A, documentAttachmentId: OTHER_INV, documentName: "theirs.pdf" }));
+    repo.setDocument.mockResolvedValue(false);
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "aborted", message: expect.stringMatching(/changed meanwhile/) });
+    repo.byId.mockResolvedValueOnce(header()).mockResolvedValueOnce(header({ status: "approved", version: 4 }));
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "aborted" });
+    repo.byId.mockResolvedValueOnce(header()).mockResolvedValueOnce(null);
+    await expect(service.attachDocument(clerk, INV, doc)).rejects.toMatchObject({ code: "not_found" });
   });
 });

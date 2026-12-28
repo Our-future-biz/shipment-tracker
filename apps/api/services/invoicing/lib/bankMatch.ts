@@ -448,6 +448,12 @@ export interface EntryAllocationState {
   overpaid: boolean;
   /** The allocations of the latest confirmation (a double click of it is answered, not noted twice) */
   lastRound: BankEntryAllocation[];
+  /**
+   * The latest confirmation stands as it was noted: none of its payments taken back and - its rest set aside - all of
+   * them noted after that decision (a confirmation again since). Set aside after a round taken back by mistake before
+   * it, the entry was decided by the set-aside, not by that round.
+   */
+  lastRoundStands: boolean;
   /** The number of the next confirmation (its idempotency keys are `bank:<entryId>:<round>` from the second one on) */
   nextRound: number;
 }
@@ -510,12 +516,16 @@ export function entryAllocationState(
   const free = entry.status === "ignored" ? Math.min(unallocated, Math.max(0, freedSince - usedSince)) : unallocated;
   const last = entry.allocations.reduce((max, a) => Math.max(max, roundOf(a)), 0);
   const anyTakenBack = entry.allocations.some(mistaken);
+  const lastRound = entry.allocations.filter((a) => roundOf(a) === last);
+  const lastRoundStands =
+    lastRound.length > 0 && lastRound.every((a) => !takenBack.has(a.paymentId) && (entry.status !== "ignored" || sinceDecided(now.notedAt?.get(a.paymentId))));
   return {
     live: live / 100,
     free: free / 100,
     reopened: free > 0 && ((entry.status === "confirmed" && anyTakenBack) || entry.status === "ignored"),
     overpaid: entry.status === "confirmed" && entry.allocations.length > 0 && !anyTakenBack && free > 0,
-    lastRound: entry.allocations.filter((a) => roundOf(a) === last),
+    lastRound,
+    lastRoundStands,
     nextRound: last + 1,
   };
 }

@@ -11,6 +11,7 @@ import { db } from "../../db/db";
 import { supplierInvoiceRepository as repo } from "../../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { invoiceCostRepository } from "../../repositories/invoiceCost.repository";
+import { masterJobCostRepository } from "../../repositories/masterJobCost.repository";
 import { invoiceCostTable as c } from "../../schemas/invoiceCost.schema";
 import { masterJobCostTable as m } from "../../schemas/masterJobCost.schema";
 import { supplierInvoiceEventTable as ev, supplierInvoiceTable as t } from "../../schemas/supplierInvoice.schema";
@@ -569,6 +570,122 @@ describe("an approved invoice whose approval only a line change undid (owner's d
     await gone(job.lines[0]!);
     await repo.sync(job.a, { shipmentIds: [job.shipmentId] }, { ...ORIGIN, jobDeleted: true });
     expect((await invoice(job.id)).deletedAt).not.toBeNull();
+  });
+});
+
+describe("a line of an approved invoice saved (its approval taken back in the line's own write)", () => {
+  const actor = (companyID: string) => ({ companyID, userID: "" });
+  type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+
+  it("keeps the approval when a job's line is refused as changed meanwhile, and waits again once it is written", async () => {
+    const a = randomUUID();
+    const l = await costLine(a, { invoiceNumber: "AW-1" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const id = (await line(l.id)).supplierInvoiceId!;
+    await decided(id, { status: "approved", decidedBy: "boss@test.cz", decidedAt: new Date() });
+    const read = (await line(l.id)) as unknown as Line;
+    const save = (was: string) =>
+      invoiceCostRepository.updateLineAfter(l.id, a, l.shipmentId, { realAmount: "120.00" }, undefined, { realAmount: was }, (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), read, { realAmount: "120.00" }, {}, tx),
+      );
+    // Someone else's amount lands after the page read 100.00: refused, and the approval stands.
+    await db.update(c).set({ realAmount: "110.00" }).where(eq(c.id, l.id));
+    expect(await save("100.00")).toBeNull();
+    expect(await invoice(id)).toMatchObject({ status: "approved", decidedBy: "boss@test.cz" });
+    expect(await eventsOf(id)).not.toContain("line_changed");
+    // Saved over the line as it is: written, and the invoice waits for approval again.
+    expect(await save("110.00")).toMatchObject({ realAmount: "120.00" });
+    expect(await invoice(id)).toMatchObject({ status: "booked", decidedBy: "" });
+    expect(await eventsOf(id)).toContain("line_changed");
+  });
+
+  it("keeps the approval when a master job's line is refused as changed meanwhile, and waits again once it is written", async () => {
+    const a = randomUUID();
+    const l = await masterLine(a, { invoiceNumber: "AW-2" });
+    await repo.sync(a, { masterJobIds: [l.masterJobId] }, ORIGIN);
+    const id = (await master(l.id)).supplierInvoiceId!;
+    await decided(id, { status: "approved", decidedBy: "boss@test.cz", decidedAt: new Date() });
+    const read = (await master(l.id)) as unknown as Line;
+    const save = (was: string) =>
+      masterJobCostRepository.update(l.id, a, l.masterJobId, { realAmount: "120.00" }, { realAmount: was }, (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), read, { realAmount: "120.00" }, {}, tx),
+      );
+    await db.update(m).set({ realAmount: "110.00" }).where(eq(m.id, l.id));
+    expect(await save("100.00")).toBeNull();
+    expect(await invoice(id)).toMatchObject({ status: "approved" });
+    expect(await eventsOf(id)).not.toContain("line_changed");
+    expect(await save("110.00")).toMatchObject({ realAmount: "120.00" });
+    expect(await invoice(id)).toMatchObject({ status: "booked" });
+  });
+});
+
+describe("a line coming to an approved invoice (its approval taken back in the line's own write)", () => {
+  const actor = (companyID: string) => ({ companyID, userID: "" });
+  type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+  /** An invoice of one job's line, approved by a manager. */
+  const approved = async (a: string, invoiceNumber: string) => {
+    const l = await costLine(a, { invoiceNumber });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const id = (await line(l.id)).supplierInvoiceId!;
+    await decided(id, { status: "approved", decidedBy: "boss@test.cz", decidedAt: new Date() });
+    return { l, id };
+  };
+
+  it("keeps it when the line is not added (sent again for a line deleted since), and waits again once one is", async () => {
+    const a = randomUUID();
+    const { l, id } = await approved(a, "AW-3");
+    const values = { shipmentId: l.shipmentId, category: "thc", realAmount: "20.00", realCurrency: "EUR", vendor: "MSC", invoiceNumber: "AW-3" };
+    const add = (lineId?: string) =>
+      invoiceCostRepository.addLine(a, { ...values, ...(lineId ? { id: lineId } : {}) }, (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), { supplierInvoiceId: null, shipmentId: l.shipmentId } as Line, values, undefined, tx),
+      );
+    const gone = await costLine(a, { shipmentId: l.shipmentId, category: "thc", deletedAt: new Date() });
+    expect(await add(gone.id)).toBeNull();
+    expect(await invoice(id)).toMatchObject({ status: "approved", decidedBy: "boss@test.cz" });
+    expect(await eventsOf(id)).not.toContain("line_changed");
+    expect(await add()).toMatchObject({ invoiceNumber: "AW-3" });
+    expect(await invoice(id)).toMatchObject({ status: "booked" });
+    expect(await eventsOf(id)).toContain("line_changed");
+  });
+
+  it("keeps it when the line is not brought back (it is back already), and waits again once one is", async () => {
+    const a = randomUUID();
+    const { l, id } = await approved(a, "AW-4");
+    const back = await costLine(a, { shipmentId: l.shipmentId, category: "thc", realAmount: "20.00", invoiceNumber: "AW-4", deletedAt: new Date() });
+    const restore = async (lineId: string) => {
+      const was = { ...(await db.select().from(c).where(eq(c.id, lineId)))[0]!, supplierInvoiceId: null };
+      return invoiceCostRepository.restoreLine(lineId, a, l.shipmentId, undefined, (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), { supplierInvoiceId: null, shipmentId: l.shipmentId } as Line, was, undefined, tx),
+      );
+    };
+    // The invoice's own live line, brought back again: nothing to bring back, so its approval stands.
+    expect(await restore(l.id)).toBeNull();
+    expect(await invoice(id)).toMatchObject({ status: "approved" });
+    expect(await restore(back.id)).toMatchObject({ id: back.id, deletedAt: null });
+    expect(await invoice(id)).toMatchObject({ status: "booked" });
+  });
+});
+
+describe("the read document kept with an invoice (setDocument)", () => {
+  it("is written only while the invoice has the status and the file it was read with", async () => {
+    const a = randomUUID();
+    const l = await costLine(a, { invoiceNumber: "DOC-1" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const id = (await line(l.id)).supplierInvoiceId!;
+    const [first, second] = [randomUUID(), randomUUID()];
+    const doc = (attachmentId: string) => ({ documentShipmentId: l.shipmentId, documentAttachmentId: attachmentId, documentName: `${attachmentId}.pdf` });
+    expect(await repo.setDocument(a, id, doc(first), { status: "booked", documentAttachmentId: null })).toBe(true);
+    // Read with no file, or while it waited: another file came, or it was approved, meanwhile.
+    expect(await repo.setDocument(a, id, doc(second), { status: "booked", documentAttachmentId: null })).toBe(false);
+    await decided(id, { status: "approved" });
+    expect(await repo.setDocument(a, id, doc(second), { status: "booked", documentAttachmentId: first })).toBe(false);
+    expect(await invoice(id)).toMatchObject({ documentAttachmentId: first });
+    // Read as it is: written.
+    expect(await repo.setDocument(a, id, doc(second), { status: "approved", documentAttachmentId: first })).toBe(true);
+    expect(await invoice(id)).toMatchObject({ documentAttachmentId: second });
+    // Never once paid.
+    await decided(id, { paidOn: "2026-11-20" });
+    expect(await repo.setDocument(a, id, doc(first), { status: "approved", documentAttachmentId: second })).toBe(false);
   });
 });
 

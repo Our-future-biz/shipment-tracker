@@ -296,7 +296,7 @@ describe("a master job's cost lines", () => {
     expect(costs.create).not.toHaveBeenCalled();
 
     await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", splitMethod: "shipment" });
-    expect(costs.create).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight", splitMethod: "shipment" });
+    expect(costs.create).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight", splitMethod: "shipment" }, expect.any(Function));
     expect(costs.replaceSplitRows).not.toHaveBeenCalled();
   });
 
@@ -330,7 +330,7 @@ describe("choosing the shipments in a line's split", () => {
 
   it("saves the shipments left out, keeping only those linked, and writes nothing to the shipments", async () => {
     await masterJobCostService.update(COMPANY, MASTER, LINE, { excludedShipmentIds: ["s1", "s1", "gone"] });
-    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, {});
+    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, {}, expect.any(Function));
     expect(costs.replaceSplitRows).not.toHaveBeenCalled();
   });
 
@@ -346,7 +346,7 @@ describe("choosing the shipments in a line's split", () => {
     // split per shipment, the one without a W/M carries it
     costs.get.mockResolvedValue(line({ splitMethod: "shipment" }));
     await masterJobCostService.update(COMPANY, MASTER, LINE, { excludedShipmentIds: ["s1"] });
-    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, {});
+    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, {}, expect.any(Function));
   });
 
   it("doesn't count a cancelled shipment as the one that stays in (decision 7)", async () => {
@@ -378,7 +378,7 @@ describe("choosing the shipments in a line's split", () => {
 
   it("takes no shipments out when a line is added", async () => {
     await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight" });
-    expect(costs.create).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight" });
+    expect(costs.create).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight" }, expect.any(Function));
   });
 });
 
@@ -401,7 +401,7 @@ describe("two people on one line (decision 1)", () => {
 
   it("saves one typed over the value as it is, holding the write to it; the same value twice is no conflict", async () => {
     await masterJobCostService.update(COMPANY, MASTER, LINE, { realAmount: "1150", was: { realAmount: "1200", realCurrency: "EUR", realQty: "" } });
-    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00", realCurrency: "EUR", realQty: null });
+    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00", realCurrency: "EUR", realQty: null }, expect.any(Function));
     await masterJobCostService.update(COMPANY, MASTER, LINE, { realAmount: "1200", was: { realAmount: "1100" } });
     expect(costs.update).toHaveBeenCalledTimes(2);
   });
@@ -419,7 +419,7 @@ describe("two people on one line (decision 1)", () => {
     houses.mockResolvedValue({ houses: [...HOUSES, { shipmentId: "s3", jobNumber: "CZ00000023", freightTon: 1 }] });
     costs.get.mockResolvedValue(line({ excludedShipmentIds: ["s1", "s3"] }));
     await masterJobCostService.update(COMPANY, MASTER, LINE, { excludedShipmentIds: ["s1"], was: { excludedShipmentIds: ["s3", "s1"] } });
-    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, { excludedShipmentIds: ["s1", "s3"] });
+    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, { excludedShipmentIds: ["s1", "s3"] }, expect.any(Function));
   });
 });
 
@@ -491,9 +491,49 @@ describe("a copy of a line (fault 121)", () => {
     costs.get.mockResolvedValue(line());
     costs.createAfter.mockResolvedValue({ id: "copy" });
     await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", excludedShipmentIds: ["s1", "gone"], afterCostId: LINE });
-    expect(costs.createAfter).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight", excludedShipmentIds: ["s1"] }, LINE);
+    expect(costs.createAfter).toHaveBeenCalledWith(COMPANY, MASTER, { category: "ocean_freight", excludedShipmentIds: ["s1"] }, LINE, expect.any(Function));
     expect(keptByTrucking).toHaveBeenCalledWith(COMPANY, ["s2"], "ocean_freight");
     expect(costs.create).not.toHaveBeenCalled();
+  });
+});
+
+// Accounts Payable's hook (supplierInvoiceService beforeLineChange) is handed the transaction the line is written in
+// (the repository runs it first there): an approval it takes back commits with the line, and goes with a write refused.
+describe("the approval a line's change takes back (Accounts Payable)", () => {
+  const TX = { tx: "the line's write" };
+  /** As the repository runs a write: the hook first, in the write's transaction, then the line (null: refused). */
+  const writes = (row: unknown) => async (...args: unknown[]) => {
+    await (args.at(-1) as (tx: unknown) => Promise<void>)(TX);
+    return row;
+  };
+
+  it("is taken back in the transaction the changed line is written in", async () => {
+    costs.get.mockResolvedValue(line());
+    costs.update.mockImplementation(writes(line({ realAmount: "400.00" })));
+    await masterJobCostService.update(COMPANY, MASTER, LINE, { realAmount: "400" }, "u1");
+    expect(supplierInvoiceService.beforeLineChange).toHaveBeenCalledExactlyOnceWith({ companyID: COMPANY, userID: "u1" }, expect.objectContaining({ id: LINE }), { realAmount: "400" }, {}, TX);
+    expect(supplierInvoiceService.afterLineWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes with a write refused as changed meanwhile: the save is refused, the lines not matched again", async () => {
+    costs.get.mockResolvedValue(line());
+    costs.update.mockImplementation(writes(null));
+    await expect(masterJobCostService.update(COMPANY, MASTER, LINE, { realAmount: "400" }, "u1")).rejects.toMatchObject({ code: "aborted" });
+    expect(supplierInvoiceService.beforeLineChange).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), { realAmount: "400" }, {}, TX);
+    expect(supplierInvoiceService.afterLineWrite).not.toHaveBeenCalled();
+  });
+
+  it("is taken back in the write of a new line and of a copy, and a copy refused there is refused", async () => {
+    costs.create.mockImplementation(writes({ id: "new" }));
+    await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", invoiceNumber: "FV-1" }, "u1");
+    expect(supplierInvoiceService.beforeLineChange).toHaveBeenLastCalledWith(expect.anything(), { supplierInvoiceId: null, masterJobId: MASTER }, { category: "ocean_freight", invoiceNumber: "FV-1" }, {}, TX);
+    costs.get.mockResolvedValue(line());
+    costs.createAfter.mockImplementation(writes({ id: "copy" }));
+    await masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", invoiceNumber: "FV-1", afterCostId: LINE }, "u1");
+    expect(supplierInvoiceService.beforeLineChange).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(supplierInvoiceService.beforeLineChange).mock.lastCall?.[4]).toBe(TX);
+    costs.createAfter.mockImplementation(writes(null));
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "ocean_freight", afterCostId: LINE }, "u1")).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("deleted meanwhile") });
   });
 });
 
@@ -555,7 +595,7 @@ describe("choosing which of the costs go through the split", () => {
 
   it("saves the choice and writes nothing to the shipments", async () => {
     await masterJobCostService.update(COMPANY, MASTER, LINE, { inSplit: false });
-    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { inSplit: false }, {});
+    expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { inSplit: false }, {}, expect.any(Function));
     expect(costs.replaceSplitRows).not.toHaveBeenCalled();
   });
 
