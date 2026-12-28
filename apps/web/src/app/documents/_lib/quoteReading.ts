@@ -194,3 +194,12 @@ export function quoteAfterReading(quote: SalesQuoteData, patch: Partial<SalesQuo
 export function quoteTargetBlocked(quote: SalesQuote): string | null {
   return closedQuoteText(quote) ?? editBlockedText({ canEdit: quote.canEdit ?? true, editBlockedReason: quote.editBlockedReason });
 }
+
+/**
+ * A write refused as the quote changed meanwhile, the quote read again: why it takes nothing now - sent, decided or
+ * given to someone else meanwhile - as the sentence to show; null when the review is compared with it again.
+ */
+export function blockedAfterChange(quote: SalesQuote): string | null {
+  const blocked = quoteTargetBlocked(quote);
+  return blocked ? `Nothing was written. ${blocked}` : null;
+}

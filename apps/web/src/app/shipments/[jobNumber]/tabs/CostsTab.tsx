@@ -405,6 +405,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
 
   // Every line save carries it: closing the page while one is on its way is asked about (askWhileSaving).
   const costsWriteKey = [...SHIPMENT_COSTS_WRITE_KEY, shipment.id];
+  // The writes that are no line save of their own - Undo, Duplicate, Copy from buying, Copy from quote, and the rows
+  // they move aside - run under the same key: a reload in the middle of a copy asked nothing, and lost half of it.
+  const costsWrite = useMutation({ mutationKey: costsWriteKey, mutationFn: (run: () => Promise<unknown>) => run() });
 
   /* ── Buying costs ── */
   // a new row: Qty = 1, currencies of the chosen billing currency - on Real only when the
@@ -585,13 +588,13 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   };
 
   /**
-   * Runs a handler that talks to the API directly (not via a mutation) and
+   * Runs a handler that talks to the API directly (not via a line mutation) and
    * surfaces any failure — otherwise a rejected promise from an onClick just
    * disappears and the button looks like it did nothing. One at a time: each
-   * of them adds or moves rows (oneAtATime).
+   * of them adds or moves rows (oneAtATime); under the costs write key (costsWrite).
    */
   const guarded = (what: string, run: () => Promise<void>) => () => {
-    oneAtATime(run).catch(showError(what));
+    oneAtATime(() => costsWrite.mutateAsync(run)).catch(showError(what));
   };
 
   /** Add buying cost / Add selling cost, one at a time; a refusal is said by the mutation's onError. */
@@ -823,7 +826,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // currency - to both sides: its buying lines to buying, its selling lines to selling. A side
   // that holds the quote's lines already is left as it is. One copy at a time: an Enter pressed
   // again while it runs would be refused as copied already, and the try after that would copy again.
-  const importQuoteCosts = () => oneAtATime(async () => {
+  const importQuoteCosts = () => oneAtATime(() => costsWrite.mutateAsync(async () => {
     // The whole reference, variant suffix included: QCZ...-2 is another quote than QCZ...
     const quoteNumber = quoteInput.trim();
     if (!quoteNumber) { setQuoteErr("Enter the quotation reference."); return; }
@@ -855,7 +858,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
       setQuoteErr(sentence(`${reason.charAt(0).toUpperCase()}${reason.slice(1)}`));
     }
     setQuoteLoading(false);
-  });
+  }));
 
   /** Currencies on a row (plus the billing currency) that ČNB has no rate for. */
   const missingFor = (...currencies: string[]) =>

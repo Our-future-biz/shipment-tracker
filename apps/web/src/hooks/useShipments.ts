@@ -201,10 +201,13 @@ export function invalidateShipmentCustomerViews(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all, refetchType: "none" });
 }
 
-/** The master jobs' views: the list with each one's shipment count, a master job and its houses, where they stand. */
-export function invalidateMasterJobViews(queryClient: QueryClient) {
-  queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
-  queryClient.invalidateQueries({ queryKey: ["master-job-tracking"] });
+/**
+ * The master jobs' views: the list with each one's shipment count, a master job and its houses, where they stand.
+ * `refetchType: "none"` only marks them stale, to be read when next shown.
+ */
+export function invalidateMasterJobViews(queryClient: QueryClient, refetchType: "active" | "none" = "active") {
+  queryClient.invalidateQueries({ queryKey: ["master-jobs"], refetchType });
+  queryClient.invalidateQueries({ queryKey: ["master-job-tracking"], refetchType });
 }
 
 /** What a Co-Loading box reads of a shipment: its cargo, a cancelled status, and whether it belongs in the box. */
@@ -257,12 +260,12 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
 /**
  * A shipment linked to a master job or taken off one: the shipments, what the master jobs show of
  * their houses, and the Co-Loading sailings' views - a sailing's Master Job card lists which of its
- * shipments are on it, and Earnings marks one in a master job.
+ * shipments are on it, and Earnings marks one in a master job. `refetchType: "none"` only marks them stale.
  */
-export function invalidateAfterMasterJobLink(queryClient: QueryClient) {
-  invalidateMasterJobViews(queryClient);
-  queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "sailing"] });
-  return queryClient.invalidateQueries({ queryKey: ["shipments"] });
+export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchType: "active" | "none" = "active") {
+  invalidateMasterJobViews(queryClient, refetchType);
+  queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "sailing"], refetchType });
+  return queryClient.invalidateQueries({ queryKey: ["shipments"], refetchType });
 }
 
 /** How long after a customer or contact is saved the server has rewritten the shipments' copies of it. */

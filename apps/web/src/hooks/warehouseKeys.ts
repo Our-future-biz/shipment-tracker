@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { invalidateAfterMasterJobLink } from "./useShipments";
 
 // Query keys of the warehouse screens, in one place: every hook and every invalidation uses these
 // factories, so a list can't be refreshed under a key nobody reads (or missed under one that is).
@@ -124,8 +125,11 @@ export function invalidateAfterGateEvent(qc: QueryClient): Promise<unknown> {
 
 /**
  * After a write that may put a container's seal on its Master Job's line (a closed box's seal changed, its close, the
- * seal sent back): the master jobs are marked old, not read at once - each is read again when it is next shown.
+ * seal sent back): the server saves it through the master job, onto its houses too. So what a master job write makes
+ * stale - the master jobs, the shipments, where the houses stand, the sailings - is marked old, not read at once: each
+ * is read again when it is next shown. A house read before kept the old seal, and its Container Details save was
+ * refused as changed meanwhile.
  */
 export function afterSealToMasterJob(qc: QueryClient): Promise<void> {
-  return qc.invalidateQueries({ queryKey: ["master-jobs"], refetchType: "none" });
+  return invalidateAfterMasterJobLink(qc, "none");
 }

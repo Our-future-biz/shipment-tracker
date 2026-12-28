@@ -7,10 +7,10 @@ import type { interfaces } from "@/lib/api/client";
 import { sentence } from "@/lib/sentence";
 import { invalidateQuoteLists, useSalesQuotes } from "@/hooks/useSalesQuotes";
 import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
-import { asData, closedQuoteText, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
+import { asData, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import type { TargetMode } from "./extraction";
 import { readingNotes } from "./readingNotes";
-import { EMPTY_QUOTE_REVIEW, quoteAfterReading, quoteReadingPatch, quoteReviewRows, quoteTargetBlocked, type QuoteReview } from "./quoteReading";
+import { EMPTY_QUOTE_REVIEW, blockedAfterChange, quoteAfterReading, quoteReadingPatch, quoteReviewRows, quoteTargetBlocked, type QuoteReview } from "./quoteReading";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
 
 /** What is read: an uploaded file or pasted text. */
@@ -101,8 +101,9 @@ export function useQuoteReading() {
     queryClient.removeQueries({ queryKey: salesQuoteKeys.one(ref) });
     try {
       const { quote } = await api.quotes.salesQuoteGet(ref);
-      const closedNow = closedQuoteText(toSalesQuote(quote));
-      if (closedNow) return `Nothing was written. ${closedNow}`;
+      // Sent, decided or given to someone else meanwhile, as before the read and after it.
+      const closedNow = blockedAfterChange(toSalesQuote(quote));
+      if (closedNow) return closedNow;
       const next = quoteReviewRows(extracted, asData(quote.data), review.fields);
       setBase(quote);
       setReview(next);

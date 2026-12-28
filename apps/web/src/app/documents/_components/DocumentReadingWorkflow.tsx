@@ -34,7 +34,7 @@ import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import { masterJobDocumentsKey } from "@/hooks/useMasterJobDocuments";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { refreshSupplierLinesWritten } from "@/hooks/useSupplierInvoices";
-import { askOnUnload } from "@/hooks/useAskWhileSaving";
+import { useAskWhileWriting } from "@/hooks/useAskWhileSaving";
 import type { SupplierValue } from "@/components/SupplierPicker";
 import { DOCUMENT_TYPES, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
 import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
@@ -125,7 +125,7 @@ import { documentNumber, numberedFileName, savedDocumentName, suggestedDocumentT
 import { mergeReads } from "../_lib/mergeReads";
 import { readingNotes } from "../_lib/readingNotes";
 import { changedSinceReview, checkReview, isWritten, listsSeen, mblDoubts, valuesSeen } from "../_lib/reviewCheck";
-import { fileTypeProblem, readEachFile, readFileProblem } from "../_lib/fileReads";
+import { fileTypeProblem, pictureProblem, readEachFile, readFileProblem } from "../_lib/fileReads";
 import {
   houseRefusedAsMade,
   changedMblLabels,
@@ -953,7 +953,7 @@ export function DocumentReadingWorkflow() {
   const beforeUpload = (file: File) => {
     // A file dropped can be of any kind. Each is read in a request of its own; a pre-alert's files go in one, whose
     // total is checked (MASTER_FILES_MAX_BYTES).
-    const refused = fileTypeProblem(file.name) ?? (destination === "masterjob" ? null : readFileProblem(file));
+    const refused = fileTypeProblem(file.name) ?? pictureProblem(file) ?? (destination === "masterjob" ? null : readFileProblem(file));
     if (refused) {
       refuseFile(refused);
       return false;
@@ -2316,9 +2316,9 @@ export function DocumentReadingWorkflow() {
 
   // A write of the reading goes out in several calls (the shipment, its containers, its document; the invoice, then
   // its document on each job): closing or reloading the page meanwhile left it half-written without a word, so the
-  // browser asks first while one is on its way.
+  // browser asks first while one is on its way - and signing out or changing the company asks too.
   const writingNow = writing || splitSaving || bookingSaving || filingMblOnly || linkingHouse || savingHouseDoc || quoteReading.writing;
-  useEffect(() => (writingNow ? askOnUnload(() => true) : undefined), [writingNow]);
+  useAskWhileWriting(writingNow, "document-reading-write");
 
   // A master job made for a shipment that was then refused is taken back. The server deletes only an empty one
   // nobody changed since: a shipment made after all, its answer lost, or a colleague's values keep it.

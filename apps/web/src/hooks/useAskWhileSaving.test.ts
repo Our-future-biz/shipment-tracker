@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { savingScreens } from "@/lib/confirmLeave";
+import { confirmLeaveApp, savingScreens, stayAfterAll } from "@/lib/confirmLeave";
 
 const session = vi.hoisted(() => ({ token: "t" as string | null }));
 vi.mock("@/lib/auth/pageSession", async (original) => ({ ...(await original<object>()), sessionToken: () => session.token }));
 
-import { askOnUnload, askWhileSaving } from "./useAskWhileSaving";
+import { askOnUnload, askWhileSaving, askWhileWriting } from "./useAskWhileSaving";
 import { MASTER_JOB_COSTS_WRITE_KEY, MASTER_JOB_WRITE_KEY } from "./useMasterJobs";
 import { SHIPMENT_COSTS_WRITE_KEY, SHIPMENT_WRITE_KEY } from "./useShipments";
 
@@ -105,5 +105,34 @@ describe("closing or reloading the page while a field is being typed in", () => 
     session.token = "t";
     off();
     expect(asked()).toBe(false);
+  });
+});
+
+// Review of system-30: Document Reading's write goes out in several calls; the browser asked before a reload in the
+// middle of one, but signing out or changing the company left it half-written unasked.
+describe("leaving while a write in several calls is on its way", () => {
+  afterEach(() => {
+    // An agreed leave is remembered for the page: taken back for the tests after this one.
+    stayAfterAll();
+    vi.unstubAllGlobals();
+  });
+
+  it("is asked about by a reload, a sign-out and a company change, until the write is done", () => {
+    session.token = "t";
+    const confirm = vi.fn(() => false);
+    const page = Object.assign(new EventTarget(), { confirm });
+    vi.stubGlobal("window", page);
+    const asked = () => !page.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+
+    const off = askWhileWriting("document-reading-write");
+    expect(asked()).toBe(true);
+    expect(confirmLeaveApp()).toBe(false);
+    expect(confirm).toHaveBeenCalledTimes(1);
+
+    off();
+    expect(asked()).toBe(false);
+    expect(savingScreens.size).toBe(0);
+    expect(confirmLeaveApp()).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 });

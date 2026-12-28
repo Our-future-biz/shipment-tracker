@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quoteAfterReading, quoteReadingPatch, quoteTargetBlocked } from "./quoteReading";
+import { blockedAfterChange, quoteAfterReading, quoteReadingPatch, quoteTargetBlocked } from "./quoteReading";
 
 const row = (column: string, extractedValue: string) => ({ column, extractedValue, existingValue: "", hasConflict: false, approved: true });
 
@@ -38,5 +38,24 @@ describe("quoteTargetBlocked", () => {
 
   it("names a closed quote first", () => {
     expect(quoteTargetBlocked(picked({ status: "lost", storedStatus: "lost", canEdit: false }))).toBe("QCZ20261010001 is Lost: it stays as it is.");
+  });
+});
+
+// Review of system-30: a write refused as changed meanwhile read the quote again, but only asked whether it went out or
+// was decided - one given to a colleague meanwhile was compared again, and its next Write refused once more.
+describe("blockedAfterChange", () => {
+  const quote = (over: object = {}) =>
+    ({ quoteNumber: "QCZ20261010001", status: "draft", storedStatus: "draft", data: {}, allowedTransitions: [], canEdit: true, ...over }) as unknown as Parameters<typeof blockedAfterChange>[0];
+
+  it("is nothing for a quote that still takes the reading", () => {
+    expect(blockedAfterChange(quote())).toBeNull();
+  });
+
+  it("says a quote given to someone else meanwhile takes nothing, as it is said before the read", () => {
+    expect(blockedAfterChange(quote({ canEdit: false }))).toBe("Nothing was written. Only the person in Quoted by or a manager can change this quote.");
+  });
+
+  it("says a quote decided meanwhile takes nothing", () => {
+    expect(blockedAfterChange(quote({ status: "lost", storedStatus: "lost" }))).toBe("Nothing was written. QCZ20261010001 is Lost: it stays as it is.");
   });
 });

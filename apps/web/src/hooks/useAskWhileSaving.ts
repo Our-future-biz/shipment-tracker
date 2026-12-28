@@ -72,6 +72,25 @@ export function askWhileSaving(queryClient: QueryClient): () => void {
   };
 }
 
+/**
+ * For a screen whose write goes out in several calls, while one is on its way: closing or reloading the page left it
+ * half-written, and so did signing out and changing the company - those ask in the app's own words (savingScreens),
+ * the browser asks for the others. Returns what takes it off again.
+ */
+export function askWhileWriting(screen: string): () => void {
+  savingScreens.add(screen);
+  const stopAsking = askOnUnload(() => true);
+  return () => {
+    stopAsking();
+    savingScreens.delete(screen);
+  };
+}
+
+/** askWhileWriting while `writing` is true; taken off once it is not, and when the screen goes. */
+export function useAskWhileWriting(writing: boolean, screen: string): void {
+  useEffect(() => (writing ? askWhileWriting(screen) : undefined), [writing, screen]);
+}
+
 /** For the app's shell: every screen that saves shipments is covered at once. */
 export function useAskWhileSaving(): void {
   const queryClient = useQueryClient();

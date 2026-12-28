@@ -71,3 +71,35 @@ describe("what is typed in a cost box when the page is left without leaving the 
     expect(readFileSync(join(__dirname, "../../../../hooks/useAskWhileSaving.ts"), "utf8")).toMatch(/useLayoutEffect\(\(\) => \{\s*const stopAsking/);
   });
 });
+
+// Review of system-30: Undo, Duplicate, Copy from buying and Copy from quote wrote through the API by hand, outside the
+// costs write key that closing the page asks about (askWhileSaving): a reload in the middle of a copy asked nothing.
+describe("the Costs tab's writes besides the line saves", () => {
+  const tab = readFileSync(join(__dirname, "CostsTab.tsx"), "utf8");
+  const LINE_SAVES = ["addBuy", "updateBuy", "deleteBuy", "addSell", "updateSell", "deleteSell"];
+  const BY_HAND = ["undoBuy", "undoSell", "duplicateBuy", "duplicateSell", "copyFromBuying"];
+
+  it("run under the costs write key, as the line saves do", () => {
+    expect(tab).toMatch(/const costsWrite = useMutation\(\{ mutationKey: costsWriteKey, mutationFn: \(run: \(\) => Promise<unknown>\) => run\(\) \}\);/);
+    expect(tab).toMatch(/const guarded = [^]*?oneAtATime\(\(\) => costsWrite\.mutateAsync\(run\)\)/);
+    expect(tab).toMatch(/const importQuoteCosts = \(\) => oneAtATime\(\(\) => costsWrite\.mutateAsync\(async \(\) => \{[^]*?invoicingImportQuote/);
+    for (const save of LINE_SAVES) expect(tab, save).toMatch(new RegExp(`const ${save} = useMutation\\(\\{\\s*mutationKey: costsWriteKey,`));
+  });
+
+  it("are each reached only through guarded", () => {
+    for (const handler of BY_HAND) {
+      const uses = tab.split("\n").filter((line) => new RegExp(`\\b${handler}\\b`).test(line) && !line.includes(`const ${handler} = `));
+      expect(uses.length, handler).toBeGreaterThan(0);
+      for (const line of uses) expect(line, handler).toMatch(new RegExp(`guarded\\("[^"]+", (\\(\\) => )?${handler}\\b`));
+    }
+  });
+
+  it("leave no API write anywhere else", () => {
+    const writers = new Set([...LINE_SAVES, ...BY_HAND, "importQuoteCosts"]);
+    for (const call of tab.matchAll(/api\.invoicing\.\w+/g)) {
+      const before = tab.slice(0, call.index);
+      const owner = [...before.matchAll(/\n {2}const (\w+) = /g)].at(-1)?.[1];
+      expect(writers.has(owner ?? ""), `${call[0]} in ${owner}`).toBe(true);
+    }
+  });
+});
