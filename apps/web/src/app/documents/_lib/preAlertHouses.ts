@@ -1,5 +1,6 @@
 import {
   buildFields,
+  type Destination,
   type ExtractedField,
   incompleteContainers,
   mblExistingValue,
@@ -9,6 +10,7 @@ import {
   parseContainerNumbers,
   sameAsOnFile,
   type SealClash,
+  type Step,
   withMblSeals,
   withSealsRead,
 } from "./extraction";
@@ -47,6 +49,30 @@ export function fieldsWithoutMbl(fields: readonly ExtractedField[], { read, own 
     return own[f.column] ? [{ ...f, extractedValue: own[f.column]! }] : [];
   });
   return [...kept, ...buildFields(Object.fromEntries(Object.entries(own).filter(([label]) => !(label in read))), () => "")];
+}
+
+// Keep roughly one batch of shipments buffered ahead of the reviewer, so the
+// next three load in the background while they work on the current three.
+export const HBL_PREFETCH_AHEAD = 3;
+
+/**
+ * Whether the next batch of House B/Ls is read now, in the background. Only on the pre-alert's own review: after
+ * Back the reading stays ready, and the review of another destination asked for a paid read nobody saw. Not while
+ * one is on its way, nor after a failure (only the user's Retry asks again), and only with at most
+ * HBL_PREFETCH_AHEAD houses left to review.
+ */
+export function shouldPrefetchBatch(s: {
+  destination: Destination;
+  step: Step;
+  ready: boolean;
+  loading: boolean;
+  failed: boolean;
+  batchIndex: number;
+  totalBatches: number;
+  housesLeft: number;
+}): boolean {
+  if (s.destination !== "masterjob" || s.step !== "review" || !s.ready || s.loading || s.failed || s.batchIndex >= s.totalBatches) return false;
+  return s.housesLeft <= HBL_PREFETCH_AHEAD;
 }
 
 // ─── Different Master B/Ls in one reading ──────────────────────────

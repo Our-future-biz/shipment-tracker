@@ -32,8 +32,9 @@ import { useShipments, getFieldValue, invalidateAfterMasterJobLink, type Shipmen
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import { masterJobDocumentsKey } from "@/hooks/useMasterJobDocuments";
-import { invoicingKey } from "@/hooks/useInvoicing";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
+import { refreshSupplierLinesWritten } from "@/hooks/useSupplierInvoices";
+import { askOnUnload } from "@/hooks/useAskWhileSaving";
 import type { SupplierValue } from "@/components/SupplierPicker";
 import { DOCUMENT_TYPES, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
 import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
@@ -156,6 +157,7 @@ import {
   sameNumber,
   sealHousesFromMbl,
   sharedHouseDetails,
+  shouldPrefetchBatch,
   withHousesAssigned,
 } from "../_lib/preAlertHouses";
 import { BookingOnMasterJobAlert, HouseChoiceCard, SharedMasterBolAlert } from "./MasterJobQuestions";
@@ -172,10 +174,6 @@ import { apInvoiceHref } from "@/lib/accountsPayable";
 import { masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
 
 type PipelineStep = "idle" | "classified" | "extracting" | "ready";
-
-// Keep roughly one batch of shipments buffered ahead of the reviewer, so the
-// next three load in the background while they work on the current three.
-const HBL_PREFETCH_AHEAD = 3;
 
 const DESTINATION_OPTIONS = [
   { value: "shipment", label: "Shipments" },
@@ -1673,9 +1671,9 @@ export function DocumentReadingWorkflow() {
       // A new invoice is booked for a supplier of the Customer Database: the server refuses it without one (D13).
       const { rows, supplierInvoiceId } = await api.invoicing.invoicingPostInvoiceLines({ ...linesRequest, allowRepeat, requireSupplier: true });
       const posted = [...new Set(rows.map((r) => r.shipmentId))];
-      for (const id of posted) queryClient.invalidateQueries({ queryKey: invoicingKey(id) });
-      // Booked on Accounts Payable as Received (D6): its list, the bell and Billing approvals follow.
-      queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
+      // Booked on Accounts Payable as Received (D6): its list, the bell and Billing approvals follow, and what is
+      // worked out from the jobs' costs elsewhere, as after any other change of these lines.
+      refreshSupplierLinesWritten(queryClient, posted);
       if (invoiceToShipment) setCommittedJobNumber(jobOf(invoiceTargetShipmentId));
       // The invoice goes to the documents of each shipment it was posted to, and the first copy is kept with
       // its Accounts Payable record (D18).
@@ -1713,9 +1711,8 @@ export function DocumentReadingWorkflow() {
       });
       const jobOf = (id: string) => invoiceRows.find((r) => r.shipmentId === id)?.jobNumber ?? id;
       const written = lines.filter((l) => l.written);
-      for (const l of written) queryClient.invalidateQueries({ queryKey: invoicingKey(l.shipmentId) });
-      // Booked on Accounts Payable as Received (D6): its list, the bell and Billing approvals follow.
-      queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
+      // Booked on Accounts Payable as Received (D6), as a post line by line is.
+      refreshSupplierLinesWritten(queryClient, written.map((l) => l.shipmentId));
       // The invoice goes to the documents of each shipment it was posted to, and the first copy is kept with
       // its Accounts Payable record (D18).
       let docs = 0;
@@ -1896,9 +1893,10 @@ export function DocumentReadingWorkflow() {
     setError(null);
     setMblReadError(null);
     try {
-      // The server answers null for a pre-alert with no Master B/L pages; a read that failed is said,
-      // with a retry, instead of going on as if there were none (each read is a paid AI call, kept
-      // by the server for the session, so a retry reads only what has not been read).
+      // The server answers null for a pre-alert whose Master B/L pages hold none of its fields; a read that
+      // failed (an answer cut off or unreadable too) is said, with a retry, instead of going on as if there
+      // were none (each read is a paid AI call, kept by the server for the session, so a retry reads only
+      // what has not been read).
       let info: Record<string, string> | null = null;
       let mblJob: MadeAlready | null = null;
       let mblPages: interfaces.HblDocument | null = null;
@@ -2080,12 +2078,18 @@ export function DocumentReadingWorkflow() {
   // Auto-prefetch the next batch in the background, keeping ~one batch buffered
   // ahead of the reviewer so the next three load while they work on the current.
   useEffect(() => {
-    // Not after a failure (only the user's Retry asks again), nor once the review is left.
-    if (step !== "review" || pipelineStep !== "ready" || hblLoading || batchError || hblBatchIndex >= hblTotalBatches) return;
-    if (masterShipments.length - masterIdx <= HBL_PREFETCH_AHEAD) {
-      void loadNextBatch();
-    }
-  }, [step, pipelineStep, hblLoading, batchError, hblBatchIndex, hblTotalBatches, masterShipments.length, masterIdx, loadNextBatch]);
+    const prefetch = shouldPrefetchBatch({
+      destination,
+      step,
+      ready: pipelineStep === "ready",
+      loading: hblLoading,
+      failed: !!batchError,
+      batchIndex: hblBatchIndex,
+      totalBatches: hblTotalBatches,
+      housesLeft: masterShipments.length - masterIdx,
+    });
+    if (prefetch) void loadNextBatch();
+  }, [destination, step, pipelineStep, hblLoading, batchError, hblBatchIndex, hblTotalBatches, masterShipments.length, masterIdx, loadNextBatch]);
 
   // Resolve a "waiting for next batch" pause once more shipments arrive (or finish).
   useEffect(() => {
@@ -2309,6 +2313,12 @@ export function DocumentReadingWorkflow() {
     }
     setSavingHouseDoc(false);
   };
+
+  // A write of the reading goes out in several calls (the shipment, its containers, its document; the invoice, then
+  // its document on each job): closing or reloading the page meanwhile left it half-written without a word, so the
+  // browser asks first while one is on its way.
+  const writingNow = writing || splitSaving || bookingSaving || filingMblOnly || linkingHouse || savingHouseDoc || quoteReading.writing;
+  useEffect(() => (writingNow ? askOnUnload(() => true) : undefined), [writingNow]);
 
   // A master job made for a shipment that was then refused is taken back. The server deletes only an empty one
   // nobody changed since: a shipment made after all, its answer lost, or a colleague's values keep it.

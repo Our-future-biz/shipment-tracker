@@ -14,6 +14,7 @@ import {
   masterJobsWithBooking,
   sealHousesFromMbl,
   sharedHouseDetails,
+  shouldPrefetchBatch,
   startsChosen,
   withHousesAssigned,
 } from "./preAlertHouses";
@@ -230,5 +231,29 @@ describe("withHousesAssigned", () => {
   it("changes nothing when each has its container", () => {
     const lines = [line("ACLU9821217", ["a"])];
     expect(withHousesAssigned(lines, [on("a", "ACLU9821217")], new Set(["ACLU9821217"]), "Cancelled Shipment")).toEqual({ containers: lines, assigned: 0 });
+  });
+});
+
+// After Back from a pre-alert's review the reading stays ready: the review of another destination read the next batch.
+describe("shouldPrefetchBatch", () => {
+  const ready = { destination: "masterjob", step: "review", ready: true, loading: false, failed: false, batchIndex: 1, totalBatches: 3, housesLeft: 2 } as const;
+
+  it("reads the next batch on the pre-alert's review while few houses are left", () => {
+    expect(shouldPrefetchBatch(ready)).toBe(true);
+    expect(shouldPrefetchBatch({ ...ready, housesLeft: 4 })).toBe(false);
+  });
+
+  it("reads nothing on the review of another destination", () => {
+    for (const destination of ["shipment", "customs", "invoicing", "booking", "quote"] as const) {
+      expect(shouldPrefetchBatch({ ...ready, destination })).toBe(false);
+    }
+  });
+
+  it("reads nothing once the review is left, while one is on its way, after a failure or with every batch read", () => {
+    expect(shouldPrefetchBatch({ ...ready, step: "upload" })).toBe(false);
+    expect(shouldPrefetchBatch({ ...ready, ready: false })).toBe(false);
+    expect(shouldPrefetchBatch({ ...ready, loading: true })).toBe(false);
+    expect(shouldPrefetchBatch({ ...ready, failed: true })).toBe(false);
+    expect(shouldPrefetchBatch({ ...ready, batchIndex: 3 })).toBe(false);
   });
 });

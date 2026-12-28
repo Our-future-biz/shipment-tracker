@@ -10,7 +10,7 @@ import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
 import { asData, closedQuoteText, toSalesQuote, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import type { TargetMode } from "./extraction";
 import { readingNotes } from "./readingNotes";
-import { EMPTY_QUOTE_REVIEW, quoteAfterReading, quoteReadingPatch, quoteReviewRows, type QuoteReview } from "./quoteReading";
+import { EMPTY_QUOTE_REVIEW, quoteAfterReading, quoteReadingPatch, quoteReviewRows, quoteTargetBlocked, type QuoteReview } from "./quoteReading";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
 
 /** What is read: an uploaded file or pasted text. */
@@ -41,8 +41,9 @@ export function useQuoteReading() {
   const [written, setWritten] = useState<{ quoteNumber: string; created: boolean; count: number } | null>(null);
   // A second click while a write is on its way is ignored.
   const busy = useRef(false);
-  // A quote that went out or is decided takes nothing more: said as it is picked, before a document is read for it.
-  const closed = mode === "existing" && picked ? closedQuoteText(picked) : null;
+  // A quote that went out or is decided, or one the user may not change, takes nothing: said as it is picked, before
+  // a document is read for it.
+  const closed = mode === "existing" && picked ? quoteTargetBlocked(picked) : null;
 
   // Reads the document, then - for an existing quote - the quote as it is stored now: never the
   // picker's copy, which has no version and may be old. Throws the sentence to show on the upload step.
@@ -60,8 +61,8 @@ export function useQuoteReading() {
       } catch (err) {
         throw new Error(sentence(`Could not read ${picked.quoteNumber} - ${quoteProblem(err).reason}`));
       }
-      // Sent or decided while the document was read.
-      const closedNow = closedQuoteText(toSalesQuote(stored));
+      // Sent, decided or given to someone else while the document was read.
+      const closedNow = quoteTargetBlocked(toSalesQuote(stored));
       if (closedNow) throw new Error(closedNow);
     }
     const next = quoteReviewRows(result.extracted, stored ? asData(stored.data) : null);

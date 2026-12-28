@@ -10,6 +10,9 @@
 // Totals are per currency, and the shipment costs' (without VAT) and the haulier invoices' (with VAT) are
 // shown apart, never added (C-9): nothing is converted. Pure, so it is unit-tested.
 
+import type { interfaces } from "@/lib/api/client";
+import { hasSupplierRole } from "./customerListViews";
+
 export interface OwedCostLine {
   id: string;
   shipmentId: string;
@@ -193,5 +196,29 @@ export function supplierOwed(costs: OwedCosts): SupplierOwed {
     invoicesDueUnknown: invoices.counts.dueUnknown,
     haulierInvoices: invoices.status,
     invoicesTruncated: invoices.truncated,
+  };
+}
+
+/** Which cards about what we owe a company its Finance tab shows. */
+export interface OwedCardsShown {
+  /** What we owe (SupplierOwedCard). */
+  owed: boolean;
+  /** Its invoices as Trucking has them (CustomerHaulierInvoicesCard). */
+  haulierInvoices: boolean;
+}
+
+/**
+ * For a supplier; and a haulier's Trucking invoices also for a company that is a customer too (K9), and after the
+ * Haulier role was taken off as long as any is unpaid: what we owe must not leave the page with the role. A read
+ * that failed, or Trucking not read, counts no invoices at all: What we owe then shows to say so, as a former
+ * haulier's may be among them.
+ */
+export function owedCardsShown(roles: readonly interfaces.CustomerRole[], costs: Pick<OwedCosts, "haulierInvoices">, isError: boolean): OwedCardsShown {
+  const { status, counts } = costs.haulierInvoices;
+  const unpaidHaulierInvoices = counts.owed + counts.untracked > 0;
+  const notKnown = isError || status === "unavailable";
+  return {
+    owed: hasSupplierRole(roles) || unpaidHaulierInvoices || notKnown,
+    haulierInvoices: roles.includes("haulier") || unpaidHaulierInvoices,
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quoteAfterReading, quoteReadingPatch } from "./quoteReading";
+import { quoteAfterReading, quoteReadingPatch, quoteTargetBlocked } from "./quoteReading";
 
 const row = (column: string, extractedValue: string) => ({ column, extractedValue, existingValue: "", hasConflict: false, approved: true });
 
@@ -16,5 +16,27 @@ describe("a document read into a quote", () => {
     expect(quoteReadingPatch([row("Gross weight (kg)", "12.500")]).problems).toHaveLength(1);
     expect(quoteReadingPatch([row("Volume (cbm)", "14.500")]).problems).toEqual([]);
     expect(quoteReadingPatch([row("Cargo Readiness Date", "05/04/2027")]).problems).toHaveLength(1);
+  });
+});
+
+// A colleague's quote was read into and refused only on Write, after the paid read: said as it is picked.
+describe("quoteTargetBlocked", () => {
+  const picked = (over: object = {}) =>
+    ({ quoteNumber: "QCZ20261010001", status: "draft", storedStatus: "draft", data: {}, allowedTransitions: [], canEdit: true, ...over }) as unknown as Parameters<typeof quoteTargetBlocked>[0];
+
+  it("is nothing for an open quote the user may change, or one read without its permissions", () => {
+    expect(quoteTargetBlocked(picked())).toBeNull();
+    expect(quoteTargetBlocked(picked({ canEdit: undefined }))).toBeNull();
+  });
+
+  it("says who may change a quote the user may only read, in the quote page's words", () => {
+    expect(quoteTargetBlocked(picked({ canEdit: false, editBlockedReason: "only a@b.cz (Quoted by) or a manager can change this quote" }))).toBe(
+      "Only a@b.cz (Quoted by) or a manager can change this quote.",
+    );
+    expect(quoteTargetBlocked(picked({ canEdit: false }))).toBe("Only the person in Quoted by or a manager can change this quote.");
+  });
+
+  it("names a closed quote first", () => {
+    expect(quoteTargetBlocked(picked({ status: "lost", storedStatus: "lost", canEdit: false }))).toBe("QCZ20261010001 is Lost: it stays as it is.");
   });
 });

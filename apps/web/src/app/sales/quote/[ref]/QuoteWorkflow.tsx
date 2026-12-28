@@ -105,7 +105,7 @@ import { fclChanges, fclProfitBlock, inFclLayout, openingPatch, usesFclPricing, 
 import { deletedTermsBlock, fittingTemplate, noTemplateForMode, templateTerms, termsDifferFromTemplate } from "../../_lib/shippingTerms";
 import { containerSendBlock, leftPriceBlock } from "../../_lib/containerGate";
 import { incompleteBlock } from "../../_lib/quotedGate";
-import { editBlockedText } from "../../_lib/quoteEdit";
+import { editBlockedText } from "@/lib/quoteEdit";
 import {
   legOfLine,
   legsForOtherDirection,
@@ -1046,7 +1046,7 @@ export function QuoteWorkflow() {
   // And a Sea FCL quote with a container type that has no profit yet, a new tariff rate that waits for
   // approval, or a customer that registered through a link and waits for a manager (or was declined).
   // A box too heavy for its type or a reefer without its set-point, and a Shipping terms template
-  // deleted meanwhile (which only the sending itself checks on the server) - not on a Won quote's
+  // deleted meanwhile (the server names it in sendBlocked) - not on a Won quote's
   // revision, whose cargo and terms are the customer's already.
   const sendBlocked =
     quote.sendBlocked ??

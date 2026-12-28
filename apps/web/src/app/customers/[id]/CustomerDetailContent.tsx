@@ -26,6 +26,7 @@ import { CustomerHaulierInvoicesCard } from "./_components/CustomerHaulierInvoic
 import { SupplierTermsCard } from "./_components/SupplierTermsCard";
 import { SupplierOwedCard } from "./_components/SupplierOwedCard";
 import { hasSupplierRole } from "../_lib/customerListViews";
+import { owedCardsShown } from "../_lib/supplierOwed";
 import { LINK } from "@/styles/ui";
 
 const DEFAULT_TAB = "overview";
@@ -48,11 +49,9 @@ export function CustomerDetailContent() {
   // A supplier only is nobody's customer: no Shipments or Quotes of its own. Finance stays: every supplier has its terms and checks there.
   const detailTabs = CUSTOMER_DETAIL_TABS.filter((t) => !supplierOnly || (t.key !== "shipments" && t.key !== "quotes"));
   const activeTab = detailTabs.some((t) => t.key === tabKey) ? tabKey : DEFAULT_TAB;
-  // A haulier's Trucking invoices, also for a company that is a customer too (K9) - and after the Haulier role was
-  // taken off, as long as any is unpaid: what we owe must not leave the page with the role.
-  const { costs } = useSupplierCosts(id, { enabled: activeTab === "finance" });
-  const unpaidHaulierInvoices = costs.haulierInvoices.counts.owed + costs.haulierInvoices.counts.untracked > 0;
-  const owedByHaulier = !!customer?.roles.includes("haulier") || unpaidHaulierInvoices;
+  // What we owe, also after the Haulier role was taken off (owedCardsShown).
+  const { costs, isError: costsNotRead } = useSupplierCosts(id, { enabled: activeTab === "finance" });
+  const owedCards = owedCardsShown(customer?.roles ?? [], costs, costsNotRead);
 
   const handleSelectTab = (key: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -112,8 +111,8 @@ export function CustomerDetailContent() {
         {activeTab === "finance" && (
           <div className="space-y-5">
             {hasSupplierRole(customer.roles) && <SupplierTermsCard key={customer.id} customer={customer} />}
-            {(hasSupplierRole(customer.roles) || unpaidHaulierInvoices) && <SupplierOwedCard customer={customer} />}
-            {owedByHaulier && <CustomerHaulierInvoicesCard customerId={id} />}
+            {owedCards.owed && <SupplierOwedCard customer={customer} />}
+            {owedCards.haulierInvoices && <CustomerHaulierInvoicesCard customerId={id} />}
             {(!supplierOnly || hasSalesInvoices) && <FinanceTab customerId={id} onSelectTab={handleSelectTab} />}
           </div>
         )}

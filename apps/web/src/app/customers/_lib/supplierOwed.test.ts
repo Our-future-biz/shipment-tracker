@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { supplierOwed, type OwedCostLine, type OwedCosts, type OwedHaulierInvoiceLine } from "./supplierOwed";
+import { owedCardsShown, supplierOwed, type OwedCostLine, type OwedCosts, type OwedHaulierInvoiceLine } from "./supplierOwed";
 
 const line = (over: Partial<OwedCostLine> = {}): OwedCostLine => ({
   id: "c1", shipmentId: "s1", jobNumber: "CZ00000021", description: "Ocean freight", category: "ocean_freight", invoiceNumber: "INV-1",
@@ -114,5 +114,25 @@ describe("a haulier's credit note not settled yet (Owl Council 3, F4 · H4)", ()
     );
     expect(res.owed.find((i) => i.key === "haulier-invoice:cn")).toMatchObject({ ref: "Credit note", invoiceNumber: "DOB-7", amount: -1210 });
     expect(res.owed.find((i) => i.key === "haulier-invoice:h1")).toMatchObject({ ref: "Haulier invoice" });
+  });
+});
+
+// A former haulier's cards were hidden when its costs could not be read, as if nothing were owed.
+describe("owedCardsShown", () => {
+  const unpaid = costs({ haulierInvoices: { ...NO_INVOICES, status: "included", counts: { owed: 1, untracked: 0, dueUnknown: 0 } } });
+
+  it("shows What we owe for a supplier, and the Trucking invoices for a haulier", () => {
+    expect(owedCardsShown(["haulier"], costs(), false)).toEqual({ owed: true, haulierInvoices: true });
+    expect(owedCardsShown(["shipping_line"], costs(), false)).toEqual({ owed: true, haulierInvoices: false });
+    expect(owedCardsShown(["customer"], costs(), false)).toEqual({ owed: false, haulierInvoices: false });
+  });
+
+  it("keeps both for a former haulier while any of its invoices is unpaid", () => {
+    expect(owedCardsShown(["customer"], unpaid, false)).toEqual({ owed: true, haulierInvoices: true });
+  });
+
+  it("shows What we owe, to say so, when the costs or Trucking could not be read", () => {
+    expect(owedCardsShown(["customer"], costs(), true)).toEqual({ owed: true, haulierInvoices: false });
+    expect(owedCardsShown(["customer"], costs({ haulierInvoices: { ...NO_INVOICES, status: "unavailable" } }), false)).toEqual({ owed: true, haulierInvoices: false });
   });
 });

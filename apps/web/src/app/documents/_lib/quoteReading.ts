@@ -1,7 +1,8 @@
 import { withCustomerUnit } from "@/app/sales/_lib/quoteCustomer";
-import { cargoReadyDay, stripProtected, withLineBasis } from "@/app/sales/_lib/salesQuote";
+import { cargoReadyDay, closedQuoteText, stripProtected, withLineBasis, type SalesQuote } from "@/app/sales/_lib/salesQuote";
 import { DIRECTIONS, INCOTERMS, SERVICE_TYPES } from "@/app/sales/_lib/types";
 import type { PROTECTED_KEYS, SalesQuoteData } from "@/app/sales/_lib/types";
+import { editBlockedText } from "@/lib/quoteEdit";
 import { toIsoDate, type ExtractedField } from "./extraction";
 import { containersFromText, containersText, dotMayGroup, packagesFromText, packagesText } from "./quoteCargoText";
 
@@ -183,4 +184,13 @@ export function quoteReadingPatch(fields: ExtractedField[]): { patch: Partial<Sa
 export function quoteAfterReading(quote: SalesQuoteData, patch: Partial<SalesQuoteData>): SalesQuoteData {
   const next = { ...quote, ...withCustomerUnit(quote, stripProtected(patch)) };
   return { ...next, ...withLineBasis(next) };
+}
+
+/**
+ * Why a picked quote takes nothing from a reading, in one sentence; null when it can be added to. One that went
+ * out or is decided stays as it is, and one the user may not change is refused by the server only on Write -
+ * after the paid read: said as it is picked, in the quote page's words.
+ */
+export function quoteTargetBlocked(quote: SalesQuote): string | null {
+  return closedQuoteText(quote) ?? editBlockedText({ canEdit: quote.canEdit ?? true, editBlockedReason: quote.editBlockedReason });
 }

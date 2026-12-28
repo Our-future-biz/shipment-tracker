@@ -47,12 +47,27 @@ export const useSupplierInvoice = (id: string | null) =>
   });
 
 /**
+ * Supplier invoice lines were put on, or taken off, these shipments' Costs Breakdown (a decision here, or an invoice
+ * read in Document Reading): Accounts Payable and each job's costs are read again, and the shipments list with them.
+ */
+export function refreshSupplierLinesWritten(queryClient: QueryClient, shipmentIds: Iterable<string>) {
+  void queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
+  for (const id of shipmentIds) void queryClient.invalidateQueries({ queryKey: invoicingKey(id) });
+  void queryClient.invalidateQueries({ queryKey: ["shipments"] });
+  // …and what is worked out from those costs elsewhere: the Invoicing queue, the invoice preview and the
+  // customer's Shipments tab figures (a refusal takes real costs off the jobs), as the job's Costs tab does.
+  invalidateInvoicingDerived(queryClient);
+  // The supplier's What we owe (Customer Database) counts the same lines, and its Open jobs follow a supplier link.
+  void queryClient.invalidateQueries({ queryKey: ["supplier-costs"] });
+  void queryClient.invalidateQueries({ queryKey: ["supplier-usage"] });
+}
+
+/**
  * A decision on an invoice moves its lines (Paid, a refusal taking them off the jobs, a supplier linked), so the
  * Costs Breakdown of every job they are on is read again, and the shipments list and What we owe with it. The
  * invoice as it was before is passed too: a refused invoice has no lines left on the jobs it was on.
  */
 function refreshAfterChange(queryClient: QueryClient, before: interfaces.PayableInvoiceItem | undefined, after: PayableDetail | undefined) {
-  void queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
   const lines = [...(before?.lines ?? []), ...(after?.invoice.lines ?? [])];
   const shipmentIds = new Set<string>();
   const masterJobIds = new Set<string>();
@@ -61,17 +76,10 @@ function refreshAfterChange(queryClient: QueryClient, before: interfaces.Payable
     if (l.masterJobId) masterJobIds.add(l.masterJobId);
   }
   for (const l of after?.refusedLines ?? []) (l.kind === "job" ? shipmentIds : masterJobIds).add(l.ownerId);
-  for (const id of shipmentIds) void queryClient.invalidateQueries({ queryKey: invoicingKey(id) });
+  refreshSupplierLinesWritten(queryClient, shipmentIds);
   // A master job's line is shared out to its jobs, which the invoice does not name: every job's costs then.
   if (masterJobIds.size) void queryClient.invalidateQueries({ queryKey: invoicingKeys.all });
   for (const id of masterJobIds) void queryClient.invalidateQueries({ queryKey: ["master-jobs", id, "costs"] });
-  void queryClient.invalidateQueries({ queryKey: ["shipments"] });
-  // …and what is worked out from those costs elsewhere: the Invoicing queue, the invoice preview and the
-  // customer's Shipments tab figures (a refusal takes real costs off the jobs), as the job's Costs tab does.
-  invalidateInvoicingDerived(queryClient);
-  // The supplier's What we owe (Customer Database) counts the same lines, and its Open jobs follow a supplier link.
-  void queryClient.invalidateQueries({ queryKey: ["supplier-costs"] });
-  void queryClient.invalidateQueries({ queryKey: ["supplier-usage"] });
 }
 
 type Target = { invoice: interfaces.PayableInvoiceItem };

@@ -53,7 +53,7 @@ import { ExportCloseDialog } from "./ExportCloseDialog";
 import { ValidUntilField } from "./ValidUntilField";
 import { bulkValidityText, bulkValidityWarnings, TARIFF_VALIDITY_ADVICE, tariffValidityWarning } from "../_lib/tariffRecheck";
 import { quoteHref } from "../_lib/quoteHref";
-import { editBlockedText } from "../_lib/quoteEdit";
+import { editBlockedText } from "@/lib/quoteEdit";
 import { rememberQuoteListQuery } from "../_lib/quoteListHref";
 import {
   BUILTIN_VIEWS,
