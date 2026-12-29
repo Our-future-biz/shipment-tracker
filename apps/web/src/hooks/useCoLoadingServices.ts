@@ -663,6 +663,30 @@ export function useAgentSailings(agent?: string, enabled = true) {
 }
 export type AgentSailing = interfaces.AgentSailing;
 export type AgentBox = interfaces.AgentBox;
+export type AgentBooking = interfaces.AgentBooking;
+export type AgentBookingInput = interfaces.AgentBookingInput;
+export type AgentShipmentToBook = interfaces.AgentShipmentToBook;
+
+/** The shipments naming the agent that they may book on this sailing, read while the form is open. */
+export function useAgentShipments(sailingId: string, enabled: boolean) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent", "own", sailingId, "shipments"],
+    queryFn: () => api.shipments.coLoadingAgentShipments(sailingId),
+    enabled,
+    staleTime: 0,
+  });
+  return { shipments: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
+}
+
+/** The agent's bookings on a sailing. Everything of Co-Loading is read again after each, a refused one too: the page then shows what it met. */
+export function useAgentBooking() {
+  const qc = useQueryClient();
+  const onSettled = () => qc.invalidateQueries({ queryKey: LIST_KEY });
+  const book = useMutation({ mutationFn: ({ sailingId, ...input }: AgentBookingInput & { sailingId: string; kind: string; shipmentId: string | null }) => api.shipments.coLoadingAgentBook(sailingId, input), onSettled });
+  const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentBookingChange(id, input), onSettled });
+  const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentBookingWithdraw(id, { expected }), onSettled });
+  return { book, change, withdraw };
+}
 
 /** One sailing of the agent portal with its box. */
 export function useAgentSailing(id: string, agent?: string, enabled = true) {

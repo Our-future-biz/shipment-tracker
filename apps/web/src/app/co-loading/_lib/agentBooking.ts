@@ -1,0 +1,101 @@
+import type { interfaces } from "@/lib/api/client";
+import { fmtMoney } from "@/lib/money";
+import { usedWith, wholePct, type BoxMeter, type MeterKind } from "./boxUtilization";
+
+// The handling agent's booking form (the server checks the same: shipments lib/coLoadingBooking). Pure.
+
+type AgentBooking = interfaces.AgentBooking;
+export type BookingKind = AgentBooking["kind"];
+export const BOOKING_KIND_LABEL: Record<BookingKind, string> = { nominated: "Nominated", routed: "Routed" };
+export const CHARGE_LABEL: Record<interfaces.AgentCharge["type"], string> = { revenue: "Revenue", collectable: "Collectable" };
+export const CHARGES_MAX = 10;
+
+export interface ChargeForm {
+  /** Its row's key in the form. */
+  key: number;
+  type: interfaces.AgentCharge["type"];
+  what: string;
+  amount: number | null;
+  currency: string;
+}
+
+export interface BookingForm {
+  kind: BookingKind;
+  shipmentId: string | null;
+  shipper: string;
+  consignee: string;
+  reference: string;
+  cargoDescription: string;
+  colli: number | null;
+  weightKg: number | null;
+  volumeCbm: number | null;
+  dangerous: boolean;
+  adrUn: string;
+  adrClass: string;
+  charges: ChargeForm[];
+}
+
+export const emptyCharge = (key: number, type: ChargeForm["type"] = "revenue"): ChargeForm => ({ key, type, what: "", amount: null, currency: "EUR" });
+
+/** The form of a new booking, or of one to change. */
+export function bookingForm(b: AgentBooking | null): BookingForm {
+  if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false, adrUn: "", adrClass: "", charges: [emptyCharge(0)] };
+  const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, adrUn, adrClass, charges } = b;
+  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, adrUn, adrClass, charges: charges.map((c, key) => ({ ...c, key })) };
+}
+
+/** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty. null: cargo typed by hand again. */
+export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBook | null): BookingForm {
+  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false };
+  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, dangerous: s.dangerous };
+}
+
+/** A row of the money nothing was typed in: left out of what is sent. */
+const untouched = (c: ChargeForm) => !c.what.trim() && c.amount === null;
+
+/** Why the form is not sent yet, or null. `named`: its cargo is one of our shipments, whose parties are not typed. */
+export function bookingProblem(f: BookingForm, named: boolean): string | null {
+  if (!named && !f.shipper.trim()) return "Give the shipper.";
+  if (!named && !f.consignee.trim()) return "Give the consignee.";
+  if (f.colli === null || !Number.isInteger(f.colli) || f.colli < 1) return "Give the number of colli, 1 or more.";
+  if (!(f.weightKg !== null && f.weightKg > 0)) return "Give the weight in kg, above 0.";
+  if (!(f.volumeCbm !== null && f.volumeCbm > 0)) return "Give the volume in cbm, above 0.";
+  if (f.dangerous && !/^(un\s*)?\d{4}$/i.test(f.adrUn.trim())) return "Dangerous goods: give the UN number, 4 digits (e.g. 1203).";
+  if (f.dangerous && !f.adrClass.trim()) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
+  if (f.kind !== "routed") return null;
+  const typed = f.charges.filter((c) => !untouched(c));
+  if (typed.length === 0) return "A routed shipment needs its revenue, its collectables or both.";
+  const bad = typed.find((c) => !c.what.trim() || !(c.amount !== null && c.amount > 0));
+  return bad ? `${CHARGE_LABEL[bad.type]}: say what it is for and give an amount above 0.` : null;
+}
+
+/** What is sent for a form without a problem. */
+export function bookingRequest(f: BookingForm): interfaces.AgentBookingInput {
+  return {
+    shipper: f.shipper,
+    consignee: f.consignee,
+    reference: f.reference,
+    cargoDescription: f.cargoDescription,
+    colli: f.colli ?? 0,
+    weightKg: f.weightKg ?? 0,
+    volumeCbm: f.volumeCbm ?? 0,
+    dangerous: f.dangerous,
+    adrUn: f.dangerous ? f.adrUn : "",
+    adrClass: f.dangerous ? f.adrClass : "",
+    charges: f.kind === "routed" ? f.charges.filter((c) => !untouched(c)).map(({ type, what, amount, currency }) => ({ type, what, amount: amount ?? 0, currency })) : [],
+  };
+}
+
+/** The warning that a booking takes the box over its limit, or null. `was`: what the booking takes already, when it is changed. Never a refusal. */
+export function bookingOverWords(box: { volume: BoxMeter | null; weight: BoxMeter | null }, f: Pick<BookingForm, "weightKg" | "volumeCbm">, was: { weightKg: number; volumeCbm: number } | null): string | null {
+  const over = (kind: MeterKind, meter: BoxMeter | null, more: number) => {
+    if (!meter) return "";
+    const used = usedWith(kind, meter, more);
+    return used > meter.limit && more > 0 ? `${kind} to ${wholePct((used / meter.limit) * 100)}%` : "";
+  };
+  const overs = [over("volume", box.volume, (f.volumeCbm ?? 0) - (was?.volumeCbm ?? 0)), over("weight", box.weight, (f.weightKg ?? 0) - (was?.weightKg ?? 0))].filter(Boolean);
+  return overs.length > 0 ? `This would bring the box's ${overs.join(" and its ")}, over its limit. You can still send it.` : null;
+}
+
+/** An amount of a booking in words: "Revenue · Ocean freight: 1,250.00 EUR". */
+export const chargeWords = (c: interfaces.AgentCharge): string => `${CHARGE_LABEL[c.type]} · ${c.what}: ${fmtMoney(c.amount, c.currency, true)}`;

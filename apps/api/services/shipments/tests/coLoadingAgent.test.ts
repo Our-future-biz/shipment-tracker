@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // A pure rule the box reads its marks by shares a file with refusals.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import type { BoxUtilization, BoxUtilizationRow, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { AgentBooking, BoxUtilization, BoxWaitingBooking, BoxUtilizationRow, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { agentBox, agentOrder, agentSailing } from "../lib/coLoadingAgent";
 
 // What leaves the building for a handling agent: everything put in is searched for in what comes out.
@@ -42,8 +42,11 @@ describe("the agent's box", () => {
     expect(answer.own[0]).toMatchObject({ ...facts, customer: "My Consignee", colli: 3, weightKg: 100, volumeCbm: 1, loadState: "booked" });
   });
 
-  it("has all other counted cargo as one sum, that with its own makes the total", () => {
-    expect(answer.others).toEqual({ shipments: 2, colli: 10, weightKg: 1400.3, volumeCbm: 5.3, freightTons: 5.3 });
+  it("has all other counted cargo line by line, figures only, that with its own makes the total", () => {
+    expect(answer.others).toEqual([
+      { colli: 6, weightKg: 700.2, volumeCbm: 3.2, freightTons: 3.2, waiting: false },
+      { colli: 4, weightKg: 700.1, volumeCbm: 2.1, freightTons: 2.1, waiting: false },
+    ]);
     expect(answer.totals).toEqual(box.totals);
   });
 
@@ -54,8 +57,20 @@ describe("the agent's box", () => {
     expect(text).not.toMatch(/shipmentId/);
   });
 
-  it("has everything in the sum for an agent with nothing in the box", () => {
-    expect(agentBox(box, new Map())).toMatchObject({ own: [], others: { shipments: 3, colli: 13 } });
+  it("has every counted shipment among the others for an agent with nothing in the box", () => {
+    const all = agentBox(box, new Map());
+    expect(all.own).toEqual([]);
+    expect(all.others.reduce((n, o) => n + o.colli, 0)).toBe(13);
+  });
+
+  it("counts waiting bookings in the totals: its own in full, another agent's as figures", () => {
+    const booked = (id: string): BoxWaitingBooking => ({ id, kind: "routed", jobNumber: "", shipper: "SECRET SHIPPER", consignee: "SECRET", reference: "SECRET", colli: 2, weightKg: 100.1, volumeCbm: 0.5, freightTons: 0.5, dangerous: true, adr: "UN 9999 SECRET", bookedByName: "SECRET" });
+    const own1 = { id: "b1", shipper: "Mine", colli: 2 } as AgentBooking;
+    const answer2 = agentBox({ ...box, waiting: [booked("b1"), booked("b2")] }, own, [own1]);
+    expect(answer2.bookings).toEqual([own1]);
+    expect(answer2.others.filter((o) => o.waiting)).toEqual([{ colli: 2, weightKg: 100.1, volumeCbm: 0.5, freightTons: 0.5, waiting: true }]);
+    expect(answer2.totals).toEqual({ shipments: 5, colli: 17, weightKg: 1700.5, volumeCbm: 7.3, freightTons: 7.3 });
+    expect(JSON.stringify(answer2)).not.toMatch(/SECRET/);
   });
 });
 

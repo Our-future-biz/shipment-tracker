@@ -63,7 +63,10 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                   <BoxFillChip fill={s.fill} />
                 </td>
                 {!left && <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>}
-                <td className={`${TD} !pr-4 text-right tabular-nums`}>{s.ownShipments}</td>
+                <td className={`${TD} !pr-4 text-right tabular-nums`}>
+                  {s.ownShipments}
+                  {s.ownBookings > 0 && <span className="block text-[11px] text-amber-700">{s.ownBookings} waiting</span>}
+                </td>
               </tr>
             );
           })}

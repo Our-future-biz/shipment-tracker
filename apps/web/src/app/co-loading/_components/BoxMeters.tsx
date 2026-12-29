@@ -1,6 +1,6 @@
 import { WarningOutlined } from "@ant-design/icons";
 import { CARD, HINT, KPI_VALUE, LABEL_TEXT } from "@/styles/ui";
-import { breakEvenMark, meterBar, meterScale, meterTone, meterWords, usedOfLimit, type BoxMeter, type BoxUtilization, type MeterKind } from "../_lib/boxUtilization";
+import { breakEvenMark, meterBar, meterScale, meterTone, meterWords, usedOfLimit, waitingPartWords, type BoxMeter, type BoxUtilization, type MeterKind } from "../_lib/boxUtilization";
 
 // A sailing's box by volume and by weight, as Box utilization and the agent portal both draw it.
 
@@ -29,7 +29,7 @@ export function Meter({ kind, meter, capacity, breakEvenOfLoaded }: { kind: Mete
   const breakEven = breakEvenMark(kind, meter, breakEvenOfLoaded);
   const tone = meterTone(meter);
   const bar = meterBar(meter);
-  const words = meterWords(kind, meter, capacity);
+  const words = [meterWords(kind, meter, capacity), waitingPartWords(kind, meter)].filter(Boolean).join(" · ");
   return (
     <section className={`${CARD} flex flex-col gap-2 px-5 py-4`} aria-label={METER_TITLE[kind]}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

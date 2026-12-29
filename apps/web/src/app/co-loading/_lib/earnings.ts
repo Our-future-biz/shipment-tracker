@@ -230,6 +230,8 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "stage") return `Stage: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "note") return c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
+  // A handling agent's booking in the portal: the server keeps the whole sentence, without its money.
+  if ((c.kind as string) === "agent_booking") return c.newNote;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
   // A manager's "All invoices are in" of a box cost (Review 2 money M2): the cost and its invoices are in the notes.
   if (c.kind === "invoices_in") return c.newNote ? `"All invoices are in" ticked${c.oldNote ? " again" : ""} - ${c.newNote}` : `"All invoices are in" taken back - ${c.oldNote}`;

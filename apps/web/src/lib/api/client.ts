@@ -3627,8 +3627,12 @@ export namespace shipments {
             this.coLoadingSailingPlanCargo = this.coLoadingSailingPlanCargo.bind(this)
             this.coLoadingSailingShipmentFacts = this.coLoadingSailingShipmentFacts.bind(this)
             this.coLoadingSailingCopyToShipments = this.coLoadingSailingCopyToShipments.bind(this)
+            this.coLoadingAgentBook = this.coLoadingAgentBook.bind(this)
+            this.coLoadingAgentBookingChange = this.coLoadingAgentBookingChange.bind(this)
+            this.coLoadingAgentBookingWithdraw = this.coLoadingAgentBookingWithdraw.bind(this)
             this.coLoadingAgentSailing = this.coLoadingAgentSailing.bind(this)
             this.coLoadingAgentSailings = this.coLoadingAgentSailings.bind(this)
+            this.coLoadingAgentShipments = this.coLoadingAgentShipments.bind(this)
             this.coLoadingBoard = this.coLoadingBoard.bind(this)
             this.coLoadingBoardProfits = this.coLoadingBoardProfits.bind(this)
             this.searchCoLoading = this.searchCoLoading.bind(this)
@@ -4122,6 +4126,36 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/remove-shipments`, JSON.stringify(params))
             return await resp.json() as { removed: number; leftMasterJob?: number; notes?: string[] }
+        }
+
+        /**
+         * The agent books cargo on a sailing: it takes its room in the box at once and waits for our people. `shipmentId`: one of coLoadingAgentShipments, or null.
+         */
+        public async coLoadingAgentBook(id: string, params: interfaces.AgentBookingInput & { kind: string; shipmentId: string | null }): Promise<{ id: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/bookings`, JSON.stringify(params))
+            return await resp.json() as { id: string }
+        }
+
+        /**
+         * The agent changes its booking while it waits and the sailing is open. `expected`: its updatedAt as shown.
+         */
+        public async coLoadingAgentBookingChange(id: string, params: interfaces.AgentBookingInput & { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/co-loading/agent/bookings/${encodeURIComponent(id)}`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent withdraws its booking while it waits.
+         */
+        public async coLoadingAgentBookingWithdraw(id: string, params: { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/bookings/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * Our shipments that name the agent and may be booked on this sailing as nominated cargo. For the agent's account only.
+         */
+        public async coLoadingAgentShipments(id: string): Promise<{ data: interfaces.AgentShipmentToBook[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings/${encodeURIComponent(id)}/shipments`)
+            return await resp.json() as { data: interfaces.AgentShipmentToBook[] }
         }
 
         /**
@@ -19174,6 +19208,10 @@ export namespace interfaces {
          * Counted shipments with no weight or no volume: the percentages are too low by them.
          */
         missing: number
+        /**
+         * Handling agents' bookings that wait for us and are counted in the percentages, not among the shipments; left out when none.
+         */
+        waiting?: number
     }
 
     /**
@@ -19203,6 +19241,29 @@ export namespace interfaces {
          */
         free: number
         state: BoxMeterState
+        /**
+         * The part of used that handling agents' waiting bookings take; left out when none.
+         */
+        waiting?: number
+    }
+
+    /** A handling agent's booking waiting in a box, as our people see it: no money. */
+    export interface BoxWaitingBooking {
+      id: string
+      kind: "nominated" | "routed"
+      /** Our shipment it names; "" for cargo we do not have yet. */
+      jobNumber: string
+      shipper: string
+      consignee: string
+      reference: string
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      freightTons: number
+      dangerous: boolean
+      /** "UN 1263 · class 3"; "" when not dangerous. */
+      adr: string
+      bookedByName: string
     }
 
     /**
@@ -19792,6 +19853,10 @@ export namespace interfaces {
         notCounted: number
         rows: BoxUtilizationRow[]
         /**
+         * Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none.
+         */
+        waiting?: BoxWaitingBooking[]
+        /**
          * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
          * answer (Owl Council 2, T14).
          * Each row's `warehouse` is set while it is true.
@@ -19860,17 +19925,19 @@ export namespace interfaces {
       containerCount: number
       cutoffDate: string | null
       departureDate: string | null
-      /** From the departure and the service's transit days null where not known. */
+      /** From the departure and the service's transit days; null where not known. */
       etaPort: string | null
       availableAtHub: string | null
-      /** The arrival its Master Job holds, which goes before the estimate null when it holds none. */
+      /** The arrival its Master Job holds, which goes before the estimate; null when it holds none. */
       masterJobArrival: { estimatedArrival: string | null; actualArrival: string | null; availableAtHub: string | null } | null
       stage: "open" | "closed" | "departed" | "arrived" | "devanned"
       fill: BoxFill
-      /** The room left to the box's limits, in cbm and kg negative when over null where the box has no such meter. */
+      /** The room left to the box's limits, in cbm and kg; negative when over; null where the box has no such meter. */
       free: { cbm: number | null; kg: number | null }
       /** How many of the counted shipments in it name the agent's company as their Agent. */
       ownShipments: number
+      /** How many of its bookings on the sailing wait for us. */
+      ownBookings: number
     }
 
     /** A shipment in the box that names the agent's company as its Agent. */
@@ -19909,8 +19976,62 @@ export namespace interfaces {
       totals: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number }
       missing: { weight: number; volume: number }
       own: AgentShipment[]
-      /** All other counted cargo, added up: whose it is, is not said. */
-      others: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number }
+      /** Its bookings still waiting, the oldest first. */
+      bookings: AgentBooking[]
+      /** All other counted cargo, figures only, the biggest first: whose it is, is not said. `waiting`: another agent's booking we have not accepted yet. */
+      others: { colli: number; weightKg: number; volumeCbm: number; freightTons: number; waiting: boolean }[]
+    }
+
+    /** An amount of a routed booking. revenue: what we earn from the agent; collectable: what we collect from the consignee for the agent. */
+    export interface AgentCharge {
+      type: "revenue" | "collectable"
+      /** What it is for: "Ocean freight". */
+      what: string
+      amount: number
+      currency: string
+    }
+
+    /** What the agent types about the cargo it books. */
+    export interface AgentBookingInput {
+      shipper: string
+      consignee: string
+      reference: string
+      cargoDescription: string
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      dangerous: boolean
+      adrUn: string
+      adrClass: string
+      /** On a routed booking only, and at least one there. */
+      charges: AgentCharge[]
+    }
+
+    /** The agent's own booking, as the portal shows it. */
+    export interface AgentBooking extends AgentBookingInput {
+      id: string
+      kind: "nominated" | "routed"
+      /** Our shipment it names; "" for cargo we do not have yet. */
+      jobNumber: string
+      freightTons: number
+      /** Why it takes no space in the box: its shipment was cancelled or put on a sailing. "" when it does. */
+      notCounted: string
+      bookedByName: string
+      /** Sent back with a change, so one made meanwhile is not written over. */
+      updatedAt: string
+    }
+
+    /** One of our shipments naming the agent that it may book, with the cargo it has. */
+    export interface AgentShipmentToBook {
+      id: string
+      jobNumber: string
+      shipper: string
+      consignee: string
+      cargoDescription: string
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      dangerous: boolean
     }
 
     /** The agent portal's list. */

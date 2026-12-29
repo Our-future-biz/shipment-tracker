@@ -11,7 +11,7 @@
 import { sinceLinked } from "./coLoadingCargoChange";
 import { loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
-import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow } from "../interfaces/interfaces";
+import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
 import { cargoTotals, NOT_STACKABLE } from "./cargoProjection";
 import { chargeKindOf, dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
@@ -134,9 +134,10 @@ export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerou
 /**
  * The fill of a box. `capacity` is null for a container type the capacity table does not have. An
  * inland weight below the box's own limit becomes the limit of the weight meter: the box is full
- * when the road or rail leg is.
+ * when the road or rail leg is. `waiting`: handling agents' bookings not accepted yet; they take their room in the
+ * meters, and are told apart from the shipments everywhere else.
  */
-export function boxUtilization(containerType: string, capacity: ContainerCapacity | null, shipments: readonly BoxShipment[], planning: BoxPlanning): BoxUtilization {
+export function boxUtilization(containerType: string, capacity: ContainerCapacity | null, shipments: readonly BoxShipment[], planning: BoxPlanning, waiting: readonly BoxWaitingBooking[] = []): BoxUtilization {
   // The inland weight is a container's: together the containers carry that many times it.
   const inlandAll = planning.inlandWeightKg === null ? null : planning.inlandWeightKg * planning.containers;
   const inlandKg = capacity && inlandAll !== null && inlandAll < capacity.standardKg ? inlandAll : null;
@@ -185,8 +186,11 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
   const weightKg = round(sum((r) => r.weightKg), 1);
   const volumeCbm = round(sum((r) => r.volumeCbm), 3);
 
-  const volume = capacity && capacity.planningCbm !== null && capacity.insideCbm !== null ? meterOf(volumeCbm, capacity.planningCbm, capacity.insideCbm, 3) : null;
-  const weight = capacity && weightLimit !== null ? meterOf(weightKg, weightLimit, capacity.maxKg, 1) : null;
+  const waitingKg = round(waiting.reduce((n, b) => n + b.weightKg, 0), 1);
+  const waitingCbm = round(waiting.reduce((n, b) => n + b.volumeCbm, 0), 3);
+  const meter = (loaded: number, booked: number, limit: number, max: number, decimals: number): BoxMeter => ({ ...meterOf(round(loaded + booked, decimals), limit, max, decimals), ...(booked > 0 ? { waiting: booked } : {}) });
+  const volume = capacity && capacity.planningCbm !== null && capacity.insideCbm !== null ? meter(volumeCbm, waitingCbm, capacity.planningCbm, capacity.insideCbm, 3) : null;
+  const weight = capacity && weightLimit !== null ? meter(weightKg, waitingKg, weightLimit, capacity.maxKg, 1) : null;
   const fuller = volume && weight ? (volume.pct > weight.pct ? "volume" : "weight") : volume ? "volume" : weight ? "weight" : null;
   const fullPct = fuller === "volume" ? volume!.pct : fuller === "weight" ? weight!.pct : null;
 
@@ -201,7 +205,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     weight,
     fullPct,
     // With nothing loaded neither limit is the nearer one.
-    limitedBy: counted.length > 0 && fullPct !== null && fullPct > 0 ? fuller : null,
+    limitedBy: counted.length + waiting.length > 0 && fullPct !== null && fullPct > 0 ? fuller : null,
     totals: {
       shipments: counted.length,
       colli: sum((r) => r.colli),
@@ -215,6 +219,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     },
     notCounted: rows.length - counted.length,
     rows,
+    ...(waiting.length > 0 ? { waiting: [...waiting] } : {}),
   };
 }
 
@@ -227,5 +232,6 @@ export function boxFillOf(box: BoxUtilization): BoxFill {
     fullPct: box.fullPct,
     shipments: box.totals.shipments,
     missing: box.rows.filter((r) => r.counted && (r.weightMissing || r.volumeMissing)).length,
+    ...(box.waiting ? { waiting: box.waiting.length } : {}),
   };
 }

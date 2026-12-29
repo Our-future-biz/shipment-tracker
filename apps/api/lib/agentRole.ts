@@ -11,9 +11,14 @@ export const AGENT_ROLE = "agent";
 export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // Its own session, read again whenever the page is loaded: answers only with the caller's own user and company.
   { method: "GET", path: /^\/auth\/me\/?$/ },
-  // The portal's sailings, of the services that name its company (shipments coLoadingAgent.controller): figures and its own shipments, no money.
+  // The portal's sailings, of the services that name its company (shipments coLoadingAgent.controller): figures and its own shipments and bookings, no money but what it booked itself.
   { method: "GET", path: /^\/co-loading\/agent\/sailings\/?$/ },
   { method: "GET", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/?$/i },
+  // Its bookings on those sailings: the shipments naming it that it may book, a new booking, a change of one still waiting, its withdrawal.
+  { method: "GET", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/shipments\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/bookings\/?$/i },
+  { method: "PUT", path: /^\/co-loading\/agent\/bookings\/[0-9a-f-]{36}\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/bookings\/[0-9a-f-]{36}\/withdraw\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

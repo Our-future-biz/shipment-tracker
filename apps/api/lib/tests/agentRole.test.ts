@@ -77,12 +77,18 @@ describe("the handling agent's account", () => {
     const id = "7d9f1c2e-0000-4000-8000-000000000001";
     expect(agentRoleRefusal("agent", "GET", "/co-loading/agent/sailings")).toBeNull();
     expect(agentRoleRefusal("agent", "GET", `/co-loading/agent/sailings/${id}`)).toBeNull();
+    // Its bookings: read what it may book, book, change, withdraw.
+    for (const [method, path] of [["GET", `/co-loading/agent/sailings/${id}/shipments`], ["POST", `/co-loading/agent/sailings/${id}/bookings`], ["PUT", `/co-loading/agent/bookings/${id}`], ["POST", `/co-loading/agent/bookings/${id}/withdraw`]] as const)
+      expect(agentRoleRefusal("agent", method, path), path).toBeNull();
     for (const [method, path] of [
       // Our own reads of the same sailings: they carry customers, remarks and what the box is earning.
       ["GET", "/co-loading/board"],
       ["GET", `/co-loading/sailings/${id}`],
       ["GET", `/co-loading/sailings/${id}/earnings`],
       ["POST", "/co-loading/agent/sailings"],
+      ["POST", `/co-loading/agent/bookings/${id}/accept`],
+      ["DELETE", `/co-loading/agent/bookings/${id}`],
+      ["POST", `/co-loading/sailings/${id}/shipments`],
       ["GET", `/co-loading/agent/sailings/${id}/earnings`],
       ["GET", "/co-loading/agent/sailings/../board"],
       ["POST", "/auth/me"],
@@ -97,7 +103,7 @@ describe("the handling agent's account", () => {
       expect(agentRoleRefusal("agent", method, path), `${method} ${path}`).toBe(AGENT_ROLE_REFUSAL);
     }
     expect(agentRoleRefusal("agent", undefined, undefined)).toBe(AGENT_ROLE_REFUSAL);
-    expect(AGENT_ROLE_OPEN).toHaveLength(3);
+    expect(AGENT_ROLE_OPEN).toHaveLength(7);
   });
 
   it("holds nobody else", () => {
@@ -130,8 +136,8 @@ describe("the guards every service registers", () => {
         (err: Error) => expect(err.message, `${e.service} ${e.name}`).toBe(AGENT_ROLE_REFUSAL),
       );
     }
-    expect(reached.sort()).toEqual(["GET /auth/me", "GET /co-loading/agent/sailings", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001"]);
-    expect(next).toHaveBeenCalledTimes(3);
+    expect(reached.sort()).toEqual(["GET /auth/me", "GET /co-loading/agent/sailings", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/shipments", "POST /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001/withdraw", "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/bookings", "PUT /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001"]);
+    expect(next).toHaveBeenCalledTimes(7);
   });
 
   it("refuses the agent at every endpoint of Warehouse, which has its own guard", async () => {

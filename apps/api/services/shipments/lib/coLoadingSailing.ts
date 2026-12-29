@@ -312,7 +312,7 @@ export function sailingEdit(
  * they are named.
  */
 export function sailingRemovalRefusal(
-  sailing: { linkedShipments: number; cancelledShipments?: number; costedContainers: readonly number[]; masterJob?: string | null },
+  sailing: { linkedShipments: number; cancelledShipments?: number; costedContainers: readonly number[]; masterJob?: string | null; waitingBookings?: number },
   mayRemove: boolean,
 ): { denied: string } | { refused: string } | null {
   if (!mayRemove) return { denied: "Only managers and admins remove a sailing." };
@@ -322,6 +322,8 @@ export function sailingRemovalRefusal(
     const what = `${linked} ${allCancelled ? "cancelled " : ""}${linked === 1 ? "shipment" : "shipments"}`;
     return { refused: `This sailing ${allCancelled ? "still " : ""}has ${what} linked${cancelled > 0 && !allCancelled ? ` (${cancelled} of them cancelled)` : ""}: move or remove ${linked === 1 ? "it" : "them"}${allCancelled ? " on Linked shipments" : ""} first.` };
   }
+  const waiting = sailing.waitingBookings ?? 0;
+  if (waiting > 0) return { refused: `This sailing has ${waiting} ${waiting === 1 ? "booking" : "bookings"} of its handling agent waiting: ${waiting === 1 ? "it has" : "they have"} to be withdrawn first.` };
   if (sailing.masterJob) return { refused: `This sailing has the Master Job ${sailing.masterJob}: unlink it on Linked shipments first.` };
   if (sailing.costedContainers.length > 0) return { refused: "This sailing has box costs: clear them first." };
   return null;

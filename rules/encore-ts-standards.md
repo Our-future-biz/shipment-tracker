@@ -80,10 +80,12 @@ call (`expose: false`) are not held to it.
   writing a stamp's day as the hand who stamped). Every other role goes on as before.
 - **The handling agent's account.** The role `agent` is a person of another company. The same
   `warehouseRoleGuard`, and Warehouse's own guard, refuse it every exposed endpoint but those on
-  `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (`GET /auth/me` and the agent portal's reads,
-  `GET /co-loading/agent/sailings` and `/:id`). An endpoint on that list must answer only what the
+  `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (`GET /auth/me`, the agent portal's reads under
+  `/co-loading/agent/sailings`, and its own bookings: book, change, withdraw). An endpoint on that list must answer only what the
   agent's own company (`app_user.agent_customer_id`, read with `auth._internalAgentCompany`, never
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
+  Only the agent's account books (`shipments/lib/coLoadingBooking.ts`); our own people read the portal as
+  an agent. A waiting booking counts in the box's meters, never among its shipments, Earnings or W/M.
 
 ```typescript
 // services/customers/encore.service.ts

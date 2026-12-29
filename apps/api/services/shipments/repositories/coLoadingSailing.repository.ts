@@ -8,6 +8,7 @@ import {
   type NewCoLoadingSailingRecord,
 } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
+import { coLoadingAgentBookingTable as agentBookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingBoxCostChangeTable as costChanges, coLoadingBoxCostTable as boxCosts } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingServiceTable } from "../schemas/coLoadingService.schema";
 import { coLoadingSettingTable } from "../schemas/coLoadingSetting.schema";
@@ -177,7 +178,7 @@ const unmarkedOf = (sailingId: string, companyId: string, cancelledStatus: strin
  * stays true until the transaction ends. Links and moves take it, so no shipment goes on a sailing
  * removed meanwhile; they do not wait for each other. In the order of the ids, always the same.
  */
-const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLoadingSailingRecord[]> =>
+export const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLoadingSailingRecord[]> =>
   tx
     .select()
     .from(sailings)
@@ -618,11 +619,11 @@ class CoLoadingSailingRepository {
    * Removes a sailing made by mistake, under the lock a save of its box costs takes, and that a link
    * or a move waits for (heldLive): nothing goes on it between the judging and the removal. `judge`
    * sees how many live shipments it holds, which containers have a cost a person set, the MCZ
-   * number of its Master Job (null for none, or for one deleted since) and how many of the shipments
-   * are cancelled, and throws to refuse: nothing is removed then. Its service's history keeps who removed it.
+   * number of its Master Job (null for none, or for one deleted since), how many of the shipments are
+   * cancelled and how many agents' bookings wait on it, and throws to refuse: nothing is removed then. Its service's history keeps who removed it.
    * False when the sailing is not found.
    */
-  async removeJudged(id: string, companyId: string, by: ChangedBy, judge: (linkedShipments: number, costedContainers: number[], masterJob: string | null, cancelledShipments: number) => void): Promise<boolean> {
+  async removeJudged(id: string, companyId: string, by: ChangedBy, judge: (linkedShipments: number, costedContainers: number[], masterJob: string | null, cancelledShipments: number, waitingBookings: number) => void): Promise<boolean> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
       const [now] = await tx.select().from(sailings).where(live).for("update");
@@ -635,7 +636,8 @@ class CoLoadingSailingRepository {
       const [masterJob] = now.masterJobId
         ? await tx.select({ mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(and(eq(masterJobTable.id, now.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
         : [];
-      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null, linked?.cancelled ?? 0);
+      const [booked] = await tx.select({ n: count() }).from(agentBookings).where(and(eq(agentBookings.companyId, companyId), eq(agentBookings.sailingId, id), eq(agentBookings.status, "waiting"), isNull(agentBookings.deletedAt)));
+      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null, linked?.cancelled ?? 0, booked?.n ?? 0);
       const at = new Date();
       await tx.update(sailings).set({ deletedAt: at, updatedAt: at }).where(live);
       const words = removedSailingWords(now, isSailingStage(now.stage) ? SAILING_STAGE_LABEL[now.stage] : now.stage);
@@ -909,6 +911,30 @@ class CoLoadingSailingRepository {
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
       .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)));
     if (rows.length === 0) return bySailing;
+    const cargoOf = await this.cargoLinesOf(rows.map((r) => r.id), companyId);
+    for (const { sailingId, ...r } of rows) {
+      const shipment = { ...r, ...cargoOf(r.id) };
+      const list = bySailing.get(sailingId);
+      if (list) list.push(shipment);
+      else bySailing.set(sailingId, [shipment]);
+    }
+    return bySailing;
+  }
+
+  /** What these shipments' figures in a box are read from (lib/boxUtilization boxFigures), by shipment id: for cargo not in one yet. */
+  async cargoOfShipments(shipmentIds: string[], companyId: string): Promise<Map<string, Pick<BoxShipment, "pcs" | "totalWeightTons" | "totalVolumeCbm" | "cargoDimensions" | "containers" | "freightMode" | "dangerous">>> {
+    if (shipmentIds.length === 0) return new Map();
+    const rows = await db
+      .select({ id: shipmentTable.id, freightMode: shipmentTable.freightMode, dangerous: shipmentTable.dangerous, pcs: shipmentTable.pcs, totalWeightTons: shipmentTable.totalWeightTons, totalVolumeCbm: shipmentTable.totalVolumeCbm })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), isNull(shipmentTable.deletedAt)));
+    const cargoOf = await this.cargoLinesOf(rows.map((r) => r.id), companyId);
+    return new Map(rows.map(({ id, ...r }) => [id, { ...r, ...cargoOf(id) }]));
+  }
+
+  /** The cargo dimension lines and the container rows of these shipments, by shipment id: two reads whatever their number. */
+  private async cargoLinesOf(shipmentIds: string[], companyId: string): Promise<(id: string) => { cargoDimensions: BoxShipment["cargoDimensions"]; containers: NonNullable<BoxShipment["containers"]> }> {
+    if (shipmentIds.length === 0) return () => ({ cargoDimensions: [], containers: [] });
     const lines = await db
       .select({
         shipmentId: dimensions.shipmentId,
@@ -929,7 +955,7 @@ class CoLoadingSailingRepository {
         packageType: dimensions.packageType,
       })
       .from(dimensions)
-      .where(and(eq(dimensions.companyId, companyId), inArray(dimensions.shipmentId, rows.map((r) => r.id)), isNull(dimensions.deletedAt)))
+      .where(and(eq(dimensions.companyId, companyId), inArray(dimensions.shipmentId, shipmentIds), isNull(dimensions.deletedAt)))
       .orderBy(asc(dimensions.shipmentId), asc(dimensions.position));
     const byShipment = new Map<string, BoxShipment["cargoDimensions"]>();
     for (const { shipmentId, ...line } of lines) {
@@ -941,20 +967,14 @@ class CoLoadingSailingRepository {
     const inContainers = await db
       .select({ shipmentId: containerTable.shipmentId, packages: containerTable.packages, grossWeight: containerTable.grossWeight, volume: containerTable.volume })
       .from(containerTable)
-      .where(and(eq(containerTable.companyId, companyId), inArray(containerTable.shipmentId, rows.map((r) => r.id)), isNull(containerTable.deletedAt)));
+      .where(and(eq(containerTable.companyId, companyId), inArray(containerTable.shipmentId, shipmentIds), isNull(containerTable.deletedAt)));
     const containersOf = new Map<string, NonNullable<BoxShipment["containers"]>>();
     for (const { shipmentId, ...container } of inContainers) {
       const list = containersOf.get(shipmentId);
       if (list) list.push(container);
       else containersOf.set(shipmentId, [container]);
     }
-    for (const { sailingId, ...r } of rows) {
-      const shipment = { ...r, cargoDimensions: byShipment.get(r.id) ?? [], containers: containersOf.get(r.id) ?? [] };
-      const list = bySailing.get(sailingId);
-      if (list) list.push(shipment);
-      else bySailing.set(sailingId, [shipment]);
-    }
-    return bySailing;
+    return (id) => ({ cargoDimensions: byShipment.get(id) ?? [], containers: containersOf.get(id) ?? [] });
   }
 
   /** The live shipments of these sailings that name this company as their Agent, as the agent portal names them. */

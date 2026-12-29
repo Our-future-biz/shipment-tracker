@@ -6,7 +6,7 @@ import { isUuid } from "../../../lib/uuid";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { hasEveryWord } from "../../../lib/mainSearch";
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, CoLoadingSettings, SailingEarnings, SailingProfit, SailingPlanCargo, SailingRemovedShipment, SearchCoLoadingItem, ServiceTrend, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, BoxUtilization, BoxWaitingBooking, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, CoLoadingSettings, SailingEarnings, SailingProfit, SailingPlanCargo, SailingRemovedShipment, SearchCoLoadingItem, ServiceTrend, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
 import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostsOf, checkBoxCosts, serviceDefaultCosts, type BoxCostLineInput, type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
 import { canManageServices } from "../lib/coLoadingService";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
@@ -47,6 +47,7 @@ import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoading
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
 import { warehouseStatesOf } from "./coLoadingWarehouseFacts";
+import { waitingInBoxes } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
@@ -271,13 +272,15 @@ const storedCost = (r: { containerNo: number; kind: string; amount: string | nul
 /**
  * The fill of a sailing's containers together, on this service, holding these shipments, planned to the company's share of their volume. A cancelled
  * one is listed, not counted; one of another kind than the box is for is counted and remarked on. A sailing that has
- * left is measured by the share and the inland weight it left with, whatever they are today (owner's decision, 29 Dec 2026).
+ * left is measured by the share and the inland weight it left with, whatever they are today (owner's decision, 29 Dec 2026). * `waiting`: agents' bookings that take room in it (waitingInBoxes), given where the room left is shown - not for its
+ * money, nor for telling that cargo took it over.
  */
 export const fillOf = (
   sailing: Pick<CoLoadingSailingRecord, "containerType" | "containerCount" | "leftPlanningPct" | "leftInlandWeightKg">,
   service: { mode: string; direction: string; inlandWeightKg: number | null },
   sharePct: number,
   shipments: LinkedCargo[],
+  waiting: readonly BoxWaitingBooking[] = [],
 ) => {
   const left = sailing.leftPlanningPct ?? null;
   const planningPct = left ?? sharePct;
@@ -288,6 +291,7 @@ export const fillOf = (
     one && capacityOf(sailing.containerCount, one),
     shipments.map((s) => ({ ...s, cancelled: s.status === CANCELLED_STATUS, odd: oddInBox(service.mode, s, service.direction) })),
     { planningPct, inlandWeightKg, containers: sailing.containerCount, ...(left === null ? {} : { asItLeft: true }) },
+    waiting,
   );
 };
 
@@ -310,9 +314,9 @@ class CoLoadingSailingService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = await repo.listByService(serviceId, companyId);
     // Each sailing with how full its box is, so every open box is seen on the one list.
-    const [cargo, planningPct, arrivals] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId)]);
+    const [cargo, planningPct, arrivals, waiting] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId), waitingInBoxes(rows, companyId)]);
     return rows.map((r) => {
-      const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? []);
+      const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? [], waiting.get(r.id));
       // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
       return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
     });
@@ -336,7 +340,8 @@ class CoLoadingSailingService {
     const sailing = isUuid(id) ? await repo.get(id, companyId) : null;
     if (!sailing) throw APIError.notFound("Sailing not found");
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
-    const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
+    const [planningPct, linked, waiting] = await Promise.all([coLoadingServiceService.planningVolumePct(companyId), repo.boxShipments(sailing.id, companyId), waitingInBoxes([sailing], companyId)]);
+    const box = fillOf(sailing, service, planningPct, linked, waiting.get(sailing.id));
     const warehouse = await warehouseStatesOf(box.rows.map((r) => r.shipmentId));
     const stateOf = new Map(warehouse.states.map((w) => [w.shipmentId, w]));
     return {
@@ -989,7 +994,7 @@ class CoLoadingSailingService {
 
   /**
    * Removes a sailing made by mistake (Council Outlay 14, D4): a manager or admin, while it holds no
-   * shipment, no Master Job and no box cost a person set - the service's untouched defaults do not
+   * shipment, no waiting booking of an agent, no Master Job and no box cost a person set - the service's untouched defaults do not
    * keep it (B4) - and not while the service is closed. Judged under the sailing's lock, which a link,
    * a move, setting its Master Job and a save of its box costs wait for, so nothing comes in between.
    */
@@ -998,8 +1003,8 @@ class CoLoadingSailingService {
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const mayRemove = canManageServices(actor.role);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const gone = await repo.removeJudged(sailing.id, actor.companyID, by, (linkedShipments, costedContainers, masterJob, cancelledShipments) => {
-      const refusal = sailingRemovalRefusal({ linkedShipments, cancelledShipments, costedContainers, masterJob }, mayRemove);
+    const gone = await repo.removeJudged(sailing.id, actor.companyID, by, (linkedShipments, costedContainers, masterJob, cancelledShipments, waitingBookings) => {
+      const refusal = sailingRemovalRefusal({ linkedShipments, cancelledShipments, costedContainers, masterJob, waitingBookings }, mayRemove);
       if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
       if (refusal) throw APIError.failedPrecondition(refusal.refused);
     });
@@ -1026,16 +1031,17 @@ class CoLoadingSailingService {
     // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
     const all = [...coming, ...water];
-    const [cargo, notTold, screening, arrivals] = await Promise.all([
+    const [cargo, notTold, screening, arrivals, booked] = await Promise.all([
       repo.boxShipmentsOf(all.map((c) => c.id), companyId),
       this.notToldOf(all, companyId),
       this.screeningMarksOf(all, companyId),
       masterJobArrivalsOf(all, (c) => services.find((s) => s.id === c.serviceId), companyId),
+      waitingInBoxes(all, companyId),
     ]);
     const row = (c: CoLoadingSailingRecord) => {
       const service = services.find((s) => s.id === c.serviceId);
       if (!service) return [];
-      const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
+      const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id));
       return [
         {
           ...toItem(c, service),
@@ -1175,11 +1181,12 @@ class CoLoadingSailingService {
     // It moves within the service it is on, also once its Service Name says another: that one's sailings are offered too.
     const offered = onService && onService.closedAt === null && !services.some((s) => s.id === onService.id) ? [...services, onService] : services;
     const coming = await repo.comingOfServices(offered.map((s) => s.id), companyId, today());
-    const cargo = await repo.boxShipmentsOf([...new Set([...(on ? [on.id] : []), ...coming.map((c) => c.id)])], companyId);
+    const boxes = [...(on && !coming.some((c) => c.id === on.id) ? [on] : []), ...coming];
+    const [cargo, booked] = await Promise.all([repo.boxShipmentsOf(boxes.map((c) => c.id), companyId), waitingInBoxes(boxes, companyId)]);
     const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; direction: string; inlandWeightKg: number | null; transitDays: number | null; hubDays: number | null }) => ({
       ...toItem(r, service),
       serviceLabel: service.name,
-      fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])),
+      fill: boxFillOf(fillOf(r, service, planningPct, cargo.get(r.id) ?? [], booked.get(r.id))),
     });
     // Its parties' screening for the mark beside its sailing (Test Council S2-Q2), read with it, where Co-Loading is for it.
     const screening = on || services.length > 0 ? await this.partiesScreeningOf([shipment.id], companyId) : null;
@@ -1573,12 +1580,12 @@ class CoLoadingSailingService {
     const [coming, planningPct] = await Promise.all([repo.comingOfServices([service.id], companyId, today()), coLoadingServiceService.planningVolumePct(companyId)]);
     // One with no departure date whose cut-off has passed is late, as the board marks it: not a next one.
     const next = coming.filter((c) => !sailingLate(c, today())).slice(0, count);
-    const [cargo, arrivals] = await Promise.all([repo.boxShipmentsOf(next.map((c) => c.id), companyId), masterJobArrivalsOf(next, () => service, companyId)]);
+    const [cargo, arrivals, booked] = await Promise.all([repo.boxShipmentsOf(next.map((c) => c.id), companyId), masterJobArrivalsOf(next, () => service, companyId), waitingInBoxes(next, companyId)]);
     return {
       open: true,
       name: service.name,
       sailings: next.map((c) => {
-        const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? []);
+        const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id));
         return {
           ...toItem(c, service),
           ...arrivals.get(c.id),

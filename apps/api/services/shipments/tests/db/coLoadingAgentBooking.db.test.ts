@@ -1,0 +1,103 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
+
+import { db } from "../../db/db";
+import { bookingClosed, type BookingFields } from "../../lib/coLoadingBooking";
+import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
+import { coLoadingAgentBookingRepository as repo } from "../../repositories/coLoadingAgentBooking.repository";
+import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
+import { coLoadingAgentBookingTable as bookings } from "../../schemas/coLoadingAgentBooking.schema";
+import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
+import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
+import { shipmentTable } from "../../schemas/shipment.schema";
+
+// A handling agent's bookings against the shipments database. Runs only under `encore test`
+// (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
+
+const BY = { id: randomUUID(), name: "Agent Wang" };
+const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }] };
+const openOnly = (s: { stage: string }) => {
+  const closed = bookingClosed(s.stage);
+  if (closed) throw new Error(closed);
+};
+const newSailing = async (companyId: string, stage = "open") => (await db.insert(sailings).values({ companyId, serviceId: randomUUID(), vessel: "WEEK 2", pol: "A", pod: "B", hub: "C", containerType: "40' HC", stage }).returning())[0]!;
+const newShipment = async (companyId: string, agentId: string, more: Partial<typeof shipmentTable.$inferInsert> = {}) =>
+  (await db.insert(shipmentTable).values({ companyId, jobNumber: `T${randomUUID().slice(0, 8)}`, tradeDirection: "Import", agentId, ...more }).returning())[0]!;
+const book = (sailingId: string, companyId: string, agent: string, shipmentId: string | null = null, kind = shipmentId ? "nominated" : "routed") =>
+  repo.create({ sailingId, agentCustomerId: agent, kind, shipmentId, jobNumber: "", fields }, companyId, BY, openOnly);
+
+describe("a handling agent's booking", () => {
+  it("is kept with its figures and money, waits on its sailing, and stands in the history without the money", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const made = await book(s.id, companyId, agent);
+    expect(made).toMatchObject({ status: "waiting", weightKg: "1200.5", volumeCbm: "5.125", charges: fields.charges, createdByName: "Agent Wang" });
+    expect((await repo.waitingOf([s.id], companyId)).get(s.id)).toMatchObject([{ jobNumber: "", shipmentGone: false, onSailingId: null }]);
+    expect((await repo.waitingOf([s.id], randomUUID())).size).toBe(0);
+    const [kept] = await db.select().from(changes).where(and(eq(changes.sailingId, s.id), eq(changes.kind, "agent_booking")));
+    expect(kept).toMatchObject({ changedByName: "Agent Wang", newNote: "Agent booking made: routed, Tools, 4 colli, 1,200.5 kg, 5.125 cbm" });
+  });
+
+  it("is not made on a closed sailing or in another company", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, "closed");
+    await expect(book(s.id, companyId, randomUUID())).rejects.toThrow(/closed for cargo/);
+    expect(await book(s.id, randomUUID(), randomUUID())).toBe("gone");
+    expect((await repo.waitingOf([s.id], companyId)).size).toBe(0);
+  });
+
+  it("holds its shipment once, and says when it went on a sailing or was cancelled", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const [s, other] = [await newSailing(companyId), await newSailing(companyId)];
+    const [mine, rival, linked] = [await newShipment(companyId, agent), await newShipment(companyId, randomUUID()), await newShipment(companyId, agent)];
+    await newShipment(companyId, agent, { status: CANCELLED_STATUS });
+    await db.insert(links).values({ companyId, sailingId: other.id, shipmentId: linked.id });
+    expect((await repo.shipmentsToBook(agent, companyId)).map((x) => x.id)).toEqual([mine.id]);
+    expect((await repo.shipmentsToBook(agent, companyId)).map((x) => x.id)).not.toContain(rival.id);
+    const twice = await Promise.all([book(s.id, companyId, agent, mine.id), book(other.id, companyId, agent, mine.id)]);
+    expect(twice.filter((r) => r === "taken")).toHaveLength(1);
+    expect(await repo.shipmentsToBook(agent, companyId)).toEqual([]);
+    const at = (twice[0] === "taken" ? other : s).id;
+    const now = async () => (await repo.waitingOf([at], companyId)).get(at)![0]!;
+    await db.insert(links).values({ companyId, sailingId: other.id, shipmentId: mine.id });
+    expect(await now()).toMatchObject({ jobNumber: mine.jobNumber, onSailingId: other.id });
+    await db.update(shipmentTable).set({ status: CANCELLED_STATUS }).where(eq(shipmentTable.id, mine.id));
+    expect((await now()).shipmentGone).toBe(true);
+  });
+
+  it("is changed only as it was shown, by one of two saves at one moment, and only while it waits", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const made = await book(s.id, companyId, agent);
+    if (typeof made === "string") throw new Error(made);
+    const expected = made.updatedAt.toISOString();
+    const save = (colli: number) => repo.change(made, { ...fields, colli }, expected, "", BY, openOnly);
+    const both = await Promise.all([save(5), save(6)]);
+    expect(both.filter((r) => r === "changed")).toHaveLength(1);
+    const now = (await repo.get(made.id, agent, companyId))!;
+    expect(await repo.get(made.id, randomUUID(), companyId)).toBeNull();
+    // Closed for cargo: no change any more, but it is still withdrawn, and then it no longer waits.
+    await db.update(sailings).set({ stage: "closed" }).where(eq(sailings.id, s.id));
+    await expect(repo.change(now, fields, now.updatedAt.toISOString(), "", BY, openOnly)).rejects.toThrow(/closed for cargo/);
+    expect(await repo.change(now, null, now.updatedAt.toISOString(), "", BY, () => undefined)).toMatchObject({ status: "withdrawn" });
+    expect(await repo.change(now, null, now.updatedAt.toISOString(), "", BY, () => undefined)).toBe("decided");
+    expect((await repo.waitingOf([s.id], companyId)).size).toBe(0);
+  });
+
+  it("is told to whoever removes its sailing", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    await book(s.id, companyId, randomUUID());
+    let told = 0;
+    await expect(
+      coLoadingSailingRepository.removeJudged(s.id, companyId, BY, (_l, _c, _m, _x, waiting) => {
+        told = waiting;
+        throw new Error("kept");
+      }),
+    ).rejects.toThrow("kept");
+    expect(told).toBe(1);
+    expect(await db.select().from(bookings).where(eq(bookings.sailingId, s.id))).toHaveLength(1);
+  });
+});

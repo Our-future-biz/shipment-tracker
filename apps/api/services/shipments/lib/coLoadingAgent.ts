@@ -1,19 +1,45 @@
-import type { AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { AgentBooking, AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
+import { bookingFreightTons } from "./coLoadingBooking";
 
 // What the handling agent of a Co-Loading service is answered in the agent portal (owner's request, 29 Dec 2026):
-// the sailing, how full its box is, its own shipments, and the rest of the cargo as one line of figures. Every
+// the sailing, how full its box is, its own shipments and bookings, and the rest of the cargo as figures only. Every
 // answer is written out field by field, never copied whole: a field added to a sailing or a box later - money,
 // a customer, a remark of ours - reaches the agent only once it is named here. Pure.
 
 /** The agent's own shipments of a sailing: what the box's rows do not hold, by shipment id. */
 export type OwnShipments = ReadonlyMap<string, { shipper: string; consignee: string; houseBolNumber: string }>;
 
+/** The agent's own waiting booking, for itself: with the money it gave. `b.notCounted`: why it takes no room in the box, or "". */
+export const agentBooking = (
+  b: { id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
+  notCounted: string,
+): AgentBooking => ({
+  id: b.id,
+  kind: b.kind as AgentBooking["kind"],
+  jobNumber: b.jobNumber,
+  shipper: b.shipper,
+  consignee: b.consignee,
+  reference: b.reference,
+  cargoDescription: b.cargoDescription,
+  colli: b.colli,
+  weightKg: Number(b.weightKg),
+  volumeCbm: Number(b.volumeCbm),
+  freightTons: bookingFreightTons(Number(b.weightKg), Number(b.volumeCbm)),
+  dangerous: b.dangerous,
+  adrUn: b.adrUn,
+  adrClass: b.adrClass,
+  charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+  notCounted,
+  bookedByName: b.createdByName,
+  updatedAt: b.updatedAt.toISOString(),
+});
+
 const round = (value: number, decimals: number) => Math.round(value * 10 ** decimals) / 10 ** decimals;
 const meterOf = (m: BoxMeter | null): BoxMeter | null => (m ? { used: m.used, limit: m.limit, max: m.max, pct: m.pct, free: m.free, state: m.state } : null);
 
 /** A sailing in the agent's list and at the top of its page. */
-export function agentSailing(item: CoLoadingSailingItem, service: { name: string; direction: string }, box: BoxUtilization, own: OwnShipments): AgentSailing {
+export function agentSailing(item: CoLoadingSailingItem, service: { name: string; direction: string }, box: BoxUtilization, own: OwnShipments, ownBookings = 0): AgentSailing {
   const arrival = item.masterJobArrival;
   return {
     id: item.id,
@@ -35,13 +61,19 @@ export function agentSailing(item: CoLoadingSailingItem, service: { name: string
     fill: boxFillOf(box),
     free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
     ownShipments: box.rows.filter((r) => r.counted && own.has(r.shipmentId)).length,
+    ownBookings,
   };
 }
 
-/** Its box: the same meters and totals our people see, the agent's own shipments in full, all other cargo as one sum. */
-export function agentBox(box: BoxUtilization, own: OwnShipments): AgentBox {
-  const others = box.rows.filter((r) => r.counted && !own.has(r.shipmentId));
-  const sum = (of: (r: BoxUtilization["rows"][number]) => number) => others.reduce((n, r) => n + of(r), 0);
+/**
+ * Its box: the same meters our people see, the agent's own shipments and
+ * bookings in full, all other cargo line by line with no name. The totals count the bookings too: what the meters say is used.
+ */
+export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: AgentBooking[] = []): AgentBox {
+  const mine = new Set(bookings.map((b) => b.id));
+  const waiting = box.waiting ?? [];
+  const plus = (of: (b: (typeof waiting)[number]) => number) => waiting.reduce((n, b) => n + of(b), 0);
+  const figures = (f: { colli: number; weightKg: number; volumeCbm: number; freightTons: number }, waits: boolean) => ({ colli: f.colli, weightKg: f.weightKg, volumeCbm: f.volumeCbm, freightTons: f.freightTons, waiting: waits });
   const c = box.capacity;
   return {
     containerType: box.containerType,
@@ -63,7 +95,13 @@ export function agentBox(box: BoxUtilization, own: OwnShipments): AgentBox {
     weight: meterOf(box.weight),
     fullPct: box.fullPct,
     limitedBy: box.limitedBy,
-    totals: { shipments: box.totals.shipments, colli: box.totals.colli, weightKg: box.totals.weightKg, volumeCbm: box.totals.volumeCbm, freightTons: box.totals.freightTons },
+    totals: {
+      shipments: box.totals.shipments + waiting.length,
+      colli: box.totals.colli + plus((b) => b.colli),
+      weightKg: round(box.totals.weightKg + plus((b) => b.weightKg), 1),
+      volumeCbm: round(box.totals.volumeCbm + plus((b) => b.volumeCbm), 3),
+      freightTons: round(box.totals.freightTons + plus((b) => b.freightTons), 3),
+    },
     missing: { weight: box.missing.weight, volume: box.missing.volume },
     own: box.rows.flatMap((r): AgentShipment[] => {
       const facts = own.get(r.shipmentId);
@@ -91,7 +129,8 @@ export function agentBox(box: BoxUtilization, own: OwnShipments): AgentBox {
         },
       ];
     }),
-    others: { shipments: others.length, colli: sum((r) => r.colli), weightKg: round(sum((r) => r.weightKg), 1), volumeCbm: round(sum((r) => r.volumeCbm), 3), freightTons: round(sum((r) => r.freightTons), 3) },
+    bookings,
+    others: [...box.rows.filter((r) => r.counted && !own.has(r.shipmentId)).map((r) => figures(r, false)), ...waiting.filter((b) => !mine.has(b.id)).map((b) => figures(b, true))].sort((a, b) => b.freightTons - a.freightTons),
   };
 }
 

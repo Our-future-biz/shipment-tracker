@@ -88,6 +88,8 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   if (c.kind === "check") return { ...base, kind: "check", text: c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}` };
   if (c.kind === "master_job") return { ...base, kind: "changed", text: `Master Job: ${words(c.oldNote)} → ${words(c.newNote)}` };
   if (c.kind === "load_state") return { ...base, kind: "changed", text: loadStateChangeWords(c.newNote, Number(c.newAmount ?? 0)) };
+  // A handling agent's booking in the portal (lib/coLoadingBooking bookingWords): the sentence is kept whole.
+  if (c.kind === "agent_booking") return { ...base, kind: "changed", text: c.newNote };
   if (c.kind === "containers") return { ...base, kind: "changed", text: `Number of containers: ${Number(c.oldAmount ?? 0)} → ${Number(c.newAmount ?? 0)}` };
   if (c.kind === "departure") return { ...base, kind: "changed", text: `Departure date: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };
   if (c.kind === "cutoff") return { ...base, kind: "changed", text: `Cut-off: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };

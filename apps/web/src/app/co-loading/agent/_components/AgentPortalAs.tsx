@@ -35,7 +35,7 @@ export function AgentPortalAs() {
           As seen by
         </label>
         <Select id="agent-portal-as" value={agent} onChange={pick} className="w-[320px] max-w-full" options={agents.map((id) => ({ value: id, label: <AgentCompanyName customerId={id} /> }))} />
-        <span className={HINT}>What this agent&apos;s accounts see: no earnings, no links to shipments, and other cargo as figures only.</span>
+        <span className={HINT}>What this agent&apos;s accounts see: no earnings, no links to shipments, and other cargo as figures only. Only the agent adds shipments.</span>
       </div>
       <AgentSailings agent={agent} />
     </div>

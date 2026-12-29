@@ -26,6 +26,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouse }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
+vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: { noticeLinksOf: vi.fn(async () => []) } }));

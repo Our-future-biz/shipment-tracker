@@ -7,7 +7,7 @@
 // before the box and the box costs have an EUR value, else CZK - never the two mixed.
 
 import { fmtMoney } from "@/lib/money";
-import { usedWith, type BoxMeter, type BoxUtilization, type MeterKind } from "./boxUtilization";
+import { loadedOf, usedWith, type BoxMeter, type BoxUtilization, type MeterKind } from "./boxUtilization";
 import type { EarningsAmount, SailingEarnings } from "./earnings";
 
 /** The margins "Sell the rest at" gives a rate for, in % of the revenue (D13). */
@@ -51,7 +51,7 @@ export function freeWmOf(box: BoxUtilization, loadedWm: number): { wm: number; l
       ["volume", box.volume],
       ["weight", box.weight],
     ] as const
-  ).flatMap(([kind, meter]) => (meter && meter.used > 0 ? [{ kind, ratio: Math.max(0, meter.free) / meter.used }] : []));
+  ).flatMap(([kind, meter]) => (meter && loadedOf(meter) > 0 ? [{ kind, ratio: Math.max(0, meter.free) / loadedOf(meter) }] : []));
   if (ratios.length === 0) return null;
   const tight = ratios.reduce((min, r) => (r.ratio < min.ratio ? r : min));
   return { wm: Math.round(loadedWm * tight.ratio * 10) / 10, limitedBy: tight.kind };

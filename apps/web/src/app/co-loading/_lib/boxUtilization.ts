@@ -57,15 +57,26 @@ export const meterBar = (meter: BoxMeter) => ({
  * amount; `onBar` is false when the box cannot take that much.
  */
 export function breakEvenMark(kind: MeterKind, meter: BoxMeter, ofLoaded: number | null | undefined): { pct: number; onBar: boolean; words: string } | null {
-  if (ofLoaded == null || !(meter.used > 0)) return null;
-  const at = meter.used * ofLoaded;
+  // Of the cargo loaded: a waiting booking earns nothing yet.
+  const loaded = loadedOf(meter);
+  if (ofLoaded == null || !(loaded > 0)) return null;
+  const at = loaded * ofLoaded;
   const onBar = at <= meter.max;
   return {
     pct: Math.min(100, (at / meter.max) * 100),
     onBar,
-    words: `${onBar ? `Break-even at ${amount(kind, at)}${at <= meter.used ? ": reached" : ""}` : `Break-even at ${amount(kind, at)}: more than the box takes`}, with the same mix of cargo`,
+    words: `${onBar ? `Break-even at ${amount(kind, at)}${at <= loaded ? ": reached" : ""}` : `Break-even at ${amount(kind, at)}: more than the box takes`}, with the same mix of cargo`,
   };
 }
+
+/** What of a meter is loaded cargo: used less the part of agents' waiting bookings. */
+export const loadedOf = (meter: BoxMeter): number => Math.max(0, meter.used - (meter.waiting ?? 0));
+
+/** "2 agent bookings waiting". */
+export const waitingWords = (n: number): string => `${n} agent ${n === 1 ? "booking" : "bookings"} waiting`;
+
+/** The part of a meter that is not accepted yet: "of it 5.5 cbm in agent bookings waiting"; "" when none. */
+export const waitingPartWords = (kind: MeterKind, meter: BoxMeter): string => (meter.waiting ? `of it ${amount(kind, meter.waiting)} in agent bookings waiting` : "");
 
 /** A meter's state in words: how much room is left, or by how much it is over. */
 export function meterWords(kind: MeterKind, meter: BoxMeter, capacity: NonNullable<BoxUtilization["capacity"]>): string {
@@ -208,7 +219,7 @@ export function specialCargoOf(box: BoxUtilization): SpecialCargo | null {
 /** How full the box is, for the tile: "92% full", "Over: 104%", "Empty", or a dash when the type has no capacity. */
 export function fullWords(box: BoxUtilization): string {
   if (box.fullPct === null) return "—";
-  if (box.totals.shipments === 0) return "Empty";
+  if (box.totals.shipments === 0 && !box.waiting) return "Empty";
   return box.fullPct > 100 ? `Over: ${box.fullPct}%` : `${box.fullPct}% full`;
 }
 
@@ -223,6 +234,7 @@ export function fillOfBox(box: BoxUtilization): BoxFill {
     fullPct: box.fullPct,
     shipments: box.totals.shipments,
     missing: box.rows.filter((r) => r.counted && (r.weightMissing || r.volumeMissing)).length,
+    ...(box.waiting ? { waiting: box.waiting.length } : {}),
   };
 }
 
@@ -236,6 +248,7 @@ export function fillWords(fill: BoxFill): string {
   const parts = [
     meters ? meters.charAt(0).toUpperCase() + meters.slice(1) : "No capacity known for this container type",
     `${fill.shipments} ${fill.shipments === 1 ? "shipment" : "shipments"}`,
+    !!fill.waiting && `${waitingWords(fill.waiting)}, counted in`,
     fill.missing > 0 && `${fill.missing} without a figure`,
   ];
   return parts.filter(Boolean).join(" · ");

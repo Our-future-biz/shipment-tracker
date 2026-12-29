@@ -1,20 +1,24 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { WarningOutlined } from "@ant-design/icons";
+import { Button } from "antd";
+import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { BackLink } from "@/components/BackLink";
+import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentSailing, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentSailing, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { AGENT_HOME, isAgentAccount } from "@/lib/agentAccount";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
+import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
+import { BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
 import { agentMissingWords } from "../../_lib/agentPortal";
 import { containersWords, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
@@ -22,6 +26,7 @@ import { arrivalWords, sailingTitle } from "../../_lib/sailings";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { SailingStagePill } from "../../_components/SailingStageControl";
+import { AgentBookingModal } from "./AgentBookingModal";
 import { AgentFrame } from "./AgentFrame";
 
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -52,8 +57,77 @@ function SailingFacts({ sailing }: { sailing: AgentSailing }) {
   );
 }
 
+/** The agent's bookings nobody accepted yet. `actions`: only the agent changes or withdraws them. */
+function Bookings({ bookings, open, actions }: { bookings: AgentBooking[]; open: boolean; actions?: { change: (b: AgentBooking) => void; withdraw: (b: AgentBooking) => void } }) {
+  if (bookings.length === 0) return null;
+  return (
+    <SectionCard title="Bookings waiting to be accepted" bodyClassName="p-0" extra={<CountChip count={bookings.length} />}>
+      <div className="relative overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr>
+              <th className={`${TH} !pl-4`}>Booking</th>
+              <th className={TH}>Shipper</th>
+              <th className={TH}>Consignee</th>
+              <th className={`${TH} !text-right`}>Colli</th>
+              <th className={`${TH} !text-right`}>Weight (kg)</th>
+              <th className={`${TH} !text-right`}>Volume (cbm)</th>
+              <th className={TH}>Revenue and collectables</th>
+              <th className={`${TH} !pr-4`}>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bookings.map((b) => (
+              <tr key={b.id}>
+                <td className={`${TD} !pl-4`}>
+                  <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
+                  {(b.jobNumber || b.reference) && <span className={`block text-[11px] text-slate-500 ${REF}`}>{[b.jobNumber, b.reference].filter(Boolean).join(" · ")}</span>}
+                  {b.cargoDescription && <span className="block max-w-[260px] truncate text-[11px] text-slate-500">{b.cargoDescription}</span>}
+                </td>
+                <td className={TD}>{b.shipper || EMPTY_CELL}</td>
+                <td className={TD}>{b.consignee || EMPTY_CELL}</td>
+                <td className={`${TD} text-right tabular-nums`}>{b.colli.toLocaleString("en-US")}</td>
+                <td className={`${TD} text-right tabular-nums`}>{tableKg(b.weightKg)}</td>
+                <td className={`${TD} text-right tabular-nums`}>{tableCbm(b.volumeCbm)}</td>
+                <td className={`${TD} tabular-nums`}>{b.charges.length === 0 ? EMPTY_CELL : b.charges.map((c, i) => <span key={i} className="block">{chargeWords(c)}</span>)}</td>
+                <td className={`${TD} !pr-4`}>
+                  <span className="flex flex-wrap items-center gap-1">
+                    <Pill tone="amber">Waiting</Pill>
+                    {b.notCounted && <Pill tone="slate">{b.notCounted}: not counted</Pill>}
+                    {b.dangerous && (
+                      <Pill tone="amber">
+                        UN {b.adrUn} · class {b.adrClass}
+                      </Pill>
+                    )}
+                    {actions && (
+                      <span className="ml-auto flex gap-1">
+                        {open && (
+                          <Button size="small" onClick={() => actions.change(b)}>
+                            Change
+                          </Button>
+                        )}
+                        <Button size="small" danger onClick={() => actions.withdraw(b)}>
+                          Withdraw
+                        </Button>
+                      </span>
+                    )}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </SectionCard>
+  );
+}
+
 function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
   const { own, others, totals } = box;
+  // The bookings stand in their own table above; here they are one line, so that the lines add up to the total.
+  const waiting = box.bookings
+    .filter((b) => !b.notCounted)
+    .reduce((n, b) => ({ count: n.count + 1, colli: n.colli + b.colli, weightKg: n.weightKg + b.weightKg, volumeCbm: n.volumeCbm + b.volumeCbm, freightTons: n.freightTons + b.freightTons }), { count: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 });
   const figures = (f: { colli: number; weightKg: number; volumeCbm: number; freightTons: number }, cell: string) => (
     <>
       <td className={`${cell} text-right tabular-nums`}>{f.colli > 0 ? f.colli.toLocaleString("en-US") : EMPTY_CELL}</td>
@@ -64,7 +138,7 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
   );
   return (
     <SectionCard title="Shipments in the box" bodyClassName="p-0" extra={totals.shipments > 0 ? <CountChip count={totals.shipments} /> : undefined}>
-      {own.length === 0 && others.shipments === 0 ? (
+      {totals.shipments === 0 && own.length === 0 ? (
         <p className={`${EMPTY_STATE} m-0`}>No shipment is in the box yet.</p>
       ) : (
         <div className="relative overflow-x-auto">
@@ -112,16 +186,27 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
                   </td>
                 </tr>
               ))}
-              {others.shipments > 0 && (
+              {waiting.count > 0 && (
                 <tr>
                   <td className={`${TD} !pl-4`} colSpan={4}>
-                    Other cargo · {others.shipments} {others.shipments === 1 ? "shipment" : "shipments"}
+                    {isAgent ? "Your bookings waiting" : "The agent's bookings waiting"} · {waiting.count}
                   </td>
-                  {figures(others, TD)}
+                  {figures(waiting, TD)}
                   <td className={TD} />
                   <td className={`${TD} !pr-4`} />
                 </tr>
               )}
+              {/* Whose it is, is not said: only what it takes of the box. */}
+              {others.map((o, i) => (
+                <tr key={`other-${i}`}>
+                  <td className={`${TD} !pl-4`} colSpan={4}>
+                    Other cargo
+                  </td>
+                  {figures(o, TD)}
+                  <td className={TD}>{o.waiting ? "Waiting" : ""}</td>
+                  <td className={`${TD} !pr-4`} />
+                </tr>
+              ))}
             </tbody>
             <tfoot>
               <tr>
@@ -142,7 +227,8 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
 }
 
 // A sailing in the agent portal: its facts, how full its box is, and what is in it - the agent's own shipments in
-// full, the rest as one line of figures. Read-only, with no way into a shipment and no money.
+// full, the rest as figures only - and the agent's bookings on it, made here. No way into a shipment, and no money but
+// what the agent gave with a booking. Our own people read it as the agent; only the agent books.
 export function AgentSailingPage() {
   const { sailingId } = useParams<{ sailingId: string }>();
   const { user } = useAuth();
@@ -153,6 +239,27 @@ export function AgentSailingPage() {
   const { data, isLoading, notFound, isError, error, refreshFailed, refetch } = useAgentSailing(sailingId, agent, !!user);
   useTabTitle(data ? sailingTitle(data.sailing) : undefined, "Agent portal");
   const box = data?.box;
+  const [formOpen, setFormOpen] = useState(false);
+  // The booking being changed; null for a new one.
+  const [formOf, setFormOf] = useState<AgentBooking | null>(null);
+  const openForm = (booking: AgentBooking | null) => {
+    setFormOf(booking);
+    setFormOpen(true);
+  };
+  const [leavingBox, setLeavingBox] = useState<AgentBooking | null>(null);
+  const { withdraw } = useAgentBooking();
+  const message = useMessages();
+  const takeBack = async () => {
+    if (!leavingBox) return;
+    try {
+      await withdraw.mutateAsync({ id: leavingBox.id, expected: leavingBox.updatedAt });
+      message.success("Booking withdrawn");
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+    setLeavingBox(null);
+  };
+  const openForCargo = data?.sailing.stage === "open";
   const missing = box ? agentMissingWords(box.missing) : "";
   return (
     <AgentFrame back={<BackLink href={agent ? `${AGENT_HOME}?agent=${encodeURIComponent(agent)}` : AGENT_HOME} className="mb-2">Sailings</BackLink>}>
@@ -160,6 +267,14 @@ export function AgentSailingPage() {
         <div className="flex flex-col gap-4">
           {refreshFailed && <RefreshFailed boxed what="sailing" onRetry={refetch} />}
           <SailingFacts sailing={data.sailing} />
+          {isAgent && (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="primary" icon={<PlusOutlined />} disabled={!openForCargo} onClick={() => openForm(null)}>
+                Add shipment
+              </Button>
+              {!openForCargo && <span className={HINT}>This sailing is closed for cargo: nothing can be added to it.</span>}
+            </div>
+          )}
           {missing && (
             <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
               <WarningOutlined className="mt-0.5" aria-hidden />
@@ -176,7 +291,23 @@ export function AgentSailingPage() {
               No capacity is known for a {box.containerType}: the totals are shown without a percentage.
             </p>
           )}
+          <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
           <BoxShipments box={box} isAgent={isAgent} />
+          {isAgent && (
+            <>
+              <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} sailing={data.sailing} box={box} booking={formOf} />
+              <ConfirmModal
+                open={leavingBox !== null}
+                onClose={() => setLeavingBox(null)}
+                onConfirm={() => void takeBack()}
+                loading={withdraw.isPending}
+                danger
+                title="Withdraw this booking?"
+                description="It leaves the box and is no longer offered to be accepted. You can book the cargo again while the sailing is open."
+                confirmLabel="Withdraw"
+              />
+            </>
+          )}
         </div>
       ) : isLoading || !user ? (
         <p className={`${HINT} m-0`}>Loading the sailing…</p>

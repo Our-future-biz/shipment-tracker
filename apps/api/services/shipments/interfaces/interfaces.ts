@@ -2505,6 +2505,8 @@ export interface AgentSailing {
   free: { cbm: number | null; kg: number | null };
   /** How many of the counted shipments in it name the agent's company as their Agent. */
   ownShipments: number;
+  /** How many of its bookings on the sailing wait for us. */
+  ownBookings: number;
 }
 
 /** A shipment in the box that names the agent's company as its Agent. */
@@ -2543,8 +2545,62 @@ export interface AgentBox {
   totals: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number };
   missing: { weight: number; volume: number };
   own: AgentShipment[];
-  /** All other counted cargo, added up: whose it is, is not said. */
-  others: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number };
+  /** Its bookings still waiting, the oldest first. */
+  bookings: AgentBooking[];
+  /** All other counted cargo, figures only, the biggest first: whose it is, is not said. `waiting`: another agent's booking we have not accepted yet. */
+  others: { colli: number; weightKg: number; volumeCbm: number; freightTons: number; waiting: boolean }[];
+}
+
+/** An amount of a routed booking. revenue: what we earn from the agent; collectable: what we collect from the consignee for the agent. */
+export interface AgentCharge {
+  type: "revenue" | "collectable";
+  /** What it is for: "Ocean freight". */
+  what: string;
+  amount: number;
+  currency: string;
+}
+
+/** What the agent types about the cargo it books. */
+export interface AgentBookingInput {
+  shipper: string;
+  consignee: string;
+  reference: string;
+  cargoDescription: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  dangerous: boolean;
+  adrUn: string;
+  adrClass: string;
+  /** On a routed booking only, and at least one there. */
+  charges: AgentCharge[];
+}
+
+/** The agent's own booking, as the portal shows it. */
+export interface AgentBooking extends AgentBookingInput {
+  id: string;
+  kind: "nominated" | "routed";
+  /** Our shipment it names; "" for cargo we do not have yet. */
+  jobNumber: string;
+  freightTons: number;
+  /** Why it takes no space in the box: its shipment was cancelled or put on a sailing. "" when it does. */
+  notCounted: string;
+  bookedByName: string;
+  /** Sent back with a change, so one made meanwhile is not written over. */
+  updatedAt: string;
+}
+
+/** One of our shipments naming the agent that it may book, with the cargo it has. */
+export interface AgentShipmentToBook {
+  id: string;
+  jobNumber: string;
+  shipper: string;
+  consignee: string;
+  cargoDescription: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  dangerous: boolean;
 }
 
 /** The agent portal's list. */
@@ -3037,6 +3093,8 @@ export interface BoxFill {
   shipments: number;
   /** Counted shipments with no weight or no volume: the percentages are too low by them. */
   missing: number;
+  /** Handling agents' bookings that wait for us and are counted in the percentages, not among the shipments; left out when none. */
+  waiting?: number;
 }
 
 /** How a box's meter stands: room left, nearly full, over its limit, or beyond what the box can ever take. */
@@ -3054,6 +3112,27 @@ export interface BoxMeter {
   /** limit less used; negative when over. */
   free: number;
   state: BoxMeterState;
+  /** The part of used that handling agents' waiting bookings take; left out when none. */
+  waiting?: number;
+}
+
+/** A handling agent's booking waiting in a box, as our people see it: no money. */
+export interface BoxWaitingBooking {
+  id: string;
+  kind: "nominated" | "routed";
+  /** Our shipment it names; "" for cargo we do not have yet. */
+  jobNumber: string;
+  shipper: string;
+  consignee: string;
+  reference: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  freightTons: number;
+  dangerous: boolean;
+  /** "UN 1263 · class 3"; "" when not dangerous. */
+  adr: string;
+  bookedByName: string;
 }
 
 /** A linked shipment's part in its sailing's box. */
@@ -3184,6 +3263,8 @@ export interface BoxUtilization {
   /** Linked shipments not in the totals (cancelled). */
   notCounted: number;
   rows: BoxUtilizationRow[];
+  /** Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none. */
+  waiting?: BoxWaitingBooking[];
   /**
    * On the sailing's own utilization read only: whether the Warehouse column is shown - false when the warehouse did not
    * answer (Owl Council 2, T14).
