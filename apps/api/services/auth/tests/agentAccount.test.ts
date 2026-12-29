@@ -40,6 +40,16 @@ beforeEach(() => {
 });
 
 describe("a handling agent's account", () => {
+  it("tells its own company to the portal, in the company it belongs to; nobody else has one", async () => {
+    users.getByIdInCompany.mockResolvedValueOnce(agentRow);
+    await expect(authService.agentCompanyOf("c1", "ag1")).resolves.toBe(CO);
+    expect(users.getByIdInCompany).toHaveBeenCalledWith("ag1", "c1");
+    users.getByIdInCompany.mockResolvedValueOnce(userRow);
+    await expect(authService.agentCompanyOf("c1", "u2")).resolves.toBeNull();
+    users.getByIdInCompany.mockResolvedValueOnce(null);
+    await expect(authService.agentCompanyOf("c2", "ag1")).resolves.toBeNull();
+  });
+
   it("is made by a manager as by an admin, tied to a company of the Customer Database of the company it is made in", async () => {
     for (const actor of [manager, admin]) {
       await expect(authService.createUser("c1", actor, wanted)).resolves.toMatchObject({ role: "agent", agentCustomerId: CO });

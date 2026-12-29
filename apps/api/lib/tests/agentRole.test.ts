@@ -71,10 +71,20 @@ describe("the handling agent's account", () => {
     expect(isAdminLevel(AGENT_ROLE)).toBe(false);
   });
 
-  it("reads its own session and nothing else", () => {
+  it("reads its own session, its portal's sailings and nothing else", () => {
     expect(agentRoleRefusal("agent", "GET", "/auth/me")).toBeNull();
     expect(agentRoleRefusal("agent", "get", "/auth/me/")).toBeNull();
+    const id = "7d9f1c2e-0000-4000-8000-000000000001";
+    expect(agentRoleRefusal("agent", "GET", "/co-loading/agent/sailings")).toBeNull();
+    expect(agentRoleRefusal("agent", "GET", `/co-loading/agent/sailings/${id}`)).toBeNull();
     for (const [method, path] of [
+      // Our own reads of the same sailings: they carry customers, remarks and what the box is earning.
+      ["GET", "/co-loading/board"],
+      ["GET", `/co-loading/sailings/${id}`],
+      ["GET", `/co-loading/sailings/${id}/earnings`],
+      ["POST", "/co-loading/agent/sailings"],
+      ["GET", `/co-loading/agent/sailings/${id}/earnings`],
+      ["GET", "/co-loading/agent/sailings/../board"],
       ["POST", "/auth/me"],
       ["GET", "/auth/me/anything"],
       ["GET", "/auth/me/../users"],
@@ -87,7 +97,7 @@ describe("the handling agent's account", () => {
       expect(agentRoleRefusal("agent", method, path), `${method} ${path}`).toBe(AGENT_ROLE_REFUSAL);
     }
     expect(agentRoleRefusal("agent", undefined, undefined)).toBe(AGENT_ROLE_REFUSAL);
-    expect(AGENT_ROLE_OPEN).toHaveLength(1);
+    expect(AGENT_ROLE_OPEN).toHaveLength(3);
   });
 
   it("holds nobody else", () => {
@@ -111,7 +121,7 @@ describe("the guards every service registers", () => {
     expect(exposed.length).toBeGreaterThan(300);
   });
 
-  it("refuses the agent at every endpoint of every service but the session read", async () => {
+  it("refuses the agent at every endpoint of every service but the session read and its portal", async () => {
     const next = vi.fn(async () => "answered");
     const reached: string[] = [];
     for (const e of exposed.filter((x) => x.service !== "warehouse")) {
@@ -120,8 +130,8 @@ describe("the guards every service registers", () => {
         (err: Error) => expect(err.message, `${e.service} ${e.name}`).toBe(AGENT_ROLE_REFUSAL),
       );
     }
-    expect(reached).toEqual(["GET /auth/me"]);
-    expect(next).toHaveBeenCalledTimes(1);
+    expect(reached.sort()).toEqual(["GET /auth/me", "GET /co-loading/agent/sailings", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001"]);
+    expect(next).toHaveBeenCalledTimes(3);
   });
 
   it("refuses the agent at every endpoint of Warehouse, which has its own guard", async () => {

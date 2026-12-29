@@ -957,6 +957,16 @@ class CoLoadingSailingRepository {
     return bySailing;
   }
 
+  /** The live shipments of these sailings that name this company as their Agent, as the agent portal names them. */
+  async agentShipmentsOf(sailingIds: string[], agentCustomerId: string, companyId: string): Promise<{ sailingId: string; shipmentId: string; shipper: string; consignee: string; houseBolNumber: string }[]> {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select({ sailingId: links.sailingId, shipmentId: shipmentTable.id, shipper: shipmentTable.shipper, consignee: shipmentTable.consignee, houseBolNumber: shipmentTable.houseBolNumber })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), isNull(links.deletedAt), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCustomerId), isNull(shipmentTable.deletedAt)));
+  }
+
   /**
    * The parties of these sailings' live shipments (Owl Council 2, C9): Customer, Shipper and
    * Consignee, each with its Customer Database id where one was picked, and the screenings recorded

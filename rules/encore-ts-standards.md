@@ -80,9 +80,10 @@ call (`expose: false`) are not held to it.
   writing a stamp's day as the hand who stamped). Every other role goes on as before.
 - **The handling agent's account.** The role `agent` is a person of another company. The same
   `warehouseRoleGuard`, and Warehouse's own guard, refuse it every exposed endpoint but those on
-  `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (today `GET /auth/me`; the agent portal's endpoints go
-  there). An endpoint on that list must answer only what the agent's own company
-  (`app_user.agent_customer_id`) may see.
+  `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (`GET /auth/me` and the agent portal's reads,
+  `GET /co-loading/agent/sailings` and `/:id`). An endpoint on that list must answer only what the
+  agent's own company (`app_user.agent_customer_id`, read with `auth._internalAgentCompany`, never
+  from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
 
 ```typescript
 // services/customers/encore.service.ts

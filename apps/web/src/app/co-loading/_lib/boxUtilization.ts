@@ -161,7 +161,7 @@ export function shareWords(row: BoxRow): string | null {
 }
 
 /** What is worth saying about a shipment's row, each as a short label with its tone. */
-export function rowNotes(row: BoxRow): { text: string; tone: "amber" | "red" | "slate" }[] {
+export function rowNotes(row: Pick<BoxRow, "counted" | "weightMissing" | "volumeMissing" | "notStackable" | "dangerous" | "outOfGauge" | "temperatureControlled"> & Partial<Pick<BoxRow, "implausible" | "odd">>): { text: string; tone: "amber" | "red" | "slate" }[] {
   const notes: { text: string; tone: "amber" | "red" | "slate" }[] = [];
   if (!row.counted) notes.push({ text: "Cancelled: not counted", tone: "slate" });
   if (row.counted && row.weightMissing && row.volumeMissing) notes.push({ text: "Weight and volume missing", tone: "amber" });

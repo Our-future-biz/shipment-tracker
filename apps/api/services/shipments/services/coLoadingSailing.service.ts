@@ -52,7 +52,7 @@ import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.servic
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
 type Transit = { transitDays: number | null; hubDays: number | null } | null | undefined;
 
-const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingItem => ({
+export const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingItem => ({
   id: r.id,
   serviceId: r.serviceId,
   vessel: r.vessel,
@@ -75,7 +75,7 @@ const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingSailingI
  * The arrival these sailings' Master Jobs hold, by sailing (Test Council S2-12, as the sailing's own page shows it): the
  * carrier's ETA, the ATA and the hub day worked out from them. One read, and none when no sailing has a Master Job.
  */
-async function masterJobArrivalsOf(rows: readonly CoLoadingSailingRecord[], transitOf: (r: CoLoadingSailingRecord) => Transit, companyId: string): Promise<Map<string, Pick<CoLoadingSailingItem, "masterJobArrival">>> {
+export async function masterJobArrivalsOf(rows: readonly CoLoadingSailingRecord[], transitOf: (r: CoLoadingSailingRecord) => Transit, companyId: string): Promise<Map<string, Pick<CoLoadingSailingItem, "masterJobArrival">>> {
   const ids = [...new Set(rows.flatMap((r) => (r.masterJobId ? [r.masterJobId] : [])))];
   if (ids.length === 0) return new Map();
   const arrivals = await repo.masterJobArrivals(ids, companyId);
@@ -273,7 +273,7 @@ const storedCost = (r: { containerNo: number; kind: string; amount: string | nul
  * one is listed, not counted; one of another kind than the box is for is counted and remarked on. A sailing that has
  * left is measured by the share and the inland weight it left with, whatever they are today (owner's decision, 29 Dec 2026).
  */
-const fillOf = (
+export const fillOf = (
   sailing: Pick<CoLoadingSailingRecord, "containerType" | "containerCount" | "leftPlanningPct" | "leftInlandWeightKg">,
   service: { mode: string; direction: string; inlandWeightKg: number | null },
   sharePct: number,

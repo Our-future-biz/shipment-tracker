@@ -354,6 +354,12 @@ class AuthService {
     return this.#session(found);
   }
 
+  /** The company a handling agent's account works for, as it is now; null for everybody else. */
+  async agentCompanyOf(companyId: string, userId: string): Promise<string | null> {
+    const found = await userRepository.getByIdInCompany(userId, companyId);
+    return found?.role === AGENT_ROLE ? (found.agentCustomerId ?? null) : null;
+  }
+
   async #session(u: UserFields): Promise<SessionUser> {
     return this.#toInfo(u);
   }

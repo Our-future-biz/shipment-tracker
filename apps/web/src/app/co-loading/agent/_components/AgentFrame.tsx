@@ -1,0 +1,31 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { Button } from "antd";
+import { LogoutOutlined } from "@ant-design/icons";
+import { isAgentAccount } from "@/lib/agentAccount";
+import { useAuth } from "@/lib/auth/AuthContext";
+import { PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
+
+// The portal's pages: an agent has no menu and no top bar, so who is signed in and the way out stand here. `back`: the way up from the page.
+export function AgentFrame({ back, children }: { back?: ReactNode; children: ReactNode }) {
+  const { user, company, logout } = useAuth();
+  const agent = isAgentAccount(user);
+  return (
+    <div className="mx-auto max-w-[1400px] p-6">
+      {back}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className={`${PAGE_TITLE} mb-1`}>Agent portal</h1>
+          <p className={PAGE_SUBTITLE}>{agent ? `${user?.displayName || user?.email}${company?.name ? ` · working with ${company.name}` : ""}` : "What a handling agent sees after signing in."}</p>
+        </div>
+        {agent && (
+          <Button icon={<LogoutOutlined />} onClick={logout}>
+            Sign out
+          </Button>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}

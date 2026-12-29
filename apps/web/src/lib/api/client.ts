@@ -3627,6 +3627,8 @@ export namespace shipments {
             this.coLoadingSailingPlanCargo = this.coLoadingSailingPlanCargo.bind(this)
             this.coLoadingSailingShipmentFacts = this.coLoadingSailingShipmentFacts.bind(this)
             this.coLoadingSailingCopyToShipments = this.coLoadingSailingCopyToShipments.bind(this)
+            this.coLoadingAgentSailing = this.coLoadingAgentSailing.bind(this)
+            this.coLoadingAgentSailings = this.coLoadingAgentSailings.bind(this)
             this.coLoadingBoard = this.coLoadingBoard.bind(this)
             this.coLoadingBoardProfits = this.coLoadingBoardProfits.bind(this)
             this.searchCoLoading = this.searchCoLoading.bind(this)
@@ -4120,6 +4122,24 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/remove-shipments`, JSON.stringify(params))
             return await resp.json() as { removed: number; leftMasterJob?: number; notes?: string[] }
+        }
+
+        /**
+         * One sailing of the agent portal with its box. `agent`: whose portal our own people look at; an agent's account always gets its own.
+         */
+        public async coLoadingAgentSailing(id: string, params: { agent?: string }): Promise<{ sailing: interfaces.AgentSailing; box: interfaces.AgentBox }> {
+            const query = makeRecord<string, string | string[]>({ agent: params.agent })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings/${encodeURIComponent(id)}`, undefined, {query})
+            return await resp.json() as { sailing: interfaces.AgentSailing; box: interfaces.AgentBox }
+        }
+
+        /**
+         * The agent portal's sailings: of the open services that name the company as their handling agent.
+         */
+        public async coLoadingAgentSailings(params: { agent?: string }): Promise<interfaces.AgentSailings> {
+            const query = makeRecord<string, string | string[]>({ agent: params.agent })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings`, undefined, {query})
+            return await resp.json() as interfaces.AgentSailings
         }
 
         /**
@@ -19822,6 +19842,85 @@ export namespace interfaces {
          * for it (it is on a sailing, or a service stands for it); left out otherwise.
          */
         screening?: ShipmentPartiesScreening
+    }
+
+    /** A sailing as the handling agent of its service sees it in the agent portal (lib/coLoadingAgent). No money, nobody of ours named. */
+    export interface AgentSailing {
+      id: string
+      /** Its service's name: "Import from Shanghai". */
+      serviceLabel: string
+      /** import | export */
+      direction: string
+      vessel: string
+      voyage: string
+      pol: string
+      pod: string
+      hub: string
+      containerType: string
+      containerCount: number
+      cutoffDate: string | null
+      departureDate: string | null
+      /** From the departure and the service's transit days null where not known. */
+      etaPort: string | null
+      availableAtHub: string | null
+      /** The arrival its Master Job holds, which goes before the estimate null when it holds none. */
+      masterJobArrival: { estimatedArrival: string | null; actualArrival: string | null; availableAtHub: string | null } | null
+      stage: "open" | "closed" | "departed" | "arrived" | "devanned"
+      fill: BoxFill
+      /** The room left to the box's limits, in cbm and kg negative when over null where the box has no such meter. */
+      free: { cbm: number | null; kg: number | null }
+      /** How many of the counted shipments in it name the agent's company as their Agent. */
+      ownShipments: number
+    }
+
+    /** A shipment in the box that names the agent's company as its Agent. */
+    export interface AgentShipment {
+      jobNumber: string
+      houseBolNumber: string
+      shipper: string
+      consignee: string
+      customer: string
+      /** Cancelled: listed, not in the totals. */
+      cancelled: boolean
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      /** W/M: the greater of its tonnes and its cbm. */
+      freightTons: number
+      weightMissing: boolean
+      volumeMissing: boolean
+      notStackable: boolean
+      dangerous: boolean
+      /** "UN 1263 · class 3", each once. */
+      adr: string[]
+      outOfGauge: boolean
+      temperatureControlled: boolean
+      loadState: "booked" | "in_hub" | "loaded" | "short_shipped"
+    }
+
+    /** A sailing's box as the agent portal shows it: BoxUtilization's meters and totals, the agent's own shipments, the rest as figures only. */
+    export interface AgentBox {
+      containerType: string
+      capacity: BoxUtilization["capacity"]
+      volume: BoxMeter | null
+      weight: BoxMeter | null
+      fullPct: number | null
+      limitedBy: "volume" | "weight" | null
+      totals: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number }
+      missing: { weight: number; volume: number }
+      own: AgentShipment[]
+      /** All other counted cargo, added up: whose it is, is not said. */
+      others: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number }
+    }
+
+    /** The agent portal's list. */
+    export interface AgentSailings {
+      /** Still to come, the soonest cut-off first, with those whose date has passed and that have not left. */
+      coming: AgentSailing[]
+      /** Departed or arrived and not yet devanned, the last to leave first. */
+      onTheWater: AgentSailing[]
+      /** How many open services name the company as their handling agent. */
+      services: number
     }
 
     /**

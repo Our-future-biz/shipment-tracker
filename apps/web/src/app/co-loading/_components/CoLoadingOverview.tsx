@@ -17,6 +17,7 @@ import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/style
 import { canManageServices, closedLine, sameLaneWords, searchServices, tileLine, tilesInOrder } from "../_lib/services";
 import { byCutoff, lateSailingsFlag, sailingAttention, sailingsAhead, serviceAttention } from "../_lib/attention";
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
+import { AgentPortalAs } from "../agent/_components/AgentPortalAs";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
 import { AccrualsModal } from "./AccrualsModal";
@@ -39,12 +40,14 @@ export function CoLoadingOverview() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accrualsOpen, setAccrualsOpen] = useState(false);
   const shown = useMemo(() => tilesInOrder(searchServices(services, query)), [services, query]);
-  // Two views of the same work (Council Outlay 14, A6): the services as tiles, or every coming sailing in one table. Kept in the address (?view=sailings).
+  // Three views of the same work: the services as tiles, every coming sailing in one table (Council Outlay 14, A6), or the
+  // agent portal as a handling agent sees it. Kept in the address (?view=sailings, ?view=agent).
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const view = searchParams.get("view") === "sailings" ? "sailings" : "services";
-  const openView = (next: "services" | "sailings") => router.replace(next === "sailings" ? `${pathname}?view=sailings` : pathname, { scroll: false });
+  const asked = searchParams.get("view");
+  const view = asked === "sailings" || asked === "agent" ? asked : "services";
+  const openView = (next: "services" | "sailings" | "agent") => router.replace(next === "services" ? pathname : `${pathname}?view=${next}`, { scroll: false });
   // Each tile says what is next on its service: read with the board, so the tiles need no read of their own.
   const { board, isError: boardFailed, refetch: refetchBoard } = useCoLoadingBoard();
   // Managers' tiles also mark a box with no costs close to its departure, as the board does.
@@ -82,7 +85,7 @@ export function CoLoadingOverview() {
           <div className="flex flex-1 basis-[220px] justify-center min-w-[200px]">
             <Input
               placeholder="Search services..."
-              disabled={view === "sailings"}
+              disabled={view !== "services"}
               aria-label="Search services"
               prefix={<SearchOutlined className="text-slate-400" />}
               value={query}
@@ -111,6 +114,7 @@ export function CoLoadingOverview() {
             [
               ["services", "Services"],
               ["sailings", `Sailings to come${board ? ` (${sailingsAhead(board.sailings, today).length})` : ""}`],
+              ["agent", "Agent portal"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -129,6 +133,8 @@ export function CoLoadingOverview() {
 
         {view === "sailings" ? (
           <SailingsBoard isManager={isManager} />
+        ) : view === "agent" ? (
+          <AgentPortalAs />
         ) : isError ? (
           <LoadFailed what="the services" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
         ) : empty ? (

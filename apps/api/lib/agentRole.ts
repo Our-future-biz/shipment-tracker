@@ -11,6 +11,9 @@ export const AGENT_ROLE = "agent";
 export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // Its own session, read again whenever the page is loaded: answers only with the caller's own user and company.
   { method: "GET", path: /^\/auth\/me\/?$/ },
+  // The portal's sailings, of the services that name its company (shipments coLoadingAgent.controller): figures and its own shipments, no money.
+  { method: "GET", path: /^\/co-loading\/agent\/sailings\/?$/ },
+  { method: "GET", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

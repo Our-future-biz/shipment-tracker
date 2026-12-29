@@ -650,6 +650,35 @@ export function useSailingCandidates(serviceName: string, search: string, enable
   return { candidates: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
 }
 
+/** The agent portal's sailings. `agent`: whose portal our own people look at; left out by an agent, who gets their own. Boxes fill from other people's work: read again on coming back. */
+export function useAgentSailings(agent?: string, enabled = true) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent", agent ?? "own"],
+    queryFn: () => api.shipments.coLoadingAgentSailings({ agent }),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  return { sailings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+export type AgentSailing = interfaces.AgentSailing;
+export type AgentBox = interfaces.AgentBox;
+
+/** One sailing of the agent portal with its box. */
+export function useAgentSailing(id: string, agent?: string, enabled = true) {
+  const isId = isUuid(id);
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent", agent ?? "own", id],
+    queryFn: () => api.shipments.coLoadingAgentSailing(id, { agent }),
+    enabled: enabled && isId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    retry: (failures, err) => !isNotFound(err) && failures < 1,
+  });
+  const notFound = !isId || isNotFound(query.error);
+  return { data: notFound ? null : (query.data ?? null), isLoading: query.isLoading, notFound, isError: query.isError && !notFound, error: query.error, refreshFailed: refreshFailed(query) && !notFound, refetch: query.refetch };
+}
+
 /**
  * The board of all services (Council Outlay 14, A6): their sailings still to come, and each
  * service's shipments waiting for a box. Boxes fill from other people's work, so it is read again
