@@ -1718,15 +1718,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
         <button
           onClick={() => setReportOpen((v) => !v)}
           title="Show / hide report"
-          className="w-full min-h-[42px] px-4 py-2 flex items-center gap-3 bg-slate-900 text-white
+          className="w-full min-h-[42px] px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 bg-slate-900 text-white
                      text-[13px] leading-5 font-bold uppercase tracking-wider border-0 cursor-pointer"
         >
           <span>Report</span>
           <DownOutlined className={`text-[10px] transition-transform ${reportOpen ? "rotate-180" : ""}`} />
           {/* The bar's figures are in CZK whatever the billing currency, so it says so. Selling is the
               job's revenue, so "Selling total", not "costs" (User Council x6) - and "in CZK", as the Quote card's
-              Selling total is in the billing currency. */}
-          <span className="ml-auto flex items-center gap-5 normal-case tracking-normal">
+              Selling total is in the billing currency. On a phone each figure takes a line of its own. */}
+          <span className="ml-auto flex flex-wrap justify-end items-center gap-x-5 gap-y-1 normal-case tracking-normal">
             {[
               { k: "Buying costs", v: t.hasAny ? `${money(t.buyCZK)} CZK` : "—" },
               { k: "Selling total in CZK", v: t.hasAny ? `${money(t.sellCZK)} CZK` : "—" },
@@ -1735,7 +1735,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               <span key={x.k} className="flex items-center gap-2">
                 <span className="text-[12px] font-semibold text-slate-400">{x.k}</span>
                 <span
-                  className={`text-[13px] font-bold tabular-nums ${
+                  className={`text-[13px] font-bold tabular-nums whitespace-nowrap ${
                     !t.hasAny ? "text-slate-400"
                       : x.profit ? (t.profitCZK >= 0 ? "text-emerald-400" : "text-red-400")
                         : "text-white"
@@ -1749,7 +1749,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               <span className="flex items-center gap-2" title={`The job's profit minus the profit ${profitQuoteRef} calculated, in CZK`}>
                 <span className="text-[12px] font-semibold text-slate-400">vs quote</span>
                 <span
-                  className={`text-[13px] font-bold tabular-nums ${
+                  className={`text-[13px] font-bold tabular-nums whitespace-nowrap ${
                     vsQuoteCZK > 0.004 ? "text-emerald-400" : vsQuoteCZK < -0.004 ? "text-red-400" : "text-slate-300"
                   }`}
                 >

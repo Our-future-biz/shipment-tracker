@@ -21,6 +21,8 @@ import {
   ProfileOutlined,
 } from "@ant-design/icons";
 import { CustomerLinkField } from "@/app/shipments/[jobNumber]/_components/CustomerLinkField";
+import { EmptyHandledByDialog } from "@/components/EmptyHandledByDialog";
+import { emptiesHandledBy } from "@/lib/handledBy";
 import { FreightModeContext } from "@/app/shipments/[jobNumber]/_components/EditableCell";
 import {
   COLUMN_MAP,
@@ -165,6 +167,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
 
   // A Load Type picked, before it locks; a Master B/L another master job has, before it is on both.
   const [lockingLoadType, setLockingLoadType] = useState<{ value: string; saw?: string } | null>(null);
+  const [emptyHandledBy, setEmptyHandledBy] = useState<{ saw?: string } | null>(null);
   const [duplicate, setDuplicate] = useState<{ fieldKey: string; change: FieldSave; mczNumber: string } | null>(null);
   /** The last save of each field: an answer to an older one asks nothing any more. */
   const lastSaved = useRef(new Map<string, FieldSave>());
@@ -227,6 +230,9 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   const labelOf = (fieldKey: string) => named(fieldKey, FIELD_LABELS[fieldKey] ?? COLUMN_MAP.get(fieldKey)?.title ?? fieldKey);
   // A closing / deadline comes as "YYYY-MM-DD HH:MM" and is saved as its date and its time.
   const handleCommit: MasterJobCommit = (fieldKey, v, _links, saw) => void save(fieldKey, fieldSave(mj, fieldKey, v, saw, labelOf(fieldKey)));
+  // Emptying Handled By asks first, as on a shipment.
+  const commitHandledBy: MasterJobCommit = (fieldKey, v, links, saw) =>
+    emptiesHandledBy(fieldKey, v, mj.personInCharge) ? setEmptyHandledBy({ saw }) : handleCommit(fieldKey, v, links, saw);
 
   // The MBL's total weight is typed in kg and kept in tons; text that is no weight is refused.
   const commitWeightKg: MasterJobCommit = (fieldKey, typed, _links, saw) => {
@@ -435,7 +441,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         title="Basic Information"
         columns={[
           [
-            { key: "personInCharge", label: "Handled By", row: <FieldRow label="Handled By" fieldKey="personInCharge" value={mj.personInCharge} onCommit={handleCommit} lockedReason={peopleLock} /> },
+            { key: "personInCharge", label: "Handled By", row: <FieldRow label="Handled By" fieldKey="personInCharge" value={mj.personInCharge} onCommit={commitHandledBy} lockedReason={peopleLock} /> },
             { key: "holidayCover", label: "Holiday Cover", row: <FieldRow label="Holiday Cover" fieldKey="holidayCover" value={mj.holidayCover} onCommit={handleCommit} lockedReason={peopleLock} /> },
           ],
           [
@@ -455,6 +461,18 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
           setLockingLoadType(null);
         }}
       />
+      {emptyHandledBy && (
+        <EmptyHandledByDialog
+          job={mj}
+          reference={mj.mczNumber}
+          what="its Handled By and Holiday Cover"
+          onClose={() => setEmptyHandledBy(null)}
+          onConfirm={() => {
+            handleCommit("personInCharge", "", undefined, emptyHandledBy.saw);
+            setEmptyHandledBy(null);
+          }}
+        />
+      )}
       <ConfirmModal
         open={!!duplicate}
         title={`${duplicate?.mczNumber ?? ""} already has this ${labelOf("masterBolNumber")}`}

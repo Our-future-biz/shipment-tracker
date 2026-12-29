@@ -396,7 +396,11 @@ class GateAdminService {
     await db.transaction(async (tx) => {
       // The containers' houses first (containers are locked before positions), then the records.
       const liveIds = (await gateMovementRepository.liveForTaskLocked(tx, taskId, companyId, false)).map((r) => r.id);
-      await releaseHousesForArchive(tx, liveIds, companyId, by, `the position ${task.taskId} was removed`);
+      // Held by a container, the system's own removal is refused as over a stamp: the position is kept, not tried again.
+      await releaseHousesForArchive(
+        tx, liveIds, companyId, by, `the position ${task.taskId} was removed`,
+        role === SYSTEM_ROLE ? (msg) => APIError.permissionDenied(msg) : undefined,
+      );
       const rows = await gateMovementRepository.liveForTaskLocked(tx, taskId, companyId);
       if (rows.some(hasStamp)) {
         if (!isManager(role)) {
@@ -449,7 +453,8 @@ class GateAdminService {
   // run again). Each of its live positions the gate never stamped is removed through
   // removePosition, its gate records archived with SHIPMENT_DELETED_REASON. A stamped one —
   // cargo that was physically handled — is kept: the system is no manager, so removePosition
-  // refuses it, and its live gate records get one "Shipment deleted" event instead. The
+  // refuses it, and its live gate records get one "Shipment deleted" event instead. So is one
+  // tallied (also as not arrived) or stuffed in a container that has not gone out. The
   // updates the gate still owes the deleted shipment (pending or failed) are cancelled.
   // Both lists carry position ids (warehouse_task.id).
   async retireForDeletedShipment(shipmentId: string, companyId: string): Promise<{ removed: string[]; kept: string[] }> {
@@ -460,7 +465,7 @@ class GateAdminService {
         await this.removePosition(task.id, companyId, "", SYSTEM_ROLE, SHIPMENT_DELETED_REASON, SYSTEM_ACTOR);
         removed.push(task.id);
       } catch (err) {
-        // Stamped: kept. Gone meanwhile (a second delivery of the event): nothing to do.
+        // Stamped, or held by a container: kept. Gone meanwhile (a second delivery of the event): nothing to do.
         if (err instanceof APIError && err.code === ErrCode.PermissionDenied) kept.push(task.id);
         else if (!(err instanceof APIError && err.code === ErrCode.NotFound)) throw err;
       }
@@ -474,7 +479,14 @@ class GateAdminService {
           await gateMovementRepository.appendEvents(
             r.id,
             companyId,
-            [{ kind: SHIPMENT_DELETED_EVENT, label: "Shipment deleted in Shipments — position kept (its gate record has stamps)", at, by: SYSTEM_ACTOR }],
+            [
+              {
+                kind: SHIPMENT_DELETED_EVENT,
+                label: `Shipment deleted in Shipments — position kept (${hasStamp(r) ? "its gate record has stamps" : "it is tallied or stuffed in a container"})`,
+                at,
+                by: SYSTEM_ACTOR,
+              },
+            ],
             tx,
           );
         }

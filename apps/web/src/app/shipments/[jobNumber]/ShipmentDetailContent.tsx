@@ -108,8 +108,8 @@ import {
 } from "@/styles/ui";
 import { MasterJobDialog } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
-import { EmptyHandledByDialog } from "../_components/EmptyHandledByDialog";
-import { emptiesHandledBy } from "../_lib/handledBy";
+import { EmptyHandledByDialog } from "@/components/EmptyHandledByDialog";
+import { emptiesHandledBy } from "@/lib/handledBy";
 import { DeletePositionNote } from "@/components/warehouse/DeletePositionNote";
 import { OpenInvoicesNotice } from "../_components/OpenInvoicesNotice";
 import { ShipmentSendAgain } from "../_components/ShipmentSendAgain";
@@ -2360,7 +2360,8 @@ export function ShipmentDetailContent() {
 
       {emptyHandledBy && (
         <EmptyHandledByDialog
-          shipment={shipment}
+          job={shipment}
+          reference={shipment.jobNumber}
           onClose={() => setEmptyHandledBy(null)}
           onConfirm={() => {
             commitField("personInCharge", "", undefined, emptyHandledBy.saw);

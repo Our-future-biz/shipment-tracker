@@ -136,8 +136,9 @@ const holdsPosition = (h: HouseCtx) => !h.container.gateOutAt && (!!h.link.stuff
  * Before a position is archived or removed: refused while it is stuffed or tallied in a container
  * that has not gone out; otherwise its house is taken out of the container (planned / not
  * tallied yet), logged on the container. Runs in the archive's transaction.
+ * `refusal`: how it is refused - the system's own removal keeps such a position (gateAdminService.removePosition).
  */
-export async function releaseHousesForArchive(tx: Tx, movementIds: string[], companyId: string, by: string, label: string) {
+export async function releaseHousesForArchive(tx: Tx, movementIds: string[], companyId: string, by: string, label: string, refusal: (msg: string) => APIError = (msg) => APIError.failedPrecondition(msg)) {
   // An id out of a request that is not a uuid has no houses (the archive then finds no record).
   const ids = movementIds.filter(isUuid);
   // Containers first (as every container action locks them), then read the houses as they are.
@@ -147,7 +148,7 @@ export async function releaseHousesForArchive(tx: Tx, movementIds: string[], com
   for (const h of houses.values()) {
     if (holdsPosition(h)) {
       const what = h.link.stuffedAt ? "stuffed in" : "tallied in";
-      throw APIError.failedPrecondition(`This position is ${what} container ${h.container.number} — take it out there first (or void the tally)`);
+      throw refusal(`This position is ${what} container ${h.container.number} — take it out there first (or void the tally)`);
     }
   }
   const open = [...houses.values()].filter((h) => !h.container.gateOutAt);

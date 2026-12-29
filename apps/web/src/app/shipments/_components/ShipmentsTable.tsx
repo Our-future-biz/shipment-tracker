@@ -68,8 +68,8 @@ import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { CustomerCell } from "./CustomerCell";
 import { PersonCell } from "./PersonCell";
-import { EmptyHandledByDialog } from "./EmptyHandledByDialog";
-import { emptiesHandledBy } from "../_lib/handledBy";
+import { EmptyHandledByDialog } from "@/components/EmptyHandledByDialog";
+import { emptiesHandledBy } from "@/lib/handledBy";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useShipmentListMoney } from "@/hooks/useShipmentListMoney";
 import { LoadFailed } from "@/components/LoadFailed";
@@ -1478,7 +1478,8 @@ export const ShipmentsTable = ({
 
       {emptying && (
         <EmptyHandledByDialog
-          shipment={emptying.shipment}
+          job={emptying.shipment}
+          reference={emptying.shipment.jobNumber}
           onClose={() => setEmptying(null)}
           onConfirm={() => {
             updateField(emptying.shipment.id, "personInCharge", "", emptying.shipment, undefined, emptying.saw);

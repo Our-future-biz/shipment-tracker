@@ -16,5 +16,6 @@ describe("emptying Handled By", () => {
     expect(canChangeShipmentDetails(user, { personInCharge: "", holidayCover: "" })).toBe(true);
     expect(emptiedHandledByText("Eva Malá")).toContain("Only its Holiday Cover (Eva Malá) and managers");
     expect(canChangeShipmentDetails(user, { personInCharge: "", holidayCover: "eva@cto.cz" })).toBe(false);
+    expect(emptiedHandledByText("", "its Handled By and Holiday Cover")).toContain("any user can then change its Handled By and Holiday Cover.");
   });
 });
