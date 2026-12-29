@@ -63,6 +63,8 @@ vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
 }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), getByIdForCompany: vi.fn(), lockLive: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { forgetLeftBehind: vi.fn() } }));
+// The push service reads an accepted agent booking's charges from it.
+vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: vi.fn() } }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: { peek: vi.fn() } }));
 vi.mock("../../repositories/container.repository", () => ({
   containerRepository: { syncForShipment: vi.fn(async () => new Map()), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), searchMain: vi.fn() },

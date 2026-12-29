@@ -3630,6 +3630,10 @@ export namespace shipments {
             this.coLoadingAgentBook = this.coLoadingAgentBook.bind(this)
             this.coLoadingAgentBookingChange = this.coLoadingAgentBookingChange.bind(this)
             this.coLoadingAgentBookingWithdraw = this.coLoadingAgentBookingWithdraw.bind(this)
+            this.coLoadingAgentBookings = this.coLoadingAgentBookings.bind(this)
+            this.coLoadingAgentBookingsWaiting = this.coLoadingAgentBookingsWaiting.bind(this)
+            this.coLoadingAgentBookingAccept = this.coLoadingAgentBookingAccept.bind(this)
+            this.coLoadingAgentBookingRefuse = this.coLoadingAgentBookingRefuse.bind(this)
             this.coLoadingAgentSailing = this.coLoadingAgentSailing.bind(this)
             this.coLoadingAgentSailings = this.coLoadingAgentSailings.bind(this)
             this.coLoadingAgentShipments = this.coLoadingAgentShipments.bind(this)
@@ -4148,6 +4152,37 @@ export namespace shipments {
          */
         public async coLoadingAgentBookingWithdraw(id: string, params: { expected: string }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent/bookings/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * The sailing's agent bookings that wait, with their money, for our people to decide.
+         */
+        public async coLoadingAgentBookings(id: string): Promise<{ data: interfaces.AgentBookingToDecide[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/agent-bookings`)
+            return await resp.json() as { data: interfaces.AgentBookingToDecide[] }
+        }
+
+        /**
+         * The bell: the sailings with agent bookings waiting for the signed-in user.
+         */
+        public async coLoadingAgentBookingsWaiting(): Promise<{ sailings: interfaces.AgentBookingsWaiting[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent-bookings/waiting`)
+            return await resp.json() as { sailings: interfaces.AgentBookingsWaiting[] }
+        }
+
+        /**
+         * Accepts an agent's booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo.
+         */
+        public async coLoadingAgentBookingAccept(id: string, params: { expected: string; reason?: string }): Promise<{ shipmentId: string; jobNumber: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-bookings/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
+            return await resp.json() as { shipmentId: string; jobNumber: string }
+        }
+
+        /**
+         * Refuses an agent's booking with the reason: it leaves the box.
+         */
+        public async coLoadingAgentBookingRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-bookings/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
         }
 
         /**
@@ -19264,6 +19299,31 @@ export namespace interfaces {
       /** "UN 1263 · class 3"; "" when not dangerous. */
       adr: string
       bookedByName: string
+    }
+
+    /** A waiting agent booking as our people decide on it: with its money. */
+    export interface AgentBookingToDecide extends BoxWaitingBooking {
+      /** The agent's company; "" when it could not be read. */
+      agentName: string
+      cargoDescription: string
+      charges: AgentCharge[]
+      /** Why it takes no room in the box, or "". */
+      notCounted: string
+      /** Our shipment it names, with its own figures; null for cargo we do not have yet. */
+      shipment: { id: string; colli: number; weightKg: number; volumeCbm: number } | null
+      bookedAt: string
+      /** Sent back with the answer. */
+      updatedAt: string
+    }
+
+    /** A sailing with agent bookings waiting, for the bell. */
+    export interface AgentBookingsWaiting {
+      sailingId: string
+      serviceId: string
+      sailing: string
+      service: string
+      waiting: number
+      since: string
     }
 
     /**

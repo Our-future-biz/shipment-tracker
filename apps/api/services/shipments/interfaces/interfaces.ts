@@ -3135,6 +3135,33 @@ export interface BoxWaitingBooking {
   bookedByName: string;
 }
 
+/** A waiting agent booking as our people decide on it: with its money. */
+export interface AgentBookingToDecide extends BoxWaitingBooking {
+  /** The agent's company; "" when it could not be read. */
+  agentName: string;
+  cargoDescription: string;
+  charges: AgentCharge[];
+  /** Why it takes no room in the box ("The sailing has left"), or "". */
+  notCounted: string;
+  /** Our shipment it names, with the figures that shipment has itself: they count once it is accepted. null for cargo we do not have yet. */
+  shipment: { id: string; colli: number; weightKg: number; volumeCbm: number } | null;
+  bookedAt: string;
+  /** Sent back with the answer: one changed by the agent meanwhile is not decided unseen. */
+  updatedAt: string;
+}
+
+/** A sailing with agent bookings waiting, for the bell. */
+export interface AgentBookingsWaiting {
+  sailingId: string;
+  serviceId: string;
+  /** "WEEK 2", "MSC OSCAR 412W" */
+  sailing: string;
+  service: string;
+  waiting: number;
+  /** When the longest waiting one was booked. */
+  since: string;
+}
+
 /** A linked shipment's part in its sailing's box. */
 export interface BoxUtilizationRow {
   shipmentId: string;

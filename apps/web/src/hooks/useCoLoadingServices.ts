@@ -3,7 +3,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
+import { bellRead } from "@/lib/bellRead";
 import { isUuid } from "@/lib/uuid";
+import { useBellBeat } from "./useBellBeat";
 import { invalidateAfterMasterJobLink, invalidateMasterJobViews } from "./useShipments";
 
 export type CoLoadingService = interfaces.CoLoadingServiceItem;
@@ -686,6 +688,41 @@ export function useAgentBooking() {
   const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentBookingChange(id, input), onSettled });
   const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentBookingWithdraw(id, { expected }), onSettled });
   return { book, change, withdraw };
+}
+
+/** A sailing's agent bookings that wait, with their money: for our people. */
+export function useAgentBookingsToDecide(sailingId: string) {
+  const query = useQuery({
+    queryKey: sailingKey(sailingId, "agent-bookings"),
+    queryFn: async () => (await api.shipments.coLoadingAgentBookings(sailingId)).data,
+    enabled: isUuid(sailingId),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  return { bookings: query.data ?? [], isError: query.isError && query.data === undefined, error: query.error, refetch: query.refetch };
+}
+
+const AGENT_BOOKINGS_WAITING_KEY = ["co-loading-agent-bookings-waiting"] as const;
+
+/** Our people's answer to an agent's booking. The page and the bell are read again after each, a refused one too. */
+export function useDecideAgentBooking() {
+  const qc = useQueryClient();
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: AGENT_BOOKINGS_WAITING_KEY });
+    void qc.invalidateQueries({ queryKey: ["shipments"] });
+    return qc.invalidateQueries({ queryKey: LIST_KEY });
+  };
+  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason?: string }) => api.shipments.coLoadingAgentBookingAccept(id, params), onSettled });
+  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentBookingRefuse(id, params), onSettled });
+  return { accept, refuse };
+}
+
+/** The sailings with agent bookings waiting for the user: the bell. */
+export function useAgentBookingsWaiting() {
+  useBellBeat(AGENT_BOOKINGS_WAITING_KEY, 60_000);
+  const query = useQuery({ queryKey: AGENT_BOOKINGS_WAITING_KEY, queryFn: async () => (await bellRead("agentBookings", () => api.shipments.coLoadingAgentBookingsWaiting())).sailings });
+  return query.data ?? [];
 }
 
 /** One sailing of the agent portal with its box. */

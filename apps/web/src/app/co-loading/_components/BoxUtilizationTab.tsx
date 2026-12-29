@@ -11,8 +11,8 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { BOOKING_KIND_LABEL } from "../_lib/agentBooking";
 import { canManageServices } from "../_lib/services";
+import { AgentBookingsCard } from "./AgentBookingsCard";
 import { Meter, NoMeter } from "./BoxMeters";
 import {
   fullWords,
@@ -28,11 +28,12 @@ import {
   tableKg,
   sinceLinkedWords,
   specialCargoOf,
-  waitingWords,
 } from "../_lib/boxUtilization";
 
 interface BoxUtilizationTabProps {
-  sailingId: string;
+  sailing: { id: string; stage?: string | null };
+  /** The service is closed: nothing goes in the box any more. */
+  serviceClosed: boolean;
   /** Opens the Linked shipments tab, where shipments are put in the box and taken out. */
   onOpenShipments: () => void;
 }
@@ -41,7 +42,8 @@ interface BoxUtilizationTabProps {
 // from the cargo of its linked shipments. The fuller meter says how full the box is. A total with
 // gaps says so, a box over its limit is shown and never refused, and the shipments stand below,
 // the biggest share first: the ones to look at when the box is over.
-export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilizationTabProps) {
+export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: BoxUtilizationTabProps) {
+  const sailingId = sailing.id;
   const { box, isLoading, isError, refetch } = useSailingUtilization(sailingId);
   // Managers also see where the sailing breaks even: only they may read its earnings.
   const { user } = useAuth();
@@ -242,46 +244,7 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
         )}
       </SectionCard>
 
-      {/* What handling agents booked in the portal and nobody accepted yet: it is in the meters above, not among the shipments. */}
-      {box.waiting && (
-        <SectionCard title="Agent bookings waiting" bodyClassName="p-0" extra={<CountChip count={box.waiting.length} />}>
-          <div className="relative overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className={`${TH} !pl-4`}>Booking</th>
-                  <th className={TH}>Shipper</th>
-                  <th className={TH}>Consignee</th>
-                  <th className={`${TH} !text-right`}>Colli</th>
-                  <th className={`${TH} !text-right`}>Weight (kg)</th>
-                  <th className={`${TH} !text-right`}>Volume (cbm)</th>
-                  <th className={`${TH} !text-right`}>W/M</th>
-                  <th className={`${TH} !pr-4`}>Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {box.waiting.map((b) => (
-                  <tr key={b.id}>
-                    <td className={`${TD} !pl-4`}>
-                      <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
-                      {(b.jobNumber || b.reference) && <span className={`${REF} ml-2`}>{b.jobNumber || b.reference}</span>}
-                      <span className="block text-[11px] text-slate-500">booked by {b.bookedByName || "the agent"}</span>
-                    </td>
-                    <td className={TD}>{b.shipper || EMPTY_CELL}</td>
-                    <td className={TD}>{b.consignee || EMPTY_CELL}</td>
-                    <td className={`${TD} text-right tabular-nums`}>{b.colli.toLocaleString("en-US")}</td>
-                    <td className={`${TD} text-right tabular-nums`}>{tableKg(b.weightKg)}</td>
-                    <td className={`${TD} text-right tabular-nums`}>{tableCbm(b.volumeCbm)}</td>
-                    <td className={`${TD} text-right tabular-nums`}>{tableFreightTons(b.freightTons)}</td>
-                    <td className={`${TD} !pr-4`}>{b.adr ? <Pill tone="amber">{b.adr}</Pill> : EMPTY_CELL}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className={`${HINT} m-0 px-4 py-3`}>{waitingWords(box.waiting.length)}: counted in the meters above, not among the shipments, the W/M or Earnings.</p>
-        </SectionCard>
-      )}
+      <AgentBookingsCard sailing={sailing} serviceClosed={serviceClosed} />
 
       {/* "Plan this box" (Council Outlay 14, C1): the sum above is no stowage check; the Loading Planner is, with every shipment's cargo lines. */}
       <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={box.totals.shipments > 0 ? "sailing's shipments" : "sailing"} startsEmpty={box.totals.shipments === 0} />

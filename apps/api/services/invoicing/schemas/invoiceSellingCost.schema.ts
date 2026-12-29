@@ -81,6 +81,11 @@ export const invoiceSellingCostTable = pgTable(
      * price and text may be changed, and deleting it puts the proposal back.
      */
     sourceWarehouseRef: text("source_warehouse_ref"),
+    /**
+     * The handling agent's booking the row was made from when it was accepted ("agent-booking:<id>"); null for any
+     * other row. An ordinary selling line afterwards. Told by a deleted row too: sent twice, a booking adds nothing again.
+     */
+    sourceAgentRef: text("source_agent_ref"),
   },
   (table) => [
     ...defaultTableIndexes("invoice_selling_cost", table),

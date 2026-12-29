@@ -177,6 +177,23 @@ class SellingCostRepository extends TenantRepository<typeof t> {
     });
   }
 
+  /**
+   * The lines of an agent booking accepted as this shipment, unless the booking's were added before - deleted since by a
+   * person or not. Under the shipment's lock, as createWarehouseLine. How many were added.
+   */
+  async createAgentLines(companyId: string, shipmentId: string, sourceAgentRef: string, lines: Omit<NewInvoiceSellingCostRecord, "companyId" | "shipmentId" | "sourceAgentRef">[], after?: AfterSellingWrite): Promise<number> {
+    if (lines.length === 0) return 0;
+    return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
+      await truckingLinesLock(tx, shipmentId);
+      const [before] = await tx.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.sourceAgentRef, sourceAgentRef))).limit(1);
+      if (before) return 0;
+      const rows = await tx.insert(t).values(lines.map((l) => ({ ...l, companyId, shipmentId, sourceAgentRef }))).returning();
+      for (const row of rows) await after?.(tx, null, row);
+      return rows.length;
+    });
+  }
+
   /** The live rows of a shipment that were accepted from a warehouse charge (sourceWarehouseRef). */
   async listWarehouseLines(shipmentId: string, companyId: string): Promise<InvoiceSellingCostRecord[]> {
     return this.db

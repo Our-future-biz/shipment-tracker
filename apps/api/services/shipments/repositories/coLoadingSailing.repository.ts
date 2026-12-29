@@ -125,7 +125,7 @@ const keepLeftBehind = sql`CASE WHEN ${links.loadState} = 'short_shipped' THEN C
 ), ${links.leftBehindMasterJobId}) END`;
 
 /** On this sailing, or on one of its Master Job, anew: what an earlier link there kept (keepLeftBehind) is over, the live link says it now. */
-async function endLeftBehind(tx: Tx, companyId: string, shipmentIds: string[], on: { sailingId: string; masterJobId: string | null | undefined }): Promise<void> {
+export async function endLeftBehind(tx: Tx, companyId: string, shipmentIds: string[], on: { sailingId: string; masterJobId: string | null | undefined }): Promise<void> {
   if (shipmentIds.length === 0) return;
   await tx
     .update(links)

@@ -1,0 +1,130 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { Button } from "antd";
+import { EMPTY_CELL } from "@/components/EmptyCell";
+import { Pill } from "@/components/Pill";
+import { CountChip, SectionCard } from "@/components/SectionCard";
+import { useAgentBookingsToDecide } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
+import type { interfaces } from "@/lib/api/client";
+import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
+import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
+import { tableCbm, tableFreightTons, tableKg } from "../_lib/boxUtilization";
+import { stageHasLeft } from "../_lib/sailings";
+import { DecideBookingModal } from "./DecideBookingModal";
+
+type Booking = interfaces.AgentBookingToDecide;
+
+interface AgentBookingsCardProps {
+  sailing: { id: string; stage?: string | null };
+  /** The service is closed: nothing goes in the box any more, a booking is only refused. */
+  serviceClosed: boolean;
+}
+
+// What handling agents booked in the portal and nobody decided yet. Those with room in the box are in the meters above;
+// one that is not counted any more (the sailing left, its shipment went elsewhere) says why, and is still to be refused.
+export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardProps) {
+  const { bookings, isError, error, refetch } = useAgentBookingsToDecide(sailing.id);
+  const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
+  const [made, setMade] = useState<{ shipmentId: string; jobNumber: string } | null>(null);
+  const left = stageHasLeft(sailing);
+  const noAccept = serviceClosed ? "The service is closed: a booking can only be refused." : left ? "The sailing has left: a booking can only be refused." : null;
+
+  if (isError)
+    return (
+      <p className="m-0 text-[13px] text-red-600" role="alert">
+        The agent bookings could not be read - {apiErrorMessage(error)}.{" "}
+        <Button size="small" onClick={() => void refetch()}>
+          Try again
+        </Button>
+      </p>
+    );
+  if (bookings.length === 0 && !made && !asked) return null;
+
+  return (
+    <SectionCard title="Agent bookings waiting" bodyClassName="p-0" extra={<CountChip count={bookings.length} />}>
+      {made && (
+        <p className="m-0 border-b border-slate-100 px-4 py-3 text-[13px] text-slate-700" role="status">
+          Accepted as{" "}
+          <Link href={`/shipments/${made.shipmentId}`} className={LINK}>
+            {made.jobNumber}
+          </Link>
+          , in the box now.
+        </p>
+      )}
+      {bookings.length > 0 && (
+        <div className="relative overflow-x-auto">
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={`${TH} !pl-4`}>Booking</th>
+                <th className={TH}>Shipper</th>
+                <th className={TH}>Consignee</th>
+                <th className={`${TH} !text-right`}>Colli</th>
+                <th className={`${TH} !text-right`}>Weight (kg)</th>
+                <th className={`${TH} !text-right`}>Volume (cbm)</th>
+                <th className={`${TH} !text-right`}>W/M</th>
+                <th className={TH}>Money</th>
+                <th className={TH}>Notes</th>
+                <th className={`${TH} !pr-4`} aria-label="Answer" />
+              </tr>
+            </thead>
+            <tbody>
+              {bookings.map((b) => (
+                <tr key={b.id}>
+                  <td className={`${TD} !pl-4`}>
+                    <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
+                    {b.shipment && b.jobNumber ? (
+                      <Link href={`/shipments/${b.shipment.id}`} className={`${LINK} ml-2`}>
+                        {b.jobNumber}
+                      </Link>
+                    ) : (
+                      b.reference && <span className={`${REF} ml-2`}>{b.reference}</span>
+                    )}
+                    <span className="block text-[11px] text-slate-500">booked by {[b.bookedByName, b.agentName].filter(Boolean).join(", ") || "the agent"}</span>
+                  </td>
+                  <td className={TD}>{b.shipper || EMPTY_CELL}</td>
+                  <td className={TD}>{b.consignee || EMPTY_CELL}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{b.colli.toLocaleString("en-US")}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{tableKg(b.weightKg)}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{tableCbm(b.volumeCbm)}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{tableFreightTons(b.freightTons)}</td>
+                  <td className={TD}>
+                    {b.charges.length === 0
+                      ? EMPTY_CELL
+                      : b.charges.map((c, i) => (
+                          <span key={i} className="block whitespace-nowrap text-[12px]">
+                            {chargeWords(c)}
+                          </span>
+                        ))}
+                  </td>
+                  <td className={TD}>
+                    {b.adr && <Pill tone="amber">{b.adr}</Pill>}
+                    {b.notCounted && <span className="block text-[12px] text-amber-700">Not counted: {b.notCounted}</span>}
+                    {!b.adr && !b.notCounted && EMPTY_CELL}
+                  </td>
+                  <td className={`${TD} !pr-4`}>
+                    <span className="flex justify-end gap-2">
+                      {!noAccept && (
+                        <Button size="small" type="primary" aria-label={`Accept the booking of ${b.jobNumber || b.shipper}`} onClick={() => setAsked({ booking: b, answer: "accept" })}>
+                          Accept
+                        </Button>
+                      )}
+                      <Button size="small" aria-label={`Refuse the booking of ${b.jobNumber || b.shipper}`} onClick={() => setAsked({ booking: b, answer: "refuse" })}>
+                        Refuse
+                      </Button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ?? "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}</p>}
+      <DecideBookingModal asked={asked} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} />
+    </SectionCard>
+  );
+}

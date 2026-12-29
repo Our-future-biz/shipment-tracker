@@ -1,14 +1,15 @@
-import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db } from "../db/db";
+import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { db, type Tx } from "../db/db";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { bookingWords } from "../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { coLoadingAgentBookingTable as bookings, type CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
-import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
+import { coLoadingServiceTable as services } from "../schemas/coLoadingService.schema";
+import { coLoadingSailingTable as sailingTable, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
-import { heldLive } from "./coLoadingSailing.repository";
+import { endLeftBehind, heldLive } from "./coLoadingSailing.repository";
 
 /** A waiting booking, with where the shipment it names stands now. */
 export type WaitingBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentGone: boolean; onSailingId: string | null };
@@ -105,12 +106,10 @@ class CoLoadingAgentBookingRepository {
   async change(was: CoLoadingAgentBookingRecord, fields: BookingFields | null, expected: string, jobNumber: string, by: By, judge: Judge): Promise<CoLoadingAgentBookingRecord | "gone" | "decided" | "changed"> {
     const { companyId, sailingId } = was;
     return db.transaction(async (tx) => {
-      const [sailing] = await heldLive(tx, [sailingId], companyId);
-      if (!sailing) return "gone";
       const own = and(eq(bookings.id, was.id), eq(bookings.companyId, companyId), isNull(bookings.deletedAt));
-      const [now] = await tx.select().from(bookings).where(own).for("update");
-      if (!now || now.status !== "waiting") return "decided";
-      if (now.updatedAt.toISOString() !== expected) return "changed";
+      const held = await this.hold(tx, was, expected);
+      if (typeof held === "string") return held;
+      const { sailing, now } = held;
       judge(sailing, 0);
       // Never the same moment twice: the next save is told apart from this one.
       const updatedAt = new Date(Math.max(Date.now(), now.updatedAt.getTime() + 1));
@@ -123,6 +122,76 @@ class CoLoadingAgentBookingRepository {
       await tx.insert(changes).values({ companyId, sailingId, containerNo: 0, kind: "agent_booking", newNote: bookingWords(fields ? "changed" : "withdrawn", now.kind, said, jobNumber), changedById: by.id, changedByName: by.name });
       return row!;
     });
+  }
+
+  /** The booking and its sailing, held until the transaction ends: a change, a withdrawal and an answer of one booking take turns. */
+  async hold(tx: Tx, was: Pick<CoLoadingAgentBookingRecord, "id" | "companyId" | "sailingId">, expected: string): Promise<{ sailing: CoLoadingSailingRecord; now: CoLoadingAgentBookingRecord } | "gone" | "decided" | "changed"> {
+    const [sailing] = await heldLive(tx, [was.sailingId], was.companyId);
+    if (!sailing) return "gone";
+    const [now] = await tx.select().from(bookings).where(and(eq(bookings.id, was.id), eq(bookings.companyId, was.companyId), isNull(bookings.deletedAt))).for("update");
+    if (!now || now.status !== "waiting") return "decided";
+    return now.updatedAt.toISOString() === expected ? { sailing, now } : "changed";
+  }
+
+  /** One booking of the company, whoever its agent: for our own people. */
+  async getOfCompany(id: string, companyId: string): Promise<CoLoadingAgentBookingRecord | null> {
+    const [row] = await db.select().from(bookings).where(and(eq(bookings.id, id), eq(bookings.companyId, companyId), isNull(bookings.deletedAt))).limit(1);
+    return row ?? null;
+  }
+
+  /**
+   * Accepts a held booking (`hold`) as this shipment: into the box, and the booking accepted, in the caller's
+   * transaction. False when the shipment was linked to a sailing meanwhile: the caller undoes the transaction.
+   */
+  async accept(tx: Tx, held: { sailing: CoLoadingSailingRecord; now: CoLoadingAgentBookingRecord }, shipment: { id: string; jobNumber: string }, reason: string, by: By): Promise<boolean> {
+    const { sailing, now } = held;
+    const { companyId } = now;
+    const [link] = await tx
+      .insert(links)
+      .values({ companyId, sailingId: sailing.id, shipmentId: shipment.id, createdById: by.id, createdByName: by.name, linkedNote: sailing.stage === "open" ? "" : reason })
+      .onConflictDoNothing()
+      .returning({ id: links.id });
+    if (!link) return false;
+    await endLeftBehind(tx, companyId, [shipment.id], { sailingId: sailing.id, masterJobId: sailing.masterJobId });
+    await this.decide(tx, now, "accepted", reason, by, shipment);
+    return true;
+  }
+
+  /** Refuses a booking that waits, with the reason. */
+  async refuse(was: CoLoadingAgentBookingRecord, expected: string, reason: string, jobNumber: string, by: By): Promise<"refused" | "gone" | "decided" | "changed"> {
+    return db.transaction(async (tx) => {
+      const held = await this.hold(tx, was, expected);
+      if (typeof held === "string") return held;
+      await this.decide(tx, held.now, "refused", reason, by, { id: held.now.shipmentId, jobNumber });
+      return "refused";
+    });
+  }
+
+  private async decide(tx: Tx, now: CoLoadingAgentBookingRecord, status: "accepted" | "refused", reason: string, by: By, shipment: { id: string | null; jobNumber: string }): Promise<void> {
+    const at = new Date(Math.max(Date.now(), now.updatedAt.getTime() + 1));
+    await tx
+      .update(bookings)
+      .set({ status, shipmentId: shipment.id, decidedById: by.id, decidedByName: by.name, decidedAt: at, decisionReason: reason, updatedAt: at })
+      .where(and(eq(bookings.id, now.id), eq(bookings.companyId, now.companyId)));
+    const words = bookingWords(status, now.kind, { ...now, weightKg: Number(now.weightKg), volumeCbm: Number(now.volumeCbm) }, shipment.jobNumber);
+    await tx.insert(changes).values({ companyId: now.companyId, sailingId: now.sailingId, containerNo: 0, kind: "agent_booking", newNote: reason ? `${words}. Reason: ${reason}` : words, changedById: by.id, changedByName: by.name });
+  }
+
+  /**
+   * The live sailings with bookings waiting, the longest waiting first. `madeBy`: only those of a sailing or a
+   * service this person made; null for all of them.
+   */
+  async waitingSailings(companyId: string, madeBy: string | null): Promise<{ sailingId: string; serviceId: string; vessel: string; voyage: string; service: string; waiting: number; since: Date }[]> {
+    const rows = await db
+      .select({ sailingId: sailingTable.id, serviceId: services.id, vessel: sailingTable.vessel, voyage: sailingTable.voyage, service: services.name, waiting: count(), since: sql<Date | string>`min(${bookings.createdAt})` })
+      .from(bookings)
+      .innerJoin(sailingTable, and(eq(sailingTable.id, bookings.sailingId), eq(sailingTable.companyId, companyId), isNull(sailingTable.deletedAt)))
+      .innerJoin(services, and(eq(services.id, sailingTable.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))
+      .where(and(eq(bookings.companyId, companyId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt), madeBy ? or(eq(sailingTable.createdById, madeBy), eq(services.createdById, madeBy)) : undefined))
+      .groupBy(sailingTable.id, services.id)
+      .orderBy(sql`min(${bookings.createdAt})`)
+      .limit(50);
+    return rows.map((r) => ({ ...r, since: new Date(r.since) }));
   }
 }
 

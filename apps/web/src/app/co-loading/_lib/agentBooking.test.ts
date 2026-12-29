@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm } from "./agentBooking";
+import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm, acceptWords, figuresDiffer } from "./agentBooking";
 import { breakEvenMark, fillWords, waitingPartWords, type BoxMeter } from "./boxUtilization";
 
 const ready: BookingForm = { ...bookingForm(null), shipper: "Tools", consignee: "Trade", colli: 4, weightKg: 1200, volumeCbm: 5.5 };
@@ -50,5 +50,24 @@ describe("a box with agent bookings waiting", () => {
     expect(waitingPartWords("volume", meter(30))).toBe("");
     expect(breakEvenMark("volume", meter(30, 10), 1.5)?.words).toMatch(/^Break-even at 30 cbm,/);
     expect(fillWords({ volume: { pct: 50, state: "room" }, weight: null, fullPct: 50, shipments: 1, missing: 0, waiting: 2 })).toBe("Volume 50% · 1 shipment · 2 agent bookings waiting, counted in");
+  });
+});
+
+describe("our people's answer", () => {
+  const b = { id: "b", kind: "routed" as const, jobNumber: "", shipper: "Tools", consignee: "Trade", reference: "", colli: 4, weightKg: 1200, volumeCbm: 5, freightTons: 5, dangerous: false, adr: "", bookedByName: "Wang", agentName: "Sino", cargoDescription: "", charges: [{ type: "revenue" as const, what: "Freight", amount: 1, currency: "EUR" }], notCounted: "", shipment: null, bookedAt: "", updatedAt: "" };
+  it("says what accepting does: who pays, and where the money goes", () => {
+    const words = acceptWords(b).join(" ");
+    expect(words).toMatch(/Customer and Agent: Sino/);
+    expect(words).toMatch(/Revenue becomes selling lines/);
+    expect(words).not.toMatch(/Collectables/);
+    expect(acceptWords({ ...b, kind: "nominated", charges: [] }).join(" ")).toMatch(/The customer stays empty/);
+    expect(acceptWords({ ...b, charges: [{ type: "collectable", what: "Origin", amount: 1, currency: "EUR" }] }).join(" ")).toMatch(/Collect for agent.*not in Earnings/);
+  });
+  it("says where the shipment's own figures are others than the agent booked", () => {
+    const own = { id: "s", colli: 4, weightKg: 1500, volumeCbm: 5 };
+    expect(figuresDiffer(b)).toBeNull();
+    expect(figuresDiffer({ ...b, shipment: { ...own, weightKg: 1200 } })).toBeNull();
+    expect(figuresDiffer({ ...b, shipment: own })).toMatch(/1,500 kg, not 1,200 kg/);
+    expect(acceptWords({ ...b, jobNumber: "CZ1", shipment: own })).toEqual(["CZ1 goes in the box, with its own figures."]);
   });
 });

@@ -1,4 +1,5 @@
 import type { AgentBookingInput, AgentCharge } from "../interfaces/interfaces";
+import { BOX_FREIGHT_MODE, linkReasonRefusal, stageHasLeft } from "./coLoadingSailing";
 
 // The rules of a handling agent's booking in the agent portal (owner's request, 29 Dec 2026). It comes from
 // outside the company, so every field is checked here, whatever the page did. Pure.
@@ -102,8 +103,59 @@ export function notCountedWhy(sailing: { id: string; stage: string }, b: { shipm
 }
 
 /** A booking in the sailing's history, which everybody reads: no money. */
-export function bookingWords(did: "made" | "changed" | "withdrawn", kind: string, b: { shipper: string; colli: number; weightKg: number; volumeCbm: number }, jobNumber = ""): string {
+export function bookingWords(did: "made" | "changed" | "withdrawn" | "accepted" | "refused", kind: string, b: { shipper: string; colli: number; weightKg: number; volumeCbm: number }, jobNumber = ""): string {
   const n = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
   const label = isBookingKind(kind) ? BOOKING_KIND_LABEL[kind].toLowerCase() : kind;
   return `Agent booking ${did}: ${label}, ${jobNumber || b.shipper || "no shipper"}, ${n(b.colli)} colli, ${n(b.weightKg)} kg, ${n(b.volumeCbm)} cbm`;
+}
+
+// ─── Our people's answer ───
+
+export const DECISION_REASON_MAX = 300;
+
+/** Why a refusal cannot be saved, or null: it always has its reason. */
+export function refusalReasonProblem(reason: string): string | null {
+  const text = reason.trim();
+  if (!text) return "Say why the booking is refused.";
+  return text.length > DECISION_REASON_MAX ? `Keep the reason to ${DECISION_REASON_MAX} characters.` : null;
+}
+
+/** Why cargo cannot be accepted on a sailing at this stage with this reason, or null: as a shipment is linked, but never once it has left. */
+export function acceptRefusal(stage: string, reason: string | undefined): string | null {
+  if (stageHasLeft(stage)) return "This sailing has left: the booking can only be refused.";
+  return linkReasonRefusal(stage, reason);
+}
+
+/** What the accepted booking's new shipment is made with. The rest starts as any new shipment's. */
+export function shipmentOfBooking(
+  b: BookingFields & { kind: string; agentCustomerId: string },
+  service: { serviceName: string; mode: string; direction: string },
+  sailing: { pol: string; pod: string; hub: string },
+) {
+  const routed = b.kind === "routed";
+  const reference = b.reference.trim();
+  return {
+    tradeDirection: service.direction.trim().toLowerCase() === "export" ? "Export" : "Import",
+    freightMode: BOX_FREIGHT_MODE[service.mode] ?? "",
+    loadType: service.mode === "sea_lcl" ? "Consolidation" : "",
+    department: "Operation Department",
+    serviceName: service.serviceName,
+    pol: sailing.pol,
+    pod: sailing.pod,
+    hub: sailing.hub,
+    shipper: b.shipper,
+    consignee: b.consignee,
+    cargoDescription: b.cargoDescription,
+    pcs: String(b.colli),
+    totalWeightTons: String(Math.round(b.weightKg * 10) / 10_000),
+    totalVolumeCbm: String(b.volumeCbm),
+    dangerous: b.dangerous ? "Yes" : "No",
+    // The UN number and class stand on a cargo line; its figures stay the totals above, as the agent gave no sizes.
+    ...(b.dangerous
+      ? { cargoDimensions: [{ pieces: String(b.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "", adrUn: b.adrUn, adrClass: b.adrClass }] }
+      : {}),
+    agentId: b.agentCustomerId,
+    // Routed cargo is paid by the agent. Whose customer nominated cargo is, only our people know: left empty.
+    ...(routed ? { customerId: b.agentCustomerId, customerReference: reference } : reference ? { personalReference: `Agent ref. ${reference}` } : {}),
+  };
 }

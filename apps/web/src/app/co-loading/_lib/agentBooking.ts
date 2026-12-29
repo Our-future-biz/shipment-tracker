@@ -99,3 +99,35 @@ export function bookingOverWords(box: { volume: BoxMeter | null; weight: BoxMete
 
 /** An amount of a booking in words: "Revenue · Ocean freight: 1,250.00 EUR". */
 export const chargeWords = (c: interfaces.AgentCharge): string => `${CHARGE_LABEL[c.type]} · ${c.what}: ${fmtMoney(c.amount, c.currency, true)}`;
+
+// ─── Our people's answer ───
+
+type ToDecide = interfaces.AgentBookingToDecide;
+
+/** What accepting the booking does, line by line, before it is done. */
+export function acceptWords(b: ToDecide): string[] {
+  const agent = b.agentName || "the agent's company";
+  if (b.shipment) return [`${b.jobNumber} goes in the box, with its own figures.`];
+  return [
+    "A new shipment is created with this cargo and goes in the box, with you as its Person in Charge.",
+    b.kind === "routed" ? `Customer and Agent: ${agent}. You can change the customer on the shipment.` : `Agent: ${agent}. The customer stays empty: fill it in on the shipment.`,
+    ...(b.charges.some((c) => c.type === "revenue") ? ["Revenue becomes selling lines on its Costs Breakdown, ticked for the invoice."] : []),
+    ...(b.charges.some((c) => c.type === "collectable")
+      ? ["Collectables become selling lines marked \"Collect for agent\", not ticked for the invoice: it is the agent's money, so it is not in Earnings."]
+      : []),
+  ];
+}
+
+/** Where a shipment's own figures are not what the agent booked: they are what counts once it is accepted. null when they agree. */
+export function figuresDiffer(b: ToDecide): string | null {
+  const own = b.shipment;
+  if (!own) return null;
+  const n = (v: number, unit: string) => `${v.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${unit}`;
+  const off = (x: number, y: number) => Math.abs(x - y) > 0.0005;
+  const parts = [
+    off(own.colli, b.colli) ? `${n(own.colli, "colli")}, not ${n(b.colli, "colli")}` : "",
+    off(own.weightKg, b.weightKg) ? `${n(own.weightKg, "kg")}, not ${n(b.weightKg, "kg")}` : "",
+    off(own.volumeCbm, b.volumeCbm) ? `${n(own.volumeCbm, "cbm")}, not ${n(b.volumeCbm, "cbm")}` : "",
+  ].filter(Boolean);
+  return parts.length > 0 ? `The shipment says ${parts.join("; ")} as the agent booked. The box counts the shipment's figures once it is accepted.` : null;
+}

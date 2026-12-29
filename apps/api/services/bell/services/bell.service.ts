@@ -23,6 +23,7 @@ const READS = {
   trackingNotices: () => shipments.trackingBellNotices(),
   coverNotes: () => shipments.coverNotesForMe(),
   importInstructions: () => shipments.importInstructionsWaiting(),
+  agentBookings: () => shipments.coLoadingAgentBookingsWaiting(),
   sellingAmounts: () => invoicing.sellingAmountRequestForMe(),
   creditNotes: () => invoicing.creditNoteRequestForMe(),
   invoiceChanges: () => invoicing.invoiceChangeRequestForMe(),

@@ -207,6 +207,14 @@ interface FromQuote {
  */
 export type ShipmentCreateData = Omit<NewShipmentRecord, "companyId" | "jobNumber" | "jobNumberFinal" | "customsPriority"> & BlankablePriority & DetailRows & FromQuote;
 
+/** What a caller inside the backend writes in the turn that creates the shipment: both are stored, or neither. */
+export interface CreateWithin {
+  /** Before the job number is taken; a throw creates nothing. */
+  before(tx: Tx): Promise<void>;
+  /** With the shipment stored. */
+  after(tx: Tx, created: ShipmentRecord): Promise<void>;
+}
+
 // What a create answers: the shipment, and for one made from a quote how each further step went.
 export interface CreatedShipment {
   shipment: ShipmentItem;
@@ -1614,7 +1622,7 @@ class ShipmentService {
     companyId: string,
     data: ShipmentCreateData,
     creatorUserId?: string,
-    { allowUnfinishedQuote = false, creatorRole }: { allowUnfinishedQuote?: boolean; creatorRole?: string } = {},
+    { allowUnfinishedQuote = false, creatorRole, within }: { allowUnfinishedQuote?: boolean; creatorRole?: string; within?: CreateWithin } = {},
   ): Promise<CreatedShipment> {
     const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, fromQuoteNumber, expectedQuoteDataVersion, allowSecondShipment, fromHouseBol, fromReading = false, masterJobId, ...sent } = data;
     const rest = tidyText(sent, {}, fromReading);
@@ -1733,12 +1741,13 @@ class ShipmentService {
     // with its customer, what Invoicing owes it: billing in the customer's default currency (sent after the commit).
     let billingOwed = false;
     const alongside =
-      hasDetailRows(rows) || cancelLine || shipmentData.customerId || masterJob || read
+      hasDetailRows(rows) || cancelLine || shipmentData.customerId || masterJob || read || within
         ? async (tx: Tx, created: ShipmentRecord) => {
             if (hasDetailRows(rows)) await this.writeDetailRows(tx, created.id, companyId, rows);
             if (read && creatorUserId) await this.recordReading(tx, created, read, fromMasterJob, creatorUserId, hasDetailRows(rows));
             if (cancelLine) await this.recordCancelLine(companyId, created.id, cancelLine, tx);
             billingOwed = await oweBillingFollow(tx, { companyId, shipmentId: created.id, userId: creatorUserId ?? "", role: creatorRole }, null, created.customerId);
+            await within?.after(tx, created);
           }
         : undefined;
     // Held before the shipment's number is taken: a save of a large master job would else have every create of the company wait.
@@ -1753,7 +1762,7 @@ class ShipmentService {
           const misfit = misfitOfNew(now, await shipmentRepository.findByMasterJobId(now.id, companyId, tx), shipmentData);
           if (misfit) throw APIError.failedPrecondition(misfit);
         }
-      : undefined;
+      : within?.before;
     let shipment: ShipmentRecord;
     if (houseBol) {
       // A reading sent again (or twice at once) finds the shipment it made: a House B/L is one shipment.

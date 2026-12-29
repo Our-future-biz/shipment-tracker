@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { AgentBookingInput, BoxWaitingBooking } from "../interfaces/interfaces";
-import { boxFillOf, boxUtilization } from "../lib/boxUtilization";
-import { bookingClosed, bookingWords, checkBooking, notCountedWhy } from "../lib/coLoadingBooking";
+import { boxFigures, boxFillOf, boxUtilization } from "../lib/boxUtilization";
+import { bookingClosed, bookingWords, checkBooking, notCountedWhy, acceptRefusal, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { sailingRemovalRefusal } from "../lib/coLoadingSailing";
 import { containerCapacity } from "../../../lib/containerCapacity";
 
@@ -89,5 +89,43 @@ describe("a box with bookings waiting", () => {
     expect(boxFillOf(booked)).toMatchObject({ shipments: 0, waiting: 1 });
     expect(empty.waiting).toBeUndefined();
     expect(empty.volume!.waiting).toBeUndefined();
+  });
+});
+
+describe("our people's answer", () => {
+  const b = { kind: "routed", agentCustomerId: "agent-1", shipper: "Tools", consignee: "Trade", reference: " R1 ", cargoDescription: "Pumps", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+  const service = { serviceName: "CNSHA-HAM", mode: "sea_lcl", direction: "import" };
+  const sailing = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Prague" };
+
+  it("needs a reason to refuse, and to accept once the sailing is closed for cargo; none is accepted once it left", () => {
+    expect(refusalReasonProblem("  ")).toMatch(/Say why/);
+    expect(refusalReasonProblem("x".repeat(301))).toMatch(/300/);
+    expect(refusalReasonProblem("The box is full")).toBeNull();
+    expect(acceptRefusal("open", undefined)).toBeNull();
+    expect(acceptRefusal("closed", " ")).toMatch(/closed for cargo/);
+    expect(acceptRefusal("closed", "Agreed")).toBeNull();
+    for (const stage of ["departed", "arrived", "devanned"]) expect(acceptRefusal(stage, "Agreed")).toMatch(/has left/);
+  });
+
+  it("makes routed cargo a shipment the agent's company pays, with the agent's figures", () => {
+    expect(shipmentOfBooking(b, service, sailing)).toEqual({
+      tradeDirection: "Import", freightMode: "Sea Freight", loadType: "Consolidation", department: "Operation Department", serviceName: "CNSHA-HAM",
+      pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Prague", shipper: "Tools", consignee: "Trade", cargoDescription: "Pumps",
+      pcs: "4", totalWeightTons: "1.2005", totalVolumeCbm: "5.125", dangerous: "No", agentId: "agent-1", customerId: "agent-1", customerReference: "R1",
+    });
+  });
+
+  it("leaves the customer of nominated cargo empty, and keeps the UN number and class", () => {
+    const made = shipmentOfBooking({ ...b, kind: "nominated", dangerous: true, adrUn: "1263", adrClass: "3" }, { ...service, direction: "export" }, sailing);
+    expect(made).toMatchObject({ tradeDirection: "Export", agentId: "agent-1", personalReference: "Agent ref. R1", dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3" }] });
+    expect(made).not.toHaveProperty("customerId");
+  });
+
+  // The box must say the same before and after: the line that carries the UN number must not take the typed totals' place.
+  it("counts in the box what the booking counted, dangerous or not", () => {
+    for (const dangerous of [false, true]) {
+      const made = shipmentOfBooking({ ...b, dangerous, adrUn: dangerous ? "1263" : "", adrClass: dangerous ? "3" : "" }, service, sailing);
+      expect(boxFigures({ pcs: made.pcs, totalWeightTons: made.totalWeightTons, totalVolumeCbm: made.totalVolumeCbm, cargoDimensions: made.cargoDimensions ?? [], containers: [], freightMode: made.freightMode } as never)).toMatchObject({ colli: 4, weightKg: 1200.5, volumeCbm: 5.125 });
+    }
   });
 });

@@ -85,6 +85,11 @@ describe("the handling agent's account", () => {
       ["GET", "/co-loading/board"],
       ["GET", `/co-loading/sailings/${id}`],
       ["GET", `/co-loading/sailings/${id}/earnings`],
+      // Our people's answer to its bookings.
+      ["GET", `/co-loading/sailings/${id}/agent-bookings`],
+      ["GET", "/co-loading/agent-bookings/waiting"],
+      ["POST", `/co-loading/agent-bookings/${id}/accept`],
+      ["POST", `/co-loading/agent-bookings/${id}/refuse`],
       ["POST", "/co-loading/agent/sailings"],
       ["POST", `/co-loading/agent/bookings/${id}/accept`],
       ["DELETE", `/co-loading/agent/bookings/${id}`],

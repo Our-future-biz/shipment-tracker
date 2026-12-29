@@ -1,0 +1,1 @@
+ALTER TABLE "invoice_selling_cost" ADD COLUMN "source_agent_ref" text;

@@ -10,6 +10,7 @@ const FIELD_NAMES: Record<keyof ShipmentChanges, string> = {
   etaWarehouse: "ETA Warehouse/HUB",
   jobNumber: "job number",
   customerId: "customer",
+  agentCharges: "the agent's revenue and collectables",
 };
 
 const TARGET_NAMES: Record<OutboxTarget, string> = { trucking: "Trucking", warehouse: "the warehouse", invoicing: "Invoicing" };

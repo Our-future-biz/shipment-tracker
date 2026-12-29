@@ -7,11 +7,13 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   trucking: { _internalShipmentChanged: vi.fn() },
   warehouse: { _internalShipmentChanged: vi.fn() },
-  invoicing: { _internalShipmentBillingStart: vi.fn() },
+  invoicing: { _internalShipmentBillingStart: vi.fn(), _internalAgentCharges: vi.fn() },
 }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
   shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() },
 }));
+const bookingOf = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: bookingOf } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
@@ -47,6 +49,25 @@ describe("passing a shipment's change on", () => {
     expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(warehouse._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(outbox.markSent).toHaveBeenCalledTimes(2);
+  });
+
+  // Co-Loading agent portal, step 5: the booking's money, read when it is sent.
+  it("gives Invoicing the charges of the agent booking the job was accepted from, and nothing of another job's or a deleted one's", async () => {
+    const row = owed("invoicing", { changes: { agentCharges: { from: "", to: "booking-1" } } });
+    const charges = [{ type: "revenue", what: "Freight", amount: 100, currency: "EUR" }];
+    outbox.claimDue.mockResolvedValueOnce([row]).mockResolvedValue([]);
+    bookingOf.mockResolvedValue({ id: "booking-1", shipmentId: SHIPMENT, charges });
+    await deliverShipmentPushes(SHIPMENT);
+    expect(bookingOf).toHaveBeenCalledWith("booking-1", COMPANY);
+    expect(invoicing._internalAgentCharges).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "booking-1", charges }, { authData: JAN });
+    expect(invoicing._internalShipmentBillingStart).not.toHaveBeenCalled();
+    vi.mocked(invoicing._internalAgentCharges).mockClear();
+    bookingOf.mockResolvedValueOnce({ id: "booking-1", shipmentId: "another", charges });
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue(null);
+    outbox.claimDue.mockResolvedValueOnce([row, row]).mockResolvedValue([]);
+    await deliverShipmentPushes(SHIPMENT);
+    expect(invoicing._internalAgentCharges).not.toHaveBeenCalled();
+    expect(outbox.markSent).toHaveBeenCalledTimes(3);
   });
 
   // system-31 fault 60: sent again days later, the row's own value could be out of date.

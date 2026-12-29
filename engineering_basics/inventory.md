@@ -9,10 +9,10 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Services | 15 |
 | Databases | 13 |
 | Tables | 198 |
-| Migrations | 55 |
-| Endpoints the web can call (`expose: true`) | 857 |
+| Migrations | 57 |
+| Endpoints the web can call (`expose: true`) | 861 |
 | …of which public (`auth` not `true`) | 31 |
-| Internal endpoints (`expose: false`) | 173 |
+| Internal endpoints (`expose: false`) | 174 |
 | Pub/Sub topics | 7 |
 | Pub/Sub subscriptions | 19 |
 | Cron jobs | 19 |
@@ -33,11 +33,11 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 2 |
 | `holidays` | `holidays` | `warehouseRoleGuard`, `badIdGuard` | 6 / 2 | 2 | 2 |
-| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 113 / 32 | 32 | 2 |
+| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 113 / 33 | 32 | 3 |
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 205 / 57 | 44 | 13 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 209 / 57 | 44 | 14 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 11 | 2 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 23 | 38 | 20 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 15 | 23 | 3 |

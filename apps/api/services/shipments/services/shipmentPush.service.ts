@@ -1,6 +1,8 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing, trucking, warehouse } from "~encore/clients";
+import { sql } from "drizzle-orm";
+import { coLoadingAgentBookingRepository } from "../repositories/coLoadingAgentBooking.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
 import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
@@ -82,6 +84,17 @@ export async function oweBillingFollow(
   return true;
 }
 
+/**
+ * Stores, in the turn that accepts a routed agent booking as a job, that Invoicing puts its revenue and collectables
+ * on the job (invoicing's agentCharges). After the row of the job's customer, so its billing currency is started first.
+ */
+export async function oweAgentCharges(tx: Tx, row: { companyId: string; shipmentId: string; userId: string; role?: string }, bookingId: string): Promise<void> {
+  await shipmentPushOutboxRepository.enqueue(tx, [
+    // The clock, not the transaction's start, which the customer's row has.
+    { createdAt: sql`clock_timestamp()` as unknown as Date, companyId: row.companyId, shipmentId: row.shipmentId, target: "invoicing", changes: { agentCharges: { from: "", to: bookingId } }, actingUserId: row.userId, actingRole: row.role ?? "user" },
+  ]);
+}
+
 // Sent as the user who made the change; one who has left since - or nobody, for a job the
 // system made - is replaced by the company's service identity.
 async function callAs(row: ShipmentPushOutboxRecord) {
@@ -97,7 +110,14 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
   async send(row) {
     const authData = await callAs(row);
     if (row.target === "invoicing") {
-      const customer = parseShipmentChanges(row.changes).customerId;
+      const { customerId: customer, agentCharges } = parseShipmentChanges(row.changes);
+      if (agentCharges) {
+        const booking = await coLoadingAgentBookingRepository.getOfCompany(agentCharges.to, row.companyId);
+        // A job deleted since needs none.
+        if (booking?.shipmentId === row.shipmentId && booking.charges.length > 0 && (await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId)))
+          await invoicing._internalAgentCharges({ shipmentId: row.shipmentId, bookingId: booking.id, charges: booking.charges }, { authData });
+        return;
+      }
       // A row that names no customer change has nothing to follow: settled as it is.
       if (customer) await invoicing._internalShipmentBillingStart({ shipmentId: row.shipmentId, previousCustomerId: customer.from || null }, { authData });
       return;

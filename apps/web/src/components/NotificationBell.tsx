@@ -33,6 +33,7 @@ import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { useSupplierApprovals, type SupplierApprovalItem } from "@/hooks/useSupplierApprovals";
 import { useApprovalChatsUnread } from "@/hooks/useCompanyRegistration";
 import { useImportInstructionsWaiting } from "@/hooks/useImportInstructions";
+import { useAgentBookingsWaiting } from "@/hooks/useCoLoadingServices";
 import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { useCustomsOfficeAnswers, type CustomsOfficeRequestItem } from "@/hooks/useCustomsOfficeRequests";
 import { useCustomsVerdictNotices, type CustomsVerdictNotice } from "@/hooks/useShipmentAlerts";
@@ -334,6 +335,8 @@ export function NotificationBell() {
   // The chats on companies in Company approval with something new for the user.
   const { chats: approvalChats } = useApprovalChatsUnread();
   const { waiting: importInstructions } = useImportInstructionsWaiting();
+  // Handling agents' bookings on a sailing: told until they are accepted or refused.
+  const agentBookings = useAgentBookingsWaiting();
   const [approvalChat, setApprovalChat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   // The panel is not an antd menu, so it does not close itself when a row is chosen.
@@ -710,6 +713,7 @@ export function NotificationBell() {
   // The badge counts what is unread, whatever the view or the search.
   const total =
     importInstructions.length +
+    agentBookings.length +
     approvalChats.length +
     unreadTracking.length + unreadTrucking.length + coverLines(coverNotices).length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
@@ -1031,6 +1035,19 @@ export function NotificationBell() {
           <span className="block text-[11px] text-slate-400 mt-0.5">{formatTime(w.submittedAt)}</span>
         </button>
       ))}
+      {agentBookings.length > 0 && <div className={headingClass}>Agent bookings to decide</div>}
+      {agentBookings.map((w) => (
+        <button key={`ab:${w.sailingId}`} type="button" onClick={() => go(`/co-loading/${w.serviceId}/sailings/${w.sailingId}?tab=box`)} className={rowClass}>
+          <span className="flex items-center gap-2">
+            <span role="img" aria-label="Waiting" className="shrink-0 w-2 h-2 rounded-full bg-amber-500" />
+            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{[w.service, w.sailing].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="text-[12px] text-slate-700">
+            {w.waiting} agent {w.waiting === 1 ? "booking waits" : "bookings wait"} to be accepted or refused
+          </span>
+          <span className="block text-[11px] text-slate-400 mt-0.5">since {formatTime(w.since)}</span>
+        </button>
+      ))}
       {approvalChats.length > 0 && <div className={headingClass}>Company approval chats</div>}
       {approvalChats.map((c) => (
         <button
@@ -1234,7 +1251,7 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
+      {importInstructions.length + agentBookings.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

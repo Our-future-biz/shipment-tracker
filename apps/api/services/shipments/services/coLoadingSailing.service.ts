@@ -1310,7 +1310,7 @@ class CoLoadingSailingService {
    * clears the mark: nobody was told in a chat, so cargo that makes the box worse later is still told
    * about (cargoChanged). Best effort: the change itself is made either way.
    */
-  private async boxTouched(sailingId: string, companyId: string, linked: readonly string[] = [], marksOver = true): Promise<void> {
+  async boxTouched(sailingId: string, companyId: string, linked: readonly string[] = [], marksOver = true): Promise<void> {
     try {
       const sailing = await repo.get(sailingId, companyId);
       if (!sailing) return;

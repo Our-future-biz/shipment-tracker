@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, jsonb, numeric, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { AgentCharge } from "../interfaces/interfaces";
 
@@ -16,7 +16,7 @@ export const coLoadingAgentBookingTable = pgTable(
     // nominated: our customer's cargo. routed: the agent's own, paid by it.
     kind: text("kind").notNull(),
     status: text("status").notNull().default("waiting"),
-    // A nominated booking may be one of our shipments that names the agent; null for cargo we do not have yet.
+    // A nominated booking may be one of our shipments that names the agent; null for cargo we do not have yet. Once accepted: the shipment it became.
     shipmentId: uuid("shipment_id"),
     shipper: text("shipper").notNull().default(""),
     consignee: text("consignee").notNull().default(""),
@@ -33,6 +33,11 @@ export const coLoadingAgentBookingTable = pgTable(
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
     createdById: uuid("created_by_id"),
     createdByName: text("created_by_name").notNull().default(""),
+    // Who of our people accepted or refused it, when, and the reason: always given with a refusal, and on an acceptance once the sailing is closed for cargo.
+    decidedById: uuid("decided_by_id"),
+    decidedByName: text("decided_by_name").notNull().default(""),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionReason: text("decision_reason").notNull().default(""),
   },
   (table) => [
     ...defaultTableIndexes("co_loading_agent_booking", table),
