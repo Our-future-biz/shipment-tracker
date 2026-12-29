@@ -4,6 +4,7 @@ import { lineInUnit, NOT_STACKABLE, STACKABLE } from "@/lib/cargo";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { isPersonField } from "@/lib/personFields";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { nameOf, NO_NAMES, personShown, type PeopleNames } from "@/lib/personNames";
 import { taskLabel } from "../_components/taskDefinitions";
 import { modeLabel, type JobMode } from "../freightModeFields";
@@ -319,12 +320,14 @@ export const ONE_EDIT_MS = 5 * 60 * 1000;
 // What is typed box by box, whose saves merge: a free-text or number column, and the job's lists of
 // detail rows. A dropdown, a tick, a status, a date, a person or a money field keeps a row per save, so a job
 // set to Cancelled and back within minutes says so (mock council S7-3). So does a reason: it is saved by a button, and
-// each one is a statement of its own (SHP-3247).
+// each one is a statement of its own (SHP-3247). And a Sales Reference: joined, the number of the quote before its revision
+// was gone from the list (SH31-0839).
 const MONEY_FIELDS: ReadonlySet<string> = new Set(["commercialInvoiceValue", "buying", "selling"]);
+const REFERENCE_FIELDS: ReadonlySet<string> = new Set(["salesNumber"]);
 const TYPED_FIELDS: ReadonlySet<string> = (() => {
   const typed = new Set<string>(Object.keys(LIST_TITLES));
   for (const col of COLUMNS) {
-    if (col.type !== "text" || MONEY_FIELDS.has(col.key) || YES_NO_FIELDS.has(col.key) || /reason$/i.test(col.key)) continue;
+    if (col.type !== "text" || MONEY_FIELDS.has(col.key) || REFERENCE_FIELDS.has(col.key) || YES_NO_FIELDS.has(col.key) || /reason$/i.test(col.key)) continue;
     typed.add(col.key);
     if (col.apiField) typed.add(col.apiField);
   }
@@ -366,8 +369,10 @@ export function historyRows(
     for (const e of page.entries) {
       if (idOnly(e)) continue;
       const { who, hint } = historyWho(e, page.namesKnown);
+      // A status without its direction, as the app shows it - but a change of the direction alone would read as none.
+      const plainStatus = e.field === "status" && statusLabel(e.oldValue) !== statusLabel(e.newValue);
       const shown = (value: string | null | undefined) =>
-        isPersonField(e.field) ? personShown(value, names).text : historyValue(value, e.field, job);
+        isPersonField(e.field) ? personShown(value, names).text : historyValue(plainStatus ? statusLabel(value) : value, e.field, job);
       const from = shown(e.oldValue);
       const to = shown(e.newValue);
       const became = () => {

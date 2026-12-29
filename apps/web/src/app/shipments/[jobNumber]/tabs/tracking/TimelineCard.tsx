@@ -97,7 +97,8 @@ function MilestoneRow({ m, shownState, customerView, taxDateWords, onOpen, onTel
         ) : (
           <span className={EMPTY}>—</span>
         )}
-        {m.wasPlanned && <div className={`${HINT} !text-amber-700`}>was {formatDate(m.wasPlanned)}</div>}
+        {/* Not in the customer view: the customer's link is not told the date before. */}
+        {m.wasPlanned && !customerView && <div className={`${HINT} !text-amber-700`}>was {formatDate(m.wasPlanned)}</div>}
       </td>
       <td className={`${TD} !align-top`}>
         <div className="flex flex-col items-start gap-1">

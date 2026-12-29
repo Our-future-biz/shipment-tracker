@@ -8,6 +8,7 @@ import { Table } from "@/components/Table";
 import { DeleteOutlined, SearchOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { DeletePositionNote } from "@/components/warehouse/DeletePositionNote";
 import { LoadFailed } from "@/components/LoadFailed";
 import { SectionCard } from "@/components/SectionCard";
 import { cappedShipmentsNote, useCustomerShipments } from "@/hooks/useCustomerShipments";
@@ -341,7 +342,9 @@ export function ShipmentsTab({ customerId }: ShipmentsTabProps) {
         confirmLabel="Delete"
         danger
         loading={isDeleting}
-      />
+      >
+        {deleteTarget && <DeletePositionNote shipmentId={deleteTarget.id} />}
+      </ConfirmModal>
     </div>
   );
 }

@@ -17,6 +17,19 @@ const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.
   ...over,
 });
 
+describe("a status and a Sales Reference in the history", () => {
+  const rowsOf = (...entries: ReturnType<typeof entry>[]) => historyRows([{ entries, namesKnown: true }]).map((r) => [r.from, r.to]);
+  it("shows a status without its direction, unless only the direction changed (SH31-4063)", () => {
+    expect(rowsOf(entry({ field: "status", oldValue: "Booking Confirmed", newValue: "Billing [IMP]" }))).toEqual([["Booking Confirmed", "Billing"]]);
+    expect(rowsOf(entry({ field: "status", oldValue: "Billing [IMP]", newValue: "Billing [EXP]" }))).toEqual([["Billing [IMP]", "Billing [EXP]"]]);
+  });
+
+  it("keeps the quote's own number beside its revision's, however soon that came (SH31-0839)", () => {
+    const of = (id: string, oldValue: string | null, newValue: string) => entry({ id, field: "salesNumber", oldValue, newValue });
+    expect(rowsOf(of("b", "QCZ1", "QCZ1-R1"), of("a", null, "QCZ1"))).toEqual([["QCZ1", "QCZ1-R1"], ["", "QCZ1"]]);
+  });
+});
+
 describe("a person field in the history", () => {
   it("reads by name, one no user has as stored", () => {
     const names = new Map([["jan@cto.cz", "Jan Novák"]]);
@@ -232,7 +245,7 @@ describe("a job's history", () => {
       whoHint: "jana@cto.cz",
       when: "19.11.2026 14:05",
     });
-    expect(rows[1]).toMatchObject({ label: "Shipment Status", from: "Billing [IMP]", to: "Cancelled Shipment", cut: true });
+    expect(rows[1]).toMatchObject({ label: "Shipment Status", from: "Billing", to: "Cancelled Shipment", cut: true });
     expect(rows[2]!.who).toBe("u1");
   });
 });

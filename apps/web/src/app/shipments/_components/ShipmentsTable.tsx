@@ -68,6 +68,8 @@ import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { CustomerCell } from "./CustomerCell";
 import { PersonCell } from "./PersonCell";
+import { EmptyHandledByDialog } from "./EmptyHandledByDialog";
+import { emptiesHandledBy } from "../_lib/handledBy";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useShipmentListMoney } from "@/hooks/useShipmentListMoney";
 import { LoadFailed } from "@/components/LoadFailed";
@@ -347,6 +349,8 @@ export const ShipmentsTable = ({
   // the job any more (deleted meanwhile), and the dialog closed with the rows typed (SH30-3133).
   const [invoicesShipment, setInvoicesShipment] = useState<ShipmentItem | null>(null);
   const [chatShipment, setChatShipment] = useState<Pick<ShipmentItem, "id" | "jobNumber"> | null>(null);
+  // A Handled By about to be emptied: asked first.
+  const [emptying, setEmptying] = useState<{ shipment: ShipmentItem; saw: string } | null>(null);
   // A row whose status is being set to Cancelled Shipment: the reason is asked first (D22).
   const [cancelling, setCancelling] = useState<{ shipment: ShipmentItem; saw?: string } | null>(null);
   // A T1 job being given another procedure: the loss of its Customs Office is asked about first (CU30 #24).
@@ -782,7 +786,9 @@ export const ShipmentsTable = ({
               label={col.title}
               editable={!viewReadonly?.includes(col.key) && canChangeShipmentField(user, record, col.key)}
               style={textStyle}
-              onCommit={(value, saw) => updateField(record.id, col.key, value, record, undefined, saw)}
+              onCommit={(value, saw) =>
+                emptiesHandledBy(col.key, value, record.personInCharge) ? setEmptying({ shipment: record, saw }) : updateField(record.id, col.key, value, record, undefined, saw)
+              }
             />
           );
         }
@@ -1469,6 +1475,17 @@ export const ShipmentsTable = ({
       >
         Do you really want to delete the filter template <strong>{filterTemplateToDelete?.name}</strong>? This cannot be undone.
       </Modal>
+
+      {emptying && (
+        <EmptyHandledByDialog
+          shipment={emptying.shipment}
+          onClose={() => setEmptying(null)}
+          onConfirm={() => {
+            updateField(emptying.shipment.id, "personInCharge", "", emptying.shipment, undefined, emptying.saw);
+            setEmptying(null);
+          }}
+        />
+      )}
 
       {cancelling && (
         <CancelReasonDialog

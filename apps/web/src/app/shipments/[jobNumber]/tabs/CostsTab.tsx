@@ -1724,11 +1724,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           <span>Report</span>
           <DownOutlined className={`text-[10px] transition-transform ${reportOpen ? "rotate-180" : ""}`} />
           {/* The bar's figures are in CZK whatever the billing currency, so it says so. Selling is the
-              job's revenue, so "Selling total", not "costs" (User Council x6). */}
+              job's revenue, so "Selling total", not "costs" (User Council x6) - and "in CZK", as the Quote card's
+              Selling total is in the billing currency. */}
           <span className="ml-auto flex items-center gap-5 normal-case tracking-normal">
             {[
               { k: "Buying costs", v: t.hasAny ? `${money(t.buyCZK)} CZK` : "—" },
-              { k: "Selling total", v: t.hasAny ? `${money(t.sellCZK)} CZK` : "—" },
+              { k: "Selling total in CZK", v: t.hasAny ? `${money(t.sellCZK)} CZK` : "—" },
               { k: "Profit", v: t.hasAny ? `${signed(t.profitCZK)} CZK` : "—", profit: true },
             ].map((x) => (
               <span key={x.k} className="flex items-center gap-2">

@@ -108,6 +108,9 @@ import {
 } from "@/styles/ui";
 import { MasterJobDialog } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
+import { EmptyHandledByDialog } from "../_components/EmptyHandledByDialog";
+import { emptiesHandledBy } from "../_lib/handledBy";
+import { DeletePositionNote } from "@/components/warehouse/DeletePositionNote";
 import { OpenInvoicesNotice } from "../_components/OpenInvoicesNotice";
 import { ShipmentSendAgain } from "../_components/ShipmentSendAgain";
 import { CancelledNotice } from "@/components/CancelledNotice";
@@ -1236,6 +1239,8 @@ export function ShipmentDetailContent() {
   // The cancel reason's dialog (D22): asked when the status is set to Cancelled Shipment, or opened to change the reason.
   // `saw`: the status, or the reason, as it stood when it was asked.
   const [cancelAsk, setCancelAsk] = useState<{ mode: "cancel" | "change"; saw?: string; reason: string } | null>(null);
+  // Handled By about to be emptied: asked first.
+  const [emptyHandledBy, setEmptyHandledBy] = useState<{ saw?: string } | null>(null);
   // Setting the status to Billing warns of what the job still lacks first (O11 / Q9 b): the Billing status picked.
   const [billingAsk, setBillingAsk] = useState<{ status: string; saw?: string } | null>(null);
   const queryClient = useQueryClient();
@@ -1420,7 +1425,9 @@ export function ShipmentDetailContent() {
   // Setting the status to Cancelled Shipment asks why first (D22): the status and the reason then go in one write.
   // Setting it to Billing warns first of what the job still lacks (O11 / Q9 b); the user may set it all the same.
   const handleCommit: CommitFn = (fieldKey, value, links, saw) =>
-    asksCancelReason(fieldKey, value, shipment.status)
+    emptiesHandledBy(fieldKey, value, shipment.personInCharge)
+      ? setEmptyHandledBy({ saw })
+      : asksCancelReason(fieldKey, value, shipment.status)
       ? setCancelAsk({ mode: "cancel", saw, reason: shipment.cancelReason ?? "" })
       : asksBillingRelease(fieldKey, value, shipment.status)
         ? setBillingAsk({ status: value, saw })
@@ -2351,6 +2358,17 @@ export function ShipmentDetailContent() {
         />
       )}
 
+      {emptyHandledBy && (
+        <EmptyHandledByDialog
+          shipment={shipment}
+          onClose={() => setEmptyHandledBy(null)}
+          onConfirm={() => {
+            commitField("personInCharge", "", undefined, emptyHandledBy.saw);
+            setEmptyHandledBy(null);
+          }}
+        />
+      )}
+
       {billingAsk && (
         <BillingReleaseDialog
           shipment={shipment}
@@ -2376,7 +2394,9 @@ export function ShipmentDetailContent() {
         loading={deleting}
         onConfirm={confirmDelete}
         onClose={() => setDeleteOpen(false)}
-      />
+      >
+        <DeletePositionNote shipmentId={shipment.id} />
+      </ConfirmModal>
     </div>
   );
   return (
