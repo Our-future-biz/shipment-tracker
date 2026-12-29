@@ -8,6 +8,7 @@ import {
   invoicesInDoneWords,
   invoicesInRequest,
   MONTH_OPEN_HINT,
+  ACCRUAL_GROUP_HINT,
   ACCRUAL_GROUP_LABEL,
   ACCRUAL_GROUPS,
   accrualBasisWords,
@@ -120,17 +121,34 @@ describe("the month-end accrual list", () => {
       ),
     ).toEqual([
       "partly invoiced: Origin Costs",
-      "Destination Costs not set on the sailing: accrued at the Master Job's estimate",
+      "Destination Costs not set on the sailing: accrued at the Master Job's estimate on Accounts Payable's Expected",
       "2 costs not set",
       "GBP left out of CZK: no rate",
       "rate may still move",
       "stage still not Departed",
       "also on the shipments' own Costs: 1,700.00 EUR - check it is not entered twice",
-      // Review money minor 3: this used to say "not accrued here", as if something else accrued them - nothing does.
-      "Master Job extras not invoiced (demurrage, storage, …): 300.00 EUR - no box costs, outside the box's total and accrued nowhere in the app",
+      // This used to say "accrued nowhere in the app": Accounts Payable's Expected list accrues them since 24 Dec 2026.
+      "Master Job extras not invoiced (demurrage, storage, …): 300.00 EUR - no box costs, outside the box's total: accrued on Accounts Payable's Expected",
     ]);
     // A box that did not sail, or whose invoices could not be read, has no state of its costs to tell.
     expect(accrualRemarks(row({ group: "not_sailed" }))).toEqual([]);
+  });
+
+  // Mock test sheet of system-31, fault 1: the Master Job's estimates were accrued here and on Accounts Payable's Expected.
+  it("tells what Accounts Payable's Expected list accrues, so nothing of it is accrued by hand again", () => {
+    expect(ACCRUALS_EXPLAINED).toContain("Estimates typed on the sailing's Master Job or on the shipments' own Costs are on Accounts Payable's Expected list, which accrues them: they are taken off here.");
+    expect(ACCRUALS_EXPLAINED).toContain("Accounts Payable's Expected list accrues them.");
+    expect(ACCRUAL_GROUP_HINT.part_booked).toContain("Accrue only what To accrue says");
+    expect(ACCRUAL_GROUP_HINT.to_check).toContain("do not accrue them again");
+    expect([ACCRUALS_EXPLAINED, ...Object.values(ACCRUAL_GROUP_HINT)].join(" ")).not.toMatch(/accrued nowhere|by hand/);
+    // Nothing of the box is open here, but an estimate of it is still typed: named, so somebody deletes it.
+    const left = { onExpected: amount(500, 20), amounts: [{ currency: "CZK", estimate: 9000, booked: 9000, onExpected: 500, toAccrue: 0 }] };
+    const words = "still on Accounts Payable's Expected, which accrues it: 500.00 CZK - delete the estimate if no invoice will come";
+    expect(accrualRemarks(row({ ...left, group: "differs" }))).toContain(words);
+    expect(accrualRemarks(row({ ...left, group: "to_check" }))).toContain(words);
+    // Not on a box still waiting for its invoices, whose column says it, nor with nothing on Expected.
+    expect(accrualRemarks(row({ ...left, group: "part_booked" }))).not.toContain(words);
+    expect(accrualRemarks(row({ group: "differs" })).join()).not.toContain("Expected");
   });
 
   // Review money M1: this used to say only that a cost of a box of several containers was "invoiced well below the
@@ -149,7 +167,7 @@ describe("the month-end accrual list", () => {
 
   it("says a sailing with no Master Job of its own reads none, and why (Review money minor 1)", () => {
     expect(accrualRemarks(row({ masterJobLeftOut: "other_sailing" }))[0]).toBe("no Master Job of its own: its shipments are on another sailing's, whose invoices are not read for this box");
-    expect(accrualRemarks(row({ masterJobLeftOut: "not_all" }))[0]).toBe("no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box");
+    expect(accrualRemarks(row({ masterJobLeftOut: "not_all" }))[0]).toBe("no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box - its estimates there may be on Accounts Payable's Expected too: check they are not accrued twice");
     // An older answer names nothing.
     expect(accrualRemarks(row({ masterJobLeftOut: undefined }))).toEqual(["invoiced: Ocean Freight"]);
   });
@@ -182,14 +200,14 @@ describe("the month-end accrual list", () => {
     expect(extrasWords(withExtras)).toBe("300.00 EUR");
     expect(extrasWords(row())).toBe("");
     expect(extrasTotalWords({ rows: [withExtras, row({ name: "WEEK 46", extrasNotInvoiced: [{ currency: "EUR", amount: 200 }, { currency: "CZK", amount: 1500 }] }), row()] })).toBe(
-      "Master Job extras with no invoice yet (demurrage, storage, …): 1,500.00 CZK + 500.00 EUR on 2 boxes. They are no box costs and are outside the figures above: they are accrued nowhere in the app, so accrue them by hand where they belong to the month.",
+      "Master Job extras with no invoice yet (demurrage, storage, …): 1,500.00 CZK + 500.00 EUR on 2 boxes. They are no box costs and are outside the figures above: Accounts Payable's Expected list accrues them, so do not accrue them again.",
     );
     expect(extrasTotalWords({ rows: [row()] })).toBe("");
     // Their own column, outside the box's figures: a line for EUR, which the box has none of.
     const cells = accrualCells({ month: "2026-11", rows: [withExtras] } as unknown as interfaces.MonthAccruals);
     // Review money M3 put the box's month after Date: one column on.
     expect(cells.map((c) => [c[9], c[13], c[14]])).toEqual([
-      ["Currency", "To accrue", "Master Job extras, accrued nowhere"],
+      ["Currency", "To accrue", "Master Job extras, on AP's Expected"],
       ["CZK", "9000.00", "0.00"],
       ["EUR", "0.00", "300.00"],
       ["USD", "0.00", "0.00"],
@@ -217,13 +235,13 @@ describe("the month-end accrual list", () => {
       "Invoiced",
       "On AP's Expected",
       "To accrue",
-      "Master Job extras, accrued nowhere",
+      "Master Job extras, on AP's Expected",
       "Sailing to accrue CZK",
       "Sailing difference CZK",
       "Remarks",
     ]);
-    expect(cells[1]).toEqual(["2026-11", "Partly invoiced", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000.00", "0.00", "0.00", "9000.00", "0.00", "9000.00", "-1000.00", "invoiced: Ocean Freight"]);
-    expect(cells[2]).toEqual(["2026-11", "Partly invoiced", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850.00", "1850.00", "0.00", "0.00", "0.00", "", "", ""]);
+    expect(cells[1]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000.00", "0.00", "0.00", "9000.00", "0.00", "9000.00", "-1000.00", "invoiced: Ocean Freight"]);
+    expect(cells[2]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850.00", "1850.00", "0.00", "0.00", "0.00", "", "", ""]);
     // A sailing with no amount: one line, no currency, nothing to accrue worked out.
     expect(cells[3]!.slice(1, 17)).toEqual(["No box costs", "Import from Shanghai", "WEEK 47", "import", "arrival", "2026-11-21", "2026-11", "1", "", "", "", "", "", "", "", ""]);
     expect(cells).toHaveLength(4);
@@ -326,12 +344,14 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
   it("ticks with the invoices the list showed, and Undo takes it back", () => {
     expect(invoicesInRequest(row({ sailingId: "s48" }), ocean(), true)).toEqual({ sailingId: "s48", kind: "ocean", confirmed: true, invoiced: [{ currency: "USD", amount: 1300 }] });
     expect(invoicesInRequest(row({ sailingId: "s48" }), ocean({ booked: undefined as unknown as [] }), false)).toEqual({ sailingId: "s48", kind: "ocean", confirmed: false, invoiced: [] });
-    expect(invoicesInDoneWords("ocean", true)).toBe("All invoices of Ocean Freight are in: nothing more of it is accrued");
+    expect(invoicesInDoneWords("ocean", true)).toBe("All invoices of Ocean Freight are in: nothing more of it is accrued here");
     expect(invoicesInDoneWords("destination", false)).toBe('"All invoices are in" of Destination Costs taken back');
   });
 
   it("asks before it ticks, and shows a ticked cost with who and when", () => {
-    expect(invoicesInConfirmWords("ocean", "WEEK 48")).toBe("Nothing more of Ocean Freight is accrued for WEEK 48. The difference from its estimate stays shown.");
+    expect(invoicesInConfirmWords("ocean", "WEEK 48")).toBe(
+      "Nothing more of Ocean Freight is accrued here for WEEK 48. The difference from its estimate stays shown. An estimate of it still on the Master Job or a shipment stays on Accounts Payable's Expected: delete it if no invoice will come.",
+    );
     expect(invoicesInTickedWords({ ...TICK, lapsed: false })).toBe("All invoices are in · Jana Nová · 27.11.2026");
   });
 });
@@ -353,7 +373,7 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
     expect(ownRows(list).map((r) => r.name)).toEqual(["WEEK 45"]);
     expect(earlierRows(list).map((r) => r.name)).toEqual(["WEEK 40"]);
     expect(EARLIER_LABEL).toBe("Earlier months, still open");
-    expect(fromMonthWords(carried)).toBe("from October 2026 · Partly invoiced");
+    expect(fromMonthWords(carried)).toBe("from October 2026 · Partly invoiced or on AP's Expected");
     expect(fromMonthWords(row())).toBe("");
     // The month's own boxes that need a look: the earlier ones are said apart.
     expect(needLookCount(list)).toBe(1);
@@ -371,7 +391,7 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
     const tables = accrualTables({ rows: [carried, row(), none] });
     expect(tables.map((t) => [t.group, t.label, t.rows.map((r) => r.name)])).toEqual([
       ["nothing_booked", "Estimated, nothing invoiced", ["WEEK 46"]],
-      ["part_booked", "Partly invoiced", ["WEEK 45"]],
+      ["part_booked", "Partly invoiced or on AP's Expected", ["WEEK 45"]],
       ["earlier", "Earlier months, still open", ["WEEK 40"]],
     ]);
     expect(tables.at(-1)!.hint).toContain("Each says the month it is from and how it stands.");
@@ -409,10 +429,10 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
     const cells = accrualCells(list);
     const at = (name: string) => cells[0]!.indexOf(name);
     expect(cells.slice(1).map((c) => [c[at("Month")], c[at("Group")], c[at("Sailing")], c[at("Box's month")]])).toEqual([
-      ["2026-11", "Partly invoiced", "WEEK 45", "2026-11"],
-      ["2026-11", "Partly invoiced", "WEEK 45", "2026-11"],
-      ["2026-11", "Earlier months, still open: Partly invoiced", "WEEK 40", "2026-10"],
-      ["2026-11", "Earlier months, still open: Partly invoiced", "WEEK 40", "2026-10"],
+      ["2026-11", "Partly invoiced or on AP's Expected", "WEEK 45", "2026-11"],
+      ["2026-11", "Partly invoiced or on AP's Expected", "WEEK 45", "2026-11"],
+      ["2026-11", "Earlier months, still open: Partly invoiced or on AP's Expected", "WEEK 40", "2026-10"],
+      ["2026-11", "Earlier months, still open: Partly invoiced or on AP's Expected", "WEEK 40", "2026-10"],
     ]);
   });
 });

@@ -18,13 +18,16 @@ const PILOT = [cost("origin", 0, "CZK"), cost("ocean", 1850, "USD"), cost("desti
 const kindOf = (b: ReturnType<typeof boxBooked>, kind: string) => b.costs.find((c) => c.kind === kind)!;
 
 describe("what is invoiced of a box (Test Council S2-01)", () => {
-  it("is not an estimate typed on the Master Job and processed to the houses: the whole box is to accrue", () => {
+  // This test used to accrue the whole box here (1,840 EUR): the Master Job's estimates were on no other list then. They are
+  // on Accounts Payable's Expected since 24 Dec 2026, so the same costs were accrued on both lists.
+  it("is not an estimate typed on the Master Job and processed to the houses: nothing is invoiced, and Accounts Payable's Expected accrues it", () => {
     const b = boxBooked(box(PILOT), mj(line("ocean", 1850, "USD"), line("destination", 9000, "CZK")), [], RATES);
     expect(b.read).toBe(true);
-    expect(kindOf(b, "ocean")).toMatchObject({ source: "master_job", state: "not_invoiced", booked: [], estimatedOnMasterJob: [{ currency: "USD", amount: 1850 }], toAccrue: [{ currency: "USD", amount: 1850 }] });
-    expect(kindOf(b, "destination").toAccrue).toEqual([{ currency: "CZK", amount: 9000 }]);
+    expect(kindOf(b, "ocean")).toMatchObject({ source: "master_job", state: "not_invoiced", booked: [], estimatedOnMasterJob: [{ currency: "USD", amount: 1850 }], onExpected: [{ currency: "USD", amount: 1850 }], toAccrue: [] });
+    expect(kindOf(b, "destination")).toMatchObject({ state: "not_invoiced", onExpected: [{ currency: "CZK", amount: 9000 }], toAccrue: [] });
     expect(b.totals.booked).toEqual({ czk: 0, eur: 0 });
-    expect(b.totals.toAccrue).toEqual({ czk: 46000, eur: 1840 });
+    expect(b.totals.onExpected).toEqual({ czk: 46000, eur: 1840 });
+    expect(b.totals.toAccrue).toEqual({ czk: 0, eur: 0 });
   });
 
   it("is the carrier's invoice on the Master Job's own line, whether or not the split was processed again since", () => {
@@ -32,14 +35,16 @@ describe("what is invoiced of a box (Test Council S2-01)", () => {
     // invoiced to its customer never gets it - neither is read.
     const b = boxBooked(box(PILOT), mj(line("ocean", 1850, "USD", true), line("destination", 9000, "CZK")), [], RATES);
     expect(kindOf(b, "ocean")).toMatchObject({ state: "invoiced", booked: [{ currency: "USD", amount: 1850 }], toAccrue: [], variance: { czk: 0, eur: 0 } });
-    expect(kindOf(b, "destination")).toMatchObject({ state: "not_invoiced", toAccrue: [{ currency: "CZK", amount: 9000 }] });
+    expect(kindOf(b, "destination")).toMatchObject({ state: "not_invoiced", onExpected: [{ currency: "CZK", amount: 9000 }], toAccrue: [] });
   });
 
   it("leaves the Master Job's extras out: invoiced demurrage is no part of the box's invoices", () => {
-    const b = boxBooked(box([cost("ocean", 2000)]), mj(line("extra", 800, "EUR", true), line("ocean", 2000)), [], RATES);
-    expect(kindOf(b, "ocean")).toMatchObject({ state: "not_invoiced", toAccrue: [{ currency: "EUR", amount: 2000 }] });
+    // The extra still an estimate is on Expected too, and takes nothing off the box: it is no box cost.
+    const b = boxBooked(box([cost("ocean", 2000)]), mj(line("extra", 800, "EUR", true), line("extra", 500)), [], RATES);
+    expect(kindOf(b, "ocean")).toMatchObject({ state: "not_invoiced", onExpected: [], toAccrue: [{ currency: "EUR", amount: 2000 }] });
     expect(b.totals.booked.czk).toBe(0);
-    expect(b.extras).toEqual({ booked: [{ currency: "EUR", amount: 800 }], estimated: [] });
+    expect(b.totals.onExpected).toEqual({ czk: 0, eur: 0 });
+    expect(b.extras).toEqual({ booked: [{ currency: "EUR", amount: 800 }], estimated: [{ currency: "EUR", amount: 500 }] });
   });
 
   it("is read from the shipments' own lines of a cost the Master Job has no line of, and those are only said beside one it has", () => {
@@ -55,14 +60,14 @@ describe("what is invoiced of a box (Test Council S2-01)", () => {
   it("takes the shipments' own estimates off what is to accrue: Accounts Payable's Expected list accrues them already", () => {
     const b = boxBooked(box([cost("ocean", 2000)]), NONE, [line("ocean", 1700)], RATES);
     expect(kindOf(b, "ocean")).toMatchObject({ source: "own", state: "not_invoiced", onExpected: [{ currency: "EUR", amount: 1700 }], toAccrue: [{ currency: "EUR", amount: 300 }] });
-    // Estimates on the Master Job too (freight entered twice): the cost is still accrued once in all.
+    // Estimates on the Master Job too (freight entered twice): Expected holds both, nothing is left here, and it is named.
     const both = boxBooked(box([cost("ocean", 2000)]), mj(line("ocean", 2000)), [line("ocean", 1700)], RATES);
-    expect(kindOf(both, "ocean")).toMatchObject({ state: "not_invoiced", toAccrue: [{ currency: "EUR", amount: 300 }], alsoOwn: [{ currency: "EUR", amount: 1700 }] });
+    expect(kindOf(both, "ocean")).toMatchObject({ state: "not_invoiced", onExpected: [{ currency: "EUR", amount: 3700 }], toAccrue: [], alsoOwn: [{ currency: "EUR", amount: 1700 }] });
   });
 
-  it("accrues at the Master Job's estimate a cost the sailing has no estimate of", () => {
+  it("leaves a cost only the Master Job has an estimate of to Accounts Payable's Expected list, which accrues it", () => {
     const b = boxBooked(box([cost("ocean", 1850, "USD")]), mj(line("ocean", 1850, "USD", true), line("destination", 9000, "CZK")), [], RATES);
-    expect(kindOf(b, "destination")).toMatchObject({ state: "not_invoiced", accruedAtMasterJob: true, toAccrue: [{ currency: "CZK", amount: 9000 }], notSet: [1] });
+    expect(kindOf(b, "destination")).toMatchObject({ state: "not_invoiced", accruedAtMasterJob: true, onExpected: [{ currency: "CZK", amount: 9000 }], toAccrue: [], notSet: [1] });
     expect(kindOf(b, "origin")).toMatchObject({ state: "not_set", toAccrue: [] });
   });
 
@@ -84,11 +89,12 @@ describe("each box cost judged by itself (Test Council S2-04)", () => {
     expect(kindOf(b, "ocean").variance).toEqual({ czk: 0, eur: 0 });
   });
 
-  it("accrues what is still an estimate on the Master Job of a partly invoiced cost, at that estimate", () => {
+  it("leaves what is still an estimate on the Master Job of a partly invoiced cost to Accounts Payable's Expected list", () => {
     // Destination: the haulier's invoice is in, the CFS agent's is not.
     const b = boxBooked(box(PILOT), mj(line("ocean", 1850, "USD", true), line("destination", 3000, "CZK", true), line("destination", 6500, "CZK")), [], RATES);
-    expect(kindOf(b, "destination")).toMatchObject({ state: "part", booked: [{ currency: "CZK", amount: 3000 }], toAccrue: [{ currency: "CZK", amount: 6500 }], variance: null });
-    expect(b.totals.toAccrue).toEqual({ czk: 6500, eur: 260 });
+    expect(kindOf(b, "destination")).toMatchObject({ state: "part", booked: [{ currency: "CZK", amount: 3000 }], onExpected: [{ currency: "CZK", amount: 6500 }], toAccrue: [], variance: null });
+    expect(b.totals.onExpected).toEqual({ czk: 6500, eur: 260 });
+    expect(b.totals.toAccrue).toEqual({ czk: 0, eur: 0 });
   });
 
   it("says no difference for a cost invoiced while a container has no estimate of it: the invoice may cover that one too", () => {
@@ -159,6 +165,53 @@ describe("an invoice far below its estimate (Review money M1)", () => {
   it("is never short at or above the estimate, nor for a cost estimated at 0", () => {
     expect(kindOf(boxBooked(box([cost("ocean", 1850, "USD")]), mj(line("ocean", 1900, "USD", true)), [], RATES), "ocean")).toMatchObject({ state: "invoiced", shortBy: [] });
     expect(kindOf(boxBooked(box(PILOT), mj(line("origin", 0, "CZK", true)), [], RATES), "origin")).toMatchObject({ state: "invoiced", shortBy: [], variance: { czk: 0, eur: 0 } });
+  });
+});
+
+// Mock test sheet of system-31, fault 1: the Master Job's costs with no invoice were accrued on Accounts Payable's Expected
+// list and in this month-end list both. What the two lists accrue together is what is checked here.
+describe("a cost on Accounts Payable's Expected list and on this one (28 Dec 2026)", () => {
+  /** What the two lists accrue of a cost together, in CZK at the estimate's rates. */
+  const together = (b: ReturnType<typeof boxBooked>, kind: string) => {
+    const c = kindOf(b, kind);
+    return valueOf([...c.onExpected, ...c.toAccrue], RATES).value.czk;
+  };
+
+  it("is accrued once in all, wherever its estimate is typed: the sailing, the Master Job, a shipment, or some of each", () => {
+    const sailing = box([cost("ocean", 2000)]);
+    const cases = [
+      boxBooked(sailing, NONE, [], RATES),
+      boxBooked(sailing, mj(), [], RATES),
+      boxBooked(sailing, mj(line("ocean", 2000)), [], RATES),
+      boxBooked(sailing, mj(line("ocean", 1200)), [], RATES),
+      boxBooked(sailing, NONE, [line("ocean", 1700)], RATES),
+      boxBooked(sailing, mj(line("ocean", 1200)), [line("ocean", 800)], RATES),
+      // In another currency: 1,000 USD is 20,000 CZK of the 50,000.
+      boxBooked(sailing, mj(line("ocean", 1000, "USD")), [], RATES),
+      // Only on the Master Job.
+      boxBooked(box([]), mj(line("ocean", 2000)), [], RATES),
+    ];
+    expect(cases.map((b) => together(b, "ocean"))).toEqual(cases.map(() => 50000));
+  });
+
+  it("leaves here only what the sailing estimates above its Master Job, never less than nothing", () => {
+    const sailing = box([cost("ocean", 2000)]);
+    expect(kindOf(boxBooked(sailing, mj(line("ocean", 1200)), [], RATES), "ocean")).toMatchObject({ state: "not_invoiced", onExpected: [{ currency: "EUR", amount: 1200 }], toAccrue: [{ currency: "EUR", amount: 800 }] });
+    // Estimated higher on the Master Job: Expected accrues that, nothing here.
+    expect(kindOf(boxBooked(sailing, mj(line("ocean", 2500)), [], RATES), "ocean")).toMatchObject({ onExpected: [{ currency: "EUR", amount: 2500 }], toAccrue: [] });
+    // Another cost's estimate on the Master Job takes nothing off this one.
+    expect(kindOf(boxBooked(sailing, mj(line("destination", 2000)), [], RATES), "ocean")).toMatchObject({ onExpected: [], toAccrue: [{ currency: "EUR", amount: 2000 }] });
+  });
+
+  it("follows a credit expected on the Master Job: Expected accrues 1,800 EUR of the 2,000 EUR, the rest is here", () => {
+    const b = boxBooked(box([cost("ocean", 2000)]), mj(line("ocean", 2000), line("ocean", -200)), [], RATES);
+    expect(kindOf(b, "ocean")).toMatchObject({ onExpected: [{ currency: "EUR", amount: 1800 }], toAccrue: [{ currency: "EUR", amount: 200 }] });
+  });
+
+  it("takes an estimate in a currency with no rate off nothing, and names the currency", () => {
+    const b = boxBooked(box([cost("ocean", 2000)]), mj(line("ocean", 1000, "GBP")), [], RATES);
+    expect(kindOf(b, "ocean")).toMatchObject({ onExpected: [{ currency: "GBP", amount: 1000 }], toAccrue: [{ currency: "EUR", amount: 2000 }] });
+    expect(b.missingCurrencies).toEqual(["GBP"]);
   });
 });
 
@@ -264,11 +317,11 @@ describe("the shortfall beside the houses' invoices and the rates (Review 2 mone
       expect(b.totals.variance).toEqual({ czk: -37000, eur: -1480 });
     });
 
-    it("accrues none of the estimates still on its Master Job once ticked", () => {
+    it("counts a cost with an estimate still on its Master Job as invoiced once ticked, and keeps that estimate named: Accounts Payable's Expected accrues it", () => {
       const lines = mj(line("ocean", 1850, "USD", true), line("destination", 3000, "CZK", true), line("destination", 6500, "CZK"));
-      expect(kindOf(boxBooked(box(PILOT), lines, [], RATES), "destination")).toMatchObject({ state: "part", toAccrue: [{ currency: "CZK", amount: 6500 }] });
+      expect(kindOf(boxBooked(box(PILOT), lines, [], RATES), "destination")).toMatchObject({ state: "part", onExpected: [{ currency: "CZK", amount: 6500 }], toAccrue: [] });
       const ticked = boxBooked(box(PILOT), lines, [], RATES, [tick("destination", [{ currency: "CZK", amount: 3000 }])]);
-      expect(kindOf(ticked, "destination")).toMatchObject({ state: "invoiced", toAccrue: [], variance: { czk: -6000, eur: -240 }, invoicesIn: { lapsed: false } });
+      expect(kindOf(ticked, "destination")).toMatchObject({ state: "invoiced", onExpected: [{ currency: "CZK", amount: 6500 }], toAccrue: [], variance: { czk: -6000, eur: -240 }, invoicesIn: { lapsed: false } });
     });
 
     it("lapses when an invoice is added, taken off or changed since, and the cost is judged again", () => {
@@ -276,9 +329,11 @@ describe("the shortfall beside the houses' invoices and the rates (Review 2 mone
       // A second invoice of 500 USD came: 1,350 USD is still short.
       const added = boxBooked(box(TWO, 2), mj(line("ocean", 1850, "USD", true), line("ocean", 500, "USD", true), DESTINATION_IN), [], RATES, ticked);
       expect(kindOf(added, "ocean")).toMatchObject({ state: "part", shortBy: [{ currency: "USD", amount: 1350 }], toAccrue: [{ currency: "USD", amount: 1350 }], invoicesIn: { lapsed: true } });
-      // The invoice was taken off: nothing of it is invoiced, the whole estimate is to accrue.
+      // The invoice was taken off, its line an estimate again: nothing of it is invoiced, Expected accrues it all.
       const gone = boxBooked(box(TWO, 2), mj(line("ocean", 3700, "USD"), DESTINATION_IN), [], RATES, ticked);
-      expect(kindOf(gone, "ocean")).toMatchObject({ state: "not_invoiced", toAccrue: [{ currency: "USD", amount: 3700 }], invoicesIn: { lapsed: true } });
+      expect(kindOf(gone, "ocean")).toMatchObject({ state: "not_invoiced", onExpected: [{ currency: "USD", amount: 3700 }], toAccrue: [], invoicesIn: { lapsed: true } });
+      // Its line deleted from the Master Job: on no other list, the whole estimate is to accrue here.
+      expect(kindOf(boxBooked(box(TWO, 2), mj(DESTINATION_IN), [], RATES, ticked), "ocean")).toMatchObject({ state: "not_invoiced", onExpected: [], toAccrue: [{ currency: "USD", amount: 3700 }], invoicesIn: { lapsed: true } });
       // The same invoice in another currency is another invoice.
       expect(kindOf(boxBooked(box(TWO, 2), mj(line("ocean", 37000, "CZK", true), DESTINATION_IN), [], RATES, ticked), "ocean")).toMatchObject({ invoicesIn: { lapsed: true } });
     });

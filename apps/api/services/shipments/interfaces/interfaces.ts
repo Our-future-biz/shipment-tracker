@@ -3303,7 +3303,7 @@ export interface BoxCostBooking {
   booked: MoneyIn[];
   /** Its lines on the Master Job still without an invoice: estimates only. */
   estimatedOnMasterJob: MoneyIn[];
-  /** Its lines on the shipments' own Costs with an estimate only: Accounts Payable's Expected list accrues them. */
+  /** Its lines with an estimate only, on the Master Job and on the shipments' own Costs: Accounts Payable's Expected list accrues them. */
   onExpected: MoneyIn[];
   /**
    * What is to accrue of it, by currency: its estimate while nothing of it is invoiced - the Master
@@ -3312,7 +3312,7 @@ export interface BoxCostBooking {
    * accrues of it already (`onExpected`, valued at the estimate's rates).
    */
   toAccrue: MoneyIn[];
-  /** Its `toAccrue` comes from the Master Job's estimates: the sailing has no estimate of it. */
+  /** Only the Master Job has an estimate of it, the sailing none: it is accrued at the Master Job's, on Accounts Payable's Expected list (`onExpected`). */
   accruedAtMasterJob: boolean;
   /** The estimate and what is invoiced, in CZK and EUR at the estimate's rates (the departure day's); null for none, or while an amount has no rate. */
   estimateValue: EarningsAmount | null;

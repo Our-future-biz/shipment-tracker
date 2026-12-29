@@ -1733,6 +1733,26 @@ describe("the month view, the accrual list and the screening mark: what is read 
     expect((await service.accruals("2026-10", COMPANY)).rows.map((r) => r.group)).toEqual(["not_read", "not_read"]);
   });
 
+  // Mock test sheet of system-31, fault 1: the whole box was accrued here and, by its Master Job's lines, on Accounts Payable's Expected.
+  it("accrues of a box only what its Master Job's lines without an invoice do not: those are on Accounts Payable's Expected list", async () => {
+    repo.departedBetween.mockResolvedValue([sailing({ departureDate: "2026-10-02", stage: "arrived", masterJobId: "mj-1" })]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment({ actualArrival: "2026-10-28", masterJobId: "mj-1" })]]]));
+    boxCosts.repo.listOf.mockResolvedValue([cost("origin", "0", "CZK"), cost("ocean", "1850", "USD"), cost("destination", "9000", "CZK")]);
+    const answer = (lines: object[]) => invoicing._internalCoLoadingMasterJobLines.mockResolvedValue({ masterJobs: [{ masterJobId: "mj-1", lines }] });
+    // Ocean freight and 300 EUR of demurrage are typed on the Master Job; destination on the sailing only.
+    answer([{ kind: "ocean", booked: false, currency: "USD", amount: 1850 }, { kind: "extra", booked: false, currency: "EUR", amount: 300 }]);
+    const list = await service.accruals("2026-10", COMPANY);
+    expect(list.rows).toMatchObject([{ group: "part_booked", extrasNotInvoiced: [{ currency: "EUR", amount: 300 }] }]);
+    expect(list.rows[0]!.amounts).toEqual([
+      { currency: "CZK", estimate: 9000, booked: 0, onExpected: 0, toAccrue: 9000 },
+      { currency: "USD", estimate: 1850, booked: 0, onExpected: 1850, toAccrue: 0 },
+    ]);
+    expect(list).toMatchObject({ bookedInFull: 0, toAccrueCzk: 9000, toAccrueByCurrency: [{ currency: "CZK", amount: 9000 }] });
+    // Both typed on the Master Job: nothing is left to accrue here, and the box still waits for its invoices.
+    answer([{ kind: "ocean", booked: false, currency: "USD", amount: 1850 }, { kind: "destination", booked: false, currency: "CZK", amount: 9000 }]);
+    expect(await service.accruals("2026-10", COMPANY)).toMatchObject({ bookedInFull: 0, toAccrueCzk: 0, toAccrueByCurrency: [], rows: [{ group: "part_booked" }] });
+  });
+
   it("reads no box from another sailing's Master Job: the box with none of its own is accrued in full, said so, and the invoices count once (Review money minor 1)", async () => {
     // WEEK 48 has its Master Job; WEEK 49 has none yet, and its one house was rolled on still on WEEK 48's Master Job.
     const week48 = sailing({ vessel: "WEEK 48", departureDate: "2026-10-02", stage: "arrived", masterJobId: "mj-48" });

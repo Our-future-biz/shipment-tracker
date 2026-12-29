@@ -39,24 +39,58 @@ const sailing = (name: string, b: Box = {}, more: Partial<AccrualSailing> = {}):
 });
 
 describe("what is to accrue of a box (Test Council S2-01)", () => {
-  it("is the whole box while its Master Job holds only the desk's estimates: they are no invoice", () => {
-    const row = accrualRow(sailing("WEEK 45", { masterJob: [line("ocean", 1850, "USD"), line("destination", 9000, "CZK")] }))!;
-    expect(row).toMatchObject({ group: "nothing_booked", booked: { czk: 0, eur: 0 }, toAccrue: { czk: 46000, eur: 1840 } });
+  it("is the whole box while nothing of it is typed on its Master Job or its shipments", () => {
+    const row = accrualRow(sailing("WEEK 45", { masterJob: [] }))!;
+    expect(row).toMatchObject({ group: "nothing_booked", booked: { czk: 0, eur: 0 }, onExpected: { czk: 0, eur: 0 }, toAccrue: { czk: 46000, eur: 1840 } });
     expect(row.amounts).toEqual([
       { currency: "CZK", estimate: 9000, booked: 0, onExpected: 0, toAccrue: 9000 },
       { currency: "USD", estimate: 1850, booked: 0, onExpected: 0, toAccrue: 1850 },
     ]);
   });
 
+  // Mock test sheet of system-31, fault 1: this case used to accrue the whole box here, while Accounts Payable's Expected
+  // list accrued the same Master Job lines.
+  it("is nothing while its Master Job holds the desk's estimates: Accounts Payable's Expected list accrues them, and the box waits for its invoices", () => {
+    const week45 = sailing("WEEK 45", { masterJob: [line("ocean", 1850, "USD"), line("destination", 9000, "CZK")] });
+    const row = accrualRow(week45)!;
+    expect(row).toMatchObject({ group: "part_booked", booked: { czk: 0, eur: 0 }, onExpected: { czk: 46000, eur: 1840 }, toAccrue: { czk: 0, eur: 0 } });
+    expect(row.amounts).toEqual([
+      { currency: "CZK", estimate: 9000, booked: 0, onExpected: 9000, toAccrue: 0 },
+      { currency: "USD", estimate: 1850, booked: 0, onExpected: 1850, toAccrue: 0 },
+    ]);
+    // Never counted as invoiced in full, and the month's total has nothing of it.
+    expect(monthAccruals("2026-11", MONTH, [week45])).toMatchObject({ sailings: 1, bookedInFull: 0, toAccrueCzk: 0, toAccrueByCurrency: [], totalToAccrueCzk: 0 });
+    // Nor does it drop off the later months' lists before its invoices are in.
+    const carried = monthAccruals("2026-12", { from: "2026-12-01", to: "2026-12-31", monthOpen: false }, [], { from: "2024-12-01", sailings: [week45], olderNotLookedAt: 0 });
+    expect(carried.rows).toMatchObject([{ name: "WEEK 45", group: "part_booked", fromMonth: "2026-11" }]);
+    expect(carried).toMatchObject({ totalToAccrueCzk: 0 });
+  });
+
+  it("is only the costs not typed on the Master Job, and what the sailing estimates above it", () => {
+    // Ocean freight is on the Master Job at 1,500 USD of the sailing's 1,850; destination is typed on the sailing only.
+    const row = accrualRow(sailing("WEEK 45", { masterJob: [line("ocean", 1500, "USD")] }))!;
+    expect(row).toMatchObject({ group: "part_booked", onExpected: { czk: 30000, eur: 1200 }, toAccrue: { czk: 16000, eur: 640 } });
+    expect(row.amounts).toEqual([
+      { currency: "CZK", estimate: 9000, booked: 0, onExpected: 0, toAccrue: 9000 },
+      { currency: "USD", estimate: 1850, booked: 0, onExpected: 1500, toAccrue: 350 },
+    ]);
+  });
+
+  it("does not wait for a Master Job line estimated at 0: Expected lists none", () => {
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [line("origin", 0, "CZK")] }))).toMatchObject({ group: "nothing_booked", toAccrue: { czk: 46000 } });
+    // Everything else invoiced: off the list, as a box with no such line.
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [line("origin", 0, "CZK"), line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)] }))).toBeNull();
+  });
+
   it("leaves out demurrage invoiced on the Master Job, and names extras still without an invoice", () => {
-    const row = accrualRow(sailing("WEEK 45", { stored: [cost("ocean", 2000)], masterJob: [line("extra", 800, "EUR", true), line("ocean", 2000), line("extra", 300)] }))!;
+    const row = accrualRow(sailing("WEEK 45", { stored: [cost("ocean", 2000)], masterJob: [line("extra", 800, "EUR", true), line("extra", 300)] }))!;
     expect(row).toMatchObject({ group: "nothing_booked", toAccrue: { czk: 50000, eur: 2000 }, extrasNotInvoiced: [{ currency: "EUR", amount: 300 }] });
   });
 
   // Review money minor 3: a box invoiced in full at its estimate left the list, and with it the Master Job's extras with
-  // no invoice - which nothing else in the app accrues. Review 2 money minor 3: this test then pinned such a box "for the
-  // record", counted as invoiced in full, so the headline said "none needs a look" while the extras wait to be accrued by
-  // hand. It is among those that need a look now.
+  // no invoice. Review 2 money minor 3: this test then pinned such a box "for the record", counted as invoiced in full, so
+  // the headline said "none needs a look" while the extras still wait for their invoices. It is among those that need a
+  // look now. Accounts Payable's Expected list accrues the extras since 24 Dec 2026: never in the totals here.
   it("lists a box invoiced in full to be checked, among those that need a look, while its Master Job has extras with no invoice", () => {
     const invoiced = [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)];
     const row = accrualRow(sailing("WEEK 45", { masterJob: [...invoiced, line("extra", 300)] }))!;
@@ -70,8 +104,10 @@ describe("what is to accrue of a box (Test Council S2-01)", () => {
   });
 
   it("takes the shipments' own estimates off, as Accounts Payable's Expected list accrues them, and names freight entered twice", () => {
+    expect(accrualRow(sailing("WEEK 48", { stored: [cost("ocean", 2000)], masterJob: [], own: [line("ocean", 1700)] }))).toMatchObject({ group: "part_booked", toAccrue: { czk: 7500, eur: 300 }, onExpected: { czk: 42500, eur: 1700 }, alsoOwn: [] });
+    // On the Master Job as well: Expected holds both, nothing is left here, and the shipments' are named.
     const row = accrualRow(sailing("WEEK 48", { stored: [cost("ocean", 2000)], masterJob: [line("ocean", 2000)], own: [line("ocean", 1700)] }))!;
-    expect(row).toMatchObject({ group: "part_booked", toAccrue: { czk: 7500, eur: 300 }, onExpected: { czk: 42500, eur: 1700 }, alsoOwn: [{ currency: "EUR", amount: 1700 }] });
+    expect(row).toMatchObject({ group: "part_booked", toAccrue: { czk: 0, eur: 0 }, onExpected: { czk: 92500, eur: 3700 }, alsoOwn: [{ currency: "EUR", amount: 1700 }] });
   });
 
   it("is not judged when what is invoiced could not be read", () => {
@@ -82,17 +118,19 @@ describe("what is to accrue of a box (Test Council S2-01)", () => {
 
   it("asks for box costs only where nothing at all is known of the box", () => {
     expect(accrualRow(sailing("W", { stored: [] }))).toMatchObject({ group: "no_costs", estimate: null, toAccrue: null });
-    // No box costs on the sailing, but the Master Job carries estimates: accrued at them, said so.
+    // No box costs on the sailing, but the Master Job carries estimates: Accounts Payable's Expected accrues them, said so.
     const row = accrualRow(sailing("W", { stored: [], masterJob: [line("destination", 9000, "CZK")] }))!;
-    expect(row).toMatchObject({ group: "nothing_booked", toAccrue: { czk: 9000, eur: 360 } });
+    expect(row).toMatchObject({ group: "part_booked", onExpected: { czk: 9000, eur: 360 }, toAccrue: { czk: 0, eur: 0 } });
     expect(row.costs.find((c) => c.kind === "destination")).toEqual({ kind: "destination", state: "not_invoiced", accruedAtMasterJob: true, short: false, shortBy: [], ownInvoiced: [], unvalued: false, booked: [] });
   });
 });
 
 describe("each box cost judged by itself (Test Council S2-04)", () => {
   it("accrues only the cost not invoiced yet: the ocean freight's invoice is in, the destination's is not", () => {
-    const row = accrualRow(sailing("WEEK 45", { masterJob: [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK")] }))!;
+    const row = accrualRow(sailing("WEEK 45", { masterJob: [line("ocean", 1850, "USD", true)] }))!;
     expect(row).toMatchObject({ group: "part_booked", toAccrue: { czk: 9000, eur: 360 }, booked: { czk: 37000, eur: 1480 } });
+    // Typed on the Master Job with no invoice: Accounts Payable's Expected list accrues it instead.
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK")] }))).toMatchObject({ group: "part_booked", onExpected: { czk: 9000, eur: 360 }, toAccrue: { czk: 0, eur: 0 } });
     expect(row.amounts.find((a) => a.currency === "USD")).toEqual({ currency: "USD", estimate: 1850, booked: 1850, onExpected: 0, toAccrue: 0 });
     expect(row.costs.map((c) => [c.kind, c.state])).toEqual([
       ["origin", "not_invoiced"],
@@ -209,7 +247,7 @@ describe("a box that never sailed (Test Council S2-07)", () => {
 describe("each currency as it is booked (Test Council S2-Q4)", () => {
   it("adds the list's accruals up in CZK and in each currency, the groups in order", () => {
     const list = monthAccruals("2026-11", MONTH, [
-      sailing("WEEK 46", { masterJob: [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK")] }, { day: { date: "2026-11-25", basis: "eta" } }),
+      sailing("WEEK 46", { masterJob: [line("ocean", 1850, "USD", true)] }, { day: { date: "2026-11-25", basis: "eta" } }),
       sailing("WEEK 45", { masterJob: [] }, { day: { date: "2026-11-21", basis: "arrival" } }),
       sailing("WEEK 47", { stored: [] }),
     ]);
@@ -307,7 +345,7 @@ describe("a box cost a manager ticked \"All invoices are in\" (Review 2 money M2
   it("keeps a ticked box on the list, so the tick can be taken back, though nothing else differs", () => {
     // Destination: 18,000 CZK invoiced, another 500 CZK still an estimate on the Master Job; Ocean Freight in full.
     const row = accrualRow(rowOf([line("ocean", 3700, "USD", true), line("destination", 18000, "CZK", true), line("destination", 500, "CZK")], ticked([{ currency: "CZK", amount: 18000 }], "destination")))!;
-    expect(row).toMatchObject({ group: "differs", toAccrue: { czk: 0, eur: 0 }, variance: null });
+    expect(row).toMatchObject({ group: "differs", onExpected: { czk: 500, eur: 20 }, toAccrue: { czk: 0, eur: 0 }, variance: null });
   });
 
   it("needs a look again once the tick lapses, and while another of its costs is open", () => {
@@ -315,9 +353,11 @@ describe("a box cost a manager ticked \"All invoices are in\" (Review 2 money M2
     const lapsed = accrualRow(rowOf([line("ocean", 1850, "USD", true), line("ocean", 500, "USD", true), line("destination", 18000, "CZK", true)], ticked([{ currency: "USD", amount: 1850 }])))!;
     expect(lapsed).toMatchObject({ group: "part_booked", toAccrue: { czk: 27000, eur: 1080 } });
     expect(lapsed.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "part", invoicesIn: { lapsed: true } });
-    // Ocean Freight ticked, Destination still an estimate on the Master Job: the box still needs a look for it.
-    const other = accrualRow(rowOf([line("ocean", 1850, "USD", true), line("destination", 18000, "CZK")], ticked([{ currency: "USD", amount: 1850 }])))!;
-    expect(other).toMatchObject({ group: "part_booked", toAccrue: { czk: 18000, eur: 720 } });
+    // Ocean Freight ticked, Destination not invoiced: the box still needs a look for it - to accrue here, or on Accounts
+    // Payable's Expected while it is an estimate on the Master Job.
+    const ocean = ticked([{ currency: "USD", amount: 1850 }]);
+    expect(accrualRow(rowOf([line("ocean", 1850, "USD", true)], ocean))).toMatchObject({ group: "part_booked", toAccrue: { czk: 18000, eur: 720 } });
+    expect(accrualRow(rowOf([line("ocean", 1850, "USD", true), line("destination", 18000, "CZK")], ocean))).toMatchObject({ group: "part_booked", onExpected: { czk: 18000, eur: 720 }, toAccrue: { czk: 0, eur: 0 } });
   });
 });
 
@@ -476,20 +516,20 @@ describe("a house's invoice of a cost the Master Job holds an estimate of (Revie
   const BOX = [cost("origin", 0, "CZK"), cost("ocean", 2000, "EUR"), cost("destination", 9000, "CZK")];
   const DESTINATION_IN = line("destination", 9000, "CZK", true);
 
-  it("counts toward what is invoiced and is set against that estimate: 1,700 EUR in, 300 EUR to accrue", () => {
+  it("counts toward what is invoiced; the Master Job's estimate is Accounts Payable's Expected list's to accrue, nothing here", () => {
     const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 2000, "EUR"), DESTINATION_IN], own: [line("ocean", 1700, "EUR", true)] }))!;
     expect(row.group).toBe("part_booked");
     const ocean = row.costs.find((c) => c.kind === "ocean")!;
     expect(ocean).toMatchObject({ state: "part", booked: [{ currency: "EUR", amount: 1700 }], ownInvoiced: [{ currency: "EUR", amount: 1700 }] });
-    expect(row.amounts.find((a) => a.currency === "EUR")).toEqual({ currency: "EUR", estimate: 2000, booked: 1700, onExpected: 0, toAccrue: 300 });
+    expect(row.amounts.find((a) => a.currency === "EUR")).toEqual({ currency: "EUR", estimate: 2000, booked: 1700, onExpected: 2000, toAccrue: 0 });
     // Counted toward the invoices, so not named again as maybe entered twice.
     expect(row.alsoOwn).toEqual([]);
   });
 
-  it("is set against the Master Job's estimate still left when the Master Job is partly invoiced too", () => {
+  it("counts beside the Master Job's own invoice when the Master Job is partly invoiced too", () => {
     const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 1000, "EUR", true), line("ocean", 1000, "EUR"), DESTINATION_IN], own: [line("ocean", 700, "EUR", true)] }))!;
     expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "part", booked: [{ currency: "EUR", amount: 1700 }] });
-    expect(row.amounts.find((a) => a.currency === "EUR")).toMatchObject({ booked: 1700, toAccrue: 300 });
+    expect(row.amounts.find((a) => a.currency === "EUR")).toMatchObject({ booked: 1700, onExpected: 1000, toAccrue: 0 });
   });
 
   it("covering all the Master Job still estimated, leaves nothing to accrue, and the box to be checked", () => {

@@ -79,6 +79,8 @@ const JOB_EXPECTED = and(
 const DECISIONS = ["approved", "approval_taken_back", "refused", "paid", "payment_taken_back", "line_changed"] as const;
 const UNDONE_BY_LINES: readonly SupplierInvoiceAction[] = ["approved", "line_changed"];
 
+// A master job's line waiting for its invoice. Co-Loading's month-end list takes these off what it accrues of a
+// sailing's box (shipments lib/coLoadingBooked `onExpected`): change one with the other, or a cost is accrued twice or never.
 const MASTER_EXPECTED = and(
   sql`btrim(${m.invoiceNumber}) = ''`,
   sql`(CASE WHEN ${m.realAmount} IS NULL THEN ${roundedOf(sql`${m.estAmount}`, sql`${m.estQty}`)} ELSE ${roundedOf(sql`${m.realAmount}`, sql`${m.realQty}`)} END) <> 0`,

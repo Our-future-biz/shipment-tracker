@@ -16,8 +16,10 @@
 //   accrue and a difference from its estimate, of price or of rate, is only a variance - unless its
 //   invoices are far below its estimate (Review money M1): one container's invoice, or one supplier's,
 //   may be all that is in, and what it is short by is to accrue until the last one is in.
-// - The shipments' own estimates are on Accounts Payable's Expected list, which accrues them already:
-//   they are taken off what is to accrue here, at the estimate's rates.
+// - The estimates typed on the Master Job and on the shipments' own Costs are on Accounts Payable's
+//   Expected list, which accrues them already: they are taken off what is to accrue here, at the
+//   estimate's rates. The Master Job's are on it since 24 Dec 2026 (invoicing supplierInvoice.repository
+//   MASTER_EXPECTED), its extras with them: until 28 Dec 2026 both lists accrued them.
 // Everything is valued at the estimate's own rates (the departure day's ČNB rates), so a box invoiced
 // at its estimate shows no difference whatever the rates did since.
 
@@ -222,7 +224,8 @@ export function boxBooked(
     const lines = source === "master_job" ? onMasterJob : mine;
     const invoiced = lines.filter((l) => l.booked);
     const estimatedOnMasterJob = amounts(onMasterJob.filter((l) => !l.booked));
-    const onExpected = amounts(mine.filter((l) => !l.booked));
+    // Accounts Payable's Expected list holds both, the Master Job's lines and the shipments' own.
+    const onExpected = byCurrency([...estimatedOnMasterJob, ...amounts(mine.filter((l) => !l.booked))]);
     // A counted house's invoices of a cost the Master Job holds lines of. Where the Master Job still holds an estimate
     // of it, the invoice of that estimate may have been booked on the house (Review 2 money minor 1): it is set against
     // what is still an estimate there, so it is not accrued a second time; `left` is what then remains of that estimate.
@@ -236,7 +239,8 @@ export function boxBooked(
     let onHouses: BoxBookingLine[] = [];
     let unvalued = false;
     if (invoiced.length === 0 && housesInvoiced.length === 0) {
-      // Nothing of it invoiced: its estimate is to accrue - the Master Job's own where the sailing has none.
+      // Nothing of it invoiced: its estimate is to accrue - the Master Job's own where the sailing has none, which
+      // Accounts Payable's Expected list then accrues whole (below).
       gross = estimate.length > 0 ? estimate : estimatedOnMasterJob;
       state = gross.length > 0 || onExpected.length > 0 ? "not_invoiced" : "not_set";
     } else if (source === "master_job" && estimatedOnMasterJob.length > 0 && (!estimateLeft || estimateLeft.left.length > 0)) {
@@ -267,8 +271,9 @@ export function boxBooked(
     const booked = amounts([...invoiced, ...onHouses]);
     // Review 2 money M2 (the owner's answer "Yes, add the tick"): a manager confirmed that every invoice of it is in.
     // While its invoices come to exactly what they came to then, it counts as invoiced in full: nothing of it is
-    // accrued - no shortfall, no estimate still on its Master Job - and its difference from the estimate shows as a
-    // difference only. An invoice added, taken off or changed since lapses it: it is judged as above, and said so.
+    // accrued here - no shortfall - and its difference from the estimate shows as a difference only. An estimate still
+    // typed on its Master Job or a shipment stays on Accounts Payable's Expected list (`onExpected`), and is said so.
+    // An invoice added, taken off or changed since lapses it: it is judged as above, and said so.
     const tick = ticks.find((t) => t.kind === kind) ?? null;
     const holds = !!tick && booked.length > 0 && sameAmounts(tick.invoiced, booked);
     if (holds) {

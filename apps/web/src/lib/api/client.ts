@@ -19076,7 +19076,7 @@ export namespace interfaces {
         booked: MoneyIn[]
         estimatedOnMasterJob: MoneyIn[]
         /**
-         * Its lines on the shipments' own Costs with an estimate only: Accounts Payable's Expected list accrues them.
+         * Its lines with an estimate only, on the Master Job and on the shipments' own Costs: Accounts Payable's Expected list accrues them.
          */
         onExpected: MoneyIn[]
         toAccrue: MoneyIn[]
@@ -34553,7 +34553,7 @@ export namespace interfaces {
             }[]
             alsoOwn: MoneyIn[]
             /**
-             * The Master Job's extras with no invoice yet: no box costs, outside the box's total, accrued nowhere in the app (Review money minor 3).
+             * The Master Job's extras with no invoice yet: no box costs, outside the box's total; Accounts Payable's Expected list accrues them (Review money minor 3).
              */
             extrasNotInvoiced: MoneyIn[]
             /**

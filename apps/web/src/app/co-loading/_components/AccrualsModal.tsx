@@ -117,7 +117,7 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
                 {note}
               </p>
             ))}
-            {/* Review money minor 3: the Master Job's extras with no invoice are on no list that accrues. */}
+            {/* Review money minor 3: the Master Job's extras with no invoice, which Accounts Payable's Expected accrues. */}
             {extras && <p className="m-0 text-[13px] text-amber-800">{extras}</p>}
             {accruals.monthOpen && <p className={`${HINT} m-0`}>{MONTH_OPEN_HINT}</p>}
             {/* The month's own boxes by group, then those of earlier months still open (Review money M3, the owner's "yes"). */}
@@ -150,9 +150,11 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
               <th className={`${TH} w-[60px] text-right`}>Boxes</th>
               <th className={`${TH} w-[140px] text-right`}>Estimate</th>
               <th className={`${TH} w-[140px] text-right`}>Invoiced</th>
-              <th className={`${TH} w-[130px] text-right`}>On AP&apos;s Expected</th>
+              <th className={`${TH} w-[130px] text-right`} title="Estimates typed on the Master Job and on the shipments' own Costs, with no invoice yet: Accounts Payable's Expected list accrues them, so they are taken off To accrue.">
+                On AP&apos;s Expected
+              </th>
               <th className={`${TH} w-[140px] text-right`}>To accrue</th>
-              <th className={`${TH} w-[120px] text-right`} title="Demurrage, storage and the like on the Master Job with no invoice yet: no box costs, outside the box's total, and accrued nowhere in the app.">
+              <th className={`${TH} w-[120px] text-right`} title="Demurrage, storage and the like on the Master Job with no invoice yet: no box costs, outside the box's total. Accounts Payable's Expected list accrues them.">
                 Master Job extras
               </th>
               <th className={`${TH} w-[110px] text-right`}>Difference</th>
@@ -187,7 +189,7 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
                 <td className={`${TD} text-right tabular-nums`}>
                   <Money inCurrencies={r.toAccrue === null ? "" : currencyWords(r, "toAccrue")} value={r.toAccrue} strong />
                 </td>
-                {/* Review money minor 3: outside the box's total, and accrued nowhere in the app. */}
+                {/* Review money minor 3: outside the box's total; Accounts Payable's Expected accrues them. */}
                 <td className={`${TD} text-right tabular-nums`}>{extrasWords(r) ? <span className="text-amber-800">{extrasWords(r)}</span> : <span className="text-slate-400">—</span>}</td>
                 <td className={`${TD} text-right tabular-nums ${r.variance && r.variance.czk < 0 ? "!text-emerald-700" : r.variance ? "!text-red-600" : ""}`}>
                   {r.variance ? fmtMoney(r.variance.czk, "CZK", true) : <span className="text-slate-400">—</span>}

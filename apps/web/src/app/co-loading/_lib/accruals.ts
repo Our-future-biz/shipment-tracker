@@ -16,7 +16,8 @@ export const ACCRUAL_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_
 
 export const ACCRUAL_GROUP_LABEL: Record<AccrualGroup, string> = {
   nothing_booked: "Estimated, nothing invoiced",
-  part_booked: "Partly invoiced",
+  // Accounts Payable's Expected accrues the estimates typed on the Master Job and the shipments: such a box still waits for its invoices.
+  part_booked: "Partly invoiced or on AP's Expected",
   incomplete: "Estimate incomplete",
   // Review 2 money minors 1, 2, 3: nothing to accrue by the list's rule, but a person must look - never "for the record".
   to_check: "Invoiced, to check",
@@ -29,13 +30,13 @@ export const ACCRUAL_GROUP_LABEL: Record<AccrualGroup, string> = {
 export const ACCRUAL_GROUP_HINT: Record<AccrualGroup, string> = {
   nothing_booked: "Accrue the estimate: no invoice for the box is on its Master Job or its shipments yet.",
   part_booked:
-    "Accrue the rest: part of the box is invoiced, a cost's invoices are far below its estimate, or part is on Accounts Payable's Expected list. Where no other invoice of a cost will come, tick \"All invoices are in\" on it: nothing more of it is accrued.",
+    "Accrue only what To accrue says: part of the box is invoiced, a cost's invoices are far below its estimate, or its estimates are on Accounts Payable's Expected list, which accrues them - all of them where To accrue is 0. Where no other invoice of a cost will come, tick \"All invoices are in\" on it: nothing more of it is accrued here.",
   incomplete: "What is estimated is invoiced, but a box cost is not set, so what the box costs is not known. Set it, or type 0 where there is none.",
   to_check:
-    "Nothing of the box costs is accrued here, but each needs a person - the remarks say why. Master Job extras with no invoice yet are accrued nowhere in the app: accrue them by hand where they belong to the month. A cost whose invoices could not be set against its estimate, for want of an exchange rate, may still be short. A cost invoiced in full only with a line on a shipment's own Costs may be entered twice.",
+    "Nothing of the box costs is accrued here, but each needs a person - the remarks say why. Master Job extras with no invoice yet are on Accounts Payable's Expected list, which accrues them: do not accrue them again. A cost whose invoices could not be set against its estimate, for want of an exchange rate, may still be short. A cost invoiced in full only with a line on a shipment's own Costs may be entered twice.",
   no_costs: "Nobody has estimated what the box costs: ask for its box costs before the month is closed.",
   not_read: "What is invoiced could not be read: open the sailing's Earnings to try again.",
-  not_sailed: "Nothing is on it and it was never set to Departed, so most likely it did not sail: nothing is accrued. Set it to Departed if it did.",
+  not_sailed: "Nothing is on it and it was never set to Departed, so most likely it did not sail: nothing is accrued here. Set it to Departed if it did. If it did not, delete the estimates left on its Master Job: Accounts Payable's Expected accrues them.",
   differs:
     "Nothing to accrue: the invoices are in, or a manager ticked that all of a cost's invoices are in. The difference from the estimate, of price or of exchange rate, is shown for the record and is never accrued.",
 };
@@ -73,9 +74,9 @@ export const MONTH_OPEN_HINT = "The month is not over: boxes whose day is still 
 export const ACCRUALS_EXPLAINED = [
   "A box is in the month of its tax date: an import box by its arrival (the actual one once its shipments carry it, else the estimated one), an export box by its departure.",
   "One that left with no departure date and no date on its shipments goes by the day it was set to Departed, else its cut-off date.",
-  "Invoiced is what the carrier's and agents' invoices come to: real costs on the sailing's Master Job, or on the shipments' own Costs where the Master Job has no line of that cost - an estimate is not an invoice, and the Master Job's extras (demurrage, storage, …) are not box costs: they are shown apart and accrued nowhere in the app.",
+  "Invoiced is what the carrier's and agents' invoices come to: real costs on the sailing's Master Job, or on the shipments' own Costs where the Master Job has no line of that cost - an estimate is not an invoice, and the Master Job's extras (demurrage, storage, …) are not box costs: they are shown apart, and Accounts Payable's Expected list accrues them.",
   "Origin Costs, Ocean Freight and Destination Costs are each judged by themselves: once one is invoiced nothing of it is accrued, and a difference from its estimate is only shown - unless its invoices are far below the estimate (more than a quarter, or on a box of several containers most of one container's): then one invoice may still be to come, and what it is short by is accrued until it is in - or until a manager ticks \"All invoices are in\" on it, which holds while its invoices stay as they are.",
-  "Estimates on the shipments' own Costs are on Accounts Payable's Expected list, which accrues them: they are taken off here.",
+  "Estimates typed on the sailing's Master Job or on the shipments' own Costs are on Accounts Payable's Expected list, which accrues them: they are taken off here.",
   "CZK at the ČNB rates of the departure day, which value the estimate.",
   "A box stays on every later month's list until it is invoiced in full or its open costs are ticked \"All invoices are in\", so a month's accruals can be reversed and booked again whole.",
   "The list is worked out as things stand today, not as they stood at that month's end, and looks back 24 months.",
@@ -175,11 +176,11 @@ export const invoicesInRequest = (row: Pick<AccrualRow, "sailingId">, cost: Accr
 
 /** What a tick or its Undo did, for the message after it. */
 export const invoicesInDoneWords = (kind: AccrualCost["kind"], confirmed: boolean): string =>
-  confirmed ? `All invoices of ${BOX_COST_WORDS[kind]} are in: nothing more of it is accrued` : `"All invoices are in" of ${BOX_COST_WORDS[kind]} taken back`;
+  confirmed ? `All invoices of ${BOX_COST_WORDS[kind]} are in: nothing more of it is accrued here` : `"All invoices are in" of ${BOX_COST_WORDS[kind]} taken back`;
 
-/** What is asked before the tick: nothing more of the cost is accrued for the sailing, its difference stays shown. */
+/** What is asked before the tick: nothing more of the cost is accrued here for the sailing, its difference stays shown; an estimate still typed for it stays on Accounts Payable's Expected. */
 export const invoicesInConfirmWords = (kind: AccrualCost["kind"], sailingName: string): string =>
-  `Nothing more of ${BOX_COST_WORDS[kind]} is accrued for ${sailingName || "this sailing"}. The difference from its estimate stays shown.`;
+  `Nothing more of ${BOX_COST_WORDS[kind]} is accrued here for ${sailingName || "this sailing"}. The difference from its estimate stays shown. An estimate of it still on the Master Job or a shipment stays on Accounts Payable's Expected: delete it if no invoice will come.`;
 
 /** A cost's tick as the list's remarks and the CSV say it: holding, or lapsed since its invoices changed. */
 function invoicesInRemark(cost: AccrualCost): string {
@@ -256,8 +257,8 @@ export const extrasWords = (row: Pick<AccrualRow, "extrasNotInvoiced">): string 
 
 /**
  * The Master Job's extras still only estimated on the list (Review money minor 3): no box costs, outside every total
- * above, and accrued nowhere in the app - neither here nor on Accounts Payable's Expected list, which holds no Master
- * Job's lines. A sentence for the top of the list; "" when there are none.
+ * above. Accounts Payable's Expected list accrues them, as every Master Job line with no invoice, so they are not to be
+ * accrued by hand as well. A sentence for the top of the list; "" when there are none.
  */
 export function extrasTotalWords(list: Pick<interfaces.MonthAccruals, "rows">): string {
   const rows = list.rows.filter((r) => (r.extrasNotInvoiced ?? []).length > 0);
@@ -265,7 +266,7 @@ export function extrasTotalWords(list: Pick<interfaces.MonthAccruals, "rows">): 
   const sums = new Map<string, number>();
   for (const r of rows) for (const m of r.extrasNotInvoiced) sums.set(m.currency, (sums.get(m.currency) ?? 0) + m.amount);
   const total = moneyList([...sums.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => ({ currency, amount })));
-  return `Master Job extras with no invoice yet (demurrage, storage, …): ${total} on ${rows.length === 1 ? "1 box" : `${rows.length} boxes`}. They are no box costs and are outside the figures above: they are accrued nowhere in the app, so accrue them by hand where they belong to the month.`;
+  return `Master Job extras with no invoice yet (demurrage, storage, …): ${total} on ${rows.length === 1 ? "1 box" : `${rows.length} boxes`}. They are no box costs and are outside the figures above: Accounts Payable's Expected list accrues them, so do not accrue them again.`;
 }
 
 /** What else a row says, in words: how each box cost stands, costs not set, a currency left out, a rate that may move, a stage not moved on, freight maybe entered twice, extras not invoiced. */
@@ -287,7 +288,10 @@ export function accrualRemarks(row: AccrualRow): string[] {
     // Review money minor 1: the Master Job its shipments are on is not read for this box - it is another sailing's, or
     // not all of them are on it - so none is.
     row.masterJobLeftOut === "other_sailing" ? "no Master Job of its own: its shipments are on another sailing's, whose invoices are not read for this box" : "",
-    row.masterJobLeftOut === "not_all" ? "no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box" : "",
+    // Its estimates there are on Accounts Payable's Expected list all the same, and are not taken off here.
+    row.masterJobLeftOut === "not_all"
+      ? "no Master Job of its own, and its shipments are not all on one: no Master Job's invoices are read for this box - its estimates there may be on Accounts Payable's Expected too: check they are not accrued twice"
+      : "",
     // Whose Master Job its shipments are on could not be read just then (Review money minor 1's read failing): not judged.
     row.masterJobLeftOut === "not_read" ? "its Master Job could not be read: open the list again in a moment" : "",
     judged && named("invoiced") ? `invoiced: ${named("invoiced")}` : "",
@@ -304,14 +308,16 @@ export function accrualRemarks(row: AccrualRow): string[] {
       : []),
     // Review 2 money M2: a manager's "All invoices are in" of a cost - who and when - or that its invoices changed since.
     ...(judged ? costs.map(invoicesInRemark) : []),
-    atMasterJob.length > 0 ? `${atMasterJob.join(", ")} not set on the sailing: accrued at the Master Job's estimate` : "",
+    atMasterJob.length > 0 ? `${atMasterJob.join(", ")} not set on the sailing: accrued at the Master Job's estimate on Accounts Payable's Expected` : "",
     row.costsNotSet > 0 ? `${row.costsNotSet === 1 ? "1 cost" : `${row.costsNotSet} costs`} not set` : "",
     row.missingCurrencies.length > 0 ? `${row.missingCurrencies.join(", ")} left out of CZK: no rate` : "",
     row.ratesProvisional ? "rate may still move" : "",
     row.stageBehind ? "stage still not Departed" : "",
     (row.alsoOwn ?? []).length > 0 ? `also on the shipments' own Costs: ${moneyList(row.alsoOwn)} - check it is not entered twice` : "",
-    // Review money minor 3: no box cost, and on no list that accrues: Accounts Payable's Expected list holds no Master Job's lines.
-    (row.extrasNotInvoiced ?? []).length > 0 ? `Master Job extras not invoiced (demurrage, storage, …): ${moneyList(row.extrasNotInvoiced)} - no box costs, outside the box's total and accrued nowhere in the app` : "",
+    // Nothing of the box is open here, yet an estimate of it is still typed: Accounts Payable accrues it until it is invoiced or deleted.
+    (row.group === "differs" || row.group === "to_check") && currencyWords(row, "onExpected") ? `still on Accounts Payable's Expected, which accrues it: ${currencyWords(row, "onExpected")} - delete the estimate if no invoice will come` : "",
+    // Review money minor 3: no box cost. Accounts Payable's Expected list accrues them, as every Master Job line with no invoice.
+    (row.extrasNotInvoiced ?? []).length > 0 ? `Master Job extras not invoiced (demurrage, storage, …): ${moneyList(row.extrasNotInvoiced)} - no box costs, outside the box's total: accrued on Accounts Payable's Expected` : "",
   ].filter(Boolean);
 }
 
@@ -343,7 +349,7 @@ export function accrualCells(list: interfaces.MonthAccruals): string[][] {
     "Invoiced",
     "On AP's Expected",
     "To accrue",
-    "Master Job extras, accrued nowhere",
+    "Master Job extras, on AP's Expected",
     "Sailing to accrue CZK",
     "Sailing difference CZK",
     "Remarks",

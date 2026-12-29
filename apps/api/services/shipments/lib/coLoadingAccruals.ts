@@ -27,10 +27,11 @@ import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
 /**
  * - nothing_booked: nothing of the box is invoiced: accrue the estimate.
  * - part_booked: part of the box is invoiced (or on Accounts Payable's Expected list), or a cost's invoices are far below
- *   its estimate (Review money M1): accrue the rest. Never counted as invoiced in full.
+ *   its estimate (Review money M1): accrue the rest - nothing here where Expected accrues all of it, the box still waiting
+ *   for its invoices. Never counted as invoiced in full.
  * - incomplete: nothing left to accrue of what is estimated, but a box cost is not set: what it costs is not known (Test Council S2-18).
  * - to_check: nothing of the box costs to accrue by the list's rule, but a person must look (Review 2 money): its Master
- *   Job carries extras with no invoice yet, accrued nowhere in the app (minor 3); a cost's invoices could not be set
+ *   Job carries extras with no invoice yet, which Accounts Payable's Expected list accrues (minor 3); a cost's invoices could not be set
  *   against its estimate for want of a rate, so it may be short (minor 2); or a cost is invoiced in full only with a line
  *   on a shipment's own Costs, which may be entered twice (minor 1). Never counted as invoiced in full.
  * - no_costs: no box cost estimated, and nothing on its Master Job or its shipments: somebody must say what the box costs.
@@ -130,7 +131,7 @@ export interface AccrualRow {
   ratesProvisional: boolean;
   /** What the carrier's and agents' invoices come to of the box's costs, at the estimate's rates; null when not read. */
   booked: EarningsAmount | null;
-  /** The shipments' own estimates of the box's costs, which Accounts Payable's Expected list accrues: taken off what is to accrue here. null when not read. */
+  /** The estimates of the box's costs typed on its Master Job and on the shipments' own Costs, which Accounts Payable's Expected list accrues: taken off what is to accrue here. null when not read. */
   onExpected: EarningsAmount | null;
   /** What is to accrue, in CZK and EUR at the estimate's rates; null where nothing is judged. */
   toAccrue: EarningsAmount | null;
@@ -139,8 +140,8 @@ export interface AccrualRow {
   /** The invoiced costs' difference from their estimate, at the estimate's rates: price, never accrued; null when there is none to say. */
   variance: EarningsAmount | null;
   /**
-   * How each box cost stands: invoiced, partly, not yet, not set - whether it is accrued at the Master Job's estimate for
-   * want of one on the sailing, and whether its invoices are far below its estimate (`short`, by `shortBy`; Review money
+   * How each box cost stands: invoiced, partly, not yet, not set - whether only the Master Job has an estimate of it, which
+   * Accounts Payable's Expected list accrues (`accruedAtMasterJob`), and whether its invoices are far below its estimate (`short`, by `shortBy`; Review money
    * M1): a Master Job's lines name no container and a cost may have several suppliers, so one container's invoice, or one
    * supplier's, may be all that is in. Such a cost is partly invoiced: what it is short by is to accrue. `ownInvoiced`: a
    * house's invoiced own lines that count toward its invoices (Review 2 money minor 1); `unvalued`: its invoices could not
@@ -162,8 +163,8 @@ export interface AccrualRow {
   alsoOwn: MoneyIn[];
   /**
    * The Master Job's extras (demurrage, storage, …) with no invoice yet: no part of the box costs, outside every figure
-   * above, and accrued nowhere in the app - Accounts Payable's Expected list holds no Master Job's lines (Review money
-   * minor 3). A box invoiced in full that has some is listed to be checked (Review 2 money minor 3).
+   * above (Review money minor 3). Accounts Payable's Expected list accrues them, as every Master Job line with no invoice
+   * (since 24 Dec 2026). A box invoiced in full that has some is listed to be checked (Review 2 money minor 3).
    */
   extrasNotInvoiced: MoneyIn[];
   /**
@@ -360,9 +361,14 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   // Review money M1: a cost invoiced far below its estimate is not invoiced in full, though Accounts Payable's Expected
   // list may accrue all that is left of it: the box needs a look until the last invoice is in.
   const short = costs.some((c) => c.shortBy.length > 0);
+  // A cost with no invoice whose estimate Accounts Payable's Expected list accrues in full: nothing is to accrue here, but
+  // no invoice is in - the box waits on the list for it, and is never counted as invoiced in full.
+  // Expected lists no estimate of 0.
+  const expected = (c: BoxCostBooking) => c.onExpected.some((m) => m.amount > 0);
+  const waiting = costs.some((c) => c.state !== "invoiced" && expected(c));
   const notSet = costs.some((c) => c.notSet.length > 0 || c.state === "not_set");
   // Review 2 money: nothing of the box costs is to accrue by the rule, yet a person must look - the Master Job's extras
-  // with no invoice are accrued nowhere in the app (minor 3); a cost that could not be valued may be short (minor 2); a
+  // still wait for their invoices (minor 3); a cost that could not be valued may be short (minor 2); a
   // cost invoiced in full only with a house's own line may be entered twice (minor 1) - until a manager, having looked,
   // ticks "All invoices are in" with those invoices: the tick, while it holds, settles that look. Such a box is never
   // dropped otherwise.
@@ -378,7 +384,7 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   if (boxNeverSailed(s.stage, e.totals.shipments)) group = "not_sailed";
   else if (!read) group = "not_read";
   else if (!e.boxCosts.set && costs.every((c) => c.source === "none")) group = "no_costs";
-  else if (toAccrue || short) group = costs.some((c) => c.state === "invoiced" || c.state === "part" || c.onExpected.length > 0) ? "part_booked" : "nothing_booked";
+  else if (toAccrue || short || waiting) group = costs.some((c) => c.state === "invoiced" || c.state === "part" || expected(c)) ? "part_booked" : "nothing_booked";
   // A cost not set is accrued nowhere: the box stays on the list, whatever is invoiced (Test Council S2-18).
   else if (notSet) group = "incomplete";
   else if (toCheck) group = "to_check";
