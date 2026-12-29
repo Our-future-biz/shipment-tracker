@@ -4172,10 +4172,11 @@ export namespace shipments {
 
         /**
          * Accepts an agent's booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo.
+         * `notes`: what could not be written with it.
          */
-        public async coLoadingAgentBookingAccept(id: string, params: { expected: string; reason?: string }): Promise<{ shipmentId: string; jobNumber: string }> {
+        public async coLoadingAgentBookingAccept(id: string, params: { expected: string; reason?: string }): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-bookings/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
-            return await resp.json() as { shipmentId: string; jobNumber: string }
+            return await resp.json() as { shipmentId: string; jobNumber: string; notes: string[] }
         }
 
         /**

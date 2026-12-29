@@ -13,6 +13,7 @@ import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookings } from "../repositories/coLoadingAgentBooking.repository";
 import { coLoadingSailingRepository as sailings } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
+import { backInBox } from "./coLoadingRoll.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { inBox } from "./coLoadingWaiting";
@@ -78,8 +79,11 @@ class CoLoadingBookingDecisionService {
     return rows.map((r) => ({ sailingId: r.sailingId, serviceId: r.serviceId, sailing: [r.vessel, r.voyage].filter(Boolean).join(" "), service: r.service, waiting: r.waiting, since: r.since.toISOString() }));
   }
 
-  /** Accepts a booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo, as for a shipment linked then. */
-  async accept(id: string, expected: string, reason: string | undefined, actor: Actor): Promise<{ shipmentId: string; jobNumber: string }> {
+  /**
+   * Accepts a booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo, as for a
+   * shipment linked then. `notes`: what could not be written with it, each a sentence; the booking is accepted either way.
+   */
+  async accept(id: string, expected: string, reason: string | undefined, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
     const { companyID: companyId, userID } = actor;
     const booking = await this.found(id, companyId);
     const sailing = await sailings.get(booking.sailingId, companyId);
@@ -99,12 +103,15 @@ class CoLoadingBookingDecisionService {
     };
 
     let shipment: { id: string; jobNumber: string };
+    let behind: { id: string; jobNumber: string }[] = [];
     if (booking.shipmentId) {
       const [[named], [on]] = await Promise.all([sailings.shipmentsToLink([booking.shipmentId], companyId), sailings.sailingsOf([booking.shipmentId], companyId)]);
       if (!named) throw APIError.failedPrecondition("The shipment this booking names was deleted: the booking can only be refused.");
       const refusal = linkRefusal({ ...named, onSailing: on ? { id: on.sailingId, name: [on.vessel, on.voyage].filter(Boolean).join(" ") } : null }, service.serviceName, sailing.id, service.mode, service.direction);
       if (refusal) throw APIError.failedPrecondition(refusal);
       shipment = { id: named.id, jobNumber: named.jobNumber };
+      // One left behind of its Master Job is in the box again, as when it is linked by hand (coLoadingRoll link).
+      behind = await sailings.leftBehindAmong([named.id], companyId);
       await db.transaction(async (tx) => taken(tx, await held(tx), shipment));
     } else {
       const values = shipmentOfBooking({ ...booking, weightKg: Number(booking.weightKg), volumeCbm: Number(booking.volumeCbm) }, service, sailing);
@@ -128,7 +135,9 @@ class CoLoadingBookingDecisionService {
       if (booking.charges.length > 0) await deliverShipmentPushes(shipment.id);
     }
     await coLoadingSailingService.boxTouched(sailing.id, companyId, [shipment.id]);
-    return { shipmentId: shipment.id, jobNumber: shipment.jobNumber };
+    const notes: string[] = [];
+    await backInBox(behind, actor, notes);
+    return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, notes };
   }
 
   /** Refuses a booking with the reason, kept with the booking: it leaves the box. At any stage, as it frees its room. */

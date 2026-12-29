@@ -331,7 +331,7 @@ async function lateDeparture(sailing: CoLoadingSailingRecord, shipments: readonl
  * the Master Job's vessel, voyage, ATD and ATA at once (masterJobService.giveBoxFacts). One that can't is named with why;
  * the mark, link or move stands. The ids of those that have them now.
  */
-async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
+export async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
   const given = new Set<string>();
   if (before.length === 0) return given;
   const notGiven = (jobs: string, why: string) => notes.push(`${jobs}: the vessel, voyage, ATD and ATA of the Master Job were not written - ${why.replace(/\.$/, "")}.`);

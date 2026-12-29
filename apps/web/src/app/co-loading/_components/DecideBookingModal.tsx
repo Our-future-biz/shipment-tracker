@@ -15,7 +15,7 @@ interface DecideBookingModalProps {
   asked: { booking: interfaces.AgentBookingToDecide; answer: "accept" | "refuse" } | null;
   sailing: { stage?: string | null };
   onClose: () => void;
-  onAccepted: (made: { shipmentId: string; jobNumber: string }) => void;
+  onAccepted: (made: { shipmentId: string; jobNumber: string; notes: string[] }) => void;
 }
 
 // Accept or refuse a handling agent's booking. It is answered as it is shown here: one the agent changed meanwhile is

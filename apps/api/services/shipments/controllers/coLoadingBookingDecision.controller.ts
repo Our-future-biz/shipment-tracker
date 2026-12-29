@@ -27,7 +27,7 @@ export interface AgentBookingAcceptRequest {
 
 export const coLoadingAgentBookingAccept = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-bookings/:id/accept" },
-  async ({ id, expected, reason }: AgentBookingAcceptRequest): Promise<{ shipmentId: string; jobNumber: string }> => coLoadingBookingDecisionService.accept(id, expected, reason, getAuthData()!),
+  async ({ id, expected, reason }: AgentBookingAcceptRequest): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> => coLoadingBookingDecisionService.accept(id, expected, reason, getAuthData()!),
 );
 
 export const coLoadingAgentBookingRefuse = api(

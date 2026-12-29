@@ -28,7 +28,7 @@ interface AgentBookingsCardProps {
 export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardProps) {
   const { bookings, isError, error, refetch } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
-  const [made, setMade] = useState<{ shipmentId: string; jobNumber: string } | null>(null);
+  const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const left = stageHasLeft(sailing);
   const noAccept = serviceClosed ? "The service is closed: a booking can only be refused." : left ? "The sailing has left: a booking can only be refused." : null;
 
@@ -52,6 +52,11 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
             {made.jobNumber}
           </Link>
           , in the box now.
+          {made.notes.map((note) => (
+            <span key={note} className="mt-1 block text-amber-700">
+              {note}
+            </span>
+          ))}
         </p>
       )}
       {bookings.length > 0 && (
