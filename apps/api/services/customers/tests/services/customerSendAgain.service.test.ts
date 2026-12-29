@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 const { outbox, customers, deliver } = vi.hoisted(() => ({
-  outbox: { failedOfCustomer: vi.fn(), requeueFailed: vi.fn() },
+  outbox: { failedOfCustomer: vi.fn(), requeueFailed: vi.fn(), anyWaiting: vi.fn() },
   customers: { getByIdForCompany: vi.fn() },
   deliver: vi.fn(async () => ({ sent: 0, retry: 0, failed: 0 })),
 }));
@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   customers.getByIdForCompany.mockResolvedValue({ id: ALFA, companyId: COMPANY });
   outbox.failedOfCustomer.mockResolvedValue([]);
+  outbox.anyWaiting.mockResolvedValue(false);
   outbox.requeueFailed.mockImplementation(async (_c: string, ids: string[]) => ids.map((id) => ({ id })));
 });
 
@@ -64,7 +65,7 @@ describe("sending the failed changes again", () => {
 
   it("requeues only this customer's failed rows of the signed-in company, then publishes them at once", async () => {
     outbox.failedOfCustomer.mockResolvedValueOnce([failed("o1"), contact("o2", "Petr Masák")]).mockResolvedValueOnce([]);
-    await expect(sendCustomerEventsAgain(manager, ALFA)).resolves.toEqual({ requeued: 2, unsent: null });
+    await expect(sendCustomerEventsAgain(manager, ALFA)).resolves.toEqual({ requeued: 2, unsent: null, stillWaiting: false });
     expect(customers.getByIdForCompany).toHaveBeenCalledWith(ALFA, COMPANY);
     expect(outbox.failedOfCustomer.mock.calls).toEqual([[COMPANY, ALFA], [COMPANY, ALFA]]);
     // Published events have no acting user to replace.
@@ -75,7 +76,15 @@ describe("sending the failed changes again", () => {
 
   it("answers with what is still failed afterwards", async () => {
     outbox.failedOfCustomer.mockResolvedValueOnce([failed("o1")]).mockResolvedValueOnce([failed("o1")]);
-    await expect(sendCustomerEventsAgain(manager, ALFA)).resolves.toEqual({ requeued: 1, unsent: { count: 1, what: ["company name and account type"], lastError: ERROR } });
+    await expect(sendCustomerEventsAgain(manager, ALFA)).resolves.toEqual({ requeued: 1, unsent: { count: 1, what: ["company name and account type"], lastError: ERROR }, stillWaiting: false });
+  });
+
+  it("says when what was sent again did not go out yet (messaging still down), asked after the try", async () => {
+    outbox.failedOfCustomer.mockResolvedValueOnce([failed("o1")]).mockResolvedValueOnce([]);
+    outbox.anyWaiting.mockResolvedValue(true);
+    await expect(sendCustomerEventsAgain(manager, ALFA)).resolves.toEqual({ requeued: 1, unsent: null, stillWaiting: true });
+    expect(outbox.anyWaiting).toHaveBeenCalledWith(COMPANY, ["o1"]);
+    expect(deliver.mock.invocationCallOrder[0]).toBeLessThan(outbox.anyWaiting.mock.invocationCallOrder[0]!);
   });
 
   it("refuses a customer of another company, and one with nothing failed", async () => {

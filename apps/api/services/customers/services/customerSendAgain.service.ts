@@ -39,9 +39,10 @@ export async function customerUnsent(companyId: string, customerId: string, role
 
 /**
  * Publishes the failed changes of the company and its contacts again: back to pending with a fresh count,
- * then sent straight away. Managers only. Returns how many and what is still failed afterwards.
+ * then sent straight away. Managers only. Returns how many, what is still failed afterwards, and whether any of
+ * them did not go out yet (messaging still down): those are tried again by themselves.
  */
-export async function sendCustomerEventsAgain(actor: Actor, customerId: string): Promise<{ requeued: number; unsent: CustomerUnsent | null }> {
+export async function sendCustomerEventsAgain(actor: Actor, customerId: string): Promise<{ requeued: number; unsent: CustomerUnsent | null; stillWaiting: boolean }> {
   if (!canManageSales(actor.role)) throw APIError.permissionDenied(MANAGERS_ONLY);
   const companyId = actor.companyID;
   if (!(await customerRepository.getByIdForCompany(customerId, companyId))) throw APIError.notFound("Customer not found");
@@ -51,5 +52,9 @@ export async function sendCustomerEventsAgain(actor: Actor, customerId: string):
   const requeued = await customerEventOutboxRepository.requeueFailed(companyId, failed.map((r) => r.id), null);
   log.info("customers: failed changes sent again", { companyId, customerId, requeued: requeued.length, byUserId: actor.userID });
   await deliverCustomerEvents(customerId);
-  return { requeued: requeued.length, unsent: unsentState(await customerEventOutboxRepository.failedOfCustomer(companyId, customerId)) };
+  const [stillFailed, stillWaiting] = await Promise.all([
+    customerEventOutboxRepository.failedOfCustomer(companyId, customerId),
+    customerEventOutboxRepository.anyWaiting(companyId, requeued.map((r) => r.id)),
+  ]);
+  return { requeued: requeued.length, unsent: unsentState(stillFailed), stillWaiting };
 }

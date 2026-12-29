@@ -65,6 +65,14 @@ describe.skipIf(!process.env.CUSTOMERS_DB_TESTS)("a customer's change events", (
       expect(requeued.map((r) => [r.status, r.attempts, r.lastError])).toEqual([["pending", 0, ""]]);
       const rows = await db.select().from(outbox).where(inArray(outbox.customerId, [alfa!.id, beta!.id]));
       expect(rows.map((r) => [r.customerId === alfa!.id ? "Alfa" : "Beta", r.status]).sort()).toEqual([["Alfa", "pending"], ["Beta", "failed"]]);
+      // Waiting until it goes out; seen by its own company only.
+      const ids = requeued.map((r) => r.id);
+      expect(await customerEventOutboxRepository.anyWaiting(company, ids)).toBe(true);
+      expect(await customerEventOutboxRepository.anyWaiting(stranger, ids)).toBe(false);
+      const [again] = await customerEventOutboxRepository.claimDue(10, alfa!.id);
+      await customerEventOutboxRepository.markSent(again!.id, again!.attempts);
+      expect(await customerEventOutboxRepository.anyWaiting(company, ids)).toBe(false);
+      expect(await customerEventOutboxRepository.anyWaiting(company, [])).toBe(false);
     } finally {
       await db.delete(outbox).where(eq(outbox.companyId, company));
       await db.delete(customerTable).where(eq(customerTable.companyId, company));

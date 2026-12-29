@@ -6,8 +6,7 @@ import type { ColumnsType } from "antd/es/table";
 import { KPI_TILE_CLASS } from "@/components/KpiTile";
 import { SectionCard } from "@/components/SectionCard";
 import { KPI_VALUE, LABEL_TEXT, LINK } from "@/styles/ui";
-import type { CustomerItem } from "@/hooks/useCustomers";
-import { useSupplierCosts } from "@/hooks/useSupplierCosts";
+import type { useSupplierCosts } from "@/hooks/useSupplierCosts";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
@@ -16,7 +15,11 @@ import { EMPTY_CELL, TABLE_PAGINATION } from "../../_lib/customerTable";
 
 // The server says whether a haulier's Trucking invoices are included (E12; Council Review 5, C-1).
 interface SupplierOwedCardProps {
-  customer: CustomerItem;
+  /**
+   * Read by the page, which shows this card by it. Never read here: a card shown because the read failed would
+   * start it again by appearing, be taken away while it runs, and appear again when it fails, without end.
+   */
+  supplierCosts: ReturnType<typeof useSupplierCosts>;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -30,8 +33,8 @@ const dayOf = (r: OwedItem) => formatDate(r.source === "cost" ? businessDayOf(r.
 // is expected (no invoice yet) and what came before payments were noted here, each apart and not counted.
 // Lines that only name it as typed text are named, not counted. Everyone who sees the supplier's page sees
 // it; nothing is netted or converted, and figures without VAT are never added to those with it.
-export function SupplierOwedCard({ customer }: SupplierOwedCardProps) {
-  const { costs, isLoading, isError } = useSupplierCosts(customer.id);
+export function SupplierOwedCard({ supplierCosts }: SupplierOwedCardProps) {
+  const { costs, isLoading, isError } = supplierCosts;
   const owed = supplierOwed(costs);
   const withInvoices = owed.haulierInvoices === "included";
   const nothing = !isLoading && !owed.owed.length && !owed.expected.length && !owed.untracked.length;

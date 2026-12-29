@@ -37,6 +37,16 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
   const [keepLastFree, setKeepLastFree] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
+  // What is read next is changed: what was said about the one before no longer holds.
+  const changeFile = (next: File | null) => {
+    setFile(next);
+    setError(null);
+  };
+  const changeText = (next: string) => {
+    setText(next);
+    setError(null);
+  };
+
   const show = (preview: ReadNotice) => {
     setRead(preview);
     // The notice of another job is looked at first, not kept by a click.
@@ -114,7 +124,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
             <p className={`${HINT} m-0`}>An arrival notice, a delay or schedule change, a terminal&apos;s or airline&apos;s message. Nothing is kept until you have looked it over.</p>
             <div>
               <label htmlFor="notice-text" className={LABEL_TEXT}>Paste the message</label>
-              <Input.TextArea id="notice-text" className="mt-1" rows={7} maxLength={MAX_TEXT} disabled={!!file} value={text} onChange={(e) => setText(e.target.value)} />
+              <Input.TextArea id="notice-text" className="mt-1" rows={7} maxLength={MAX_TEXT} disabled={!!file} value={text} onChange={(e) => changeText(e.target.value)} />
               {!file && text.trim() && text.trim().length < MIN_TEXT && <p className={`${HINT} m-0 mt-1`}>Paste the whole message: at least {MIN_TEXT} characters.</p>}
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -128,7 +138,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
                     const chosen = e.target.files?.[0] ?? null;
                     // A picture larger than the AI reads is said here, not uploaded and read for nothing.
                     if (chosen && tooLargeForAi(chosen)) setError(AI_PICTURE_TOO_LARGE);
-                    else setFile(chosen);
+                    else changeFile(chosen);
                     e.target.value = "";
                   }}
                 />
@@ -136,7 +146,7 @@ export function ReadNoticeModal({ shipment, onClose }: { shipment: ShipmentItem;
               {file && (
                 <span className={HINT}>
                   {file.name} · {formatFileSize(file.size)} ·{" "}
-                  <button type="button" onClick={() => setFile(null)} className={`${LINK} cursor-pointer bg-transparent border-none p-0 text-[12px]`}>
+                  <button type="button" onClick={() => changeFile(null)} className={`${LINK} cursor-pointer bg-transparent border-none p-0 text-[12px]`}>
                     Remove
                   </button>
                 </span>

@@ -295,6 +295,14 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
   // A colleague's version the last save was refused over, with the server's words, shown until the author keeps
   // their own text over it or takes it. Save waits for that choice.
   const [conflict, setConflict] = useState<{ current: NoticeVersion; message: string } | null>(null);
+  // Save is pressed at the end of a long notice, and what stops it stands above the form: brought into view. The
+  // focus goes there too, as Save is off now; lost to the page, Esc would no longer close the dialog.
+  const dialogTop = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!conflict) return;
+    dialogTop.current?.scrollIntoView({ block: "start" });
+    dialogTop.current?.focus({ preventScroll: true });
+  }, [conflict]);
   // Either way the next save is made over that version, which the author has now seen: never over one unseen. Keep
   // mine keeps only what the author changed since the dialog opened (or last stood), and takes theirs for the rest.
   const resolve = (choice: "mine" | "theirs") => {
@@ -303,6 +311,8 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
     version.current = next.version;
     setSaved(next.stored);
     form.setFieldsValue(next.form);
+    // The button just pressed goes away with the question: the focus stays in the dialog.
+    dialogTop.current?.focus({ preventScroll: true });
     setConflict(null);
   };
 
@@ -578,6 +588,8 @@ export function NoticePostModal({ target, onClose, onCreate, onUpdate, onAddAtta
       width={600}
       destroyOnHidden
     >
+      {/* Where the focus goes when a colleague's version is shown, and once it is chosen over or taken. */}
+      <div ref={dialogTop} tabIndex={-1} className="outline-none scroll-mt-4" />
       {conflict && (
         <Alert
           type="warning"

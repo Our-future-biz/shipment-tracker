@@ -294,6 +294,15 @@ describe("convertRail", () => {
     expect(formatted.findings).toEqual([expect.objectContaining({ level: "error", code: "price_currency", column: "E" })]);
   });
 
+  it("advises to change the tariff's currency only to one a tariff may be in", () => {
+    const fixFor = (price: string) => codesOf({ 4: { ...ROW_OK, E: price } }).findings.find((f) => f.code === "price_currency")?.message;
+    expect(fixFor("800 USD")).toContain("set the tariff's currency to USD");
+    for (const code of ["BGN", "AED"]) {
+      expect(fixFor(`500 ${code}`)).toContain(`the app can't convert ${code}`);
+      expect(fixFor(`500 ${code}`)).not.toContain("set the tariff's currency");
+    }
+  });
+
   it("reads a country by its name or code, takes the default only for an empty cell and stops an unknown one", () => {
     const { rows, findings } = codesOf({
       4: { ...ROW_OK, A: "Slovensko" },

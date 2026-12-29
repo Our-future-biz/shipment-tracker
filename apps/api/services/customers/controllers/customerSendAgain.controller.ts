@@ -12,6 +12,8 @@ interface CustomerSendAgainResponse {
   requeued: number;
   /** What is still failed afterwards; null when nothing */
   unsent: CustomerUnsent | null;
+  /** Some of them did not go out yet and are tried again by themselves */
+  stillWaiting: boolean;
 }
 
 // Managers: "Send again" for the changes of a company and its contacts that could not be passed on for good

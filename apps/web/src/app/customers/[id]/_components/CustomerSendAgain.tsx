@@ -4,6 +4,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useCustomerUnsent } from "@/hooks/useSendAgain";
 import { BTN, BTN_SM } from "@/styles/ui";
+import { sentAgainNote } from "../../_lib/sentAgainNote";
 
 interface CustomerSendAgainProps {
   customerId: string;
@@ -20,7 +21,10 @@ export const CustomerSendAgain = ({ customerId }: CustomerSendAgainProps) => {
   const handleSendAgain = () =>
     sendAgain
       .mutateAsync()
-      .then((res) => (res.unsent ? toast.error("Still not sent — see the reason") : toast.success("Sent again")))
+      .then((res) => {
+        const { tone, text } = sentAgainNote(res);
+        toast[tone](text);
+      })
       .catch((e: unknown) => toast.error(`Send again: ${apiErrorMessage(e)}`));
 
   return (

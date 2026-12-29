@@ -11001,6 +11001,11 @@ export namespace controllers {
          * What is still failed afterwards; null when nothing
          */
         unsent: interfaces.CustomerUnsent | null
+
+        /**
+         * Some of them did not go out yet and are tried again by themselves
+         */
+        stillWaiting: boolean
     }
 
     export interface CustomerListMoneyResponse {

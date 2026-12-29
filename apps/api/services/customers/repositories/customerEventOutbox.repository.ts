@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { customerEventOutboxTable, type CustomerEventOutboxRecord } from "../schemas/customerEventOutbox.schema";
 import type { ContactRecord } from "../schemas/contact.schema";
@@ -65,6 +65,17 @@ class CustomerEventOutboxRepository extends OutboxRepository<typeof customerEven
   /** The events of a customer and of its contacts that failed for good, oldest first ("Send again"). */
   async failedOfCustomer(companyId: string, customerId: string): Promise<CustomerEventOutboxRecord[]> {
     return this.failedWhere(companyId, eq(o.customerId, customerId));
+  }
+
+  /** Whether any of these events is still to be sent (sent again, but messaging is still down). */
+  async anyWaiting(companyId: string, ids: string[]): Promise<boolean> {
+    if (!ids.length) return false;
+    const [row] = await db
+      .select({ id: o.id })
+      .from(o)
+      .where(and(eq(o.companyId, companyId), inArray(o.id, ids), eq(o.status, "pending"), isNull(o.deletedAt)))
+      .limit(1);
+    return !!row;
   }
 }
 

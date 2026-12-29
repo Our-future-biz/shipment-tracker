@@ -151,4 +151,13 @@ describe("a notice a colleague changed while it was open here (review of system-
     expect(source).toMatch(/resolve\("mine"\)/);
     expect(source).toMatch(/resolve\("theirs"\)/);
   });
+
+  it("brings their version into view, and keeps the focus in the dialog before and after the choice (NEW-09-1, NEW-09-3)", () => {
+    const shown = source.slice(source.indexOf("if (!conflict) return;\n    dialogTop"), source.indexOf("}, [conflict]);"));
+    expect(shown).toContain('scrollIntoView({ block: "start" })');
+    expect(shown).toContain("focus({ preventScroll: true })");
+    const resolve = source.slice(source.indexOf("const resolve = "), source.indexOf("};", source.indexOf("const resolve = ")));
+    expect(resolve).toMatch(/dialogTop\.current\?\.focus\(\{ preventScroll: true \}\);\s*setConflict\(null\)/);
+    expect(source.indexOf("<div ref={dialogTop} tabIndex={-1}")).toBeLessThan(source.indexOf("{conflict && ("));
+  });
 });

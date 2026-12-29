@@ -1,6 +1,6 @@
 import { isRealYmd } from "../../../lib/businessDate";
 import type { ColumnLetter, FindingLevel, RailBand, RailLayout, RailRateRow, TariffFinding } from "../interfaces/interfaces";
-import { priceCurrency, splitPrice } from "./cellCurrency";
+import { isTariffCurrency, priceCurrency, splitPrice } from "./cellCurrency";
 import { readInlandCountry } from "./countryNames";
 import { type CellValue, type Sheet, cellText, isErrorCell } from "./sheet";
 import { roundCents } from "./money";
@@ -283,7 +283,9 @@ export function convertRail(sheet: Sheet, layout: RailLayout): { rows: RailRateR
         prices[codes[i]!] ??= p.amount;
         const currency = priceCurrency(sheet, rowNo, column);
         if (currency && currency !== layout.currency) {
-          const fix = `set the tariff's currency to ${currency} if all its prices are in it, or correct the file`;
+          const fix = isTariffCurrency(currency)
+            ? `set the tariff's currency to ${currency} if all its prices are in it, or correct the file`
+            : `the app can't convert ${currency}, so no tariff can be in it; correct the file`;
           found.add("error", "price_currency", `Prices in ${bandName(band)} are in ${currency}, but the tariff is in ${layout.currency}: ${fix}.`, rowNo, column);
         }
         const reading = ambiguousReading(cells[column], usual);

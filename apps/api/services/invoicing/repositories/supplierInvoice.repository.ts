@@ -665,6 +665,8 @@ class SupplierInvoiceRepository {
 
   async addEvent(tx: Tx | typeof db, companyId: string, invoiceId: string, e: EventInput): Promise<void> {
     await tx.insert(ev).values({
+      // clock_timestamp(), not the transaction's now(): a write that waited for another one's lock would stand before it.
+      createdAt: sql`clock_timestamp()`,
       companyId,
       invoiceId,
       action: e.action,

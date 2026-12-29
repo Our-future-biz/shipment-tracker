@@ -51,8 +51,8 @@ export function CustomerDetailContent() {
   const detailTabs = CUSTOMER_DETAIL_TABS.filter((t) => !supplierOnly || (t.key !== "shipments" && t.key !== "quotes"));
   const activeTab = detailTabs.some((t) => t.key === tabKey) ? tabKey : DEFAULT_TAB;
   // What we owe, also after the Haulier role was taken off (owedCardsShown).
-  const { costs, isError: costsNotRead } = useSupplierCosts(id, { enabled: activeTab === "finance" });
-  const owedCards = owedCardsShown(customer?.roles ?? [], costs, costsNotRead);
+  const supplierCosts = useSupplierCosts(id, { enabled: activeTab === "finance" });
+  const owedCards = owedCardsShown(customer?.roles ?? [], supplierCosts.costs, supplierCosts.isError);
 
   const handleSelectTab = (key: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -113,7 +113,7 @@ export function CustomerDetailContent() {
         {activeTab === "finance" && (
           <div className="space-y-5">
             {hasSupplierRole(customer.roles) && <SupplierTermsCard key={customer.id} customer={customer} />}
-            {owedCards.owed && <SupplierOwedCard customer={customer} />}
+            {owedCards.owed && <SupplierOwedCard supplierCosts={supplierCosts} />}
             {owedCards.haulierInvoices && <CustomerHaulierInvoicesCard customerId={id} />}
             {(!supplierOnly || hasSalesInvoices) && <FinanceTab customerId={id} onSelectTab={handleSelectTab} />}
           </div>

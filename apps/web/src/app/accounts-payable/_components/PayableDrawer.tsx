@@ -76,8 +76,9 @@ function DocumentLink({ document, state }: { document: NonNullable<PayableInvoic
   const source = { fileName: file.fileName || document.name, contentUrl: file.contentUrl, fileType: file.fileType, refreshUrl: state.freshUrl };
   return (
     <>
-      {/* The app's preview, its link renewed when it has expired; a middle-click opens the file from the API. */}
-      <a href={apiFileUrl(file.contentUrl)} onClick={preview.previewOnClick(source)} className={`inline-flex items-center gap-1.5 font-medium ${LINK}`}>
+      {/* The app's preview, its link renewed when it has expired; a middle-click opens the file from the API.
+          The target tells the unsaved-changes guard that this page is not left. */}
+      <a href={apiFileUrl(file.contentUrl)} target="_blank" rel="noreferrer" onClick={preview.previewOnClick(source)} className={`inline-flex items-center gap-1.5 font-medium ${LINK}`}>
         <FileTextOutlined />
         {file.fileName || document.name}
       </a>

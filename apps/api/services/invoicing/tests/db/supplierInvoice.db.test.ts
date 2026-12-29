@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 // Accounts Payable's repository against the invoicing database: how lines are matched to supplier invoices, the
 // payment on the lines, a refusal taking them off and a supplier linked - the SQL the service tests stand in for.
@@ -505,6 +505,23 @@ describe("an invoice put right on its lines", () => {
     expect(await repo.otherLines(a, id, l.id)).toBe(false);
     await masterLine(a, { invoiceNumber: "FV-1", supplierInvoiceId: id });
     expect(await repo.otherLines(a, id, l.id)).toBe(true);
+  });
+});
+
+describe("the history of an invoice two people work on at once", () => {
+  it("stands in the order things happened, also when a line's write waited for the approval", async () => {
+    const a = randomUUID();
+    const l = await costLine(a, { invoiceNumber: "OR-1" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const id = (await line(l.id)).supplierInvoiceId!;
+    // The line's write starts first, the approval lands before it gets to the invoice.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select now()`);
+      await repo.decide(a, await invoice(id), { status: "approved" }, { action: "approved", fromStatus: "booked", toStatus: "approved" });
+      await repo.decide(a, await invoice(id), { status: "booked" }, { action: "line_changed", fromStatus: "approved", toStatus: "booked" }, undefined, tx);
+    });
+    expect((await repo.events(a, id)).map((e) => e.action)).toEqual(["line_changed", "approved", "booked"]);
+    expect(await repo.approvalUndone(a, id)).toBe(true);
   });
 });
 
