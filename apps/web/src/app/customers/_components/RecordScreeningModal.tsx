@@ -91,7 +91,8 @@ export function RecordScreeningModal({
       }
     >
       <div className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1.5">
+        {/* A div, not a label: a click on a label's caption picks the group's first radio, "Clear". */}
+        <div className="flex flex-col gap-1.5">
           <span className={LABEL_TEXT}>What it found</span>
           <Radio.Group
             aria-label="What the screening found"
@@ -102,7 +103,7 @@ export function RecordScreeningModal({
             }}
             options={SCREENING_RESULTS.map((r) => ({ value: r, label: SCREENING_RESULT_LABEL[r], disabled: r === "clear" && wasHit && !isManager }))}
           />
-        </label>
+        </div>
         {wasHit && (
           <p className={`${HINT} m-0`}>
             Its last screening found {current === "match" ? "a match" : "a possible match"}.{" "}
