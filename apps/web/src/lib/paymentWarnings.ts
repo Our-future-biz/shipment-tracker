@@ -23,9 +23,9 @@ export interface ReleaseCheckFacts {
   prepaymentNothingPriced?: boolean;
 }
 
-/** What the job's removal from a master job does to its costs and values (fault 91), in both dialogs that ask it. */
-export const UNLINK_DESCRIPTION =
-  "The shipment keeps its own colli, weight and volume and the values it got from the master job; the master job's containers are taken off it. Its share of the master job's costs is taken off its Buying - when the shipment is already billed, only once its invoice is credited.";
+/** What the job's removal from a master job does to its costs and values (fault 91), in both dialogs that ask it. A Full Load shipment's containers are its own and stay. */
+export const unlinkDescription = (fullLoad: boolean): string =>
+  `The shipment keeps its own colli, weight and volume and the values it got from the master job; ${fullLoad ? "it is Full Load, so its containers stay on it" : "the master job's containers are taken off it"}. Its share of the master job's costs is taken off its Buying - when the shipment is already billed, only once its invoice is credited.`;
 
 /** A customer's limit and what it owes (D21), as the server answers it. */
 export interface CreditFacts {

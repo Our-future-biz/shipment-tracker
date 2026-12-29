@@ -1200,6 +1200,7 @@ export const ShipmentsTable = ({
           </Popover>
           <ColumnPicker
             visible={visible}
+            leadColumn={leadColumn}
             onChange={setVisible}
             templates={templates}
             activeTemplateId={activeTemplateId}

@@ -126,6 +126,20 @@ function BoxCosts({
   const several = box.containers.length > 1;
   const rate = boxRateWords(box, formatDate, closed);
   const edited = box.containers.find((c) => c.containerNo === editing) ?? null;
+  // The main action while this container has no costs; a plain "Change costs" once it has.
+  const setButton = (c: SailingBoxCosts["containers"][number]) => {
+    const priced = c.lines.some((l) => l.amount !== null);
+    return (
+      <button
+        type="button"
+        className={priced ? BTN : BTN_PRIMARY}
+        onClick={() => setEditing(c.containerNo)}
+        aria-label={several ? `Set the costs of container ${c.containerNo}` : "Set the costs of the container"}
+      >
+        {priced ? "Change costs" : "Set box costs"}
+      </button>
+    );
+  };
   const isDefault = (containerNo: number, kind: BoxCostKind) => unconfirmed.some((u) => u.containerNo === containerNo && u.kind === kind);
   return (
     <SectionCard title="Box costs" bodyClassName="p-0" extra={<span className={HINT}>estimates, per container</span>}>
@@ -135,29 +149,43 @@ function BoxCosts({
           No box costs yet. Type the estimated Origin Costs, Ocean Freight and Destination Costs of {several ? "each container" : "the container"} to see the sailing&apos;s profit.
         </p>
       )}
-      <div className="relative overflow-x-auto">
+      {/* The columns follow the card's own width, not the window's: beside the menu the card is much narrower (CO31-2022). */}
+      <div className="@container relative overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
             <tr>
-              <th className={`${TH} !pl-4`}>{several ? "Container" : "Cost"}</th>
-              {several && <th className={TH}>Cost</th>}
-              <th className={`${TH} !text-right`}>Amount</th>
-              <th className={`${TH} !text-right max-sm:hidden`}>Value</th>
-              <th className={`${TH} max-md:hidden`}>Note</th>
-              <th className={`${TH} !pr-4`} />
+              {several && <th className={`${TH} !pl-4 @max-lg:hidden`}>Container</th>}
+              <th className={`${TH} ${several ? "@max-lg:!pl-4" : "!pl-4"}`}>Cost</th>
+              <th className={`${TH} !text-right @max-lg:!pr-4`}>Amount</th>
+              <th className={`${TH} !text-right @max-lg:hidden`}>Value</th>
+              <th className={`${TH} @max-2xl:hidden`}>Note</th>
+              <th className={`${TH} !pr-4 @max-lg:hidden`} />
             </tr>
           </thead>
           {box.containers.map((c) => (
             <tbody key={c.containerNo}>
+              {/* In a narrow card the container and its button stand on a line of their own above its costs. */}
+              <tr className="@lg:hidden">
+                <td className={`${TD} !px-4`} colSpan={2}>
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">
+                      {containerType}
+                      {several && ` no. ${c.containerNo}`}
+                      {several && box.set && <span className="ml-2 text-[12px] font-normal text-slate-500 tabular-nums">{amountWords(c.total).main}</span>}
+                    </span>
+                    {setButton(c)}
+                  </span>
+                </td>
+              </tr>
               {c.lines.map((line, i) => (
                 <tr key={line.kind}>
                   {several && i === 0 && (
-                    <td className={`${TD} !pl-4 align-top font-semibold`} rowSpan={c.lines.length}>
+                    <td className={`${TD} !pl-4 align-top font-semibold @max-lg:hidden`} rowSpan={c.lines.length}>
                       {containerType} no. {c.containerNo}
                       <div className="mt-0.5 text-[12px] font-normal text-slate-500 tabular-nums">{box.set ? amountWords(c.total).main : ""}</div>
                     </td>
                   )}
-                  <td className={`${TD} ${several ? "" : "!pl-4"}`}>
+                  <td className={`${TD} ${several ? "@max-lg:!pl-4" : "!pl-4"}`}>
                     {BOX_COST_LABEL[line.kind]}
                     {isDefault(c.containerNo, line.kind) && (
                       <span className="ml-1.5">
@@ -167,22 +195,14 @@ function BoxCosts({
                       </span>
                     )}
                   </td>
-                  <td className={`${TD} text-right tabular-nums whitespace-nowrap ${line.amount === null ? "!text-slate-400" : ""}`}>{boxCostWords(line.amount, line.currency)}</td>
-                  <td className={`${TD} text-right tabular-nums whitespace-nowrap max-sm:hidden`}>
+                  <td className={`${TD} text-right tabular-nums whitespace-nowrap @max-lg:!pr-4 ${line.amount === null ? "!text-slate-400" : ""}`}>{boxCostWords(line.amount, line.currency)}</td>
+                  <td className={`${TD} text-right tabular-nums whitespace-nowrap @max-lg:hidden`}>
                     {line.amount === null ? EMPTY_CELL : line.czk === null ? <Pill tone="red">No rate</Pill> : amountWords({ czk: line.czk, eur: box.eurRate ? line.czk / box.eurRate : null }).main}
                   </td>
-                  <td className={`${TD} max-md:hidden`}>{line.note || EMPTY_CELL}</td>
+                  <td className={`${TD} @max-2xl:hidden`}>{line.note || EMPTY_CELL}</td>
                   {i === 0 && (
-                    <td className={`${TD} !pr-4 text-right align-top`} rowSpan={c.lines.length}>
-                      {/* The main action while this container has no costs; a plain "Change costs" once it has. */}
-                      <button
-                        type="button"
-                        className={c.lines.some((l) => l.amount !== null) ? BTN : BTN_PRIMARY}
-                        onClick={() => setEditing(c.containerNo)}
-                        aria-label={several ? `Set the costs of container ${c.containerNo}` : "Set the costs of the container"}
-                      >
-                        {c.lines.some((l) => l.amount !== null) ? "Change costs" : "Set box costs"}
-                      </button>
+                    <td className={`${TD} !pr-4 text-right align-top @max-lg:hidden`} rowSpan={c.lines.length}>
+                      {setButton(c)}
                     </td>
                   )}
                 </tr>
@@ -191,16 +211,17 @@ function BoxCosts({
           ))}
           <tfoot>
             <tr>
-              <td className={`${TD_TOTAL} !pl-4`} colSpan={several ? 2 : 1}>
-                Total box costs
+              {several && <td className={`${TD_TOTAL} !pl-4 whitespace-nowrap @max-lg:hidden`}>Total box costs</td>}
+              <td className={`${TD_TOTAL} ${several ? "@max-lg:!pl-4" : "!pl-4"}`}>
+                <span className={several ? "@lg:hidden" : undefined}>Total box costs</span>
               </td>
-              {/* On a phone the Value column is hidden: the total stands under Amount, so the footer is as wide as the body. */}
-              <td className={`${TD_TOTAL} text-right tabular-nums sm:hidden`}>{box.set ? <Amount amount={box.total} /> : <span className="font-normal text-slate-500">Not set</span>}</td>
-              <td className={`${TD_TOTAL} text-right tabular-nums max-sm:hidden`} colSpan={2}>
+              {/* In a narrow card the Value column is hidden: the total stands under Amount, so the footer is as wide as the body. */}
+              <td className={`${TD_TOTAL} !pr-4 text-right tabular-nums @lg:hidden`}>{box.set ? <Amount amount={box.total} /> : <span className="font-normal text-slate-500">Not set</span>}</td>
+              <td className={`${TD_TOTAL} text-right tabular-nums @max-lg:hidden`} colSpan={2}>
                 {box.set ? <Amount amount={box.total} /> : <span className="font-normal text-slate-500">Not set</span>}
               </td>
-              <td className={`${TD_TOTAL} max-md:hidden`} />
-              <td className={`${TD_TOTAL} !pr-4`} />
+              <td className={`${TD_TOTAL} @max-2xl:hidden`} />
+              <td className={`${TD_TOTAL} !pr-4 @max-lg:hidden`} />
             </tr>
           </tfoot>
         </table>
@@ -439,23 +460,23 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
             </button>
           </div>
         ) : (
-          <div className="relative overflow-x-auto">
+          <div className="@container relative overflow-x-auto">
             <table className="w-full border-collapse">
               <thead>
                 <tr>
                   <th className={`${TH} !pl-4`}>Shipment</th>
-                  <th className={`${TH} max-md:hidden`}>Customer</th>
-                  <th className={`${TH} !text-right max-lg:hidden`}>W/M</th>
-                  <th className={`${TH} !text-right`}>Revenue</th>
-                  <th className={`${TH} !text-right max-sm:hidden`}>Inland delivery</th>
-                  <th className={`${TH} !text-right max-sm:hidden`}>Other costs</th>
-                  <th className={`${TH} !text-right ${boxSet ? "max-lg:hidden" : ""}`}>Earned before box</th>
-                  <th className={`${TH} !text-right max-xl:hidden`} title={`What the shipment earns before the box, for each W/M it takes, in ${perWmCurrency}`}>
+                  <th className={`${TH} @max-3xl:hidden`}>Customer</th>
+                  <th className={`${TH} !text-right @max-5xl:hidden`}>W/M</th>
+                  <th className={`${TH} !text-right @max-sm:hidden`}>Revenue</th>
+                  <th className={`${TH} !text-right @max-2xl:hidden`}>Inland delivery</th>
+                  <th className={`${TH} !text-right @max-2xl:hidden`}>Other costs</th>
+                  <th className={`${TH} !text-right ${boxSet ? "@max-6xl:hidden" : "@max-2xl:!pr-4"}`}>Earned before box</th>
+                  <th className={`${TH} !text-right @max-7xl:hidden`} title={`What the shipment earns before the box, for each W/M it takes, in ${perWmCurrency}`}>
                     Earned / W/M
                   </th>
-                  {boxSet && <th className={`${TH} !text-right max-lg:hidden`}>Box cost share</th>}
-                  {boxSet && <th className={`${TH} !text-right`}>Profit</th>}
-                  <th className={`${TH} !pr-4 max-sm:hidden`}>Notes</th>
+                  {boxSet && <th className={`${TH} !text-right @max-4xl:hidden`}>Box cost share</th>}
+                  {boxSet && <th className={`${TH} !text-right @max-2xl:!pr-4`}>Profit</th>}
+                  <th className={`${TH} !pr-4 @max-2xl:hidden`}>Notes</th>
                 </tr>
               </thead>
               <tbody>
@@ -469,35 +490,37 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
                         <Link href={`/shipments/${row.shipmentId}?tab=costs`} className={`${REF} ${LINK} font-semibold`}>
                           {row.jobNumber || "(no number yet)"}
                         </Link>
-                        {/* On a phone the Notes column is hidden: the marks stand under the job number instead. */}
+                        {/* In the narrowest card the Revenue column is hidden: it stands under the job number. */}
+                        {row.moneyKnown && <span className="block text-[11px] text-slate-500 tabular-nums @sm:hidden">Revenue {amountWords(row.selling).main}</span>}
+                        {/* In a narrow card the Notes column is hidden: the marks stand under the job number instead. */}
                         {notes.length > 0 && (
-                          <div className="mt-1 sm:hidden">
+                          <div className="mt-1 @2xl:hidden">
                             <Notes notes={notes} />
                           </div>
                         )}
                       </td>
-                      <td className={`${TD} max-md:hidden`}>{row.customer || EMPTY_CELL}</td>
-                      <td className={`${TD} text-right tabular-nums max-lg:hidden`}>{row.freightTons > 0 ? tableFreightTons(row.freightTons) : EMPTY_CELL}</td>
-                      <td className={`${TD} text-right tabular-nums`}>
+                      <td className={`${TD} @max-3xl:hidden`}>{row.customer || EMPTY_CELL}</td>
+                      <td className={`${TD} text-right tabular-nums @max-5xl:hidden`}>{row.freightTons > 0 ? tableFreightTons(row.freightTons) : EMPTY_CELL}</td>
+                      <td className={`${TD} text-right tabular-nums @max-sm:hidden`}>
                         <Amount amount={row.selling} known={row.moneyKnown} />
                       </td>
-                      <td className={`${TD} text-right tabular-nums max-sm:hidden`}>
+                      <td className={`${TD} text-right tabular-nums @max-2xl:hidden`}>
                         <Amount amount={row.inland} known={row.moneyKnown} />
                       </td>
-                      <td className={`${TD} text-right tabular-nums max-sm:hidden`}>
+                      <td className={`${TD} text-right tabular-nums @max-2xl:hidden`}>
                         <Amount amount={row.other} known={row.moneyKnown} />
                       </td>
-                      <td className={`${TD} text-right tabular-nums ${boxSet ? "max-lg:hidden" : "font-semibold"}`}>
+                      <td className={`${TD} text-right tabular-nums ${boxSet ? "@max-6xl:hidden" : "font-semibold @max-2xl:!pr-4"}`}>
                         <Amount amount={row.beforeBox} known={row.moneyKnown} negativeRed={row.counted} />
                       </td>
                       {/* Shipments compared as rates (B2): below the box's cost per W/M, it does not pay its place. */}
-                      <td className={`${TD} text-right tabular-nums max-xl:hidden ${rowPerWm && boxPerWm && rowPerWm.value < boxPerWm.value ? "!text-red-600" : ""}`}>
+                      <td className={`${TD} text-right tabular-nums @max-7xl:hidden ${rowPerWm && boxPerWm && rowPerWm.value < boxPerWm.value ? "!text-red-600" : ""}`}>
                         {rowPerWm ? perWmWords(rowPerWm) : EMPTY_CELL}
                       </td>
-                      {boxSet && <td className={`${TD} text-right tabular-nums max-lg:hidden`}>{row.boxShare ? <Amount amount={row.boxShare} /> : EMPTY_CELL}</td>}
+                      {boxSet && <td className={`${TD} text-right tabular-nums @max-4xl:hidden`}>{row.boxShare ? <Amount amount={row.boxShare} /> : EMPTY_CELL}</td>}
                       {/* A shipment with no share of the box, or a cancelled one, has no profit: a dash, never its before-box figure. */}
-                      {boxSet && <td className={`${TD} text-right tabular-nums font-semibold`}>{row.profit ? <Amount amount={row.profit} known={row.moneyKnown} negativeRed /> : EMPTY_CELL}</td>}
-                      <td className={`${TD} !pr-4 max-sm:hidden`}>
+                      {boxSet && <td className={`${TD} text-right tabular-nums font-semibold @max-2xl:!pr-4`}>{row.profit ? <Amount amount={row.profit} known={row.moneyKnown} negativeRed /> : EMPTY_CELL}</td>}
+                      <td className={`${TD} !pr-4 @max-2xl:hidden`}>
                         <Notes notes={notes} />
                       </td>
                     </tr>
@@ -506,24 +529,27 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
               </tbody>
               <tfoot>
                 <tr>
-                  <td className={`${TD_TOTAL} !pl-4`}>Total</td>
-                  <td className={`${TD_TOTAL} max-md:hidden`}>
+                  <td className={`${TD_TOTAL} !pl-4`}>
+                    Total
+                    {known && <span className="block text-[11px] font-normal text-slate-500 tabular-nums @sm:hidden">Revenue {amountWords(totals.selling).main}</span>}
+                  </td>
+                  <td className={`${TD_TOTAL} @max-3xl:hidden`}>
                     {totals.shipments} {totals.shipments === 1 ? "shipment" : "shipments"}
                   </td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums max-lg:hidden`}>{tableFreightTons(totals.freightTons)}</td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums`}>
+                  <td className={`${TD_TOTAL} text-right tabular-nums @max-5xl:hidden`}>{tableFreightTons(totals.freightTons)}</td>
+                  <td className={`${TD_TOTAL} text-right tabular-nums @max-sm:hidden`}>
                     <Amount amount={totals.selling} known={known} />
                   </td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums max-sm:hidden`}>
+                  <td className={`${TD_TOTAL} text-right tabular-nums @max-2xl:hidden`}>
                     <Amount amount={totals.inland} known={known} />
                   </td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums max-sm:hidden`}>
+                  <td className={`${TD_TOTAL} text-right tabular-nums @max-2xl:hidden`}>
                     <Amount amount={totals.other} known={known} />
                   </td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums ${boxSet ? "max-lg:hidden" : ""}`}>
+                  <td className={`${TD_TOTAL} text-right tabular-nums ${boxSet ? "@max-6xl:hidden" : "@max-2xl:!pr-4"}`}>
                     <Amount amount={totals.beforeBox} known={known} negativeRed />
                   </td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums max-xl:hidden`}>
+                  <td className={`${TD_TOTAL} text-right tabular-nums @max-7xl:hidden`}>
                     {totalPerWm ? (
                       <span className="inline-flex flex-col items-end leading-tight">
                         <span>{perWmWords(totalPerWm)}</span>
@@ -533,9 +559,9 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
                       EMPTY_CELL
                     )}
                   </td>
-                  {boxSet && <td className={`${TD_TOTAL} text-right tabular-nums max-lg:hidden`}>{totals.boxCosts ? <Amount amount={totals.boxCosts} /> : EMPTY_CELL}</td>}
-                  {boxSet && <td className={`${TD_TOTAL} text-right tabular-nums`}>{profit ? <Amount amount={profit} negativeRed /> : EMPTY_CELL}</td>}
-                  <td className={`${TD_TOTAL} !pr-4 max-sm:hidden`}>{known && !earnings.complete ? <Pill tone="amber">Incomplete</Pill> : null}</td>
+                  {boxSet && <td className={`${TD_TOTAL} text-right tabular-nums @max-4xl:hidden`}>{totals.boxCosts ? <Amount amount={totals.boxCosts} /> : EMPTY_CELL}</td>}
+                  {boxSet && <td className={`${TD_TOTAL} text-right tabular-nums @max-2xl:!pr-4`}>{profit ? <Amount amount={profit} negativeRed /> : EMPTY_CELL}</td>}
+                  <td className={`${TD_TOTAL} !pr-4 @max-2xl:hidden`}>{known && !earnings.complete ? <Pill tone="amber">Incomplete</Pill> : null}</td>
                 </tr>
               </tfoot>
             </table>

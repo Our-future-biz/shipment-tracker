@@ -26,7 +26,7 @@ export interface ReadFact {
   replaces: string;
   /** Read from this document before: keeping it again adds nothing. */
   alreadyKept: boolean;
-  /** Why it can't be kept ("Arrived can't be in the future"); "" when it can. */
+  /** Why it can't be kept ("Arrived can't be later than tomorrow"); "" when it can. */
   refusal: string;
 }
 

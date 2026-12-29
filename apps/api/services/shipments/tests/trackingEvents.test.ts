@@ -104,7 +104,7 @@ describe("what can't be recorded", () => {
 
   it("a fact in the future, a day of grace for a port ahead of Prague; a plan may lie ahead", () => {
     expect(recordRefusal(input("arrived", "2026-11-07"), sea, TODAY)).toBeNull();
-    expect(recordRefusal(input("arrived", "2026-11-08"), sea, TODAY)).toContain("future");
+    expect(recordRefusal(input("arrived", "2026-11-08"), sea, TODAY)).toBe("Arrived can't be later than tomorrow");
     expect(recordRefusal(input("eta_changed", "2026-12-20", "Rolled"), sea, TODAY)).toBeNull();
   });
 });

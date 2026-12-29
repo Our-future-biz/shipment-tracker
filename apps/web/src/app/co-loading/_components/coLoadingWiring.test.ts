@@ -151,3 +151,31 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     expect(chip).toMatch(/setError\(chipRefusalWords\(err, shipment\.jobNumber, dialog === "move" && on \? sailingTitle\(on\) : null\)\)/);
   });
 });
+
+// The small faults of the Co-Loading test run on system-31.
+describe("the small faults of the system-31 run", () => {
+  it("a refused link reads the list again and drops the ticks no longer free", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/const \{ data \} = await results\.refetch\(\);\s+if \(data\) setSelected\(\(prev\) => stillToLink\(prev, candidates, data\.data/);
+  });
+
+  it("the Columns picker is told the list's lead column, so Sailing is said to be always shown", () => {
+    const dir = join(__dirname, "../../shipments/_components");
+    expect(readFileSync(join(dir, "ShipmentsTable.tsx"), "utf8")).toMatch(/<ColumnPicker\s+visible=\{visible\}\s+leadColumn=\{leadColumn\}/);
+    const picker = readFileSync(join(dir, "ColumnPicker.tsx"), "utf8");
+    expect(picker).toMatch(/const alwaysShown = \(key: string\) => isFixedColumn\(key\) \|\| key === leadColumn/);
+    expect(picker).toMatch(/const fixed = alwaysShown\(col\.key\)/);
+  });
+
+  it("the Earnings tables hide their columns by the card's width, never the window's", () => {
+    const tab = source("EarningsTab.tsx");
+    expect(tab.match(/@container relative overflow-x-auto/g)).toHaveLength(2);
+    expect(tab).not.toMatch(/[ `"](max-)?(sm|md|lg|xl):hidden/);
+  });
+
+  it("two clicks on Record at once record a screening once", () => {
+    const modal = readFileSync(join(__dirname, "../../customers/_components/RecordScreeningModal.tsx"), "utf8");
+    expect(modal).toMatch(/if \(sending\.current\) return;\s+sending\.current = true;/);
+    expect(modal).toMatch(/finally \{\s+sending\.current = false;/);
+  });
+});

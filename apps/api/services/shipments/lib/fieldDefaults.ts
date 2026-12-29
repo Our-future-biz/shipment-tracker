@@ -126,7 +126,7 @@ const ACTUAL_DAYS = { actualDeparture: "ATD", actualArrival: "ATA" } as const;
 export function actualDayRefusal(data: Record<string, unknown>, stored: Record<string, unknown>, today: string): string | null {
   for (const [key, label] of Object.entries(ACTUAL_DAYS)) {
     const day = data[key];
-    if (typeof day === "string" && day > addDays(today, 1) && day !== stored[key]) return `${label} can't be in the future`;
+    if (typeof day === "string" && day > addDays(today, 1) && day !== stored[key]) return `${label} can't be later than tomorrow`;
   }
   return null;
 }

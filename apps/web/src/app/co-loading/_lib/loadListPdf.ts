@@ -17,8 +17,8 @@ const LINE = "#cbd5e1";
 const HEAD = "#eef2ff";
 const UNICODE_FACE = "DejaVuSans";
 
-/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. The shipment's holds the longest job number on one line. */
-export const WIDTHS = [8, 32, 22, 27, 27, 10, 16, 17, 18, 23, 20, 14, 20, 23] as const;
+/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. The shipment's holds the longest job number on one line, the marks' the longest word ("Temperature"). */
+export const WIDTHS = [8, 32, 21, 26, 26, 10, 16, 17, 17, 22, 20, 14, 25, 23] as const;
 const RIGHT = new Set([0, 5, 7, 8]);
 
 export interface PdfFonts {

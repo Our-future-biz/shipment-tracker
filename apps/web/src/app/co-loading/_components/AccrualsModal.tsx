@@ -141,7 +141,7 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
       </h4>
       <p className={`${HINT} m-0`}>{hint}</p>
       <div className="relative overflow-x-auto">
-        <table className="w-full min-w-[1220px] border-collapse">
+        <table className="w-full min-w-[1180px] border-collapse">
           <thead>
             <tr>
               <th className={TH}>Sailing</th>
@@ -158,7 +158,7 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
                 Master Job extras
               </th>
               <th className={`${TH} w-[110px] text-right`}>Difference</th>
-              <th className={`${TH} w-[220px]`}>Remarks</th>
+              <th className={`${TH} w-[190px]`}>Remarks</th>
             </tr>
           </thead>
           <tbody>

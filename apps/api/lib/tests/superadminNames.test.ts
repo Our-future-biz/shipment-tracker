@@ -4,7 +4,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ auth: { userLookup: vi.fn() } }));
 
 import { auth } from "~encore/clients";
-import { withSuperadminNames } from "../superadminNames";
+import { APP_AUTHOR_NAME, withSuperadminNames } from "../superadminNames";
 
 const COMPANY = new Map([["u-jan", "Jan Novák"]]);
 const lookup = vi.mocked(auth.userLookup);
@@ -30,6 +30,18 @@ describe("withSuperadminNames", () => {
   it("leaves the service identity to the words its lists have for it", async () => {
     lookup.mockResolvedValue({ users: [{ id: "u-sys", name: "Trucking (system)", email: "", role: "user" }] } as never);
     expect((await withSuperadminNames(COMPANY, ["u-sys"])).has("u-sys")).toBe(false);
+  });
+
+  it("names the service identity as the app where the caller says so, and nobody else (CO31-3222)", async () => {
+    lookup.mockResolvedValue({
+      users: [
+        { id: "u-sys", name: "Trucking (system)", email: "trucking-system+c1@system.invalid", role: "user" },
+        { id: "u-other", name: "Petr", email: "petr@x.cz", role: "user" },
+      ],
+    } as never);
+    const names = await withSuperadminNames(COMPANY, ["u-sys", "u-other"], APP_AUTHOR_NAME);
+    expect(names.get("u-sys")).toBe("Shipment Tracker");
+    expect(names.has("u-other")).toBe(false);
   });
 
   it("asks for no more than one look-up takes at a time", async () => {

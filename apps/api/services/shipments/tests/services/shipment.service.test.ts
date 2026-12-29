@@ -2265,9 +2265,9 @@ describe("a master job's round of fixes on the shipment's own save", () => {
 
   it("refuses a person an ATD or ATA far ahead, and lets the app write what it knows", async () => {
     stored.set(SHIPMENT, row({ tradeDirection: "Import", invoicingStatus: "Not Invoiced" }));
-    await expect(update({ actualArrival: "2099-01-01" }, "user")).rejects.toMatchObject({ code: "invalid_argument", message: "ATA can't be in the future" });
+    await expect(update({ actualArrival: "2099-01-01" }, "user")).rejects.toMatchObject({ code: "invalid_argument", message: "ATA can't be later than tomorrow" });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
-    await expect(shipmentService.create(COMPANY, { actualDeparture: "2099-01-01" } as never, USER, { creatorRole: "user" })).rejects.toMatchObject({ message: "ATD can't be in the future" });
+    await expect(shipmentService.create(COMPANY, { actualDeparture: "2099-01-01" } as never, USER, { creatorRole: "user" })).rejects.toMatchObject({ message: "ATD can't be later than tomorrow" });
   });
 
   it("moves a CFS filled in from the HUB along with it", async () => {

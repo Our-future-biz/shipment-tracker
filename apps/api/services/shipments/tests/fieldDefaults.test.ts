@@ -36,8 +36,8 @@ describe("actualDayRefusal", () => {
   it("takes an ATD / ATA of tomorrow at the latest, but one stored already", () => {
     const at = (data: Record<string, unknown>, stored = {}) => actualDayRefusal(data, stored, "2026-12-24");
     expect(at({ actualDeparture: "2026-12-25" })).toBeNull();
-    expect(at({ actualDeparture: "2026-12-26" })).toBe("ATD can't be in the future");
-    expect(at({ actualArrival: "2036-01-01" })).toBe("ATA can't be in the future");
+    expect(at({ actualDeparture: "2026-12-26" })).toBe("ATD can't be later than tomorrow");
+    expect(at({ actualArrival: "2036-01-01" })).toBe("ATA can't be later than tomorrow");
     expect(at({ actualArrival: "2036-01-01" }, { actualArrival: "2036-01-01" })).toBeNull();
     expect(at({ actualArrival: null, estimatedArrival: "2027-02-01" })).toBeNull();
   });

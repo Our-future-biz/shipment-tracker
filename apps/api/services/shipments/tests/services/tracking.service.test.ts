@@ -589,7 +589,7 @@ describe("a read document", () => {
   });
 
   it("refuses everything when one fact can't be kept", async () => {
-    await expect(keep([{ kind: "note", occurredOn: "2026-11-05", note: "Fine" }, { kind: "arrived", occurredOn: "2027-01-01" }])).rejects.toThrow("future");
+    await expect(keep([{ kind: "note", occurredOn: "2026-11-05", note: "Fine" }, { kind: "arrived", occurredOn: "2027-01-01" }])).rejects.toThrow("later than tomorrow");
     expect(events.addOnce).not.toHaveBeenCalled();
   });
 

@@ -669,7 +669,7 @@ describe("a master job made or written from a document reading (DR faults 10, 11
     const refused = async (data: Record<string, unknown>, message: string) =>
       expect(update(data)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining(message) });
     await refused({ loadType: "LCL" }, "Load Type must be one of Full Load");
-    await refused({ actualArrival: "2036-01-01" }, "ATA can't be in the future");
+    await refused({ actualArrival: "2036-01-01" }, "ATA can't be later than tomorrow");
     await refused({ estimatedArrival: "2062-01-01" }, "ETA: 2062 is more than 20 years from today");
     await refused({ masterBolNumber: "č".repeat(101) }, "Master B/L is too long (at most 100 characters)");
     await expect(masterJobService.createForMasterBol(COMPANY, "č".repeat(101), USER)).rejects.toMatchObject({ code: "invalid_argument" });

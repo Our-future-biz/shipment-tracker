@@ -142,7 +142,7 @@ export function WaitingShipments({
         </div>
       )}
       <div className="overflow-x-auto px-4 py-3">
-        <table className="w-full min-w-[820px] table-fixed border-collapse">
+        <table className="w-full min-w-[980px] table-fixed border-collapse">
           <thead>
             <tr>
               <th className={`${TH} w-10`}>

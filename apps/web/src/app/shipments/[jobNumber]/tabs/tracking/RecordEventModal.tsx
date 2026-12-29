@@ -179,7 +179,7 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
               allowClear={false}
               disabledDate={(d) => tooLate(d, kind)}
             />
-            {tooLate(day, kind) && <p className={`${HINT} m-0 mt-1 !text-red-600`}>What has happened can&apos;t lie ahead: {formatDate(latestDay)} at the latest.</p>}
+            {tooLate(day, kind) && <p className={`${HINT} m-0 mt-1 !text-red-600`}>An actual date can&apos;t be later than tomorrow, {formatDate(latestDay)}.</p>}
           </div>
           <div>
             <label htmlFor="tracking-time" className={LABEL_TEXT}>Time, Prague (if known)</label>

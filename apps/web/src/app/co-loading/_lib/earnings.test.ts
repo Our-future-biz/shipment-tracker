@@ -710,3 +710,12 @@ describe("the service's minimum and its trend (Council Outlay 14, B4 and B5)", (
     expect(trendArrow(50, undefined)).toBeNull();
   });
 });
+
+describe("the hand-over note in the record of changes", () => {
+  it("is written first, changed later and cleared, as the sailing's History says it", () => {
+    const note = (oldNote: string, newNote: string) => changeWords({ kind: "note", oldNote, newNote } as unknown as BoxCostChange, false);
+    expect(note("", "Ask Petr")).toBe("Hand-over note written");
+    expect(note("Ask Petr", "Ask Eva")).toBe("Hand-over note changed");
+    expect(note("Ask Eva", "")).toBe("Hand-over note cleared");
+  });
+});

@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, TD, TH } from "@/styles/ui";
-import { callListText } from "../_lib/fillers";
+import { callListText, noFillersWords } from "../_lib/fillers";
 
 // Who fills the box, and who is missing (Owl Council 2, S12): the service's customers by W/M over its
 // last eight sailings that left, and those not seen for four weeks - a call list to copy. No money.
@@ -50,6 +50,9 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
     >
       {fillers.sailings === 0 ? (
         <p className={`${EMPTY_STATE} m-0`}>No sailing of the service has left yet: the list starts with the first.</p>
+      ) : fillers.customers.length === 0 ? (
+        // Sailings left with nothing counted in them: said, not a table of headings alone.
+        <p className={`${EMPTY_STATE} m-0`}>{noFillersWords(fillers.sailings)}</p>
       ) : (
         <>
           <p className="m-0 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">

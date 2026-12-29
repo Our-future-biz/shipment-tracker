@@ -107,8 +107,8 @@ export const coLoadingServiceMoney = api(
 
 interface ServiceMoneyRequest {
   id: string;
-  /** One container's Origin Costs, Ocean Freight and Destination Costs; null for none */
-  defaultBoxCosts: ({ kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<3>; note: string & MaxLen<800> }[] & MaxLen<3>) | null;
+  /** One container's Origin Costs, Ocean Freight and Destination Costs; null for none. A currency that is no three letters is refused in words (checkBoxCosts), not by its length here */
+  defaultBoxCosts: ({ kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<20>; note: string & MaxLen<800> }[] & MaxLen<3>) | null;
   /** In EUR per W/M; null for none */
   minEarningPerWm: number | null;
 }

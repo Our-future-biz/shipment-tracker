@@ -11,7 +11,11 @@ vi.mock("../repositories/shipmentAttachment.repository", () => ({
   shipmentAttachmentRepository: { linkToComment: vi.fn(), listChatFilesByShipmentId: vi.fn(async () => []) },
 }));
 // Who wrote a message is shown by name, the e-mail for a user with none (mock test of 21 Nov).
-vi.mock("../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));
+// The app's own messages are named as the app, by the name the service hands the look-up.
+vi.mock("../../../lib/superadminNames", () => ({
+  APP_AUTHOR_NAME: "Shipment Tracker",
+  withSuperadminNames: async (names: Map<string, string>, ids: string[], systemName?: string) => (systemName && ids.includes("u-sys") ? new Map([...names, ["u-sys", systemName]]) : names),
+}));
 vi.mock("../../../lib/userNames", () => ({
   userNames: vi.fn(async () => new Map([["u-eva", "Eva"], ["u-me", "me@firma.cz"]])),
   nameOf: (u: { displayName: string; email: string }) => u.displayName || u.email,
@@ -44,6 +48,7 @@ describe("the bell's mentions", () => {
       { id: "m1", shipmentId: "s1", jobNumber: "CZ1", authorId: "u-eva", message: "@you new", createdAt: at("2026-10-23T09:00:00Z"), readAt: at("2026-10-23T08:00:00Z") },
       { id: "m2", shipmentId: "s2", jobNumber: "CZ2", authorId: "u-eva", message: "@you old", createdAt: at("2026-10-20T09:00:00Z"), readAt: at("2026-10-21T08:00:00Z") },
       { id: "m3", shipmentId: "s3", jobNumber: null, authorId: "u-gone", message: "@you", createdAt: at("2026-10-22T09:00:00Z"), readAt: null },
+      { id: "m4", shipmentId: "s4", jobNumber: "CZ4", authorId: "u-sys", message: "The box is over", createdAt: at("2026-10-22T09:00:00Z"), readAt: null },
     ] as never);
     const mentions = await commentService.unreadMentions("c1", "u-me");
     expect(repo.unreadMentions).toHaveBeenCalledWith("c1", "u-me", READ_MENTION_KEEP_DAYS);
@@ -52,6 +57,7 @@ describe("the bell's mentions", () => {
       ["m1", true, "Eva", "CZ1"],
       ["m2", false, "Eva", "CZ2"],
       ["m3", true, "", ""],
+      ["m4", true, "Shipment Tracker", "CZ4"],
     ]);
   });
 });

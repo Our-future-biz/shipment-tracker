@@ -79,6 +79,16 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
     expect(WIDTHS.reduce<number>((sum, w) => sum + w, 0)).toBe(277);
   });
 
+  it("breaks no mark inside a word (the co-loading run saw \"Temperatur/e\")", () => {
+    const doc = new jsPDF({ unit: "mm" });
+    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
+    doc.addFont("DejaVuSans.ttf", "DejaVuSans", "normal");
+    doc.setFont("DejaVuSans", "normal");
+    doc.setFontSize(7.5);
+    const room = WIDTHS[LOAD_LIST_COLUMNS.indexOf("Marks")]! - 3;
+    for (const word of "DG Part shipment, Not stackable, Out of gauge, Temperature controlled, Weight missing, Volume missing,".split(" ")) expect(doc.getTextWidth(word)).toBeLessThanOrEqual(room);
+  });
+
   it("prints a whole HS code of ten digits on one line", () => {
     const list = loadListOf(sailing, "Import", [{ id: "s1", jobNumber: "CZLCL00000001", hsCode: "8471300000" }], [row], "2026-11-25");
     expect(drawn(buildLoadListPdf(list))).toContain("(8471300000) Tj");

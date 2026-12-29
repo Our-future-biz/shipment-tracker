@@ -206,7 +206,7 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "cutoff") return `Cut-off: ${c.oldNote ? formatDate(c.oldNote) : "none"} → ${c.newNote ? formatDate(c.newNote) : "none"}`;
   // What the sailing's own history keeps in the same record (Council Outlay 14, C3 and C5).
   if (c.kind === "stage") return `Stage: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
-  if (c.kind === "note") return c.newNote ? "Hand-over note changed" : "Hand-over note cleared";
+  if (c.kind === "note") return c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
   // A manager's "All invoices are in" of a box cost (Review 2 money M2): the cost and its invoices are in the notes.

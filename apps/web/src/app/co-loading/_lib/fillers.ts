@@ -19,3 +19,7 @@ export function callListText(serviceName: string, customers: readonly FillerCust
     ...missing.map((c) => `${c.customer}: ${c.wm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M on ${c.sailings} sailing${c.sailings === 1 ? "" : "s"}, last ${fmt(c.lastDeparture)}`),
   ].join("\n");
 }
+
+/** What the card says when the service's sailings left with no shipment counted in them. */
+export const noFillersWords = (sailings: number): string =>
+  sailings === 1 ? "The sailing that left had no shipments in its box: there is no customer to list yet." : `The last ${sailings} sailings that left had no shipments in their boxes: there is no customer to list yet.`;

@@ -107,7 +107,7 @@ import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
 import { asksBillingRelease } from "../_components/billingRelease";
 import { BillingReleaseDialog } from "../_components/BillingReleaseDialog";
-import { CANCELLED_STATUS } from "@/lib/enums";
+import { CANCELLED_STATUS, FULL_LOAD } from "@/lib/enums";
 import { HistoryTab } from "./tabs/HistoryTab";
 import { CONTAINER_PARAM, containerToShow } from "../_lib/containerLink";
 import { NotesTab } from "./tabs/NotesTab";
@@ -135,7 +135,7 @@ import {
   releaseStopNote,
   releaseStopOf,
   type ReleaseStop,
-  UNLINK_DESCRIPTION,
+  unlinkDescription,
 } from "@/lib/paymentWarnings";
 import { warehouseReleaseHref } from "@/lib/warehouseLinks";
 import { confirmLeave } from "@/lib/confirmLeave";
@@ -2198,7 +2198,7 @@ export function ShipmentDetailContent() {
             <span className={`${REF} font-bold`}>{shipment.masterJobMczNumber}</span>?
           </>
         }
-        description={UNLINK_DESCRIPTION}
+        description={unlinkDescription(shipment.loadType === FULL_LOAD)}
         confirmLabel="Remove"
         loading={unlinking}
         // Under way it can't be called off, so the question stays until the server answered.

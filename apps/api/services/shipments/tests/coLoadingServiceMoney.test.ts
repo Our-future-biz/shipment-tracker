@@ -24,6 +24,7 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
 
   it("refuses a cost that is none and a minimum that is no amount", () => {
     expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: -1, currency: "EUR", note: "" }], minEarningPerWm: null })).toHaveProperty("error");
+    expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: 1, currency: "EURO", note: "" }], minEarningPerWm: null })).toEqual({ error: "Ocean Freight: pick a currency." });
     expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "fuel", amount: 1, currency: "EUR", note: "" }], minEarningPerWm: null })).toHaveProperty("error");
     expect(cleanServiceMoney({ defaultBoxCosts: null, minEarningPerWm: 0 })).toHaveProperty("error");
     expect(cleanServiceMoney({ defaultBoxCosts: null, minEarningPerWm: 10.123 })).toHaveProperty("error");

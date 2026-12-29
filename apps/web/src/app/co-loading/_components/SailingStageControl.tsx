@@ -26,7 +26,7 @@ import {
   type OffSailingAnswer,
   type OffSailingGiven,
 } from "../_lib/loadState";
-import { SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
+import { atdDoneWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
 
 const HINTS: Record<SailingStage, string> = {
   open: "Cargo is still taken",
@@ -100,8 +100,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
 
   const send = async (input: SailingStageInput) => {
     const answer = await set.mutateAsync(input);
-    const done = answer.atd ? (answer.atd.cleared !== undefined ? ` · actual departure cleared on ${answer.atd.cleared === 1 ? "1 shipment" : `${answer.atd.cleared} shipments`}` : ` · actual departure written to ${answer.atd.written === 1 ? "1 shipment" : `${answer.atd.written} shipments`}`) : "";
-    message.success(`Stage set to ${SAILING_STAGE_LABEL[stageOf({ stage: input.stage })]}${done}`);
+    message.success(`Stage set to ${SAILING_STAGE_LABEL[stageOf({ stage: input.stage })]}${atdDoneWords(answer.atd)}`);
     // What was not written stays to be read: it is put right by hand.
     for (const note of answer.atd?.notes ?? []) message.warning(note);
   };

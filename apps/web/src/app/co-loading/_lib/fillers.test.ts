@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { callListText } from "./fillers";
+import { callListText, noFillersWords } from "./fillers";
 
 // Owl Council 2, S12: the call list of customers not seen for four weeks.
 describe("the call list", () => {
@@ -9,5 +9,12 @@ describe("the call list", () => {
       "Import from Shanghai — customers not seen for four weeks\nBeta GmbH: 12.5 W/M on 2 sailings, last 02.10.2026",
     );
     expect(callListText("X", [c("Alfa", false)], (d) => d)).toBe("");
+  });
+});
+
+describe("the card with no customer to list", () => {
+  it("says the sailings left empty", () => {
+    expect(noFillersWords(1)).toBe("The sailing that left had no shipments in its box: there is no customer to list yet.");
+    expect(noFillersWords(3)).toBe("The last 3 sailings that left had no shipments in their boxes: there is no customer to list yet.");
   });
 });

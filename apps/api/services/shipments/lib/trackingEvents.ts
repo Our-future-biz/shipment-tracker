@@ -217,7 +217,7 @@ export function recordRefusal(input: RecordInput, shipment: JobMode, today: stri
   if (isTruckingJob(shipment) && !(notInTrucking && input.kind === "delivered")) return "A Trucking job's stamps are set in Trucking";
   if (def.reason && !input.note.trim()) return `${def.label} needs a reason`;
   // A port ahead of Prague can already be on tomorrow.
-  if (!def.planned && input.occurredOn > addDay(today)) return `${def.label} can't be in the future`;
+  if (!def.planned && input.occurredOn > addDay(today)) return `${def.label} can't be later than tomorrow`;
   return null;
 }
 

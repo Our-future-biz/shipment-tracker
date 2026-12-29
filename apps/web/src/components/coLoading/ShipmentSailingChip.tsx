@@ -145,9 +145,10 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   return (
     <>
       {on ? (
-        <span className="inline-flex items-center">
+        // On a phone its facts wrap inside it: on one line it ran off the screen, the arrow with it (CO31-3414).
+        <span className="inline-flex max-w-full items-stretch">
           <Tooltip title={`${on.serviceLabel} · ${on.fill ? fillWords(on.fill) : "box not read"}`}>
-            <Link href={sailingHref(on)} className={`${className} !rounded-r-none`} aria-label={`Co-Loading sailing ${sailingChipWords(on, formatDate)}`}>
+            <Link href={sailingHref(on)} className={`${className} !rounded-r-none max-sm:!h-auto max-sm:min-h-8 max-sm:min-w-0 max-sm:!shrink max-sm:flex-wrap max-sm:!justify-start max-sm:gap-y-0 max-sm:py-1`} aria-label={`Co-Loading sailing ${sailingChipWords(on, formatDate)}`}>
               <span className="text-slate-500">Co-Loading</span>
               <span className="font-semibold">{sailingTitle(on)}</span>
               {on.cutoffDate && (
@@ -168,7 +169,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
               onClick: ({ key }) => setDialog(key === "move" ? "move" : "remove"),
             }}
           >
-            <button type="button" className={`${className} !rounded-l-none !border-l-0 !px-2`} aria-label="Move or remove from the sailing">
+            <button type="button" className={`${className} !rounded-l-none !border-l-0 !px-2 max-sm:!h-auto`} aria-label="Move or remove from the sailing">
               <DownOutlined className="text-[10px]" />
             </button>
           </Dropdown>

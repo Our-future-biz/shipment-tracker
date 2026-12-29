@@ -79,7 +79,7 @@ describe("readingPreview", () => {
     const { facts } = preview({ ATA: "2027-01-01", ATD: "2026-10-02" }, shipment, [], [readingExternalId({ kind: "departed", occurredOn: "2026-10-02", note: "" })]);
     expect(facts[0]).toMatchObject({ kind: "departed", alreadyKept: true, refusal: "" });
     expect(facts[1]).toMatchObject({ kind: "arrived", alreadyKept: false });
-    expect(facts[1]!.refusal).toContain("future");
+    expect(facts[1]!.refusal).toContain("later than tomorrow");
   });
 
   it("warns when none of the containers named is on the shipment", () => {

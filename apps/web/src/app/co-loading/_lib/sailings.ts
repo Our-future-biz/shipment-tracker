@@ -323,3 +323,28 @@ export function transitWords(t: { transitDays: number | null; hubDays: number | 
   if (t.transitDays === null) return "";
   return `${t.transitDays} day${t.transitDays === 1 ? "" : "s"} at sea${t.hubDays !== null ? ` · ${t.hubDays} day${t.hubDays === 1 ? "" : "s"} to the hub` : ""}`;
 }
+
+/**
+ * What a stage change did to the shipments' actual departure, for its message; "" when it was asked for nothing. With no
+ * shipment on the sailing there was nothing to write, so nothing is said; a 0 with something to put right by hand (`notes`) is.
+ */
+export function atdDoneWords(atd: { written: number; cleared?: number; notes: readonly string[] } | null | undefined): string {
+  if (!atd) return "";
+  const count = atd.cleared ?? atd.written;
+  if (count === 0 && atd.notes.length === 0) return "";
+  return ` · actual departure ${atd.cleared !== undefined ? "cleared on" : "written to"} ${count === 1 ? "1 shipment" : `${count} shipments`}`;
+}
+
+/**
+ * The ticks that stay in Link shipments after the server refused the link: a shipment the list offered and offers no more,
+ * or one the refusal names that is not on offer now, went on a sailing meanwhile. A tick from another search, still free, stays.
+ */
+export function stillToLink(selected: readonly string[], offered: readonly { id: string }[], now: readonly { id: string }[], refusal: string, jobNumberOf: (id: string) => string | undefined): string[] {
+  const wasOffered = new Set(offered.map((s) => s.id));
+  const isOffered = new Set(now.map((s) => s.id));
+  return selected.filter((id) => {
+    if (isOffered.has(id)) return true;
+    const job = jobNumberOf(id);
+    return !wasOffered.has(id) && !(job && new RegExp(`(^|[^A-Za-z0-9])${job}([^A-Za-z0-9]|$)`).test(refusal));
+  });
+}

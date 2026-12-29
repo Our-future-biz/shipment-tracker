@@ -670,6 +670,12 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
       expect(answer.atd!.written).toBe(4);
     });
 
+    it("refuses more than 200 shipments on its preview too, in either list (CO31-3389)", async () => {
+      const many = Array.from({ length: 201 }, () => G);
+      for (const asked of [{ leaveMasterJobIds: many }, { sailedInBoxIds: many }]) await expect(departure.preview(FROM, USER, asked)).rejects.toMatchObject({ code: "invalid_argument", message: "At most 200 shipments at once." });
+      await expect(departure.preview(FROM, USER, { leaveMasterJobIds: many.slice(1) })).resolves.toBeDefined();
+    });
+
     it("names a house linked to another sailing by that sailing, and takes it off only when sent", async () => {
       stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(G, "CZLCL00000320")]);
       repo.sailingsOf.mockResolvedValue([{ shipmentId: G, sailingId: TO, serviceId: SERVICE, vessel: "WEEK 52", voyage: "" }]);

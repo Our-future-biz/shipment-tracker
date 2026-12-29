@@ -95,16 +95,19 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
         </SectionCard>
 
         <SectionCard title="Hand-over note">
-          <Input.TextArea
-            aria-label="Hand-over note"
-            rows={6}
-            maxLength={NOTE_MAX}
-            showCount
-            disabled={closed}
-            placeholder="What whoever takes this box over needs to know: who was promised what, what is still open."
-            value={text}
-            onChange={(e) => setEditor((now) => ({ ...now, text: e.target.value }))}
-          />
+          {/* The count stands under the box, outside its height: room for it, so it is not printed over the button. */}
+          <div className="pb-4">
+            <Input.TextArea
+              aria-label="Hand-over note"
+              rows={6}
+              maxLength={NOTE_MAX}
+              showCount
+              disabled={closed}
+              placeholder="What whoever takes this box over needs to know: who was promised what, what is still open."
+              value={text}
+              onChange={(e) => setEditor((now) => ({ ...now, text: e.target.value }))}
+            />
+          </div>
           {/* A colleague's note stored since this box started: theirs beside what is typed, nothing lost. */}
           {changedMeanwhile && (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
@@ -139,10 +142,13 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
           {log.history.map((entry, index) => (
             <li key={`${entry.at}-${index}`} className="flex items-baseline gap-3 border-b border-slate-100 px-4 py-2 last:border-b-0">
               <span className={`mt-1.5 h-2 w-2 shrink-0 self-start rounded-full ${KIND_DOT[entry.kind] ?? "bg-slate-400"}`} aria-hidden />
-              <span className="min-w-0 flex-1 text-[13px] text-slate-800">{entry.text}</span>
-              <span className="shrink-0 whitespace-nowrap text-[12px] text-slate-500 tabular-nums">
-                {entry.by ? `${entry.by} · ` : ""}
-                {formatDateTime(entry.at)}
+              {/* On a phone who and when stand under the text: beside it they left it one word a line (CO31-1257). */}
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
+                <span className="min-w-0 break-words text-[13px] text-slate-800 sm:flex-1">{entry.text}</span>
+                <span className="text-[12px] text-slate-500 tabular-nums sm:shrink-0 sm:whitespace-nowrap">
+                  {entry.by ? `${entry.by} · ` : ""}
+                  {formatDateTime(entry.at)}
+                </span>
               </span>
             </li>
           ))}

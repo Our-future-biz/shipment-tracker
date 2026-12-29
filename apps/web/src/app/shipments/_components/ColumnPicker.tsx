@@ -14,6 +14,7 @@ const ALL_KEYS = PICKABLE.map((c) => c.key);
 
 export function ColumnPicker({
   visible,
+  leadColumn,
   onChange,
   templates,
   activeTemplateId,
@@ -26,6 +27,8 @@ export function ColumnPicker({
   onResetColumns,
 }: {
   visible: string[];
+  /** A column this list always shows first (a Co-Loading service's Sailing): fixed here, as Internal Reference is. */
+  leadColumn?: string;
   onChange: (keys: string[]) => void;
   templates: ColumnTemplate[];
   activeTemplateId: string | null;
@@ -58,8 +61,9 @@ export function ColumnPicker({
 
   const activeTemplate = templates.find((t) => t.id === activeTemplateId) ?? null;
 
+  const alwaysShown = (key: string) => isFixedColumn(key) || key === leadColumn;
   const toggle = (key: string, checked: boolean) => {
-    if (isFixedColumn(key)) return; // Internal Reference is always shown.
+    if (alwaysShown(key)) return; // Internal Reference is always shown.
     if (checked) onChange([...visible, key]);
     else onChange(visible.filter((k) => k !== key));
   };
@@ -143,7 +147,7 @@ export function ColumnPicker({
       <div className="max-h-[320px] overflow-y-auto pr-1 flex flex-col gap-1">
         {filtered.length === 0 && <div className={`${HINT} py-2`}>No columns found.</div>}
         {filtered.map((col) => {
-          const fixed = isFixedColumn(col.key);
+          const fixed = alwaysShown(col.key);
           return (
             <label
               key={col.key}

@@ -15,7 +15,7 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { ShipmentCommentRecord } from "../schemas/shipmentComment.schema";
 import { nameOf, userNames } from "../../../lib/userNames";
-import { withSuperadminNames } from "../../../lib/superadminNames";
+import { APP_AUTHOR_NAME, withSuperadminNames } from "../../../lib/superadminNames";
 import { attachmentContentUrl } from "../lib/contentToken";
 import { customsOfficeRequestNotice, documentChangeNotice } from "../lib/customsOfficeNotice";
 import { canManageDocuments } from "../lib/documentRules";
@@ -65,7 +65,7 @@ class CommentService {
       shipmentCommentRepository.lastReadByOthers(companyId, userId, shipmentId),
       userNames(),
     ]);
-    const everybody = await withSuperadminNames(names, comments.map((c) => c.authorId));
+    const everybody = await withSuperadminNames(names, comments.map((c) => c.authorId), APP_AUTHOR_NAME);
     return comments.map((c) => this.toItem(c, files, othersReadAt, everybody, userId));
   }
 
@@ -112,7 +112,7 @@ class CommentService {
   // The bell's mentions: unread ones, and read ones written in the last READ_MENTION_KEEP_DAYS days.
   async unreadMentions(companyId: string, userId: string): Promise<CommentMentionItem[]> {
     const [rows, names] = await Promise.all([shipmentCommentRepository.unreadMentions(companyId, userId, READ_MENTION_KEEP_DAYS), userNames()]);
-    const everybody = await withSuperadminNames(names, rows.map((r) => r.authorId));
+    const everybody = await withSuperadminNames(names, rows.map((r) => r.authorId), APP_AUTHOR_NAME);
     return rows.map((r) => ({
       id: r.id,
       shipmentId: r.shipmentId,

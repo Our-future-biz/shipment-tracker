@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input, Radio } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { apiErrorMessage } from "@/lib/api";
@@ -62,14 +62,20 @@ export function RecordScreeningModal({
   }, [open, current, initialLists]);
   const wasHit = screeningWasHit(current);
 
+  const sending = useRef(false);
   const save = async () => {
     const problem = screeningProblem({ result: result ?? "", lists, note }, current, isManager);
     if (problem || !result) return setError(problem);
+    // Two clicks at once both come before `saving` is drawn: the second would record the screening again.
+    if (sending.current) return;
+    sending.current = true;
     try {
       await onRecord({ result, lists: lists.trim(), note: note.trim() || undefined });
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
+    } finally {
+      sending.current = false;
     }
   };
 

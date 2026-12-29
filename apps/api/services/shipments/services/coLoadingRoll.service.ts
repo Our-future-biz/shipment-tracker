@@ -697,6 +697,9 @@ class CoLoadingDepartureService {
    * shipments it would really change (Review R1-m10).
    */
   async preview(id: string, actor: Actor, asked: DepartureAsked = {}): Promise<SailingDeparture> {
+    // The list's length is not checked on a query by its type, as it is on the stage change's body.
+    for (const ids of [asked.leaveMasterJobIds, asked.sailedInBoxIds])
+      if (ids && ids.length > LINK_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${LINK_AT_ONCE_MAX} shipments at once.`);
     const sailing = isUuid(id) ? await repo.get(id, actor.companyID) : null;
     if (!sailing) throw APIError.notFound("Sailing not found");
     const box = await this.boxOf(sailing, actor.companyID);

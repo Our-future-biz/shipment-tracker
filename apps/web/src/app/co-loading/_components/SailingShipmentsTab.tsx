@@ -37,7 +37,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
-import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture } from "../_lib/sailings";
+import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { MoveShipmentModal } from "./MoveShipmentModal";
@@ -757,7 +757,11 @@ function LinkSailingShipmentsModal({
       await onLink(selected, lateStage ? reason.trim() : undefined, hasLeft && sailed ? sailed : undefined);
       close();
     } catch (err) {
-      message.error(`Linking the shipments failed: ${apiErrorMessage(err)}`);
+      const refusal = apiErrorMessage(err);
+      message.error(`Linking the shipments failed: ${refusal}`);
+      // Somebody may have linked one meanwhile: the list is read again, and a shipment no longer free loses its tick.
+      const { data } = await results.refetch();
+      if (data) setSelected((prev) => stillToLink(prev, candidates, data.data ?? [], refusal, (id) => cargoOf[id]?.jobNumber));
     } finally {
       setLinking(false);
     }
@@ -769,7 +773,8 @@ function LinkSailingShipmentsModal({
       title={<span className={MODAL_TITLE}>Link shipments to {sailingName}</span>}
       onCancel={close}
       afterOpenChange={focus.afterOpenChange}
-      width={820}
+      // Room for the table's 800 px beside the dialog's padding and a scrollbar: its last heading was cut.
+      width={880}
       destroyOnHidden
       footer={
         <div className="flex justify-between items-center gap-3">

@@ -4,6 +4,8 @@ import { CONTAINER_TYPES } from "@/lib/cargo";
 import { SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/lib/coLoadingSailing";
 import { sailingAttention } from "./attention";
 import {
+  atdDoneWords,
+  stillToLink,
   arrivalWords,
   quoteBackOf,
   mayMoveDeparture,
@@ -377,5 +379,36 @@ describe("the way back from a sailing to the quote it was opened from", () => {
     expect(quoteBackOf(q(""))).toBeNull();
     expect(quoteBackOf(q("quote=https://evil.example"))).toBeNull();
     expect(quoteBackOf(q("quote=CZLCL00000299"))).toBeNull();
+  });
+});
+
+describe("what a stage change did to the actual departure", () => {
+  it("says how many shipments, and nothing for a sailing with none", () => {
+    expect(atdDoneWords({ written: 3, notes: [] })).toBe(" · actual departure written to 3 shipments");
+    expect(atdDoneWords({ written: 0, cleared: 1, notes: [] })).toBe(" · actual departure cleared on 1 shipment");
+    expect(atdDoneWords({ written: 0, notes: [] })).toBe("");
+    expect(atdDoneWords({ written: 0, cleared: 0, notes: [] })).toBe("");
+    expect(atdDoneWords(undefined)).toBe("");
+  });
+
+  it("keeps the 0 when something is to be put right by hand", () => {
+    expect(atdDoneWords({ written: 0, notes: ["The actual departure was not written to …"] })).toBe(" · actual departure written to 0 shipments");
+  });
+});
+
+describe("the ticks left after a refused link", () => {
+  const jobs: Record<string, string> = { a: "CZLCL00000001", b: "CZLCL00000002", c: "CZLCL00000012" };
+  const left = (selected: string[], offered: string[], now: string[], refusal: string) => stillToLink(selected, offered.map((id) => ({ id })), now.map((id) => ({ id })), refusal, (id) => jobs[id]);
+
+  it("drops the shipment a colleague linked meanwhile and keeps the free one", () => {
+    expect(left(["a", "b"], ["a", "b"], ["b"], "CZLCL00000001 is on WEEK 51: remove it from there first.")).toEqual(["b"]);
+  });
+
+  it("drops one ticked in another search when the refusal names it, and keeps the others of that search", () => {
+    expect(left(["a", "b", "c"], ["b"], ["b"], "CZLCL00000001 is on this sailing already.")).toEqual(["b", "c"]);
+  });
+
+  it("keeps every tick when all are still free: the refusal was for something else", () => {
+    expect(left(["a", "b"], ["a", "b"], ["a", "b"], "CZLCL00000001 is Full Load: this box is not for it.")).toEqual(["a", "b"]);
   });
 });

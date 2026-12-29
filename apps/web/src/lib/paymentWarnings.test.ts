@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
+import { unlinkDescription,
   answeredSince,
   creditUnbilledLine,
   creditWarningLines,
@@ -487,5 +487,14 @@ describe("Ask a manager to release (Council Outlay 11, D16): the request's state
   it("leads to the job's Details, where both releases' requests are shown - not to its Warehouse tab", () => {
     expect(releaseRequestHref({ shipmentId: "s1" })).toBe("/shipments/s1");
     expect(releaseRequestHref({ shipmentId: "s1", what: "warehouse" } as { shipmentId: string })).toBe("/shipments/s1");
+  });
+});
+
+describe("removing a shipment from its master job", () => {
+  it("says a Full Load shipment keeps its containers, and any other loses the master job's", () => {
+    expect(unlinkDescription(true)).toContain("it is Full Load, so its containers stay on it.");
+    expect(unlinkDescription(true)).not.toContain("taken off it.");
+    expect(unlinkDescription(false)).toContain("the master job's containers are taken off it.");
+    for (const text of [unlinkDescription(true), unlinkDescription(false)]) expect(text).toContain("Its share of the master job's costs is taken off its Buying");
   });
 });

@@ -33,7 +33,8 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
   return (
     <span className="inline-flex flex-col items-end leading-tight">
       <span className={glance.tone === "red" ? "font-semibold text-red-600" : glance.tone === "amber" ? "text-amber-700" : glance.tone === "slate" ? "text-slate-500" : "font-semibold"}>{glance.main}</span>
-      {glance.note && <span className="text-[11px] text-slate-500">{glance.note}</span>}
+      {/* A long remark wraps: on one line it pushed the table past the page. */}
+      {glance.note && <span className="max-w-[150px] whitespace-normal text-[11px] text-slate-500">{glance.note}</span>}
     </span>
   );
 }
@@ -145,18 +146,19 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                   <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
                     {formatDate(s.cutoffDate) || "—"}
-                    {near && <span className={`ml-1.5 text-[11px] font-medium ${cutoffTone}`}>{near}</span>}
+                    {near && <span className={`block text-[11px] font-medium ${cutoffTone}`}>{near}</span>}
                   </td>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
                     {formatDate(s.departureDate) || "—"}
                     {left && <span className="ml-1.5 text-[11px] font-medium">left</span>}
                     {/* The arrival from the service's transit days (Owl Council 2, S7). */}
-                    {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
+                    {arrivalWords(s, formatDate) && <span className="block min-w-[150px] whitespace-normal text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                   </td>
                   {isManager && <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{profitsLoading ? "…" : <ProfitCell profit={profits.get(s.id)} />}</td>}
                   <td className={`${TD} whitespace-nowrap !text-slate-500`}>
                     {formatDate(s.createdAt)}
-                    {s.createdByName ? ` · ${s.createdByName}` : ""}
+                    {/* Who, under the day: beside it the column ran off the table. */}
+                    {s.createdByName && <span className="block max-w-[140px] truncate text-[11px]" title={s.createdByName}>{s.createdByName}</span>}
                   </td>
                 </tr>
                 );

@@ -17,7 +17,7 @@ import { ResizableTh } from "@/components/ResizableTh";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
 import { confirmedNotChosen, fittingPicks, notLinked, refusedForGood, untickedNote, type NotLinked } from "@/lib/masterJobLink";
-import { isCancelled, loadTypeLabel } from "@/lib/enums";
+import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { sameMczNumber } from "@/lib/mcz";
 import { houseTotal, tableMinWidth, type FigureTotal } from "../_lib/houseFigures";
 import { kindShipments, masterJobModeOf } from "../_lib/masterJobWords";
@@ -31,7 +31,7 @@ import { MoreShipments } from "@/components/MoreShipments";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
 import { formatDate } from "@/lib/date";
-import { UNLINK_DESCRIPTION } from "@/lib/paymentWarnings";
+import { unlinkDescription } from "@/lib/paymentWarnings";
 import { placeCodeOf } from "@/lib/places";
 import { NOT_STACKABLE } from "@/lib/cargo";
 import { EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
@@ -311,7 +311,7 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
       <ConfirmModal
         open={!!toUnlink}
         title={toUnlink ? `Remove ${toUnlink.jobNumber} from ${masterJob.mczNumber}?` : ""}
-        description={UNLINK_DESCRIPTION}
+        description={unlinkDescription(toUnlink?.loadType === FULL_LOAD || masterJob.loadType === FULL_LOAD)}
         confirmLabel="Remove"
         danger
         loading={unlinking}
