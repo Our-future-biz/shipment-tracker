@@ -1,3 +1,4 @@
+import { isAgentAccount } from "@/lib/agentAccount";
 import type { ManagedUser, UpdateUserInput } from "@/hooks/useUserAdmin";
 
 /** The edit dialog's fields as filled in; a cleared select is undefined. */
@@ -8,6 +9,7 @@ export interface UserEditValues {
   departmentId?: string | null;
   branchId?: string | null;
   reportsToUserId?: string | null;
+  agentCustomerId?: string | null;
 }
 
 /**
@@ -23,6 +25,11 @@ export function userChanges(target: ManagedUser, values: UserEditValues, withPla
   if (displayName !== target.displayName) input.displayName = displayName;
   if (values.role !== undefined && values.role !== target.role) input.role = values.role;
   if (values.password) input.password = values.password;
+  // An agent's account has its company, and no place in this one's departments and branches.
+  if (isAgentAccount(target)) {
+    if (values.agentCustomerId && values.agentCustomerId !== target.agentCustomerId) input.agentCustomerId = values.agentCustomerId;
+    return input;
+  }
   if (withPlacement) {
     for (const key of ["departmentId", "branchId", "reportsToUserId"] as const) {
       const value = values[key] ?? null;

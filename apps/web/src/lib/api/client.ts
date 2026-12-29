@@ -10564,6 +10564,10 @@ export namespace controllers {
         role?: string
         departmentId?: string | null
         branchId?: string | null
+        /**
+         * Role "agent" only, and needed there: the agent's company in the Customer Database.
+         */
+        agentCustomerId?: string | null
     }
 
     export interface CompanyUserCreateResponse {
@@ -10580,6 +10584,10 @@ export namespace controllers {
         password?: string
         departmentId?: string | null
         branchId?: string | null
+        /**
+         * Role "agent" only, and needed there: the agent's company in the Customer Database.
+         */
+        agentCustomerId?: string | null
         /**
          * The manager the user reports to (a manager or admin of that company); null clears it.
          */
@@ -17665,6 +17673,10 @@ export namespace controllers {
         role?: string
         departmentId?: string | null
         branchId?: string | null
+        /**
+         * Role "agent" only, and needed there: the agent's company in the Customer Database.
+         */
+        agentCustomerId?: string | null
     }
 
     export interface UserCreateResponse {
@@ -17703,6 +17715,10 @@ export namespace controllers {
         departmentId?: string | null
 
         branchId?: string | null
+        /**
+         * Role "agent" only, and needed there: the agent's company in the Customer Database.
+         */
+        agentCustomerId?: string | null
         /**
          * The manager the user reports to (a manager or admin of the company); null clears it.
          */
@@ -38304,6 +38320,10 @@ export namespace services {
          * The manager the user reports to; null for none.
          */
         reportsToUserId: string | null
+        /**
+         * The company in the Customer Database a handling agent's account (role "agent") works for; null for everybody else.
+         */
+        agentCustomerId: string | null
     }
 
     export interface BranchInfo {

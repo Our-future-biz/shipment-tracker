@@ -34,7 +34,8 @@ export default function PlatformCompanyUsersPage() {
         isLoading={cu.isLoading}
         loadError={cu.error}
         onReload={cu.reload}
-        allowedRoles={["admin", "manager", "user", "warehouse"]}
+        // An agent's company is picked from the Customer Database of the company the superadmin works as.
+        allowedRoles={isOwnCompany ? ["admin", "manager", "user", "warehouse", "agent"] : ["admin", "manager", "user", "warehouse"]}
         currentUserId={user?.id ?? ""}
         currentUserRole={user?.role ?? ""}
         orgUnits={isOwnCompany ? orgUnits : undefined}

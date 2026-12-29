@@ -12,7 +12,8 @@ import { CameFromTracker } from "@/lib/cameFrom";
 import { pinTableHeads } from "@/lib/pinnedTableHeads";
 import { Suspense, useEffect, useState } from "react";
 import { dropReturnPath, keepReturnPath, returnPathFor } from "@/lib/auth/returnTo";
-import { isWarehouseHand, WAREHOUSE_HAND_HOME, warehouseHandPath } from "@/lib/warehouseHand";
+import { isAgentAccount } from "@/lib/agentAccount";
+import { onlyHomeOf, sentHomeFrom } from "@/lib/onlyHome";
 
 const PUBLIC_PATHS = ["/login"];
 // Pages anyone with the link opens, signed in or not, without the app around them and without a
@@ -35,12 +36,12 @@ export const AppShell = ({ children }: AppShellProps) => {
   const isPublicPath = PUBLIC_PATHS.some((p) => pathname.startsWith(p));
   const isOpenPath = OPEN_PATHS.some((p) => pathname.startsWith(p));
 
-  // A warehouse hand on any page but floor mode is taken there - but not from an open page, which
-  // anyone with the link sees (SH30-2678).
-  const handAway = isWarehouseHand(user) && !isOpenPath && !warehouseHandPath(pathname);
+  // A warehouse hand on any page but floor mode is taken there, a handling agent to the agent portal - but
+  // not from an open page, which anyone with the link sees (SH30-2678).
+  const sentHome = isOpenPath ? null : sentHomeFrom(user, pathname);
   useEffect(() => {
-    if (handAway) router.replace(WAREHOUSE_HAND_HOME);
-  }, [handAway, router]);
+    if (sentHome) router.replace(sentHome);
+  }, [sentHome, router]);
 
   // Every plain table keeps its column titles in view while its rows scroll (antd's tables do it themselves).
   useEffect(() => pinTableHeads(), []);
@@ -58,8 +59,8 @@ export const AppShell = ({ children }: AppShellProps) => {
       keepReturnPath(window.location.pathname + window.location.search);
       router.replace("/login");
     } else if (user && isPublicPath) {
-      // Authenticated on login page → go to the page asked for, else the dashboard (a warehouse hand: to floor mode)
-      router.replace(isWarehouseHand(user) ? WAREHOUSE_HAND_HOME : (returnPathFor(user.id) ?? "/dashboard"));
+      // Authenticated on login page → go to the page asked for, else the dashboard (a warehouse hand: to floor mode, an agent: to their portal)
+      router.replace(onlyHomeOf(user) ?? (returnPathFor(user.id) ?? "/dashboard"));
     } else if (user) {
       // On a page of the app: the kept page was reached, or it was another user's
       dropReturnPath();
@@ -116,8 +117,9 @@ export const AppShell = ({ children }: AppShellProps) => {
       );
     }
 
-    // A warehouse hand's account works in floor mode only (Owl Council 2, M5): any other page leads there.
-    if (isWarehouseHand(user) && !warehouseHandPath(pathname)) {
+    // A warehouse hand's account works in floor mode only (Owl Council 2, M5), a handling
+    // agent's in the agent portal: any other page leads there.
+    if (sentHome) {
       return (
         <div className="flex items-center justify-center h-screen">
           <Spin size="large" />
@@ -125,8 +127,8 @@ export const AppShell = ({ children }: AppShellProps) => {
       );
     }
 
-    // Authenticated, full-screen page → no sidebar or top bar
-    if (FULL_SCREEN_PATHS.some((p) => pathname.startsWith(p))) {
+    // Authenticated, full-screen page (all an agent opens is) → no sidebar or top bar
+    if (isAgentAccount(user) || FULL_SCREEN_PATHS.some((p) => pathname.startsWith(p))) {
       return <main className="min-h-screen bg-slate-50">{children}</main>;
     }
 

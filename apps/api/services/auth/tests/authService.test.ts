@@ -13,6 +13,7 @@ vi.mock("encore.dev/api", () => ({
 }));
 vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
+vi.mock("~encore/clients", () => ({ customers: {} }));
 const board = vi.hoisted(() => ({ waiveEarlier: vi.fn() }));
 vi.mock("../services/announcement.service", () => ({ announcementService: board }));
 const users = vi.hoisted(() => ({
@@ -210,7 +211,7 @@ describe("a superadmin's company switcher", () => {
 
   it("tells the web which company the session works as, the user's own when the choice is gone", async () => {
     companies.getById.mockImplementation((async (id: string) => byId(id)) as never);
-    const superadmin = { id: "u1", companyId: HOME, email: "s@x.cz", displayName: "S", role: "superadmin", departmentId: null, branchId: null, reportsToUserId: null };
+    const superadmin = { id: "u1", companyId: HOME, email: "s@x.cz", displayName: "S", role: "superadmin", departmentId: null, branchId: null, reportsToUserId: null, agentCustomerId: null };
     await expect(authService.workingCompany(superadmin, DEMO)).resolves.toEqual({ id: DEMO, name: "Demo s.r.o.", switched: true });
     await expect(authService.workingCompany(superadmin, GONE)).resolves.toEqual({ id: HOME, name: "Platform", switched: false });
     await expect(authService.workingCompany({ ...superadmin, role: "admin" }, DEMO)).resolves.toEqual({ id: HOME, name: "Platform", switched: false });
@@ -287,7 +288,7 @@ describe("provisioning a company with its first admin", () => {
     companies.findBySlug.mockResolvedValueOnce(null);
     companies.createWithAdmin.mockImplementationOnce(async (company: { name: string; slug: string }, admin: { email: string; displayName: string; role: string }) => ({
       company: { id: "c-new", ...company },
-      admin: { id: "u-new", companyId: "c-new", departmentId: null, branchId: null, reportsToUserId: null, ...admin },
+      admin: { id: "u-new", companyId: "c-new", departmentId: null, branchId: null, reportsToUserId: null, agentCustomerId: null, ...admin },
     }));
     const result = await authService.provisionCompany(request);
     expect(result.companyId).toBe("c-new");
@@ -316,7 +317,7 @@ describe("provisioning a company with its first admin", () => {
 
 describe("placing a user in a department", () => {
   const admin = { userID: "u1", role: "admin" };
-  const row = { id: "u2", companyId: "c1", email: "jan@example.com", displayName: "Jan", role: "user", departmentId: null, branchId: null, reportsToUserId: null };
+  const row = { id: "u2", companyId: "c1", email: "jan@example.com", displayName: "Jan", role: "user", departmentId: null, branchId: null, reportsToUserId: null, agentCustomerId: null };
 
   it("is checked and written in the company's org unit turn, so a department just removed is refused", async () => {
     users.getByIdInCompany.mockResolvedValue(row);

@@ -21,9 +21,15 @@ describe("userActionRefusals", () => {
     expect(userActionRefusals(manager, user)).toEqual({ edit: null, editRole: "Only admins can change roles", deactivate: null });
     for (const target of [admin, { id: "M2", role: "manager" }]) {
       const refusals = userActionRefusals(manager, target);
-      expect(refusals.edit).toBe("Managers can only change standard users");
-      expect(refusals.deactivate).toBe("Managers can only change standard users");
+      expect(refusals.edit).toBe("Managers can only change standard users and agents");
+      expect(refusals.deactivate).toBe("Managers can only change standard users and agents");
     }
+  });
+
+  it("lets a manager change and deactivate an agent's account, whose role nobody changes", () => {
+    const agent = { id: "AG", role: "agent" };
+    expect(userActionRefusals(manager, agent)).toEqual({ edit: null, editRole: "Only admins can change roles", deactivate: null });
+    expect(userActionRefusals(admin, agent)).toEqual({ edit: null, editRole: expect.stringContaining("stays an agent's"), deactivate: null });
   });
 
   it("keeps a superadmin's account to superadmins", () => {

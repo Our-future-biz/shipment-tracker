@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
+import { colleaguesAmong } from "../../../lib/agentRole";
 import { companyUsers, storedEmail, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 
 /**
@@ -69,7 +70,7 @@ export interface Directory extends People {
 export async function companyDirectory(caller?: Caller): Promise<Directory> {
   let directory: Directory;
   try {
-    const { users } = await auth.usersList();
+    const users = colleaguesAmong((await auth.usersList()).users);
     directory = {
       ...peopleOf(users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName }))),
       managers: new Set(users.filter((u) => canDecideQuoteInquiry(u.role)).map((u) => u.id)),

@@ -23,8 +23,9 @@ When a rule file and the code disagree, the code wins: fix the rule file in the 
    - The only exceptions are the documented superadmin endpoints and internal endpoints.
 2. **Service guards.**
    - Every `encore.service.ts` registers `warehouseRoleGuard`, except Warehouse, which has its own guard.
-   - The roles are `superadmin`, `admin`, `manager`, `user` and `warehouse`.
+   - The roles are `superadmin`, `admin`, `manager`, `user`, `warehouse` and `agent`.
    - A `warehouse` account is a floor account, never a `user`.
+   - An `agent` account is a handling agent of another company: it reaches only what `lib/agentRole.ts` opens.
 3. **Layers: controller → service → repository.**
    - Reach another service's data only through `~encore/clients`.
    - From another service, import only its `topics.ts` and `interfaces/`. Never its db, schemas, repositories or services.

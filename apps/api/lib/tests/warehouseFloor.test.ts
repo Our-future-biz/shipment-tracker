@@ -92,7 +92,7 @@ describe("a warehouse account inside Warehouse", () => {
 
   it("is asked by the module's guard with the endpoint's name", () => {
     const service = readFileSync(join(MODULE, "encore.service.ts"), "utf8");
-    expect(service).toMatch(/warehouseFloorRefusal\(auth\.role, meta\?\.type === "api-call" \? meta\.api\.endpoint : undefined\)/);
+    expect(service).toMatch(/warehouseFloorRefusal\(auth\.role, call\?\.api\.endpoint\)/);
     expect(service.indexOf("warehouseFloorRefusal(auth.role")).toBeLessThan(service.indexOf("next(req)"));
   });
 });

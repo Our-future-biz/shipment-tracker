@@ -1,6 +1,7 @@
 import { APIError, middleware } from "encore.dev/api";
 import { Service } from "encore.dev/service";
 import { getAuthData } from "~encore/auth";
+import { agentRoleRefusal } from "../../lib/agentRole";
 import { warehouseFloorRefusal } from "../../lib/warehouseFloor";
 import { answerFor } from "./services/readerView";
 
@@ -14,8 +15,9 @@ import { answerFor } from "./services/readerView";
 // crons) are not held to it: they are not reachable from outside, and a manager's Shipments →
 // Managers page reads through them.
 //
-// Who goes through: every signed-in company role (and a superadmin). Each endpoint keeps the roles
-// it names. A warehouse account goes only to the floor endpoints (lib/warehouseFloor).
+// Who goes through: every signed-in company role (and a superadmin), but a handling agent's account
+// (lib/agentRole), which has no part in Warehouse. Each endpoint keeps the roles it names. A warehouse
+// account goes only to the floor endpoints (lib/warehouseFloor).
 export default new Service("warehouse", {
   middlewares: [
     middleware({ target: { expose: true } }, async (req, next) => {
@@ -25,7 +27,10 @@ export default new Service("warehouse", {
       // lines, the registers or the supplier e-mails (Test Council S4-Q1; lib/warehouseFloor). Asked
       // only for that role: every other role goes on exactly as before.
       const meta = req.requestMeta;
-      const floorRefusal = warehouseFloorRefusal(auth.role, meta?.type === "api-call" ? meta.api.endpoint : undefined);
+      const call = meta?.type === "api-call" ? meta : undefined;
+      const agentRefusal = agentRoleRefusal(auth.role, call?.method, call?.path);
+      if (agentRefusal) throw APIError.permissionDenied(agentRefusal);
+      const floorRefusal = warehouseFloorRefusal(auth.role, call?.api.endpoint);
       if (floorRefusal) throw APIError.permissionDenied(floorRefusal);
       const resp = await next(req);
       // Every gate record in the answer as its reader reads it (services/readerView): who asked a two-person

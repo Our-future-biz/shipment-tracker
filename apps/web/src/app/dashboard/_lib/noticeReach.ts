@@ -1,4 +1,5 @@
 import type { Branch } from "@/hooks/useOrgUnits";
+import { isAgentAccount } from "@/lib/agentAccount";
 import { isWarehouseHand } from "@/lib/warehouseHand";
 
 /** Whom a new notice is for, each list empty for "All". */
@@ -27,11 +28,11 @@ const anyOrAll = (wanted: readonly string[], own: string | null) => !wanted.leng
 /**
  * Whom a notice would reach among the company's users, by the server's rule (isAddressedTo and readReceipts
  * in apps/api/services/auth): a user's country is their branch's, the author is not counted, and neither is
- * a warehouse account, which has no noticeboard. Only told to the author; nothing is refused for it.
+ * a warehouse or an agent's account, which has no noticeboard. Only told to the author; nothing is refused for it.
  */
 export function noticeReach(audience: NoticeAudienceLists, authorId: string | undefined, users: readonly Colleague[], branches: readonly Branch[]): NoticeReach {
   const addressed = users
-    .filter((u) => u.id !== authorId && !isWarehouseHand(u))
+    .filter((u) => u.id !== authorId && !isWarehouseHand(u) && !isAgentAccount(u))
     .map((u) => {
       const branch = branches.find((b) => b.id === u.branchId);
       return { departmentId: u.departmentId, branchId: branch?.id ?? null, countryCode: branch?.countryCode ?? null };

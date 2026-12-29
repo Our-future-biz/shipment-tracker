@@ -1,5 +1,6 @@
 import { APIError } from "encore.dev/api";
 import { auth } from "~encore/clients";
+import { colleaguesAmong } from "../../../lib/agentRole";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { storedEmail } from "../../../lib/personPick";
 import { canManageSales } from "../../../lib/salesPolicy";
@@ -63,7 +64,7 @@ class ApprovalChatService {
     await this.open(actor, threadId);
     if (!isUuid(userId)) throw APIError.invalidArgument("Choose a colleague");
     const { users } = await auth.usersList();
-    if (!users.some((u) => u.id === userId)) throw APIError.invalidArgument("Choose a colleague of this company");
+    if (!colleaguesAmong(users).some((u) => u.id === userId)) throw APIError.invalidArgument("Choose a colleague of this company");
     await repository.addMember(actor.companyID, threadId, userId, actor.userID);
     return this.get(actor, threadId, now);
   }

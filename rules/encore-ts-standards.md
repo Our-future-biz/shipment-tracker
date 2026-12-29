@@ -26,6 +26,7 @@ apps/api/
 │   ├── auth.handler.ts       # the auth handler and Gateway (AuthData)
 │   ├── rbac.ts               # roles, requireRole(), isAdminLevel()
 │   ├── warehouseRole*.ts     # the warehouse account's rule, and the guard every service registers
+│   ├── agentRole.ts          # the handling agent's account: its rule, asked by both guards
 │   ├── warehouseFloor.ts     # what that account reaches inside Warehouse (floor mode)
 │   ├── internalCall.ts       # asCompany(): call options for a call with no user behind it
 │   ├── db/                   # defaults (columns, indexes), BaseRepository / TenantRepository,
@@ -77,6 +78,11 @@ call (`expose: false`) are not held to it.
   list, its own table layouts, `GET /auth/me`). The one exemption is the
   app's own write for the account: `PATCH /shipments/:id` with `appWrite` set (the gate's outbox
   writing a stamp's day as the hand who stamped). Every other role goes on as before.
+- **The handling agent's account.** The role `agent` is a person of another company. The same
+  `warehouseRoleGuard`, and Warehouse's own guard, refuse it every exposed endpoint but those on
+  `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (today `GET /auth/me`; the agent portal's endpoints go
+  there). An endpoint on that list must answer only what the agent's own company
+  (`app_user.agent_customer_id`) may see.
 
 ```typescript
 // services/customers/encore.service.ts
@@ -106,7 +112,7 @@ export default new Service("customers", { middlewares: [warehouseRoleGuard, badI
   the money actions are decided by role (`requireManager`, four eyes, a second person above 50,000 CZK). The
   haulier's order link and portal (`auth: false`) check their own token or session.
 
-The refusals are pure functions with their own tests (`lib/tests/warehouseRole.test.ts`,
+The refusals are pure functions with their own tests (`lib/tests/warehouseRole.test.ts`, `agentRole.test.ts`,
 `warehouseFloor.test.ts`, `warehouseGuard.test.ts`). Those tests
 also check that every `encore.service.ts` registers its guard.
 
@@ -311,8 +317,13 @@ export const noteService = new NoteService();
   - `appWrite` is set only by the app's own service-to-service calls (an outbox sending an update
     on behalf of the user who caused it). No browser request can set it.
 - Roles (`lib/rbac.ts`): `superadmin` (platform operator, works across companies), `admin`,
-  `manager`, `user` and `warehouse`. `COMPANY_ROLES` are the ones a company admin can assign (all
+  `manager`, `user`, `warehouse` and `agent`. `COMPANY_ROLES` are the ones a company admin can assign (all
   but superadmin). `isAdminLevel(role)` is true for admin and superadmin.
+- `agent` is a handling agent's account, tied to its company in the Customer Database
+  (`agent_customer_id`). It never changes into another role, nor another into it. It is nobody's
+  colleague: read people through `companyUsers()` (`lib/companyUsers.ts`), which leaves it out, or
+  pass a raw `auth.usersList()` through `colleaguesAmong` (`lib/agentRole.ts`) before somebody is picked,
+  tagged or told. Managers may create, change and deactivate agents as they may standard users.
 - `warehouse` is a warehouse hand's account. It works only in Warehouse's floor mode. Every other service refuses it (see "Service guards"), so it reads
   no money. It is never picked as a person: `requireUserEmail` (`lib/personPick.ts`) refuses it as
   Person in Charge, Holiday Cover, a note's colleague or any other picked person. `matchUser`, which

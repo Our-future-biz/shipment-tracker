@@ -16,9 +16,10 @@ export default function CompanyUsersPage() {
     return <div className="p-6 text-sm text-slate-500">You don&apos;t have permission to manage users.</div>;
   }
 
-  // Admins can assign any company role; managers can only create standard users.
+  // Admins can assign any company role; managers can only create standard users and agents.
   // "warehouse": a warehouse hand's account - floor mode only, nothing else of the app (Owl Council 2, M5).
-  const allowedRoles = user?.role === "admin" ? ["admin", "manager", "user", "warehouse"] : ["user"];
+  // "agent": a handling agent of another company - the agent portal only (lib/agentAccount).
+  const allowedRoles = user?.role === "admin" ? ["admin", "manager", "user", "warehouse", "agent"] : ["user", "agent"];
 
   return (
     <div className="p-6 max-w-5xl">

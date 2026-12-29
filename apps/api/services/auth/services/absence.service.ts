@@ -1,4 +1,5 @@
 import { APIError } from "encore.dev/api";
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import type { Actor } from "../../../lib/rbac";
@@ -144,11 +145,11 @@ class AbsenceService {
     return cover!.id;
   }
 
-  // A live person (never the service identity) of the company.
+  // A live person of the company: never the service identity, nor a handling agent's account (another company's person).
   async #person(companyId: string, id: string): Promise<Person | null> {
     if (!isUuid(id)) return null;
     const row = await userRepository.getByIdInCompany(id, companyId);
-    return row ? { id: row.id, email: row.email, displayName: row.displayName } : null;
+    return row && row.role !== AGENT_ROLE ? { id: row.id, email: row.email, displayName: row.displayName } : null;
   }
 
   async #people(companyId: string): Promise<Map<string, Person>> {

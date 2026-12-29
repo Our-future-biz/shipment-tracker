@@ -16,6 +16,8 @@ export interface NewUserInput {
   role?: string;
   departmentId?: string | null;
   branchId?: string | null;
+  /** Role "agent" only, and needed there: the agent's company in the Customer Database. */
+  agentCustomerId?: string | null;
 }
 
 export interface UpdateUserInput {
@@ -24,6 +26,8 @@ export interface UpdateUserInput {
   password?: string;
   departmentId?: string | null;
   branchId?: string | null;
+  /** Role "agent" only, and needed there: the agent's company in the Customer Database. */
+  agentCustomerId?: string | null;
   /** The manager the user reports to; null clears it. */
   reportsToUserId?: string | null;
 }

@@ -6,6 +6,7 @@ import { isAdminLevel } from "../../../lib/rbac";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { assertMaxChars } from "../../../lib/textLength";
 import { isUuid } from "../../../lib/uuid";
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { announcementRepository, BOARD_LIMIT } from "../repositories/announcement.repository";
 import { announcementAttachmentRepository } from "../repositories/announcementAttachment.repository";
@@ -363,7 +364,7 @@ class AnnouncementService {
     const readAt = new Map(reads.filter((r) => !r.waived).map((r) => [r.userId, r.readAt]));
     const waived = new Set(reads.filter((r) => r.waived).map((r) => r.userId));
     const audience = users
-      .filter((u) => u.id !== post.authorId && !waived.has(u.id) && (u.role !== WAREHOUSE_ROLE || readAt.has(u.id)) && addressed(u))
+      .filter((u) => u.id !== post.authorId && u.role !== AGENT_ROLE && !waived.has(u.id) && (u.role !== WAREHOUSE_ROLE || readAt.has(u.id)) && addressed(u))
       .map((u) => ({ name: u.displayName || u.email, email: u.email, readAt: readAt.get(u.id) }))
       .sort((a, b) => a.name.localeCompare(b.name, "cs"));
     return {

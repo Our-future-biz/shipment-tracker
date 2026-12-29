@@ -9,7 +9,7 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Services | 15 |
 | Databases | 13 |
 | Tables | 197 |
-| Migrations | 52 |
+| Migrations | 53 |
 | Endpoints the web can call (`expose: true`) | 850 |
 | …of which public (`auth` not `true`) | 31 |
 | Internal endpoints (`expose: false`) | 172 |
@@ -26,7 +26,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 
 | Service | Database | Guards (middlewares) | Endpoints (exposed / internal) | Tables | Migrations |
 |---|---|---|---|---|---|
-| `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 46 / 6 | 13 | 2 |
+| `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 46 / 6 | 13 | 3 |
 | `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
 | `bell` | — | `warehouseRoleGuard` | 1 / 0 | 0 | 0 |
 | `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 71 / 20 | 16 | 4 |
@@ -44,7 +44,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 
 ## Roles
 
-From `lib/rbac.ts`: `superadmin`, `admin`, `manager`, `user`, `warehouse`.
+From `lib/rbac.ts`: `superadmin`, `admin`, `manager`, `user`, `warehouse`, `agent`.
 
 ## Databases
 

@@ -7,9 +7,11 @@ interface UserCreateRequest {
   email: string;
   password: string;
   displayName?: string;
-  role?: string; // admin | manager | user
+  role?: string; // admin | manager | user | warehouse | agent
   departmentId?: string | null;
   branchId?: string | null;
+  /** Role "agent" only, and needed there: the agent's company in the Customer Database. */
+  agentCustomerId?: string | null;
 }
 
 interface UserCreateResponse {

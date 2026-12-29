@@ -29,6 +29,8 @@ interface CompanyUserCreateRequest {
   role?: string;
   departmentId?: string | null;
   branchId?: string | null;
+  /** Role "agent" only, and needed there: the agent's company in that company's Customer Database. */
+  agentCustomerId?: string | null;
 }
 interface CompanyUserCreateResponse {
   user: AuthUserInfo;
@@ -53,6 +55,8 @@ interface CompanyUserUpdateRequest {
   // null unassigns.
   departmentId?: string | null;
   branchId?: string | null;
+  /** Role "agent" only, and needed there: the agent's company in that company's Customer Database. */
+  agentCustomerId?: string | null;
   /** The manager the user reports to (a manager or admin of that company); null clears it. */
   reportsToUserId?: string | null;
 }

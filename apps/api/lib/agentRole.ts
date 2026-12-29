@@ -1,0 +1,29 @@
+// The handling agent's account (owner's request, 29 Dec 2026): a person of another company - the agent at
+// the origin or the destination of a Co-Loading service - who signs in to the agent portal and to nothing
+// else. The first account of somebody outside the company, so it is held tighter than the warehouse one: no
+// names of colleagues, no table layouts, no noticeboard. The one guard every service registers
+// (lib/warehouseRoleGuard, and Warehouse's own) asks agentRoleRefusal before the endpoint, so an endpoint
+// added later is closed to the role until it is named here. Pure, so it is tested without the Encore runtime.
+
+export const AGENT_ROLE = "agent";
+
+/** What an agent's account reaches: method and path, exactly. The portal's own endpoints are added here with it. */
+export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
+  // Its own session, read again whenever the page is loaded: answers only with the caller's own user and company.
+  { method: "GET", path: /^\/auth\/me\/?$/ },
+];
+
+export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";
+
+/**
+ * Why a call is refused for this role, or null: only the agent role is held, to the calls above. A call whose
+ * method or path is not known is refused, never let through.
+ */
+export function agentRoleRefusal(role: string | null | undefined, method: string | undefined, path: string | undefined): string | null {
+  if (role !== AGENT_ROLE) return null;
+  const m = (method ?? "").toUpperCase();
+  return AGENT_ROLE_OPEN.some((o) => o.method === m && o.path.test(path ?? "")) ? null : AGENT_ROLE_REFUSAL;
+}
+
+/** The people of the company itself: an agent's account is nobody's colleague - never an owner, a cover or tagged in a chat. */
+export const colleaguesAmong = <U extends { role: string }>(users: readonly U[]): U[] => users.filter((u) => u.role !== AGENT_ROLE);

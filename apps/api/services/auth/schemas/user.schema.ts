@@ -20,6 +20,9 @@ export const userTable = pgTable(
     // The manager the user reports to (a manager or admin of the same company); optional. Sales
     // sends a quote's discount inquiries to its owner's manager (Council Outlay 6, D14).
     reportsToUserId: uuid("reports_to_user_id"),
+    // The company in the Customer Database a handling agent's account (role "agent", lib/agentRole) works for: what
+    // the agent portal shows it goes by this. A bare uuid (another service's database); null for everybody else.
+    agentCustomerId: uuid("agent_customer_id"),
     // A service identity (one per company, "Trucking (system)"): what the system or a haulier
     // causes in other services is sent as this user. It has no password and can never sign in,
     // and it is not shown in user lists or pickers.
@@ -44,6 +47,8 @@ export const userTable = pgTable(
       .on(table.companyId)
       .where(sql`is_system AND deleted_at IS NULL`),
     // Roles are a fixed set; reject anything else at the DB level too.
-    check("app_user_role_check", sql`${table.role} IN ('superadmin', 'admin', 'manager', 'user', 'warehouse')`),
+    check("app_user_role_check", sql`${table.role} IN ('superadmin', 'admin', 'manager', 'user', 'warehouse', 'agent')`),
+    // An agent's account always has its company, and nobody else has one.
+    check("app_user_agent_company_check", sql`(${table.role} = 'agent') = (${table.agentCustomerId} IS NOT NULL)`),
   ],
 );

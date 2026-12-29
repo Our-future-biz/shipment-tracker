@@ -1,5 +1,6 @@
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
+import { colleaguesAmong } from "../../../lib/agentRole";
 import { asCompany } from "../../../lib/internalCall";
 import { storedEmail, type CompanyUser } from "../../../lib/personPick";
 import type { UserLinksBackfillResult } from "../interfaces/interfaces";
@@ -16,7 +17,7 @@ class ShipmentUserLinksService {
   /** The active users of a company, read as the company itself (a cron has nobody signed in). */
   private async usersOf(companyId: string): Promise<CompanyUser[]> {
     const { users } = await auth.usersList(asCompany(companyId));
-    return users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName }));
+    return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName }));
   }
 
   /** One company: the ids for every distinct value its live jobs hold. Returns the jobs changed. */

@@ -10,11 +10,14 @@ import { getAuthData } from "~encore/auth";
 //   warehouse  — a warehouse hand: works in Warehouse's floor mode only (lib/warehouseFloor); every
 //                other service refuses the role (lib/warehouseRole), and it is never picked as a
 //                person (lib/personPick). Owl Council 2, M5.
-export const ROLES = ["superadmin", "admin", "manager", "user", "warehouse"] as const;
+//   agent      — a handling agent of another company: signs in to the agent portal only; every
+//                service refuses the role (lib/agentRole), and it is never a colleague
+//                (lib/companyUsers). Tied to its company in the Customer Database.
+export const ROLES = ["superadmin", "admin", "manager", "user", "warehouse", "agent"] as const;
 export type Role = (typeof ROLES)[number];
 
 // Company-level roles a company admin can assign; superadmin is never assignable via the API.
-export const COMPANY_ROLES = ["admin", "manager", "user", "warehouse"] as const;
+export const COMPANY_ROLES = ["admin", "manager", "user", "warehouse", "agent"] as const;
 
 export function isCompanyRole(value: string): boolean {
   return (COMPANY_ROLES as readonly string[]).includes(value);

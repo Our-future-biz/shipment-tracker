@@ -2,6 +2,7 @@
 // e-mail (owner decision, 26 Oct 2026). Typing a name finds them; the e-mail is what is stored.
 // The API refuses anything else (api/lib/personPick.ts).
 
+import { AGENT_ROLE } from "./agentAccount";
 import { fold } from "./fold";
 
 export interface PickableUser {
@@ -16,9 +17,10 @@ export interface PickableUser {
  * hands' accounts (role "warehouse", lib/warehouseHand). A hand picked as Person in Charge or Holiday
  * Cover was tagged in chat and bell lines they can never open - their account works in floor mode
  * only. They stay in the users list itself, so a stamp still shows who made it, and a hand already
- * stored somewhere is still shown by name.
+ * stored somewhere is still shown by name. Nor the handling agents' accounts (lib/agentAccount): people of
+ * other companies, who see the agent portal only.
  */
-export const offeredUsers = <U extends PickableUser>(users: readonly U[]): U[] => users.filter((u) => u.role !== "warehouse");
+export const offeredUsers = <U extends PickableUser>(users: readonly U[]): U[] => users.filter((u) => u.role !== "warehouse" && u.role !== AGENT_ROLE);
 
 /** The user `value` names by e-mail (any case); null for "" or anything that is not a user's e-mail. */
 export function userByEmail<U extends PickableUser>(value: string | null | undefined, users: readonly U[]): U | null {
@@ -60,7 +62,7 @@ export function userMatches(user: PickableUser, typed: string): boolean {
     .every((word) => haystack.includes(word));
 }
 
-/** The users a picker lists, in its order: by name, then e-mail (Czech order). Warehouse accounts are not offered (offeredUsers). */
+/** The users a picker lists, in its order: by name, then e-mail (Czech order). Warehouse and agents' accounts are not offered (offeredUsers). */
 export function sortedUsers<U extends PickableUser>(users: readonly U[]): U[] {
   return offeredUsers(users).sort(
     (a, b) =>

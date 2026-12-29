@@ -13,6 +13,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { WarningConfirm } from "@/components/finance/ReleasePaymentWarning";
 import { useHandledByCount } from "@/hooks/useShipmentManagerActions";
 import { useAbsences } from "@/hooks/useAbsences";
+import { AGENT_ROLE, isAgentAccount } from "@/lib/agentAccount";
 import { businessToday } from "@/lib/date";
 import { foldIncludesWords } from "@/lib/fold";
 import { sortedUsers, userMatches } from "@/lib/people";
@@ -25,10 +26,11 @@ import type { UserOrgUnits } from "@/hooks/useUserOrgUnits";
 import { userChanges } from "../_lib/userEdit";
 import { userActionRefusals } from "../_lib/userRules";
 import { awaySummary } from "../_lib/absences";
+import { AgentCompanyName, AgentCompanySelect } from "./AgentCompanySelect";
 import { AwayDialog } from "./AwayDialog";
 
 // The role marks in the app's badge tones: the administrators in indigo, managers amber, users grey.
-const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b" };
+const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b", agent: "g" };
 // What each role is, said under the role field (a warehouse account sees nothing but floor mode).
 // Test Council S4-Q1: the hint said "no jobs, prices or customers" while the server let the role do all
 // a plain user may in Warehouse, and the floor shows the cargo's job and customer. The server
@@ -36,6 +38,8 @@ const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: 
 const ROLE_HINT: Record<string, string> = {
   warehouse:
     "A warehouse hand's account: the warehouse's floor mode on a phone only — stamps, receipts, tallies, re-weighs, exceptions, photos, the PIN check and the stock count. It sees the job number and customer of the cargo it handles, but no prices, invoices or money lines and nothing else of the app. It cannot be picked as a manager, a Person in Charge or a cover.",
+  agent:
+    "The account of a handling agent, a person of another company: the agent portal only. It sees nothing else of the app and cannot be picked as a manager, a Person in Charge or a cover, nor tagged in a chat.",
 };
 
 // The roles a user may report to: the server's MANAGES (apps/api/services/auth/services/auth.service.ts),
@@ -105,7 +109,9 @@ export function UsersManager({
   const absences = useAbsences({ since: today }, showAway);
   const [awayTarget, setAwayTarget] = useState<ManagedUser | null>(null);
   // Read when the dialog opens. It never holds the deactivation up: the jobs stay with the person until handed over.
-  const handles = useHandledByCount(deactivateTarget?.email, warnOfJobs && !!deactivateTarget);
+  // An agent handles no job of the company.
+  const asksJobs = warnOfJobs && !!deactivateTarget && !isAgentAccount(deactivateTarget);
+  const handles = useHandledByCount(deactivateTarget?.email, asksJobs);
   const handlesWarning = handles.count ? handledByWarning(handles.count) : null;
   const handlesHref = deactivateTarget && handles.count ? handledByJobsHref(deactivateTarget.email, handles.count) : null;
   const refusalsFor = (target: ManagedUser) => userActionRefusals({ id: currentUserId, role: currentUserRole }, target);
@@ -118,7 +124,10 @@ export function UsersManager({
     edit: { department: Form.useWatch("departmentId", editForm), branch: Form.useWatch("branchId", editForm) },
   };
 
-  const roleOptions = allowedRoles.map((r) => ({ value: r, label: r, title: ROLE_HINT[r] }));
+  const roleOptionsOf = (roles: string[]) => roles.map((r) => ({ value: r, label: r, title: ROLE_HINT[r] }));
+  const addRole: string | undefined = Form.useWatch("role", addForm);
+  // An account never turns into an agent's, nor an agent's into another (the server refuses it).
+  const editRoles = isAgentAccount(editTarget) ? [AGENT_ROLE] : allowedRoles.filter((r) => r !== AGENT_ROLE);
   const departmentOptions = (orgUnits?.departments ?? []).map((d) => ({ value: d.id, label: d.name }));
   const branchOptions = (orgUnits?.branches ?? []).map((b) => ({ value: b.id, label: `${b.name} (${b.country})` }));
   const departmentState = orgUnits?.departmentsError ? UNIT_NOT_READ : orgUnits?.departmentsLoading ? UNIT_LOADING : UNIT_REMOVED;
@@ -178,6 +187,11 @@ export function UsersManager({
       </>
     );
   };
+  const agentCompanyField = (
+    <Form.Item name="agentCustomerId" label="Agent's company" extra="The company in the Customer Database this person works for." rules={[{ required: true, message: "Choose the agent's company" }]}>
+      <AgentCompanySelect />
+    </Form.Item>
+  );
   // Who the user reports to: never themselves. Asked only when editing (the user exists by then).
   const reportsToField = orgUnits && (
     <Form.Item name="reportsToUserId" label="Reports to" extra="Gets this user's discount inquiries in Sales; the admins are told when nobody is set.">
@@ -213,7 +227,7 @@ export function UsersManager({
     const v = await addForm.validateFields();
     setSaving(true);
     try {
-      await createUser({ email: v.email, password: v.password, displayName: v.displayName ?? "", role: v.role, ...placement(v) });
+      await createUser({ email: v.email, password: v.password, displayName: v.displayName ?? "", role: v.role, ...(v.role === AGENT_ROLE ? { agentCustomerId: v.agentCustomerId } : placement(v)) });
       toast.success("User created");
       addForm.resetFields();
       setAddOpen(false);
@@ -267,7 +281,16 @@ export function UsersManager({
       dataIndex: "displayName",
       sorter: byText((u) => u.displayName || u.email),
       defaultSortOrder: "ascend",
-      render: (v: string) => v || <span className={EMPTY}>—</span>,
+      render: (v: string, r: ManagedUser) => (
+        <>
+          {v || <span className={EMPTY}>—</span>}
+          {r.agentCustomerId && (
+            <div className="text-[12px] leading-4 text-slate-500">
+              <AgentCompanyName customerId={r.agentCustomerId} />
+            </div>
+          )}
+        </>
+      ),
     },
     { title: "Email", dataIndex: "email", sorter: byText((u) => u.email), render: (v: string) => <span className="tabular-nums text-xs">{v}</span> },
     { title: "Role", dataIndex: "role", width: 130, sorter: byText((u) => u.role), render: (v: string) => <Badge tone={ROLE_TONE[v] ?? ""}>{v}</Badge> },
@@ -300,6 +323,8 @@ export function UsersManager({
             key: "away",
             width: 200,
             render: (_: unknown, r: ManagedUser) => {
+              // An agent is nobody's colleague: no absence of theirs is recorded.
+              if (isAgentAccount(r)) return <span className={EMPTY}>—</span>;
               const summary = awaySummary(absences.absences, r.id, today);
               return (
                 <div className="flex flex-col items-start text-[12px] leading-4">
@@ -353,6 +378,7 @@ export function UsersManager({
                   departmentId: r.departmentId ?? undefined,
                   branchId: r.branchId ?? undefined,
                   reportsToUserId: r.reportsToUserId ?? undefined,
+                  agentCustomerId: r.agentCustomerId ?? undefined,
                 });
               }}
             />
@@ -409,9 +435,9 @@ export function UsersManager({
             <Input.Password />
           </Form.Item>
           <Form.Item name="role" label="Role">
-            <Select options={roleOptions} />
+            <Select options={roleOptionsOf(allowedRoles)} />
           </Form.Item>
-          {orgUnitFields(null)}
+          {addRole === AGENT_ROLE ? agentCompanyField : orgUnitFields(null)}
         </Form>
       </Modal>
 
@@ -421,10 +447,10 @@ export function UsersManager({
             <Input />
           </Form.Item>
           <Form.Item name="role" label="Role">
-            <Select options={roleOptions} disabled={!!roleRefusal} title={roleRefusal ?? undefined} />
+            <Select options={roleOptionsOf(editRoles)} disabled={!!roleRefusal} title={roleRefusal ?? undefined} />
           </Form.Item>
-          {orgUnitFields(editTarget)}
-          {reportsToField}
+          {isAgentAccount(editTarget) ? agentCompanyField : orgUnitFields(editTarget)}
+          {!isAgentAccount(editTarget) && reportsToField}
           <Form.Item name="password" label="New password (leave blank to keep)" rules={[{ min: 12, message: "At least 12 characters" }]}>
             <Input.Password placeholder="••••••••" />
           </Form.Item>
@@ -452,7 +478,7 @@ export function UsersManager({
         danger
         width={warnOfJobs ? 460 : 380}
       >
-        {warnOfJobs && deactivateTarget && (
+        {asksJobs && (
           <div aria-live="polite">
             {handles.isLoading ? (
               <div className={HINT}>Checking the jobs this person handles…</div>

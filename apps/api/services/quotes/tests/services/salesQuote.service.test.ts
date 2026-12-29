@@ -103,7 +103,7 @@ const user = (id: string, displayName: string, email: string, role: string) => (
   role,
   departmentId: null,
   branchId: null,
-  reportsToUserId: null,
+  reportsToUserId: null, agentCustomerId: null,
 });
 const USERS = [
   user(U_MANAGER, "Marie Manager", "marie@forwarder.cz", "manager"),

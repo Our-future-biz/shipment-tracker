@@ -2,10 +2,13 @@ import { randomUUID } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import { APIError } from "encore.dev/api";
 import { secret } from "encore.dev/config";
+import { customers } from "~encore/clients";
 import { SignJWT, jwtVerify } from "jose";
 import { isLocked, passwordRefusal, throttleKey, type FailureRule } from "../../../lib/loginRules";
 import { isCompanyRole, isAdminLevel } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
+import { AGENT_ROLE } from "../../../lib/agentRole";
+import { asCompany } from "../../../lib/internalCall";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { loginThrottleRepository } from "../repositories/loginThrottle.repository";
@@ -90,6 +93,8 @@ export interface AuthUserInfo {
   branchId: string | null;
   /** The manager the user reports to; null for none. */
   reportsToUserId: string | null;
+  /** The company in the Customer Database a handling agent's account (role "agent") works for; null for everybody else. */
+  agentCustomerId: string | null;
 }
 
 // A superadmin's account (password, role, deactivation) is changed only by a superadmin, never by
@@ -111,7 +116,7 @@ export function assertNotSelf(targetId: string, actorId: string): void {
 const SYSTEM_EMAIL_DOMAIN = "@system.invalid";
 
 /** What #toInfo reads of a user row. */
-type UserFields = Pick<AuthUserInfo, "id" | "companyId" | "email" | "displayName" | "role" | "departmentId" | "branchId" | "reportsToUserId">;
+type UserFields = Pick<AuthUserInfo, "id" | "companyId" | "email" | "displayName" | "role" | "departmentId" | "branchId" | "reportsToUserId" | "agentCustomerId">;
 
 /** The signed-in user (login, /auth/me). */
 export type SessionUser = AuthUserInfo;
@@ -119,6 +124,9 @@ export type SessionUser = AuthUserInfo;
 const userNotFound = () => APIError.notFound("User not found");
 const EMAIL_TAKEN = "A user with this email already exists";
 const SLUG_TAKEN = "A company with this slug already exists";
+// The roles a manager may give and whose accounts they may change: a standard user and a handling agent.
+const MANAGED_BY_MANAGERS: readonly string[] = ["user", AGENT_ROLE];
+const ROLES_WANTED = "role must be admin, manager, user, warehouse or agent";
 // Who a user may report to: the company's managers and admins.
 const MANAGES: readonly string[] = ["superadmin", "admin", "manager"];
 
@@ -127,6 +135,17 @@ interface OrgPlacement {
   departmentId?: string | null;
   branchId?: string | null;
   reportsToUserId?: string | null;
+}
+
+export const AGENT_ROLE_FIXED = "An agent's account cannot be made another role, nor another account an agent's: create a new account instead";
+export const AGENT_COMPANY_NEEDED = "Choose the agent's company in the Customer Database";
+export const AGENT_COMPANY_UNKNOWN = "The agent's company is not in the Customer Database";
+
+// An agent is a person of another company: in none of this one's departments or branches, and reporting to nobody.
+function assertAgentPlacement(role: string, input: OrgPlacement): void {
+  if (role === AGENT_ROLE && (input.departmentId || input.branchId || input.reportsToUserId)) {
+    throw APIError.invalidArgument("An agent's account has no department, branch or manager");
+  }
 }
 
 /** What a user's placement is checked and written with. */
@@ -174,20 +193,38 @@ class AuthService {
   // Creates a user inside the given company. companyId always comes from the caller's
   // token (or the provisioning script), never from client input.
   //
-  // Authorization: only admins may assign a role other than "user" — a manager cannot
+  // Authorization: only admins may assign a role other than "user" and "agent" — a manager cannot
   // mint admins or other managers (privilege escalation).
   async createUser(
     companyId: string,
     actor: { role: string },
-    input: { email: string; password: string; displayName?: string; role?: string } & OrgPlacement,
+    input: { email: string; password: string; displayName?: string; role?: string; agentCustomerId?: string | null } & OrgPlacement,
   ): Promise<AuthUserInfo> {
     const { email, role } = await this.#checkNewUser(actor, input);
+    assertAgentPlacement(role, input);
+    const agentCustomerId = await this.#agentCompany(companyId, role, input.agentCustomerId);
     const passwordHash = await hash(input.password);
     const created = await this.#withPlacement(companyId, input, undefined, (placement, users) =>
-      users.create({ ...placement, companyId, email, passwordHash, displayName: input.displayName ?? "", role } as never),
+      users.create({ ...placement, companyId, email, passwordHash, displayName: input.displayName ?? "", role, agentCustomerId } as never),
     );
     await announcementService.waiveEarlier(companyId, created.id, null);
     return this.#toInfo(created);
+  }
+
+  // The company of an agent's account, checked in the company's Customer Database; null for any other role.
+  async #agentCompany(companyId: string, role: string, agentCustomerId: string | null | undefined): Promise<string | null> {
+    if (role !== AGENT_ROLE) {
+      if (agentCustomerId) throw APIError.invalidArgument("Only an agent's account has an agent's company");
+      return null;
+    }
+    const id = (agentCustomerId ?? "").trim();
+    if (!id) throw APIError.invalidArgument(AGENT_COMPANY_NEEDED);
+    if (!isUuid(id)) throw APIError.invalidArgument(AGENT_COMPANY_UNKNOWN);
+    // As the company the account is made in: a superadmin may make one for another than they work as.
+    const { customers: found } = await customers._internalCustomerRefs({ customerIds: [id] }, asCompany(companyId));
+    const company = found.find((c) => sameUser(c.id, id));
+    if (!company) throw APIError.invalidArgument(AGENT_COMPANY_UNKNOWN);
+    return company.id;
   }
 
   // What a new user is checked for before anything is written (the company's placement apart):
@@ -203,9 +240,9 @@ class AuthService {
     const role = input.role ?? "user";
     // superadmin is never assignable through the API — only the platform provisioning script.
     if (!isCompanyRole(role)) {
-      throw APIError.invalidArgument("role must be admin, manager, user or warehouse");
+      throw APIError.invalidArgument(ROLES_WANTED);
     }
-    if (role !== "user" && !isAdminLevel(actor.role)) {
+    if (!MANAGED_BY_MANAGERS.includes(role) && !isAdminLevel(actor.role)) {
       throw APIError.permissionDenied("Only admins can assign the admin, manager or warehouse role");
     }
     if (await userRepository.findByEmail(email)) {
@@ -217,26 +254,31 @@ class AuthService {
   // Authorization rules:
   //  - only admins may change a role (managers cannot escalate anyone);
   //  - no one may change their own role (prevents self-escalation / self-lockout);
-  //  - managers may only modify standard users, never admins/managers (blocks a manager
+  //  - an agent's account stays one, and nobody else's becomes one: a person of another company never
+  //    turns into a colleague by one pick in a list (a new account is made instead);
+  //  - managers may only modify standard users and agents, never admins/managers (blocks a manager
   //    resetting a higher-privileged account's password to take it over).
   async updateUser(
     id: string,
     companyId: string,
     actor: { userID: string; role: string },
-    patch: { displayName?: string; role?: string; password?: string } & OrgPlacement,
+    patch: { displayName?: string; role?: string; password?: string; agentCustomerId?: string | null } & OrgPlacement,
   ): Promise<AuthUserInfo> {
     if (patch.role !== undefined) {
       if (!isAdminLevel(actor.role)) throw APIError.permissionDenied("Only admins can change roles");
-      if (!isCompanyRole(patch.role)) throw APIError.invalidArgument("role must be admin, manager, user or warehouse");
+      if (!isCompanyRole(patch.role)) throw APIError.invalidArgument(ROLES_WANTED);
       if (sameUser(id, actor.userID)) throw APIError.invalidArgument("You cannot change your own role");
     }
     const target = await userRepository.getByIdInCompany(id, companyId);
     if (!target) throw userNotFound();
-    if (!isAdminLevel(actor.role) && target.role !== "user") {
-      throw APIError.permissionDenied("Managers can only modify standard users");
+    if (!isAdminLevel(actor.role) && !MANAGED_BY_MANAGERS.includes(target.role)) {
+      throw APIError.permissionDenied("Managers can only modify standard users and agents");
     }
     assertSuperadminTouchedBySuperadmin(target.role, actor.role);
+    if (patch.role !== undefined && (patch.role === AGENT_ROLE) !== (target.role === AGENT_ROLE)) throw APIError.failedPrecondition(AGENT_ROLE_FIXED);
+    assertAgentPlacement(target.role, patch);
     const changes: UserPatch = {};
+    if (patch.agentCustomerId !== undefined) changes.agentCustomerId = await this.#agentCompany(companyId, target.role, patch.agentCustomerId);
     if (patch.displayName !== undefined) changes.displayName = patch.displayName;
     if (patch.role !== undefined) changes.role = patch.role;
     if (patch.password) {
@@ -259,8 +301,8 @@ class AuthService {
     assertNotSelf(id, actor.userID);
     const target = await userRepository.getByIdInCompany(id, companyId);
     if (!target) throw userNotFound();
-    if (!isAdminLevel(actor.role) && target.role !== "user") {
-      throw APIError.permissionDenied("Managers can only deactivate standard users");
+    if (!isAdminLevel(actor.role) && !MANAGED_BY_MANAGERS.includes(target.role)) {
+      throw APIError.permissionDenied("Managers can only deactivate standard users and agents");
     }
     assertSuperadminTouchedBySuperadmin(target.role, actor.role);
     if (!(await userRepository.softDeleteInCompany(id, companyId))) throw userNotFound();
@@ -449,6 +491,7 @@ class AuthService {
       departmentId: u.departmentId,
       branchId: u.branchId,
       reportsToUserId: u.reportsToUserId,
+      agentCustomerId: u.agentCustomerId ?? null,
     };
   }
 

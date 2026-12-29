@@ -1,23 +1,25 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
+import { colleaguesAmong } from "./agentRole";
 import { storedEmail, type CompanyUser } from "./personPick";
 
 export { matchUser, normaliseName, requireUserEmail, storedEmail, userByEmail, type CompanyUser } from "./personPick";
 
 /**
  * The live (non-system) users of the caller's company, with their roles: requireUserEmail refuses a
- * warehouse account by it. Throws when they can't be loaded.
+ * warehouse account by it. Without the handling agents' accounts, here and below: they are people of
+ * other companies, never picked, tagged or told anything. Throws when they can't be loaded.
  */
 export async function companyUsers(): Promise<CompanyUser[]> {
   const { users } = await auth.usersList();
-  return users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
+  return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
 }
 
 /** The same users with their roles, for who may be told something. Throws when they can't be loaded. */
 export async function companyUsersWithRoles(): Promise<(CompanyUser & { role: string })[]> {
   const { users } = await auth.usersList();
-  return users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
+  return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
 }
 
 /**
@@ -26,7 +28,7 @@ export async function companyUsersWithRoles(): Promise<(CompanyUser & { role: st
  */
 export async function companyUsersWithReportsTo(): Promise<(CompanyUser & { reportsToUserId: string | null })[]> {
   const { users } = await auth.usersList();
-  return users.map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, reportsToUserId: u.reportsToUserId }));
+  return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, reportsToUserId: u.reportsToUserId }));
 }
 
 /** A user of the company with the name of their department (Settings → Users), null for none; null when there is no such user. Throws when it can't be loaded. */

@@ -30,6 +30,7 @@ import { canManageSales, canManageSupplierTerms, canRateSupplier, isSalesDepartm
 import { formerNamesAfter, screeningLapses } from "../../../lib/screening";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
 import { isSalesReference } from "../../../lib/salesReference";
 import { storedEmail } from "../../../lib/personPick";
@@ -286,7 +287,7 @@ async function salesOwnerOf(userId: string | null): Promise<SalesOwnerColumns> {
   if (!isUuid(userId)) throw APIError.invalidArgument("salesOwnerUserId must be the id of a user");
   const { users } = await auth.userLookup({ ids: [userId] });
   const user = users.find((u) => u.id === userId);
-  if (!user) throw APIError.invalidArgument("salesOwnerUserId must be a user of the company");
+  if (!user || user.role === AGENT_ROLE) throw APIError.invalidArgument("salesOwnerUserId must be a user of the company");
   // As a quote's owner and a follow-up task's assignee: a warehouse account never sees Sales.
   if (user.role === WAREHOUSE_ROLE) {
     throw APIError.invalidArgument(`${user.name || user.email} has a warehouse account, which works in the warehouse only - pick another user of the company`);

@@ -134,7 +134,9 @@ export const useCustomerNotes = (customerId: string) => {
 - A warehouse account (role `warehouse`, `isWarehouseHand` in `lib/warehouseHand.ts`) works only in floor
   mode. `AppShell` sends it from any other page, and from `/login`, to `/warehouse/floor`,
   which is shown full screen without the menu, bell or search.
-- A person picker never offers a warehouse account (`offeredUsers` / `sortedUsers` in
+- A handling agent's account (role `agent`, `isAgentAccount` in `lib/agentAccount.ts`) works only in the
+  agent portal, `/co-loading/agent`, sent there and shown the same way (`lib/onlyHome.ts`).
+- A person picker never offers a warehouse or an agent's account (`offeredUsers` / `sortedUsers` in
   `lib/people.ts`), and the API refuses one if it is sent. The account stays in the users list, so a
   stamp still shows who made it.
 
