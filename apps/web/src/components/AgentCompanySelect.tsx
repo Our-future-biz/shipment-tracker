@@ -15,16 +15,17 @@ export function AgentCompanyName({ customerId }: { customerId: string }) {
   return <span title={customer?.companyName}>{customer?.companyName ?? "…"}</span>;
 }
 
-// The company an agent's account works for, searched in the Customer Database on the server as it is typed.
+// The company of a handling agent - the one its account works for, or the one named on a Co-Loading service - searched in the Customer Database on the server as it is typed.
 // A form field: antd's Form.Item gives it `value`, `onChange` and `id`.
-export function AgentCompanySelect({ id, value, onChange }: { id?: string; value?: string; onChange?: (customerId: string | undefined) => void }) {
+// `clearable`: it may be taken off again.
+export function AgentCompanySelect({ id, value, onChange, clearable = false }: { id?: string; value?: string; onChange?: (customerId: string | undefined) => void; clearable?: boolean }) {
   const [typed, setTyped] = useState("");
   const [picked, setPicked] = useState<{ id: string; name: string } | null>(null);
   const wanted = typed.trim();
   const search = useDebounced(wanted, 300);
   const searching = wanted.length >= MIN_SEARCH_LENGTH && search.length >= MIN_SEARCH_LENGTH;
   const { customers, isFetching, isError } = useCustomers({ search }, { enabled: searching });
-  // The one an account already has is named by its own record.
+  // The one already stored is named by its own record.
   const { customer: current } = useCustomer(value && picked?.id !== value ? value : null);
   // Only the answer to what is typed is listed, never what the hook still holds from an earlier search.
   const answered = searching && search === wanted && !isFetching;
@@ -44,6 +45,7 @@ export function AgentCompanySelect({ id, value, onChange }: { id?: string; value
     <Select
       id={id}
       showSearch
+      allowClear={clearable}
       placeholder="Type a company name or IČO…"
       value={value}
       // The server has already searched; filtering again here would hide what it found by DIČ or city.

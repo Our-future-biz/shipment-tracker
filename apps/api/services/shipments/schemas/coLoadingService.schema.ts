@@ -30,6 +30,10 @@ export const coLoadingServiceTable = pgTable(
     // the hub. Null while not known.
     transitDays: integer("transit_days"),
     hubDays: integer("hub_days"),
+    // The handling agent the service is worked with at the other end - at the origin of an import service, at the
+    // destination of an export one: a company of the Customer Database (another service's database, so a bare
+    // uuid), set by a manager; null for none. Its accounts (role "agent") get the service's sailings in the agent portal.
+    handlingAgentId: uuid("handling_agent_id"),
     // Managers' money settings (Council Outlay 14, B4). The box costs a new sailing of the service
     // starts with, for each of its containers: Origin Costs, Ocean Freight, Destination Costs as
     // { kind, amount, currency, note }; null for none. And the least a shipment should earn per W/M

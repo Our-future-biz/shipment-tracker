@@ -26,7 +26,7 @@ import type { UserOrgUnits } from "@/hooks/useUserOrgUnits";
 import { userChanges } from "../_lib/userEdit";
 import { userActionRefusals } from "../_lib/userRules";
 import { awaySummary } from "../_lib/absences";
-import { AgentCompanyName, AgentCompanySelect } from "./AgentCompanySelect";
+import { AgentCompanyName, AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AwayDialog } from "./AwayDialog";
 
 // The role marks in the app's badge tones: the administrators in indigo, managers amber, users grey.

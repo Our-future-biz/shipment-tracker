@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
+const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn() }));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ customers }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: repo }));
 const changes = vi.hoisted(() => ({ list: vi.fn() }));
@@ -36,6 +39,7 @@ const row = (more = {}) => ({
   destination: "",
   note: "",
   inlandWeightKg: null as number | null,
+  handlingAgentId: null as string | null,
   createdById: "u-manager",
   createdByName: "Jana Nová",
   createdAt: new Date("2026-11-20T08:00:00Z"),
@@ -407,5 +411,46 @@ describe("editing a service", () => {
     repo.get.mockResolvedValueOnce(row()).mockResolvedValueOnce(null);
     repo.update.mockResolvedValueOnce(null);
     await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("a service's handling agent", () => {
+  const AGENT = "aaaaaaaa-2222-4222-8222-222222222222";
+  const OLD = "bbbbbbbb-3333-4333-8333-333333333333";
+  const refs = (...found: [string, string][]) => customers._internalCustomerRefs.mockResolvedValue({ customers: found.map(([id, companyName]) => ({ id, companyName, label: "agent" })), contacts: [] });
+  beforeEach(() => {
+    repo.setHandlingAgent.mockImplementation(async (_id: string, _company: string, handlingAgentId: string | null) => row({ handlingAgentId }));
+    refs([AGENT, "Shanghai Agency"], [OLD, "Old Agency"]);
+  });
+
+  it("is a company of the Customer Database, kept with what the dialog showed and by whom", async () => {
+    repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
+    expect((await service.setHandlingAgent(SERVICE, AGENT.toUpperCase(), COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
+    expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA);
+    const nameOf = repo.setHandlingAgent.mock.calls[0]![3] as (id: string | null) => string;
+    expect([nameOf(OLD), nameOf(AGENT), nameOf(null), nameOf("gone")]).toEqual(["Old Agency", "Shanghai Agency", "", "a company no longer in the Customer Database"]);
+  });
+
+  it("is refused when it is no company of ours, or is no id at all", async () => {
+    refs();
+    for (const id of [AGENT, "", "not-an-id"]) await expect(service.setHandlingAgent(SERVICE, id, COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(repo.setHandlingAgent).not.toHaveBeenCalled();
+  });
+
+  it("is not named while the Customer Database cannot be read, but can be taken off", async () => {
+    customers._internalCustomerRefs.mockRejectedValue(new Error("down"));
+    repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY)).rejects.toMatchObject({ code: "unavailable" });
+    expect(repo.setHandlingAgent).not.toHaveBeenCalled();
+    expect((await service.setHandlingAgent(SERVICE, null, COMPANY, OLD)).handlingAgentId).toBeNull();
+  });
+
+  it("stays while the service is closed, and is not written over a colleague's change", async () => {
+    repo.get.mockResolvedValue(row({ closedAt: new Date() }));
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY)).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(repo.setHandlingAgent).not.toHaveBeenCalled();
+    repo.get.mockResolvedValue(row());
+    repo.setHandlingAgent.mockRejectedValue(new ChangedMeanwhile());
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, null)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("The handling agent of this service was changed meanwhile") });
   });
 });

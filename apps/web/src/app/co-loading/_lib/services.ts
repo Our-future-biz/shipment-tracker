@@ -55,6 +55,9 @@ export function routeOf(s: Pick<ServiceWords, "origin" | "destination">): string
 export const tileLine = (s: ServiceWords): string =>
   [s.serviceName, s.frequency && frequencyLabel(s.frequency), directionLabel(s.direction), modeLabel(s.mode), routeOf(s)].filter(Boolean).join(" · ");
 
+/** The end of the lane the handling agent works at: the origin of an import, the destination of an export. */
+export const agentEnd = (direction: string): string => (direction === "export" ? "destination" : "origin");
+
 /** A field of Edit service a colleague changed meanwhile, as it is now: "Frequency is now Bi-weekly". */
 export function serviceNowWords(now: Partial<ServiceWords>, key: keyof ServiceWords): string {
   const label: Record<keyof ServiceWords, string> = { name: "Name", serviceName: "Service Name", frequency: "Frequency", direction: "Direction", mode: "Mode", origin: "Origin", destination: "Destination", note: "Note" };

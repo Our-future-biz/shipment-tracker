@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
-const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), saveWaitingFrom: vi.fn() }));
+const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), saveWaitingFrom: vi.fn() }));
 const sailings = vi.hoisted(() => ({ trend: vi.fn(), months: vi.fn(), setInlandWeight: vi.fn(), savePlanningPct: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
@@ -31,6 +31,8 @@ const MANAGERS_ONLY: [keyof typeof controller, () => ReturnType<typeof vi.fn>, R
   ["coLoadingServiceMonths", () => sailings.months, {}],
   ["coLoadingServiceTransit", () => services.setTransit, { transitDays: 18, hubDays: 3 }],
   ["coLoadingSettingsWaitingFrom", () => services.saveWaitingFrom, { waitingFrom: "2026-12-01" }],
+  // The service's handling agent, whose accounts get its sailings.
+  ["coLoadingServiceHandlingAgent", () => services.setHandlingAgent, { handlingAgentId: "a1" }],
   // Editing a service after it was made.
   ["coLoadingServiceUpdate", () => services.update, { name: "Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl" }],
 ];
@@ -75,6 +77,8 @@ describe("a service's money and trend, asked for over the API", () => {
     expect(sailings.setInlandWeight).toHaveBeenCalledWith("s1", 18000, COMPANY, null, expect.any(String));
     await call("coLoadingServiceTransit", { transitDays: 20, hubDays: 3, expected: { transitDays: 18, hubDays: 3 } });
     expect(services.setTransit).toHaveBeenCalledWith("s1", 20, 3, COMPANY, { transitDays: 18, hubDays: 3 }, expect.any(String));
+    await call("coLoadingServiceHandlingAgent", { handlingAgentId: "a2", expected: null });
+    expect(services.setHandlingAgent).toHaveBeenCalledWith("s1", "a2", COMPANY, null, expect.any(String));
   });
 
   it("lets everyone read the settings, which carry no money", async () => {

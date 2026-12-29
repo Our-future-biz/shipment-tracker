@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 
 import { db } from "../../db/db";
+import { ChangedMeanwhile } from "../../lib/coLoadingMeanwhile";
+import { coLoadingChangeRepository } from "../../repositories/coLoadingChange.repository";
 import { coLoadingServiceRepository as repo } from "../../repositories/coLoadingService.repository";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingServiceTable as services } from "../../schemas/coLoadingService.schema";
@@ -101,5 +103,32 @@ describe("one open service per Service Name, direction and kind of freight", () 
     await newService(companyId, { direction: "export" });
     for (const direction of ["import", "export"] as const) await expect(newService(companyId, { direction, mode: "sea_fcl", serviceName: " isha " })).rejects.toThrow();
     await newService(companyId, { closedAt: new Date() });
+  });
+});
+
+// Migration 0011: the handling agent of a service, whose accounts will get its sailings.
+describe("a service's handling agent", () => {
+  const nameOf = (id: string | null) => (id ? `Agency ${id.slice(0, 4)}` : "");
+
+  it("is kept and taken off, each change in the service's history once, by whom", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const by = { id: randomUUID(), name: "Jana Nová" };
+    const s = await newService(companyId);
+    expect(s.handlingAgentId).toBeNull();
+    expect(await repo.setHandlingAgent(s.id, companyId, agent, nameOf, null, by)).toMatchObject({ handlingAgentId: agent });
+    await repo.setHandlingAgent(s.id, companyId, agent, nameOf, agent, by);
+    expect(await repo.setHandlingAgent(s.id, companyId, null, nameOf, agent, by)).toMatchObject({ handlingAgentId: null });
+    expect((await coLoadingChangeRepository.list(companyId, s.id)).map((c) => [c.kind, c.oldValue, c.newValue, c.changedByName])).toEqual([
+      ["handling_agent", nameOf(agent), "", "Jana Nová"],
+      ["handling_agent", "", nameOf(agent), "Jana Nová"],
+    ]);
+  });
+
+  it("is written on no service of another company, nor over one a colleague named meanwhile", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newService(companyId, { handlingAgentId: agent });
+    expect(await repo.setHandlingAgent(s.id, randomUUID(), null, nameOf)).toBeNull();
+    await expect(repo.setHandlingAgent(s.id, companyId, randomUUID(), nameOf, null)).rejects.toBeInstanceOf(ChangedMeanwhile);
+    expect((await repo.get(s.id, companyId))?.handlingAgentId).toBe(agent);
   });
 });

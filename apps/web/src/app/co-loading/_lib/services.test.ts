@@ -7,6 +7,10 @@ const ningbo = { name: "Import from Ningbo", serviceName: "", frequency: "", dir
 const air = { name: "Export to Chicago", serviceName: "Domestic", frequency: "ad_hoc", direction: "export", mode: "air", origin: "", destination: "Chicago (USCHI)", note: "" };
 
 describe("Co-Loading's services", () => {
+  it("have their handling agent at the far end: the origin of an import, the destination of an export", () => {
+    expect([shanghai, air].map((s) => services.agentEnd(s.direction))).toEqual(["origin", "destination"]);
+  });
+
   it("say their direction, mode and route on the tile", () => {
     expect(tileLine(shanghai)).toBe("ISHA · Weekly · Import · Sea LCL · From Shanghai (CNSHA)");
     expect(tileLine(ningbo)).toBe("Import · Sea FCL · Ningbo (CNNGB) → Hamburg (DEHAM)");

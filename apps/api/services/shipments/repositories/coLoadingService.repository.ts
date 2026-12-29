@@ -1,6 +1,6 @@
 import { and, asc, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
-import { changesBetween, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
+import { changesBetween, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
@@ -113,6 +113,13 @@ class CoLoadingServiceRepository {
   /** Sets the service's days at sea and days to the hub (Owl Council 2, S7). */
   async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null, expected?: TransitShown, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
     return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected), by, (now) => changesBetween(now, { transitDays, hubDays }, { transitDays: "transit_days", hubDays: "hub_days" }));
+  }
+
+  /** Sets the service's handling agent (null for none). `nameOf`: what each company is called now, for the history. */
+  async setHandlingAgent(id: string, companyId: string, handlingAgentId: string | null, nameOf: (customerId: string | null) => string, expected?: string | null, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { handlingAgentId }, (now) => expected !== undefined && now.handlingAgentId !== expected, by, (now) =>
+      now.handlingAgentId === handlingAgentId ? [] : [{ kind: HANDLING_AGENT_KIND, oldValue: nameOf(now.handlingAgentId), newValue: nameOf(handlingAgentId) }],
+    );
   }
 
   /**

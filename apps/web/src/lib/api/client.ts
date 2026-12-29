@@ -3643,6 +3643,7 @@ export namespace shipments {
             this.coLoadingServiceUpdate = this.coLoadingServiceUpdate.bind(this)
             this.coLoadingServiceGet = this.coLoadingServiceGet.bind(this)
             this.coLoadingServiceList = this.coLoadingServiceList.bind(this)
+            this.coLoadingServiceHandlingAgent = this.coLoadingServiceHandlingAgent.bind(this)
             this.coLoadingServiceInlandWeight = this.coLoadingServiceInlandWeight.bind(this)
             this.coLoadingServiceTransit = this.coLoadingServiceTransit.bind(this)
             this.coLoadingServiceReopen = this.coLoadingServiceReopen.bind(this)
@@ -4296,6 +4297,14 @@ export namespace shipments {
          */
         public async coLoadingServiceTransit(id: string, params: { transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/transit`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
+        }
+
+        /**
+         * A manager names the service's handling agent (a company of the Customer Database), or takes it off (null).
+         */
+        public async coLoadingServiceHandlingAgent(id: string, params: { handlingAgentId: string | null; expected?: string | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/handling-agent`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
         }
 
@@ -20172,6 +20181,11 @@ export namespace interfaces {
          * Days from the arrival at the port until the cargo is available at the hub; null while not known.
          */
         hubDays: number | null
+
+        /**
+         * The handling agent at the origin (import) or the destination (export): a company of the Customer Database; null for none.
+         */
+        handlingAgentId: string | null
 
         /**
          * On the list of services only: another open service that takes the same Service Name's shipments by the same

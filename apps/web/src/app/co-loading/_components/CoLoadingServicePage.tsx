@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
+import { AgentCompanyName } from "@/components/AgentCompanySelect";
 import { Pill } from "@/components/Pill";
 import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
@@ -14,7 +15,8 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, CARD, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
-import { canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
+import { agentEnd, canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
+import { HandlingAgentModal } from "./HandlingAgentModal";
 import { InlandWeightModal } from "./InlandWeightModal";
 import { NewServiceModal } from "./NewServiceModal";
 import { TransitDaysModal } from "./TransitDaysModal";
@@ -42,6 +44,7 @@ export function CoLoadingServicePage() {
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const [inlandOpen, setInlandOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [transitOpen, setTransitOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [moneyOpen, setMoneyOpen] = useState(false);
@@ -146,6 +149,11 @@ export function CoLoadingServicePage() {
                   Transit days
                 </button>
               )}
+              {isManager && !service.closedAt && (
+                <button type="button" onClick={() => setAgentOpen(true)} className={BTN}>
+                  Handling agent
+                </button>
+              )}
               {isManager &&
                 (service.closedAt ? (
                   <button type="button" onClick={onReopen} disabled={reopen.isPending} className={BTN}>
@@ -168,6 +176,12 @@ export function CoLoadingServicePage() {
               </p>
             )}
             {service.transitDays !== null && <p className={`${PAGE_SUBTITLE} m-0`}>Transit: {transitWords(service)}.</p>}
+            {service.handlingAgentId !== null && (
+              <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>
+                Handling agent at the {agentEnd(service.direction)}: <AgentCompanyName customerId={service.handlingAgentId} />
+              </p>
+            )}
+            <HandlingAgentModal open={agentOpen} onClose={() => setAgentOpen(false)} service={service} />
             <InlandWeightModal open={inlandOpen} onClose={() => setInlandOpen(false)} service={service} />
             <TransitDaysModal open={transitOpen} onClose={() => setTransitOpen(false)} service={service} />
             <ScheduleModal open={scheduleOpen && !service.closedAt} onClose={() => setScheduleOpen(false)} service={service} />

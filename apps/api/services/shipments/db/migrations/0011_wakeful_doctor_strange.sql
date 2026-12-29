@@ -1,0 +1,1 @@
+ALTER TABLE "co_loading_service" ADD COLUMN "handling_agent_id" uuid;

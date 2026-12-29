@@ -178,6 +178,16 @@ export function useCoLoadingInlandWeight(serviceId: string) {
   });
 }
 
+/** A manager names a service's handling agent, or takes it off (null). */
+export function useCoLoadingHandlingAgent(serviceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { handlingAgentId: string | null; expected?: string | null }) => api.shipments.coLoadingServiceHandlingAgent(serviceId, v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: () => afterServiceRefused(qc, serviceId),
+  });
+}
+
 /** A manager sets a service's days at sea and days to the hub (Owl Council 2, S7): its sailings show their arrival. */
 export function useCoLoadingTransit(serviceId: string) {
   const qc = useQueryClient();

@@ -19,6 +19,7 @@ describe("the Co-Loading screens' wiring", () => {
     expect(source("CoLoadingServicePage.tsx")).toMatch(/\.\.\.input, expected: shown \}/);
     expect(source("TransitDaysModal.tsx")).toMatch(/expected: \{ transitDays: shown\.sea, hubDays: shown\.hubTyped \}/);
     expect(source("InlandWeightModal.tsx")).toMatch(/expected: shown \}/);
+    expect(source("HandlingAgentModal.tsx")).toMatch(/handlingAgentId: agent, expected: shown \}/);
     expect(source("ServiceMoneyModal.tsx")).toMatch(/expected: moneyRequest\(shown\)/);
     expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(3);
   });

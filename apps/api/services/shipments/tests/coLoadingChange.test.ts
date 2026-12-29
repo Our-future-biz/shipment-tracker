@@ -25,6 +25,7 @@ describe("changeText", () => {
     expect(text("mode", "sea_lcl", "rail")).toBe("Mode: Sea LCL → Rail");
     expect(text("inland_weight", "", "18000")).toBe("Inland weight: none → 18,000 kg");
     expect(text("transit_days", "1", "0")).toBe("Days at sea: 1 day → 0 days");
+    expect(text("handling_agent", "", "Shanghai Agency")).toBe("Handling agent: none → Shanghai Agency");
     expect(text("planning_pct", "85", "90")).toBe("Planning share: 85% → 90%");
     expect(text("waiting_from", "", "2026-12-01")).toBe("Waiting lists count from: every shipment → 01.12.2026");
     expect(text("note", "a", "")).toBe("Note cleared");

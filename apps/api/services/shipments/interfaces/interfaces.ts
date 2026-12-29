@@ -2468,6 +2468,8 @@ export interface CoLoadingServiceItem {
   transitDays: number | null;
   /** Days from the arrival at the port until the cargo is available at the hub; null while not known. */
   hubDays: number | null;
+  /** The handling agent at the origin (import) or the destination (export): a company of the Customer Database; null for none. */
+  handlingAgentId: string | null;
   /**
    * On the list of services only: another open service that takes the same Service Name's shipments
    * by the same kind of freight - two made before the lane rule, or at the same moment - by its name

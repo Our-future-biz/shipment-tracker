@@ -1,4 +1,6 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { customers } from "~encore/clients";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
@@ -34,7 +36,10 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   inlandWeightKg: r.inlandWeightKg,
   transitDays: r.transitDays,
   hubDays: r.hubDays,
+  handlingAgentId: r.handlingAgentId,
 });
+
+const AGENT_NOT_FOUND = "The handling agent must be a company of the Customer Database";
 
 /** What a save writes, or its refusal in words when somebody changed `what` since the dialog showed it (lib/coLoadingMeanwhile). */
 const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => {
@@ -164,6 +169,36 @@ class CoLoadingServiceService {
     const row = await unlessChanged("The transit days of this service were", repo.setTransit(id, companyId, transitDays, hubDays, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
+  }
+
+  /**
+   * Names the service's handling agent, a company of the Customer Database, or takes it off (null). Not while the
+   * service is closed. `expected`: the one the dialog showed.
+   */
+  async setHandlingAgent(id: string, handlingAgentId: string | null, companyId: string, expected?: string | null, userId?: string): Promise<CoLoadingServiceItem> {
+    if (handlingAgentId !== null && !isUuid(handlingAgentId)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
+    const service = await this.requireOpen(id, companyId);
+    const wanted = handlingAgentId?.toLowerCase() ?? null;
+    const names = await this.companyNames([wanted, service.handlingAgentId], wanted !== null);
+    if (wanted !== null && !names.has(wanted)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
+    const nameOf = (customerId: string | null) => (customerId === null ? "" : (names.get(customerId) ?? "a company no longer in the Customer Database"));
+    const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId)));
+    if (!row) throw APIError.notFound("Service not found");
+    return toItem(row);
+  }
+
+  /** What these companies of the Customer Database are called, by id. Unread, `needed` ones refuse the save; else they only stay unnamed in the history. */
+  private async companyNames(ids: (string | null)[], needed: boolean): Promise<Map<string, string>> {
+    const customerIds = [...new Set(ids.filter((id): id is string => id !== null))];
+    if (customerIds.length === 0) return new Map();
+    try {
+      const { customers: found } = await customers._internalCustomerRefs({ customerIds });
+      return new Map(found.map((c) => [c.id, c.companyName]));
+    } catch (err) {
+      log.warn(err, "Co-Loading: the handling agent's company could not be read");
+      if (needed) throw APIError.unavailable("The Customer Database could not be read just now - try again in a moment");
+      return new Map();
+    }
   }
 
   /** Closes the service: its tile is hidden from users, nothing new goes in until it is reopened. */

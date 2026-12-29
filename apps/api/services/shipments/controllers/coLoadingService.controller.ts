@@ -193,6 +193,15 @@ export const coLoadingServiceInlandWeight = api(
   },
 );
 
+// A manager names the service's handling agent (a company of the Customer Database), or takes it off (null).
+export const coLoadingServiceHandlingAgent = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/handling-agent" },
+  async ({ id, handlingAgentId, expected }: { id: string; handlingAgentId: (string & MaxLen<36>) | null; expected?: (string & MaxLen<36>) | null }): Promise<{ service: CoLoadingServiceItem }> => {
+    const actor = managers();
+    return { service: await service.setHandlingAgent(id, handlingAgentId, actor.companyID, expected, actor.userID) };
+  },
+);
+
 // A manager closes a service: its tile is hidden from users, nothing new goes in until it is reopened.
 export const coLoadingServiceClose = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/close" },
