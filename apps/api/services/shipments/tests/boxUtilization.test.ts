@@ -41,6 +41,14 @@ const line = (pieces: string, l: string, w: string, h: string, kg: string, more:
 const PLAN = { planningPct: 85, inlandWeightKg: null, containers: 1 };
 const fill = (shipments: BoxShipment[], type = "40' HC") => boxUtilization(type, containerCapacity(type), shipments, PLAN);
 
+describe("cargo that cannot be stacked", () => {
+  it("is known by the older wordings too (CO31-1884)", () => {
+    const of = (stackable: string) => fill([typed("1", "2", { cargoDimensions: [line("1", "100", "100", "200", "1000", { stackable })] })]).rows[0]!.notStackable;
+    for (const old of [NOT_STACKABLE, "Not stackable", "Non-stackable", "Non-overstowable"]) expect(of(old), old).toBe(true);
+    for (const other of ["", "Stackable", "Stackable / Overstowable"]) expect(of(other), other).toBe(false);
+  });
+});
+
 describe("a cargo line without its weight", () => {
   it("is named as a missing weight, and the other lines still count", () => {
     const box = fill([shipment({ cargoDimensions: [line("2", "100", "100", "100", "500"), line("1", "100", "100", "100", "")] })]);

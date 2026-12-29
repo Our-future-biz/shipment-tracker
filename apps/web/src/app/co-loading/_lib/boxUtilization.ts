@@ -25,8 +25,21 @@ export const tableFreightTons = (value: number) => number(value, 2);
 
 const amount = (kind: MeterKind, value: number) => (kind === "volume" ? cbm(value) : kg(value));
 
-/** "52.4 of 64.9 cbm": what is used of the limit. */
-export const usedOfLimit = (kind: MeterKind, meter: BoxMeter) => `${number(meter.used, kind === "volume" ? 1 : 0)} of ${amount(kind, meter.limit)}`;
+// The decimals a figure is shown with, and those the box counts it to (server lib/boxUtilization): cbm to three, kg to one.
+const SHOWN: Record<MeterKind, number> = { volume: 1, weight: 0 };
+const COUNTED: Record<MeterKind, number> = { volume: 3, weight: 1 };
+
+/** What goes over a limit: "1.2 cbm" - and a hair over it with the decimals it takes, "0.015 cbm", never "0 cbm" (CO31-1020). */
+export const overBy = (kind: MeterKind, over: number): string => `${number(over, number(over, SHOWN[kind]) === "0" ? COUNTED[kind] : SHOWN[kind])} ${kind === "volume" ? "cbm" : "kg"}`;
+
+/** "52.4 of 64.9 cbm": what is used of the limit; a hair over it says so, "64.915 of 64.9 cbm". */
+export const usedOfLimit = (kind: MeterKind, meter: BoxMeter) => {
+  const hidden = meter.used > meter.limit && number(meter.used, SHOWN[kind]) === number(meter.limit, SHOWN[kind]);
+  return `${number(meter.used, hidden ? COUNTED[kind] : SHOWN[kind])} of ${amount(kind, meter.limit)}`;
+};
+
+/** A meter with more cargo in it, counted as the box counts it: cargo exactly up to the limit is not over it by a rounding residue. */
+export const usedWith = (kind: MeterKind, meter: BoxMeter, more: number): number => Math.round((meter.used + more) * 10 ** COUNTED[kind]) / 10 ** COUNTED[kind];
 
 /** The colour of a meter's bar and words: indigo with room, amber when nearly full, red when over. */
 export const meterTone = (meter: BoxMeter): "indigo" | "amber" | "red" => (meter.state === "room" ? "indigo" : meter.state === "nearly_full" ? "amber" : "red");
@@ -55,7 +68,7 @@ export function breakEvenMark(kind: MeterKind, meter: BoxMeter, ofLoaded: number
 
 /** A meter's state in words: how much room is left, or by how much it is over. */
 export function meterWords(kind: MeterKind, meter: BoxMeter, capacity: NonNullable<BoxUtilization["capacity"]>): string {
-  const over = amount(kind, Math.abs(meter.free));
+  const over = overBy(kind, Math.abs(meter.free));
   const many = capacity.containers > 1;
   switch (meter.state) {
     case "room":
@@ -68,10 +81,20 @@ export function meterWords(kind: MeterKind, meter: BoxMeter, capacity: NonNullab
       return capacity.heavyTestedKg
         ? `Over the standard limit by ${over}. ${many ? "Heavy-tested boxes take" : "A heavy-tested box takes"} up to ${kg(capacity.heavyTestedKg)}.`
         : `Over the standard limit by ${over}. Up to ${kg(meter.max)} needs the shipping line's confirmation.`;
-    case "beyond":
-      if (kind === "volume") return `Over by ${over}: more than ${many ? "the boxes hold" : "the box holds"} inside (${cbm(meter.max)}).`;
-      return `Over by ${over}: more than ${many ? `${capacity.containers} × ${capacity.containerType}` : `a ${capacity.containerType}`} can take (${kg(meter.max)}).`;
+    case "beyond": {
+      // Two figures, each named: over the limit the meter counts by, and over the most the box can ever take (CO31-1823).
+      const past = overBy(kind, meter.used - meter.max);
+      if (kind === "volume") return `Over the planning volume by ${over}: ${past} more than ${many ? "the boxes hold" : "the box holds"} inside (${cbm(meter.max)}).`;
+      return `Over the ${capacity.inlandKg !== null ? "inland weight" : "standard limit"} by ${over}: ${past} more than ${many ? `${capacity.containers} × ${capacity.containerType}` : `a ${capacity.containerType}`} can take (${kg(meter.max)}).`;
+    }
   }
+}
+
+/** The line under the tab about the service's inland weight, which is a container's: "" while it is not the limit (CO31-1817). */
+export function inlandWords(capacity: BoxUtilization["capacity"]): string {
+  if (!capacity || capacity.inlandKg === null) return "";
+  if (capacity.containers <= 1) return `This service's inland weight of ${kg(capacity.inlandKg)} is the weight limit.`;
+  return `This service's inland weight of ${kg(capacity.inlandKg / capacity.containers)} a container is the weight limit: ${kg(capacity.inlandKg)} for the ${capacity.containers} containers.`;
 }
 
 /** What the scale under a meter says: its limit and the most the box can take. */
@@ -231,9 +254,13 @@ export interface AddedCargo {
  */
 export function overfillWarning(box: BoxUtilization, added: AddedCargo, doing: "link" | "move" = "link"): string | null {
   if (added.shipments === 0) return null;
-  const after = (meter: BoxMeter | null, more: number) => (meter ? { used: meter.used + more, over: meter.used + more - meter.limit, pct: Math.max(101, Math.round(((meter.used + more) / meter.limit) * 100)) } : null);
-  const [volume, weight] = [after(box.volume, added.volumeCbm), after(box.weight, added.weightKg)];
-  const overs = [volume && volume.over > 0 && `volume to ${volume.pct}% (over by ${cbm(volume.over)})`, weight && weight.over > 0 && `weight to ${weight.pct}% (over by ${kg(weight.over)})`].filter(Boolean);
+  const after = (kind: MeterKind, meter: BoxMeter | null, more: number) => {
+    if (!meter) return null;
+    const used = usedWith(kind, meter, more);
+    return { over: used - meter.limit, pct: Math.max(101, Math.round((used / meter.limit) * 100)) };
+  };
+  const [volume, weight] = [after("volume", box.volume, added.volumeCbm), after("weight", box.weight, added.weightKg)];
+  const overs = [volume && volume.over > 0 && `volume to ${volume.pct}% (over by ${overBy("volume", volume.over)})`, weight && weight.over > 0 && `weight to ${weight.pct}% (over by ${overBy("weight", weight.over)})`].filter(Boolean);
   if (overs.length === 0) return null;
   return `${doing === "move" ? "Moving" : "Linking"} ${added.shipments === 1 ? "this shipment" : `these ${added.shipments} shipments`} would bring the box's ${overs.join(" and its ")}. You can still ${doing} ${added.shipments === 1 ? "it" : "them"}.`;
 }
@@ -241,8 +268,8 @@ export function overfillWarning(box: BoxUtilization, added: AddedCargo, doing: "
 /** How full the box is once shipments are moved to it: "After the move: volume 82%, weight 60%". null with nothing counted to move, or no capacity known. */
 export function fillAfterWords(box: BoxUtilization, added: AddedCargo): string | null {
   if (added.shipments === 0) return null;
-  const pct = (meter: BoxMeter, more: number) => wholePct(((meter.used + more) / meter.limit) * 100);
-  const meters = [box.volume && `volume ${pct(box.volume, added.volumeCbm)}%`, box.weight && `weight ${pct(box.weight, added.weightKg)}%`].filter(Boolean);
+  const pct = (kind: MeterKind, meter: BoxMeter, more: number) => wholePct((usedWith(kind, meter, more) / meter.limit) * 100);
+  const meters = [box.volume && `volume ${pct("volume", box.volume, added.volumeCbm)}%`, box.weight && `weight ${pct("weight", box.weight, added.weightKg)}%`].filter(Boolean);
   return meters.length > 0 ? `After the move: ${meters.join(", ")}` : null;
 }
 
@@ -250,6 +277,13 @@ export function fillAfterWords(box: BoxUtilization, added: AddedCargo): string |
 export function moveFillWords(box: BoxUtilization | null, target: { containerType: string } | undefined, added: AddedCargo): { warning: string | null; after: string | null } {
   if (!box || !target || box.containerType !== target.containerType) return { warning: null, after: null };
   return { warning: overfillWarning(box, added, "move"), after: fillAfterWords(box, added) };
+}
+
+/** What "Put on a sailing" says of the sailing picked for one shipment: the warning Link shipments gives, or that its box could not be read. Nothing before a sailing is picked, or for a box read before its container type was changed. */
+export function putFillWords(box: BoxUtilization | null, failed: boolean, target: { containerType: string } | undefined, added: AddedCargo): string | null {
+  if (!target) return null;
+  if (!box) return failed ? roomUnknownWords(null, true) : null;
+  return box.containerType === target.containerType ? overfillWarning(box, added) : null;
 }
 
 /** What the rows of a box would bring to another one when moved: a cancelled shipment counts in no box. */
@@ -315,6 +349,17 @@ export function notThisServiceWords(
 /** Why Link shipments cannot say whether the ticked shipments fit: the box is still being read, or could not be. Null once it is read. */
 export const roomUnknownWords = (box: BoxUtilization | null, failed: boolean): string | null =>
   box ? null : failed ? "How full the box is could not be read, so whether these shipments fit cannot be checked." : "The box is still being read, so whether these shipments fit cannot be checked yet.";
+
+/** What the ticked shipments would add to the box: not those the box is not for (`odd`), which the server refuses. */
+export function linkedCargo(ticked: readonly ({ weightKg: number; volumeCbm: number; odd: string | null } | undefined)[]): AddedCargo {
+  const taken = ticked.filter((c) => !c?.odd);
+  return { shipments: taken.length, weightKg: taken.reduce((sum, c) => sum + (c?.weightKg ?? 0), 0), volumeCbm: taken.reduce((sum, c) => sum + (c?.volumeCbm ?? 0), 0) };
+}
+
+/** The most shipments taken off a sailing that its history gives: the last ones (api repositories/coLoadingSailing removedFrom). */
+const REMOVED_LIST_MAX = 200;
+/** The heading's count of the shipments taken off: "(3)", or "(the last 200)" where older ones may be left out. */
+export const removedCountWords = (listed: number): string => (listed >= REMOVED_LIST_MAX ? `(the last ${listed})` : `(${listed})`);
 
 /** Why a shipment was taken off a sailing, in words. */
 export function removedReasonWords(r: { reason: string; note?: string; movedTo?: string }): string {

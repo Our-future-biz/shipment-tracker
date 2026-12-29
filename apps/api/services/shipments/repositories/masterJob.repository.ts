@@ -105,17 +105,19 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
   // Inserts a master job under the company's next MCZ number, taken in the same transaction
   // as the insert, so two creates at the same moment never get the same number. `values`: what it
   // starts with (one made from houses); a Load Type among them gives the number its letters at once
-  // (lib/masterJobNumber).
+  // (lib/masterJobNumber). In `tx` when given: it is then kept only with the rest of that transaction.
   async createWithMczNumber(
     companyId: string,
     createdBy = "",
     values: StartingValues = {},
+    tx?: Tx,
   ): Promise<MasterJobRecord> {
-    return this.db.transaction(async (tx) => {
-      const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(tx, companyId, "MCZ"), values.loadType);
-      const [created] = await tx.insert(masterJobTable).values({ ...values, companyId, mczNumber, createdBy }).returning();
+    const insert = async (within: Tx) => {
+      const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(within, companyId, "MCZ"), values.loadType);
+      const [created] = await within.insert(masterJobTable).values({ ...values, companyId, mczNumber, createdBy }).returning();
       return created!;
-    });
+    };
+    return tx ? insert(tx) : this.db.transaction(insert);
   }
 
   /**

@@ -11,6 +11,7 @@ import { profitGlance } from "../_lib/earnings";
 import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle, slippedBeforeWords } from "../_lib/sailings";
 import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
+import { RefreshFailed } from "./ReadFailed";
 import { SailingStagePill } from "./SailingStageControl";
 import { BoxFillChip } from "./BoxFillChip";
 
@@ -20,13 +21,13 @@ import { BoxFillChip } from "./BoxFillChip";
 // the services that have shipments waiting or no sailing ahead. For everyone, without money; managers
 // and admins also see each sailing's profit (D8).
 export function SailingsBoard({ isManager }: { isManager: boolean }) {
-  const { board, isLoading, isError, refetch } = useCoLoadingBoard();
+  const { board, isLoading, refreshFailed, refetch } = useCoLoadingBoard();
   const { profits, isLoading: profitsLoading } = useBoardProfits(isManager);
   const router = useRouter();
   const today = businessToday();
 
   if (isLoading) return <p className={`${HINT} m-0`}>Loading the sailings…</p>;
-  if (isError || !board)
+  if (!board)
     return (
       <p className={`${HINT} m-0 flex flex-wrap items-center gap-2`} role="alert">
         Could not load the sailings.
@@ -42,11 +43,12 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
   // A late sailing stays in the table, marked, but it is none to put the waiting shipments on.
   const ahead = sailingsAhead(board.sailings, today);
   const services = board.services
-    .map((s) => ({ ...s, flags: serviceAttention(s, ahead.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
+    .map((s) => ({ ...s, flags: serviceAttention(s, ahead.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s, isManager), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
     .filter((s) => s.flags.length > 0 || s.clash || s.older);
 
   return (
     <div className="flex flex-col gap-4">
+      {refreshFailed && <RefreshFailed boxed what="list of sailings to come" onRetry={refetch} />}
       {services.length > 0 && (
         <section className={`${CARD} px-4 py-3`} aria-label="Services that need a look">
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">

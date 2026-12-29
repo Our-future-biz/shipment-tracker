@@ -88,7 +88,7 @@ class CoLoadingPartyScreeningService {
           // Matched as a company of the Customer Database, not on any sailing's card: say which.
           throw APIError.permissionDenied(
             counts?.company
-              ? `${counts.company.name} in the Customer Database reads as this name and its screening found ${counts.result === "match" ? "a match" : "a possible match"}: only a manager records this party as clear.`
+              ? `${counts.company.name} in the Customer Database ${counts.company.formerly ? "had this name before" : "reads as this name"} and its screening found ${counts.result === "match" ? "a match" : "a possible match"}: only a manager records this party as clear.`
               : refusal.denied,
           );
         }

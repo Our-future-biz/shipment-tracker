@@ -72,8 +72,10 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     const rows = sailedRows([link("1"), link("2")], [], CANCELLED);
     expect(recordRefusal(["1", "2"], rows, "sailed")).toBeNull();
     expect(recordRefusal([], rows, "sailed")).toContain("Tick the shipments");
-    expect(recordRefusal(["1", "9"], rows, "sailed")).toContain("no longer on this sailing");
-    expect(recordRefusal(["9"], rows, "rolled")).toContain("not moved on from this sailing");
+    // The ones that left the list are named, by the sailing's own links.
+    expect(recordRefusal(["1", "9"], rows, "sailed", [link("1"), link("9")])).toBe("CZ9: no longer on this list (taken off the sailing, cancelled or not marked Loaded now). Nothing was recorded: read the list again.");
+    expect(recordRefusal(["8", "9"], [], "rolled", [link("8"), link("9"), link("9")])).toBe("CZ8, CZ9: no longer on this list (back on this sailing, taken off or cancelled). Nothing was recorded: read the list again.");
+    expect(recordRefusal(["9"], rows, "sailed")).toContain("A ticked shipment: no longer on this list");
   });
 
   it("words the notice for the shipment's own record", () => {

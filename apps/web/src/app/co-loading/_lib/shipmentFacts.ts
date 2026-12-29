@@ -33,6 +33,20 @@ export const masterJobDiffers = (masterJob: { changes?: ShipmentFactsWords["chan
   ...changeWords(masterJob.changes ?? []),
 ];
 
+/**
+ * What follows once a sailing's vessel or dates were saved and its Master Job was read again: "ask" to change it too where
+ * it differs now; "unread" - that read failed, so what is held is from before the save and says nothing; null when there
+ * is nothing to ask, or the sailing had no Master Job.
+ */
+export function afterFactsSaved(read: { isError: boolean; data?: { masterJob?: { changes?: readonly unknown[] } | null } | null }): "ask" | "unread" | null {
+  if (read.isError) return read.data && !read.data.masterJob ? null : "unread";
+  return read.data?.masterJob?.changes?.length ? "ask" : null;
+}
+
+/** The ticked shipments that can still be put on a Master Job: one that went into another meanwhile, or off the sailing, counts no more. */
+export const stillFree = (ticked: readonly string[], shipments: readonly { shipmentId: string; place: string }[]): string[] =>
+  ticked.filter((id) => shipments.some((s) => s.shipmentId === id && s.place === "none"));
+
 /** The picked shipments that hold another vessel than the sailing's: a new Master Job would start with it, or write over it. */
 export const otherVessels = (facts: readonly (ShipmentFactsWords & { shipmentId: string; jobNumber: string })[], picked: readonly string[]): string[] =>
   facts.flatMap((f) => {

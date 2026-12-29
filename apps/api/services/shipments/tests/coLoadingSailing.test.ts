@@ -179,6 +179,15 @@ describe("what Edit sailing changes", () => {
     expect(sailingDetailsProblem({ containerCount: 2, cutoffDate: null }, TODAY, left)).toBeNull();
     expect(sailingDetailsProblem({ containerCount: 2, cutoffDate: null, departureDate: "2024-10-02" }, TODAY, left)).toBe("The departure date is more than two years from today: check the year.");
   });
+
+  it("asks for the year of a cut-off too, unless it stays as it was or lies beside the departure", () => {
+    const words = "The cut-off is more than two years from today: check the year.";
+    expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: "2016-12-08" }, TODAY)).toBe(words);
+    expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: "2036-12-08" }, TODAY)).toBe(words);
+    expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: "2016-12-08", departureDate: "2026-12-10" }, TODAY)).toBe(words);
+    expect(sailingDetailsProblem({ containerCount: 2, cutoffDate: "2016-12-08" }, TODAY, { departureDate: null, cutoffDate: "2016-12-08" })).toBeNull();
+    expect(sailingDetailsProblem({ containerCount: 1, cutoffDate: "2024-09-27" }, TODAY, { departureDate: "2024-10-01", cutoffDate: null })).toBeNull();
+  });
 });
 
 describe("Edit sailing, judged on the sailing as it is", () => {
@@ -258,6 +267,30 @@ describe("Edit sailing, judged on the sailing as it is", () => {
     expect(sailingEdit({ ...left, stage: "closed" }, { containerCount: 1, cutoffDate: null, departureDate: "2026-11-27" }, anyone)).toHaveProperty("changes");
   });
 
+  it("moves the departure date of a sailing that has left to no day to come, as setting it to Departed refuses one", () => {
+    const manager = { ...anyone, mayMoveCosts: true };
+    const left = { ...stored, departureDate: "2026-11-20", stage: "departed" };
+    const to = (departureDate: string, from: typeof left) => sailingEdit(from, { containerCount: 1, cutoffDate: null, departureDate }, manager);
+    expect(to("2026-11-24", left)).toEqual({ invalid: "The actual departure cannot be after today." });
+    expect(to(TODAY, left)).toHaveProperty("changes");
+    // One stored so already does not lock the rest; one still to leave takes any day.
+    expect(to("2026-12-01", { ...left, departureDate: "2026-12-01" })).toHaveProperty("changes");
+    expect(to("2026-12-01", { ...left, stage: "closed" })).toHaveProperty("changes");
+  });
+
+  it("refuses taking off a container that got box costs after the dialog was opened: it never said so", () => {
+    const three = { ...stored, containerCount: 3 };
+    const take = (containerCount: number, costedContainers: number[], costsShown?: number[] | null) => sailingEdit(three, { containerCount, cutoffDate: null }, { today: TODAY, mayMoveCosts: true, costedContainers, costsShown });
+    expect(take(2, [1, 3], [1])).toEqual({ invalid: expect.stringMatching(/^Container 3 got box costs while this dialog was open\. .*Nothing was saved/) });
+    expect(take(1, [2, 3], [])).toEqual({ invalid: expect.stringMatching(/^Containers 2, 3 got box costs/) });
+    // Shown, so said in the dialog; a container that stays; no container taken off; a caller that does not say.
+    expect(take(2, [1, 3], [1, 3])).toHaveProperty("changes");
+    expect(take(2, [1, 2], [])).toHaveProperty("changes");
+    expect(take(3, [3], [])).toHaveProperty("changes");
+    expect(take(2, [3], null)).toHaveProperty("changes");
+    expect(take(2, [3])).toHaveProperty("changes");
+  });
+
   it("never clears the departure date of a sailing that has left, for anyone: leaving required it", () => {
     for (const stage of ["departed", "arrived", "devanned"]) {
       const left = { ...stored, departureDate: "2026-11-20", stage };
@@ -295,6 +328,12 @@ describe("removing a sailing made by mistake", () => {
     expect(sailingRemovalRefusal({ ...empty, costedContainers: [1] }, true)).toEqual({ refused: "This sailing has box costs: clear them first." });
   });
 
+  it("names the cancelled shipments among those linked: the list of sailings does not count them", () => {
+    expect(sailingRemovalRefusal({ ...empty, linkedShipments: 1, cancelledShipments: 1 }, true)).toEqual({ refused: "This sailing still has 1 cancelled shipment linked: move or remove it on Linked shipments first." });
+    expect(sailingRemovalRefusal({ ...empty, linkedShipments: 2, cancelledShipments: 2 }, true)).toEqual({ refused: "This sailing still has 2 cancelled shipments linked: move or remove them on Linked shipments first." });
+    expect(sailingRemovalRefusal({ ...empty, linkedShipments: 3, cancelledShipments: 1 }, true)).toEqual({ refused: "This sailing has 3 shipments linked (1 of them cancelled): move or remove them first." });
+  });
+
   it("is refused while it has a live Master Job, saying where to unlink it; a deleted one holds nothing", () => {
     expect(sailingRemovalRefusal({ ...empty, masterJob: "MCZCONSOL00000030" }, true)).toEqual({ refused: "This sailing has the Master Job MCZCONSOL00000030: unlink it on Linked shipments first." });
     expect(sailingRemovalRefusal({ ...empty, masterJob: null }, true)).toBeNull();
@@ -315,6 +354,7 @@ describe("moving a shipment to another sailing", () => {
     expect(moveRefusal(from, to({ id: "a" }), "x", TODAY)).toBe("Pick another sailing to move it to.");
     expect(moveRefusal(from, to({ serviceId: "s2" }), "x", TODAY)).toBe("A shipment moves only to another sailing of the same service.");
     expect(moveRefusal(from, to(), "   ", TODAY)).toBe("Say why the shipment is moved.");
+    expect(moveRefusal(from, to(), "   ", TODAY, true)).toBe("Say why the shipments are moved.");
     expect(moveRefusal(from, to(), "x".repeat(301), TODAY)).toContain("at most 300");
   });
 
@@ -351,6 +391,8 @@ describe("a sailing's facts beside one of its shipments (Council Outlay 14, A3)"
     expect(shipmentFactsDiff(named, job({ vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-08", closingDate: "2026-12-03" }), CANCELLED).changes).toEqual([
       { field: "estimatedDeparture", label: "ETD", old: "2026-12-08", next: "2026-12-10" },
     ]);
+    // The same vessel and voyage in other capitals are no other ones.
+    expect(shipmentFactsDiff(named, job({ vessel: "Msc ANNA", voyage: "445w", estimatedDeparture: "2026-12-10", closingDate: "2026-12-03" }), CANCELLED).changes).toEqual([]);
   });
 
   it("never writes a week as a vessel, and never blanks what the sailing does not have", () => {

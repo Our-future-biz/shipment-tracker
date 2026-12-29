@@ -152,8 +152,9 @@ export function sailingEarnings(
   const [earned, boxCost] = inOne(beforeBox, box.total);
   const covers = earned > 0 && loadedWm > 0;
   // Not while a loaded shipment is not priced (K11): its W/M would count with no earning, and the
-  // break-even would read far too high until the last selling line is in.
-  const breakEvenWaitsFor = box.set ? counted.filter((r) => r.noSelling || !r.moneyKnown).length : 0;
+  // break-even would read far too high until the last selling line is in. The same while an amount of it
+  // has no exchange rate (CO31-2120): it is left out of what the shipment earns.
+  const breakEvenWaitsFor = box.set ? counted.filter((r) => r.noSelling || !r.moneyKnown || r.missingCurrencies.length > 0).length : 0;
   // Nor while a box cost could not be valued: it is left out of the total, and a break-even or an
   // unused space worked out from what is left would be too low - "reached at 0 W/M" when no rate was read.
   // The same while a box cost is not set (CO31-2130): the box is not paid for by the costs typed so far.
@@ -235,4 +236,5 @@ export const sailingProfit = (sailingId: string, e: SailingEarnings): SailingPro
   boxCostsComplete: e.boxCosts.notSet.length === 0 && e.boxCosts.ignoredContainers.length === 0,
   revenueComplete: e.notes.noSelling === 0,
   provisional: profitProvisional(e),
+  ...(e.totals.shipments === 0 ? { nothingLoaded: true } : {}),
 });

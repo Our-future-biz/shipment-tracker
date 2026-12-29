@@ -96,6 +96,9 @@ export interface ShipmentQueryParams {
   direction?: string;
   /** Service Name (ISHA, Domestic), trimmed and in any case, matched server-side: a Co-Loading service's jobs. */
   serviceName?: string;
+  /** A Co-Loading service's mode and direction: only the jobs its box takes, matched server-side. */
+  boxMode?: string;
+  boxDirection?: string;
   /** A Co-Loading sailing's id: its linked jobs; "none": the jobs on no sailing. Matched server-side. */
   sailing?: string;
   /** Invoicing filter (unbilled-arrivals: arrived, not released for billing), matched server-side. */
@@ -452,6 +455,8 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
   const mode = params.mode || undefined;
   const direction = params.direction || undefined;
   const serviceName = params.serviceName?.trim() || undefined;
+  const boxMode = params.boxMode || undefined;
+  const boxDirection = params.boxDirection || undefined;
   const sailing = params.sailing?.trim() || undefined;
   const invoicing = params.invoicing || undefined;
   const masterJobMcz = params.masterJobMcz?.trim() || undefined;
@@ -476,9 +481,11 @@ export const useShipments = (params: ShipmentQueryParams = {}) => {
       jobsOf ?? "",
       serviceName ?? "",
       sailing ?? "",
+      boxMode ?? "",
+      boxDirection ?? "",
     ],
     queryFn: () =>
-      api.shipments.shipmentList({ limit: SHIPMENT_LIST_LIMIT, search, searchColumns, statusBucket, tile, customs, masterJobMcz, handledBy, jobsOf, mode, direction, serviceName, sailing, invoicing }),
+      api.shipments.shipmentList({ limit: SHIPMENT_LIST_LIMIT, search, searchColumns, statusBucket, tile, customs, masterJobMcz, handledBy, jobsOf, mode, direction, serviceName, boxMode, boxDirection, sailing, invoicing }),
     placeholderData: (prev) => prev,
     refetchInterval: params.refetchInterval,
     enabled: params.enabled ?? true,

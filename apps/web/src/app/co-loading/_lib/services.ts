@@ -1,6 +1,9 @@
 // Co-Loading's services as the module shows them: their words and the search through them.
 // Pure, so it is tested without React. The server checks the same lists (api lib/coLoadingService).
 
+import { businessDayOf } from "@/lib/date";
+import { foldIncludesWords } from "@/lib/fold";
+
 export const DIRECTION_OPTIONS = [
   { value: "import", label: "Import" },
   { value: "export", label: "Export" },
@@ -62,16 +65,11 @@ export function serviceNowWords(now: Partial<ServiceWords>, key: keyof ServiceWo
 
 /**
  * The services the search finds: every word typed is in the name, the Service Name, the frequency, the
- * direction, the mode, the route or the note, whatever the case ("shanghai lcl" finds Import from Shanghai, "isha" too).
+ * direction, the mode, the route or the note, whatever the case and the diacritics ("shanghai lcl" finds Import from
+ * Shanghai, "isha" too, "tydenni" a "týdenní" one), as the main search reads them.
  */
-export function searchServices<T extends ServiceWords>(services: T[], query: string): T[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return services;
-  return services.filter((s) => {
-    const text = [s.name, s.serviceName, frequencyLabel(s.frequency), directionLabel(s.direction), modeLabel(s.mode), s.origin, s.destination, s.note].join(" ").toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
-}
+export const searchServices = <T extends ServiceWords>(services: T[], query: string): T[] =>
+  services.filter((s) => foldIncludesWords([s.name, s.serviceName, frequencyLabel(s.frequency), directionLabel(s.direction), modeLabel(s.mode), s.origin, s.destination, s.note].join(" "), query));
 
 // ─── Who may make, close and reopen services, and what a closed one shows ───
 
@@ -84,7 +82,7 @@ export const canManageServices = (role: string | null | undefined): boolean =>
 /** "Closed on 23.11.2026 by Lukas Slavik": when and by whom a closed service was closed. */
 export function closedLine(s: { closedAt: string | null; closedByName: string }, formatDate: (iso: string) => string): string {
   if (!s.closedAt) return "";
-  return `Closed on ${formatDate(s.closedAt)}${s.closedByName ? ` by ${s.closedByName}` : ""}`;
+  return `Closed on ${formatDate(businessDayOf(s.closedAt))}${s.closedByName ? ` by ${s.closedByName}` : ""}`;
 }
 
 /**
@@ -105,25 +103,31 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
   return !!own && (shipmentServiceName ?? "").trim().toLowerCase() === own;
 }
 
-/** A service as its shipments' list tells it from another of its Service Name. */
-type NamedService = { id: string; serviceName: string; direction: string; closedAt?: string | null };
-
-/**
- * Whether another open service has this one's Service Name and goes the other way (owner's decision, 29 Dec 2026: an
- * import and an export service may share one). Each then lists only the shipments going its own way.
- */
-export const hasOppositeService = (service: NamedService, all: readonly NamedService[]): boolean =>
-  all.some((s) => s.id !== service.id && !s.closedAt && s.direction !== service.direction && isServiceShipment(s.serviceName, service.serviceName));
-
-/** Whether a shipment says it goes the other way than `direction` ("import" | "export"); one with no direction does not. */
-export function goesOtherWay(tradeDirection: string | null | undefined, direction: string): boolean {
-  const way = (tradeDirection ?? "").trim().toLowerCase();
-  return (way === "import" || way === "export") && way !== direction.trim().toLowerCase();
-}
-
 /**
  * A second open service of one lane, in words for its tile (Test Council S1-13): both count the
- * same waiting shipments and offer them to link. "" when it shares its lane with none.
+ * same waiting shipments and offer them to link. "" when it shares its lane with none. Only a manager is told to close one.
  */
-export const sameLaneWords = (s: { sameLaneAs?: string | null }): string =>
-  s.sameLaneAs ? `"${s.sameLaneAs}" is open too and takes the same shipments: both count them as waiting. Close one of the two.` : "";
+export const sameLaneWords = (s: { sameLaneAs?: string | null }, isManager: boolean): string =>
+  s.sameLaneAs ? `"${s.sameLaneAs}" is open too and takes the same shipments: both count them as waiting. ${isManager ? "Close one of the two." : "A manager can close one of the two."}` : "";
+
+/** After "Closed on ... by ...": what a closed service still takes, on its own page. */
+export const closedServiceWords = (isManager: boolean): string =>
+  isManager
+    ? "Users no longer see its tile, and nothing new can be put in it until you reopen it. Edit service and Money settings still work, and on its sailings the box costs, the customers told and screenings."
+    : "Users no longer see its tile, and nothing new can be put in it until a manager reopens it. On its sailings, customers told and screenings can still be recorded.";
+
+/** After "The service is closed:" in a sailing's header: what stands still, and what does not. */
+export const closedSailingWords = (isManager: boolean): string =>
+  `the sailing, its shipments and its checklist don't change until ${isManager ? "you reopen it" : "a manager reopens it"}. ${isManager ? "Box costs, customers told and screenings" : "Customers told and screenings"} can still be recorded.`;
+
+/** Why Edit service keeps the Service Name, direction and mode locked: its sailings are read, could not be read, or are there; null when it has none. */
+export type LaneLock = "reading" | "failed" | "sailings" | null;
+export const laneLock = (read: { isLoading: boolean; isError: boolean; sailings: readonly unknown[] }): LaneLock =>
+  read.sailings.length > 0 ? "sailings" : read.isLoading ? "reading" : read.isError ? "failed" : null;
+
+export const LANE_LOCK_WORDS: Record<Exclude<LaneLock, null>, string> = {
+  reading: "Reading the service's sailings: the Service Name, direction and mode can change only while it has none.",
+  failed: "The service's sailings could not be read, so the Service Name, direction and mode stay locked. Close this and open it again to try once more.",
+  sailings:
+    "The Service Name, direction and mode stay as they are once the service has sailings: they decide its shipments, checklist and money. For another lane, close this service and create a new one.",
+};

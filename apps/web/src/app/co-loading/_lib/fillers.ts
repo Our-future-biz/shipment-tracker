@@ -6,6 +6,7 @@ export interface FillerCustomer {
   sharePct: number;
   shipments: number;
   sailings: number;
+  /** "" when that sailing was set to Departed without a departure date. */
   lastDeparture: string;
   notSeen: boolean;
 }
@@ -16,7 +17,7 @@ export function callListText(serviceName: string, customers: readonly FillerCust
   if (!missing.length) return "";
   return [
     `${serviceName} — customers not seen for four weeks`,
-    ...missing.map((c) => `${c.customer}: ${c.wm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M on ${c.sailings} sailing${c.sailings === 1 ? "" : "s"}, last ${fmt(c.lastDeparture)}`),
+    ...missing.map((c) => `${c.customer}: ${c.wm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M on ${c.sailings} sailing${c.sailings === 1 ? "" : "s"}, last ${c.lastDeparture ? fmt(c.lastDeparture) : "one without a departure date"}`),
   ].join("\n");
 }
 

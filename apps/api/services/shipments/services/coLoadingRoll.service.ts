@@ -27,7 +27,7 @@ import {
   type RollWrite,
   type SailingDeparted,
 } from "../lib/coLoadingRoll";
-import { isSailingStage, LINK_AT_ONCE_MAX, stageHasLeft } from "../lib/coLoadingSailing";
+import { isSailingStage, LINK_AT_ONCE_MAX, stageChange, stageHasLeft } from "../lib/coLoadingSailing";
 import { arrivalOf } from "../lib/coLoadingSettings";
 import { CONTAINERS_CHANGED } from "../lib/cargoLinesGuard";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -56,6 +56,8 @@ const nameOf = (s: { vessel: string; voyage: string }) => [s.vessel, s.voyage].f
 const jobsOf = (houses: readonly { jobNumber: string }[]) => houses.map((h) => h.jobNumber).join(", ");
 const whyNot = (err: unknown) => (err instanceof APIError ? err.message : "it could not be saved.");
 const RULE = "Only the user in Handled By or Holiday Cover, or a manager,";
+/** The dialogs' tick, as it is named there: by how many shipments the dialog is for, not by how many are refused. */
+const tickedOff = (shipmentIds: readonly string[]) => (shipmentIds.length > 1 ? "them" : "it");
 
 /**
  * The houses among these whose details this person may not change (lib/shipmentEditRule): at user
@@ -68,6 +70,9 @@ async function notYours<T extends { personInCharge: string; holidayCover: string
   const email = await userEmailOf(actor.userID).catch(() => "");
   return houses.filter((h) => !isOpenToPerson(h, "") && !isOpenToPerson(h, email));
 }
+
+/** The ids a request names, in the lower case the database stores them in: it finds them in any case, a comparison here does not. */
+const asStored = (ids: readonly string[]): string[] => ids.map((id) => id.toLowerCase());
 
 /** Each one once, by id. */
 const once = <T extends { id: string }>(list: readonly T[]): T[] => [...new Map(list.map((x) => [x.id, x])).values()];
@@ -324,28 +329,31 @@ async function lateDeparture(sailing: CoLoadingSailingRecord, shipments: readonl
 /**
  * Shipments left behind of their Master Job (`before`) that no longer are, their Short-shipped mark taken back: each takes
  * the Master Job's vessel, voyage, ATD and ATA at once (masterJobService.giveBoxFacts). One that can't is named with why;
- * the mark or link stands.
+ * the mark, link or move stands. The ids of those that have them now.
  */
-async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<void> {
-  if (before.length === 0) return;
+async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
+  const given = new Set<string>();
+  if (before.length === 0) return given;
   const notGiven = (jobs: string, why: string) => notes.push(`${jobs}: the vessel, voyage, ATD and ATA of the Master Job were not written - ${why.replace(/\.$/, "")}.`);
   let still: Set<string>;
   try {
     still = new Set((await repo.leftBehindAmong(before.map((s) => s.id), actor.companyID)).map((s) => s.id));
   } catch (err) {
     notGiven(jobsOf(before), "it could not be read whether they are in its box now: check them yourself");
-    log.warn(err, "Co-Loading: the shipments left behind could not be read after a mark or a link", {});
-    return;
+    log.warn(err, "Co-Loading: the shipments left behind could not be read after a mark, a link or a move", {});
+    return given;
   }
   for (const s of before.filter((b) => !still.has(b.id))) {
     try {
       const why = await masterJobService.giveBoxFacts(s.id, actor.companyID, { userID: actor.userID, role: actor.role });
       if (why) notGiven(s.jobNumber, why);
+      else given.add(s.id);
     } catch (err) {
       notGiven(s.jobNumber, whyNot(err));
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not take its Master Job's vessel and actual days", { shipmentId: s.id });
     }
   }
+  return given;
 }
 
 // A roll: shipments moved from one sailing to another with what belongs to it (Owl Council 2, L4,
@@ -359,7 +367,10 @@ async function backInBox(before: readonly { id: string; jobNumber: string }[], a
 // shipments, and a line in each shipment's chat for its Person in Charge and Sales Person saying
 // exactly what was done (S1-03).
 class CoLoadingRollService {
-  async move(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single = false): Promise<RollOutcome> {
+  async move(sailingId: string, asked: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single = false): Promise<RollOutcome> {
+    const shipmentIds = asStored(asked);
+    // What nobody may do comes first: no one is sent to a colleague or a manager over a move that is refused anyway.
+    await coLoadingSailingService.moveAsked(sailingId, toSailingId, reason, actor.companyID, shipmentIds.length > 1);
     // As they stand before the move: which of them sit on the Master Job of the sailing they leave.
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     const before = from ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
@@ -369,7 +380,7 @@ class CoLoadingRollService {
     if (refused.length > 0) {
       const one = refused.length === 1;
       throw APIError.permissionDenied(
-        `${RULE} can take ${jobsOf(refused)} off the Master Job of ${from ? nameOf(from) : "the sailing"}. Nothing was moved: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take ${one ? "it" : "them"} off this sailing's Master Job" to move ${one ? "it" : "them"} without it.`,
+        `${RULE} can take ${jobsOf(refused)} off the Master Job of ${from ? nameOf(from) : "the sailing"}. Nothing was moved: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take ${tickedOff(shipmentIds)} off this sailing's Master Job" to move ${one ? "it" : "them"} without it.`,
       );
     }
     // A house stuffed in a box at the hub would leave in that box all the same (Test Council S5-05): refused before
@@ -377,12 +388,16 @@ class CoLoadingRollService {
     const hub = await warehouseFactsOf(before.map((s) => s.id));
     const stuffed = stuffedRefusal(before, hub, "moved");
     if (stuffed) throw APIError.failedPrecondition(stuffed);
+    // One left behind of its Master Job, kept on it and moved back to its sailing, is in the box again.
+    const stay = shipmentIds.filter((id) => isUuid(id) && !leaving.some((s) => s.id === id));
+    const behind = await repo.leftBehindAmong(stay, actor.companyID);
     if (single) await coLoadingSailingService.moveShipment(sailingId, shipmentIds[0] ?? "", toSailingId, reason, actor);
     else await coLoadingSailingService.moveShipments(sailingId, shipmentIds, toSailingId, reason, actor);
     const outcome: RollOutcome = { moved: before.length || shipmentIds.length, copied: 0, leftMasterJob: 0, notes: [] };
     // Only planned into a box at the hub, not stuffed: moved, and the person is told to have it taken off the plan (S5-05).
     const planned = plannedNote(before, hub);
     if (planned) outcome.notes.push(planned);
+    const inBoxAgain = await backInBox(behind, actor, outcome.notes);
     // The move is saved: from here on a read that fails is said, never answered as a raw error (second review, Minor 8).
     let to: CoLoadingSailingRecord | null;
     try {
@@ -423,12 +438,13 @@ class CoLoadingRollService {
       // Copied is what was really written from the new sailing, not "neither skipped nor refused".
       if (write && write.written.length > 0) outcome.copied += 1;
       if (write && write.departure.length > 0) outcome.notes.push(`${s.jobNumber}: its ${listWords(write.departure)} ${write.departure.length === 1 ? "was" : "were"} taken off - it did not sail in ${nameOf(from)}.`);
-      if (next && write?.skipped && !write.failed) outcome.notes.push(`${s.jobNumber}: its vessel and dates were left as they are - ${write.skipped}`);
+      if (next && write?.skipped && !write.failed && !inBoxAgain.has(s.id)) outcome.notes.push(`${s.jobNumber}: its vessel and dates were left as they are - ${write.skipped}`);
       if (write?.keptEtaWarehouse && !write.failed) keptEtaWarehouse.push(`${s.jobNumber} (${dayWords(write.keptEtaWarehouse)})`);
       const kept = write?.departureKept ?? [];
       const stale = [
         // The old box's vessel may have been taken off (Review R1-m7): what was not done is that the new one was written.
-        ...(!next || !write || write.failed || write.skipped ? [`the vessel and dates of ${nameOf(to)} were not written to it`] : []),
+        // Back in its Master Job's box, it has them from there.
+        ...((!next || !write || write.failed || write.skipped) && !inBoxAgain.has(s.id) ? [`the vessel and dates of ${nameOf(to)} were not written to it`] : []),
         ...(kept.length > 0 ? [`its ${listWords(kept)} of ${nameOf(from)} ${kept.length === 1 ? "is" : "are"} still on it`] : []),
         // An ATD left on it as it is neither of the old box's days: one to check (second review, Minor 1).
         ...(write?.toCheck ? [`its ATD ${dayWords(write.toCheck)} is still on it`] : []),
@@ -480,7 +496,8 @@ class CoLoadingRollService {
    * Removed from a sailing that has left, a shipment in no Master Job then gives back the day it left
    * as its ATD (Review R1-M1).
    */
-  async remove(sailingId: string, shipmentIds: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
+  async remove(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
+    const shipmentIds = asStored(asked);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     // Read before they leave the sailing: once off it, they are not its shipments. Always - it may be set to Departed meanwhile.
     const facts = from ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
@@ -488,7 +505,7 @@ class CoLoadingRollService {
     const refused = await notYours(onMj, actor);
     if (refused.length > 0) {
       const one = refused.length === 1;
-      throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was removed: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take it off this sailing's Master Job" to remove ${one ? "it" : "them"} all the same.`);
+      throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was removed: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take ${tickedOff(shipmentIds)} off this sailing's Master Job" to remove ${one ? "it" : "them"} all the same.`);
     }
     // As a roll (Test Council S5-05): a house stuffed in a box at the hub is not taken off its sailing - it would leave
     // in the box all the same; one only planned into a box is, with a note. Asked only where the warehouse knows any of them.
@@ -519,14 +536,15 @@ class CoLoadingRollService {
    * `leaveMasterJob` left out: the page did not ask. A shipment to be marked Short-shipped that is on
    * the Master Job is then refused, never silently left on it: the page reads the Master Job again and asks.
    */
-  async mark(sailingId: string, shipmentIds: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+  async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+    const shipmentIds = asStored(ids);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     const asked = from && (state === "short_shipped" || state === "loaded") ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
     const onMj = state === "short_shipped" && leaveMasterJob && from?.masterJobId ? asked.filter((s) => s.masterJobId === from.masterJobId) : [];
     const refused = await notYours(onMj, actor);
     if (refused.length > 0) {
       const one = refused.length === 1;
-      throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was marked: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take it off this sailing's Master Job" to mark ${one ? "it" : "them"} all the same.`);
+      throw APIError.permissionDenied(`${RULE} can take ${jobsOf(refused)} off the Master Job of ${nameOf(from!)}. Nothing was marked: ask ${one ? "its" : "their"} Person in Charge or a manager, or untick "Take ${tickedOff(shipmentIds)} off this sailing's Master Job" to mark ${one ? "it" : "them"} all the same.`);
     }
     // A Loaded mark given by hand asks the warehouse too (Review 5, M2: ticking every house and marking it Loaded,
     // then Departed, went round the check on "the rest was loaded"). Cargo the warehouse still has at the hub is
@@ -550,20 +568,37 @@ class CoLoadingRollService {
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
     await backInBox(behind, actor, answer.notes);
     // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
-    // written its ATD on the shipment already, and Short-shipped takes it back as after any departure (COL-2803).
+    // written its ATD on the shipment already, and Short-shipped takes it back as after any departure (COL-2803);
+    // marked Loaded, a shipment Departed took for left behind has none yet, and gets it below.
     // Departed looks again too, once its dates are written (takeBackLate): whichever of the two ends last finds it.
-    const now = from && state === "short_shipped" && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID, asked, answer.notes) : from;
+    const now = from && (state === "short_shipped" || state === "loaded") && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID, asked, answer.notes) : from;
     const afterLeaving = !!now && state === "short_shipped" && stageHasLeft(now.stage);
     if (now && (onMj.length > 0 || afterLeaving)) await takeBack(now, asked, onMj, afterLeaving, actor, answer);
-    if (from && state === "loaded") await lateDeparture(from, asked, actor, answer.notes);
+    if (now && state === "loaded" && stageHasLeft(now.stage)) {
+      // Left meanwhile: read again too, so an ATD Departed has written since is not written over.
+      const sailed = now === from ? asked : await this.asTheyAre(now, asked, actor, answer.notes);
+      await lateDeparture(now, sailed, actor, answer.notes);
+    }
     return answer;
+  }
+
+  /** These shipments of the sailing as they stand now; none when they cannot be read, and that is said: the mark stands. */
+  private async asTheyAre(sailing: CoLoadingSailingRecord, shipments: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]) {
+    try {
+      return (await repo.shipmentFacts(sailing.id, actor.companyID)).filter((s) => shipments.some((x) => x.id === s.id));
+    } catch (err) {
+      notes.push(`The sailing ${nameOf(sailing)} left meanwhile, and ${jobsOf(shipments)} could not be read again: no actual departure was written - check it yourself.`);
+      log.warn(err, "Co-Loading: shipments marked Loaded could not be read again for their departure", { sailingId: sailing.id });
+      return [];
+    }
   }
 
   /**
    * Links shipments to the sailing (the sailing service's rules): one linked Loaded to a sailing that has left takes the day it
    * left (Test Council S1-07). The link is saved first: a read after it that fails is said, never a raw error (second review, Minor 8).
    */
-  async link(sailingId: string, shipmentIds: string[], actor: Actor, reason?: string, loadState?: string): Promise<{ linked: number; notes: string[] }> {
+  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string): Promise<{ linked: number; notes: string[] }> {
+    const shipmentIds = asStored(asked);
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
     // give the house the box's departure (Test Council S5-06). Only a sailing that has left keeps the mark on the link;
     // the job numbers are read only where the warehouse knows any of them.
@@ -626,7 +661,7 @@ export type DepartureAsked = Pick<DepartureInput, "actualDeparture" | "replaceAt
 type DepartureOptions = { leaveMasterJobIds: string[]; sailedInBoxIds: string[]; replace: boolean };
 
 /** The houses a request names, each once, at most what one call takes: only ids, the rest is no house. */
-const idsOf = (ids: readonly string[] | undefined): string[] => [...new Set((ids ?? []).filter(isUuid))].slice(0, LINK_AT_ONCE_MAX);
+const idsOf = (ids: readonly string[] | undefined): string[] => [...new Set(asStored((ids ?? []).filter(isUuid)))].slice(0, LINK_AT_ONCE_MAX);
 
 const optionsOf = (asked: { replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[] }): DepartureOptions => ({
   leaveMasterJobIds: idsOf(asked.leaveMasterJobIds),
@@ -740,6 +775,9 @@ class CoLoadingDepartureService {
 
   async setStage(id: string, stage: string, input: DepartureInput, actor: Actor): Promise<CoLoadingSailingItem> {
     const day = (input.actualDeparture ?? "").trim();
+    // No stage at all is said first, not that its day does not go with it.
+    const picked = stageChange("", stage);
+    if ("error" in picked) throw APIError.invalidArgument(picked.error);
     if (day) {
       const refusal = actualDepartureRefusal(stage, day, businessDay(new Date()));
       if (refusal) throw APIError.invalidArgument(refusal);
@@ -856,6 +894,9 @@ class CoLoadingDepartureService {
         }
       }
       for (const l of plan.otherMasterJob) atd.notes.push(`${l.jobNumber} is in another Master Job: its actual departure comes from there.`);
+      // Said to have sailed in this box, but marked Short-shipped: it keeps its own dates on the Master Job, so it is not counted.
+      for (const h of plan.notSailed.filter((x) => keepsOwnDays(x) && options.sailedInBoxIds.includes(x.id)))
+        atd.notes.push(`${h.jobNumber} was marked Short-shipped, so it keeps its own dates on the Master Job ${plan.mczNumber}: the actual departure was not written to it. If it did sail in this box, put it on the sailing as Loaded.`);
       await this.takeBackLate(row, day, [...plan.own.map((o) => o.link), ...plan.throughMasterJob], actor, atd);
     } catch (err) {
       atd.notes.push("The actual departure could not be written to the shipments: set it on them yourself.");
@@ -915,16 +956,23 @@ class CoLoadingDepartureService {
     try {
       const row = await repo.get(sailingId, actor.companyID);
       if (!row) return atd;
-      const { links, masterJob, houses } = await this.boxOf(row, actor.companyID);
+      const { links, masterJob, houses, leftBehind } = await this.boxOf(row, actor.companyID);
+      // One left behind keeps its own dates on the Master Job: its save clears nothing there.
+      const behind = new Set([...leftBehind, ...links.filter((l) => l.loadState === "short_shipped").map((l) => l.id)]);
       if (masterJob?.actualDeparture === day) {
         try {
           await masterJobService.update(masterJob.id, actor.companyID, { actualDeparture: null }, actor.userID, { userID: actor.userID, role: actor.role });
-          atd.cleared! += houses.filter((h) => h.actualDeparture === day).length;
+          atd.cleared! += houses.filter((h) => h.actualDeparture === day && !behind.has(h.id)).length;
         } catch (err) {
           atd.notes.push(`The actual departure was not cleared on the Master Job ${masterJob.mczNumber}: ${whyNot(err)}`);
         }
       } else if (masterJob?.actualDeparture) {
         atd.notes.push(`The Master Job ${masterJob.mczNumber} carries the actual departure ${dayWords(masterJob.actualDeparture)}, not ${dayWords(day)}: left as it is.`);
+      }
+      const kept = houses.filter((h) => behind.has(h.id) && h.status !== CANCELLED_STATUS && h.actualDeparture === day);
+      if (masterJob && kept.length > 0) {
+        const one = kept.length === 1;
+        atd.notes.push(`${jobsOf(kept)} ${one ? "is" : "are"} Short-shipped and ${one ? "keeps its" : "keep their"} own dates on the Master Job ${masterJob.mczNumber}: the actual departure ${dayWords(day)} is still on ${one ? "it" : "them"} - clear it on the shipment${one ? "" : "s"} yourself.`);
       }
       for (const l of links) {
         if (l.status === CANCELLED_STATUS || l.masterJobId || l.actualDeparture !== day) continue;

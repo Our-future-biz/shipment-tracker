@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { interfaces } from "@/lib/api/client";
-import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterSailingRemoved, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
+import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterSailingRemoved, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, refreshFailed, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
 import { afterCustomerNotice } from "./useShipmentTracking";
 import { invalidateAfterMasterJobLink } from "./useShipments";
 
@@ -15,6 +15,14 @@ function holding(keys: readonly (readonly unknown[])[]) {
 
 // Every view of sailing s1 the sailing's page and tabs read.
 const VIEWS = ["utilization", "earnings", "removed", "shipment-facts", "box-cost-changes", "log", "notices", "master-job"] as const;
+
+describe("a refresh that failed", () => {
+  it("is said only with something read before still shown, and not while it is read again", () => {
+    expect(refreshFailed({ isRefetchError: true, isFetching: false })).toBe(true);
+    expect(refreshFailed({ isRefetchError: true, isFetching: true })).toBe(false);
+    expect(refreshFailed({ isRefetchError: false, isFetching: false })).toBe(false);
+  });
+});
 
 describe("what is read of a sailing (Council Outlay 14)", () => {
   it("is all under the sailing's own key, so reading the sailing again reads every view of it", () => {

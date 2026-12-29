@@ -8,6 +8,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { boxCargoOf, cutoffWarning, fillWords, overfillWarning, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
@@ -102,7 +103,9 @@ export function WaitingShipments({
           <span className={HINT}>Reading the sailings still to come…</span>
         ) : coming.length === 0 ? (
           <span className="text-[13px] text-slate-700" role="status">
-            No sailing still to come: create the next one with Create new sailing above, then put these on it.
+            {closed
+              ? "No sailing still to come. The service is closed: it takes no new sailing until it is reopened."
+              : "No sailing still to come: create the next one with Create new sailing above, then put these on it."}
           </span>
         ) : (
           <>
@@ -184,7 +187,7 @@ export function WaitingShipments({
                     </Link>
                   </td>
                   <td className={`${TD} truncate`}>{s.customer ? <span title={s.customer}>{s.customer}</span> : EMPTY_CELL}</td>
-                  <td className={`${TD} truncate`}>{s.status ? <span title={s.status}>{s.status}</span> : EMPTY_CELL}</td>
+                  <td className={`${TD} truncate`}>{s.status ? <span title={statusLabel(s.status)}>{statusLabel(s.status)}</span> : EMPTY_CELL}</td>
                   {/* A figure that is missing is a dash, never a 0. */}
                   <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                   <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>

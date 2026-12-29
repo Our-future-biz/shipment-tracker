@@ -70,6 +70,17 @@ export function boxCostChanges<T extends BoxCostLineInput>(stored: readonly BoxC
   return out;
 }
 
+/**
+ * Why a save cannot leave out a cost that has an amount, or null (CO31-2262): checkBoxCosts reads a kind not sent as
+ * "not set", which would clear its amount unseen. `sent`: the lines as they came in; `changed`: those that differ from
+ * what is stored (boxCostChanges). A cost is cleared by sending it with no amount, as the dialog does.
+ */
+export function boxCostLeftOutRefusal(sent: readonly { kind: string }[], changed: readonly { old: BoxCostLineInput | null; next: BoxCostLineInput }[]): string | null {
+  const lost = changed.filter(({ old, next }) => old?.amount != null && !sent.some((l) => l.kind === next.kind)).map(({ next }) => BOX_COST_LABEL[next.kind as BoxCostKind]);
+  if (lost.length === 0) return null;
+  return `${lost.join(" and ")} ${lost.length === 1 ? "has an amount and was" : "have amounts and were"} left out. Nothing was saved: send all three costs, and one with no amount to clear it.`;
+}
+
 /** The most a reason for changing box costs after the sailing left may hold. */
 export const BOX_COST_REASON_MAX = 300;
 

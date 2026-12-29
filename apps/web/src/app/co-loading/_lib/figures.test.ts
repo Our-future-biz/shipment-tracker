@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decimalInputText } from "@/lib/money";
-import { afterSeaDays, amountRead, containersProblem, inlandWeightProblem, planningPctProblem, transitProblem } from "./figures";
+import { afterSeaDays, amountRead, containersProblem, inlandWeightProblem, notOneNumber, planningPctProblem, transitProblem, waitingFromProblem } from "./figures";
 
 describe("Co-Loading figures", () => {
   it("takes 1 to 20 containers, and says so for none, 0, 21 or a fraction - never turning them into a limit", () => {
@@ -43,6 +43,35 @@ describe("Co-Loading figures", () => {
     expect(modal.match(/setHubTyped\b/g)).toHaveLength(2);
     expect(modal).toMatch(/aria-label="Days at sea"[^>]*onChange=\{setSea\}/);
     expect(modal).toMatch(/hubDays: hub, expected: /);
+  });
+});
+
+describe("a text that is no one number is said, never saved as a part of it", () => {
+  it("tells it from a number typed the Czech or the English way, and from an emptied field", () => {
+    for (const text of ["2 x 450", "450,-", "1.250.000", "18-20", "80-85", "abc"]) expect(notOneNumber(text), text).toBe(`"${text}" is not one number`);
+    for (const text of ["", "  ", "85", "2 592,45", "2,592.45", "-3", "1,234,567", "12,5"]) expect(notOneNumber(text), text).toBeNull();
+    expect(notOneNumber("x".repeat(80))).toBe(`"${"x".repeat(30)}…" is not one number`);
+  });
+
+  it("says what an amount's field holds instead", () => {
+    expect(amountRead("Ocean Freight", "2 x 450", 2, "USD")).toMatch(/^Ocean Freight: "2 x 450" is not one number\. The field holds 2(\.00)? USD: /);
+    expect(amountRead("Ocean Freight", "450,-", null, "USD")).toMatch(/The field stays empty/);
+  });
+
+  it("Transit days and the planning share keep the text typed until a number is read", () => {
+    const of = (file: string) => readFileSync(new URL(`../_components/${file}`, import.meta.url), "utf8");
+    expect(of("TransitDaysModal.tsx").match(/onInput=\{\(text\) => setTyped/g)).toHaveLength(2);
+    expect(of("CoLoadingSettingsModal.tsx")).toMatch(/onChange=\{setPct\}\s+onInput=\{setPctTyped\}/);
+  });
+});
+
+describe("the day the waiting lists count from", () => {
+  it("is none, or a day from 2000 to today; a half-typed one is no empty field", () => {
+    const today = "2026-12-29";
+    for (const day of ["", "2000-01-01", today]) expect(waitingFromProblem(day, today), day).toBeNull();
+    expect(waitingFromProblem("0026-12-28", today)).toBe("Check the year: the waiting lists can count from 01.01.2000 at the earliest.");
+    expect(waitingFromProblem("2026-12-30", today)).toBe("The day the waiting lists count from can't be in the future: no shipment would wait.");
+    expect(waitingFromProblem("", today, true)).toMatch(/^The day is not complete\./);
   });
 });
 

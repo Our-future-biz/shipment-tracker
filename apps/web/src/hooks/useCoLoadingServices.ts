@@ -21,6 +21,9 @@ export const CO_LOADING_KEY = LIST_KEY;
  */
 export const sailingKey = (id: string, ...view: string[]) => [...LIST_KEY, "sailing", id, ...view];
 
+/** A read that worked before failed when read again: what was last read stays on the screen, and that is said (RefreshFailed), not while it is tried once more. */
+export const refreshFailed = (query: { isRefetchError: boolean; isFetching: boolean }): boolean => query.isRefetchError && !query.isFetching;
+
 /** What a move to another sailing may take with it (Owl Council 2, L4): the new sailing's vessel and dates on the shipments, and off the old sailing's Master Job. */
 export interface RollOptions {
   copyFacts: boolean;
@@ -66,12 +69,14 @@ export function afterSailingLogWrite(qc: QueryClient, id: string, log: interface
 /** The company's Co-Loading services, the oldest first: the module's tiles (closed ones a manager's only). */
 export function useCoLoadingServices() {
   const qc = useQueryClient();
-  const query = useQuery({ queryKey: LIST_KEY, queryFn: () => api.shipments.coLoadingServiceList() });
+  // Read again on coming back to the window, as the board beside it: a colleague's new, renamed or closed service shows.
+  const query = useQuery({ queryKey: LIST_KEY, queryFn: () => api.shipments.coLoadingServiceList(), staleTime: 0, refetchOnWindowFocus: true });
   const create = useMutation({
     mutationFn: (input: CoLoadingServiceNew) => api.shipments.coLoadingServiceCreate(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
-  return { services: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, create };
+  // A failed first read is said (isLoadingError); a failed refresh keeps the services as last read.
+  return { services: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isLoadingError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch, create };
 }
 
 /**
@@ -135,15 +140,17 @@ export function useSailingLog(id: string) {
   const key = sailingKey(id, "log");
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingLog(id), enabled: !!id });
   const took = (log: interfaces.SailingLog) => afterSailingLogWrite(qc, id, log);
-  const tick = useMutation({ mutationFn: (input: { step: string; done: boolean }) => api.shipments.coLoadingSailingTick(id, input), onSuccess: took });
+  // Refused, as when the service was closed meanwhile: the log and the services' own reads are read again, so what can't be changed shows so.
+  const refused = () => Promise.all([qc.invalidateQueries({ queryKey: key }), qc.invalidateQueries({ queryKey: [...LIST_KEY, "one"] })]);
+  const tick = useMutation({ mutationFn: (input: { step: string; done: boolean }) => api.shipments.coLoadingSailingTick(id, input), onSuccess: took, onError: refused });
   // `expected`: the note the box started from (lib sailingLog noteRequest). A note a colleague changed meanwhile is refused;
   // the log is then read again, so theirs shows beside what was typed.
   const note = useMutation({
     mutationFn: (input: { note: string; expected: string }) => api.shipments.coLoadingSailingNote(id, input),
     onSuccess: took,
-    onError: () => qc.invalidateQueries({ queryKey: key }),
+    onError: refused,
   });
-  return { log: query.data ?? null, isLoading: query.isLoading, isError: query.isError, tick, note };
+  return { log: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, tick, note };
 }
 
 /** A manager sets a service's lower cargo weight for its inland leg, or takes it off. */
@@ -188,6 +195,7 @@ export function useCoLoadingService(id: string) {
     // A read that failed for any other reason than a missing service: said with the server's words, never as "not found".
     // A failed refresh keeps the page, and the dialog open on it, as last read.
     isError: isId && query.isLoadingError && !notFound,
+    refreshFailed: !notFound && refreshFailed(query),
     error: query.error,
     refetch: query.refetch,
   };
@@ -216,16 +224,18 @@ export function useCoLoadingSailings(serviceId: string) {
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
   // `refetch`: a list that could not be read is read again by hand (Schedule to send, Test Council S2-10).
-  return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch, create };
+  return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create };
 }
 
-/** One sailing, for its own page. */
+/** One sailing, for its own page. Read again on every showing and on coming back to the window, as its box and its shipments are: a colleague's new stage shows. */
 export function useCoLoadingSailing(id: string) {
   const isId = isUuid(id);
   const query = useQuery({
     queryKey: sailingKey(id),
     queryFn: () => api.shipments.coLoadingSailingGet(id),
     enabled: isId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
   // A sailing removed since is not shown from the copy the browser kept of it (LP30-2622).
@@ -315,12 +325,15 @@ export function useSailingBoxCostChanges(id: string, enabled: boolean) {
     queryKey: sailingKey(id, "box-cost-changes"),
     queryFn: () => api.shipments.coLoadingSailingBoxCostChanges(id),
     enabled: enabled && isUuid(id),
+    // As the earnings above it: a departure date a colleague moved shows on coming back to the window (CO31-2173).
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
   return { changes: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error };
 }
 
 /** The sailing as "Edit sailing" showed it when it opened: sent with the save, so one over a colleague's change since then is refused (Owl Council 2, T6). */
-export type SailingShown = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null };
+export type SailingShown = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; /** The containers it knew to have box costs. */ costedContainers?: number[] };
 
 /** What "Edit sailing" sends: the sailing's facts with its number of containers and its dates, and the sailing as the form showed it. */
 export type SailingEditInput = { containerCount: number; cutoffDate: string | null; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: SailingShown };
@@ -381,7 +394,7 @@ export function useSailingDeparture(id: string, enabled: boolean, ask: SailingDe
     refetchOnMount: "always",
     placeholderData: (previous) => previous,
   });
-  return { departure: query.data ?? null, isLoading: query.isLoading, isFetching: query.isFetching, isError: query.isError };
+  return { departure: query.data ?? null, isFetching: query.isFetching, failed: query.isError && !query.isFetching, refetch: query.refetch };
 }
 
 /** Removing a sailing made by mistake (managers and admins; an empty one only). The lists of sailings are read again. */
@@ -449,8 +462,9 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
     onError: settle,
   });
   // `leaveMasterJob`: off the sailing's Master Job too (Test Council S1-01, S2-06), as Remove from sailing asks.
+  // Sent as a removal of several is: the reason goes in the request's body, never in its address.
   const unlink = useMutation({
-    mutationFn: (input: { sailingId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(input.sailingId, shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
+    mutationFn: (input: { sailingId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipments(input.sailingId, { shipmentIds: [shipmentId], reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
     onError: settle,
   });
@@ -481,8 +495,16 @@ export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: s
 
 /** The shipments taken off a sailing, the last one first: who took each off, when and why. */
 export function useSailingRemoved(id: string) {
-  const query = useQuery({ queryKey: sailingKey(id, "removed"), queryFn: () => api.shipments.coLoadingSailingRemoved(id), enabled: isUuid(id) });
-  return { removed: query.data?.data ?? [], isError: query.isError };
+  const query = useQuery({
+    queryKey: sailingKey(id, "removed"),
+    queryFn: () => api.shipments.coLoadingSailingRemoved(id),
+    enabled: isUuid(id),
+    // As the shipments above it: a colleague's removal shows on coming back to the window.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  // A failed first read is said (isLoadingError); a failed refresh keeps the list as last read.
+  return { removed: query.data?.data ?? [], isError: query.isLoadingError, error: query.error, refetch: query.refetch };
 }
 
 /**
@@ -513,8 +535,9 @@ export function useSailingShipmentLinks(sailingId: string) {
     onError: refused,
   });
   // `reason`: asked once the sailing is no longer Open (Owl Council 2, C11). `leaveMasterJob`: off its Master Job too (Test Council S1-01, S2-06).
+  // Sent as a removal of several is: the reason goes in the request's body, never in its address.
   const unlink = useMutation({
-    mutationFn: (input: { shipmentId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipment(sailingId, input.shipmentId, { reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
+    mutationFn: (input: { shipmentId: string; reason?: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingUnlinkShipments(sailingId, { shipmentIds: [input.shipmentId], reason: input.reason, leaveMasterJob: input.leaveMasterJob }),
     onSuccess: settle,
     onError: refused,
   });
@@ -522,6 +545,7 @@ export function useSailingShipmentLinks(sailingId: string) {
   const mark = useMutation({
     mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
     onSuccess: () => afterMark(qc),
+    onError: refused,
   });
   // The shipment leaves this sailing for another: both boxes change, and the old Master Job when it is taken off it - all of Co-Loading is read again.
   const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
@@ -548,9 +572,12 @@ export function useSailingShipmentLinks(sailingId: string) {
 /** Linking shipments to whichever sailing is picked: for a list that is not one sailing's own (a service's waiting shipments). */
 export function useLinkToSailing() {
   const qc = useQueryClient();
+  const settle = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]);
   return useMutation({
     mutationFn: (input: { sailingId: string; shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: input.shipmentIds, reason: input.reason }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]),
+    onSuccess: settle,
+    // Refused: a colleague may have closed the sailing for cargo meanwhile. Read again, it asks for the reason the server wants (CO31-1016).
+    onError: settle,
   });
 }
 
@@ -603,7 +630,7 @@ export function useCoLoadingBoard(enabled = true) {
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
-  return { board: query.data ?? null, isLoading: query.isLoading, isError: query.isError, refetch: query.refetch };
+  return { board: query.data ?? null, isLoading: query.isLoading, isError: query.isError, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
 export type BoardSailing = NonNullable<ReturnType<typeof useCoLoadingBoard>["board"]>["sailings"][number];
 
@@ -666,8 +693,11 @@ export function useSailingNotices(id: string) {
   const record = useMutation({
     mutationFn: (input: { kind: "sailed" | "rolled"; shipmentIds: string[]; channel: string; note?: string }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
     onSuccess: (notices) => afterSailingNotices(qc, id, notices),
+    // Refused as a ticked shipment left the list meanwhile: read again, so it goes and takes its tick with it.
+    onError: () => qc.invalidateQueries({ queryKey: key }),
   });
-  return { notices: query.data ?? null, isLoading: query.isLoading, isError: query.isError, record };
+  // Only a failed first read is an error (isLoadingError): a failed refresh keeps the lists, their ticks and the note typed.
+  return { notices: query.data ?? null, isLoading: query.isLoading, isError: query.isLoadingError, record };
 }
 
 /** The sailing's shipments picked for its Master Job; one marked Short-shipped is taken only when confirmed. */
@@ -721,20 +751,20 @@ export function useServiceMoney(serviceId: string, enabled: boolean) {
 
 /** Who fills the service's box, and who is missing (Owl Council 2, S12). No money: for everyone. */
 export function useServiceFillers(serviceId: string) {
-  const query = useQuery({ queryKey: [...LIST_KEY, "service-fillers", serviceId], queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 60_000 });
-  return { fillers: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error };
+  const query = useQuery({ queryKey: [...LIST_KEY, "service-fillers", serviceId], queryFn: () => api.shipments.coLoadingServiceFillers(serviceId), enabled: isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
+  return { fillers: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch };
 }
 
 /** The service month by month (Owl Council 2, M4): managers only, as its money. */
 export function useServiceMonths(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-months", serviceId], queryFn: () => api.shipments.coLoadingServiceMonths(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
-  return { months: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error };
+  return { months: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch };
 }
 
 /** The parties a sailing carries and how each stands in sanctions screening (Owl Council 2, C9). */
 export function useSailingScreening(id: string) {
   const query = useQuery({ queryKey: sailingKey(id, "screening"), queryFn: () => api.shipments.coLoadingSailingScreening(id), enabled: isUuid(id), staleTime: 0, refetchOnWindowFocus: true });
-  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch };
+  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, isFetching: query.isFetching, refetch: query.refetch };
 }
 
 /**
@@ -769,5 +799,5 @@ export function useCoLoadingAccruals(month: string, enabled: boolean) {
 /** A service's trend (Council Outlay 14, B5), for managers: live figures, read again when the page is looked at. */
 export function useServiceTrend(serviceId: string, enabled: boolean) {
   const query = useQuery({ queryKey: [...LIST_KEY, "service-trend", serviceId], queryFn: () => api.shipments.coLoadingServiceTrend(serviceId), enabled: enabled && isUuid(serviceId), staleTime: 0, refetchOnWindowFocus: true });
-  return { trend: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+  return { trend: query.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch };
 }

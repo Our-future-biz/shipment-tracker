@@ -25,6 +25,15 @@ export const inlandWeightProblem = (kg: number | null): string | null =>
     ? null
     : `The inland weight must be a whole number of kg from ${INLAND_WEIGHT_MIN_KG.toLocaleString("en-US")} to ${INLAND_WEIGHT_MAX_KG.toLocaleString("en-US")}, or left empty for none.`;
 
+/** The earliest day the waiting lists can count from: an earlier one is a year typed short ("26" is the year 0026). */
+export const WAITING_FROM_MIN = "2000-01-01";
+
+/** Why the waiting lists cannot count from this day (YYYY-MM-DD), as a sentence; null when they can. A day still to come would empty them all. */
+export function waitingFromProblem(day: string, today: string): string | null {
+  if (day < WAITING_FROM_MIN) return "Check the year: the waiting lists can count from 01.01.2000 at the earliest.";
+  return day > today ? "The day the waiting lists count from can't be in the future: no shipment would wait." : null;
+}
+
 // ---- transit days (Owl Council 2, S7) --------------------------------------------------------------
 // A sailing had no arrival: sales could promise a cut-off and a departure, never an arrival. The
 // service's transit days give each sailing an ETA at the port of discharge and an "available at hub"

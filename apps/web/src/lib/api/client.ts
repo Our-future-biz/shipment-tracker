@@ -3975,7 +3975,8 @@ export namespace shipments {
 
         /**
          * Takes a shipment off the sailing - with leaveMasterJob, off its Master Job too. Refused while the service is closed.
-         * The answer's fields are read with a guard: an older API sends no body.
+         * The answer's fields are read with a guard: an older API sends no body. Not called by the app any more: the reason
+         * goes in the address here, so one shipment too is taken off with coLoadingSailingUnlinkShipments, in the body.
          */
         public async coLoadingSailingUnlinkShipment(id: string, shipmentId: string, params: { reason?: string; leaveMasterJob?: boolean } = {}): Promise<{ removed?: number; leftMasterJob?: number; notes?: string[] }> {
             // Convert our params into the objects we need for the request
@@ -4017,7 +4018,7 @@ export namespace shipments {
         /**
          * "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its cut-off and its departure date. Refused while the service is closed.
          */
-        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null } }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
+        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; costedContainers?: number[] } }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as { sailing: interfaces.CoLoadingSailingItem }
@@ -19019,6 +19020,10 @@ export namespace interfaces {
          */
         revenueComplete: boolean
         provisional: boolean
+        /**
+         * No shipment is loaded: the profit is the box costs alone, which nobody carries yet. Left out otherwise.
+         */
+        nothingLoaded?: boolean
     }
 
     /**
@@ -19164,6 +19169,10 @@ export namespace interfaces {
          * Why a box cost was changed after the sailing left; left out for every other change.
          */
         reason?: string
+        /**
+         * A box cost written as the service's default when the sailing was made: nobody set it. Left out for every other change.
+         */
+        serviceDefault?: boolean
         changedByName: string
         changedAt: string
     }
@@ -19314,7 +19323,7 @@ export namespace interfaces {
          */
         breakEven: { wm: number | null; loadedWm: number; ofLoaded: number | null; reached: boolean; boxPct: number | null } | null
         /**
-         * How many loaded shipments are not priced yet: break-even is not worked out until none is.
+         * How many loaded shipments are not priced yet (no selling lines, money not known, or an amount in a currency with no exchange rate): break-even is not worked out until none is.
          */
         breakEvenWaitsFor: number
 
@@ -19887,7 +19896,7 @@ export namespace interfaces {
         shortShipped?: number
 
         /**
-         * On the sailing's own page only: its service's direction, import | export. The board keeps an Arrived box on the
+         * On the sailing's own page and its service's list of sailings: its service's direction, import | export. The board keeps an Arrived box on the
          * water only on an import service, and the page's marks follow it. Left out, with shortShipped, when the service
          * could not be read.
          */
@@ -34482,11 +34491,11 @@ export namespace interfaces {
         /**
          * A name typed by hand (Test Council S2-Q3): the screening its state is read from - a match of the name recorded on any of
          * the company's shipments (`recordedOn`: on which), or of a Customer Database company of the same name (`company`; lists,
-         * note and who are on its page) (Review money M2), a manager's clear of these shipments' party after it (Review 2, R2-M1),
+         * note and who are on its page; `formerly`: the name is one it had before a rename) (Review money M2), a manager's clear of these shipments' party after it (Review 2, R2-M1),
          * or the name's newest screening - or null while there is none. Left out for a Customer Database company, and by an API
          * from before it.
          */
-        recorded?: { result: "clear" | "possible_match" | "match"; lists: string; note: string; by: string; at: string; recordedOn?: string; company?: { id: string; name: string } } | null
+        recorded?: { result: "clear" | "possible_match" | "match"; lists: string; note: string; by: string; at: string; recordedOn?: string; company?: { id: string; name: string; formerly?: boolean } } | null
         /** A company renamed, or given another VAT number or country, after its clear screening (Test Council S2-14). Left out otherwise. */
         changedSince?: boolean
     }
@@ -34633,6 +34642,10 @@ export namespace interfaces {
         }
         totalToAccrueCzk: number
         totalToAccrueByCurrency: MoneyIn[]
+        /**
+         * More sailings than one read takes: boxes may be missing. Left out when all were read.
+         */
+        notAllRead?: boolean
     }
 
     export interface SupplierRatingEntry {

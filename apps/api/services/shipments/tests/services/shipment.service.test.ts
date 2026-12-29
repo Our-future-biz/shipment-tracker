@@ -342,6 +342,11 @@ describe("a Co-Loading box hears of a change of what its shipment counts (Counci
     expect(coLoadingSailingService.cargoChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("is told of a save of the containers: one taken off takes its cargo lines with it", async () => {
+    await shipmentService.update(SHIPMENT, COMPANY, { containers: [] } as never, USER, "manager");
+    expect(coLoadingSailingService.cargoChanged).toHaveBeenCalledTimes(1);
+  });
+
   it("is told that a cancelled shipment counts again", async () => {
     stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", status: "Cancelled Shipment" }));
     await shipmentService.update(SHIPMENT, COMPANY, { status: "Booking Confirmation Pending [IMP]" } as never, USER, "manager");
@@ -526,19 +531,23 @@ describe("create from a quote", () => {
   it("gives a booking from a Sea LCL quote the Service Name of the Co-Loading service the quote names", async () => {
     const SERVICE_ID = "55555555-5555-4555-8555-555555555555";
     salesQuoteGet.mockResolvedValue(quote({ data: { serviceType: "Sea LCL", coLoadingServiceId: SERVICE_ID } }));
-    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: " ISHA ", closedAt: null } as never);
+    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: " ISHA ", mode: "sea_lcl", closedAt: null } as never);
     await fromQuote();
     expect(coLoadingServiceService.get).toHaveBeenCalledWith(SERVICE_ID, COMPANY);
     expect(repository.createFromQuote.mock.calls[0]![2]).toMatchObject({ serviceName: "ISHA" });
     // A Service Name the request gives stays; a closed service, or one the company does not have, gives none.
     await fromQuote({ serviceName: "ESHA" });
     expect(repository.createFromQuote.mock.calls[1]![2]).toMatchObject({ serviceName: "ESHA" });
-    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: "ISHA", closedAt: "2026-11-20T10:00:00.000Z" } as never);
+    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: "ISHA", mode: "sea_lcl", closedAt: "2026-11-20T10:00:00.000Z" } as never);
     await fromQuote();
     expect(repository.createFromQuote.mock.calls[2]![2]).not.toHaveProperty("serviceName");
     vi.mocked(coLoadingServiceService.get).mockRejectedValue(APIError.notFound("Service not found"));
     await fromQuote();
     expect(repository.createFromQuote.mock.calls[3]![2]).not.toHaveProperty("serviceName");
+    // Nor does one whose mode was changed since: its name is of another freight.
+    vi.mocked(coLoadingServiceService.get).mockResolvedValue({ id: SERVICE_ID, serviceName: "ISHA", mode: "sea_fcl", closedAt: null } as never);
+    await fromQuote();
+    expect(repository.createFromQuote.mock.calls[4]![2]).not.toHaveProperty("serviceName");
     // Another kind of quote names no service: nothing is asked.
     vi.mocked(coLoadingServiceService.get).mockClear();
     salesQuoteGet.mockResolvedValue(quote({ data: { serviceType: "Sea FCL", coLoadingServiceId: SERVICE_ID } }));

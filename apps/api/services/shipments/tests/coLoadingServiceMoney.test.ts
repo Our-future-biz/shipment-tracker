@@ -22,6 +22,13 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
     expect(cleanServiceMoney({ defaultBoxCosts: null, minEarningPerWm: null })).toEqual({ money: { defaultBoxCosts: null, minEarningPerWm: null } });
   });
 
+  it("keeps a note typed with no amount on any cost", () => {
+    expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: null, currency: "EUR", note: "ask Maersk" }], minEarningPerWm: null })).toMatchObject({
+      money: { defaultBoxCosts: [{ kind: "origin", note: "" }, { kind: "ocean", amount: null, note: "ask Maersk" }, { kind: "destination", note: "" }] },
+    });
+    expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: null, currency: "EUR", note: "  " }], minEarningPerWm: null })).toMatchObject({ money: { defaultBoxCosts: null } });
+  });
+
   it("refuses a cost that is none and a minimum that is no amount", () => {
     expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: -1, currency: "EUR", note: "" }], minEarningPerWm: null })).toHaveProperty("error");
     expect(cleanServiceMoney({ defaultBoxCosts: [{ kind: "ocean", amount: 1, currency: "EURO", note: "" }], minEarningPerWm: null })).toEqual({ error: "Ocean Freight: pick a currency." });
@@ -100,6 +107,16 @@ describe("a service's trend (Council Outlay 14, B5)", () => {
   it("counts a sailing set to Departed by hand, whatever its date", () => {
     expect(serviceTrend([sailing(1, { departureDate: null, stage: "departed" }), sailing(2, { departureDate: "2026-12-20", stage: "arrived" })], TODAY).sailings).toHaveLength(2);
     expect(serviceTrend([sailing(1, { departureDate: "2026-12-20", stage: "closed" })], TODAY).sailings).toEqual([]);
+  });
+
+  it("orders a Departed sailing with no departure date by its cut-off, else by the day it was made - never as the oldest", () => {
+    const dated = Array.from({ length: 8 }, (_, i) => sailing(i + 1));
+    const names = (more: Partial<TrendInput>) => serviceTrend([...dated, sailing(50, { departureDate: null, stage: "departed", ...more })], TODAY).sailings.map((s) => s.name);
+    // After WEEK 8 by its cut-off, and by the day it was made.
+    expect(names({ cutoffDate: "2026-03-01" }).at(-1)).toBe("WEEK 50");
+    expect(names({ createdAt: new Date("2026-03-01T08:00:00Z") }).at(-1)).toBe("WEEK 50");
+    // Older than all eight by its cut-off: it takes no place among them.
+    expect(names({ cutoffDate: "2025-11-01" })).not.toContain("WEEK 50");
   });
 
   it("leaves a figure that is not known out of its average, and counts those below break-even", () => {

@@ -50,6 +50,35 @@ describe("the load list PDF (Council Outlay 14, A8)", () => {
     expect(one.getNumberOfPages()).toBeGreaterThan(buildLoadListPdf(loadListOf(sailing, "Import", [], many, "2026-11-25")).getNumberOfPages());
   });
 
+  it("prints volumes to the third decimal, as the CSV file does: the rows add up to the total", () => {
+    const two = [row, { ...(row as object), shipmentId: "s2", jobNumber: "CZLCL00000002" } as never].map((r, i) => ({ ...(r as object), volumeCbm: [0.123, 0.334][i] }) as never);
+    const text = drawn(buildLoadListPdf(loadListOf(sailing, "Import", [], two, "2026-11-25")));
+    for (const volume of ["0.123", "0.334", "0.457"]) expect(text).toContain(`(${volume}) Tj`);
+  });
+
+  it("prints a total of over a thousand cbm on one line of its column", () => {
+    const doc = new jsPDF({ unit: "mm" });
+    doc.addFileToVFS("DejaVuSans-Bold.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans-Bold.ttf", import.meta.url)).toString("base64"));
+    doc.addFont("DejaVuSans-Bold.ttf", "DejaVuSans", "bold");
+    doc.setFont("DejaVuSans", "bold");
+    doc.setFontSize(7.5);
+    expect(doc.splitTextToSize("1,234.567", WIDTHS[LOAD_LIST_COLUMNS.indexOf("Volume (cbm)")]! - 3)).toEqual(["1,234.567"]);
+  });
+
+  it("prints no note under the table over the page's foot, however many rows stand above it", () => {
+    // The baseline of a page's foot, and of every note, in points from the page's bottom.
+    const baseline = (page: string[], words: string) => page.flatMap((op) => (op.includes(words) ? [Number(/([\d.]+) Td/.exec(op)![1])] : []));
+    for (let count = 1; count <= 40; count++) {
+      const rows = Array.from({ length: count }, (_, i) => ({ ...(row as object), shipmentId: `s${i}`, jobNumber: `CZLCL${String(i).padStart(8, "0")}` }) as never);
+      const list = { ...loadListOf(sailing, "Import", [], rows, "2026-11-25"), cancelled: 1, shortShipped: ["CZLCL00000900"], notLinked: ["CZLCL00000901"] };
+      const pages = (buildLoadListPdf(list).internal as unknown as { pages: (string[] | undefined)[] }).pages.filter((p) => p !== undefined);
+      const notes = pages.flatMap((page) => ["left off this list", "Short-shipped, not on this list", "On the Master Job but not linked"].flatMap((words) => baseline(page, words)));
+      expect(notes, `${count} rows`).toHaveLength(3);
+      // The foot stands 7 mm above the bottom: every note clears it by a line.
+      expect(Math.min(...notes), `${count} rows`).toBeGreaterThan(((7 + 3) * 72) / 25.4);
+    }
+  });
+
   it("cuts only a cell longer than a page, and marks it", () => {
     const lines = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`);
     const cut = cellLines(lines);

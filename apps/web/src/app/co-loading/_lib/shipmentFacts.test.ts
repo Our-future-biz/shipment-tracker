@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closingHourCleared, copyResultWords, differsWords, factShown, masterJobDiffers, otherVessels } from "./shipmentFacts";
+import { afterFactsSaved, closingHourCleared, copyResultWords, differsWords, factShown, masterJobDiffers, otherVessels, stillFree } from "./shipmentFacts";
 
 describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => {
   it("shows a date the app's way, a text as it is, a dash for nothing", () => {
@@ -39,6 +39,22 @@ describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => 
       "HUB: Brno, the sailing's is Praha",
       "ETD: empty, the sailing's is 10.12.2026",
     ]);
+  });
+
+  it("asks about the Master Job after a save only on a read that worked, and says when it did not", () => {
+    const differs = { masterJob: { changes: [{}] } };
+    expect(afterFactsSaved({ isError: false, data: differs })).toBe("ask");
+    expect(afterFactsSaved({ isError: false, data: { masterJob: { changes: [] } } })).toBeNull();
+    expect(afterFactsSaved({ isError: false, data: { masterJob: null } })).toBeNull();
+    // What is still held is from before the save: it decides nothing, but that there was no Master Job at all.
+    expect(afterFactsSaved({ isError: true, data: differs })).toBe("unread");
+    expect(afterFactsSaved({ isError: true })).toBe("unread");
+    expect(afterFactsSaved({ isError: true, data: { masterJob: null } })).toBeNull();
+  });
+
+  it("counts a ticked shipment only while it is on the sailing and in no Master Job", () => {
+    const shipments = [{ shipmentId: "a", place: "none" }, { shipmentId: "b", place: "other" }, { shipmentId: "c", place: "none" }];
+    expect(stillFree(["a", "b", "gone"], shipments)).toEqual(["a"]);
   });
 
   it("names the ticked shipments that hold another vessel, not those that hold none", () => {

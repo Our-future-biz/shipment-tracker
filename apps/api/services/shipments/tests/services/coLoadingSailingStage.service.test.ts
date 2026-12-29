@@ -345,6 +345,12 @@ describe("who fills the box, after a customer was renamed", () => {
     expect(customers._internalCustomerRefs).toHaveBeenCalledWith({ customerIds: [ACME] });
   });
 
+  it("reads the cargo of the sailings that left, as the trend counts them: Departed with no date too, not one still to leave", async () => {
+    repo.listByService.mockResolvedValue([sailing({ stage: "departed", departureDate: null, cutoffDate: null, createdAt: new Date("2026-01-05T08:00:00Z") }), sailing({ id: "00000000-0000-4000-8000-0000000000f9", stage: "open", departureDate: "2099-01-10" })]);
+    expect(await service.fillers(SERVICE, COMPANY)).toMatchObject({ sailings: 1, from: "", to: "", customers: [{ shipments: 2, lastDeparture: "" }] });
+    expect(repo.boxShipmentsOf).toHaveBeenLastCalledWith([SAILING], COMPANY);
+  });
+
   it("is still one customer while the Customer Database cannot be read", async () => {
     customers._internalCustomerRefs.mockRejectedValue(new Error("down"));
     expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ customerId: ACME, customer: "Acme Old s.r.o.", shipments: 2 }]);

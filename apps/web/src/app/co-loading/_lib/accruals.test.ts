@@ -30,6 +30,7 @@ import {
   monthChoices,
   monthWords,
   needLookCount,
+  notAllReadWords,
   ownRows,
   toAccrueHeadline,
   toAccrueWords,
@@ -342,6 +343,11 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
     expect(accrualCells({ month: "2026-11", rows: [ticked] } as unknown as interfaces.MonthAccruals)[1]!.at(-1)).toContain("All invoices in (Jana Nová, 27.11.2026)");
     const lapsed = row({ costs: [ocean({ invoicesIn: { ...TICK, lapsed: true } })] });
     expect(accrualRemarks(lapsed)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in");
+    // Nothing to tick now: never told to tick, as the list offers only Undo (CO31-2438, CO31-2436).
+    const nowFull = row({ costs: [ocean({ state: "invoiced", short: false, shortBy: [], invoicesIn: { ...TICK, lapsed: true } })] });
+    expect(accrualRemarks(nowFull)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it is invoiced in full now, so it need not be ticked again");
+    const noInvoice = row({ costs: [ocean({ state: "not_invoiced", booked: [], invoicesIn: { ...TICK, lapsed: true } })] });
+    expect(accrualRemarks(noInvoice)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it has no invoice now, so there is nothing to tick until one is in");
   });
 
   it("offers the tick or Undo on the costs it is offered on, saying a tick that holds", () => {
@@ -374,6 +380,8 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
       "Nothing more of Ocean Freight is accrued here for WEEK 48. The difference from its estimate stays shown. An estimate of it still on the Master Job or a shipment stays on Accounts Payable's Expected: delete it if no invoice will come.",
     );
     expect(invoicesInTickedWords({ ...TICK, lapsed: false })).toBe("All invoices are in · Jana Nová · 27.11.2026");
+    // The day in Prague, whatever the computer's own zone.
+    expect(invoicesInTickedWords({ ...TICK, at: "2026-11-27T23:30:00.000Z", lapsed: false })).toBe("All invoices are in · Jana Nová · 28.11.2026");
   });
 });
 
@@ -401,9 +409,9 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
   });
 
   it("says what is to accrue for the month's boxes and for the earlier months' apart, and their sum", () => {
-    expect(toAccrueHeadline(list)).toBe("To accrue: 9,000.00 CZK (9,000.00 CZK) for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).");
-    // With none of earlier months, or from an API before them: as before.
-    expect(toAccrueHeadline({ ...list, earlier: { ...list.earlier, boxes: 0 } })).toBe("To accrue: 9,000.00 CZK (9,000.00 CZK).");
+    expect(toAccrueHeadline(list)).toBe("To accrue: 9,000.00 CZK for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).");
+    // With none of earlier months, or from an API before them: as before. CZK alone is said once (CO31-2402).
+    expect(toAccrueHeadline({ ...list, earlier: { ...list.earlier, boxes: 0 } })).toBe("To accrue: 9,000.00 CZK.");
     expect(toAccrueHeadline({ month: "2026-11", toAccrueCzk: 0, toAccrueByCurrency: [] })).toBe("To accrue: 0.00 CZK.");
   });
 
@@ -422,13 +430,22 @@ describe("the boxes of earlier months still open (Review money M3)", () => {
   it("heads the list with the month's boxes, the earlier months' still open and what is to accrue", () => {
     const head = { ...list, monthOpen: false, to: "2026-11-30", sailings: 1, bookedInFull: 0 } as interfaces.MonthAccruals;
     expect(accrualsSummary(head)).toBe(
-      "1 box in November 2026: none is invoiced in full, 1 needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK (9,000.00 CZK) for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
+      "1 box in November 2026: none is invoiced in full, 1 needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
     );
     // The running month: up to today, and nothing to accrue said with no box at all.
     expect(accrualsSummary({ ...head, monthOpen: true, to: "2026-11-24", sailings: 2, bookedInFull: 2, rows: [row({ group: "differs" }), row({ group: "differs" }), carried] })).toBe(
-      "2 boxes in November 2026 up to 24.11.2026: 2 are invoiced in full, none needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK (9,000.00 CZK) for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
+      "2 boxes in November 2026 up to 24.11.2026: 2 are invoiced in full, none needs a look. 1 box of earlier months is still open. To accrue: 9,000.00 CZK for November 2026 boxes + 1,850.00 USD (37,000.00 CZK) for 1 box of earlier months = 9,000.00 CZK + 1,850.00 USD (46,000.00 CZK).",
     );
     expect(accrualsSummary({ ...head, monthOpen: true, sailings: 0, bookedInFull: 0, rows: [] })).toBe("No box is in November 2026 so far.");
+  });
+
+  it("says a list whose reads were cut may miss boxes, and nothing when all were read (CO31-2420)", () => {
+    expect(notAllReadWords({ notAllRead: true })).toContain("boxes may be missing from it and from its totals");
+    expect(notAllReadWords({})).toBe("");
+  });
+
+  it("explains every day an import box may go by (CO31-2520)", () => {
+    expect(ACCRUALS_EXPLAINED).toContain("else the one worked out from its departure and the service's Transit days; with none of these known, by its departure), an export box by its departure.");
   });
 
   it("explains that a box stays until it is invoiced in full or ticked, and that the list is worked out as things stand today", () => {

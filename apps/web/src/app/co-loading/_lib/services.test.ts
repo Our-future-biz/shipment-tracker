@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManageServices, closedLine, goesOtherWay, hasOppositeService, isServiceShipment, routeOf, sameLaneWords, searchServices, serviceNowWords, tileLine, tilesInOrder } from "./services";
+import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, serviceNowWords, tileLine, tilesInOrder } from "./services";
 import * as services from "./services";
 
 const shanghai = { name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl", origin: "Shanghai (CNSHA)", destination: "", note: "" };
@@ -27,6 +27,10 @@ describe("Co-Loading's services", () => {
     expect(searchServices(all, "ad-hoc")).toEqual([air]);
     expect(searchServices(all, "weekly lcl")).toEqual([shanghai]);
     expect(searchServices(all, "import rotterdam")).toEqual([]);
+    // Without its diacritics, either way.
+    const weekly = { ...shanghai, note: "týdenní" };
+    expect(searchServices([weekly, ningbo], "tydenni")).toEqual([weekly]);
+    expect(searchServices(all, "Shánghai")).toEqual([shanghai]);
   });
 });
 
@@ -49,6 +53,8 @@ describe("closing a Co-Loading service", () => {
     const fmt = (iso: string) => iso.slice(0, 10);
     expect(closedLine({ closedAt: "2026-11-23T08:00:00.000Z", closedByName: "Lukas Slavik" }, fmt)).toBe("Closed on 2026-11-23 by Lukas Slavik");
     expect(closedLine({ closedAt: "2026-11-23T08:00:00.000Z", closedByName: "" }, fmt)).toBe("Closed on 2026-11-23");
+    // Just after midnight in Prague is the new day there, whatever the computer's own zone.
+    expect(closedLine({ closedAt: "2026-11-23T23:30:00.000Z", closedByName: "" }, fmt)).toBe("Closed on 2026-11-24");
     expect(closedLine({ closedAt: null, closedByName: "" }, fmt)).toBe("");
   });
 
@@ -81,25 +87,37 @@ describe("the trial notice is gone", () => {
   });
 });
 
-describe("an import and an export service of one Service Name (owner's decision, 29 Dec 2026)", () => {
-  const named = (id: string, direction: string, more: object = {}) => ({ id, serviceName: "ISHA", direction, closedAt: null, ...more });
-  it("keeps the shipments of the other way out of a service's list only while the other one is open", () => {
-    const own = named("a", "import");
-    expect(hasOppositeService(own, [own, named("b", "export", { serviceName: " isha " })])).toBe(true);
-    expect(hasOppositeService(own, [own, named("b", "export", { closedAt: "2026-12-01" })])).toBe(false);
-    expect(hasOppositeService(own, [own, named("b", "import"), named("c", "export", { serviceName: "Domestic" })])).toBe(false);
+describe("two open services of one lane (Test Council S1-13)", () => {
+  it("names the other one on the tile, and says nothing for a service alone on its lane", () => {
+    expect(sameLaneWords({ sameLaneAs: "Shanghai second box" }, true)).toBe('"Shanghai second box" is open too and takes the same shipments: both count them as waiting. Close one of the two.');
+    expect(sameLaneWords({}, true)).toBe("");
   });
-  it("knows a shipment of the other way, and none by a direction not given", () => {
-    expect(goesOtherWay("Export", "import")).toBe(true);
-    expect(goesOtherWay(" import ", "import")).toBe(false);
-    expect(goesOtherWay("", "import")).toBe(false);
-    expect(goesOtherWay(null, "export")).toBe(false);
+
+  it("does not tell a user to close one, who cannot", () => {
+    expect(sameLaneWords({ sameLaneAs: "Shanghai second box" }, false)).toMatch(/A manager can close one of the two\.$/);
   });
 });
 
-describe("two open services of one lane (Test Council S1-13)", () => {
-  it("names the other one on the tile, and says nothing for a service alone on its lane", () => {
-    expect(sameLaneWords({ sameLaneAs: "Shanghai second box" })).toBe('"Shanghai second box" is open too and takes the same shipments: both count them as waiting. Close one of the two.');
-    expect(sameLaneWords({})).toBe("");
+describe("a closed service's words", () => {
+  it("say what can still be done, to a manager and to a user", () => {
+    expect(services.closedServiceWords(true)).toMatch(/until you reopen it\. Edit service and Money settings still work/);
+    expect(services.closedServiceWords(false)).toMatch(/until a manager reopens it\./);
+    expect(services.closedServiceWords(false)).not.toMatch(/Money|box costs/i);
+    expect(services.closedSailingWords(true)).toMatch(/Box costs, customers told and screenings can still be recorded\.$/);
+    expect(services.closedSailingWords(false)).not.toMatch(/box costs/i);
+  });
+});
+
+describe("the Service Name, direction and mode in Edit service", () => {
+  it("wait for the sailings, stay locked when those could not be read, and open for a service without any", () => {
+    expect(services.laneLock({ isLoading: true, isError: false, sailings: [] })).toBe("reading");
+    expect(services.laneLock({ isLoading: false, isError: true, sailings: [] })).toBe("failed");
+    expect(services.laneLock({ isLoading: false, isError: false, sailings: [{}] })).toBe("sailings");
+    // Read before and a later refresh failed: the sailings are there all the same.
+    expect(services.laneLock({ isLoading: false, isError: true, sailings: [{}] })).toBe("sailings");
+    expect(services.laneLock({ isLoading: false, isError: false, sailings: [] })).toBeNull();
+    // Only a service with sailings is said to have them.
+    expect(services.LANE_LOCK_WORDS.reading).not.toMatch(/once the service has sailings/);
+    expect(services.LANE_LOCK_WORDS.failed).toMatch(/could not be/);
   });
 });

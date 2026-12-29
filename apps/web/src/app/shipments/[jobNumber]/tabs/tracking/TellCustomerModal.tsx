@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Alert, AutoComplete, Button, Input, Radio, Select } from "antd";
+import { Alert, App, AutoComplete, Button, Input, Radio, Select } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppModal } from "@/components/AppModal";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useShipmentSailingOnPage } from "@/hooks/useCoLoadingServices";
 import { findContact, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import type { ShipmentItem } from "@/hooks/useShipments";
@@ -98,6 +99,10 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const [writtenWith, setWrittenWith] = useState<NoticeDates | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Typed in the subject or the message, not only copied or opened in mail: closing asks before it is lost.
+  const [typed, setTyped] = useState(false);
+  const ask = useAskToDiscard({ saving: tellCustomer.isPending, unsaved: typed || !!note.trim(), onClose });
+  const { modal } = App.useApp();
 
   const contact = useMemo(() => findContact(contacts, shipment.customerPicContactId, shipment.customerPic), [contacts, shipment.customerPicContactId, shipment.customerPic]);
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (shipment.customerPic ?? "");
@@ -141,15 +146,30 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
     setMessage(filled.message);
   }, [draftKey, kind, language, texts, values, writtenWith]);
 
-  const pickKind = (next: NoticeKindValue) => {
-    setKind(next);
-    setWrittenWith(null);
+  // Another kind or language writes the message anew: one the user typed in is asked about first.
+  const startAfresh = (pick: () => void) => {
+    const go = () => {
+      pick();
+      setWrittenWith(null);
+      setTyped(false);
+    };
+    if (!typed) return go();
+    modal.confirm({
+      title: "Write the message anew?",
+      content: "What you typed in the subject and the message is then lost.",
+      okText: "Write it anew",
+      cancelText: "Keep my message",
+      onOk: go,
+    });
   };
-  const pickLanguage = (next: NoticeLanguage) => {
-    setLanguage(next);
-    setWrittenWith(null);
-  };
+  const pickKind = (next: NoticeKindValue) => startAfresh(() => setKind(next));
+  const pickLanguage = (next: NoticeLanguage) => startAfresh(() => setLanguage(next));
   const keepWritten = () => setWrittenWith((dates) => dates ?? datesNow);
+  const keepTyped = () => {
+    keepWritten();
+    setTyped(true);
+    ask.stay();
+  };
 
   const keepWording = () => {
     const wording = toTemplate({ subject, message }, values);
@@ -178,6 +198,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
 
   const markTold = () => {
     setError(null);
+    ask.stay();
     tellCustomer.mutate(
       { kind: recordedKind(kind), channel, toldTo: (channel === "email" ? to : spokeTo).trim() || undefined, subject: channel === "email" ? subject.trim() || undefined : undefined, note: note.trim() || undefined, taskKey, dates: { etaPod: told.eta, etaWarehouse: told.warehouse, plannedDelivery: told.delivery } },
       { onSuccess: onClose, onError: (err) => setError(apiErrorMessage(err)) },
@@ -199,13 +220,20 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   return (
     <AppModal
       open
-      onClose={onClose}
+      onClose={ask.close}
       title="Tell the customer"
       subtitle="This opens the message in your own email program. The app does not send email."
       size="large"
       footer={
         <div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={onClose}>Cancel</Button>
+          {ask.leaving && (
+            <span className="mr-auto self-center text-[13px] text-amber-700" role="alert">
+              What you typed is not saved. Close again to discard it.
+            </span>
+          )}
+          <Button onClick={ask.close} disabled={tellCustomer.isPending}>
+            {ask.leaving ? "Discard" : "Cancel"}
+          </Button>
           {channel === "email" && (
             <>
               <Button onClick={copy}>Copy</Button>
@@ -231,14 +259,15 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
             description={
               <>
                 Marking it told keeps the dates the message was written with.{" "}
-                <button type="button" onClick={() => setWrittenWith(null)} className={`${LINK} cursor-pointer bg-transparent border-none p-0`}>
+                <button type="button" onClick={() => startAfresh(() => undefined)} className={`${LINK} cursor-pointer bg-transparent border-none p-0`}>
                   Write it again with the new dates
                 </button>
               </>
             }
           />
         )}
-        {leftOutText && <Alert type="info" showIcon message={`Not in the message, as ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
+        {/* By phone or another way there is no message: the dates are not to be told. */}
+        {leftOutText && <Alert type="info" showIcon message={`${channel === "email" ? "Not in the message" : "Not to be told"}, as ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="notice-kind" className={LABEL_TEXT}>What</label>
@@ -303,7 +332,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
                 value={subject}
                 onChange={(e) => {
                   setSubject(e.target.value);
-                  keepWritten();
+                  keepTyped();
                 }}
               />
             </div>
@@ -327,7 +356,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
                 value={message}
                 onChange={(e) => {
                   setMessage(e.target.value);
-                  keepWritten();
+                  keepTyped();
                 }}
               />
               {fixed.length > 0 && (

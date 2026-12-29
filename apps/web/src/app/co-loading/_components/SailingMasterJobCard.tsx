@@ -10,10 +10,10 @@ import { SectionCard } from "@/components/SectionCard";
 import { useSailingMasterJob, useSailingShipmentFacts } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
-import { formatDate, formatDateTime } from "@/lib/date";
+import { formatDate, businessDateTime } from "@/lib/date";
 import { vgmBoxLine } from "../_lib/masterJobVgm";
 import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
-import { masterJobDiffers, otherVessels } from "../_lib/shipmentFacts";
+import { masterJobDiffers, otherVessels, stillFree } from "../_lib/shipmentFacts";
 import { SailingMasterJobFactsModal } from "./SailingMasterJobFactsModal";
 
 const many = (n: number) => (n === 1 ? "1 shipment" : `${n} shipments`);
@@ -36,14 +36,16 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
   const [picking, setPicking] = useState<"create" | "putOn" | null>(null);
   const [confirmingShort, setConfirmingShort] = useState(false);
   const [updating, setUpdating] = useState(false);
-  const [ticked, setTicked] = useState<string[]>([]);
+  const [picks, setPicks] = useState<string[]>([]);
   const [mcz, setMcz] = useState("");
   const [error, setError] = useState<string | null>(null);
   const free = (data?.shipments ?? []).filter((s) => s.place === "none");
   const offered = free.filter((s) => !s.shortShipped);
+  // What is ticked and still free: one put in another Master Job meanwhile cannot be unticked, so it no longer counts.
+  const ticked = stillFree(picks, data?.shipments ?? []);
   // The dialog opens with every shipment that is in no Master Job ticked, but those marked Short-shipped.
   useEffect(() => {
-    if (picking) setTicked(offered.map((s) => s.shipmentId));
+    if (picking) setPicks(offered.map((s) => s.shipmentId));
     setConfirmingShort(false);
     setError(null);
     // Only opening sets this off.
@@ -91,6 +93,11 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
     }
   };
   const picksPending = create.isPending || putOn.isPending;
+  // A refusal was about the shipments ticked then: another choice takes it away.
+  const handleTick = (shipmentId: string, on: boolean) => {
+    setError(null);
+    setPicks(on ? [...ticked, shipmentId] : ticked.filter((id) => id !== shipmentId));
+  };
 
   // The Link button and Enter in the box: one link at a time, so a second Enter while one is sent sends nothing.
   const handleLinkMcz = () => {
@@ -127,7 +134,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
               {/* "VGM sent" as the warehouse marked it on its box (Test Council S5-Q4 (b)): beside the closing the desk watches. Carried on the
                   Master Job read only for an export sailing where the warehouse answered; nothing otherwise. */}
               {(masterJob.vgm?.boxes ?? []).map((b) => {
-                const line = vgmBoxLine(b, formatDateTime);
+                const line = vgmBoxLine(b, businessDateTime);
                 return (
                   <div key={b.number} className={`text-[12px] ${line.tone === "green" ? "text-emerald-700" : "text-amber-700"}`}>
                     <span className={REF}>{b.number}</span>: {line.text}
@@ -233,7 +240,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
       >
         <div className="flex flex-col gap-2">
           {(picking === "putOn" ? free : shipments).map((s) => (
-            <Checkbox key={s.shipmentId} checked={ticked.includes(s.shipmentId)} disabled={s.place !== "none"} onChange={(e) => setTicked((now) => (e.target.checked ? [...now, s.shipmentId] : now.filter((id) => id !== s.shipmentId)))}>
+            <Checkbox key={s.shipmentId} checked={ticked.includes(s.shipmentId)} disabled={s.place !== "none"} onChange={(e) => handleTick(s.shipmentId, e.target.checked)}>
               <span className={`${REF} font-semibold`}>{s.jobNumber}</span> <span className="text-slate-500">· {s.customer || "no customer"}</span>
               {s.place === "other" && <span className="text-amber-700"> · in another Master Job</span>}
               {s.shortShipped && <span className="text-amber-700"> · Short-shipped, not in this box</span>}

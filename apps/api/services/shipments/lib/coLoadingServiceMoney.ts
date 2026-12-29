@@ -9,12 +9,12 @@ import { checkBoxCosts, type BoxCostLineInput } from "./coLoadingBoxCosts";
 import type { BoxCostKind } from "../interfaces/interfaces";
 import { sailingProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
-import { boxNeverSailed } from "./coLoadingMonths";
+import { boxNeverSailed, leftDay } from "./coLoadingMonths";
 
 const MAX_FLOOR = 99_999.99;
 
 export interface ServiceMoneyInput {
-  /** One container's Origin Costs, Ocean Freight and Destination Costs; null or all without an amount for none. */
+  /** One container's Origin Costs, Ocean Freight and Destination Costs; null or all without an amount and a note for none. */
   defaultBoxCosts: BoxCostLineInput[] | null;
   /** In EUR per W/M; null for none. */
   minEarningPerWm: number | null;
@@ -38,13 +38,13 @@ export const moneyOfRow = (r: {
   updatedAt: r.moneyUpdatedAt ? r.moneyUpdatedAt.toISOString() : null,
 });
 
-/** The settings as they are stored, or what is wrong with them in words. Defaults with no amount at all are stored as none. */
+/** The settings as they are stored, or what is wrong with them in words. Defaults with no amount and no note at all are stored as none. */
 export function cleanServiceMoney(input: ServiceMoneyInput): { money: ServiceMoneyClean } | { error: string } {
   let defaults: ServiceMoneyClean["defaultBoxCosts"] = null;
   if (input.defaultBoxCosts && input.defaultBoxCosts.length > 0) {
     const checked = checkBoxCosts(1, 1, input.defaultBoxCosts);
     if ("error" in checked) return { error: checked.error };
-    defaults = checked.lines.some((l) => l.amount !== null) ? checked.lines : null;
+    defaults = checked.lines.some((l) => l.amount !== null || l.note !== "") ? checked.lines : null;
   }
   const floor = input.minEarningPerWm;
   if (floor !== null) {
@@ -83,6 +83,8 @@ export interface TrendInput {
   sailingId: string;
   name: string;
   departureDate: string | null;
+  /** What one with no departure date is ordered by (lib/coLoadingMonths leftDay). */
+  cutoffDate?: string | null;
   stage: string;
   createdAt: Date;
   /** How full the box is, in %; null where it has no capacity. */
@@ -94,20 +96,20 @@ const average = (values: number[], decimals: number): number | null => (values.l
 
 /**
  * The sailings a trend looks at: the last TREND_SAILINGS that have left - by their stage, or a
- * departure date before `today` - the oldest first. Chosen before any money is worked out, so a
+ * departure date before `today` - the oldest first, one with no date by its leftDay. Chosen before any money is worked out, so a
  * service with years of sailings reads the earnings of eight. A box that most likely never sailed
  * (boxNeverSailed, by `countedOf`: its counted shipments, null where not known) is left out BEFORE the
  * eight are picked, so eight show when eight sailed (Review money minor 6); `notSailed` counts those
  * left out on the way to them.
  */
-export function trendSailings<T extends { departureDate: string | null; stage: string; createdAt: Date }>(
+export function trendSailings<T extends { departureDate: string | null; cutoffDate?: string | null; stage: string; createdAt: Date }>(
   sailings: readonly T[],
   today: string,
   countedOf: (s: T) => number | null | undefined = () => null,
 ): { chosen: T[]; notSailed: number } {
   const left = sailings
     .filter((s) => stageHasLeft(s.stage) || (s.departureDate !== null && s.departureDate < today))
-    .sort((a, b) => (b.departureDate ?? "").localeCompare(a.departureDate ?? "") || b.createdAt.getTime() - a.createdAt.getTime());
+    .sort((a, b) => leftDay(b).localeCompare(leftDay(a)) || b.createdAt.getTime() - a.createdAt.getTime());
   const chosen: T[] = [];
   let notSailed = 0;
   for (const s of left) {

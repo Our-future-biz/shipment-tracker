@@ -23,6 +23,12 @@ describe("what needs a look on a sailing (Council Outlay 14, A7)", () => {
     expect(sailingAttention(sailing({ cutoffDate: "2026-11-28" }), TODAY)).toEqual([]);
   });
 
+  it("says nothing of a cut-off that has passed once the sailing is Closed for cargo (CO31-0560)", () => {
+    expect(sailingAttention(sailing({ cutoffDate: "2026-11-21", stage: "closed" }), TODAY)).toEqual([]);
+    // One still ahead is said as before.
+    expect(texts(sailingAttention(sailing({ cutoffDate: "2026-11-26", stage: "closed" }), TODAY))).toEqual(["Cut-off in 2 days"]);
+  });
+
   it("says what the box holds that wants a look, the most pressing first", () => {
     const flags = sailingAttention(sailing({ cutoffDate: "2026-11-25", departureDate: null, fill: fill({ weight: meter(104, "over"), missing: 4 }), cancelled: 1, dangerous: 2 }), TODAY);
     expect(texts(flags)).toEqual(["Over the limit", "Cut-off tomorrow", "4 without weight or volume", "2 dangerous shipments", "1 cancelled shipment still linked", "No departure date"]);
@@ -95,6 +101,8 @@ describe("the board's order and words", () => {
   it("says the room left, or by how much a box is over", () => {
     expect(freeWords({ cbm: 55.82, kg: 24250 })).toBe("55.8 cbm · 24,250 kg");
     expect(freeWords({ cbm: -2.14, kg: 1200 })).toBe("over by 2.1 cbm · 1,200 kg");
+    expect(freeWords({ cbm: -0.015, kg: -0.4 })).toBe("over by 0.015 cbm · over by 0.4 kg");
+    expect(freeWords({ cbm: 0, kg: 0 })).toBe("0 cbm · 0 kg");
     expect(freeWords({ cbm: null, kg: 800 })).toBe("800 kg");
     expect(freeWords({ cbm: null, kg: null })).toBe("—");
   });
@@ -104,7 +112,7 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
   const TODAY = "2026-11-26";
 
   it("marks a coming sailing whose rolled shipments' customers were not told, also beside a date that has passed", () => {
-    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", notTold: 2 }, TODAY)).toContainEqual({ key: "told", tone: "amber", text: "2 customers not told" });
+    expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", notTold: 2 }, TODAY)).toContainEqual({ key: "told", tone: "amber", text: "2 shipments not told" });
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "open", notTold: 1 }, TODAY).map((f) => f.key)).toEqual(["stage", "told"]);
     // All told, or the count was not read: no mark.
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-12-10", notTold: 0 }, TODAY).map((f) => f.key)).not.toContain("told");
@@ -114,7 +122,7 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
   it("marks a box on the water for cargo left behind that is still on it, and for customers not told", () => {
     expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 3 })).toEqual([
       { key: "short", tone: "red", text: "1 short-shipped shipment still on it" },
-      { key: "told", tone: "amber", text: "3 customers not told" },
+      { key: "told", tone: "amber", text: "3 shipments not told" },
     ]);
     expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 })).toEqual([]);
   });
@@ -122,21 +130,21 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
   it("gives a sailing that has left, on its own page, the marks the board gives it on the water (COL-2295)", () => {
     const left = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 2 };
     expect(sailingAttention(left, TODAY)).toEqual(waterAttention(left));
-    expect(texts(sailingAttention(left, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 customers not told"]);
+    expect(texts(sailingAttention(left, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 shipments not told"]);
     // Not read yet: no mark rather than a 0.
     expect(sailingAttention({ ...left, shortShipped: 0, notTold: undefined }, TODAY)).toEqual([]);
   });
 
   it("drops the marks of the water once the sailing is Devanned, as the board does, but keeps a match in screening", () => {
     const left = { cutoffDate: null, departureDate: "2026-11-12", shortShipped: 1, notTold: 2 };
-    expect(texts(sailingAttention({ ...left, stage: "arrived" }, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 customers not told"]);
+    expect(texts(sailingAttention({ ...left, stage: "arrived" }, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 shipments not told"]);
     expect(sailingAttention({ ...left, stage: "devanned" }, TODAY)).toEqual([]);
     expect(texts(sailingAttention({ ...left, stage: "devanned", screening: { unscreened: 1, hits: 1 } }, TODAY))).toEqual(["1 party matched in screening"]);
   });
 
   it("keeps an Arrived box on the water only on an import service, as the board does (Test Council S1-Q3)", () => {
     const left = { cutoffDate: null, departureDate: "2026-11-12", shortShipped: 1, notTold: 2 };
-    const water = ["1 short-shipped shipment still on it", "2 customers not told"];
+    const water = ["1 short-shipped shipment still on it", "2 shipments not told"];
     // Departed: on the water, import or export.
     for (const direction of ["import", "export"]) {
       expect(onTheWater({ stage: "departed", direction })).toBe(true);
@@ -164,7 +172,7 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
     const box = { volume: null, weight: null, fullPct: null, totals: { shipments: 1 }, notCounted: 1, rows: [row(), row({ counted: false })] } as unknown as BoxUtilization;
     const read = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed" as const, direction: "import" };
     // The server counted none short-shipped and two customers not told: the header says that, not what its box rows would make.
-    expect(texts(sailingPageAttention({ ...read, shortShipped: 0, notTold: 2 }, box, null, TODAY))).toEqual(["2 customers not told"]);
+    expect(texts(sailingPageAttention({ ...read, shortShipped: 0, notTold: 2 }, box, null, TODAY))).toEqual(["2 shipments not told"]);
     expect(texts(sailingPageAttention({ ...read, shortShipped: 1 }, box, { unscreened: 0, hits: 1 }, TODAY))).toEqual(["1 party matched in screening", "1 short-shipped shipment still on it"]);
     // Not counted by the server (not read): no mark rather than a 0 or a count of the browser's own.
     expect(sailingPageAttention(read, box, null, TODAY)).toEqual([]);

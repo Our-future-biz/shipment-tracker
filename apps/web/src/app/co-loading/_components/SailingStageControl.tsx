@@ -20,7 +20,9 @@ import {
   takeOffWords,
   offSailingGiven,
   offSailingWords,
+  partiesMatchedWords,
   replaceWords,
+  setBackAtd,
   stagePick,
   unmarkedCount,
   type OffSailingAnswer,
@@ -74,7 +76,8 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On leaving: the day it left, and what goes with it.
-  const [atd, setAtd] = useState("");
+  // Null until the day is typed, and the dialog offers one; "" once the field is emptied, and none is put back.
+  const [atd, setAtd] = useState<string | null>(null);
   const [writeAtd, setWriteAtd] = useState(true);
   const [replace, setReplace] = useState(false);
   // The short-shipped houses and those on another sailing: off the Master Job first, ticked by default (Review R1-M2).
@@ -86,7 +89,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const [clearAtd, setClearAtd] = useState(true);
   const [reason, setReason] = useState("");
   // What the dialog shows: the Master Job's ATD, its houses that did not sail, the ATDs recorded.
-  const { departure, isLoading: departureLoading, isFetching: departureReading } = useSailingDeparture(sailing.id, !!asked && asked.kind !== "reason");
+  const { departure, isFetching: departureReading, failed: departureFailed, refetch: readDeparture } = useSailingDeparture(sailing.id, !!asked && asked.kind !== "reason");
   const leaving = asked?.kind === "leave";
   const today = businessToday();
   // The day it left (what is recorded already, else the planned day, else today - or what the person typed), the houses
@@ -106,7 +109,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   };
   const open = (next: SailingStage, kind: Asked["kind"]) => {
     setError(null);
-    setAtd("");
+    setAtd(null);
     setWriteAtd(true);
     setReplace(false);
     setLeaveMasterJob(true);
@@ -134,15 +137,23 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   };
 
   // Set waits for what is read: the box's marks and houses, and what the step would change (Review R1-m10).
-  const reading = departureLoading || departureReading || weighed.isFetching;
+  const reading = departureReading || weighed.isFetching;
   // The ATDs that differ, and the red warning of the houses the person may not change, as the server weighs the day and choices.
   const { differing, notYoursLine, setWaits } = departureChecks(plan, { departure, weighed: weighed.departure, isManager, marksReading: !box && boxLoading, reading });
   // What the box's marks are, said only once they are read.
   const marks = departureMarksWords(box ? rows : null, boxFailed);
   const offSailingAsk = departure?.masterJob ? offSailingWords(asks.offSailing, departure.masterJob.mczNumber) : null;
   const needsReason = screeningHits > 0 && isManager && asked?.kind !== "back";
-  // On a set-back: what still carries the sailing's departure date as its ATD.
-  const toClear = sailing.departureDate ? [...(departure?.masterJob?.actualDeparture === sailing.departureDate ? [`Master Job ${departure.masterJob.mczNumber}`] : []), ...(departure?.recorded ?? []).filter((r) => r.actualDeparture === sailing.departureDate).map((r) => r.jobNumber)] : [];
+  // On a set-back: what still carries the sailing's departure date as its ATD. Set waits until that is read.
+  const back = setBackAtd({ departureDate: sailing.departureDate, departure, reading: departureReading, failed: departureFailed });
+  const unreadLine = (
+    <span className="flex flex-wrap items-center gap-2 text-[12px] text-red-600" role="alert">
+      What the Master Job and the shipments carry could not be read.
+      <Button size="small" onClick={() => void readDeparture()}>
+        Try again
+      </Button>
+    </span>
+  );
 
   const confirm = async () => {
     if (!asked) return;
@@ -155,7 +166,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
         await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined });
       } else if (asked.kind === "back") {
         // Always true or false from a page that knows the sailing has left: the server refuses a set-back that does not say (stale-set-back).
-        await send({ stage: asked.stage, clearAtd: clearAtd && toClear.length > 0 });
+        await send({ stage: asked.stage, clearAtd: clearAtd && back.toClear.length > 0 });
       } else {
         await send({ stage: asked.stage, screeningReason: reason.trim() });
       }
@@ -204,14 +215,14 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
             ? marks.subtitle
             : asked?.kind === "back"
               ? "What customers were told rests on it having left: set it back only to put a mistake right."
-              : "A party on this sailing matched in sanctions screening."
+              : `${partiesMatchedWords(screeningHits)}.`
         }
         footer={
           <div className="flex justify-end gap-2">
             <Button onClick={() => setAsked(null)} disabled={set.isPending}>
               Not yet
             </Button>
-            <Button type="primary" loading={set.isPending} disabled={leaving && setWaits} onClick={confirm}>
+            <Button type="primary" loading={set.isPending} disabled={leaving ? setWaits : asked?.kind === "back" && back.setWaits} onClick={confirm}>
               {leaving && plan.unmarked > 0 ? (plan.unmarked === 1 ? "It was loaded: set" : `All ${plan.unmarked} were loaded: set`) : "Set"} {asked ? SAILING_STAGE_LABEL[asked.stage] : ""}
             </Button>
           </div>
@@ -280,25 +291,27 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                     )}
                   </>
                 )}
-                {writeAtd && reading && <span className="text-[12px] text-slate-500">Reading what the Master Job and the shipments carry…</span>}
+                {departureFailed && unreadLine}
+                {reading && (writeAtd || !departure) && <span className="text-[12px] text-slate-500">Reading what the Master Job and the shipments carry…</span>}
                 <span className="text-[12px] text-slate-500">A shipment left behind gets none. The shipments&apos; statuses are not changed: set them on each shipment.</span>
               </div>
             </>
           )}
           {asked?.kind === "back" && (
             <div className="flex flex-col gap-1.5">
-              {toClear.length > 0 ? (
+              {back.toClear.length > 0 && (
                 <Checkbox checked={clearAtd} onChange={(e) => setClearAtd(e.target.checked)}>
-                  Clear the actual departure {formatDate(sailing.departureDate ?? "")} where it is still that day: {toClear.join(", ")}
+                  Clear the actual departure {formatDate(sailing.departureDate ?? "")} where it is still that day: {back.toClear.join(", ")}
                 </Checkbox>
-              ) : (
-                !departureLoading && <span className="text-[12px] text-slate-500">No shipment carries the sailing&apos;s departure date as its actual departure.</span>
               )}
+              {back.kept && <span className="text-[12px] text-amber-800">{back.kept}</span>}
+              {back.line && <span className="text-[12px] text-slate-500">{back.line}</span>}
+              {back.failed && unreadLine}
             </div>
           )}
           {needsReason && (
             <label className="flex flex-col gap-1">
-              <span className="text-[12px] font-medium text-red-700">A party on this sailing matched in sanctions screening: say why it goes ahead. The sailing&apos;s history keeps it.</span>
+              <span className="text-[12px] font-medium text-red-700">{partiesMatchedWords(screeningHits)}: say why it goes ahead. The sailing&apos;s history keeps it.</span>
               <Input.TextArea aria-label="Why the sailing goes ahead with a screening match aboard" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
           )}

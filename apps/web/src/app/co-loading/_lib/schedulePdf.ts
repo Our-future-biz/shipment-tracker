@@ -82,11 +82,12 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
   return doc;
 }
 
-/** Makes the schedule's PDF in the browser and hands it over as a download. */
-export async function downloadSchedulePdf(s: Schedule, fileName: string): Promise<void> {
+/** Makes the schedule's PDF in the browser and hands it over as a download; false when it was made without the font files, for the message to say so (NO_FONT_WORDS). */
+export async function downloadSchedulePdf(s: Schedule, fileName: string): Promise<boolean> {
   const fonts = await Promise.all([fontFile("/fonts/DejaVuSans.ttf"), fontFile("/fonts/DejaVuSans-Bold.ttf")]).then(
     ([regular, bold]) => ({ regular, bold }),
     () => undefined,
   );
   buildSchedulePdf(s, fonts).save(`${fileName}.pdf`);
+  return !!fonts;
 }

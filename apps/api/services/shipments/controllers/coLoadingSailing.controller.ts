@@ -16,7 +16,7 @@ import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading service's sailings (lib/coLoadingSailing), for everyone in the company.
 
-// The service's sailings, the newest first: the Sailings list on its page.
+// The service's sailings, the last one made first: the Sailings list on its page, which orders them by departure.
 export const coLoadingSailingList = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/sailings" },
   async ({ id }: { id: string }): Promise<{ data: CoLoadingSailingItem[] }> => {
@@ -234,7 +234,8 @@ export const coLoadingSailingLoadStates = api(
 );
 
 // Takes a shipment off the sailing - with leaveMasterJob, off its Master Job too (Test Council S1-01, S2-06). Refused while
-// the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11).
+// the service is closed; once the sailing is no longer Open, the reason is asked (Owl Council 2, C11). Kept for pages
+// opened before: the reason goes in the address here, so the app now sends one shipment to remove-shipments too, in the body.
 export const coLoadingSailingUnlinkShipment = api(
   { expose: true, auth: true, method: "DELETE", path: "/co-loading/sailings/:id/shipments/:shipmentId" },
   async ({ id, shipmentId, reason, leaveMasterJob }: { id: string; shipmentId: string; reason?: string & MaxLen<1200>; leaveMasterJob?: boolean }): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> => {
@@ -251,9 +252,9 @@ interface CoLoadingSailingDetailsRequest {
   /** The day the sailing leaves, YYYY-MM-DD, or null for none; left out, it stays as it is */
   departureDate?: string | null;
   /** The vessel's name, or the week it sails ("WEEK 44"); left out, it stays as it is */
-  vessel?: string & MaxLen<200>;
+  vessel?: string & MaxLen<400>;
   /** Left out, it stays as it is; "" only with a week in vessel */
-  voyage?: string & MaxLen<200>;
+  voyage?: string & MaxLen<160>;
   /** Port of Loading; left out, it stays as it is */
   pol?: string & MaxLen<200>;
   /** Port of Discharge; left out, it stays as it is */
@@ -264,8 +265,8 @@ interface CoLoadingSailingDetailsRequest {
   containerType?: string & MaxLen<20>;
   /** The sailing as the form showed it when it opened: a save over a colleague's change since then is refused, nothing written */
   expected?: {
-    vessel: string & MaxLen<200>;
-    voyage: string & MaxLen<200>;
+    vessel: string & MaxLen<400>;
+    voyage: string & MaxLen<160>;
     pol: string & MaxLen<200>;
     pod: string & MaxLen<200>;
     hub: string & MaxLen<200>;
@@ -273,6 +274,8 @@ interface CoLoadingSailingDetailsRequest {
     containerCount: number;
     cutoffDate: string | null;
     departureDate: string | null;
+    /** The containers it showed with box costs: taking off one that got costs since is refused, nothing written. Left out, it is not judged */
+    costedContainers?: number[];
   };
 }
 
@@ -361,9 +364,9 @@ export const coLoadingSailingUnlinkShipments = api(
 interface CoLoadingSailingCreateRequest {
   id: string;
   /** The vessel's name, or the week it sails ("WEEK 44") while the vessel is not known */
-  vessel: string & MaxLen<200>;
+  vessel: string & MaxLen<400>;
   /** Needed with a vessel's name; may be left out with a week */
-  voyage?: string & MaxLen<100>;
+  voyage?: string & MaxLen<160>;
   pol: string & MaxLen<200>;
   pod: string & MaxLen<200>;
   hub: string & MaxLen<200>;
@@ -462,9 +465,9 @@ export const coLoadingSailingTick = api(
 interface SailingNoteRequest {
   id: string;
   /** The note to keep; "" clears it */
-  note: string & MaxLen<4000>;
+  note: string & MaxLen<8000>;
   /** The note as the screen showed it: a save over a note a colleague changed since then is refused (aborted), nothing written */
-  expected?: string & MaxLen<4000>;
+  expected?: string & MaxLen<8000>;
 }
 
 // Writes the sailing's hand-over note; "" clears it. Refused while the service is closed.
@@ -490,7 +493,7 @@ interface SailingNoticesRecordRequest {
   shipmentIds: string[] & MaxLen<200>;
   /** How they were told: "email", "phone" or "other" */
   channel: string & MaxLen<10>;
-  note?: string & MaxLen<1000>;
+  note?: string & MaxLen<2000>; // bytes; the service counts the characters
 }
 
 // Records that these shipments' customers were told, one customer notice on each shipment. The app sends nothing: it keeps the user's word.

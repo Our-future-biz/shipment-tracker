@@ -110,6 +110,14 @@ export function scheduleView(read: { isLoading: boolean; isError: boolean }, sch
   return "empty";
 }
 
+/** Why a date of the schedule is a dash, one sentence for each of the service's transit days not set; [] when none is missing for it. */
+export function missingDaysWords(service: { transitDays: number | null; hubDays: number | null }, rows: readonly ScheduleRow[]): string[] {
+  const words: string[] = [];
+  if (service.transitDays === null && rows.some((r) => r.eta === "—")) words.push("No transit days are set on the service, so a sailing without the carrier's ETA has none — a manager sets them with “Transit days”.");
+  if (service.hubDays === null && rows.some((r) => r.eta !== "—" && r.atHub === "—")) words.push("No days to the hub are set on the service, so no sailing says when it is available at the hub — a manager sets them with “Transit days”.");
+  return words;
+}
+
 /** The schedule as plain text, for an e-mail. */
 export function scheduleText(s: Schedule): string {
   const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];

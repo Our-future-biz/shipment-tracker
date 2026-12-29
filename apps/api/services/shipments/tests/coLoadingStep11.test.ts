@@ -111,6 +111,29 @@ describe("who fills the box (S12)", () => {
     expect(serviceFillers([...eight, { ...blank, rows: [row("Alfa", 2)] }], today)).toMatchObject({ sailings: 8, from: "2026-02-10", to: "2026-11-20" });
   });
 
+  it("counts a sailing as left as the trend and the months do: not one of today still Open, one set to Departed with no date too", () => {
+    const own = (customer: string, more: object) => ({ departureDate: null, stage: "departed", rows: [row(customer, 1)], ...more });
+    const got = serviceFillers(
+      [
+        own("Today", { departureDate: today, stage: "open" }),
+        own("Gone today", { departureDate: today }),
+        own("No date", { cutoffDate: "2026-11-10", createdAt: new Date("2026-10-01T08:00:00Z") }),
+        own("No date, long ago", { createdAt: new Date("2026-05-01T08:00:00Z") }),
+        own("Dated", { departureDate: "2026-11-05" }),
+      ],
+      today,
+    );
+    expect(got).toMatchObject({ sailings: 4, from: "2026-11-05", to: today });
+    expect(new Map(got.customers.map((c) => [c.customer, [c.lastDeparture, c.notSeen]]))).toEqual(
+      new Map([
+        ["Dated", ["2026-11-05", false]],
+        ["Gone today", [today, false]],
+        ["No date", ["", false]],
+        ["No date, long ago", ["", true]],
+      ]),
+    );
+  });
+
   it("counts only the last eight sailings", () => {
     const many = Array.from({ length: 10 }, (_, i) => sailing(`2026-0${(i % 9) + 1}-1${i % 2}`, [row(`C${i}`, 1)]));
     expect(serviceFillers(many, today).sailings).toBe(8);

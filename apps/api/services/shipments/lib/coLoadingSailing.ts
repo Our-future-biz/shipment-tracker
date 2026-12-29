@@ -203,7 +203,7 @@ const notADay = (day: string) => !isRealYmd(day);
  * YYYY-MM-DD. `stored` is the sailing as it is, null for a new one: a departure date left out stays
  * the stored one, so the cut-off is checked against that too.
  */
-export function sailingDetailsProblem(d: SailingDetails, today: string, stored: { departureDate: string | null } | null = null): string | null {
+export function sailingDetailsProblem(d: SailingDetails, today: string, stored: { departureDate: string | null; cutoffDate?: string | null } | null = null): string | null {
   if (!Number.isInteger(d.containerCount) || d.containerCount < 1 || d.containerCount > CONTAINER_COUNT_MAX) return `Give the number of containers, from 1 to ${CONTAINER_COUNT_MAX}.`;
   if (d.cutoffDate !== null && notADay(d.cutoffDate)) return "The cut-off is not a date.";
   if (d.departureDate != null && notADay(d.departureDate)) return "The departure date is not a date.";
@@ -213,6 +213,9 @@ export function sailingDetailsProblem(d: SailingDetails, today: string, stored: 
   // date being typed can slip: a sailing that left long ago keeps its date and stays editable.
   if (d.departureDate != null && d.departureDate !== storedDeparture && farFrom(d.departureDate, today)) return "The departure date is more than two years from today: check the year.";
   if (d.cutoffDate !== null && departure !== null && d.cutoffDate > departure) return "The cut-off cannot be after the departure date.";
+  // The same slip in the cut-off. One beside the departure of a sailing that left long ago is right.
+  if (d.cutoffDate !== null && d.cutoffDate !== (stored?.cutoffDate ?? null) && farFrom(d.cutoffDate, today) && (departure === null || farFrom(d.cutoffDate, departure)))
+    return "The cut-off is more than two years from today: check the year.";
   return null;
 }
 
@@ -226,6 +229,20 @@ export function cutoffOnLeaving(cutoffDate: string | null, departure: string): s
 
 /** Why the departure date of a sailing that has left is not cleared. */
 export const DEPARTURE_KEPT = "This sailing has left: its departure date is the day it left and cannot be cleared. Change it to another day instead.";
+
+/** Why the departure date of a sailing that has left is not a day to come: it is the day it left. In the words of setting it to Departed (lib/coLoadingRoll). */
+export const DEPARTURE_NOT_YET = "The actual departure cannot be after today.";
+
+/**
+ * Why taking containers off is not saved, or null: a colleague entered box costs of one of them after the dialog was
+ * opened, so the dialog never said that they would no longer be counted. `shown`: the containers the dialog knew to have costs.
+ */
+export function costsNotShown(costed: readonly number[], shown: readonly number[], containerCount: number): string | null {
+  const unseen = costed.filter((n) => n > containerCount && !shown.includes(n));
+  if (unseen.length === 0) return null;
+  const one = unseen.length === 1;
+  return `Container${one ? "" : "s"} ${unseen.join(", ")} got box costs while this dialog was open. With ${one ? "it" : "them"} taken off, these costs are kept but no longer counted, so the profit rises. Nothing was saved: check the number of containers and save again.`;
+}
 
 /** What "Edit sailing" may do to a sailing: the facts to save and the changes it records. */
 export type SailingEdit = { invalid: string } | { denied: string } | { changes: SailingChangeNote[]; facts: SailingFacts };
@@ -242,12 +259,13 @@ export type SailingEdit = { invalid: string } | { denied: string } | { changes: 
  * date is the day it left - the day its box costs are valued at and the month it is accrued in -
  * and only managers and admins move it (Test Council S1-Q2 (b)). Moving it moves the day the box
  * costs are valued at; the change is recorded, and Earnings says to the managers that the date
- * moved after the costs were set.
+ * moved after the costs were set. `costsShown`: the containers with box costs as the dialog showed them (costsNotShown);
+ * null when the request did not say.
  */
 export function sailingEdit(
   stored: SailingStored,
   details: SailingDetails,
-  context: { today: string; costedContainers: readonly number[]; mayMoveCosts: boolean },
+  context: { today: string; costedContainers: readonly number[]; mayMoveCosts: boolean; costsShown?: readonly number[] | null },
 ): SailingEdit {
   const checked = checkSailingFacts({
     vessel: details.vessel ?? stored.vessel,
@@ -270,6 +288,10 @@ export function sailingEdit(
     return { denied: "This sailing has box costs: only managers and admins change its container type or its number of containers." };
   if (stored.stage !== undefined && stageHasLeft(stored.stage) && !context.mayMoveCosts && moving.some((c) => c.kind === "departure"))
     return { denied: "This sailing has left: only managers and admins move its departure date, the day it left." };
+  if (stored.stage !== undefined && stageHasLeft(stored.stage) && details.departureDate != null && details.departureDate !== stored.departureDate && details.departureDate > context.today)
+    return { invalid: DEPARTURE_NOT_YET };
+  const notShown = context.costsShown && details.containerCount < stored.containerCount ? costsNotShown(context.costedContainers, context.costsShown, details.containerCount) : null;
+  if (notShown) return { invalid: notShown };
   return { changes: [...moving, ...sailingFactChanges(stored, checked.facts, details.cutoffDate)], facts: checked.facts };
 }
 
@@ -277,11 +299,20 @@ export function sailingEdit(
  * Why a sailing cannot be removed, or null when it can (Council Outlay 14, D4): one made by mistake
  * goes, by a manager or admin, while it holds no shipment, no Master Job and no box cost. Anything it
  * holds stays. `masterJob`: the MCZ number of its live Master Job; a deleted one holds nothing.
+ * `cancelledShipments`: how many of `linkedShipments` are cancelled - the list of sailings does not count them, so
+ * they are named.
  */
-export function sailingRemovalRefusal(sailing: { linkedShipments: number; costedContainers: readonly number[]; masterJob?: string | null }, mayRemove: boolean): { denied: string } | { refused: string } | null {
+export function sailingRemovalRefusal(
+  sailing: { linkedShipments: number; cancelledShipments?: number; costedContainers: readonly number[]; masterJob?: string | null },
+  mayRemove: boolean,
+): { denied: string } | { refused: string } | null {
   if (!mayRemove) return { denied: "Only managers and admins remove a sailing." };
-  if (sailing.linkedShipments > 0)
-    return { refused: `This sailing has ${sailing.linkedShipments === 1 ? "1 shipment" : `${sailing.linkedShipments} shipments`} linked: move or remove ${sailing.linkedShipments === 1 ? "it" : "them"} first.` };
+  if (sailing.linkedShipments > 0) {
+    const [linked, cancelled] = [sailing.linkedShipments, sailing.cancelledShipments ?? 0];
+    const allCancelled = cancelled === linked;
+    const what = `${linked} ${allCancelled ? "cancelled " : ""}${linked === 1 ? "shipment" : "shipments"}`;
+    return { refused: `This sailing ${allCancelled ? "still " : ""}has ${what} linked${cancelled > 0 && !allCancelled ? ` (${cancelled} of them cancelled)` : ""}: move or remove ${linked === 1 ? "it" : "them"}${allCancelled ? " on Linked shipments" : ""} first.` };
+  }
   if (sailing.masterJob) return { refused: `This sailing has the Master Job ${sailing.masterJob}: unlink it on Linked shipments first.` };
   if (sailing.costedContainers.length > 0) return { refused: "This sailing has box costs: clear them first." };
   return null;
@@ -291,13 +322,14 @@ export function sailingRemovalRefusal(sailing: { linkedShipments: number; costed
  * Why a shipment cannot be moved to this sailing, or null when it can: only to another sailing of
  * the same service still to come (Council Outlay 14, A1) - not one set to Departed or a later stage,
  * nor one whose departure date is before `today` (YYYY-MM-DD; the day itself still counts, as the
- * sailings to come are read) - with the reason it is left behind typed.
+ * sailings to come are read) - with the reason it is left behind typed. `several`: more than one is moved.
  */
 export function moveRefusal(
   from: { id: string; serviceId: string },
   to: { id: string; serviceId: string; stage: string; departureDate: string | null } | null,
   reason: string,
   today: string,
+  several = false,
 ): string | null {
   if (!to) return "The sailing to move it to was not found.";
   if (to.id === from.id) return "Pick another sailing to move it to.";
@@ -306,7 +338,7 @@ export function moveRefusal(
     return `The sailing to move it to is set to ${isSailingStage(to.stage) ? SAILING_STAGE_LABEL[to.stage] : to.stage}: a shipment moves only to a sailing still to come.`;
   if (to.departureDate !== null && to.departureDate < today)
     return `The sailing to move it to left on ${to.departureDate.slice(8, 10)}.${to.departureDate.slice(5, 7)}.${to.departureDate.slice(0, 4)}: a shipment moves only to a sailing still to come.`;
-  if (!reason.trim()) return "Say why the shipment is moved.";
+  if (!reason.trim()) return `Say why the ${several ? "shipments are" : "shipment is"} moved.`;
   if (reason.trim().length > MOVE_REASON_MAX) return `The reason can be at most ${MOVE_REASON_MAX} characters.`;
   return null;
 }
@@ -439,7 +471,8 @@ export interface ShipmentFactsDiff {
 /**
  * What a sailing gives that its holder (a shipment, or the sailing's Master Job) has otherwise: the vessel and the
  * voyage once the vessel is named (a week is no vessel), the departure date as the ETD and the cut-off as the Closing
- * Date - each only where the sailing has it.
+ * Date - each only where the sailing has it. Capitals alone make no other vessel or voyage, as where a Master Job is made
+ * (lib/coLoadingMasterJob factsForMasterJob).
  */
 export function factChanges(
   sailing: Pick<SailingStored, "vessel" | "voyage" | "departureDate" | "cutoffDate">,
@@ -447,7 +480,7 @@ export function factChanges(
 ): FactChange[] {
   const changes: FactChange[] = [];
   const give = (field: CopiedField, label: string, old: string | null | undefined, next: string | null) => {
-    if (next && next !== (old ?? "").trim()) changes.push({ field, label, old: (old ?? "").trim(), next });
+    if (next && next.trim().toLowerCase() !== (old ?? "").trim().toLowerCase()) changes.push({ field, label, old: (old ?? "").trim(), next });
   };
   const named = sailingWeek(sailing.vessel) === null;
   give("vessel", "Vessel", holder.vessel, named ? sailing.vessel : null);

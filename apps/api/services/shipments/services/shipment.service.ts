@@ -218,9 +218,9 @@ const reasonOf = (err: unknown): string => (err instanceof APIError ? err.messag
 /**
  * The fields of an update that change what a shipment is in its Co-Loading box: its cargo figures,
  * its status (a cancelled one is not counted), and whether it is dangerous goods (its own tick, or
- * a cargo line's UN number or class - Owl Council 2, C10).
+ * a cargo line's UN number or class - Owl Council 2, C10). Its containers too: one taken off takes its cargo lines with it.
  */
-const BOX_FIGURE_FIELDS = ["pcs", "totalWeightTons", "totalVolumeCbm", "cargoDimensions", "status", "dangerous"] as const;
+const BOX_FIGURE_FIELDS = ["pcs", "totalWeightTons", "totalVolumeCbm", "cargoDimensions", "containers", "status", "dangerous"] as const;
 
 /**
  * What an update may write: any of the shipment's own fields, plus its detail rows. Whether the
@@ -901,13 +901,13 @@ async function linkUsers(data: Record<string, unknown>, users: UsersOnce, existi
  * The contact person a quote names becomes the Customer's PIC of the shipment made from it - by
  * the contact's id when the quote keeps it - unless the request names another (or nobody).
  */
-/** The Service Name of the open Co-Loading service a Sea LCL quote names; "" for none, a closed one or one the company does not have. */
+/** The Service Name of the open Co-Loading service a Sea LCL quote names; "" for none, a closed one, one of another mode by now or one the company does not have. */
 async function quoteServiceName(quoteData: unknown, companyId: string): Promise<string> {
   const serviceId = quoteCoLoadingServiceId(quoteData);
   if (!serviceId) return "";
   try {
     const service = await coLoadingServiceService.get(serviceId, companyId);
-    return service.closedAt === null ? service.serviceName.trim() : "";
+    return service.closedAt === null && service.mode === "sea_lcl" ? service.serviceName.trim() : "";
   } catch (err) {
     if (err instanceof APIError && err.code === ErrCode.NotFound) return "";
     throw err;

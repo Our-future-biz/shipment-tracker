@@ -16,6 +16,7 @@ import {
   breakEvenMark,
   fullWords,
   meterBar,
+  inlandWords,
   meterScale,
   meterTone,
   meterWords,
@@ -308,12 +309,12 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
       </SectionCard>
 
       {/* "Plan this box" (Council Outlay 14, C1): the sum above is no stowage check; the Loading Planner is, with every shipment's cargo lines. */}
-      <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={linked > 0 ? "sailing's shipments" : "sailing"} startsEmpty={linked === 0} />
+      <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={box.totals.shipments > 0 ? "sailing's shipments" : "sailing"} startsEmpty={box.totals.shipments === 0} />
 
       <p className={`${HINT} m-0`}>
         The figures are each shipment&apos;s own: its cargo lines, or its typed totals where it has none. This is a sum, not a stowage check: cargo that cannot be stacked or is long
         fills a box sooner than its cbm says.{capacity?.planningCbm ? ` A box is planned to ${capacity.planningPct}% of its inside volume (Co-Loading, Settings).` : ""}
-        {capacity && capacity.inlandKg !== null ? ` This service's inland weight of ${capacity.inlandKg.toLocaleString("en-US")} kg is the weight limit.` : ""}
+        {inlandWords(capacity) && ` ${inlandWords(capacity)}`}
       </p>
     </div>
   );

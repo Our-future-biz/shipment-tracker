@@ -45,6 +45,22 @@ export function sailedToldWords(notices: Pick<interfaces.SailingCustomerNotices,
   return `${told.map((r) => r.jobNumber).join(", ")}: the ${one ? "customer was" : "customers were"} already told that ${one ? "it" : "they"} sailed on this sailing. Tell them if ${one ? "it" : "they"} did not.`;
 }
 
+/** How much of the checklist is done, "2 of 6": a step no longer on the company's list still shows with its tick, but is not counted. */
+export function checklistCount(checklist: readonly Pick<interfaces.SailingLog["checklist"][number], "doneAt" | "offList">[]): string {
+  const steps = checklist.filter((i) => !i.offList);
+  return `${steps.filter((i) => i.doneAt).length} of ${steps.length}`;
+}
+
+/**
+ * Whether the ticks and the note can be changed, by the sailing's service, and why not (`hint`, "" when they can): not
+ * on a closed one, nor before it is read - which is not "closed", and is said as what it is.
+ */
+export function logEditing(service: { closedAt?: string | null } | null, loading: boolean): { readOnly: boolean; hint: string } {
+  if (service?.closedAt) return { readOnly: true, hint: "The service is closed: nothing changes until a manager reopens it." };
+  if (service) return { readOnly: false, hint: "" };
+  return { readOnly: true, hint: loading ? "Reading the sailing's service…" : "The sailing's service could not be read, so nothing can be changed here yet." };
+}
+
 export type ChecklistDirection = "import" | "export";
 
 /** The two lists of checklist steps as their boxes hold them: one step per line. */

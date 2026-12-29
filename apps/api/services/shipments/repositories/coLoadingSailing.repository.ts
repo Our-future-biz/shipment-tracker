@@ -1,5 +1,6 @@
 import { and, asc, between, count, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import {
   coLoadingSailingTable as sailings,
@@ -16,8 +17,10 @@ import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { BoxShipment } from "../lib/boxUtilization";
+import { MONTH_READ_LIMIT } from "../lib/coLoadingAccruals";
 import { cutoffOnLeaving, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
 import type { ShipmentParties } from "../lib/coLoadingScreening";
+import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 
 /** A change of a sailing that moves its box costs, as the record of changes keeps it (lib/coLoadingBoxCosts sailingDetailChanges). */
 export interface SailingChange {
@@ -76,7 +79,7 @@ export class SailingChangedMeanwhile extends Error {
 }
 
 /** What "Edit sailing" changes of a sailing, as a form shows it: compared with the stored sailing before a save over it. */
-export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null };
+export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null; /** The containers it showed with box costs, for the judge (lib/coLoadingSailing costsNotShown). */ costedContainers?: number[] };
 
 const SHOWN_FIELDS = ["vessel", "voyage", "pol", "pod", "hub", "containerType", "containerCount", "cutoffDate", "departureDate"] as const;
 
@@ -165,7 +168,7 @@ const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLoadingSa
 
 // A Co-Loading service's sailings (lib/coLoadingSailing), always read within one company.
 class CoLoadingSailingRepository {
-  /** The service's live sailings, the newest first. */
+  /** The service's live sailings, the last one made first; the page orders them by departure. */
   async listByService(serviceId: string, companyId: string): Promise<CoLoadingSailingRecord[]> {
     return db
       .select()
@@ -174,7 +177,9 @@ class CoLoadingSailingRepository {
       .orderBy(desc(sailings.createdAt), desc(sailings.id));
   }
 
+  /** The live sailing, or null; an id that is none finds nothing, never the database's error. */
   async get(id: string, companyId: string): Promise<CoLoadingSailingRecord | null> {
+    if (!isUuid(id)) return null;
     const [row] = await db
       .select()
       .from(sailings)
@@ -289,7 +294,8 @@ class CoLoadingSailingRepository {
 
   /**
    * Marks where these shipments stand in the sailing's box (Owl Council 2, L1), all or none, with
-   * who marked them, and records it in the sailing's changes. Under the sailing's lock (heldLive),
+   * who marked them, and records it in the sailing's changes. One that has the mark already keeps who
+   * set it and when, and is not recorded again. Under the sailing's lock (heldLive),
    * as a link is: `judge` sees the sailing as it is then and throws to refuse - nothing is marked
    * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
@@ -301,14 +307,24 @@ class CoLoadingSailingRepository {
         if (!now) return false;
         judge?.(now);
         const at = new Date();
-        const marked = await tx
-          .update(links)
-          .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, updatedAt: at })
-          .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)))
-          .returning({ id: links.id });
-        if (marked.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        const on = await tx
+          .select({ id: links.id, loadState: links.loadState })
+          .from(links)
+          .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)));
+        if (on.length !== shipmentIds.length) throw new LinkedMeanwhile();
+        const other = on.filter((l) => l.loadState !== state).map((l) => l.id);
+        const marked =
+          other.length > 0
+            ? await tx
+                .update(links)
+                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, updatedAt: at })
+                .where(and(eq(links.companyId, companyId), inArray(links.id, other), isNull(links.deletedAt)))
+                .returning({ id: links.id })
+            : [];
+        // One taken off meanwhile undoes them all.
+        if (marked.length !== other.length) throw new LinkedMeanwhile();
         if (state !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
-        await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, changedById: by.id, changedByName: by.name });
+        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, changedById: by.id, changedByName: by.name });
         return true;
       });
     } catch (err) {
@@ -432,8 +448,8 @@ class CoLoadingSailingRepository {
    * Gives the sailing its Master Job and records it, together, under the sailing's lock (Council
    * Outlay 14, C2). `judge` sees the sailing as it is then and throws to refuse: nothing is made or
    * written then. `masterJob` gives the Master Job to set - for "Create master job" it is made there
-   * and then, so of two creates at one moment the second waits, finds the first one's and makes
-   * none. The one live sailing per Master Job is the database's (co_loading_sailing_one_master_job):
+   * and then, in the same transaction (`tx`), so the two are kept together or not at all, and of two
+   * creates at one moment the second waits, finds the first one's and makes none. The one live sailing per Master Job is the database's (co_loading_sailing_one_master_job):
    * a Master Job another sailing took meanwhile throws its unique violation, and nothing is written.
    * The Master Job set; null when the sailing is not found.
    */
@@ -442,14 +458,14 @@ class CoLoadingSailingRepository {
     companyId: string,
     by: { id: string; name: string },
     judge: (now: CoLoadingSailingRecord) => Promise<void>,
-    masterJob: () => Promise<T>,
+    masterJob: (tx: Tx) => Promise<T>,
   ): Promise<T | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
       const [now] = await tx.select().from(sailings).where(live).for("update");
       if (!now) return null;
       await judge(now);
-      const set = await masterJob();
+      const set = await masterJob(tx);
       await tx.update(sailings).set({ masterJobId: set.id, updatedAt: new Date() }).where(live);
       // Left behind by another sailing of it, and now in this one's box: the mark here is the one that counts.
       const here = await tx.select({ id: links.shipmentId }).from(links).where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt)));
@@ -569,24 +585,24 @@ class CoLoadingSailingRepository {
   /**
    * Removes a sailing made by mistake, under the lock a save of its box costs takes, and that a link
    * or a move waits for (heldLive): nothing goes on it between the judging and the removal. `judge`
-   * sees how many live shipments it holds, which containers have a cost a person set and the MCZ
-   * number of its Master Job (null for none, or for one deleted since), and throws to refuse:
-   * nothing is removed then. False when the sailing is not found.
+   * sees how many live shipments it holds, which containers have a cost a person set, the MCZ
+   * number of its Master Job (null for none, or for one deleted since) and how many of the shipments
+   * are cancelled, and throws to refuse: nothing is removed then. False when the sailing is not found.
    */
-  async removeJudged(id: string, companyId: string, judge: (linkedShipments: number, costedContainers: number[], masterJob: string | null) => void): Promise<boolean> {
+  async removeJudged(id: string, companyId: string, judge: (linkedShipments: number, costedContainers: number[], masterJob: string | null, cancelledShipments: number) => void): Promise<boolean> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
       const [now] = await tx.select({ id: sailings.id, masterJobId: sailings.masterJobId }).from(sailings).where(live).for("update");
       if (!now) return false;
       const [linked] = await tx
-        .select({ n: count() })
+        .select({ n: count(), cancelled: sql<number>`(count(*) filter (where ${shipmentTable.status} = ${CANCELLED_STATUS}))::int` })
         .from(links)
         .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
         .where(and(eq(links.companyId, companyId), eq(links.sailingId, id), isNull(links.deletedAt), isNull(shipmentTable.deletedAt)));
       const [masterJob] = now.masterJobId
         ? await tx.select({ mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(and(eq(masterJobTable.id, now.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
         : [];
-      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null);
+      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null, linked?.cancelled ?? 0);
       const at = new Date();
       await tx.update(sailings).set({ deletedAt: at, updatedAt: at }).where(live);
       return true;
@@ -667,15 +683,27 @@ class CoLoadingSailingRepository {
       .limit(100);
   }
 
-  /** Every live sailing of these services, the newest first: what the main search looks through. */
-  async listOfServices(serviceIds: string[], companyId: string): Promise<CoLoadingSailingRecord[]> {
+  /**
+   * Every live sailing of these services, the newest first: what the main search looks through. All of them, so an old
+   * one is found and counted too; only what the search reads and shows, as they grow with the years.
+   */
+  async listOfServices(serviceIds: string[], companyId: string): Promise<Pick<CoLoadingSailingRecord, "id" | "serviceId" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "cutoffDate" | "departureDate">[]> {
     if (serviceIds.length === 0) return [];
     return db
-      .select()
+      .select({
+        id: sailings.id,
+        serviceId: sailings.serviceId,
+        vessel: sailings.vessel,
+        voyage: sailings.voyage,
+        pol: sailings.pol,
+        pod: sailings.pod,
+        hub: sailings.hub,
+        cutoffDate: sailings.cutoffDate,
+        departureDate: sailings.departureDate,
+      })
       .from(sailings)
       .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt)))
-      .orderBy(desc(sailings.createdAt))
-      .limit(2000);
+      .orderBy(desc(sailings.createdAt));
   }
 
   /**
@@ -920,7 +948,7 @@ class CoLoadingSailingRepository {
       .from(sailings)
       .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), gte(sailings.departureDate, from), lte(sailings.departureDate, to)))
       .orderBy(asc(sailings.departureDate), asc(sailings.createdAt))
-      .limit(2000);
+      .limit(MONTH_READ_LIMIT);
   }
 
   /**
@@ -960,7 +988,7 @@ class CoLoadingSailingRepository {
       .from(sailings)
       .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), isNull(sailings.departureDate), inArray(sailings.stage, left)))
       .orderBy(asc(sailings.createdAt), asc(sailings.id))
-      .limit(2000);
+      .limit(MONTH_READ_LIMIT);
   }
 
   /**
@@ -1006,7 +1034,7 @@ class CoLoadingSailingRepository {
         ),
       )
       .orderBy(asc(sailings.createdAt), asc(sailings.id))
-      .limit(2000);
+      .limit(MONTH_READ_LIMIT);
   }
 
   /**

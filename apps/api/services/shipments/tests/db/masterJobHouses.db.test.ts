@@ -6,7 +6,8 @@ import { and, asc, eq } from "drizzle-orm";
 const fake = vi.hoisted(() => ({ billed: [] as string[] }));
 vi.mock("~encore/clients", () => ({
   auth: { userLookup: async () => ({ users: [{ id: "u", name: "Jana Malá" }] }), usersList: async () => ({ users: [] }) },
-  customers: {},
+  // The screening card asked before Departed: no party aboard here.
+  customers: { _internalScreeningOf: async () => ({ parties: [] }) },
   quotes: {},
   trucking: {},
   invoicing: {
@@ -32,7 +33,7 @@ import { containerTable } from "../../schemas/container.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import type { ContainerLine } from "../../interfaces/interfaces";
-import { coLoadingRollService } from "../../services/coLoadingRoll.service";
+import { coLoadingDepartureService, coLoadingRollService } from "../../services/coLoadingRoll.service";
 import { masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
 
@@ -244,6 +245,16 @@ describe("a Short-shipped shipment that stays on its master job (decision 12)", 
     expect(await facts(companyId, id)).toMatchObject({ vessel: "EVER NEXT", voyage: "2E" });
   });
 
+  it("takes the box's values at once when it is moved back to the sailing whose master job it stayed on", async () => {
+    const { companyId, serviceId, job, sailing, id } = await leftBehind();
+    const later = await newSailing(companyId, serviceId, null);
+    expect(await sailingRepo.moveMany(sailing.id, later.id, [id], companyId, JANA, "Left behind", () => "")).toBe("moved");
+    expect(await behind(job.id, companyId)).toEqual([id]);
+    await coLoadingRollService.move(later.id, [id], sailing.id, "Back in the box", { copyFacts: false, leaveMasterJob: false }, MANAGER(companyId));
+    expect(await behind(job.id, companyId)).toEqual([]);
+    expect(await facts(companyId, id)).toEqual(BOX);
+  });
+
   it("is no longer so once it leaves the master job", async () => {
     const { companyId, job, sailing, id } = await leftBehind();
     await sailingRepo.clearMasterJob(sailing.id, companyId, job.mczNumber, JANA);
@@ -281,5 +292,46 @@ describe("a Short-shipped shipment that stays on its master job (decision 12)", 
     expect(notes).toEqual([expect.stringContaining("credit the invoice first")]);
     expect(await facts(companyId, id)).toEqual(OWN);
     expect(await behind(job.id, companyId)).toEqual([]);
+  });
+
+  it("keeps the day on a set-back of its sailing, is not counted as cleared, and is named", async () => {
+    const { companyId, job, sailing, id } = await leftBehind();
+    const day = BOX.actualDeparture;
+    await db.update(coLoadingSailingTable).set({ stage: "departed", departureDate: day }).where(eq(coLoadingSailingTable.id, sailing.id));
+    // Marked after the departure wrote its day onto both.
+    await db.update(shipmentTable).set({ actualDeparture: day }).where(eq(shipmentTable.id, id));
+    const { id: sailed } = await newShipment(companyId, { masterJobId: job.id, freightMode: "Sea Freight", ...BOX });
+    await db.insert(coLoadingSailingShipmentTable).values({ companyId, sailingId: sailing.id, shipmentId: sailed, loadState: "loaded" });
+    const { atd } = await coLoadingDepartureService.setStage(sailing.id, "closed", { markLoaded: false, clearAtd: true }, MANAGER(companyId));
+    expect(atd).toMatchObject({ cleared: 1, notes: [expect.stringContaining("is Short-shipped and keeps its own dates on the Master Job")] });
+    expect((await shipmentNow(companyId, sailed)).actualDeparture).toBeNull();
+    expect((await shipmentNow(companyId, id)).actualDeparture).toBe(day);
+  });
+
+  it("is not counted by Departed when it was taken off the sailing and is said to have sailed in the box, and that is said", async () => {
+    const { companyId, sailing, id } = await leftBehind();
+    await sailingRepo.unlinkMany(sailing.id, [id], companyId, JANA);
+    const { atd } = await coLoadingDepartureService.setStage(sailing.id, "departed", { markLoaded: false, actualDeparture: BOX.actualDeparture, sailedInBoxIds: [id] }, MANAGER(companyId));
+    expect(atd).toMatchObject({ written: 0, notes: [expect.stringContaining("so it keeps its own dates on the Master Job")] });
+    expect(await facts(companyId, id)).toEqual(OWN);
+  });
+});
+
+describe("a shipment marked Loaded while a colleague sets its sailing to Departed", () => {
+  it("takes the day the sailing left, though it was read before that", async () => {
+    const companyId = randomUUID();
+    const [service] = await db.insert(coLoadingServiceTable).values({ companyId, name: "TEST", direction: "import", mode: "sea_lcl" }).returning();
+    const [sailing] = await db.insert(coLoadingSailingTable).values({ companyId, serviceId: service!.id, vessel: "WEEK 51", pol: "CNSHA", pod: "DEHAM", hub: "CZPRG", containerType: "40HC", departureDate: "2026-11-09" }).returning();
+    const { id } = await newShipment(companyId, { freightMode: "Sea Freight" });
+    await db.insert(coLoadingSailingShipmentTable).values({ companyId, sailingId: sailing!.id, shipmentId: id });
+    // Departed gets the sailing's lock first: the mark is saved after it.
+    const mark = sailingRepo.setLoadStates.bind(sailingRepo);
+    const spy = vi.spyOn(sailingRepo, "setLoadStates").mockImplementationOnce(async (...args) => {
+      await db.update(coLoadingSailingTable).set({ stage: "departed", departureDate: "2026-11-10" }).where(eq(coLoadingSailingTable.id, sailing!.id));
+      return mark(...args);
+    });
+    expect(await coLoadingRollService.mark(sailing!.id, [id.toUpperCase()], "loaded", false, { userID: USER, companyID: companyId, role: "manager" })).toEqual({ marked: 1, leftMasterJob: 0, notes: [] });
+    spy.mockRestore();
+    expect((await shipmentNow(companyId, id)).actualDeparture).toBe("2026-11-10");
   });
 });

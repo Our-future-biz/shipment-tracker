@@ -103,13 +103,16 @@ export function notToldCount(links: readonly NoticeLink[], told: { sailed: reado
   return (hasSailed ? open(sailedRows(links, told.sailed, cancelledStatus)) : 0) + open(rolledRows(links, told.rolled, cancelledStatus));
 }
 
-/** Why these shipments cannot be recorded as told, or null: each must be on the list of that kind. */
-export function recordRefusal(shipmentIds: readonly string[], rows: readonly NoticeRow[], kind: SailingNoticeKind): string | null {
+/** Why these shipments cannot be recorded as told, or null: each must be on the list of that kind. `links`, the sailing's own, name the ones that are not. */
+export function recordRefusal(shipmentIds: readonly string[], rows: readonly NoticeRow[], kind: SailingNoticeKind, links: readonly Pick<NoticeLink, "shipmentId" | "jobNumber">[] = []): string | null {
   if (shipmentIds.length === 0) return "Tick the shipments whose customers were told.";
   if (shipmentIds.length > NOTICE_AT_ONCE_MAX) return `At most ${NOTICE_AT_ONCE_MAX} shipments at once.`;
   const known = new Set(rows.map((r) => r.shipmentId));
-  if (!shipmentIds.every((id) => known.has(id))) return kind === "sailed" ? "A ticked shipment is no longer on this sailing: read the list again." : "A ticked shipment was not moved on from this sailing: read the list again.";
-  return null;
+  const gone = shipmentIds.filter((id) => !known.has(id));
+  if (gone.length === 0) return null;
+  const names = [...new Set(gone.map((id) => links.find((l) => l.shipmentId === id)?.jobNumber || "A ticked shipment"))].join(", ");
+  const why = kind === "sailed" ? "taken off the sailing, cancelled or not marked Loaded now" : "back on this sailing, taken off or cancelled";
+  return `${names}: no longer on this list (${why}). Nothing was recorded: read the list again.`;
 }
 
 /** What the notice says on the shipment's own record: "Sailed on WEEK 51", "Rolled from WEEK 51 to WEEK 52: Box full". */

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
+import { isEdited, rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
 
 /**
  * The form of a dialog over a service's stored values (`stored`, which the page reads again behind it). It starts from
@@ -37,6 +37,8 @@ export function useMeanwhileForm<F extends object>(open: boolean, stored: F) {
   return {
     form: edited.form,
     shown: edited.shown,
+    /** Something typed is not saved. */
+    unsaved: isEdited(edited),
     changed,
     set: (more: Partial<F>) => setEdited((now) => ({ ...now, form: { ...now.form, ...more } })),
     restart,

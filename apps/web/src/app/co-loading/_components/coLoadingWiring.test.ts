@@ -32,6 +32,19 @@ describe("the Co-Loading screens' wiring", () => {
     expect(source("EarningsTab.tsx")).not.toMatch(/currency=\{mainCurrency\}/);
   });
 
+  it("says in What if I add this that the box could not be read, instead of asking for the cargo already typed (CO31-2146)", () => {
+    expect(source("EarningsTab.tsx")).toMatch(/<WhatIfCard earnings=\{earnings\} box=\{box\} boxFailed=\{boxFailed\} \/>/);
+    expect(source("WhatIfCard.tsx")).toMatch(/!box \? \([\s\S]*?boxFailed \? "How full the box is could not be read/);
+  });
+
+  it("sends a box cost rounded as its field shows it, counts no currency of a cost not set as a change, and keeps the form on a double-click on Cancel (CO31-2075, CO31-2193, CO31-2091)", () => {
+    const modal = source("BoxCostsModal.tsx");
+    expect(modal).toMatch(/amount: l\.amount === null \? null : round2\(l\.amount\)/);
+    expect(modal).toMatch(/lines: sent, expected: opened/);
+    expect(modal).toMatch(/const same = [^\n]+ => !figuresDiffer\(a, b\) &&/);
+    expect(modal).toMatch(/onClick=\{\(e\) => !isSecondClick\(e\) && close\(\)\}/);
+  });
+
   it("says a load list the browser could not make in its own words (listFailedWords), not as the server not reached", () => {
     const tab = source("SailingShipmentsTab.tsx");
     const makeList = tab.slice(tab.indexOf("const makeList"), tab.indexOf("const message = useMessages()"));
@@ -76,13 +89,22 @@ describe("the Co-Loading screens' wiring", () => {
 // component tests, so what is left here is only each screen's call of the helper a past finding was about: a screen
 // that worked the rule out by itself again would not be caught otherwise.
 describe("the Co-Loading screens call the helpers their rules live in", () => {
+  it("a refresh that fails keeps what was read, said by the one shared line", () => {
+    for (const name of ["SailingsBoard", "CoLoadingOverview", "CoLoadingServicePage", "CoLoadingSailings", "ServiceTrendCard", "ServiceMonthsCard", "ServiceFillersCard", "SailingLogTab"]) {
+      expect(source(`${name}.tsx`), name).toMatch(/\{refreshFailed && /);
+      expect(source(`${name}.tsx`), name).toMatch(/<RefreshFailed [^>]*onRetry=\{refetch\}/);
+    }
+    expect(source("SailingScreeningCard.tsx")).toMatch(/<RefreshFailed what="screening" onRetry=\{refetch\} \/>/);
+  });
+
   it("Departed's dialog sends, previews and waits by its worked-out plan (Review R1-M2, R1-m4, R1-m10)", () => {
     const control = source("SailingStageControl.tsx");
     expect(control).toMatch(/const plan = departurePlan\(\{ sailing, rows, departure, today \}/);
     expect(control).toMatch(/useSailingDeparture\(sailing\.id, leaving && !!departure && plan\.preview !== null, plan\.preview \?\? \{\}\)/);
     expect(control).toMatch(/await send\(\{ stage: asked\.stage, \.\.\.plan\.send,/);
     expect(control).toMatch(/departureChecks\(plan, /);
-    expect(control).toMatch(/disabled=\{leaving && setWaits\}/);
+    expect(control).toMatch(/disabled=\{leaving \? setWaits : asked\?\.kind === "back" && back\.setWaits\}/);
+    expect(control).toMatch(/const back = setBackAtd\(\{ departureDate: sailing\.departureDate, departure, /);
     expect(control).toMatch(/departureMarksWords\(box \? rows : null, boxFailed\)/);
     expect(control).toMatch(/const screeningHits = knownScreeningHits\(screening\)/);
   });
@@ -91,7 +113,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     const tab = source("SailingShipmentsTab.tsx");
     expect(tab).toMatch(/shortShippedAsks\(\{ answered: !!masterJobData, /);
     expect(tab).toMatch(/masterJob=\{masterJobData \? \(masterJobData\.masterJob\?\.mczNumber \?\? ""\) : null\}/);
-    expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob, failed: masterJobFailed \}\)/);
+    expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob, failed: masterJobFailed, on \}\)/);
   });
 
   it("Linked shipments wraps a shipment's marks under its number, never cut", () => {
@@ -147,7 +169,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
 
   it("the sailing's header takes the board's counts from the sailing's own read, and asks for no customer notices to count them again (Owl Council 2, S2, L6)", () => {
     const page = source("CoLoadingSailingPage.tsx");
-    expect(page).toMatch(/sailingPageAttention\(sailing, box, screening, businessToday\(\), /);
+    expect(page).toMatch(/sailingPageAttention\(sailing, box, screeningForMarks\(screening, screeningFailed\), businessToday\(\), /);
     expect(page).not.toMatch(/useSailingNotices|notToldOf|shortShippedOf/);
   });
 
@@ -197,12 +219,87 @@ describe("the medium faults of the system-31 run", () => {
     expect(tab).toMatch(/\{!part \|\| !part\.counted \? \(/);
     expect(tab).toMatch(/\{!box && boxFailed && /);
     expect(tab).toMatch(/onClick=\{\(\) => void refetchBox\(\)\}/);
-    expect(tab).toMatch(/\[cutoff, roomUnknownWords\(box, boxFailed\), warning, odd\]/);
+    expect(tab).toMatch(/\[tooManyWords\(selected\.length\), cutoff, roomUnknownWords\(box, boxFailed\), warning, odd\]/);
   });
 
   it("marks a shipment that no longer matches the service, and warns of a customer told that it sailed", () => {
     expect(source("SailingShipmentsTab.tsx")).toMatch(/notThisServiceWords\(s, \{ serviceName, mode: serviceMode, direction: serviceDirection \}\)/);
     expect(source("RemoveFromSailingModal.tsx")).toMatch(/sailedToldWords\(notices, shipmentIds\)/);
+  });
+});
+
+// The low faults of that run in the dialogs, the board and the cards: each screen's call of the helper its fix lives in.
+describe("the low faults of the system-31 run: dialogs, board and cards", () => {
+  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+  const hook = (name: string) => {
+    const from = hooks.indexOf(`export function ${name}(`);
+    return hooks.slice(from, hooks.indexOf("\n}\n", from));
+  };
+  const tellCustomer = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+
+  it("a dialog with something typed asks before it closes, and does not close while it saves (CO31-0184, 0186, 0794, 0970, 0986, 2739)", () => {
+    for (const file of ["NewServiceModal.tsx", "CreateSailingModal.tsx"]) {
+      expect(source(file), file).toMatch(/useAskToDiscard\(\{ saving, unsaved: [^}]+, onClose: close \}\)/);
+      expect(source(file), file).toMatch(/onCancel=\{ask\.close\}/);
+      expect(source(file), file).toMatch(/<Button onClick=\{ask\.close\} disabled=\{saving\}>/);
+    }
+    const edit = source("EditSailingModal.tsx");
+    expect(edit).toMatch(/useAskToDiscard\(\{ saving: busy, unsaved: !same, onClose \}\)/);
+    expect(edit).toMatch(/onClose=\{ask\.close\}/);
+    expect(tellCustomer).toMatch(/useAskToDiscard\(\{ saving: tellCustomer\.isPending, unsaved: typed \|\| !!note\.trim\(\), onClose \}\)/);
+    expect(tellCustomer).toMatch(/onClose=\{ask\.close\}/);
+  });
+
+  it("Tell the customer asks before another kind or language writes over a typed message (CO31-2739)", () => {
+    expect(tellCustomer).toMatch(/const pickKind = [^\n]+startAfresh\(\(\) => setKind\(next\)\)/);
+    expect(tellCustomer).toMatch(/const pickLanguage = [^\n]+startAfresh\(\(\) => setLanguage\(next\)\)/);
+    expect(tellCustomer).toMatch(/if \(!typed\) return go\(\);\s+modal\.confirm\(/);
+  });
+
+  it("Link shipments does not close while it links (CO31-1515)", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/onCancel=\{\(\) => !linking && close\(\)\}/);
+    expect(tab).toMatch(/<Button onClick=\{close\} disabled=\{linking\}>/);
+  });
+
+  it("Create new sailing reads the sailings again, warns of one made twice and says when they are not read (CO31-0810, 0955, 0985)", () => {
+    const list = source("CoLoadingSailings.tsx");
+    expect(list).toMatch(/setCreating\(true\);[\s\S]{0,200}void refetch\(\);/);
+    expect(list).toMatch(/listState=\{isLoading \? "reading" : isLoadingError \? "failed" : null\}/);
+    const modal = source("CreateSailingModal.tsx");
+    expect(modal).toMatch(/sameSailingWords\(form, sailings, businessToday\(\)\), weekMismatchWords\(form\.vessel, form\.departureDate\)/);
+    // One column on a phone (CO31-0974).
+    expect(modal).not.toMatch(/"grid grid-cols-2/);
+  });
+
+  it("Edit sailing sends the containers it knew to have box costs, and refuses a day to come for one that left (CO31-0997, 0647)", () => {
+    const edit = source("EditSailingModal.tsx");
+    expect(edit).toMatch(/expected: \{ \.\.\.shown, costedContainers: costed \}/);
+    expect(edit).toMatch(/notYet !== null \|\| remove\.isPending/);
+  });
+
+  it("a tile marks a box without costs for managers, as the board does (CO31-0610)", () => {
+    for (const file of ["CoLoadingOverview.tsx", "SailingsBoard.tsx"]) expect(source(file), file).toMatch(/today, isManager && profit \? profit\.boxCostsSet : undefined\)/);
+  });
+
+  it("the service's shipments are the kind its box takes, asked so and held to it (CO31-0878)", () => {
+    const grid = source("CoLoadingServiceShipments.tsx");
+    expect(grid).toMatch(/boxMode: serviceMode, boxDirection: serviceDirection \}/);
+    expect(grid).toMatch(/!oddInBox\(serviceMode, s, serviceDirection\)/);
+    const shipments = readFileSync(join(__dirname, "../../../hooks/useShipments.ts"), "utf8");
+    expect(shipments).toMatch(/boxMode \?\? "",\s+boxDirection \?\? "",\s+\],/);
+    expect(shipments).toMatch(/shipmentList\(\{[^}]+boxMode, boxDirection/);
+  });
+
+  it("the cards say margin, status and customers told as the rest of the app does (CO31-0578, 0633, 1014)", () => {
+    expect(source("ServiceTrendCard.tsx")).toMatch(/\{marginWords\(s\.marginPct\)\}/);
+    expect(source("WaitingShipments.tsx")).toMatch(/\{statusLabel\(s\.status\)\}<\/span>/);
+    expect(source("ServiceMonthsCard.tsx")).not.toMatch(/Customers told/);
+  });
+
+  it("Who fills the box is read again on coming back, and a refused link reads the sailings again (CO31-0693, 1016)", () => {
+    expect(hook("useServiceFillers")).toMatch(/staleTime: 0, refetchOnWindowFocus: true/);
+    expect(hook("useLinkToSailing")).toMatch(/onError: settle/);
   });
 });
 
@@ -225,6 +322,66 @@ describe("the small faults of the system-31 run", () => {
     const tab = source("EarningsTab.tsx");
     expect(tab.match(/@container relative overflow-x-auto/g)).toHaveLength(2);
     expect(tab).not.toMatch(/[ `"](max-)?(sm|md|lg|xl):hidden/);
+  });
+
+  it("a PDF made without the font files says so in its download message, the schedule's as the load list's", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab.match(/withFont = await downloadLoadListPdf\(/g)).toHaveLength(2);
+    expect(tab).toMatch(/message\.warning\(`\$\{done\}\. \$\{NO_FONT_WORDS\}`\)/);
+    const schedule = source("ScheduleModal.tsx");
+    expect(schedule).toMatch(/const withFont = await downloadSchedulePdf\([\s\S]+NO_FONT_WORDS[\s\S]+\} catch \{\s+message\.error\("The schedule's PDF could not be made/);
+  });
+
+  it("a copy to shipments that wrote nothing is no success", () => {
+    expect(source("SailingShipmentsTab.tsx")).toMatch(/result\.copied === 0\) message\.warning\(copyResultWords\(result\)\)/);
+  });
+
+  it("Tell the customer speaks of the message only by e-mail, when it names the dates of a roll not to be told", () => {
+    const modal = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+    expect(modal).toMatch(/\$\{channel === "email" \? "Not in the message" : "Not to be told"\}, as \$\{leftOutText\}/);
+  });
+
+  it("a shipment that leaves the sailing behind a dialog about the ticked ones is named, and none left disables it", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/const bulkLeft = bulk && !bulkBusy \? leftMeanwhileWords\(bulkOpened, linked\) : null/);
+    expect(tab.match(/leftMeanwhile=\{bulkLeft\}/g)).toHaveLength(2);
+    expect(tab).not.toMatch(/onClick=\{\(\) => setBulk\("/);
+    expect(source("RemoveFromSailingModal.tsx")).toMatch(/disabled=\{noneLeft\}/);
+    expect(source("MoveShipmentModal.tsx")).toMatch(/disabled=\{others\.length === 0 \|\| noneLeft\}/);
+  });
+
+  it("the ticked ones are marked without the cancelled, and unticked once marked", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/const \{ ids, leftOut \} = markTargets\(ticked, linked\)/);
+    expect(tab).toMatch(/if \(bulk\) setTicked\(\[\]\)/);
+    expect(tab).toMatch(/statusBeforeDeparture\(s\.status\) && loadStateOf\(partOf\.get\(s\.id\)\) !== "short_shipped"/);
+  });
+
+  it("a list that could not be read is said, never shown as empty", () => {
+    expect(source("SailingShipmentsTab.tsx")).toMatch(/\{removedFailed && \(/);
+    expect(source("MoveShipmentModal.tsx")).toMatch(/\{unread \? \(/);
+  });
+
+  it("the sailing and what was taken off it are read again on coming back, and a removal's reason goes in the body", () => {
+    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    for (const hook of ["useCoLoadingSailing", "useSailingRemoved"]) {
+      const from = hooks.indexOf(`export function ${hook}(`);
+      expect(hooks.slice(from, hooks.indexOf("\n}\n", from)), hook).toMatch(/staleTime: 0,\s+refetchOnWindowFocus: true/);
+    }
+    expect(hooks).not.toMatch(/coLoadingSailingUnlinkShipment\(/);
+  });
+
+  it("a closed service offers no schedule to send", () => {
+    const page = source("CoLoadingServicePage.tsx");
+    expect(page).toMatch(/\{!service\.closedAt && \(\s+<button type="button" onClick=\{\(\) => setScheduleOpen\(true\)\}/);
+    expect(page).toMatch(/<ScheduleModal open=\{scheduleOpen && !service\.closedAt\}/);
+  });
+
+  it("a refused Record as told reads the customers to tell again, and a failed refresh keeps them", () => {
+    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const notices = hooks.slice(hooks.indexOf("export function useSailingNotices"), hooks.indexOf("export type MasterJobPick"));
+    expect(notices).toMatch(/onError: \(\) => qc\.invalidateQueries\(\{ queryKey: key \}\)/);
+    expect(notices).toMatch(/isError: query\.isLoadingError/);
   });
 
   it("two clicks on Record at once record a screening once", () => {

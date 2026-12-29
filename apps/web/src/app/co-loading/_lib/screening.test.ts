@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTypedParty, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, typedScreeningSubtitle, unreadMatchesWords, type ScreenedParty } from "./screening";
+import { isTypedParty, ownReadFailed, screeningForMarks, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, typedScreeningSubtitle, unreadMatchesWords, type ScreenedParty } from "./screening";
 
 // The sailing's Sanctions screening card: a party typed by hand, screened on the card (Test Council S2-Q3, S2-15; Review money M2).
 
@@ -53,6 +53,12 @@ describe("a party typed by hand on the sailing's screening card", () => {
     expect(words).toEqual({ company: { id: "c9", name: "Shenzhen Star Ltd.", text: "Possible match in the Customer Database as" }, line: null });
   });
 
+  it("says that a company that was renamed had this name before, not that it reads as it", () => {
+    const party = typed({ recorded: recorded({ company: { id: "c9", name: "Blue Harbour Ltd", formerly: true } }) });
+    expect(typedRecordWords(party).company).toEqual({ id: "c9", name: "Blue Harbour Ltd", text: "Match in the Customer Database as an earlier name of" });
+    expect(typedScreeningSubtitle(party)).toContain("Blue Harbour Ltd in the Customer Database had this name before and its screening found a match.");
+  });
+
   it("says in the dialog where the screening is kept, and the company it stands on", () => {
     const company = typed({ jobNumbers: ["J1", "J2"], recorded: recorded({ company: { id: "c9", name: "Star" } }) });
     expect(typedScreeningSubtitle(company)).toBe(
@@ -85,5 +91,20 @@ describe("what the card shows when a read fails (Co-Loading fault 42)", () => {
     expect(screeningView({ read: false, parties: [typed()] }, true)).toBe("unread");
     // No table to keep.
     expect(screeningView({ read: true, parties: [] }, true)).toBe("unread");
+  });
+
+  it("blames the Customer Database only where that is what did not answer", () => {
+    expect(ownReadFailed(null, true)).toBe(true);
+    expect(ownReadFailed({ read: true }, true)).toBe(true);
+    expect(ownReadFailed({ read: false }, false)).toBe(false);
+    expect(ownReadFailed({ read: false }, true)).toBe(false);
+  });
+
+  it("marks the header too when the first read failed, and nothing while it is still being read", () => {
+    expect(screeningForMarks(null, true)).toEqual({ unscreened: 0, hits: 0, read: false });
+    expect(screeningForMarks(null, false)).toBeNull();
+    // A refresh that failed keeps the marks of the last read.
+    const last = { unscreened: 1, hits: 2, read: true };
+    expect(screeningForMarks(last, true)).toBe(last);
   });
 });

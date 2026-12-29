@@ -12,7 +12,7 @@ interface CoLoadingNextSailingsRequest {
 }
 
 interface CoLoadingNextSailingsResponse {
-  /** The service is one of the company's open services; false for a closed one, and for one the company does not have. */
+  /** The service is one of the company's open sea LCL services; false for a closed one, one of another mode, and for one the company does not have. */
   open: boolean;
   /** The service's name; "" unless open. */
   name: string;

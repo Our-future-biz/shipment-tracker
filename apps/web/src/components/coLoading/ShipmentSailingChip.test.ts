@@ -27,7 +27,11 @@ describe("a move from the shipment's page refused (Review R1-m9)", () => {
   });
 
   it("says a move's refusal in the page's words, and a put's in the server's (Review R1-m9)", () => {
+    const offMasterJob = new APIError(403, { code: ErrCode.PermissionDenied, message: "Only the user in Handled By or Holiday Cover, or a manager, can take CZLCL00000301 off the Master Job of WEEK 51." });
+    expect(chipRefusalWords(offMasterJob, "CZLCL00000301", "WEEK 51")).toMatch(/which a move from here does/);
     const refused = new APIError(403, { code: ErrCode.PermissionDenied, message: "Only managers can put a shipment on this sailing." });
+    // A refusal of a right that is not about the Master Job says what it is about.
+    expect(moveRefusalWords(refused, "CZLCL00000301", "WEEK 51")).toBe("Only managers can put a shipment on this sailing.");
     expect(chipRefusalWords(refused, "CZLCL00000301", "WEEK 51")).toBe(moveRefusalWords(refused, "CZLCL00000301", "WEEK 51"));
     expect(chipRefusalWords(refused, "CZLCL00000301", null)).toBe("Only managers can put a shipment on this sailing.");
   });

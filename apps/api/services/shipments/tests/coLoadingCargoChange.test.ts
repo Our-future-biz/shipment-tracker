@@ -29,6 +29,8 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
     expect(boxIsOver({ volume: null, weight: meter(29000, 26200, "beyond") })).toBe(true);
     expect(overWords(over)).toBe("volume 66.2 of 64.9 cbm");
     expect(overWords({ volume: over.volume, weight: meter(27100, 26200, "over") })).toBe("volume 66.2 of 64.9 cbm, weight 27,100 of 26,200 kg");
+    // A hair over: never the same figure twice (CO31-3194).
+    expect(overWords({ volume: meter(64.915, 64.9, "over"), weight: meter(26200.4, 26200, "over") })).toBe("volume 64.915 of 64.9 cbm, weight 26,200.4 of 26,200 kg");
   });
 
   it("tells about an over box once, and again only after it was back within its limits", () => {

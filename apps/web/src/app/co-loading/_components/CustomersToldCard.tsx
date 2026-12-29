@@ -7,7 +7,7 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingNotices } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { notLoggedWords, notToldOf, recordedWords, toTell } from "../_lib/sailingLog";
@@ -103,7 +103,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
                   {kind === "rolled" && (
                     <td className={TD}>
                       {r.movedTo || "Another sailing"}
-                      {r.movedAt && <span className="text-slate-500"> · {formatDateTime(r.movedAt)}</span>}
+                      {r.movedAt && <span className="text-slate-500"> · {businessDateTime(r.movedAt)}</span>}
                       {r.reason && <span className="block text-[12px] text-slate-500">{r.reason}</span>}
                     </td>
                   )}
@@ -113,7 +113,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
                         Told by {CHANNEL_WORD[r.told.channel] ?? r.told.channel}
                         <span className="text-slate-500">
                           {" "}
-                          · {r.told.byName || "somebody"} · {formatDateTime(r.told.at)}
+                          · {r.told.byName || "somebody"} · {businessDateTime(r.told.at)}
                         </span>
                       </span>
                     ) : (

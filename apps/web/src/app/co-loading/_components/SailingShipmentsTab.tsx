@@ -24,21 +24,22 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { businessToday, formatDate, formatDateTime } from "@/lib/date";
+import { shipmentDeclaredFigures } from "@/lib/cargo";
+import { businessToday, formatDate, businessDateTime } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
-import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestNotReady, manifestsOf, type LoadListKind } from "../_lib/loadList";
-import { downloadLoadListPdf } from "../_lib/loadListPdf";
-import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, linkWords, loadStateOf, marksAllowed, marksLine, markWords, moveWords, shortShippedAsks, type LoadState } from "../_lib/loadState";
+import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, type LoadListKind } from "../_lib/loadList";
+import { downloadLoadListPdf, NO_FONT_WORDS } from "../_lib/loadListPdf";
+import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, linkWords, loadStateOf, marksAllowed, marksLine, markTargets, markWords, moveWords, shortShippedAsks, type LoadState } from "../_lib/loadState";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
-import { lateWords, linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink } from "../_lib/sailings";
+import { lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, linkNeedsReason, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { MoveShipmentModal } from "./MoveShipmentModal";
@@ -78,11 +79,17 @@ export function SailingShipmentsTab({
   serviceDirection: string;
   closed: boolean;
 }) {
-  const { shipments: linked, isLoading, isError, error: linkedError, refetch: refetchLinked } = useShipments({ sailing: sailing.id, fresh: true });
+  const { shipments: linked, total: linkedTotal, isLoading, isError, error: linkedError, refetch: refetchLinked } = useShipments({ sailing: sailing.id, fresh: true });
   const { link, unlink, move, moveMany, unlinkMany, mark } = useSailingShipmentLinks(sailing.id);
   // Several at once (Council Outlay 14, A9): ticked rows are moved or removed together, with one reason.
   const [ticked, setTicked] = useState<string[]>([]);
   const [bulk, setBulk] = useState<"move" | "roll" | "remove" | null>(null);
+  // The ticked ones as the dialog was opened: one that leaves the sailing behind it is named there, never dropped without a word.
+  const [bulkOpened, setBulkOpened] = useState<{ id: string; jobNumber: string }[]>([]);
+  const openBulk = (kind: "move" | "roll" | "remove") => {
+    setBulkOpened(linked.filter((s) => ticked.includes(s.id)).map((s) => ({ id: s.id, jobNumber: s.jobNumber })));
+    setBulk(kind);
+  };
   // The biggest first, to find what to roll when a box is over; null: as the list comes.
   const [sortBy, setSortBy] = useState<"weightKg" | "volumeCbm" | null>(null);
   // The sailing cargo is rolled to: the next one of the service still to come.
@@ -90,7 +97,7 @@ export function SailingShipmentsTab({
   const next = useMemo(() => nextSailingAfter(sailing, siblings, businessToday()), [sailing, siblings]);
   // The list holds this sailing itself once read: empty, it was not read, and "no other sailing to come" would be a guess.
   const siblingsUnread = siblings.length === 0 && (siblingsLoading || siblingsFailed);
-  const rollHint = siblingsFailed && siblings.length === 0 ? `The service's sailings could not be read - ${apiErrorMessage(siblingsError)}.` : siblingsUnread ? "Reading the service's sailings…" : next ? "" : "This service has no other sailing still to come: create the next one on the service's page.";
+  const rollHint = siblingsFailed && siblings.length === 0 ? `The service's sailings could not be read - ${apiErrorMessage(siblingsError)}.` : siblingsUnread ? "Reading the service's sailings…" : next ? "" : noNextWords(sailing, siblings, businessToday());
   const [toMove, setToMove] = useState<ShipmentItem | null>(null);
   // The figures are the box's own (Box utilization): each shipment's cargo lines, else its typed
   // totals, in kg. While they are read, the same rule is applied to the shipment here (boxCargoOf).
@@ -101,18 +108,18 @@ export function SailingShipmentsTab({
   const cargoOf = (moved: readonly ShipmentItem[]) => movedCargo(moved.map((s) => partOf.get(s.id) ?? { counted: s.status !== CANCELLED_STATUS, ...boxCargoOf(s) }));
   const nextLate = next ? lateWords(next, businessToday()) : "";
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
-  // Where each one's cargo stands in our own warehouse, on the box's own rows: shown only for a company that works in
-  // Warehouse (or to whoever sees the preview pages), and while the warehouse answers.
+  // Where each one's cargo stands in our own warehouse, on the box's own rows: shown for every company, while the
+  // warehouse answers.
   const warehouseShown = box?.warehouseShown ?? false;
   const tolerancePct = box?.tolerancePct ?? 5;
-  const warehouseCell = (w: ShipmentWarehouseState | undefined, declared: { weightKg: number; volumeCbm: number }) => {
+  const warehouseCell = (w: ShipmentWarehouseState | undefined, declared: { weightKg: number; volumeCbm: number; totalKg: number }) => {
     if (!w) return <Tooltip title="The warehouse has no record of this shipment">{EMPTY_CELL}</Tooltip>;
     // What the warehouse measured beside what was declared (Owl Council 2, F4), and storage past free time (F7).
     const lines = measuredLines(w, declared, tolerancePct);
     const storage = storageWords(w);
     return (
       <div className="flex flex-col items-start gap-0.5">
-        <Tooltip title={warehouseStateHint(w, formatDateTime)}>
+        <Tooltip title={warehouseStateHint(w, businessDateTime)}>
           <span>
             <Pill tone={isWarehouseState(w.state) ? WAREHOUSE_STATE_TONE[w.state] : "slate"}>{warehouseStateWords(w)}</Pill>
           </span>
@@ -121,7 +128,7 @@ export function SailingShipmentsTab({
           <span
             key={l.text}
             className={`whitespace-normal text-[11px] tabular-nums ${l.over ? "font-semibold text-red-600" : "text-slate-500"}`}
-            title={l.over ? `More than the warehouse's ${tolerancePct} % tolerance off the declared figure — the co-loader bills what was measured` : undefined}
+            title={l.hint}
           >
             {l.text}
           </span>
@@ -134,30 +141,39 @@ export function SailingShipmentsTab({
       </div>
     );
   };
-  // On a sailing set to Departed or later: the shipments whose status still says they have not sailed.
-  const behind = stageHasLeft(sailing) ? linked.filter((s) => statusBeforeDeparture(s.status)) : [];
+  // On a sailing set to Departed or later: the shipments whose status still says they have not sailed - but for the Short-shipped, which did not.
+  const behind = stageHasLeft(sailing) ? linked.filter((s) => statusBeforeDeparture(s.status) && loadStateOf(partOf.get(s.id)) !== "short_shipped") : [];
   // Where each stands in the box, marked by hand (Owl Council 2, L1): what "sailed" and the load list go by.
   const marks = marksLine(box?.rows ?? []);
   // Left behind and still on a sailing that has left: to move on to a sailing still to come.
   const leftBehind = stageHasLeft(sailing) ? linked.filter((s) => partOf.get(s.id)?.counted && loadStateOf(partOf.get(s.id)) === "short_shipped") : [];
   // Short-shipped while on the sailing's Master Job, or while that is not known yet: asked first whether to take it off (Test Council S1-01).
-  const [shortShipping, setShortShipping] = useState<{ ids: string[]; what: string } | null>(null);
-  const markNow = async (shipmentIds: string[], state: LoadState, what: string, leaveMasterJob?: boolean) => {
+  const [shortShipping, setShortShipping] = useState<{ ids: string[]; what: string; bulk: boolean } | null>(null);
+  // `bulk`: the ticked ones, unticked once marked, as after a move or a removal.
+  const markNow = async (shipmentIds: string[], state: LoadState, what: string, bulk: boolean, leaveMasterJob?: boolean) => {
     say(markWords(await mark.mutateAsync({ shipmentIds, state, leaveMasterJob }), state, what));
+    if (bulk) setTicked([]);
   };
-  const asksFirst = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => {
+  const onMasterJobOf = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => {
     const onMasterJob = new Set((masterJobData?.shipments ?? []).filter((r) => r.place === "on").map((r) => r.shipmentId));
-    return shortShippedAsks({ answered: !!masterJobData, onMasterJob: !!masterJobData?.masterJob && shipmentIds.some((id) => onMasterJob.has(id)) });
+    return masterJobData?.masterJob ? shipmentIds.filter((id) => onMasterJob.has(id)).length : 0;
   };
-  const setMark = async (shipmentIds: string[], state: LoadState, what: string) => {
-    if (state === "short_shipped" && asksFirst(masterJobData, shipmentIds)) return setShortShipping({ ids: shipmentIds, what });
+  const asksFirst = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => shortShippedAsks({ answered: !!masterJobData, onMasterJob: onMasterJobOf(masterJobData, shipmentIds) > 0 });
+  const setMark = async (shipmentIds: string[], state: LoadState, what: string, bulk = false) => {
+    if (state === "short_shipped" && asksFirst(masterJobData, shipmentIds)) return setShortShipping({ ids: shipmentIds, what, bulk });
     try {
-      await markNow(shipmentIds, state, what);
+      await markNow(shipmentIds, state, what, bulk);
     } catch (err) {
       // Refused because one is on a Master Job this page did not know of: it is read again, and asked about as usual.
-      if (state === "short_shipped" && asksFirst((await refetchMasterJob()).data ?? null, shipmentIds)) return setShortShipping({ ids: shipmentIds, what });
+      if (state === "short_shipped" && asksFirst((await refetchMasterJob()).data ?? null, shipmentIds)) return setShortShipping({ ids: shipmentIds, what, bulk });
       message.error(apiErrorMessage(err));
     }
+  };
+  // The ticked ones: a cancelled one carries no mark, as its row says, and is named instead.
+  const markTicked = (state: LoadState) => {
+    const { ids, leftOut } = markTargets(ticked, linked);
+    if (leftOut) message.warning(leftOut);
+    if (ids.length > 0) void setMark(ids, state, ids.length === 1 ? "1 shipment" : `${ids.length} shipments`, true);
   };
   // What a link, a mark or a move did, and what it could not do: each of the second a warning that stays to be read (Owl Council 2, L4; Review R1-m5).
   const say = (words: { done: string; notes: readonly string[] }) => {
@@ -184,6 +200,10 @@ export function SailingShipmentsTab({
   useEffect(() => {
     setTicked((prev) => (prev.every((id) => linked.some((s) => s.id === id)) ? prev : prev.filter((id) => linked.some((s) => s.id === id))));
   }, [linked]);
+  // Not while the move or the removal is on its way: the ones it takes leave the list too.
+  const bulkBusy = moveMany.isPending || unlinkMany.isPending;
+  const bulkLeft = bulk && !bulkBusy ? leftMeanwhileWords(bulkOpened, linked) : null;
+  const bulkCount = bulkBusy ? ticked.length || bulkOpened.length : ticked.length;
   const allTicked = linked.length > 0 && ticked.length === linked.length;
   const sortHead = (key: "weightKg" | "volumeCbm", label: string) => (
     <button
@@ -197,7 +217,7 @@ export function SailingShipmentsTab({
       {sortBy === key ? " ↓" : ""}
     </button>
   );
-  const { removed } = useSailingRemoved(sailing.id);
+  const { removed, isError: removedFailed, error: removedError, refetch: refetchRemoved } = useSailingRemoved(sailing.id);
   // The sailing's facts beside each shipment's own (Council Outlay 14, A3): what a copy would change, and a port that differs.
   const { facts, isLoading: factsLoading, isError: factsFailed, error: factsError, copy } = useSailingShipmentFacts(sailing.id);
   const factsOf = new Map(facts.map((f) => [f.shipmentId, f]));
@@ -210,8 +230,8 @@ export function SailingShipmentsTab({
   const { data: masterJobData, isError: masterJobFailed, refetch: refetchMasterJob } = useSailingMasterJob(sailing.id);
   // Made only once the Master Job's read has answered (Test Council S2-13): why not yet, or null.
   const manifestUnready = manifestNotReady({ answered: !!masterJobData, failed: masterJobFailed });
-  // A house's manifest line: ready, or what it still lacks - read from the same model the lists are made from.
-  const manifestOf = new Map(box ? loadListOf(sailing, serviceLabel, linked, box.rows, businessToday(), formatDate).rows.map((r) => [r.jobNumber, r.missing]) : []);
+  // A house's manifest line: ready, or what it still lacks - read from the manifests themselves, so one split over containers is judged by its parts.
+  const manifestOf = manifestMissingOf(box ? manifestsOf(sailing, serviceLabel, linked, box.rows, masterJobData?.masterJob ?? null, businessToday(), formatDate) : []);
   // The load list (A8) is made from what is on screen: the shipments' own fields and the box's figures.
   const makeList = async (kind: LoadListKind) => {
     if (!box) return;
@@ -224,11 +244,14 @@ export function SailingShipmentsTab({
     const manifests = kind.startsWith("manifest") ? manifestsOf(sailing, serviceLabel, linked, box.rows, masterJobData?.masterJob ?? null, businessToday(), formatDate) : [];
     setListBusy(true);
     try {
-      if (kind === "pdf") await downloadLoadListPdf(list);
+      let withFont = true;
+      if (kind === "pdf") withFont = await downloadLoadListPdf(list);
       else if (kind === "csv") downloadCsv(`${loadListFileName(list.title)}.csv`, loadListCells(list));
-      else if (kind === "manifestPdf") await downloadLoadListPdf(manifests, `${loadListFileName(`Manifest ${name}`)}.pdf`);
+      else if (kind === "manifestPdf") withFont = await downloadLoadListPdf(manifests, `${loadListFileName(`Manifest ${name}`)}.pdf`);
       else downloadCsv(`${loadListFileName(`Manifest ${name}`)}.csv`, manifestCells(manifests));
-      message.success(kind.startsWith("manifest") ? `Manifest ${name} downloaded (${manifests.length} ${manifests.length === 1 ? "list" : "lists"})` : `${list.title} downloaded`);
+      const done = kind.startsWith("manifest") ? `Manifest ${name} downloaded (${manifests.length} ${manifests.length === 1 ? "list" : "lists"})` : `${list.title} downloaded`;
+      if (withFont) message.success(done);
+      else message.warning(`${done}. ${NO_FONT_WORDS}`);
     } catch {
       message.error(listFailedWords(kind));
     } finally {
@@ -248,7 +271,7 @@ export function SailingShipmentsTab({
       bodyClassName="p-0"
       extra={
         <>
-          {shipments.length > 0 && <CountChip count={shipments.length} />}
+          {shipments.length > 0 && <CountChip count={Math.max(linkedTotal, shipments.length)} />}
           {/* What goes out of a sailing and onto its shipments. */}
           <Dropdown
             trigger={["click"]}
@@ -340,20 +363,20 @@ export function SailingShipmentsTab({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-indigo-100 bg-indigo-50/60 px-4 py-2" role="status">
           <span className="text-[13px] font-medium text-slate-800">{ticked.length === 1 ? "1 shipment ticked" : `${ticked.length} shipments ticked`}</span>
           <Tooltip title={closed ? closedHint : rollHint}>
-            <Button size="small" type="primary" disabled={closed || !next} onClick={() => setBulk("roll")}>
+            <Button size="small" type="primary" disabled={closed || !next} onClick={() => openBulk("roll")}>
               {next ? `Roll to ${sailingTitle(next)}` : "Roll to next sailing"}
             </Button>
           </Tooltip>
           {nextLate && <span className="text-[12px] font-medium text-amber-700">{nextLate}</span>}
-          <Button size="small" disabled={closed} onClick={() => setBulk("move")}>
+          <Button size="small" disabled={closed} onClick={() => openBulk("move")}>
             Move to another sailing
           </Button>
-          <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, onClick: ({ key }) => void setMark(ticked, key as LoadState, ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`) }}>
+          <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, onClick: ({ key }) => markTicked(key as LoadState) }}>
             <Button size="small" loading={mark.isPending}>
               Mark as <DownOutlined className="text-[10px]" />
             </Button>
           </Dropdown>
-          <Button size="small" danger disabled={closed} onClick={() => setBulk("remove")}>
+          <Button size="small" danger disabled={closed} onClick={() => openBulk("remove")}>
             Remove from sailing
           </Button>
           <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[12px]`} onClick={() => setTicked([])}>
@@ -495,7 +518,7 @@ export function SailingShipmentsTab({
                   )}
                 </td>
                 {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
-                {warehouseShown && <td className={TD}>{warehouseCell(part?.warehouse ?? undefined, { weightKg, volumeCbm })}</td>}
+                {warehouseShown && <td className={TD}>{warehouseCell(part?.warehouse ?? undefined, { weightKg, volumeCbm, totalKg: Number(shipmentDeclaredFigures(s).grossWeight) || 0 })}</td>}
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>
@@ -572,12 +595,26 @@ export function SailingShipmentsTab({
         ) : (
           shipments.length === 0 && <div className={EMPTY_STATE}>No shipments linked yet.</div>
         )}
+        {/* The list endpoint's maximum: the newest ones only, while the total row and the box count them all. */}
+        {linkedTotal > linked.length && linked.length > 0 && (
+          <p className={`${HINT} m-0 mt-2`}>
+            The newest {linked.length} of {linkedTotal} linked shipments are listed here. {box ? "The total and Box utilization count them all." : "Box utilization counts them all."}
+          </p>
+        )}
       </div>
 
-      {/* What was taken off this sailing: who did it, when and why. */}
+      {/* What was taken off this sailing: who did it, when and why. Not read, it says so: never as if nothing was taken off. */}
+      {removedFailed && (
+        <div className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-[13px] text-amber-800" role="alert">
+          What was taken off this sailing could not be read - {apiErrorMessage(removedError)}.{" "}
+          <Button size="small" onClick={() => void refetchRemoved()}>
+            Try again
+          </Button>
+        </div>
+      )}
       {removed.length > 0 && (
         <details className="border-t border-slate-100 px-4 py-3">
-          <summary className="cursor-pointer text-[13px] font-medium text-slate-700">Taken off this sailing ({removed.length})</summary>
+          <summary className="cursor-pointer text-[13px] font-medium text-slate-700">Taken off this sailing {removedCountWords(removed.length)}</summary>
           <div className="relative mt-2 overflow-x-auto">
             <table className="w-full min-w-[640px] border-collapse">
               <thead>
@@ -594,7 +631,7 @@ export function SailingShipmentsTab({
                   <tr key={`${r.shipmentId}-${r.removedAt}`}>
                     <td className={`${TD} ${REF} font-semibold`}>{r.jobNumber || EMPTY_CELL}</td>
                     <td className={TD}>{cell(r.customer)}</td>
-                    <td className={`${TD} whitespace-nowrap tabular-nums`}>{formatDateTime(r.removedAt)}</td>
+                    <td className={`${TD} whitespace-nowrap tabular-nums`}>{businessDateTime(r.removedAt)}</td>
                     <td className={TD}>{cell(r.removedByName)}</td>
                     <td className={TD}>{removedReasonWords(r)}</td>
                   </tr>
@@ -626,13 +663,14 @@ export function SailingShipmentsTab({
         onClose={() => setShortShipping(null)}
         what={shortShipping?.what ?? ""}
         several={(shortShipping?.ids.length ?? 0) > 1}
+        on={shortShipping ? { count: onMasterJobOf(masterJobData, shortShipping.ids), of: shortShipping.ids.length } : undefined}
         // Null while the Master Job's read has not answered: the dialog then says they may be on it.
         masterJob={masterJobData ? (masterJobData.masterJob?.mczNumber ?? "") : null}
         masterJobFailed={masterJobFailed}
         marking={mark.isPending}
         onMark={async (leaveMasterJob) => {
           if (!shortShipping) return;
-          await markNow(shortShipping.ids, "short_shipped", shortShipping.what, leaveMasterJob);
+          await markNow(shortShipping.ids, "short_shipped", shortShipping.what, shortShipping.bulk, leaveMasterJob);
         }}
       />
       <MoveShipmentModal
@@ -653,13 +691,15 @@ export function SailingShipmentsTab({
         onClose={() => setBulk(null)}
         sailing={sailing}
         shipment={null}
-        several={ticked.length}
+        several={bulkCount}
+        leftMeanwhile={bulkLeft}
         cargo={cargoOf(linked.filter((s) => ticked.includes(s.id)))}
         initialTo={bulk === "roll" ? (next?.id ?? null) : null}
         moving={moveMany.isPending}
         onMove={async (toSailingId, reason, options) => {
           said(await moveMany.mutateAsync({ shipmentIds: ticked, toSailingId, reason, ...options }), toSailingId);
           setTicked([]);
+          setBulkOpened([]);
         }}
       />
       <RemoveFromSailingModal
@@ -667,14 +707,16 @@ export function SailingShipmentsTab({
         onClose={() => setBulk(null)}
         sailing={sailing}
         shipmentIds={ticked}
-        what={ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`}
-        several={ticked.length > 1}
+        what={bulkCount === 1 ? "1 shipment" : `${bulkCount} shipments`}
+        several={bulkCount > 1}
+        leftMeanwhile={bulkLeft}
         removing={unlinkMany.isPending}
         onRemove={async (reason, leaveMasterJob) => {
           const answer = await unlinkMany.mutateAsync({ shipmentIds: ticked, reason, leaveMasterJob });
           message.success(`${linkedCount(answer.removed)} removed from ${name}${answer.leftMasterJob ? ` · ${answer.leftMasterJob} taken off the Master Job` : ""}`);
           for (const note of answer.notes ?? []) message.warning(note);
           setTicked([]);
+          setBulkOpened([]);
         }}
       />
       <CopyToShipmentsModal
@@ -685,7 +727,9 @@ export function SailingShipmentsTab({
         copying={copy.isPending}
         onCopy={async (ids) => {
           const result = await copy.mutateAsync(ids);
-          if (result.refused.length === 0) message.success(copyResultWords(result));
+          // Nothing written, as when a colleague copied them first: no success.
+          if (result.refused.length === 0 && result.copied === 0) message.warning(copyResultWords(result));
+          else if (result.refused.length === 0) message.success(copyResultWords(result));
           return result;
         }}
       />
@@ -766,14 +810,8 @@ function LinkSailingShipmentsModal({
     const { weightKg, volumeCbm } = boxCargoOf(s);
     setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s, serviceDirection), jobNumber: s.jobNumber, screening: s.screening ?? null } }));
   };
-  // A warning only: the overflow is the user's decision.
-  const warning = box
-    ? overfillWarning(box, {
-        shipments: selected.length,
-        weightKg: selected.reduce((total, id) => total + (cargoOf[id]?.weightKg ?? 0), 0),
-        volumeCbm: selected.reduce((total, id) => total + (cargoOf[id]?.volumeCbm ?? 0), 0),
-      })
-    : null;
+  // A warning only: the overflow is the user's decision. Of those that can be linked.
+  const warning = box ? overfillWarning(box, linkedCargo(selected.map((id) => cargoOf[id]))) : null;
   // A shipment of another kind than the box is for (another mode, a container of its own) is not linked: the server refuses it (K3).
   const odd = oddWarning(selected.flatMap((id) => cargoOf[id]?.odd ?? []));
   // A ticked shipment carrying a party that matched in screening, or a screening not read: said, the decision is the user's (Test Council S2-Q2).
@@ -809,7 +847,8 @@ function LinkSailingShipmentsModal({
     <Modal
       open={open}
       title={<span className={MODAL_TITLE}>Link shipments to {sailingName}</span>}
-      onCancel={close}
+      // Not while it links: they would be linked all the same, and its end would close the dialog opened again meanwhile (CO31-1515).
+      onCancel={() => !linking && close()}
       afterOpenChange={focus.afterOpenChange}
       // Room for the table's 800 px beside the dialog's padding and a scrollbar: its last heading was cut.
       width={880}
@@ -818,10 +857,12 @@ function LinkSailingShipmentsModal({
         <div className="flex justify-between items-center gap-3">
           <span className={HINT}>{linkedCount(selected.length)} selected</span>
           <Space>
-            <Button onClick={close}>Cancel</Button>
+            <Button onClick={close} disabled={linking}>
+              Cancel
+            </Button>
             <Button
               type="primary"
-              disabled={selected.length === 0 || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && sailed === null)}
+              disabled={selected.length === 0 || selected.length > LINK_AT_ONCE_MAX || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && sailed === null)}
               loading={linking}
               onClick={handleLink}
             >
@@ -870,7 +911,7 @@ function LinkSailingShipmentsModal({
             <span>{screeningWarning.text}</span>
           </p>
         )}
-        {[cutoff, roomUnknownWords(box, boxFailed), warning, odd].map(
+        {[tooManyWords(selected.length), cutoff, roomUnknownWords(box, boxFailed), warning, odd].map(
           (text) =>
             text && (
               <p key={text} className="m-0 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">

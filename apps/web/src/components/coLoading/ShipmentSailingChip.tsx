@@ -8,23 +8,25 @@ import { AppModal } from "@/components/AppModal";
 import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
 import { MoveFillNote } from "@/components/coLoading/MoveFillNote";
 import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromSailingModal";
-import { containersWords, fillWords, movedCargo, moveFillWords } from "@/app/co-loading/_lib/boxUtilization";
-import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
+import { boxCargoOf, containersWords, fillWords, movedCargo, moveFillWords, putFillWords } from "@/app/co-loading/_lib/boxUtilization";
+import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingDeparted, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
 import { shipmentSailingKind, useSailingUtilization, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
 import { ShipmentScreeningMark } from "./ShipmentScreeningMark";
 import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
+import { CANCELLED_STATUS } from "@/lib/enums";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 
-/** A shipment as its Co-Loading chip needs it. */
-interface ChipShipment {
+/** A shipment as its Co-Loading chip needs it: with its cargo, for whether the box it is put in still takes it. */
+type ChipShipment = Parameters<typeof boxCargoOf>[0] & {
   id: string;
   jobNumber: string;
   serviceName?: string | null;
   freightMode?: string | null;
   loadType?: string | null;
-}
+  status?: string | null;
+};
 
 /** The sailing's place in the header, in a few words: "WEEK 51 · cut-off 03.12.2026 · box 13%". */
 export function sailingChipWords(s: { vessel: string; voyage: string; cutoffDate: string | null; fill?: { fullPct: number | null } }, formatDay: (d: string) => string = (d) => d): string {
@@ -34,11 +36,11 @@ export function sailingChipWords(s: { vessel: string; voyage: string; cutoffDate
 /**
  * A move from the shipment's page refused, in words that fit the page (Review R1-m9): a move from here always takes
  * the shipment off the old sailing's Master Job, so one refused for that has nothing to untick here - ask its people or
- * a manager, or move it on the sailing's own page, where the move can leave it on the Master Job. Any other refusal is
- * said in the server's words.
+ * a manager, or move it on the sailing's own page, where the move can leave it on the Master Job. Any other refusal,
+ * of a right too, is said in the server's words.
  */
 export function moveRefusalWords(err: unknown, jobNumber: string, fromSailing: string): string {
-  if (isAPIError(err) && err.code === ErrCode.PermissionDenied)
+  if (isAPIError(err) && err.code === ErrCode.PermissionDenied && err.message.includes("off the Master Job of"))
     return `Only its Handled By or Holiday Cover, or a manager, can take ${jobNumber} off the Master Job of ${fromSailing}, which a move from here does. Nothing was moved: ask them, or move it on the sailing's own page, where it can stay on the Master Job.`;
   return apiErrorMessage(err);
 }
@@ -95,7 +97,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const [error, setError] = useState<string | null>(null);
   // What it counts in the box it is on: that is what a move brings to the other one.
   const { box: boxNow } = useSailingUtilization(dialog === "move" ? (place?.on?.id ?? "") : "");
-  const { box: boxThere } = useSailingUtilization(dialog === "move" ? (picked ?? "") : "");
+  const { box: boxThere, isError: boxThereFailed } = useSailingUtilization(dialog === "move" || dialog === "put" ? (picked ?? "") : "");
   useEffect(() => {
     setPicked(null);
     setReason("");
@@ -123,6 +125,8 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const close = () => !busy && setDialog(null);
   // Putting it on a sailing closed for cargo asks why (Council Outlay 14, C3).
   const moveTo = dialog === "move" ? choices.find((c) => c.id === picked) : undefined;
+  // Put in a box it would overfill: warned with the figures, as Link shipments does.
+  const putWarning = dialog === "put" ? putFillWords(boxThere, boxThereFailed, choices.find((c) => c.id === picked), movedCargo([{ counted: shipment.status !== CANCELLED_STATUS, ...boxCargoOf(shipment) }])) : null;
   const pickedNeedsReason = choices.some((c) => c.id === picked && linkNeedsReason(c));
 
   const confirm = async () => {
@@ -157,7 +161,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
               <span className="text-slate-500">Co-Loading</span>
               <span className="font-semibold">{sailingTitle(on)}</span>
               {on.cutoffDate && (
-                <span className={CUTOFF_TONE[cutoffState(on.cutoffDate, today)] || "text-slate-500"}>cut-off {formatDate(on.cutoffDate)}</span>
+                <span className={(!sailingDeparted(on, today) && CUTOFF_TONE[cutoffState(on.cutoffDate, today)]) || "text-slate-500"}>cut-off {formatDate(on.cutoffDate)}</span>
               )}
               {on.fill && on.fill.fullPct !== null && <span className={on.fill.fullPct > 100 ? "font-semibold text-red-600" : "text-slate-500"}>box {on.fill.fullPct}%</span>}
               {stageOf(on) !== "open" && <span className={SAILING_STAGE_TONE[stageOf(on)] === "amber" ? "font-medium text-amber-700" : "text-slate-500"}>{SAILING_STAGE_LABEL[stageOf(on)].toLowerCase()}</span>}
@@ -240,6 +244,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
             </div>
           )}
           <MoveFillNote {...moveFillWords(boxThere, moveTo, movedCargo((boxNow?.rows ?? []).filter((r) => r.shipmentId === shipment.id)))} />
+          <MoveFillNote warning={putWarning} after={null} />
           {(dialog === "move" || (dialog === "put" && pickedNeedsReason)) && choices.length > 0 && (
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>

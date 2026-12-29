@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Button, InputNumber, type GetRef } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { AppModal } from "@/components/AppModal";
@@ -8,7 +9,7 @@ import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { afterSeaDays, transitProblem } from "../_lib/figures";
+import { afterSeaDays, notOneNumber, transitProblem } from "../_lib/figures";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useMeanwhileForm } from "./useMeanwhileForm";
 
@@ -29,14 +30,27 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
   const edited = useMeanwhileForm<{ sea: number | null; hubTyped: number | null }>(open, { sea: service.transitDays, hubTyped: service.hubDays });
   const { form, shown } = edited;
   const { sea, hubTyped } = form;
-  const setSea = (days: number | null) => edited.set({ sea: days });
-  const setHubTyped = (days: number | null) => edited.set({ hubTyped: days });
+  // What each field was typed as: a text that is no one number ("18-20") is said, and Save waits for a number. A
+  // field's onInput comes after its onChange, so the text stands until the next figure is read.
+  const [typed, setTyped] = useState({ sea: "", hub: "" });
+  useEffect(() => {
+    if (open) setTyped({ sea: "", hub: "" });
+  }, [open]);
+  const setSea = (days: number | null) => {
+    edited.set({ sea: days });
+    setTyped((now) => ({ ...now, sea: "" }));
+  };
+  const setHubTyped = (days: number | null) => {
+    edited.set({ hubTyped: days });
+    setTyped((now) => ({ ...now, hub: "" }));
+  };
   // Emptying Days at sea empties Days to the hub too: its field is greyed out then (COL-1893). The figure is
   // kept aside, so retyping the days at sea - which empties them on the way - brings it back.
   const { hub } = afterSeaDays(sea, hubTyped);
   const unchanged = sea === shown.sea && hub === shown.hubTyped;
   // Out of range is said, never changed to the limit (COL-2599).
-  const problem = transitProblem(sea, hub);
+  const unread = notOneNumber(typed.sea) ?? (sea === null ? null : notOneNumber(typed.hub));
+  const problem = unread ? `${unread}: type one number.` : transitProblem(sea, hub);
 
   const handleSave = async () => {
     try {
@@ -72,12 +86,12 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
         <div className="flex flex-wrap gap-4">
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days at sea</span>
-            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={setSea} className="!w-full" />
+            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={setSea} onInput={(text) => setTyped((now) => ({ ...now, sea: text }))} className="!w-full" />
             <span className={HINT}>Departure to the port of discharge</span>
           </label>
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days to the hub</span>
-            <DecimalInput aria-label="Days to the hub" controls={false} placeholder="not known" value={hub} onChange={setHubTyped} className="!w-full" disabled={sea === null} />
+            <DecimalInput aria-label="Days to the hub" controls={false} placeholder="not known" value={hub} onChange={setHubTyped} onInput={(text) => setTyped((now) => ({ ...now, hub: text }))} className="!w-full" disabled={sea === null} />
             {/* Calendar days, as every service's figure has meant; a hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7). */}
             <span className={HINT}>Port of discharge to available at the hub; a weekend or holiday moves it to the next working day</span>
           </label>

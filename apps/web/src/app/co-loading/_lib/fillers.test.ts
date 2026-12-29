@@ -10,6 +10,9 @@ describe("the call list", () => {
     );
     expect(callListText("X", [c("Alfa", false)], (d) => d)).toBe("");
   });
+  it("says a last sailing without a departure date in words (CO31-0692)", () => {
+    expect(callListText("X", [{ ...c("Beta", true), lastDeparture: "" }], (d) => d)).toContain("on 2 sailings, last one without a departure date");
+  });
 });
 
 describe("the card with no customer to list", () => {

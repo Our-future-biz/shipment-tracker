@@ -149,6 +149,14 @@ describe("What if I add this (B3)", () => {
     expect(whatIfOf(earnings(), box(20, 13100), { cbm: 2, kg: 14000, rate: 50 })).toMatchObject({ wm: 14, weightPct: 103, over: true, earns: 700 });
   });
 
+  it("says a box a hair over its limit is over, at 101%, and one exactly at it is not (CO31-1948)", () => {
+    const at = (cbm: number) => whatIfOf(earnings(), { volume: { used: 45.2, limit: 64.9 }, weight: null } as unknown as BoxUtilization, { cbm, kg: 0, rate: 100 })!;
+    // 65.2 of 64.9 cbm is 100.46%.
+    expect(at(20)).toMatchObject({ volumePct: 101, over: true });
+    // 45.2 + 19.7 is 64.9, whatever the floating point makes of it.
+    expect(at(19.7)).toMatchObject({ volumePct: 100, over: false });
+  });
+
   it("works in CZK, as the card asks for the rate, when the box costs have no EUR value", () => {
     const e = {
       totals: { freightTons: 20, selling: { czk: 100000, eur: 4000 }, beforeBox: { czk: 75000, eur: 3000 }, boxCosts: { czk: 112500, eur: null }, profit: { czk: -37500, eur: null } },

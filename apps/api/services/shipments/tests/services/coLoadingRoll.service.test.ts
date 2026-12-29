@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), leftBehindOf: vi.fn(async (..._args: unknown[]): Promise<Set<string>> => new Set()), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
-const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
+const sailings = vi.hoisted(() => ({ moveAsked: vi.fn(), moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn() }));
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
@@ -136,7 +136,15 @@ describe("a roll with everything asked", () => {
     expect(outcome.copied).toBe(0);
     const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
     expect(posted.message).toContain("Taken off it as the old box's: ETD.");
-    expect(posted.message).toContain("Check before the customer is told: its ETA 20.12.2026 was kept: the new sailing's service has no transit days.");
+    expect(posted.message).toContain("Check before the customer is told: its ETA 20.12.2026 was kept: the new sailing has no departure date yet.");
+    // A service that does have them is not said to have none; with a departure date, a service without them is named.
+    serviceOf.get.mockResolvedValue({ transitDays: 18, hubDays: 3 });
+    await service.move(FROM, [B], TO, "Late", both, USER, true);
+    expect((chat.post.mock.calls[1] as unknown as [string, { message: string }])[1].message).toContain("the new sailing has no departure date yet");
+    repo.get.mockImplementation(async (id: string) => (id === FROM ? sailing(FROM, "WEEK 51", { departureDate: "2026-12-01" }) : id === TO ? sailing(TO, "MSC BETA", { voyage: "12E", departureDate: "2026-12-08" }) : null));
+    serviceOf.get.mockResolvedValue({ transitDays: null, hubDays: null });
+    await service.move(FROM, [B], TO, "Late", both, USER, true);
+    expect((chat.post.mock.calls[2] as unknown as [string, { message: string }])[1].message).toContain("its ETA 20.12.2026 was kept: the new sailing's service has no transit days");
   });
 
   it("says the service's transit days could not be read, never that it has none, when that read fails - and logs it", async () => {
@@ -165,6 +173,27 @@ describe("a roll with everything asked", () => {
     expect(sailings.moveShipments).not.toHaveBeenCalled();
   });
 
+  it("refuses what nobody may do before it asks about the shipments' people or the warehouse", async () => {
+    sailings.moveAsked.mockRejectedValue(APIError.invalidArgument("Say why the shipments are moved."));
+    // A is another's: its rule is not what is said.
+    await expect(service.move(FROM, [A, B], TO, "", both, { ...USER, userID: "u-other" })).rejects.toMatchObject({ code: "invalid_argument", message: "Say why the shipments are moved." });
+    expect(sailings.moveAsked).toHaveBeenCalledWith(FROM, TO, "", COMPANY, true);
+    expect(chat.email).not.toHaveBeenCalled();
+    expect(hub.facts).not.toHaveBeenCalled();
+    expect(sailings.moveShipments).not.toHaveBeenCalled();
+  });
+
+  it("knows a shipment sent with its id in capitals: off the Master Job, the new dates, its chat - as in small letters", async () => {
+    const outcome = await service.move(FROM, [A.toUpperCase(), B.toUpperCase()], TO, "Box full", both, USER);
+    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER);
+    expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
+    expect(chat.post).toHaveBeenCalledTimes(2);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect(await service.mark(FROM, [A.toUpperCase()], "short_shipped", true, USER)).toMatchObject({ marked: 1, leftMasterJob: 1 });
+    sailings.unlinkShipment.mockResolvedValue(undefined);
+    expect(await service.remove(FROM, [A.toUpperCase()], "Not ready", true, USER, true)).toMatchObject({ removed: 1, leftMasterJob: 1 });
+  });
+
   it("does nothing more when the move itself is refused", async () => {
     sailings.moveShipments.mockRejectedValue(APIError.invalidArgument("Say why the shipment is moved."));
     await expect(service.move(FROM, [A, B], TO, "", both, USER)).rejects.toMatchObject({ code: "invalid_argument" });
@@ -179,7 +208,7 @@ describe("a roll by someone who may not change a house (S1-04, S1-Q1 (a))", () =
     chat.email.mockResolvedValue("jana@x.cz");
     await expect(service.move(FROM, [A, B], TO, "Box full", both, USER)).rejects.toMatchObject({
       code: "permission_denied",
-      message: 'Only the user in Handled By or Holiday Cover, or a manager, can take CZLCL00000001 off the Master Job of WEEK 51. Nothing was moved: ask its Person in Charge or a manager, or untick "Take it off this sailing\'s Master Job" to move it without it.',
+      message: 'Only the user in Handled By or Holiday Cover, or a manager, can take CZLCL00000001 off the Master Job of WEEK 51. Nothing was moved: ask its Person in Charge or a manager, or untick "Take them off this sailing\'s Master Job" to move it without it.',
     });
     expect(sailings.moveShipments).not.toHaveBeenCalled();
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
@@ -358,6 +387,16 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
     expect(sailings.unlinkShipment).not.toHaveBeenCalled();
   });
 
+  it("names the tick as the dialog has it: by how many shipments are asked for, not by how many are refused", async () => {
+    chat.email.mockResolvedValue("jana@x.cz");
+    const tick = (word: string) => ({ message: expect.stringContaining(`untick "Take ${word} off this sailing's Master Job"`) });
+    await expect(service.remove(FROM, [A], "Short-shipped", true, USER, true)).rejects.toMatchObject(tick("it"));
+    await expect(service.remove(FROM, [A, B], "Short-shipped", true, USER)).rejects.toMatchObject(tick("them"));
+    await expect(service.mark(FROM, [A], "short_shipped", true, USER)).rejects.toMatchObject(tick("it"));
+    await expect(service.mark(FROM, [A, B], "short_shipped", true, USER)).rejects.toMatchObject(tick("them"));
+    await expect(service.move(FROM, [A], TO, "Late", both, USER, true)).rejects.toMatchObject(tick("it"));
+  });
+
   it("takes a house marked Short-shipped off the Master Job, and never one marked Loaded", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     expect(await service.mark(FROM, [A], "short_shipped", true, USER)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
@@ -400,6 +439,27 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
       notes: ["CZLCL00000001: the vessel, voyage, ATD and ATA of the Master Job were not written - it is already invoiced, and its ATA / ATD can't change: credit the invoice first."],
     });
     expect(masterJobs.giveBoxFacts).toHaveBeenCalledTimes(1);
+  });
+
+  it("does so for one moved back to the sailing whose Master Job it stayed on, and does not say its vessel and dates are old", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([a]).mockResolvedValue([]);
+    sailings.moveShipments.mockImplementation(async () => {
+      expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
+      return { moved: 2 };
+    });
+    await service.move(FROM, [A, B], TO, "Back in the box", { copyFacts: false, leaveMasterJob: false }, USER);
+    expect(repo.leftBehindAmong.mock.calls[0]).toEqual([[A, B], COMPANY]);
+    expect(masterJobs.giveBoxFacts.mock.calls).toEqual([[A, COMPANY, { userID: "u-user", role: "user" }]]);
+    const said = chat.post.mock.calls.map((c) => (c as unknown as [string, { shipmentId: string; message: string }])[1]);
+    expect(said.find((m) => m.shipmentId === A)!.message).not.toContain("were not written to it");
+    expect(said.find((m) => m.shipmentId === B)!.message).toContain("the vessel and dates of WEEK 52 were not written to it");
+  });
+
+  it("does not ask about one the move takes off that Master Job, nor write to one that is still left behind", async () => {
+    repo.leftBehindAmong.mockResolvedValue([b]);
+    await service.move(FROM, [A, B], TO, "Late", both, USER);
+    expect(repo.leftBehindAmong.mock.calls[0]).toEqual([[B], COMPANY]);
+    expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
   });
 
   it("is not asked about when a shipment is marked Short-shipped", async () => {
@@ -722,6 +782,39 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
     // A shipment of its own that left on that day; one with another day stays.
     expect(shipments.update.mock.calls).toEqual([[F, COMPANY, { actualDeparture: null }, "u-boss", "manager"]]);
     expect(answer.atd).toMatchObject({ cleared: 2, notes: [] });
+  });
+
+  it("does not count on a set-back a house left behind that keeps its own dates on the Master Job, and names it", async () => {
+    const G = "00000000-0000-4000-8000-000000000320";
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { masterJobId: MCZ, stage: "departed", departureDate: "2026-11-25" }));
+    stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: "2026-11-25" });
+    // C is Short-shipped on the sailing, G was left behind and taken off it since; both still carry the day.
+    stored.houses.mockResolvedValue([A, C, G].map((id) => house(id, id === A ? "CZLCL00000001" : id === C ? "CZLCL00000003" : "CZLCL00000320", { actualDeparture: "2026-11-25" })));
+    repo.leftBehindOf.mockResolvedValue(new Set([G]));
+    sailings.setStage.mockResolvedValue({ id: FROM, stage: "closed" });
+    const answer = await departure.setStage(FROM, "closed", { markLoaded: false, clearAtd: true }, MANAGER);
+    // A through the Master Job, F of its own.
+    expect(answer.atd).toMatchObject({
+      cleared: 2,
+      notes: ["CZLCL00000003, CZLCL00000320 are Short-shipped and keep their own dates on the Master Job MCZCONSOL00000030: the actual departure 25.11.2026 is still on them - clear it on the shipments yourself."],
+    });
+  });
+
+  it("does not count a house left behind that is said to have sailed in this box, and says it keeps its own dates", async () => {
+    const G = "00000000-0000-4000-8000-000000000320";
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(G, "CZLCL00000320")]);
+    repo.leftBehindOf.mockResolvedValue(new Set([G]));
+    const answer = await departure.setStage(FROM, "departed", input({ sailedInBoxIds: [G] }), USER);
+    expect(answer.atd!.written).toBe(3);
+    expect(answer.atd!.notes).toContain(
+      "CZLCL00000320 was marked Short-shipped, so it keeps its own dates on the Master Job MCZCONSOL00000030: the actual departure was not written to it. If it did sail in this box, put it on the sailing as Loaded.",
+    );
+  });
+
+  it("asks for a stage before it judges the day sent with none", async () => {
+    for (const day of ["2026-11-25", "soon"])
+      await expect(departure.setStage(FROM, "gone", input({ actualDeparture: day }), USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the stage: Open, Closed for cargo, Departed, Arrived or Devanned." });
+    expect(sailings.setStage).not.toHaveBeenCalled();
   });
 
   describe("only what the person agreed to is taken off (Review R1-M2, R1-m8)", () => {
@@ -1229,6 +1322,35 @@ describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => 
       "The sailing could not be read again after the actual departure 25.11.2026 was written: a shipment marked Short-shipped, removed or moved meanwhile may still carry it - check the actual departure of CZLCL00000002 yourself.",
     );
     vi.useRealTimers();
+  });
+
+  describe("marked Loaded while the sailing is set to Departed", () => {
+    beforeEach(() => {
+      repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-24" })).mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-25" }));
+      sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    });
+
+    it("takes the day it left, read after the mark", async () => {
+      repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
+      expect(await service.mark(FROM, [B], "loaded", false, USER)).toEqual({ marked: 1, leftMasterJob: 0, notes: [] });
+      expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", "user"]]);
+    });
+
+    it("leaves an ATD Departed has written since", async () => {
+      repo.shipmentFacts.mockResolvedValueOnce([fact(B, "CZLCL00000002")]).mockResolvedValue([fact(B, "CZLCL00000002", { actualDeparture: "2026-11-23" })]);
+      expect((await service.mark(FROM, [B], "loaded", false, USER)).notes).toEqual([]);
+      expect(shipments.update).not.toHaveBeenCalled();
+    });
+
+    it("stands by the mark when the shipment cannot be read again, and says so", async () => {
+      repo.shipmentFacts.mockResolvedValueOnce([fact(B, "CZLCL00000002")]).mockRejectedValue(new Error("connection reset"));
+      expect(await service.mark(FROM, [B], "loaded", false, USER)).toEqual({
+        marked: 1,
+        leftMasterJob: 0,
+        notes: ["The sailing WEEK 51 left meanwhile, and CZLCL00000002 could not be read again: no actual departure was written - check it yourself."],
+      });
+      expect(shipments.update).not.toHaveBeenCalled();
+    });
   });
 
   it("reads nothing again for another mark", async () => {

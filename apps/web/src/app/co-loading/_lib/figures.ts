@@ -4,6 +4,7 @@
 // never quietly changed to the nearest limit (COL-2480, COL-2595, COL-2599). Pure.
 
 import { readAsDecimal, twoWayWeight, withThousands } from "@/lib/cargo";
+import { decimalInputText, fmtMoney } from "@/lib/money";
 
 export const CONTAINERS_MAX = 20;
 export const PLANNING_PCT_MIN = 50;
@@ -14,11 +15,25 @@ export const SEA_DAYS_MAX = 120;
 export const HUB_DAYS_MAX = 60;
 
 /**
+ * What to say of a text typed or pasted in a number field that is not one number ("80-85", "2 x 450", "450,-",
+ * "1.250.000"); null for a number, or an emptied field. The field keeps the figure it read before such a text, or the
+ * part of it that was a number, so it is said rather than saved unseen.
+ */
+export function notOneNumber(typed: string): string | null {
+  const text = typed.trim();
+  if (!text) return null;
+  const read = decimalInputText(text);
+  return read === "" || Number.isNaN(Number(read)) ? `"${text.length > 30 ? `${text.slice(0, 30)}…` : text}" is not one number` : null;
+}
+
+/**
  * How a box cost or a minimum earning that reads two ways ("12,500", "2.100") was read, and how to type the other one,
  * as the shipments' weights say it (lib/cargo twoWayWeight); null for a figure that reads one way only. `value` is the
- * field's own reading of the text; amounts keep two decimals.
+ * field's own reading of the text; amounts keep two decimals. A text that is no one number says what the field holds instead.
  */
 export function amountRead(what: string, typed: string, value: number | null, currency: string): string | null {
+  const unread = notOneNumber(typed);
+  if (unread) return `${what}: ${unread}. ${value === null ? "The field stays empty" : `The field holds ${fmtMoney(value, currency)}`}: type the amount as one number, like 1250.50`;
   const w = twoWayWeight(typed.replace(/[^\d.,]/g, "").replace(",", "."));
   if (!w || value === null) return null;
   const cents = (n: number) => Math.round(n * 100) / 100;
@@ -36,6 +51,17 @@ export const containersProblem = (n: number | null): string | null =>
 /** Why this planning share cannot be saved, or null; null while the field is empty (Save waits for a figure). */
 export const planningPctProblem = (pct: number | null): string | null =>
   pct === null || whole(pct, PLANNING_PCT_MIN, PLANNING_PCT_MAX) ? null : `The planning share must be a whole number from ${PLANNING_PCT_MIN} to ${PLANNING_PCT_MAX} percent.`;
+
+/**
+ * Why the waiting lists cannot count from this day (YYYY-MM-DD; "" for none), or null. `half`: the date field holds a
+ * part of a day only, which it gives as "" - never taken as "no day", which would clear the stored one.
+ */
+export function waitingFromProblem(day: string, today: string, half = false): string | null {
+  if (half) return "The day is not complete. Finish it, or empty the whole field to count every shipment.";
+  if (!day) return null;
+  if (day < "2000-01-01") return "Check the year: the waiting lists can count from 01.01.2000 at the earliest.";
+  return day > today ? "The day the waiting lists count from can't be in the future: no shipment would wait." : null;
+}
 
 /** Why this inland weight cannot be saved, or null. Empty is no inland limit, which always can. */
 export const inlandWeightProblem = (kg: number | null): string | null =>

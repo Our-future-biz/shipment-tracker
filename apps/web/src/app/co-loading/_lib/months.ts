@@ -17,7 +17,7 @@ export function monthsWords(view: Pick<interfaces.ServiceMonths, "sailingsLeft" 
   return `Only ${left} so far: too few to judge the service by. Read these months once ${ENOUGH_SAILINGS} have left.${noDate}${blank}`;
 }
 
-/** Customers told of those to tell: "7 of 8", "all 8", "—" with none to tell. */
+/** Shipments whose customer was told, of those to tell: "7 of 8", "all 8", "—" with none to tell. */
 export function toldWords(month: Pick<interfaces.ServiceMonths["months"][number], "told" | "toTell">): string {
   if (month.toTell === 0) return "—";
   return month.told >= month.toTell ? `all ${month.toTell}` : `${month.told} of ${month.toTell}`;

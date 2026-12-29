@@ -95,6 +95,55 @@ export function isoWeek(day: string): number {
   return Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7);
 }
 
+/** The Thursday of a week a Vessel names ("WEEK 44"), in the year that puts it nearest to `near` (YYYY-MM-DD). */
+function weekThursday(week: string, near: string): string {
+  const year = Number(near.slice(0, 4));
+  // 4 January is always in the year's week 1.
+  const days = [year - 1, year, year + 1].map((y) => {
+    const jan4 = new Date(Date.UTC(y, 0, 4));
+    return addDays(jan4.toISOString().slice(0, 10), 4 - (jan4.getUTCDay() || 7) + (Number(week.slice(5)) - 1) * 7);
+  });
+  const away = (day: string) => Math.abs(Date.parse(day) - Date.parse(near));
+  return days.reduce((best, day) => (away(day) < away(best) ? day : best));
+}
+
+/** A week in Vessel that is not the week of the departure date, in words; null when they agree, or either is not given. A warning only. */
+export function weekMismatchWords(vessel: string, departureDate: string | null | undefined): string | null {
+  const week = sailingWeek(vessel);
+  if (!week || !departureDate) return null;
+  const leaves = isoWeek(departureDate);
+  return week === `WEEK ${leaves}` ? null : `The Vessel says ${week}, but the departure date is in week ${leaves}. Check which one is right.`;
+}
+
+interface NamedSailing {
+  vessel: string;
+  voyage?: string;
+  cutoffDate?: string | null;
+  departureDate?: string | null;
+}
+
+/**
+ * "Create new sailing" for a sailing the service has already - the same vessel, or week, and voyage - in words; null for
+ * none. A week is the same one only within half a year: WEEK 10 of the next year is another. A warning only: the user decides.
+ */
+export function sameSailingWords(form: NamedSailing, sailings: readonly (NamedSailing & { createdAt: string })[], today: string): string | null {
+  const plain = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  const name = (s: NamedSailing) => `${sailingWeek(s.vessel) ?? plain(s.vessel)}|${plain(s.voyage ?? "")}`;
+  if (!form.vessel.trim()) return null;
+  const week = sailingWeek(form.vessel);
+  const thursday = week && weekThursday(week, form.departureDate ?? form.cutoffDate ?? today);
+  const twin = sailings.find((s) => name(s) === name(form) && (!week || weekThursday(week, s.departureDate ?? s.cutoffDate ?? s.createdAt.slice(0, 10)) === thursday));
+  return twin ? `This service already has the sailing ${sailingTitle({ vessel: twin.vessel, voyage: twin.voyage ?? "" })}. Check that you are not making it twice.` : null;
+}
+
+/** The containers with box costs that would be taken off, in words. */
+export const droppedCostsWords = (dropped: readonly number[]): string =>
+  `Container${dropped.length === 1 ? "" : "s"} ${dropped.join(", ")} ${dropped.length === 1 ? "has" : "have"} box costs: they are kept but no longer counted, so the profit rises.`;
+
+/** A sailing that has left cannot be moved to leave on a day to come: its date is the day it left. In the server's words (lib/coLoadingSailing); null when it can be saved. */
+export const departureNotYet = (s: { stage?: string | null; departureDate: string | null }, departureDate: string, today: string): string | null =>
+  stageHasLeft(s) && departureDate > today && departureDate !== s.departureDate ? "The actual departure cannot be after today." : null;
+
 /** How many days lie between two sailings of a service of this frequency; null for one that sails as needed. */
 export const sailingStepDays = (frequency: string): number | null => (frequency === "weekly" ? 7 : frequency === "bi_weekly" ? 14 : null);
 
@@ -105,9 +154,9 @@ export const sailingStepDays = (frequency: string): number | null => (frequency 
  * the one that leaves last - or one with no departure date yet, when it was made after that one. A
  * named vessel is not carried over: the next one has another. After a pause the dates go on step by
  * step until the departure (or, without one, the cut-off) is `today` or later, so the form never
- * starts from a sailing that has left. Null when the service has no sailing yet. `today`
- * (YYYY-MM-DD) also says how many weeks the year has, for a week counted on without a date.
- * Everything stays editable.
+ * starts from a sailing that has left; a cut-off that would be past already is left empty. A week with
+ * no date is counted on from the days it had (weekThursday), never to a week that is over. Null when the
+ * service has no sailing yet. Everything stays editable.
  */
 export function nextSailingStart(
   sailings: readonly { vessel: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; createdAt: string }[],
@@ -132,12 +181,13 @@ export function nextSailingStart(
   const week = sailingWeek(last.vessel);
   let vessel = "";
   if (step && week) {
-    // The week the new departure falls in when it is known; else the last week counted on, back to 1 after the year's last week (28 December is always in it).
-    const weeksInYear = isoWeek(`${today.slice(0, 4)}-12-28`);
-    let counted = Number(week.slice(5)) + (steps * step) / 7;
-    while (counted > weeksInYear) counted -= weeksInYear;
-    vessel = `WEEK ${departureDate ? isoWeek(departureDate) : counted}`;
+    // The week the new departure falls in when it is known; else the last week counted on by its days, as many steps as the cut-off went on.
+    let thursday = addDays(weekThursday(week, last.cutoffDate ?? last.createdAt.slice(0, 10)), steps * step);
+    // With no date at all, on until the week's Sunday is today or later.
+    while (!departureDate && !cutoffDate && addDays(thursday, 3) < today) thursday = addDays(thursday, step);
+    vessel = `WEEK ${isoWeek(departureDate ?? thursday)}`;
   }
+  if (cutoffDate && cutoffDate < today) cutoffDate = null;
   return {
     from: last.vessel,
     values: { vessel, voyage: "", pol: last.pol, pod: last.pod, hub: last.hub, containerType: last.containerType, containerCount: last.containerCount, cutoffDate, departureDate },
@@ -155,6 +205,20 @@ export function nextSailingAfter<T extends { id: string; departureDate: string |
   const madeAfter = (s: T) => s.createdAt > sailing.createdAt;
   if (!sailing.departureDate) return coming.find(madeAfter) ?? null;
   return coming.find((s) => (s.departureDate === null ? madeAfter(s) : s.departureDate >= sailing.departureDate!)) ?? null;
+}
+
+/** Why "Roll to next sailing" cannot be used while there is no next sailing: the service has none still to come, or only others that are not known to leave later. */
+export const noNextWords = <T extends { id: string; departureDate: string | null; createdAt: string; stage?: string | null }>(sailing: { id: string }, sailings: readonly T[], today: string): string =>
+  sailingsInOrder(sailings, today).coming.some((s) => s.id !== sailing.id)
+    ? "No later sailing of this service is known: pick another one with Move to another sailing, or create the next one on the service's page."
+    : "This service has no other sailing still to come: create the next one on the service's page.";
+
+/** The ticked shipments that left the sailing while the dialog about them was open, by name; null for none. */
+export function leftMeanwhileWords(opened: readonly { id: string; jobNumber: string }[], linked: readonly { id: string }[]): string | null {
+  const gone = opened.filter((o) => !linked.some((s) => s.id === o.id));
+  if (gone.length === 0) return null;
+  const one = gone.length === 1;
+  return `${gone.map((g) => g.jobNumber).join(", ")} ${one ? "is" : "are"} no longer on this sailing: ${one ? "it was" : "they were"} moved or taken off meanwhile.${gone.length === opened.length ? " Nothing is left to do here." : ""}`;
 }
 
 /** The cut-off beside today, in words: "today", "in 2 days", "3 days ago"; "" with no cut-off. Both YYYY-MM-DD. */
@@ -364,6 +428,12 @@ export function atdDoneWords(atd: { written: number; cleared?: number; notes: re
   if (count === 0 && atd.notes.length === 0) return "";
   return ` · actual departure ${atd.cleared !== undefined ? "cleared on" : "written to"} ${count === 1 ? "1 shipment" : `${count} shipments`}`;
 }
+
+/** How many shipments one link takes: the server refuses more (lib/coLoadingSailing LINK_AT_ONCE_MAX). */
+export const LINK_AT_ONCE_MAX = 200;
+/** Said while more are ticked than one link takes; null otherwise. */
+export const tooManyWords = (ticked: number): string | null =>
+  ticked > LINK_AT_ONCE_MAX ? `${ticked} shipments are ticked: at most ${LINK_AT_ONCE_MAX} are linked at once. Untick ${ticked - LINK_AT_ONCE_MAX}, and link the rest after.` : null;
 
 /**
  * The ticks that stay in Link shipments after the server refused the link: a shipment the list offered and offers no more,

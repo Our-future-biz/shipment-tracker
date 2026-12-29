@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { checklistTexts, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, recordedWords, sailedToldWords, toTell } from "./sailingLog";
+import { checklistCount, checklistTexts, logEditing, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, recordedWords, sailedToldWords, toTell } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -20,6 +20,21 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     const rows = (...t: (typeof told | null)[]) => t.map((x, i) => ({ shipmentId: String(i), told: x })) as unknown as interfaces.SailingNoticeRow[];
     expect(notToldOf({ hasSailed: true, sailed: rows(null, told, null), rolled: rows(null) })).toBe(3);
     expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
+  });
+});
+
+describe("the checklist", () => {
+  it("counts the company's steps only: a ticked one no longer on the list still shows, but is not counted", () => {
+    const at = "2026-11-24T09:00:00Z";
+    expect(checklistCount([{ doneAt: at }, { doneAt: null }, { doneAt: at, offList: true }])).toBe("1 of 2");
+    expect(checklistCount([])).toBe("0 of 0");
+  });
+
+  it("is read-only on a closed service, and before the service is read - which is never said to be closed", () => {
+    expect(logEditing({ closedAt: null }, false)).toEqual({ readOnly: false, hint: "" });
+    expect(logEditing({ closedAt: "2026-11-24T09:00:00Z" }, false)).toEqual({ readOnly: true, hint: "The service is closed: nothing changes until a manager reopens it." });
+    expect(logEditing(null, true)).toEqual({ readOnly: true, hint: "Reading the sailing's service…" });
+    expect(logEditing(null, false)).toEqual({ readOnly: true, hint: "The sailing's service could not be read, so nothing can be changed here yet." });
   });
 });
 

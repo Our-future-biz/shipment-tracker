@@ -2,15 +2,17 @@
 
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Spin } from "antd";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingLog } from "@/hooks/useCoLoadingServices";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, HINT } from "@/styles/ui";
-import { noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, type NoteEditor } from "../_lib/sailingLog";
+import { checklistCount, logEditing, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, type NoteEditor } from "../_lib/sailingLog";
 import { CustomersToldCard } from "./CustomersToldCard";
+import { RefreshFailed } from "./ReadFailed";
 
 const NOTE_MAX = 2000;
 /** The dot before a history line, by what happened. */
@@ -28,9 +30,19 @@ const KIND_DOT: Record<string, string> = {
 // A sailing's "Checklist and history" (Council Outlay 14, C5): the steps the box goes through, each
 // ticked with who and when; a free note for whoever takes the box over; and one list of everything
 // that happened to the sailing - its changes, its stages, every shipment that came on, moved on or
-// left. For everyone; no money. Ticks and the note are read-only while the service is closed.
-export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed: boolean }) {
-  const { log, isLoading, isError, tick, note } = useSailingLog(sailingId);
+// left. For everyone; no money. Ticks and the note are read-only while the service is closed, or not read yet (null).
+export function SailingLogTab({
+  sailingId,
+  service,
+  serviceLoading,
+  onReadService,
+}: {
+  sailingId: string;
+  service: { closedAt?: string | null } | null;
+  serviceLoading: boolean;
+  onReadService: () => unknown;
+}) {
+  const { log, isLoading, refreshFailed, error, refetch, tick, note } = useSailingLog(sailingId);
   const message = useMessages();
   // The box and the stored note it started from: Save sends that one, so a colleague's change meanwhile is refused, not written over.
   const [editor, setEditor] = useState<NoteEditor>({ text: "", startedFrom: "" });
@@ -47,14 +59,13 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
         <Spin size="large" />
       </div>
     );
-  if (isError || !log)
+  if (!log)
     return (
-      <div className={`${CARD} px-5 py-8 text-center`} role="alert">
-        <p className="m-0 text-[13px] text-slate-700">The checklist and the history could not be read.</p>
+      <div className={`${CARD} px-5 py-8 text-center`}>
+        <LoadFailed what="the checklist and the history" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
       </div>
     );
 
-  const done = log.checklist.filter((i) => i.doneAt).length;
   const setTick = async (step: string, on: boolean) => {
     try {
       await tick.mutateAsync({ step, done: on });
@@ -73,28 +84,37 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
     }
   };
   const changedMeanwhile = noteChangedMeanwhile(editor, stored);
-  const closedHint = closed ? "The service is closed: nothing changes until a manager reopens it." : "";
+  const { readOnly, hint: readOnlyHint } = logEditing(service, serviceLoading);
 
   return (
     <div className="flex flex-col gap-4">
+      {refreshFailed && <RefreshFailed boxed what="checklist and history" onRetry={refetch} />}
+      {!service && !serviceLoading && (
+        <p className="m-0 flex flex-wrap items-center gap-3 text-[13px] text-red-600" role="alert">
+          <span>{readOnlyHint}</span>
+          <Button size="small" onClick={() => void onReadService()}>
+            Try again
+          </Button>
+        </p>
+      )}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 items-start">
-        <SectionCard title="Checklist" extra={<CountChip count={`${done} of ${log.checklist.length}`} />}>
+        <SectionCard title="Checklist" extra={<CountChip count={checklistCount(log.checklist)} />}>
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {log.checklist.map((item) => (
               <li key={item.step} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                <Checkbox checked={!!item.doneAt} disabled={closed || tick.isPending} onChange={(e) => void setTick(item.step, e.target.checked)}>
+                <Checkbox checked={!!item.doneAt} disabled={readOnly || tick.isPending} onChange={(e) => void setTick(item.step, e.target.checked)}>
                   <span className={item.doneAt ? "text-slate-900" : "text-slate-700"}>{item.step}</span>
                 </Checkbox>
                 {item.doneAt && (
                   <span className="text-[12px] text-slate-500">
-                    {item.doneByName || "Somebody"} · {formatDateTime(item.doneAt)}
+                    {item.doneByName || "Somebody"} · {businessDateTime(item.doneAt)}
                   </span>
                 )}
                 {item.offList && <span className="text-[12px] text-amber-700">no longer on the checklist</span>}
               </li>
             ))}
           </ul>
-          <p className={`${HINT} m-0 mt-3`}>{closedHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading, Settings."}</p>
+          <p className={`${HINT} m-0 mt-3`}>{readOnlyHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading, Settings."}</p>
         </SectionCard>
 
         <SectionCard title="Hand-over note">
@@ -105,7 +125,7 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
               rows={6}
               maxLength={NOTE_MAX}
               showCount
-              disabled={closed}
+              disabled={readOnly}
               placeholder="What whoever takes this box over needs to know: who was promised what, what is still open."
               value={text}
               onChange={(e) => setEditor((now) => ({ ...now, text: e.target.value }))}
@@ -115,23 +135,23 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
           {changedMeanwhile && (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
               <p className="m-0 font-medium">
-                {log.noteByName || "Somebody"} changed the note meanwhile{log.noteAt ? ` (${formatDateTime(log.noteAt)})` : ""}
+                {log.noteByName || "Somebody"} changed the note meanwhile{log.noteAt ? ` (${businessDateTime(log.noteAt)})` : ""}
                 {stored ? ". Their note:" : ", clearing it."}
               </p>
               {stored && <p className="m-0 mt-1 whitespace-pre-wrap text-slate-800">{stored}</p>}
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="small" disabled={closed} onClick={() => setEditor({ text: stored, startedFrom: stored })}>
+                <Button size="small" disabled={readOnly} onClick={() => setEditor({ text: stored, startedFrom: stored })}>
                   Use their note
                 </Button>
-                <Button size="small" disabled={closed} onClick={() => setEditor((now) => ({ ...now, startedFrom: stored }))}>
+                <Button size="small" disabled={readOnly} onClick={() => setEditor((now) => ({ ...now, startedFrom: stored }))}>
                   Keep mine, to save over theirs
                 </Button>
               </div>
             </div>
           )}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className={HINT}>{log.noteAt ? `Last written by ${log.noteByName || "somebody"} · ${formatDateTime(log.noteAt)}` : closedHint || "Nobody has written a note yet."}</span>
-            <Button type="primary" disabled={closed || text.trim() === stored} loading={note.isPending} onClick={saveNote}>
+            <span className={HINT}>{log.noteAt ? `Last written by ${log.noteByName || "somebody"} · ${businessDateTime(log.noteAt)}` : readOnlyHint || "Nobody has written a note yet."}</span>
+            <Button type="primary" disabled={readOnly || text.trim() === stored} loading={note.isPending} onClick={saveNote}>
               Save note
             </Button>
           </div>
@@ -150,7 +170,7 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
                 <span className="min-w-0 break-words text-[13px] text-slate-800 sm:flex-1">{entry.text}</span>
                 <span className="text-[12px] text-slate-500 tabular-nums sm:shrink-0 sm:whitespace-nowrap">
                   {entry.by ? `${entry.by} · ` : ""}
-                  {formatDateTime(entry.at)}
+                  {businessDateTime(entry.at)}
                 </span>
               </span>
             </li>

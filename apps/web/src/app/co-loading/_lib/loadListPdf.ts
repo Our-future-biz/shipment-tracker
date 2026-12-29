@@ -17,8 +17,8 @@ const LINE = "#cbd5e1";
 const HEAD = "#eef2ff";
 const UNICODE_FACE = "DejaVuSans";
 
-/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. The shipment's holds the longest job number on one line, the marks' the longest word ("Temperature"). */
-export const WIDTHS = [8, 32, 21, 26, 26, 10, 16, 17, 17, 22, 20, 14, 25, 23] as const;
+/** Column widths in mm, in the order of LOAD_LIST_COLUMNS; they add up to the page's width. The shipment's holds the longest job number on one line, the marks' the longest word ("Temperature"), the volume's a total of over a thousand cbm. */
+export const WIDTHS = [8, 32, 21, 25, 26, 10, 16, 17, 18, 22, 20, 14, 25, 23] as const;
 const RIGHT = new Set([0, 5, 7, 8]);
 
 export interface PdfFonts {
@@ -106,6 +106,9 @@ export function cellLines(lines: readonly string[], max = MAX_LINES): string[] {
   return lines.length <= max ? [...lines] : [...lines.slice(0, max - 1), CUT_MARK];
 }
 
+/** A volume to the third decimal the CSV file has too, so the printed rows add up to the printed total. */
+const volumeText = (cbm: number) => cbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+
 const cellsOf = (r: LoadListRow): string[] => [
   String(r.no),
   r.jobNumber,
@@ -115,7 +118,7 @@ const cellsOf = (r: LoadListRow): string[] => [
   r.colli > 0 ? r.colli.toLocaleString("en-US") : "",
   r.packages,
   r.weightKg > 0 ? r.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }) : "",
-  r.volumeCbm > 0 ? r.volumeCbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "",
+  r.volumeCbm > 0 ? volumeText(r.volumeCbm) : "",
   r.cargo,
   r.hsCode,
   r.freight,
@@ -213,40 +216,29 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   list.rows.forEach((r) => drawRow(cellsOf(r)));
   const t = list.totals;
   drawRow(
-    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", t.colli.toLocaleString("en-US"), "", t.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }), t.volumeCbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "", "", "", "", ""],
+    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", t.colli.toLocaleString("en-US"), "", t.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }), volumeText(t.volumeCbm), "", "", "", "", ""],
     true,
   );
-  if (list.cancelled > 0) {
-    font("normal", 7.5, MUTED);
-    doc.text(clean(`${list.cancelled} cancelled ${list.cancelled === 1 ? "shipment is" : "shipments are"} linked to the sailing and left off this list.`), MARGIN, y + 5);
-    y += 6;
-  }
-  // Left behind: named, so nobody looks for them in the box.
-  if (list.shortShipped.length > 0) {
-    font("normal", 7.5, MUTED);
-    const lines = doc.splitTextToSize(clean(`Short-shipped, not on this list: ${list.shortShipped.join(", ")}.`), PAGE_W - 2 * MARGIN) as string[];
-    doc.text(lines, MARGIN, y + 5);
-    y += 2 + 4 * lines.length;
-  }
-  // On the Master Job but not linked to the sailing: named, never left off unsaid (Test Council S2-06).
-  if (list.notLinked.length > 0) {
-    font("normal", 7.5, MUTED);
-    const lines = doc.splitTextToSize(clean(notLinkedWords(list.notLinked)), PAGE_W - 2 * MARGIN) as string[];
-    doc.text(lines, MARGIN, y + 5);
-    y += 2 + 4 * lines.length;
-  }
-  // What its shipments still lack, named: an empty cell alone would pass unseen (COL-2508).
-  if (list.lacking.length > 0) {
-    font("bold", 7.5);
-    const lines = doc.splitTextToSize(clean(lackingWords(list.lacking)), PAGE_W - 2 * MARGIN) as string[];
-    // A long one starts a new page, never runs off the foot of this one.
+  // A note under the table, in the font set for it.
+  const note = (words: string) => {
+    const lines = doc.splitTextToSize(clean(words), PAGE_W - 2 * MARGIN) as string[];
+    // One with no room left starts a new page, never runs over the foot of this one.
     if (y + 5 + 4 * lines.length > PAGE_H - 12) {
       doc.addPage();
       y = MARGIN;
     }
     doc.text(lines, MARGIN, y + 5);
     y += 2 + 4 * lines.length;
-  }
+  };
+  font("normal", 7.5, MUTED);
+  if (list.cancelled > 0) note(`${list.cancelled} cancelled ${list.cancelled === 1 ? "shipment is" : "shipments are"} linked to the sailing and left off this list.`);
+  // Left behind: named, so nobody looks for them in the box.
+  if (list.shortShipped.length > 0) note(`Short-shipped, not on this list: ${list.shortShipped.join(", ")}.`);
+  // On the Master Job but not linked to the sailing: named, never left off unsaid (Test Council S2-06).
+  if (list.notLinked.length > 0) note(notLinkedWords(list.notLinked));
+  // What its shipments still lack, named: an empty cell alone would pass unseen (COL-2508).
+  font("bold", 7.5);
+  if (list.lacking.length > 0) note(lackingWords(list.lacking));
 
   // ── Room to sign, kept together ──
   if (y + 22 > PAGE_H - 12) {
@@ -275,12 +267,16 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   return doc;
 }
 
-/** Makes the load list's PDF in the browser and hands it to the user as a download. Without the font files it is still made, in Helvetica. */
-export async function downloadLoadListPdf(list: LoadList | readonly LoadList[], fileName?: string): Promise<void> {
+/** What a download's message adds when the PDF was made without the font files. */
+export const NO_FONT_WORDS = "The font could not be loaded, so accents are missing in the PDF. Download it again for the accents.";
+
+/** Makes the load list's PDF in the browser and hands it to the user as a download. Without the font files it is still made, in Helvetica; false then, for the message to say so (NO_FONT_WORDS). */
+export async function downloadLoadListPdf(list: LoadList | readonly LoadList[], fileName?: string): Promise<boolean> {
   const fonts = await Promise.all([fontFile("/fonts/DejaVuSans.ttf"), fontFile("/fonts/DejaVuSans-Bold.ttf")]).then(
     ([regular, bold]) => ({ regular, bold }),
     () => undefined,
   );
   const first = Array.isArray(list) ? (list as readonly LoadList[])[0] : (list as LoadList);
   buildLoadListPdf(list, fonts).save(fileName ?? `${loadListFileName(first?.title ?? "Load list")}.pdf`);
+  return !!fonts;
 }

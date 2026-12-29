@@ -70,7 +70,7 @@ const boxCosts = vi.hoisted(() => {
   };
 });
 const told = vi.hoisted(() => ({ log: { noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
-const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), post: vi.fn() }));
+const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), usersWithRoles: vi.fn(async () => [] as { id: string; email: string; displayName: string; role: string }[]), post: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalCoLoadingMoney: vi.fn(), _internalCoLoadingMasterJobLines: vi.fn() }));
@@ -82,7 +82,7 @@ vi.mock("~encore/clients", () => ({ fx, invoicing, customers }));
 vi.mock("../../lib/userName", () => names);
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo, SailingChangedMeanwhile: meanwhile.SailingChangedMeanwhile }));
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
-vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users }));
+vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, companyUsersWithRoles: chat.usersWithRoles }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: told.log }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: told.notices }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
@@ -468,6 +468,20 @@ describe("setting a container's box costs", () => {
     expect(boxCosts.repo.save.mock.calls.at(-1)![7]).toBe("Carrier's final invoice");
   });
 
+  it("is refused, judged under the lock, when a cost with an amount is left out of what was sent (CO31-2262)", async () => {
+    const changed = [{ old: { kind: "origin", amount: 100, currency: "EUR", note: "" }, next: { kind: "origin", amount: null, currency: "EUR", note: "" } }];
+    boxCosts.repo.save.mockImplementation(async (...args: unknown[]) => (args[8] as (stage: string, changed: object[]) => void)("open", changed));
+    await expect(service.saveBoxCosts(SAILING, 1, lines, null, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("Origin Costs has an amount and was left out. Nothing was saved") });
+    await service.saveBoxCosts(SAILING, 1, [...lines, { kind: "origin", amount: null, currency: "EUR", note: "" }], null, MANAGER);
+  });
+
+  it("marks a change the service's default wrote, and no other (CO31-2214)", async () => {
+    const change = (more = {}) => ({ id: "c", containerNo: 1, kind: "ocean", oldAmount: null, oldCurrency: "EUR", oldNote: "", newAmount: "1000.00", newCurrency: "EUR", newNote: "", reason: "", changedById: null as string | null, changedByName: "Service default", changedAt: new Date("2026-11-25T09:00:00Z"), ...more });
+    boxCosts.repo.changes.mockResolvedValueOnce([change(), change({ changedById: "u-1", changedByName: "Eva" }), change({ changedByName: "" })]);
+    const list = await service.boxCostChanges(SAILING, COMPANY);
+    expect(list.map((c) => c.serviceDefault)).toEqual([true, undefined, undefined]);
+  });
+
   it("is refused for a container the sailing does not have, and for a wrong amount: nothing is written", async () => {
     await expect(service.saveBoxCosts(SAILING, 2, lines, shown, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.saveBoxCosts(SAILING, 1, [{ kind: "ocean", amount: -1, currency: "EUR", note: "" }], shown, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
@@ -657,6 +671,15 @@ describe("\"Edit sailing\" once a container has box costs", () => {
     expect(written).toEqual([]);
   });
 
+  it("refuses a manager who takes off a container that got costs after the dialog was opened, and takes it off once shown", async () => {
+    locked = { row: sailing({ containerCount: 2 }), costed: [2] };
+    const shown = { vessel: "WEEK 51", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: null, departureDate: null };
+    await expect(service.setDetails(SAILING, details({ containerCount: 1 }), MANAGER, { ...shown, costedContainers: [] })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("Container 2 got box costs while this dialog was open.") });
+    expect(written).toEqual([]);
+    await service.setDetails(SAILING, details({ containerCount: 1 }), MANAGER, { ...shown, costedContainers: [2] });
+    expect(written).toHaveLength(1);
+  });
+
   it("looks up who edits before anything is written: a failed lookup leaves the sailing as it was", async () => {
     names.userNameOf.mockRejectedValueOnce(Object.assign(new Error("auth down"), { code: "unavailable" }));
     await expect(service.setDetails(SAILING, details({ containerCount: 2 }), MANAGER)).rejects.toMatchObject({ code: "unavailable" });
@@ -783,6 +806,16 @@ describe("linking shipments to a sailing", () => {
     expect(kept).toEqual([]);
     await service.linkShipments(SAILING, ids, USER, "Late booking");
     expect(kept).toEqual(["Late booking"]);
+  });
+
+  it("asks one that left for the mark before the reason, read so before or only under the lock", async () => {
+    locked = sailing({ stage: "departed" });
+    const [before, after] = [{ stage: "departed" }, { stage: "open" }].map((more) => {
+      repo.get.mockResolvedValue(sailing(more));
+      return service.linkShipments(SAILING, ids, USER).catch((err: Error) => err.message);
+    });
+    expect(await before).toContain("This sailing has left: say whether");
+    expect(await after).toBe(await before);
   });
 
   it("is not found when the sailing was removed by the time it is locked: nothing is linked", async () => {
@@ -1044,9 +1077,9 @@ describe("the rates of the service's sailings", () => {
 
 describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
   // The repository hands the judge what the sailing holds under its lock.
-  const holding = (linkedShipments: number, costed: number[], masterJob: string | null = null) =>
-    repo.removeJudged.mockImplementation(async (_id: string, _c: string, judge: (linked: number, costed: number[], masterJob: string | null) => void) => {
-      judge(linkedShipments, costed, masterJob);
+  const holding = (linkedShipments: number, costed: number[], masterJob: string | null = null, cancelled = 0) =>
+    repo.removeJudged.mockImplementation(async (_id: string, _c: string, judge: (linked: number, costed: number[], masterJob: string | null, cancelled: number) => void) => {
+      judge(linkedShipments, costed, masterJob, cancelled);
       return true;
     });
 
@@ -1066,6 +1099,11 @@ describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
     await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has 2 shipments linked: move or remove them first." });
     holding(0, [1]);
     await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has box costs: clear them first." });
+  });
+
+  it("says that what still holds it is a cancelled shipment", async () => {
+    holding(1, [], null, 1);
+    await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing still has 1 cancelled shipment linked: move or remove it on Linked shipments first." });
   });
 
   it("refuses while it has a Master Job", async () => {
@@ -1392,6 +1430,19 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
       expect(chat.post).toHaveBeenCalledTimes(1);
     });
 
+    it("tells the admins as well as the managers once the box has sailed, and no other user (CO31-1919)", async () => {
+      repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+      repo.boxShipments.mockResolvedValue([dg()]);
+      repo.claimDangerousNotice.mockResolvedValue(true);
+      const user = (id: string, role: string) => ({ id, email: `${id}@x.cz`, displayName: id, role });
+      chat.usersWithRoles.mockResolvedValueOnce([user("u-manager", "manager"), user("u-admin", "admin"), user("u-plain", "user"), user("u-floor", "warehouse")]);
+      await service.cargoChanged(A, COMPANY, OTHER_USER);
+      const [, posted] = chat.post.mock.calls[0] as unknown as [string, { mentionedUserIds: string[] }];
+      expect(posted.mentionedUserIds).toEqual(expect.arrayContaining(["u-manager", "u-admin"]));
+      expect(posted.mentionedUserIds).not.toContain("u-plain");
+      expect(posted.mentionedUserIds).not.toContain("u-floor");
+    });
+
     it("tells nothing for one dangerous when it was linked, one whose link remembers nothing, or a cancelled one", async () => {
       for (const quiet of [dg({ dangerousAtLink: true }), dg({ dangerousAtLink: null }), dg({ status: "Cancelled Shipment" }), shipment({ id: A, dangerousAtLink: false })]) {
         repo.boxShipments.mockResolvedValue([quiet]);
@@ -1516,6 +1567,8 @@ describe("a service's money settings on its sailings (Council Outlay 14, B4)", (
     expect(boxCosts.repo.save).toHaveBeenCalledTimes(2);
     // Set by nobody: the service gave them, so they lock neither Edit sailing nor a removal (coLoadingBoxCost.repository costedContainers).
     expect(boxCosts.repo.save).toHaveBeenCalledWith(SAILING, COMPANY, 1, expect.arrayContaining([expect.objectContaining({ kind: "ocean", amount: 2100, currency: "USD", note: "Service default" }), expect.objectContaining({ kind: "destination", note: "terminal" })]), null, { id: null, name: "Service default" });
+    // A cost the service has no amount for is not called its default.
+    expect(boxCosts.repo.save.mock.calls[0]![3]).toContainEqual({ kind: "origin", amount: null, currency: "EUR", note: "" });
     expect(boxCosts.repo.save).toHaveBeenCalledWith(SAILING, COMPANY, 2, expect.anything(), null, expect.anything());
   });
 
@@ -1585,6 +1638,10 @@ describe("the box's \"told that it is over\" mark follows every change of the bo
     await service.shipmentDeleted(A, COMPANY, "u-user");
     expect(repo.dropDeletedShipment).toHaveBeenCalledWith(A, COMPANY, { id: "u-user", name: "Jana Nová" });
     expect(repo.setOverNotified).toHaveBeenCalledWith(SAILING, COMPANY, false);
+    // The name of who deleted it cannot be read: the link is dropped all the same, without it.
+    names.userNameOf.mockRejectedValueOnce(new Error("auth is down"));
+    await service.shipmentDeleted(A, COMPANY, "u-user");
+    expect(repo.dropDeletedShipment).toHaveBeenLastCalledWith(A, COMPANY, { id: "u-user", name: "" });
     // A shipment on no sailing leaves no box.
     vi.clearAllMocks();
     repo.dropDeletedShipment.mockResolvedValue(null);
@@ -1999,6 +2056,18 @@ describe("the month view, the accrual list and the screening mark: what is read 
       totalToAccrueCzk: 75000,
       totalToAccrueByCurrency: [{ currency: "EUR", amount: 3000 }],
     });
+  });
+
+  it("says when one of the month's reads was cut at its limit, and nothing when all were read (CO31-2420)", async () => {
+    repo.departedBetween.mockResolvedValue([]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map());
+    expect(await service.accruals("2026-10", COMPANY)).not.toHaveProperty("notAllRead");
+    const full = Array.from({ length: 2000 }, (_, i) => sailing({ id: `55555555-5555-4555-8555-${String(i).padStart(12, "0")}`, vessel: `W${i}`, departureDate: "2026-12-10" }));
+    repo.departedBetween.mockResolvedValue(full);
+    expect((await service.accruals("2026-10", COMPANY)).notAllRead).toBe(true);
+    repo.departedBetween.mockResolvedValue([]);
+    repo.leftWithoutDate.mockResolvedValueOnce(full.map((s) => ({ ...s, departureDate: null, stage: "departed" })));
+    expect((await service.accruals("2026-10", COMPANY)).notAllRead).toBe(true);
   });
 
   it("looks back only as far as a full read of earlier departures reaches, never a part of a day, and counts the older ones (Review money M3)", async () => {

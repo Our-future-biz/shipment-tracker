@@ -561,7 +561,7 @@ describe("creating a master job for chosen shipments", () => {
       loadType: "Consolidation",
       pol: "CNNGB",
       pod: "DEHAM",
-    });
+    }, undefined);
     expect(reused).toBe(false);
     expect(masterJob.mczNumber).toBe("MCZCONSOL00000009");
     // Nothing is written onto the houses by the create: they are linked afterwards.
@@ -613,7 +613,14 @@ describe("creating a master job for chosen shipments", () => {
   it("is empty without shipments, as before", async () => {
     repo.liveShipmentsByIds = vi.fn(async () => []);
     await masterJobService.create(COMPANY, USER);
-    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {});
+    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, undefined);
+  });
+
+  it("is made in the caller's transaction where one is given", async () => {
+    repo.liveShipmentsByIds = vi.fn(async () => []);
+    const tx = { name: "the sailing's transaction" };
+    await masterJobService.create(COMPANY, USER, [], {}, {}, tx as never);
+    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, tx);
   });
 });
 

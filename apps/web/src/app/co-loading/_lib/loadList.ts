@@ -203,7 +203,7 @@ export function loadListCells(list: LoadList): string[][] {
     [],
     [...LOAD_LIST_COLUMNS],
     ...list.rows.map((r) => [String(r.no), r.jobNumber, r.houseBol, r.shipper, r.consignee, n(r.colli), r.packages, n(r.weightKg), n(r.volumeCbm), r.cargo, r.hsCode, r.freight, r.marks.join("; "), r.delivery]),
-    ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", csvNumber(list.totals.weightKg), csvNumber(list.totals.volumeCbm), "", "", ""],
+    ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", csvNumber(list.totals.weightKg), csvNumber(list.totals.volumeCbm), "", "", "", "", ""],
     ...(list.cancelled > 0 ? [["", `${list.cancelled} cancelled, not on the list`]] : []),
     ...(list.shortShipped.length > 0 ? [["", `Short-shipped, not on the list: ${list.shortShipped.join(", ")}`]] : []),
     ...(list.notLinked.length > 0 ? [["", notLinkedWords(list.notLinked)]] : []),
@@ -334,6 +334,24 @@ export function manifestsOf(
     );
   }
   return lists;
+}
+
+/**
+ * What each shipment, by job number, still lacks on the manifests; [] when it is ready on all of them. One on several
+ * containers is judged by each container's own part: what only some of them lack names the container ("Colli on MSCU6119027 · 40' HC").
+ */
+export function manifestMissingOf(lists: readonly LoadList[]): Map<string, string[]> {
+  const lines = new Map<string, { container: string; missing: string[] }[]>();
+  for (const list of lists) {
+    const container = list.facts.find(([label]) => label === "Container")?.[1] ?? "";
+    for (const r of list.rows) lines.set(r.jobNumber, [...(lines.get(r.jobNumber) ?? []), { container, missing: r.missing }]);
+  }
+  return new Map(
+    [...lines].map(([jobNumber, on]) => {
+      const lacked = [...new Set(on.flatMap((l) => l.missing))];
+      return [jobNumber, lacked.flatMap((what) => (on.every((l) => l.missing.includes(what)) ? [what] : on.filter((l) => l.missing.includes(what)).map((l) => `${what} on ${l.container}`)))];
+    }),
+  );
 }
 
 /** Every manifest's cells one after another, a blank row between, for one spreadsheet. */

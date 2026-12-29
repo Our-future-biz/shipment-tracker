@@ -94,25 +94,44 @@ export interface MeasuredLine {
   text: string;
   /** Beyond the tolerance of the declared figure. */
   over: boolean;
+  /** Why it is marked, on hover; none when it is not. */
+  hint?: string;
 }
 
-/** The warehouse's measured figures in words, against the declared ones (each figure 0 = not declared). */
-export function measuredLines(s: Pick<ShipmentWarehouseState, "measured">, declared: { weightKg: number; volumeCbm: number }, tolerancePct: number): MeasuredLine[] {
+const BILLED = "off the declared figure — the co-loader bills what was measured";
+
+/**
+ * The warehouse's measured figures in words, against the declared ones (each figure 0 = not declared). A re-weigh stands
+ * as the warehouse judged it that day, by that day's tolerance, which may be another by now and is not named. Once the
+ * shipment's Total Weight (`totalKg`, what the warehouse compares with) is another than then, it is compared again here,
+ * by today's tolerance; the warehouse's own record stays as it is.
+ */
+export function measuredLines(s: Pick<ShipmentWarehouseState, "measured">, declared: { weightKg: number; volumeCbm: number; totalKg?: number }, tolerancePct: number): MeasuredLine[] {
   const m = s.measured;
   if (!m) return [];
+  const beyond = (p: number | null): Pick<MeasuredLine, "over" | "hint"> =>
+    p !== null && Math.abs(p) > tolerancePct / 100 + 1e-9 ? { over: true, hint: `More than the warehouse's ${tolerancePct} % tolerance ${BILLED}` } : { over: false };
   const out: MeasuredLine[] = [];
   if (m.weighedKg !== null && m.weighedKg > 0) {
-    out.push({ text: `Weighed ${kg(m.weighedKg)}${m.weighedVariancePct !== null ? ` (${pct(m.weighedVariancePct)})` : ""}`, over: m.weighedFlagged });
+    const then = m.weighedVariancePct;
+    const now = declared.totalKg ? (m.weighedKg - declared.totalKg) / declared.totalKg : null;
+    // The stored difference is kept to 4 decimals: a smaller step is its rounding, no corrected weight.
+    const corrected = now !== null && (then === null || Math.abs(now - then) > 1e-4);
+    const p = corrected ? now : then;
+    out.push({
+      text: `Weighed ${kg(m.weighedKg)}${p !== null ? ` (${pct(p)})` : ""}`,
+      ...(corrected ? beyond(now) : m.weighedFlagged ? { over: true, hint: `More than the warehouse's tolerance on the day it was weighed ${BILLED}` } : { over: false }),
+    });
   }
   const r = m.remeasured;
   // Its measured weight, where no weighbridge figure stands above: a difference in the weight alone is marked too (COL-1067).
   if (r && r.kg > 0 && !(m.weighedKg !== null && m.weighedKg > 0)) {
     const p = declared.weightKg > 0 ? (r.kg - declared.weightKg) / declared.weightKg : null;
-    out.push({ text: `Measured ${kg(r.kg)}${p !== null ? ` (${pct(p)})` : ""}`, over: p !== null && Math.abs(p) > tolerancePct / 100 + 1e-9 });
+    out.push({ text: `Measured ${kg(r.kg)}${p !== null ? ` (${pct(p)})` : ""}`, ...beyond(p) });
   }
   if (r && r.cbm > 0) {
     const p = declared.volumeCbm > 0 ? (r.cbm - declared.volumeCbm) / declared.volumeCbm : null;
-    out.push({ text: `Measured ${cbm(r.cbm)}${p !== null ? ` (${pct(p)})` : ""}`, over: p !== null && Math.abs(p) > tolerancePct / 100 + 1e-9 });
+    out.push({ text: `Measured ${cbm(r.cbm)}${p !== null ? ` (${pct(p)})` : ""}`, ...beyond(p) });
   }
   return out;
 }

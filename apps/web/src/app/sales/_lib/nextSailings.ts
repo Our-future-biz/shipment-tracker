@@ -59,7 +59,7 @@ export function nextSailingsEmpty(picked: string | undefined, answer: NextSailin
   }
   if (!answer || answer.serviceId !== picked) return { text: "This service's next sailings show once the quote is saved.", alert: false };
   if (answer.state === "unavailable") return { text: "The sailings of this service could not be read just now. Open the quote again in a moment to see them.", alert: true };
-  if (answer.state === "gone") return { text: "This service is closed or no longer exists: pick another to see sailings.", alert: false };
+  if (answer.state === "gone") return { text: "This service is closed, no longer for Sea LCL or no longer exists: pick another to see sailings.", alert: false };
   return answer.sailings.length === 0 ? { text: "This service has no sailing still to come. Create the next one in Co-Loading.", alert: false } : null;
 }
 

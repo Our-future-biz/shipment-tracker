@@ -38,8 +38,8 @@ class CoLoadingNoticesService {
     return { told: notices.map((n) => ({ shipmentId: n.shipmentId, toldAt: n.createdAt, toldByName: n.toldById ? (names.get(n.toldById) ?? "") : "", channel: n.channel })), latest };
   }
 
-  /** The lists as they stand, with the latest notice of each kind each shipment had when they were read. */
-  private async read(sailing: { id: string; stage: string }, companyId: string): Promise<{ notices: SailingCustomerNotices; latest: Record<"sailed" | "rolled", Map<string, string>> }> {
+  /** The lists as they stand, with the latest notice of each kind each shipment had when they were read, and the sailing's links they were read from. */
+  private async read(sailing: { id: string; stage: string }, companyId: string): Promise<{ notices: SailingCustomerNotices; latest: Record<"sailed" | "rolled", Map<string, string>>; links: { shipmentId: string; jobNumber: string }[] }> {
     const links = (await logRepo.noticeLinks(sailing.id, companyId)).map((l) => ({ ...l, movedTo: [l.movedToVessel, l.movedToVoyage].filter(Boolean).join(" ") }));
     const ids = [...new Set(links.map((l) => l.shipmentId))];
     const [sailed, rolled] = await Promise.all([this.told(ids, "sailed", companyId), this.told(ids, "rolled", companyId)]);
@@ -51,6 +51,7 @@ class CoLoadingNoticesService {
         rolled: rolledRows(links, rolled.told, CANCELLED_STATUS),
       },
       latest: { sailed: sailed.latest, rolled: rolled.latest },
+      links,
     };
   }
 
@@ -75,11 +76,11 @@ class CoLoadingNoticesService {
     const note = (input.note ?? "").trim();
     if (note.length > NOTICE_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${NOTICE_NOTE_MAX} characters.`);
     const sailing = await this.sailing(id, actor.companyID);
-    const { notices: now, latest } = await this.read(sailing, actor.companyID);
+    const { notices: now, latest, links } = await this.read(sailing, actor.companyID);
     if (input.kind === "sailed" && !now.hasSailed) throw APIError.failedPrecondition("This sailing is not set to Departed yet: set its stage first.");
     const rows = input.kind === "sailed" ? now.sailed : now.rolled;
     const asked = [...new Set(input.shipmentIds)];
-    const refusal = recordRefusal(asked, rows, input.kind);
+    const refusal = recordRefusal(asked, rows, input.kind, links);
     if (refusal) throw APIError.invalidArgument(refusal);
     const ids = input.kind === "rolled" ? asked.filter((id) => !rows.find((r) => r.shipmentId === id)?.told) : asked;
     if (ids.length === 0) return { ...now, recorded: 0 };

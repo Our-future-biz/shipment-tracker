@@ -2,18 +2,21 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { useSailingScreening, useSailingScreeningRecord } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { BTN, HINT, LINK, REF, TD, TH } from "@/styles/ui";
+import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { RecordScreeningModal } from "../../customers/_components/RecordScreeningModal";
 import { SCREENING_STATE_LABEL, SCREENING_STATE_TONE } from "../../customers/_lib/screening";
-import { isTypedParty, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
+import { isTypedParty, ownReadFailed, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
 import { canManageServices } from "../_lib/services";
+import { RefreshFailed } from "./ReadFailed";
 
 type Party = interfaces.ScreenedParty;
 
@@ -28,7 +31,7 @@ type Party = interfaces.ScreenedParty;
 // match is for this sailing's shipments only: the next shipment of the name keeps the match until a
 // manager clears it there too (Review 2, R2-M1).
 export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
-  const { screening, isLoading, isError, isFetching, refetch } = useSailingScreening(sailingId);
+  const { screening, isLoading, isError, error, isFetching, refetch } = useSailingScreening(sailingId);
   const record = useSailingScreeningRecord(sailingId);
   const { user } = useAuth();
   // The same managers the server lets set a party that matched back to clear (lib/salesPolicy canManageSales).
@@ -38,6 +41,35 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   const [screeningOf, setScreeningOf] = useState<Party | null>(null);
   if (isLoading) return null;
   const view = screeningView(screening, isError);
+  const dialog = typedScreeningDialog(screeningOf);
+  // Under one key wherever the card shows it, so what is typed stays when the table is not read meanwhile.
+  const recordDialog = (
+    <RecordScreeningModal
+      key="record"
+      open={screeningOf !== null}
+      onClose={() => setScreeningOf(null)}
+      title={dialog?.title ?? ""}
+      subtitle={dialog?.subtitle ?? ""}
+      current={dialog?.current ?? ""}
+      isManager={isManager}
+      initialLists={dialog?.lists}
+      saving={record.isPending}
+      onRecord={async (params) => {
+        if (!screeningOf) return;
+        await record.mutateAsync(typedScreeningRequest(screeningOf, params));
+        message.success(`Screening of ${screeningOf.name} recorded`);
+      }}
+    />
+  );
+  // The sailing's own read failed: the Customer Database was not the one that did not answer.
+  if (view === "unread" && ownReadFailed(screening, isError))
+    return (
+      <SectionCard title="Sanctions screening">
+        <LoadFailed what="the parties' screening" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
+        <p className="m-0 mt-1.5 text-[13px] text-slate-700">A party that matched may be in this box.</p>
+        {recordDialog}
+      </SectionCard>
+    );
   if (!screening || view === "unread") {
     // Not read: nothing is known of the Customer Database's companies, which is not "all clear" (Test
     // Council S2-15). A match recorded here for a typed name is known all the same, and is named.
@@ -49,6 +81,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
           The parties&apos; screening could not be read from the Customer Database: a party that matched there may be in this box. Try again later.
         </p>
         {matched && <p className="m-0 mt-1.5 text-[13px] text-red-700">{matched}</p>}
+        {recordDialog}
       </SectionCard>
     );
   }
@@ -56,7 +89,6 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   const open = screening.parties.filter((p) => p.state !== "clear");
   const clear = screening.parties.filter((p) => p.state === "clear");
   const shown = showClear ? screening.parties : open;
-  const dialog = typedScreeningDialog(screeningOf);
 
   return (
     <SectionCard
@@ -73,14 +105,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
       bodyClassName="p-0"
     >
       {/* A refresh that failed: the table below is the last one read, and that is said. */}
-      {view === "stale" && !isFetching && (
-        <p className="m-0 flex flex-wrap items-center gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700" role="alert">
-          <span>The screening could not be refreshed: what is shown below may be out of date.</span>
-          <button type="button" className={BTN} onClick={() => void refetch()}>
-            Try again
-          </button>
-        </p>
-      )}
+      {view === "stale" && !isFetching && <RefreshFailed what="screening" onRetry={refetch} />}
       {open.length === 0 && !showClear ? (
         <p className="m-0 px-4 py-3 text-[13px] text-slate-700">
           All {clear.length === 1 ? "1 party" : `${clear.length} parties`} of this box are screened and clear.
@@ -114,7 +139,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
                   <td className={`${TD} ${REF}`}>{p.jobNumbers.join(", ")}</td>
                   <td className={TD}>
                     <Pill tone={SCREENING_STATE_TONE[p.state]}>{SCREENING_STATE_LABEL[p.state]}</Pill>
-                    {p.screenedAt && <span className="ml-1.5 text-[11px] text-slate-400">{formatDate(p.screenedAt.slice(0, 10))}</span>}
+                    {p.screenedAt && <span className="ml-1.5 text-[11px] text-slate-400">{formatDate(businessDayOf(p.screenedAt))}</span>}
                     {p.changedSince && <span className="block text-[11px] text-amber-700">Its name, VAT number or country changed since it was screened</span>}
                     {isTypedParty(p) && <TypedRecord party={p} onRecord={() => setScreeningOf(p)} />}
                   </td>
@@ -143,21 +168,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
           </>
         )}
       </p>
-      <RecordScreeningModal
-        open={screeningOf !== null}
-        onClose={() => setScreeningOf(null)}
-        title={dialog?.title ?? ""}
-        subtitle={dialog?.subtitle ?? ""}
-        current={dialog?.current ?? ""}
-        isManager={isManager}
-        initialLists={dialog?.lists}
-        saving={record.isPending}
-        onRecord={async (params) => {
-          if (!screeningOf) return;
-          await record.mutateAsync(typedScreeningRequest(screeningOf, params));
-          message.success(`Screening of ${screeningOf.name} recorded`);
-        }}
-      />
+      {recordDialog}
     </SectionCard>
   );
 }

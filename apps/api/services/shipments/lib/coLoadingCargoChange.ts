@@ -60,9 +60,11 @@ export function overByHand(
 export function overWords(box: { volume: Meter; weight: Meter }): string {
   const over = (m: Meter) => m !== null && (m.state === "over" || m.state === "beyond");
   const n = (v: number, decimals: number) => v.toLocaleString("en-US", { maximumFractionDigits: decimals });
+  // A hair over the limit takes the decimals the box counts to: "64.915 of 64.9", never "64.9 of 64.9" (CO31-3194).
+  const of = (m: NonNullable<Meter>, shown: number, counted: number) => `${n(m.used, n(m.used, shown) === n(m.limit, shown) ? counted : shown)} of ${n(m.limit, shown)}`;
   return [
-    over(box.volume) ? `volume ${n(box.volume!.used, 1)} of ${n(box.volume!.limit, 1)} cbm` : "",
-    over(box.weight) ? `weight ${n(box.weight!.used, 0)} of ${n(box.weight!.limit, 0)} kg` : "",
+    over(box.volume) ? `volume ${of(box.volume!, 1, 3)} cbm` : "",
+    over(box.weight) ? `weight ${of(box.weight!, 0, 1)} kg` : "",
   ]
     .filter(Boolean)
     .join(", ");

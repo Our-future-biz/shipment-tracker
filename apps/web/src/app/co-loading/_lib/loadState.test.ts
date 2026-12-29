@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { CANCELLED_STATUS } from "@/lib/enums";
 import {
   departureChecks,
   departureMarksWords,
   linkWords,
   markWords,
   departurePlan,
+  setBackAtd,
   offSailingWords,
   shortShippedAsks,
   shortShippedWords,
+  markTargets,
   type DepartureChoices,
   type DepartureRead,
   departureAsks,
@@ -249,6 +252,8 @@ describe("a screening match aboard (Test Council S2-Q2 (b))", () => {
 
   it("greys closing for cargo and leaving for a plain user, and asks a manager why", () => {
     expect(stagePick({ stage: "open" }, "closed", user)).toEqual({ kind: "denied", why: "A party on this sailing matched in sanctions screening: only a manager sets it to Closed for cargo, with the reason." });
+    // Several parties: how many, as the server's refusal says.
+    expect(stagePick({ stage: "open" }, "closed", { ...user, screeningHits: 3 })).toEqual({ kind: "denied", why: "3 parties on this sailing matched in sanctions screening: only a manager sets it to Closed for cargo, with the reason." });
     expect(stagePick({ stage: "closed" }, "departed", user)).toMatchObject({ kind: "denied" });
     expect(stagePick({ stage: "open" }, "closed", { ...user, isManager: true })).toEqual({ kind: "reason" });
     // Leaving asks in Departed's own dialog, with the reason there.
@@ -321,9 +326,47 @@ describe("Departed's dialog, worked out (Review R1-M2, R1-m2, R1-m10; Test Counc
       { shipmentId: "a", jobNumber: "J-A", actualDeparture: "2026-11-18" },
       { shipmentId: "b", jobNumber: "J-B", actualDeparture: "2026-11-18" },
     ];
-    expect(plan(read({ recorded }), { atd: "" }).day).toBe("2026-11-18");
-    expect(plan(read(), { atd: "" }).day).toBe("2026-11-19");
+    expect(plan(read({ recorded }), { atd: null }).day).toBe("2026-11-18");
+    expect(plan(read(), { atd: null }).day).toBe("2026-11-19");
     expect(plan(read({ recorded }), { atd: "2026-11-21" }).day).toBe("2026-11-21");
+  });
+
+  it("keeps an emptied day empty, so Set asks for it, with no preview and nothing said to differ from it", () => {
+    const departure = read({ masterJob: { mczNumber: "MCZ1", actualDeparture: "2026-11-17" } });
+    const emptied = plan(departure, { atd: "" });
+    expect(emptied.day).toBe("");
+    expect(emptied.preview).toBeNull();
+    expect(departureChecks(emptied, { departure, weighed: null, isManager: false, marksReading: false, reading: false }).differing).toEqual([]);
+  });
+
+  it("holds Set while the dialog's own read is not there, but for a day typed by hand with the ATD not written", () => {
+    const waits = (more: Partial<DepartureChoices>) => departureChecks(plan(null, more), { departure: null, weighed: null, isManager: false, marksReading: false, reading: false }).setWaits;
+    expect(waits({})).toBe(true);
+    // The day offered may not be the one recorded: it is not known.
+    expect(waits({ atd: null, writeAtd: false })).toBe(true);
+    expect(waits({ writeAtd: false })).toBe(false);
+  });
+
+  it("says what a set-back clears, leaves a Short-shipped house's own ATD out of it, and waits until that is read", () => {
+    const recorded = [
+      { shipmentId: "a", jobNumber: "J-A", actualDeparture: "2026-11-19" },
+      { shipmentId: "b", jobNumber: "J-B", actualDeparture: "2026-11-18" },
+      { shipmentId: "s", jobNumber: "J-S", actualDeparture: "2026-11-19" },
+    ];
+    const departure = read({ masterJob: { mczNumber: "MCZ1", actualDeparture: "2026-11-19" }, recorded });
+    const back = (more: Partial<Parameters<typeof setBackAtd>[0]> = {}) => setBackAtd({ departureDate: "2026-11-19", departure, reading: false, failed: false, ...more });
+    expect(back()).toEqual({
+      toClear: ["Master Job MCZ1", "J-A"],
+      kept: "J-S: Short-shipped, it keeps its own dates on the Master Job. Clear the actual departure on the shipment yourself if it is wrong.",
+      line: null,
+      failed: false,
+      setWaits: false,
+    });
+    expect(back({ departure: read() })).toMatchObject({ toClear: [], kept: null, line: "No shipment carries the sailing's departure date as its actual departure.", setWaits: false });
+    expect(back({ reading: true })).toMatchObject({ toClear: [], line: "Reading what the Master Job and the shipments carry…", setWaits: true });
+    expect(back({ departure: null, failed: true })).toMatchObject({ toClear: [], line: null, failed: true, setWaits: true });
+    // No departure date: nothing to clear, so nothing to wait for.
+    expect(back({ departureDate: null, departure: null, reading: true })).toMatchObject({ toClear: [], setWaits: false });
   });
 
   it("warns of the houses the person may not change - never a manager - and offers to leave on one it would take off", () => {
@@ -360,6 +403,8 @@ describe("Departed's dialog, worked out (Review R1-M2, R1-m2, R1-m10; Test Counc
   it("says the box's marks only once they are read - never 'every shipment is marked' or '0 not marked' before", () => {
     expect(departureMarksWords(box, false)).toEqual({ subtitle: "1 shipment is not marked Loaded or Short-shipped yet.", now: "Now: 2 loaded · 0 short-shipped · 1 not marked." });
     expect(departureMarksWords(box.slice(0, 2), false).subtitle).toBe("Every shipment is marked Loaded or Short-shipped.");
+    // An empty box has nothing marked: said as empty.
+    expect(departureMarksWords([], false)).toEqual({ subtitle: "No shipment is in the box.", now: null });
     expect(departureMarksWords(null, false)).toEqual({ subtitle: "Reading the box's marks…", now: null });
     expect(departureMarksWords(null, true)).toEqual({ subtitle: "The box's marks could not be read: the server checks them when the stage is set.", now: null });
   });
@@ -395,7 +440,19 @@ describe("marking shipments Short-shipped (Test Council S1-01, Review R1-M1)", (
     expect(one.tick).toBe("Take it off this sailing's Master Job");
     expect(one.hint).toContain("takes back what the box gave it - its departure (ATD) too");
     expect(shortShippedWords({ several: true, masterJob: "MCZ1", failed: false }).subtitle).toBe("They are on the sailing's Master Job MCZ1.");
+    // Only some of them are on it.
+    const some = (count: number, of: number) => shortShippedWords({ several: true, masterJob: "MCZ1", failed: false, on: { count, of } }).subtitle;
+    expect(some(1, 2)).toBe("1 of the 2 is on the sailing's Master Job MCZ1.");
+    expect(some(2, 3)).toBe("2 of the 3 are on the sailing's Master Job MCZ1.");
+    expect(some(2, 2)).toBe("They are on the sailing's Master Job MCZ1.");
     expect(shortShippedWords({ several: false, masterJob: null, failed: false }).subtitle).toBe("The sailing's Master Job is still being read: it may be on it.");
     expect(shortShippedWords({ several: true, masterJob: null, failed: true })).toMatchObject({ subtitle: "The sailing's Master Job could not be read: they may be on it.", tick: "Take them off this sailing's Master Job" });
+  });
+
+  it("marks the ticked ones but for the cancelled, which are named", () => {
+    const linked = [{ id: "a", jobNumber: "CZ1", status: "Booked [IMP]" }, { id: "b", jobNumber: "CZ2", status: CANCELLED_STATUS }, { id: "c", jobNumber: "CZ3", status: CANCELLED_STATUS }];
+    expect(markTargets(["a"], linked)).toEqual({ ids: ["a"], leftOut: null });
+    expect(markTargets(["a", "b"], linked)).toEqual({ ids: ["a"], leftOut: "CZ2 is cancelled and was not marked." });
+    expect(markTargets(["b", "c"], linked)).toEqual({ ids: [], leftOut: "CZ2, CZ3 are cancelled and were not marked." });
   });
 });

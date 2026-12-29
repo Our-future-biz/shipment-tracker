@@ -18,6 +18,9 @@ import { dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNoti
 /** A meter turns "nearly full" from this share of its limit (decision D9: as Warehouse and Trucking). */
 export const NEARLY_FULL_PCT = 90;
 
+// The wordings before "Not stackable / Not overstowable"; rows written then may still carry one (as lib/coLoadingPlanCargo reads the old "Stackable").
+const NOT_STACKABLE_WORDS = [NOT_STACKABLE, "Not stackable", "Non-stackable", "Non-overstowable"];
+
 /** A linked shipment as the box's fill reads it. */
 export interface BoxShipment {
   id: string;
@@ -132,7 +135,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       volumeMissing: !(volumeCbm > 0) || partial.volume,
       weightSharePct: weightLimit ? round((weightKg / weightLimit) * 100, 1) : null,
       volumeSharePct: volumeLimit ? round((volumeCbm / volumeLimit) * 100, 1) : null,
-      notStackable: s.cargoDimensions.some((d) => d.stackable === NOT_STACKABLE),
+      notStackable: s.cargoDimensions.some((d) => NOT_STACKABLE_WORDS.includes(d.stackable)),
       dangerous,
       // Dangerous now, and it was not on the day it was linked (Owl Council 2, C10): whoever closes the box must know.
       dangerousSinceLinked: dangerous && s.dangerousAtLink === false,

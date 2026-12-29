@@ -15,7 +15,8 @@ import { boxCurrency, whatIfOf } from "../_lib/sellRest";
 // screen only: nothing is saved, no shipment is made. Shown once the box has costs to share. The rate
 // is asked for in the currency the sum is made in (boxCurrency), so a rate is never added to a profit
 // in another one. Its fields read a decimal comma ("85,5") as the app's number fields do.
-export function WhatIfCard({ earnings, box }: { earnings: SailingEarnings; box: BoxUtilization | null }) {
+// `boxFailed`: how full the box is could not be read, so there is nothing to make the sum with - said, never asked for cargo already typed.
+export function WhatIfCard({ earnings, box, boxFailed = false }: { earnings: SailingEarnings; box: BoxUtilization | null; boxFailed?: boolean }) {
   const currency = boxCurrency(earnings.totals);
   const [cbm, setCbm] = useState<number | null>(null);
   const [kg, setKg] = useState<number | null>(null);
@@ -56,6 +57,10 @@ export function WhatIfCard({ earnings, box }: { earnings: SailingEarnings; box: 
               <span className={`font-semibold ${result.profitThen < 0 ? "text-red-600" : "text-slate-900"}`}>{fmtMoney(result.profitThen, result.currency, true)}</span>.
             </p>
           </div>
+        ) : !box ? (
+          <p className={boxFailed ? "m-0 text-[13px] text-amber-800" : `${HINT} m-0`} role="status">
+            {boxFailed ? "How full the box is could not be read just now, so this sum cannot be made. Open the tab again in a moment." : "Reading how full the box is…"}
+          </p>
         ) : (
           <p className={`${HINT} m-0`}>{typed && rate === null ? "Type what it would earn per W/M." : "Type the cargo of an enquiry and what it would earn per W/M after its own costs (inland delivery, customs)."}</p>
         )}

@@ -34,8 +34,8 @@ export interface TypedScreening {
   at: string;
   /** The job number of the shipment it was recorded with: another shipment than the one it counts on, as often as not. */
   recordedOn?: string;
-  /** Not recorded for the name: the Customer Database company of the same name whose screening matched, and counts for it. */
-  company?: { id: string; name: string };
+  /** Not recorded for the name: the Customer Database company of the same name whose screening matched, and counts for it. `formerly`: the name is one it had before it was renamed. */
+  company?: { id: string; name: string; formerly?: boolean };
   /** Recorded with this very shipment, its newest of the name: a clear after the name's hits counts only where it is its own (Review 2, R2-M1). */
   own?: boolean;
 }
@@ -83,9 +83,9 @@ export interface RecordedScreening {
   /**
    * The Customer Database company of the same name whose screening matched (Review money M2): its
    * screening is what counts, and lists, note and who are on its page there ("" here). Left out for a
-   * screening recorded for the name.
+   * screening recorded for the name. `formerly`: the name typed is one it had before it was renamed.
    */
-  company?: { id: string; name: string };
+  company?: { id: string; name: string; formerly?: boolean };
 }
 
 export interface ScreenedParty {
@@ -193,7 +193,7 @@ export function typedNameScreening(nameKey: string, entries: readonly TypedScree
     ...entries.filter((t) => isScreeningHit(t.result)),
     ...companies
       .filter((c) => !!c.screenedAt && isScreeningHit(c.result))
-      .map((c): TypedScreening => ({ nameKey, result: c.result, lists: "", note: "", by: "", at: c.screenedAt!, company: { id: c.id.toLowerCase(), name: c.companyName } })),
+      .map((c): TypedScreening => ({ nameKey, result: c.result, lists: "", note: "", by: "", at: c.screenedAt!, company: { id: c.id.toLowerCase(), name: c.companyName, ...(nameKeyOf(c.companyName) !== nameKey ? { formerly: true } : {}) } })),
   ];
   // A hit at the same moment as the clear still counts: the clear is not after it.
   const counting = hits.filter((h) => Date.parse(h.at) >= ownClearAt);

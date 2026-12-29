@@ -21,6 +21,8 @@ interface RemoveFromSailingModalProps {
   what: string;
   /** More than one shipment: the wording follows. */
   several?: boolean;
+  /** Those that left the sailing while the dialog was open, in words: once none is left, nothing can be removed. */
+  leftMeanwhile?: string | null;
   removing: boolean;
   /**
    * Takes them off; the reason only when the sailing asks for one, and whether to take them off the
@@ -36,7 +38,7 @@ interface RemoveFromSailingModalProps {
 // S2-06): on it, it would get the box's ATD, Master B/L and dates and keep its share of the box's costs.
 // Taken off, it gives back what the box gave it, its departure too; off a sailing that has left, one
 // in no Master Job gives back the day the sailing left (Review R1-M1, R1-m7).
-export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, what, several = false, removing, onRemove }: RemoveFromSailingModalProps) {
+export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, what, several = false, leftMeanwhile = null, removing, onRemove }: RemoveFromSailingModalProps) {
   const [reason, setReason] = useState("");
   const [leaveMasterJob, setLeaveMasterJob] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +48,7 @@ export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, wh
     setLeaveMasterJob(true);
     setError(null);
   }, [open]);
+  const noneLeft = !!leftMeanwhile && shipmentIds.length === 0;
   const asks = !!sailing && removalNeedsReason(sailing);
   const name = sailing ? sailingTitle(sailing) : "the sailing";
   // Read only for a sailing that has left, while the dialog is open. A warning: it holds nothing up.
@@ -66,20 +69,25 @@ export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, wh
     <AppModal
       open={open}
       onClose={removing ? () => undefined : onClose}
-      title={`Remove ${what} from ${name}?`}
+      title={noneLeft ? `Remove from ${name}` : `Remove ${what} from ${name}?`}
       subtitle={`The sailing's history keeps who took ${several ? "them" : "it"} off${asks ? " and why" : ""}. ${several ? "They" : "It"} can be linked again, to this sailing or another.`}
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} disabled={removing}>
-            {several ? "Keep them" : "Keep it"}
+            {noneLeft ? "Close" : several ? "Keep them" : "Keep it"}
           </Button>
-          <Button danger type="primary" loading={removing} onClick={handleRemove}>
+          <Button danger type="primary" loading={removing} disabled={noneLeft} onClick={handleRemove}>
             Remove
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-3">
+        {leftMeanwhile && (
+          <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            {leftMeanwhile}
+          </p>
+        )}
         {told && (
           <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
             {told}

@@ -3,7 +3,6 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { canManageSales } from "../../../lib/salesPolicy";
 import { screeningNameKey, screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
-import { assertMaxChars } from "../../../lib/textLength";
 import type { CustomerItem, PartyScreening, ScreeningEntry, ScreeningsCleared } from "../interfaces/interfaces";
 import { toCustomerItem, toScreeningEntry } from "../lib/mappers";
 import { customerScreeningRepository as repo } from "../repositories/customerScreening.repository";
@@ -25,10 +24,8 @@ const toPartyScreening = (r: { id: string; companyName: string; screeningResult:
 // one not screened, or one that matched, is flagged (Shipments).
 class ScreeningService {
   async record(companyId: string, customerId: string, actor: { userID: string; role: string }, input: ScreeningInput): Promise<CustomerItem> {
-    assertMaxChars(input.lists, 200, "The lists text");
-    assertMaxChars(input.note, 500, "The note");
     const isManager = canManageSales(actor.role);
-    // The input first, as far as it goes without the stored screening.
+    // The input first, its lengths too, as far as it goes without the stored screening.
     const early = screeningRefusal(input, "", isManager);
     if (early && "refused" in early) throw APIError.invalidArgument(early.refused);
     await customerService.requireLive(customerId, companyId);

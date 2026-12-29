@@ -58,6 +58,8 @@ describe("a new service", () => {
     repo.byName.mockResolvedValue(row());
     await expect(service.create(input, MANAGER)).rejects.toMatchObject({ code: "already_exists", message: 'There is a service called "Import from Shanghai" already.' });
     expect(repo.byName).toHaveBeenCalledWith("Import from Shanghai", COMPANY);
+    // Typed in other letters: the service is named as it is stored, so it is found.
+    await expect(service.create({ ...input, name: "import from SHANGHAI" }, MANAGER)).rejects.toMatchObject({ message: 'There is a service called "Import from Shanghai" already.' });
   });
 
   it("is made in the caller's company, by them", async () => {
@@ -233,6 +235,12 @@ describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
   it("refuses what is not a day: nothing is written", async () => {
     // 31.02. passes the pattern and Date.parse (it rolls over to March): it must not reach the database as an error.
     for (const bad of ["1.12.2026", "2026-13-40", "", "2026-02-31", "2026-04-31"]) await expect(service.saveWaitingFrom(bad, MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from is not a date." });
+    expect(settings.saveWaitingFrom).not.toHaveBeenCalled();
+  });
+
+  it("refuses a day still to come and a year typed short: nothing is written", async () => {
+    await expect(service.saveWaitingFrom("2999-01-01", MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from can't be in the future: no shipment would wait." });
+    await expect(service.saveWaitingFrom("0026-12-28", MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("Check the year") });
     expect(settings.saveWaitingFrom).not.toHaveBeenCalled();
   });
 });

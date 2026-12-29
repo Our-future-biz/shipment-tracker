@@ -9,9 +9,9 @@ import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOX_COST_CURRENCIES, BOX_COST_LABEL, type BoxCostKind } from "../_lib/earnings";
-import { formatDateTime } from "@/lib/date";
+import { businessDateTime } from "@/lib/date";
 import { isEdited, rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
-import { MONEY_KINDS, moneyForm, moneyNowWords, moneyRequest, type MoneyForm, type MoneyLine } from "../_lib/serviceMoney";
+import { MONEY_KINDS, COST_MAX, FLOOR_MAX, moneyForm, moneyNowWords, moneyProblem, moneyRequest, type MoneyForm, type MoneyLine } from "../_lib/serviceMoney";
 import { AmountRead, AmountsHeld } from "./AmountRead";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useAmountsRead, type AmountField } from "./useAmountsRead";
@@ -75,6 +75,8 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
 
   const handleSave = async () => {
     setLeaving(false);
+    const problem = moneyProblem(form);
+    if (problem) return setError(problem);
     if (read.hold([...lines.map(amountOf), floorRead])) return;
     try {
       // With what the dialog showed: a save over settings a colleague changed meanwhile is refused.
@@ -126,12 +128,12 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
         <div className="flex flex-col gap-2">
           <span className={LABEL_TEXT}>Default box costs, per container</span>
           {lines.map((line) => (
-            <div key={line.kind} className="grid grid-cols-[150px_140px_90px_1fr] items-center gap-2">
-              <span className="text-[13px] text-slate-700">{BOX_COST_LABEL[line.kind]}</span>
-              {/* The app's own number field: an amount typed the Czech way ("2100,50") is 2,100.50, not 210,050. */}
-              <DecimalInput aria-label={`${BOX_COST_LABEL[line.kind]}: amount`} min={0} max={99999999.99} precision={2} controls={false} placeholder="Not set" disabled={reading !== null} value={line.amount} onChange={(amount) => setLine(line.kind, { amount })} onInput={read.typing(line.kind)} className="!w-full" />
+            <div key={line.kind} className="grid grid-cols-[minmax(0,1fr)_90px] items-center gap-2 sm:grid-cols-[150px_140px_90px_1fr]">
+              <span className="text-[13px] text-slate-700 max-sm:col-span-full">{BOX_COST_LABEL[line.kind]}</span>
+              {/* The app's own number field: an amount typed the Czech way ("2100,50") is 2,100.50, not 210,050. One out of range stays and Save says so. */}
+              <DecimalInput aria-label={`${BOX_COST_LABEL[line.kind]}: amount`} min={0} max={COST_MAX} keepOutOfRange precision={2} controls={false} placeholder="Not set" disabled={reading !== null} value={line.amount} onChange={(amount) => setLine(line.kind, { amount })} onInput={read.typing(line.kind)} className="!w-full" />
               <Select aria-label={`${BOX_COST_LABEL[line.kind]}: currency`} disabled={reading !== null} value={line.currency} onChange={(currency) => setLine(line.kind, { currency })} options={[...new Set([...BOX_COST_CURRENCIES, line.currency])].map((c) => ({ value: c, label: c }))} />
-              <Input aria-label={`${BOX_COST_LABEL[line.kind]}: note`} maxLength={200} placeholder="Note (optional)" disabled={reading !== null} value={line.note} onChange={(e) => setLine(line.kind, { note: e.target.value })} />
+              <Input aria-label={`${BOX_COST_LABEL[line.kind]}: note`} className="max-sm:col-span-full" maxLength={200} placeholder="Note (optional)" disabled={reading !== null} value={line.note} onChange={(e) => setLine(line.kind, { note: e.target.value })} />
               <AmountRead said={read.notice(amountOf(line))} />
             </div>
           ))}
@@ -141,7 +143,7 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
         </div>
         <label className="flex flex-col gap-1.5 border-t border-slate-100 pt-4">
           <span className={LABEL_TEXT}>Minimum earning per W/M (EUR)</span>
-          <DecimalInput aria-label="Minimum earning per W/M in EUR" min={0} max={99999.99} precision={2} controls={false} placeholder="None" disabled={reading !== null} value={form.floor} onChange={(floor) => set({ floor })} onInput={read.typing("floor")} className="!w-[200px]" />
+          <DecimalInput aria-label="Minimum earning per W/M in EUR" min={0} max={FLOOR_MAX} keepOutOfRange precision={2} controls={false} placeholder="None" disabled={reading !== null} value={form.floor} onChange={(floor) => set({ floor })} onInput={read.typing("floor")} className="!w-[200px]" />
           <AmountRead said={read.notice(floorRead)} />
           <span className={HINT}>
             What a shipment should earn per W/M before the box is paid for: its selling less its inland delivery and other costs. A shipment below it is marked on the sailing&apos;s Earnings
@@ -151,7 +153,7 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
         {/* Who saved these settings last (Owl Council 2, F11): a minimum lowered and put back is somebody's. */}
         {!reading && money?.updatedAt && (
           <p className={`${HINT} m-0`}>
-            Last saved{money.updatedByName ? ` by ${money.updatedByName}` : ""} on {formatDateTime(money.updatedAt)}.
+            Last saved{money.updatedByName ? ` by ${money.updatedByName}` : ""} on {businessDateTime(money.updatedAt)}.
           </p>
         )}
         <ChangedMeanwhile now={changed.map((key) => moneyNowWords(shown, key))} />

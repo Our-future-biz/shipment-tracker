@@ -43,10 +43,12 @@ const detail = { masterJob: { id: "mj-new", mczNumber: "MCZLCL00000012", masterB
 
 // The repository holds the sailing's lock, hands the judge the sailing as it is then, and sets what `masterJob` gives.
 const underLock = (now = sailing()) =>
-  repo.setMasterJobJudged.mockImplementation(async (_id: string, _company: string, _by: unknown, judge: (row: unknown) => Promise<void>, masterJob: () => Promise<unknown>) => {
+  repo.setMasterJobJudged.mockImplementation(async (_id: string, _company: string, _by: unknown, judge: (row: unknown) => Promise<void>, masterJob: (tx: unknown) => Promise<unknown>) => {
     await judge(now);
-    return masterJob();
+    return masterJob(TX);
   });
+/** The transaction the repository sets the sailing's Master Job in. */
+const TX = { name: "the sailing's transaction" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -78,7 +80,8 @@ describe("\"Create master job\" from a sailing", () => {
   it("makes it under the sailing's lock with the ticked shipments, gives it the sailing's facts and links them by its own rules", async () => {
     await service.create(SAILING, [A, B, A], USER);
     expect(repo.setMasterJobJudged).toHaveBeenCalledWith(SAILING, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function), expect.any(Function));
-    expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A, B]);
+    // Made in the transaction that gives it to the sailing: both are kept, or neither.
+    expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A, B], {}, {}, TX);
     expect(masterJobService.update).toHaveBeenCalledWith("mj-new", COMPANY, { vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-05", closingDate: "2026-12-01" }, "u-user");
     expect(masterJobService.linkShipments).toHaveBeenCalledWith("mj-new", COMPANY, [A, B], "u-user");
   });
@@ -147,7 +150,7 @@ describe("\"Create master job\" from a sailing", () => {
     expect(masterJobService.create).not.toHaveBeenCalled();
     await service.create(SAILING, [A, B], USER, true);
     // It has no say in what the Master Job starts with.
-    expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A]);
+    expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A], {}, {}, TX);
     expect(masterJobService.linkShipments).toHaveBeenCalledWith("mj-new", COMPANY, [A, B], "u-user");
   });
 
@@ -173,6 +176,11 @@ describe("linking an existing Master Job to a sailing", () => {
     expect(masterJobs.findByMczNumber).toHaveBeenCalledWith("MCZLCL00000007", COMPANY);
     expect(repo.setMasterJobJudged).toHaveBeenCalledTimes(1);
     expect(masterJobService.create).not.toHaveBeenCalled();
+  });
+
+  it("asks for the number when only spaces were sent, and looks for none", async () => {
+    await expect(service.link(SAILING, "   ", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Give the MCZ number of the Master Job to link." });
+    expect(masterJobs.findByMczNumber).not.toHaveBeenCalled();
   });
 
   it("refuses one that is the Master Job of another sailing, naming it", async () => {

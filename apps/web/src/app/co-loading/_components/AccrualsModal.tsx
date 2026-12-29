@@ -35,6 +35,7 @@ import {
   moneyCell,
   monthChoices,
   monthWords,
+  notAllReadWords,
   type AccrualRow,
 } from "../_lib/accruals";
 
@@ -112,6 +113,11 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
         ) : (
           <>
             <p className="m-0 text-[13px] font-medium text-slate-800">{accrualsSummary(accruals)}</p>
+            {notAllReadWords(accruals) && (
+              <p className="m-0 text-[13px] font-medium text-amber-800" role="alert">
+                {notAllReadWords(accruals)}
+              </p>
+            )}
             {earlierNotes(accruals).map((note) => (
               <p key={note} className="m-0 text-[13px] text-amber-800">
                 {note}

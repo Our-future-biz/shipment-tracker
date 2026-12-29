@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
+import { estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, unvaluedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
 // The server's own reading of a sailing's profit (shipments lib/coLoadingEarnings): pure, so it runs here
 // beside the header's copy, and the two cannot drift apart unseen.
 import { sailingProfit as serverSailingProfit } from "../../../../../api/services/shipments/lib/coLoadingEarnings";
@@ -116,11 +116,14 @@ describe("the marks on a shipment's row", () => {
       "No selling lines",
       "1 line not ticked",
       "No rate: USD",
-      "Sells below cost",
       "Own freight 500.00 EUR",
       "Master job",
       "2 lines, no code",
     ]);
+  });
+  it("call no shipment a loss while an amount of it has no exchange rate (CO31-2120)", () => {
+    expect(earningsNotes(row({ beforeBox: amt(-500) })).map((n) => n.text)).toEqual(["Sells below cost"]);
+    expect(earningsNotes(row({ missingCurrencies: ["XAF"], beforeBox: amt(-500), profit: amt(-900) })).map((n) => n.text)).toEqual(["No rate: XAF"]);
   });
 });
 
@@ -377,7 +380,9 @@ describe("the estimate beside what is invoiced, passed-on extras and unconfirmed
     );
     // In other currencies than the estimate's: the difference in the main figure.
     expect(invoicesInWords({ ...ticked, booked: [{ currency: "CZK", amount: 26000 }] })).toBe("Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 440.00 EUR under the estimate, not accrued.");
-    expect(invoicesInWords({ ...ticked, invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in.");
+    expect(invoicesInWords({ ...ticked, state: "part", invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in.");
+    // Invoiced in full now: there is nothing to tick (CO31-2438).
+    expect(invoicesInWords({ ...ticked, invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it is invoiced in full now, so it need not be ticked again.");
     expect(invoicesInWords(cost({ kind: "ocean" }))).toBe("");
   });
 
@@ -429,8 +434,17 @@ describe("a departure date moved after the box costs were set (Owl Council 2, L5
 
   it("is said to the managers with who moved it and from which day to which", () => {
     expect(departureMovedSinceCosts([change({}), cost("2026-11-25T09:00:00Z")])).toEqual({ by: "Jana", at: "2026-11-26T10:00:00Z", from: "2026-12-05", to: "2026-12-12" });
-    // Several moves: the last one.
-    expect(departureMovedSinceCosts([change({ changedAt: "2026-11-27T08:00:00Z", oldNote: "2026-12-12", newNote: "2026-12-19", changedByName: "Petr" }), change({}), cost("2026-11-25T09:00:00Z")])).toMatchObject({ by: "Petr", to: "2026-12-19" });
+    // Several moves: who made the last one, from the day the costs were entered for (CO31-2171).
+    const again = change({ changedAt: "2026-11-27T08:00:00Z", oldNote: "2026-12-12", newNote: "2026-12-19", changedByName: "Petr" });
+    expect(departureMovedSinceCosts([again, change({}), cost("2026-11-25T09:00:00Z")])).toEqual({ by: "Petr", at: "2026-11-27T08:00:00Z", from: "2026-12-05", to: "2026-12-19" });
+    // Moved back to that day: nothing to check.
+    expect(departureMovedSinceCosts([{ ...again, newNote: "2026-12-05" }, change({}), cost("2026-11-25T09:00:00Z")])).toBeNull();
+  });
+
+  it("is not said of the service's defaults, which nobody entered - but is once a person set or confirmed a cost (CO31-2214)", () => {
+    const byService = { ...cost("2026-11-25T09:00:00Z"), changedByName: "Service default", serviceDefault: true };
+    expect(departureMovedSinceCosts([change({}), byService])).toBeNull();
+    expect(departureMovedSinceCosts([change({}), cost("2026-11-25T10:00:00Z"), byService])).toMatchObject({ from: "2026-12-05", to: "2026-12-12" });
   });
 
   it("is not said once the costs were saved again, nor when no cost was ever set, nor for another change of the sailing", () => {
@@ -469,7 +483,7 @@ describe("break-even and unsold space in words", () => {
     expect(unsoldWords(earnings())).toBeNull();
   });
   it("say a break-even that is reached, one that is not, and one that cannot be", () => {
-    expect(breakEvenWords(earnings({ breakEven: { wm: 38.4, loadedWm: 50.14, ofLoaded: 0.766, reached: true, boxPct: 57 } }))).toBe("Break-even at 38.4 W/M: reached, 50.14 W/M are loaded.");
+    expect(breakEvenWords(earnings({ breakEven: { wm: 38.4, loadedWm: 50.14, ofLoaded: 0.766, reached: true, boxPct: 57 } }))).toBe("Break-even at 38.4 W/M: reached, 50.1 W/M are loaded.");
     expect(breakEvenWords(earnings({ breakEven: { wm: 60, loadedWm: 50.1, ofLoaded: 1.2, reached: false, boxPct: 89 } }))).toBe(
       "Break-even at 60 W/M: not reached, 50.1 W/M are loaded. 9.9 W/M more at today's average earning would cover the box.",
     );
@@ -504,6 +518,16 @@ describe("a sailing's profit at a glance", () => {
     revenueComplete: true,
     provisional: false,
     ...more,
+  });
+  it("says that nothing is loaded instead of a loss of the box costs, and warns of nobody to share them with only once something is (CO31-2020)", () => {
+    expect(profitGlance(p({ profit: amt(-75000), marginPct: null, nothingLoaded: true }))).toEqual({ main: "Nothing loaded", note: "box costs 3,000.00 EUR", tone: "slate" });
+    const totals = { ...earnings().totals, shipments: 0, boxCosts: amt(75000), profit: amt(-75000) };
+    const empty = earnings({ totals, boxCosts: box({ set: true, total: amt(75000) }), boxUnshared: true, unsold: { pct: 100, cost: amt(75000) } });
+    expect(profitGlance(sailingProfitOf("s", empty)).main).toBe("Nothing loaded");
+    expect(sailingProfitOf("s", empty)).toEqual(serverSailingProfit("s", empty as Parameters<typeof serverSailingProfit>[1]));
+    expect(earningsWarnings(empty).join(" ")).not.toContain("cannot be shared");
+    expect(unsoldWords(empty)).toBe("Unused space: the whole box, 3,000.00 EUR of box costs. Nothing is loaded, so no shipment carries them yet.");
+    expect(earningsWarnings({ ...empty, totals: { ...totals, shipments: 1 } }).join(" ")).toContain("cannot be shared");
   });
   it("says when it could not be read, when the money is not known and when no box cost is set: never a dash", () => {
     expect(profitGlance(undefined)).toEqual({ main: "Could not be read", note: null, tone: "amber" });
@@ -561,6 +585,15 @@ describe("fix step 2 of Council Review 7", () => {
       { shipmentId: "b", jobNumber: "CZLCL2" },
     ]);
     expect(unpricedShipments(earnings({ rows: [a] }))).toEqual([]);
+  });
+  it("names apart those with an amount in a currency with no exchange rate (CO31-2120)", () => {
+    const a = row({ shipmentId: "a", jobNumber: "CZLCL1", noSelling: true, missingCurrencies: ["XAF"] });
+    const b = row({ shipmentId: "b", jobNumber: "CZLCL2", missingCurrencies: ["XAF"] });
+    const gone = row({ shipmentId: "c", jobNumber: "CZLCL3", counted: false, missingCurrencies: ["XAF"] });
+    const e = earnings({ rows: [a, b, gone], breakEvenWaitsFor: 2 });
+    expect(unvaluedShipments(e)).toEqual([{ shipmentId: "b", jobNumber: "CZLCL2" }]);
+    expect(unpricedShipments(e)).toEqual([{ shipmentId: "a", jobNumber: "CZLCL1" }]);
+    expect(unvaluedShipments({ ...e, breakEvenWaitsFor: 0 })).toEqual([]);
   });
   it("warns about cargo figures, a shipment the box is not for and road freight typed by hand", () => {
     expect(earningsWarnings(earnings({}, { odd: 1, cargoImplausible: 1, cargoGap: 2, handRoad: 1 }))).toEqual([

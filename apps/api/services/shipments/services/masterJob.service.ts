@@ -499,8 +499,8 @@ class MasterJobService {
   // so the operator does not type it again, and linking them changes nothing on any of them; its
   // Load Type gives the number its letters at once. Ids that are no live shipment of the company
   // are left out - unless a person makes it for them (`options.editor`): then what would refuse the link
-  // right after refuses here, or an empty master job stayed behind.
-  async create(companyId: string, userId?: string, fromShipmentIds: readonly string[] = [], start: NewMasterJobValues = {}, options: LinkOptions = {}): Promise<MasterJobItem> {
+  // right after refuses here, or an empty master job stayed behind. `tx`: the transaction it is stored in, with what else that one writes.
+  async create(companyId: string, userId?: string, fromShipmentIds: readonly string[] = [], start: NewMasterJobValues = {}, options: LinkOptions = {}, tx?: Tx): Promise<MasterJobItem> {
     const values = await this.startingValues(start);
     // Who created it, by e-mail as on a shipment ("" when the user can't be looked up).
     const createdBy = userId ? await userEmailOf(userId) : "";
@@ -516,7 +516,7 @@ class MasterJobService {
     this.askAboutCancelled(houses, "the new master job", options);
     // A cancelled one has no say in it, unless there is no other.
     const going = houses.filter((h) => !isCancelledStatus(h.status));
-    return toItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(going.length ? going : houses), ...values }), 0);
+    return toItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(going.length ? going : houses), ...values }, tx), 0);
   }
 
   /**

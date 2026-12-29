@@ -2654,7 +2654,7 @@ export interface CoLoadingSailingItem {
   /** On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
   /**
-   * On the sailing's own page only: its service's direction, import | export. The board keeps an
+   * On the sailing's own page and its service's list of sailings: its service's direction, import | export. The board keeps an
    * Arrived box on the water only on an import service (Test Council S1-Q3), and the page's marks
    * follow it. Left out, with shortShipped, when the service could not be read.
    */
@@ -3190,7 +3190,7 @@ export interface SailingEarnings {
     /** The break-even as a share of what the box is planned to take, in whole %; over 100 = more than the box takes. null with `wm` or without a capacity. */
     boxPct: number | null;
   } | null;
-  /** How many loaded shipments are not priced yet (no selling lines, or money not known): break-even is not worked out until none is. */
+  /** How many loaded shipments are not priced yet (no selling lines, money not known, or an amount in a currency with no exchange rate): break-even is not worked out until none is. */
   breakEvenWaitsFor: number;
   /** The service's minimum earning per W/M before the box, in EUR, and how many rows are below it; null and 0 while the service has none. Left out where the sailing's earnings are worked out without the service. */
   minEarningPerWm?: number | null;
@@ -3412,6 +3412,8 @@ export interface BoxCostChange {
   newNote: string;
   /** Why a box cost was changed after the sailing left; left out for every other change. */
   reason?: string;
+  /** A box cost written as the service's default when the sailing was made: nobody set it. Left out for every other change. */
+  serviceDefault?: boolean;
   changedByName: string;
   changedAt: string;
 }
@@ -3434,6 +3436,8 @@ export interface SailingProfit {
   revenueComplete: boolean;
   /** The box costs' rate may still move. */
   provisional: boolean;
+  /** No shipment is loaded: the profit is the box costs alone, which nobody carries yet. Left out otherwise. */
+  nothingLoaded?: boolean;
 }
 
 /** Who set a shipment's customs status to Customs Cleared/Released, for Warehouse's customs follow (Owl Council 2, C3). */

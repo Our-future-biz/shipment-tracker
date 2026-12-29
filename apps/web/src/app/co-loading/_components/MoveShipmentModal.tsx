@@ -21,6 +21,8 @@ interface MoveShipmentModalProps {
   shipment: { id: string; jobNumber: string } | null;
   /** Several shipments moved together with the one reason: how many. Then `shipment` is not needed. */
   several?: number;
+  /** Those of them that left the sailing while the dialog was open, in words: once none is left, nothing can be moved. */
+  leftMeanwhile?: string | null;
   /** What they bring to the box they are moved to. */
   cargo: AddedCargo;
   /** The sailing picked on opening: the next one, for "Roll to next sailing". */
@@ -41,8 +43,11 @@ interface MoveShipmentModalProps {
 // manager's to ask for (S1-04): the server refuses the move otherwise, naming the shipments. The new
 // sailing's facts are written through each shipment's own rules: one the person may not change is
 // moved and named (Review R1-m9). Its Person in Charge and Sales Person are told in its chat either way.
-export function MoveShipmentModal({ open, onClose, sailing, shipment, several, cargo, initialTo, onMove, moving }: MoveShipmentModalProps) {
-  const { sailings, isLoading } = useCoLoadingSailings(sailing.serviceId);
+export function MoveShipmentModal({ open, onClose, sailing, shipment, several, leftMeanwhile = null, cargo, initialTo, onMove, moving }: MoveShipmentModalProps) {
+  const { sailings, isLoading, isError, error: sailingsError, refetch } = useCoLoadingSailings(sailing.serviceId);
+  // The list holds this sailing itself once read: empty, it was not read, and "no other sailing" would be a guess.
+  const unread = isError && sailings.length === 0;
+  const noneLeft = !!leftMeanwhile && several === 0;
   // Cargo is rolled forward, never onto a sailing that has left: only those still to come are offered, the soonest first (Council Outlay 14, A2).
   const today = businessToday();
   const others = sailingsInOrder(sailings, today).coming.filter((s) => s.id !== sailing.id);
@@ -85,14 +90,26 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, c
           <Button onClick={onClose} disabled={moving}>
             Cancel
           </Button>
-          <Button type="primary" loading={moving} disabled={others.length === 0} onClick={handleMove}>
+          <Button type="primary" loading={moving} disabled={others.length === 0 || noneLeft} onClick={handleMove}>
             Move
           </Button>
         </div>
       }
     >
       <div className="flex flex-col gap-3">
-        {!isLoading && others.length === 0 ? (
+        {leftMeanwhile && (
+          <p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            {leftMeanwhile}
+          </p>
+        )}
+        {unread ? (
+          <p className="m-0 text-[13px] text-red-600" role="alert">
+            The service&apos;s sailings could not be read - {apiErrorMessage(sailingsError)}.{" "}
+            <Button size="small" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          </p>
+        ) : !isLoading && others.length === 0 ? (
           <p className="m-0 text-[13px] text-slate-700" role="status">
             This service has no other sailing still to come. Create the next sailing on the service&apos;s page first.
           </p>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONTAINER_TYPES } from "@/lib/cargo";
 // The server's list of the types a sailing takes (shipments lib/coLoadingSailing): pure, so it is read here.
-import { SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/lib/coLoadingSailing";
+import { DEPARTURE_NOT_YET, LINK_AT_ONCE_MAX as SERVER_LINK_MAX, SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/lib/coLoadingSailing";
 import { sailingAttention } from "./attention";
 import {
   atdDoneWords,
@@ -23,6 +23,14 @@ import {
   cutoffState,
   isoWeek,
   nextSailingAfter,
+  noNextWords,
+  leftMeanwhileWords,
+  LINK_AT_ONCE_MAX,
+  tooManyWords,
+  departureNotYet,
+  droppedCostsWords,
+  sameSailingWords,
+  weekMismatchWords,
   nextSailingStart,
   cutoffWords,
   sailingDeparted,
@@ -212,7 +220,18 @@ describe("the next sailing, pre-filled (Council Outlay 14, A4)", () => {
     // 2026 has 53 weeks, 2027 has 52.
     expect(nextSailingStart([{ ...undated, vessel: "WEEK 52" }], "weekly", "2026-11-24")?.values).toMatchObject({ vessel: "WEEK 53", cutoffDate: null, departureDate: null });
     expect(nextSailingStart([{ ...undated, vessel: "WEEK 53" }], "weekly", "2026-11-24")?.values).toMatchObject({ vessel: "WEEK 1" });
-    expect(nextSailingStart([{ ...undated, vessel: "WEEK 52" }], "weekly", "2027-11-24")?.values).toMatchObject({ vessel: "WEEK 1" });
+    expect(nextSailingStart([{ ...undated, vessel: "WEEK 52", createdAt: "2027-11-20T08:00:00Z" }], "weekly", "2027-11-24")?.values).toMatchObject({ vessel: "WEEK 1" });
+    // Opened in January 2027, WEEK 53 is of the year before: WEEK 1 is not skipped (CO31-0984).
+    expect(nextSailingStart([{ ...undated, vessel: "WEEK 53" }], "weekly", "2027-01-05")?.values).toMatchObject({ vessel: "WEEK 1" });
+  });
+
+  it("never offers a week that is over from an old week without dates (CO31-0983)", () => {
+    const old = { ...last, vessel: "WEEK 40", cutoffDate: null, departureDate: null, createdAt: "2026-09-20T08:00:00Z" };
+    // 25 November 2026 is in week 48.
+    expect(nextSailingStart([old], "weekly", "2026-11-25")?.values.vessel).toBe("WEEK 48");
+    // Every other week from week 40: 42, 44, 46, 48.
+    expect(nextSailingStart([old], "bi_weekly", "2026-11-25")?.values.vessel).toBe("WEEK 48");
+    expect(nextSailingStart([old], "bi_weekly", "2026-11-30")?.values.vessel).toBe("WEEK 50");
   });
 
   it("starts from a sailing with no date yet when it was made after the last dated one, not from an old one", () => {
@@ -230,7 +249,9 @@ describe("the next sailing, pre-filled (Council Outlay 14, A4)", () => {
     // A weekly service whose last sailing left on 1 October: on 25 November the next one is the week of 26 November.
     const old = { ...last, vessel: "WEEK 40", cutoffDate: "2026-09-28", departureDate: "2026-10-01" };
     const start = nextSailingStart([old], "weekly", "2026-11-25")!;
-    expect(start.values).toMatchObject({ vessel: "WEEK 48", cutoffDate: "2026-11-23", departureDate: "2026-11-26" });
+    expect(start.values).toMatchObject({ vessel: "WEEK 48", cutoffDate: null, departureDate: "2026-11-26" });
+    // Its cut-off would be 23 November: past already, so it is left empty (CO31-0982); one of today still stands.
+    expect(nextSailingStart([old], "weekly", "2026-11-23")?.values.cutoffDate).toBe("2026-11-23");
     expect(sailingDeparted({ departureDate: start.values.departureDate, stage: "open" }, "2026-11-25")).toBe(false);
     // A departure of today itself is still to come.
     expect(nextSailingStart([old], "weekly", "2026-11-26")?.values.departureDate).toBe("2026-11-26");
@@ -238,6 +259,39 @@ describe("the next sailing, pre-filled (Council Outlay 14, A4)", () => {
     expect(nextSailingStart([old], "bi_weekly", "2026-11-25")?.values).toMatchObject({ departureDate: "2026-11-26", vessel: "WEEK 48" });
     // With only a cut-off, the cut-off is what must not be past; the week is counted on by as many steps.
     expect(nextSailingStart([{ ...old, departureDate: null }], "weekly", "2026-11-25")?.values).toMatchObject({ cutoffDate: "2026-11-30", departureDate: null, vessel: "WEEK 49" });
+  });
+});
+
+describe("what the sailing's dialogs warn of (system-31 run)", () => {
+  it("a week that is not the week of the departure date (CO31-0968)", () => {
+    expect(weekMismatchWords("week 10", "2027-01-01")).toBe("The Vessel says WEEK 10, but the departure date is in week 53. Check which one is right.");
+    expect(weekMismatchWords("WEEK 53", "2027-01-01")).toBeNull();
+    expect(weekMismatchWords("MSC Anna", "2027-01-01")).toBeNull();
+    expect(weekMismatchWords("WEEK 10", null)).toBeNull();
+  });
+
+  it("a sailing the service has already: the same vessel or week, and voyage (CO31-0810, CO31-0985)", () => {
+    const TODAY = "2026-12-29";
+    const made = (vessel: string, voyage = "", more: object = {}) => ({ vessel, voyage, cutoffDate: null, departureDate: null, createdAt: "2026-12-20T08:00:00Z", ...more });
+    const all = [made("WEEK 2"), made("MSC Anna", "445W"), made("WEEK 10", "", { departureDate: "2026-03-05", createdAt: "2026-02-01T08:00:00Z" })];
+    expect(sameSailingWords(made("wk 2"), all, TODAY)).toBe("This service already has the sailing WEEK 2. Check that you are not making it twice.");
+    expect(sameSailingWords(made(" msc  anna ", "445w"), all, TODAY)).toMatch(/already has the sailing MSC Anna 445W/);
+    // Another voyage, another week, the same week of another year, or nothing typed yet: no warning.
+    for (const other of [made("MSC Anna", "446W"), made("WEEK 3"), made("WEEK 10", "", { departureDate: "2027-03-11" }), made("WEEK 10"), made("")]) expect(sameSailingWords(other, all, TODAY)).toBeNull();
+  });
+
+  it("containers with box costs taken off, one or more (CO31-0999)", () => {
+    expect(droppedCostsWords([3])).toMatch(/^Container 3 has box costs/);
+    expect(droppedCostsWords([2, 3])).toMatch(/^Containers 2, 3 have box costs/);
+  });
+
+  it("a sailing that has left moved to a day to come, in the server's words (CO31-0647)", () => {
+    const left = { stage: "departed", departureDate: "2026-12-20" };
+    expect(departureNotYet(left, "2027-01-05", "2026-12-29")).toBe(DEPARTURE_NOT_YET);
+    expect(departureNotYet(left, "2026-12-29", "2026-12-29")).toBeNull();
+    expect(departureNotYet({ ...left, stage: "open" }, "2027-01-05", "2026-12-29")).toBeNull();
+    // One stored so already does not stop the rest from being saved.
+    expect(departureNotYet({ ...left, departureDate: "2027-01-05" }, "2027-01-05", "2026-12-29")).toBeNull();
   });
 });
 
@@ -267,6 +321,8 @@ describe("the sailing cargo is rolled to (Council Outlay 14, A9)", () => {
     const week44 = s("w44", null, "2026-10-01T08:00:00Z");
     const week45 = s("w45", "2026-11-30", "2026-10-08T08:00:00Z");
     expect(nextSailingAfter(week45, [week44, week45], TODAY)).toBeNull();
+    // It is still to come, though: it is not said that there is none.
+    expect(noNextWords(week45, [week44, week45], TODAY)).toContain("pick another one with Move to another sailing");
     // One made after it still is.
     const week46 = s("w46", null, "2026-10-15T08:00:00Z");
     expect(nextSailingAfter(week45, [week44, week45, week46], TODAY)?.id).toBe("w46");
@@ -274,6 +330,7 @@ describe("the sailing cargo is rolled to (Council Outlay 14, A9)", () => {
 
   it("is none when nothing else is to come", () => {
     expect(nextSailingAfter(all[0]!, [all[0]!, all[3]!], TODAY)).toBeNull();
+    expect(noNextWords(all[0]!, [all[0]!, all[3]!], TODAY)).toBe("This service has no other sailing still to come: create the next one on the service's page.");
   });
 });
 
@@ -444,5 +501,20 @@ describe("the ticks left after a refused link", () => {
 
   it("keeps every tick when all are still free: the refusal was for something else", () => {
     expect(left(["a", "b"], ["a", "b"], ["a", "b"], "CZLCL00000001 is Full Load: this box is not for it.")).toEqual(["a", "b"]);
+  });
+
+  it("says how many to untick over what one link takes, as the server counts it", () => {
+    expect(LINK_AT_ONCE_MAX).toBe(SERVER_LINK_MAX);
+    expect(tooManyWords(200)).toBeNull();
+    expect(tooManyWords(203)).toBe("203 shipments are ticked: at most 200 are linked at once. Untick 3, and link the rest after.");
+  });
+});
+
+describe("the ticked shipments that left the sailing while their dialog was open", () => {
+  const opened = [{ id: "a", jobNumber: "CZ1" }, { id: "b", jobNumber: "CZ2" }];
+  it("names them, and says when none is left", () => {
+    expect(leftMeanwhileWords(opened, opened)).toBeNull();
+    expect(leftMeanwhileWords(opened, [{ id: "a" }])).toBe("CZ2 is no longer on this sailing: it was moved or taken off meanwhile.");
+    expect(leftMeanwhileWords(opened, [])).toBe("CZ1, CZ2 are no longer on this sailing: they were moved or taken off meanwhile. Nothing is left to do here.");
   });
 });

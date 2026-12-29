@@ -69,4 +69,25 @@ describe("a sailing's history", () => {
     expect(history.map((e) => e.text)).toEqual(["Stage: Open → Departed", "CZLCL1 linked", "Sailing created"]);
     expect(history[2]).toMatchObject({ kind: "created", by: "Jan" });
   });
+
+  it("says of a late link whether the sailing was closed for cargo or had left by then", () => {
+    const changes = [
+      change("stage", "Closed for cargo", "Departed · a screening match", { changedAt: at("2026-11-22T08:00:00Z") }),
+      change("stage", "Open", "Closed for cargo", { changedAt: at("2026-11-20T08:00:00Z") }),
+      change("stage", "Departed", "Closed for cargo", { changedAt: at("2026-11-24T08:00:00Z") }),
+    ];
+    const late = (iso: string) => sailingHistory({ createdAt: at("2026-11-19T08:00:00Z"), createdByName: "Jan" }, changes, [link({ linkedNote: "Late", linkedAt: at(iso) })]).find((e) => e.kind === "linked")!.text;
+    expect(late("2026-11-21T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo: Late");
+    expect(late("2026-11-23T08:00:00Z")).toBe("CZLCL1 linked after the sailing had left: Late");
+    // Set back since: closed for cargo again.
+    expect(late("2026-11-25T08:00:00Z")).toBe("CZLCL1 linked after the sailing was closed for cargo: Late");
+  });
+
+  it("keeps the rows of one save in one order, however they are read: the stage first", () => {
+    const rows = [change("load_state", "", "loaded", { newAmount: "2" }), change("departure", "2026-11-23", "2026-11-24"), change("stage", "Open", "Departed")];
+    const texts = (list: typeof rows) => sailingHistory({ createdAt: at("2026-11-19T08:00:00Z"), createdByName: "Jan" }, list, []).map((e) => e.text);
+    expect(texts(rows)[0]).toBe("Stage: Open → Departed");
+    expect(texts(rows)[1]).toBe("Departure date: 23.11.2026 → 24.11.2026");
+    expect(texts([...rows].reverse())).toEqual(texts(rows));
+  });
 });

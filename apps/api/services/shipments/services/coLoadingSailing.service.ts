@@ -7,13 +7,13 @@ import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { hasEveryWord } from "../../../lib/mainSearch";
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
 import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, CoLoadingSettings, SailingEarnings, SailingProfit, SailingPlanCargo, SailingRemovedShipment, SearchCoLoadingItem, ServiceTrend, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
-import { boxCostReasonRefusal, boxCostsOf, checkBoxCosts, type BoxCostLineInput, type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
+import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostsOf, checkBoxCosts, type BoxCostLineInput, type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
 import { canManageServices } from "../lib/coLoadingService";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 // What of a box is invoiced, and which month it is accrued in (Test Council S2-01, S2-03, S2-05, S2-Q1): the money methods' own imports.
 import { boxBooked, masterJobOfSailing, ownLinesOf, sameAmounts, type InvoicesInTick, type MasterJobLeftOut } from "../lib/coLoadingBooked";
-import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, notDepartedDayIn, type AccrualSailing } from "../lib/coLoadingAccruals";
+import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, MONTH_READ_LIMIT, notDepartedDayIn, type AccrualSailing } from "../lib/coLoadingAccruals";
 // A manager's "All invoices are in" of a box cost (Review 2 money M2): the money methods' own imports too.
 import { invoicedSent, invoicesInRefusal, isBoxCostKind } from "../lib/coLoadingInvoicesIn";
 import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
@@ -39,7 +39,7 @@ import { serviceFillers, type ServiceFillers } from "../lib/coLoadingFillers";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { notToldCount, rolledRows, sailedRows } from "../lib/coLoadingNotices";
-import { monthSailings, serviceMonths, type ServiceMonths } from "../lib/coLoadingMonths";
+import { monthSailings, sailingHasLeft, serviceMonths, type ServiceMonths } from "../lib/coLoadingMonths";
 import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoadingAccruals";
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
@@ -293,7 +293,7 @@ const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean;
 // A Co-Loading service's sailings: listed on its page, made with "Create new sailing" by anyone
 // in the company - not while the service is closed (requireOpen).
 class CoLoadingSailingService {
-  /** The service's sailings, the newest first; a closed service's too (it stays in the app). */
+  /** The service's sailings, the last one made first - the page orders them by departure; a closed service's too (it stays in the app). */
   async list(serviceId: string, companyId: string): Promise<CoLoadingSailingItem[]> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = await repo.listByService(serviceId, companyId);
@@ -302,7 +302,7 @@ class CoLoadingSailingService {
     return rows.map((r) => {
       const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? []);
       // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
-      return { ...toItem(r, service), ...arrivals.get(r.id), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
+      return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
     });
   }
 
@@ -396,11 +396,11 @@ class CoLoadingSailingService {
    */
   async fillers(serviceId: string, companyId: string): Promise<ServiceFillers> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
-    const rows = (await repo.listByService(serviceId, companyId)).filter((r) => r.departureDate && r.departureDate <= today());
+    const rows = (await repo.listByService(serviceId, companyId)).filter((r) => sailingHasLeft(r, today()));
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
     const customerOf = new Map([...cargo.values()].flat().map((s) => [s.id, s.customerId]));
     return serviceFillers(
-      rows.map((r) => ({ departureDate: r.departureDate!, stage: r.stage, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows.map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
+      rows.map((r) => ({ departureDate: r.departureDate, cutoffDate: r.cutoffDate, createdAt: r.createdAt, stage: r.stage, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows.map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
       today(),
       await this.namesNow([...customerOf.values()], companyId),
     );
@@ -438,7 +438,7 @@ class CoLoadingSailingService {
     const picked = trendSailings(all, day, (r) => counted.get(r.id) ?? 0);
     const chosen = await this.earningsOf(picked.chosen, [service], companyId);
     return serviceTrend(
-      chosen.map(({ row, fullPct, earnings }) => ({ sailingId: row.id, name: [row.vessel, row.voyage].filter(Boolean).join(" "), departureDate: row.departureDate, stage: row.stage, createdAt: row.createdAt, fullPct, earnings })),
+      chosen.map(({ row, fullPct, earnings }) => ({ sailingId: row.id, name: [row.vessel, row.voyage].filter(Boolean).join(" "), departureDate: row.departureDate, cutoffDate: row.cutoffDate, stage: row.stage, createdAt: row.createdAt, fullPct, earnings })),
       day,
       picked.notSailed,
     );
@@ -582,7 +582,9 @@ class CoLoadingSailingService {
           earnings,
         }];
       });
-    return monthAccruals(month, days, sailingsOf(false), { from: lookedBackTo, sailings: sailingsOf(true), olderNotLookedAt: olderDated + olderRead });
+    const list = monthAccruals(month, days, sailingsOf(false), { from: lookedBackTo, sailings: sailingsOf(true), olderNotLookedAt: olderDated + olderRead });
+    // A read cut at its limit is said on the list, as boxes may be missing from it (CO31-2420).
+    return [dated, undated, notDeparted].some((read) => read.length >= MONTH_READ_LIMIT) ? { ...list, notAllRead: true } : list;
   }
 
   /**
@@ -703,7 +705,7 @@ class CoLoadingSailingService {
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     try {
       await boxCostRepo.save(sailing.id, actor.companyID, containerNo, checked.lines, expected, { id: actor.userID, name: await userNameOf(actor.userID) }, confirm, reason.trim(), (stage, changed) => {
-        const refusal = boxCostReasonRefusal(stageHasLeft(stage), changed, reason.trim());
+        const refusal = boxCostLeftOutRefusal(lines, changed) ?? boxCostReasonRefusal(stageHasLeft(stage), changed, reason.trim());
         if (refusal) throw APIError.failedPrecondition(refusal);
       });
     } catch (err) {
@@ -792,6 +794,7 @@ class CoLoadingSailingService {
       newCurrency: c.newCurrency,
       newNote: c.newNote,
       ...(c.reason ? { reason: c.reason } : {}),
+      ...(c.containerNo > 0 && c.changedById === null && c.changedByName === SERVICE_DEFAULT.name ? { serviceDefault: true } : {}),
       changedByName: c.changedByName,
       changedAt: c.changedAt.toISOString(),
     }));
@@ -825,7 +828,7 @@ class CoLoadingSailingService {
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     // The name first: the record keeps it, and a lookup that fails must leave nothing written.
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const context = { today: today(), mayMoveCosts: canManageServices(actor.role) };
+    const context = { today: today(), mayMoveCosts: canManageServices(actor.role), costsShown: expected?.costedContainers ?? null };
     const judge = (now: CoLoadingSailingRecord, costedContainers: number[]) => {
       const edit = sailingEdit(now, details, { ...context, costedContainers });
       if ("invalid" in edit) throw APIError.invalidArgument(edit.invalid);
@@ -956,8 +959,8 @@ class CoLoadingSailingService {
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const mayRemove = canManageServices(actor.role);
-    const gone = await repo.removeJudged(sailing.id, actor.companyID, (linkedShipments, costedContainers, masterJob) => {
-      const refusal = sailingRemovalRefusal({ linkedShipments, costedContainers, masterJob }, mayRemove);
+    const gone = await repo.removeJudged(sailing.id, actor.companyID, (linkedShipments, costedContainers, masterJob, cancelledShipments) => {
+      const refusal = sailingRemovalRefusal({ linkedShipments, cancelledShipments, costedContainers, masterJob }, mayRemove);
       if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
       if (refusal) throw APIError.failedPrecondition(refusal.refused);
     });
@@ -1163,16 +1166,26 @@ class CoLoadingSailingService {
   }
 
   /**
+   * What refuses a move whoever asks for it and whatever is moved: a closed service, a sailing it cannot go to, no reason.
+   * A roll asks it before the shipments' people and the warehouse (coLoadingRoll.service move). The sailing they leave,
+   * and the day it was judged on.
+   */
+  async moveAsked(sailingId: string, toSailingId: string, reason: string, companyId: string, several = false): Promise<{ from: CoLoadingSailingItem; day: string }> {
+    const from = await this.get(sailingId, companyId);
+    await coLoadingServiceService.requireOpen(from.serviceId, companyId);
+    const day = today();
+    const to = isUuid(toSailingId) ? await repo.get(toSailingId, companyId) : null;
+    const refusal = moveRefusal(from, to, reason, day, several);
+    if (refusal) throw APIError.invalidArgument(refusal);
+    return { from, day };
+  }
+
+  /**
    * "Move to another sailing": the shipment leaves this sailing for another of the same service,
    * with the reason it is left behind here, in one turn. Not while the service is closed.
    */
   async moveShipment(sailingId: string, shipmentId: string, toSailingId: string, reason: string, actor: { userID: string; companyID: string }): Promise<void> {
-    const from = await this.get(sailingId, actor.companyID);
-    await coLoadingServiceService.requireOpen(from.serviceId, actor.companyID);
-    const day = today();
-    const to = isUuid(toSailingId) ? await repo.get(toSailingId, actor.companyID) : null;
-    const refusal = moveRefusal(from, to, reason, day);
-    if (refusal) throw APIError.invalidArgument(refusal);
+    const { from, day } = await this.moveAsked(sailingId, toSailingId, reason, actor.companyID);
     // A shipment the box is not for stays out of the next box too (K3): it is taken off, not moved on.
     const service = await coLoadingServiceService.get(from.serviceId, actor.companyID);
     const [moved] = isUuid(shipmentId) ? await repo.shipmentsToLink([shipmentId], actor.companyID) : [];
@@ -1327,7 +1340,7 @@ class CoLoadingSailingService {
       try {
         const author = isUuid(authorId) ? authorId : (await serviceActor(companyId)).userID;
         // Once the box has sailed, the managers hear of it too (Test Council S1-11); the line is worded by the stage.
-        const managers = stageHasLeft(sailing.stage) ? (await companyUsersWithRoles()).filter((u) => u.role === "manager") : [];
+        const managers = stageHasLeft(sailing.stage) ? (await companyUsersWithRoles()).filter((u) => canManageServices(u.role)) : [];
         const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById, stage: sailing.stage }, await companyUsers(), row.adr, author, managers);
         await shipmentCommentRepository.createForCompany(companyId, { shipmentId, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
       } catch (err) {
@@ -1354,12 +1367,7 @@ class CoLoadingSailingService {
    */
   async moveShipments(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, actor: { userID: string; companyID: string }): Promise<{ moved: number }> {
     const ids = this.several(shipmentIds, "move");
-    const from = await this.get(sailingId, actor.companyID);
-    await coLoadingServiceService.requireOpen(from.serviceId, actor.companyID);
-    const day = today();
-    const to = isUuid(toSailingId) ? await repo.get(toSailingId, actor.companyID) : null;
-    const refusal = moveRefusal(from, to, reason, day);
-    if (refusal) throw APIError.invalidArgument(refusal);
+    const { from, day } = await this.moveAsked(sailingId, toSailingId, reason, actor.companyID, ids.length > 1);
     // A shipment the box is not for stays out of the next box too (K3): none is moved while one of them is such.
     const service = await coLoadingServiceService.get(from.serviceId, actor.companyID);
     const odd = (await repo.shipmentsToLink(ids, actor.companyID)).flatMap((s) => {
@@ -1428,7 +1436,7 @@ class CoLoadingSailingService {
     const refusals = found.flatMap((s) => linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode, service.direction) ?? []);
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
-      const refused = linkReasonRefusal(now.stage, reason) ?? linkMarkRefusal(now.stage, loadState);
+      const refused = linkMarkRefusal(now.stage, loadState) ?? linkReasonRefusal(now.stage, reason);
       if (refused) throw APIError.invalidArgument(refused);
       const note = now.stage === "open" ? "" : (reason ?? "").trim();
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
@@ -1464,7 +1472,9 @@ class CoLoadingSailingService {
    * gone either way, and a link left behind is not counted (its shipment is deleted).
    */
   async shipmentDeleted(shipmentId: string, companyId: string, userId?: string): Promise<void> {
-    const left = await repo.dropDeletedShipment(shipmentId, companyId, { id: userId ?? null, name: userId ? await userNameOf(userId) : "" });
+    // A name that cannot be read is left out (userNameOf logs it): the link must not stay for it, as nobody drops it later.
+    const name = userId ? await userNameOf(userId).catch(() => "") : "";
+    const left = await repo.dropDeletedShipment(shipmentId, companyId, { id: userId ?? null, name });
     if (left) await this.boxTouched(left, companyId, [], false);
   }
 
@@ -1484,11 +1494,11 @@ class CoLoadingSailingService {
     // The service's default box costs, on each of the new sailing's containers (Council Outlay 14, B4):
     // it has costs from day one, which a manager corrects. Set by nobody, so they lock neither Edit
     // sailing nor a removal of a sailing made by mistake (coLoadingBoxCost.repository costedContainers).
-    // Best effort - the sailing is made either way.
+    // A cost with no amount says nothing of a default. Best effort - the sailing is made either way.
     const defaults = moneyOfRow(service).defaultBoxCosts;
     if (defaults) {
       try {
-        for (let containerNo = 1; containerNo <= row.containerCount; containerNo++) await boxCostRepo.save(row.id, actor.companyID, containerNo, defaults.map((d) => ({ ...d, note: d.note || "Service default" })), null, SERVICE_DEFAULT);
+        for (let containerNo = 1; containerNo <= row.containerCount; containerNo++) await boxCostRepo.save(row.id, actor.companyID, containerNo, defaults.map((d) => ({ ...d, note: d.note || (d.amount === null ? "" : "Service default") })), null, SERVICE_DEFAULT);
       } catch (err) {
         log.warn(err, "Co-Loading: a new sailing did not get its service's default box costs", { sailingId: row.id });
       }
@@ -1499,11 +1509,11 @@ class CoLoadingSailingService {
   /**
    * A service's next sailings, for a Sea LCL quote that names it (Council Outlay 14, C7): its first
    * `count` sailings still to come, each as the board shows it (board) - the box's fill and the room
-   * left. For everyone; no money. Only of an open service, as the board reads them: a closed one, or
-   * one the company does not have, gives none and says it is not open.
+   * left. For everyone; no money. Only of an open sea LCL service, as the quote offers them: a closed one,
+   * one whose mode was changed since, or one the company does not have, gives none and says it is not open.
    */
   async nextOfService(serviceId: string, companyId: string, count: number): Promise<{ open: boolean; name: string; sailings: CoLoadingBoard["sailings"] }> {
-    const service = (await coLoadingServiceService.list(companyId, "user")).find((s) => s.id === serviceId);
+    const service = (await coLoadingServiceService.list(companyId, "user")).find((s) => s.id === serviceId && s.mode === "sea_lcl");
     if (!service) return { open: false, name: "", sailings: [] };
     const [coming, planningPct] = await Promise.all([repo.comingOfServices([service.id], companyId, today()), coLoadingServiceService.planningVolumePct(companyId)]);
     const next = coming.slice(0, count);

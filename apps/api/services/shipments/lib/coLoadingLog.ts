@@ -3,6 +3,7 @@
 // and one list of everything that happened to the sailing. Pure.
 
 import { loadStateChangeWords } from "./coLoadingLoadState";
+import { SAILING_STAGE_LABEL, SAILING_STAGES, stageHasLeft } from "./coLoadingSailing";
 
 /** The steps a company's checklist starts with, until a manager sets its own (D12). */
 export const DEFAULT_CHECKLIST = ["Booking confirmed", "Load list sent", "Pre-alert", "B/L received", "Arrival notice", "Devanning booked"] as const;
@@ -109,11 +110,11 @@ export interface HistoryLink {
   movedTo: string;
 }
 
-/** What a link tells the history: that the shipment came on, and - once it left - how. */
-export function linkEntries(l: HistoryLink): SailingHistoryEntry[] {
+/** What a link tells the history: that the shipment came on - `afterLeaving`: the sailing had left by then - and, once it left, how. */
+export function linkEntries(l: HistoryLink, afterLeaving = false): SailingHistoryEntry[] {
   const job = l.jobNumber || "A shipment";
   const entries: SailingHistoryEntry[] = [
-    { at: l.linkedAt.toISOString(), by: l.linkedByName, kind: "linked", text: l.linkedNote ? `${job} linked after the sailing was closed for cargo: ${l.linkedNote}` : `${job} linked` },
+    { at: l.linkedAt.toISOString(), by: l.linkedByName, kind: "linked", text: l.linkedNote ? `${job} linked after the sailing ${afterLeaving ? "had left" : "was closed for cargo"}: ${l.linkedNote}` : `${job} linked` },
   ];
   if (!l.removedAt) return entries;
   const base = { at: l.removedAt.toISOString(), by: l.removedByName };
@@ -126,16 +127,35 @@ export function linkEntries(l: HistoryLink): SailingHistoryEntry[] {
 /** The most entries a history shows. */
 export const HISTORY_MAX = 300;
 
+const LEFT_STAGES = SAILING_STAGES.filter(stageHasLeft).map((s) => SAILING_STAGE_LABEL[s]);
+
+/** Whether the sailing had left at that moment, by the last kept change of its stage until then. */
+function hadLeftAt(at: Date, changes: readonly Parameters<typeof changeEntry>[0][]): boolean {
+  let last: Parameters<typeof changeEntry>[0] | null = null;
+  for (const c of changes) if (c.kind === "stage" && c.changedAt <= at && (!last || c.changedAt > last.changedAt)) last = c;
+  return last !== null && LEFT_STAGES.some((label) => last.newNote.startsWith(label));
+}
+
+/** The rows of one save carry the same time: in this order then, the stage with what it brought first, whatever else after it. */
+const SAME_TIME = ["stage", "departure", "cutoff", "load_state", "vessel", "voyage", "pol", "pod", "hub", "container_type", "containers", "master_job"];
+const placeOf = (kind: string) => (SAME_TIME.includes(kind) ? SAME_TIME.indexOf(kind) : SAME_TIME.length);
+
 /** A sailing's history, the latest first: its making, every kept change of it, and every shipment that came on or left. */
 export function sailingHistory(
   sailing: { createdAt: Date; createdByName: string },
   changes: readonly Parameters<typeof changeEntry>[0][],
   links: readonly HistoryLink[],
 ): SailingHistoryEntry[] {
-  const entries: SailingHistoryEntry[] = [
-    { at: sailing.createdAt.toISOString(), by: sailing.createdByName, kind: "created", text: "Sailing created" },
-    ...changes.flatMap((c) => changeEntry(c) ?? []),
-    ...links.flatMap(linkEntries),
+  const rows: { entry: SailingHistoryEntry; place: number }[] = [
+    ...changes.flatMap((c) => {
+      const entry = changeEntry(c);
+      return entry ? [{ entry, place: placeOf(c.kind) }] : [];
+    }),
+    ...links.flatMap((l) => linkEntries(l, hadLeftAt(l.linkedAt, changes))).map((entry) => ({ entry, place: SAME_TIME.length })),
+    { entry: { at: sailing.createdAt.toISOString(), by: sailing.createdByName, kind: "created", text: "Sailing created" }, place: SAME_TIME.length + 1 },
   ];
-  return entries.sort((a, b) => b.at.localeCompare(a.at)).slice(0, HISTORY_MAX);
+  return rows
+    .sort((a, b) => b.entry.at.localeCompare(a.entry.at) || a.place - b.place || a.entry.text.localeCompare(b.entry.text))
+    .slice(0, HISTORY_MAX)
+    .map((r) => r.entry);
 }

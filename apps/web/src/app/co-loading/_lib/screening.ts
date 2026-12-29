@@ -21,6 +21,13 @@ export function screeningView(screening: Pick<interfaces.SailingScreening, "read
   return screening.parties.length > 0 ? "stale" : "unread";
 }
 
+/** Unread because the app's own read failed, not because the Customer Database did not answer: said so, with a way to try again. */
+export const ownReadFailed = (screening: Pick<interfaces.SailingScreening, "read"> | null, isError: boolean): boolean => isError && screening?.read !== false;
+
+/** The header's marks: a first read that failed says "could not be read" there too, never nothing, which would look like no match. */
+export const screeningForMarks = <S extends { unscreened: number; hits: number; read?: boolean }>(screening: S | null, isError: boolean): S | { unscreened: number; hits: number; read: boolean } | null =>
+  screening ?? (isError ? { unscreened: 0, hits: 0, read: false } : null);
+
 /**
  * The matches known while the Customer Database could not be read (Test Council S2-15): the names typed by hand that
  * matched in a screening recorded here, named with their shipments. Null when there is none.
@@ -30,13 +37,16 @@ export const unreadMatchesWords = (known: readonly Pick<ScreenedParty, "name" | 
 
 /**
  * What a typed party's row says of the screening its state is read from (Review money M2): a Customer Database company
- * of the same name that matched - to link to its page, where its lists and note are - or the screening recorded for the
+ * of the same name, or that had it before a rename, that matched - to link to its page, where its lists and note are - or the screening recorded for the
  * name, with the shipment it was recorded on when that is not one of this sailing's. Both null while there is none.
  */
 export function typedRecordWords(party: Pick<ScreenedParty, "jobNumbers" | "recorded">): { company: { id: string; name: string; text: string } | null; line: string | null } {
   const last = party.recorded ?? null;
   if (!last) return { company: null, line: null };
-  if (last.company) return { company: { ...last.company, text: `${SCREENING_RESULT_LABEL[last.result]} in the Customer Database as` }, line: null };
+  if (last.company) {
+    const { id, name, formerly } = last.company;
+    return { company: { id, name, text: `${SCREENING_RESULT_LABEL[last.result]} in the Customer Database as${formerly ? " an earlier name of" : ""}` }, line: null };
+  }
   const elsewhere = last.recordedOn && !party.jobNumbers.includes(last.recordedOn) ? last.recordedOn : null;
   return {
     company: null,
@@ -55,7 +65,7 @@ export function typedScreeningSubtitle(party: Pick<ScreenedParty, "jobNumbers" |
   const these = party.jobNumbers.length > 1 ? "these shipments" : "this shipment";
   return [
     `Typed by hand on ${party.jobNumbers.join(", ")}: the screening is kept with ${party.jobNumbers.length > 1 ? "each of these shipments" : "the shipment"}. A match counts wherever this name is typed by hand; a clear after a match counts for ${these} only.`,
-    company ? `${company.name} in the Customer Database reads as this name and its screening found ${party.recorded?.result === "match" ? "a match" : "a possible match"}.` : "",
+    company ? `${company.name} in the Customer Database ${company.formerly ? "had this name before" : "reads as this name"} and its screening found ${party.recorded?.result === "match" ? "a match" : "a possible match"}.` : "",
     "The app checks no list: record what you found, with your name and the time.",
   ]
     .filter(Boolean)

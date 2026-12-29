@@ -54,10 +54,25 @@ describe("a house in a box at the hub, and cargo ready by the lines", () => {
 // Owl Council 2, F4 / F7: what the warehouse measured beside what was declared, and storage past free time.
 describe("the measured figures and storage in the Warehouse column", () => {
   const measured = (over = {}) => ({ weighedKg: 1062, weighedVariancePct: 0.062, weighedFlagged: true, remeasured: { colli: 10, kg: 1000, cbm: 4.8 }, ...over });
+  const THAT_DAY = "More than the warehouse's tolerance on the day it was weighed off the declared figure — the co-loader bills what was measured";
+  const TODAY_5 = "More than the warehouse's 5 % tolerance off the declared figure — the co-loader bills what was measured";
+  it("compares a re-weigh again once the shipment's Total Weight was corrected, and else keeps the warehouse's own mark", () => {
+    const only = { measured: measured({ remeasured: null }) };
+    const cargo = { weightKg: 1000, volumeCbm: 4 };
+    // Not corrected: the day's mark stays, whatever the tolerance is now, and its hint names no percentage.
+    expect(measuredLines(only, { ...cargo, totalKg: 1000 }, 10)).toEqual([{ text: "Weighed 1,062 kg (+6.2 %)", over: true, hint: THAT_DAY }]);
+    // The Total Weight corrected to what was weighed, or away from it.
+    expect(measuredLines(only, { ...cargo, totalKg: 1060 }, 5)).toEqual([{ text: "Weighed 1,062 kg (+0.2 %)", over: false }]);
+    expect(measuredLines({ measured: measured({ weighedFlagged: false, weighedVariancePct: 0.002, remeasured: null }) }, { ...cargo, totalKg: 1000 }, 5)).toEqual([{ text: "Weighed 1,062 kg (+6.2 %)", over: true, hint: TODAY_5 }]);
+    // Declared only after the weighing; and nothing declared any more: as the warehouse had it.
+    expect(measuredLines({ measured: measured({ weighedFlagged: false, weighedVariancePct: null, remeasured: null }) }, { ...cargo, totalKg: 1050 }, 5)).toEqual([{ text: "Weighed 1,062 kg (+1.1 %)", over: false }]);
+    expect(measuredLines(only, { ...cargo, totalKg: 0 }, 5)).toEqual([{ text: "Weighed 1,062 kg (+6.2 %)", over: true, hint: THAT_DAY }]);
+  });
+
   it("puts the re-weigh and the remeasured volume beside the declared, marked beyond the tolerance", () => {
     expect(measuredLines({ measured: measured() }, { weightKg: 1000, volumeCbm: 4 }, 5)).toEqual([
-      { text: "Weighed 1,062 kg (+6.2 %)", over: true },
-      { text: "Measured 4.80 cbm (+20.0 %)", over: true },
+      { text: "Weighed 1,062 kg (+6.2 %)", over: true, hint: THAT_DAY },
+      { text: "Measured 4.80 cbm (+20.0 %)", over: true, hint: TODAY_5 },
     ]);
     expect(measuredLines({ measured: measured({ weighedFlagged: false, remeasured: { colli: 10, kg: 1000, cbm: 4.1 } }) }, { weightKg: 1000, volumeCbm: 4 }, 5)).toEqual([
       { text: "Weighed 1,062 kg (+6.2 %)", over: false },
@@ -70,7 +85,7 @@ describe("the measured figures and storage in the Warehouse column", () => {
     ]);
     // Only the weight differs, and no weighbridge weighed it: the weight is marked (COL-1067).
     expect(measuredLines({ measured: measured({ weighedKg: null, weighedVariancePct: null, weighedFlagged: false, remeasured: { colli: 2, kg: 1000, cbm: 5.88 } }) }, { weightKg: 860, volumeCbm: 5.88 }, 5)).toEqual([
-      { text: "Measured 1,000 kg (+16.3 %)", over: true },
+      { text: "Measured 1,000 kg (+16.3 %)", over: true, hint: TODAY_5 },
       { text: "Measured 5.88 cbm (+0.0 %)", over: false },
     ]);
     expect(measuredLines({}, { weightKg: 1, volumeCbm: 1 }, 5)).toEqual([]);

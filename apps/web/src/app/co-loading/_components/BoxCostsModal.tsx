@@ -7,6 +7,8 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { useSailingBoxCosts } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { round2 } from "@/lib/money";
+import { isSecondClick } from "@/lib/swallowSecondClick";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOX_COST_CURRENCIES, BOX_COST_LABEL, type BoxCostKind } from "../_lib/earnings";
@@ -22,7 +24,8 @@ interface Line {
 const lineOf = (l: interfaces.BoxCostLine): Line => ({ kind: l.kind, amount: l.amount, currency: l.currency, note: l.note });
 /** Whether an amount or its currency differs: a note alone needs no reason. */
 const figuresDiffer = (a: Line[], b: Line[]) => a.some((l, i) => l.amount !== b[i]!.amount || (l.amount !== null && l.currency !== b[i]!.currency));
-const same = (a: Line[], b: Line[]) => a.every((l, i) => l.amount === b[i]!.amount && l.currency === b[i]!.currency && l.note.trim() === b[i]!.note);
+/** Nothing to save: also where only the currency of a cost with no amount differs, which the server keeps nothing of (CO31-2193). */
+const same = (a: Line[], b: Line[]) => !figuresDiffer(a, b) && a.every((l, i) => l.note.trim() === b[i]!.note);
 
 interface BoxCostsModalProps {
   open: boolean;
@@ -96,7 +99,9 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
     if (read.hold(lines.map(amountOf))) return;
     try {
       // With what the dialog showed when it opened: a save over costs somebody changed meanwhile is refused.
-      await save.mutateAsync({ containerNo: container.containerNo, lines: lines.map((l) => ({ ...l, note: l.note.trim() })), expected: opened, ...(needsReason ? { reason: reason.trim() } : {}) });
+      // Rounded as the field itself does once it is left: Enter sends the amount while it is still being typed (CO31-2075).
+      const sent = lines.map((l) => ({ ...l, amount: l.amount === null ? null : round2(l.amount), note: l.note.trim() }));
+      await save.mutateAsync({ containerNo: container.containerNo, lines: sent, expected: opened, ...(needsReason ? { reason: reason.trim() } : {}) });
       message.success(`Costs of ${name} saved`);
       onClose();
     } catch (err) {
@@ -129,7 +134,8 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
             </span>
           )}
           {read.held && !leaving && <AmountsHeld />}
-          <Button onClick={close} disabled={save.isPending}>
+          {/* The second click of a double-click on "Cancel" lands on "Discard": not a wish to discard (CO31-2091). */}
+          <Button onClick={(e) => !isSecondClick(e) && close()} disabled={save.isPending}>
             {leaving ? "Discard" : "Cancel"}
           </Button>
           {confirmable ? (

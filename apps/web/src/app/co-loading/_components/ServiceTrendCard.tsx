@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { ArrowDownOutlined, ArrowUpOutlined } from "@ant-design/icons";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useServiceTrend } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { trendArrow, trendWords } from "../_lib/earnings";
+import { marginWords, trendArrow, trendWords } from "../_lib/earnings";
+import { RefreshFailed } from "./ReadFailed";
 
 function Arrow({ way }: { way: "up" | "down" | "same" | null }) {
   if (way === "up") return <ArrowUpOutlined className="ml-1 text-[11px] text-emerald-600" aria-label="more than the sailing before" />;
@@ -20,19 +23,18 @@ function Arrow({ way }: { way: "up" | "down" | "same" | null }) {
 // against the sailing before, and what they come to together. Live figures: worked out now from the
 // shipments' costs as they stand, not a closing snapshot.
 export function ServiceTrendCard({ serviceId }: { serviceId: string }) {
-  const { trend, isLoading, isError } = useServiceTrend(serviceId, true);
+  const { trend, isLoading, refreshFailed, error, refetch } = useServiceTrend(serviceId, true);
   if (isLoading) return null;
-  if (isError || !trend)
+  if (!trend)
     return (
       <SectionCard title="Trend">
-        <p className="m-0 text-[13px] text-slate-700" role="alert">
-          The trend could not be worked out.
-        </p>
+        <LoadFailed what="the trend" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
       </SectionCard>
     );
   const rows = trend.sailings;
   return (
     <SectionCard title="Trend" bodyClassName="p-0" extra={rows.length > 0 ? <CountChip count={rows.length} /> : undefined}>
+      {refreshFailed && <RefreshFailed what="trend" onRetry={refetch} />}
       {rows.length === 0 ? (
         <p className={`${EMPTY_STATE} m-0`}>{trendWords(trend)} The trend starts with the first sailing that leaves.</p>
       ) : (
@@ -69,7 +71,7 @@ export function ServiceTrendCard({ serviceId }: { serviceId: string }) {
                         {s.profitEur === null ? <span className="text-slate-500">not known</span> : fmtMoney(s.profitEur, "EUR", true)}
                         <Arrow way={trendArrow(s.profitEur, before?.profitEur)} />
                       </td>
-                      <td className={`${TD} text-right tabular-nums`}>{s.marginPct === null ? "—" : `${s.marginPct}%`}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{marginWords(s.marginPct)}</td>
                       <td className={TD}>{s.belowBreakEven === null ? <span className="text-slate-500">not known</span> : s.belowBreakEven ? <span className="font-medium text-red-600">Below</span> : <span className="text-emerald-700">Covered</span>}</td>
                     </tr>
                   );

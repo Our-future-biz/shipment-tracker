@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "antd";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { useServiceFillers } from "@/hooks/useCoLoadingServices";
@@ -9,19 +10,18 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, TD, TH } from "@/styles/ui";
 import { callListText, noFillersWords } from "../_lib/fillers";
+import { RefreshFailed } from "./ReadFailed";
 
 // Who fills the box, and who is missing (Owl Council 2, S12): the service's customers by W/M over its
 // last eight sailings that left, and those not seen for four weeks - a call list to copy. No money.
 export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: string; serviceName: string }) {
   const message = useMessages();
-  const { fillers, isLoading, isError, error } = useServiceFillers(serviceId);
+  const { fillers, isLoading, refreshFailed, error, refetch } = useServiceFillers(serviceId);
   if (isLoading) return null;
-  if (isError || !fillers)
+  if (!fillers)
     return (
       <SectionCard title="Who fills the box">
-        <p className="m-0 text-[13px] text-slate-700" role="alert">
-          The customers could not be read - {apiErrorMessage(error)}.
-        </p>
+        <LoadFailed what="the customers" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
       </SectionCard>
     );
   const missing = fillers.customers.filter((c) => c.notSeen).length;
@@ -48,6 +48,7 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
         </>
       }
     >
+      {refreshFailed && <RefreshFailed what="list of customers" onRetry={refetch} />}
       {fillers.sailings === 0 ? (
         <p className={`${EMPTY_STATE} m-0`}>No sailing of the service has left yet: the list starts with the first.</p>
       ) : fillers.customers.length === 0 ? (
@@ -56,7 +57,7 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
       ) : (
         <>
           <p className="m-0 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
-            Over the last {fillers.sailings} sailing{fillers.sailings === 1 ? "" : "s"} that left ({formatDate(fillers.from)} – {formatDate(fillers.to)}):{" "}
+            Over the last {fillers.sailings} sailing{fillers.sailings === 1 ? "" : "s"} that left{fillers.from && ` (${formatDate(fillers.from)} – ${formatDate(fillers.to)})`}:{" "}
             {fillers.totalWm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M. <span className={HINT}>Not seen: their last sailing left more than four weeks ago.</span>
           </p>
           <div className="overflow-x-auto px-4 py-3">
@@ -86,7 +87,7 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
                     <td className={`${TD} text-right tabular-nums`}>{c.sharePct.toFixed(1)} %</td>
                     <td className={`${TD} text-right tabular-nums`}>{c.shipments}</td>
                     <td className={`${TD} text-right tabular-nums`}>{c.sailings}</td>
-                    <td className={`${TD} tabular-nums`}>{formatDate(c.lastDeparture)}</td>
+                    <td className={`${TD} tabular-nums`}>{formatDate(c.lastDeparture) || "—"}</td>
                   </tr>
                 ))}
               </tbody>

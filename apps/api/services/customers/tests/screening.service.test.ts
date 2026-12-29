@@ -56,6 +56,12 @@ describe("a company's screening", () => {
     expect(repo.record).not.toHaveBeenCalled();
   });
 
+  it("refuses too long a text in the words a sailing's screening does, before anything is read", async () => {
+    await expect(screeningService.record("co", "c1", USER, { result: "clear", lists: "ř".repeat(201) })).rejects.toMatchObject({ code: "invalid_argument", message: "Keep the lists to 200 characters." });
+    await expect(screeningService.record("co", "c1", USER, { result: "clear", lists: "EU", note: "ř".repeat(501) })).rejects.toMatchObject({ code: "invalid_argument", message: "Keep the note to 500 characters." });
+    expect(requireLive).not.toHaveBeenCalled();
+  });
+
   it("is set back to clear after a match by a manager only, judged on what is stored", async () => {
     stored = "match";
     await expect(screeningService.record("co", "c1", USER, { result: "clear", lists: "EU", note: "Other company" })).rejects.toMatchObject({ code: "permission_denied" });

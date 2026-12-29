@@ -7,7 +7,7 @@
 // before the box and the box costs have an EUR value, else CZK - never the two mixed.
 
 import { fmtMoney } from "@/lib/money";
-import type { BoxUtilization } from "./boxUtilization";
+import { usedWith, type BoxMeter, type BoxUtilization, type MeterKind } from "./boxUtilization";
 import type { EarningsAmount, SailingEarnings } from "./earnings";
 
 /** The margins "Sell the rest at" gives a rate for, in % of the revenue (D13). */
@@ -177,8 +177,13 @@ export function whatIfOf(e: SailingEarnings, box: BoxUtilization | null, input: 
   // The profit as the server works it out (before the box less the box costs), in that one currency.
   const { a: earned, b: boxCost, currency } = inOne(e.totals.beforeBox, e.totals.boxCosts);
   const profitNow = earned - boxCost;
-  const pct = (meter: BoxUtilization["volume"], more: number) => (meter && meter.limit > 0 ? Math.round(((meter.used + more) / meter.limit) * 100) : null);
-  const [volumePct, weightPct] = [pct(box.volume, input.cbm), pct(box.weight, input.kg)];
+  // At least 101 once over the limit, as the box itself says it: a hair over it is never "100%" and within (CO31-1948).
+  const pct = (kind: MeterKind, meter: BoxMeter | null, more: number) => {
+    if (!meter || !(meter.limit > 0)) return null;
+    const share = (usedWith(kind, meter, more) / meter.limit) * 100;
+    return share > 100 ? Math.max(101, Math.round(share)) : Math.round(share);
+  };
+  const [volumePct, weightPct] = [pct("volume", box.volume, input.cbm), pct("weight", box.weight, input.kg)];
   const earns = round2(input.rate * newWm);
   const share = round2((boxCost * newWm) / (e.totals.freightTons + newWm));
   return {

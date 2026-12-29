@@ -20,6 +20,7 @@ export function ShortShippedModal({
   masterJob,
   masterJobFailed = false,
   several = false,
+  on,
   marking,
   onMark,
 }: {
@@ -32,12 +33,14 @@ export function ShortShippedModal({
   /** That read failed. */
   masterJobFailed?: boolean;
   several?: boolean;
+  /** How many of them are on the Master Job. */
+  on?: { count: number; of: number };
   marking: boolean;
   /** Marks them Short-shipped; with `leaveMasterJob`, off the Master Job too. A refusal is shown in the server's words. */
   onMark: (leaveMasterJob: boolean) => Promise<void>;
 }) {
   const [leave, setLeave] = useState(true);
-  const words = shortShippedWords({ several, masterJob, failed: masterJobFailed });
+  const words = shortShippedWords({ several, masterJob, failed: masterJobFailed, on });
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;

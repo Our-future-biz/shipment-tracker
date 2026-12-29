@@ -18,6 +18,12 @@ export const ENOUGH_SAILINGS = 8;
 export const sailingHasLeft = (s: { stage: string; departureDate: string | null }, today: string): boolean => stageHasLeft(s.stage) || (s.departureDate !== null && s.departureDate < today);
 
 /**
+ * The day (YYYY-MM-DD) a sailing that has left is ordered by: its departure date; without one - set to Departed before
+ * the day was asked for - its cut-off, else the day it was made, so it does not count as the oldest of all.
+ */
+export const leftDay = (s: { departureDate: string | null; cutoffDate?: string | null; createdAt?: Date }): string => s.departureDate ?? s.cutoffDate ?? s.createdAt?.toISOString().slice(0, 10) ?? "";
+
+/**
  * A box that most likely never sailed (Test Council S2-07): no shipment counted on it, and its stage
  * never set to Departed - a blank sailing whose vessel was cancelled and whose shipments were all
  * rolled on, kept with its box costs. A box that did sail empty is set to Departed, and counts.

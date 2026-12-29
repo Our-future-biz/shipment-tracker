@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilizationRow } from "../interfaces/interfaces";
-import { boxCostReasonRefusal, boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
+import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
 import { profitProvisional, sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 
 const cost = (containerNo: number, kind: string, amount: number | null, currency = "EUR", note = ""): BoxCostStored => ({ containerNo, kind, amount, currency, note });
@@ -329,6 +329,17 @@ describe("break-even and the unsold space", () => {
     // Nothing waits while no box cost is set: there is no break-even to wait for.
     expect(sailingEarnings([a, unpriced], byId(money(a.shipmentId, 50000), money(unpriced.shipmentId, 0)), NONE).breakEvenWaitsFor).toBe(0);
   });
+  it("wait for a loaded shipment with an amount in a currency with no rate, which counts as nothing meanwhile (CO31-2120)", () => {
+    const a = row(3);
+    const unvalued = row(1);
+    const cancelled = row(1, { counted: false });
+    const noRate = (id: string) => ({ ...money(id, 0), sellingLines: 1, missingCurrencies: ["XAF"] });
+    const e = sailingEarnings([a, unvalued, cancelled], byId(money(a.shipmentId, 50000), noRate(unvalued.shipmentId), noRate(cancelled.shipmentId)), NONE, wholeBox(1000), 60);
+    expect(e).toMatchObject({ breakEven: null, breakEvenWaitsFor: 1, complete: false });
+    // The profit stays as it was, said to be incomplete.
+    expect(e.totals.profit).toEqual({ czk: 25000, eur: 1000 });
+    expect(sailingEarnings([a, cancelled], byId(money(a.shipmentId, 50000), noRate(cancelled.shipmentId)), NONE, wholeBox(1000), 60).breakEven).not.toBeNull();
+  });
   it("are not shown while a box cost could not be valued: the total leaves it out, so both would read too low", () => {
     const a = row(5);
     const b = row(5);
@@ -374,6 +385,10 @@ describe("a sailing's profit at a glance", () => {
     });
     expect(profitProvisional(sailingEarnings([a], byId(money(a.shipmentId, 50000)), NONE, box(1000)))).toBe(true);
     expect(profitProvisional(sailingEarnings([a], byId(money(a.shipmentId, 50000)), NONE, boxCostsOf(1, [cost(1, "ocean", 1000, "CZK")], RATES)))).toBe(false);
+  });
+  it("says that nothing is loaded, also with only cancelled shipments, and keeps the figure (CO31-2020, CO31-2057)", () => {
+    const gone = row(2, { counted: false });
+    for (const rows of [[], [gone]]) expect(sailingProfit("s1", sailingEarnings(rows, byId(money(gone.shipmentId, 50000)), NONE, wholeBox(3000)))).toMatchObject({ nothingLoaded: true, profit: { czk: -75000, eur: -3000 } });
   });
   it("has no profit while no box cost is set, or when the money could not be read", () => {
     const a = row(2);
@@ -490,6 +505,22 @@ describe("changes of the sailing that move its box costs", () => {
     expect(sailingDetailChanges({ containerCount: 1, departureDate: null }, { containerCount: 1, departureDate: "2026-12-01" })).toEqual([
       { kind: "departure", oldAmount: null, newAmount: null, oldNote: "", newNote: "2026-12-01" },
     ]);
+  });
+});
+
+describe("a cost left out of a save (CO31-2262)", () => {
+  const line = (kind: string, amount: number | null) => ({ kind, amount, currency: "USD", note: "" });
+  it("is refused where it has an amount, which would be cleared unseen", () => {
+    const sent = [line("origin", 100)];
+    const stored = [line("origin", 100), line("ocean", 2100), line("destination", null)];
+    const checked = checkBoxCosts(1, 1, sent);
+    if ("error" in checked) throw new Error(checked.error);
+    expect(boxCostLeftOutRefusal(sent, boxCostChanges(stored, checked.lines))).toBe("Ocean Freight has an amount and was left out. Nothing was saved: send all three costs, and one with no amount to clear it.");
+    expect(boxCostLeftOutRefusal([], [{ old: line("origin", 0), next: line("origin", null) }, { old: line("ocean", 5), next: line("ocean", null) }])).toMatch(/^Origin Costs and Ocean Freight have amounts and were left out\./);
+  });
+  it("is not where it was never set, nor where it is sent with no amount to clear it", () => {
+    expect(boxCostLeftOutRefusal([line("origin", 100)], [{ old: null, next: line("ocean", null) }, { old: line("origin", 90), next: line("origin", 100) }])).toBeNull();
+    expect(boxCostLeftOutRefusal([line("ocean", null)], [{ old: line("ocean", 2100), next: line("ocean", null) }])).toBeNull();
   });
 });
 

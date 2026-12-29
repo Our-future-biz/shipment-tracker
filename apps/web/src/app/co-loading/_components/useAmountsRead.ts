@@ -12,7 +12,7 @@ export interface AmountField {
 }
 
 /**
- * How the amounts typed in a dialog that read two ways ("12,500", "2.100") were read (_lib/figures amountRead). It is
+ * How the amounts typed in a dialog that read two ways ("12,500", "2.100"), or as no one number, were read (_lib/figures amountRead). It is
  * said once the cursor goes on to another field (`sayAll`), and at the latest by Save or Enter: `hold` then says it and
  * the save waits for a second one, so no such amount is saved before its reading was on screen.
  */

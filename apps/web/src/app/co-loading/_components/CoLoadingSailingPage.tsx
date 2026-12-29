@@ -5,16 +5,20 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import { Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
 import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { confirmLeave } from "@/lib/confirmLeave";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessDayOf, businessToday, formatDate } from "@/lib/date";
+import { useMessages } from "@/lib/toast";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
 import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle, stageHasLeft } from "../_lib/sailings";
-import { canManageServices, closedLine } from "../_lib/services";
+import { canManageServices, closedLine, closedSailingWords } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingPageAttention } from "../_lib/attention";
+import { screeningForMarks } from "../_lib/screening";
+import { afterFactsSaved } from "../_lib/shipmentFacts";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
@@ -67,6 +71,8 @@ export function CoLoadingSailingPage() {
   const { sailingId } = useParams<{ serviceId: string; sailingId: string }>();
   const { sailing, isLoading, notFound } = useCoLoadingSailing(sailingId);
   const { service, isLoading: serviceLoading, error: serviceError, refetch: refetchService } = useCoLoadingService(sailing?.serviceId ?? "");
+  // The browser tab: the sailing first, then its service, as several services sail in one week.
+  useTabTitle(sailing ? [sailingTitle(sailing), service?.name].filter(Boolean).join(" · ") : undefined, "Co-Loading");
   // How full the box is stands in the header on every tab.
   const { box } = useSailingUtilization(sailing?.id ?? "");
   const router = useRouter();
@@ -81,9 +87,10 @@ export function CoLoadingSailingPage() {
   const { earnings, isError: earningsFailed } = useSailingEarnings(sailing?.id ?? "", isManager);
   // A failed read says so (profitGlance of nothing); while it is still being read, a dash.
   const profit = earnings ? profitGlance(sailingProfitOf(sailing?.id ?? "", earnings)) : earningsFailed ? profitGlance(null) : null;
+  const message = useMessages();
   const [editing, setEditing] = useState(false);
   // The parties' sanctions screening (Owl Council 2, C9): a match or a party not screened is marked on every tab.
-  const { screening } = useSailingScreening(sailing?.id ?? "");
+  const { screening, isError: screeningFailed } = useSailingScreening(sailing?.id ?? "");
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
   const sailingMasterJob = useSailingMasterJob(sailing?.id ?? "");
   const { data: masterJob } = sailingMasterJob;
@@ -91,14 +98,16 @@ export function CoLoadingSailingPage() {
   const [askingMasterJob, setAskingMasterJob] = useState(false);
   const askMasterJob = async () => {
     const read = await sailingMasterJob.refetch();
-    if (read.data?.masterJob?.changes?.length) setAskingMasterJob(true);
+    const next = afterFactsSaved(read);
+    if (next === "ask") setAskingMasterJob(true);
+    if (next === "unread") message.warning(`The sailing is saved, but its Master Job could not be read again - ${apiErrorMessage(read.error)}. It may still have the old vessel or dates: see its card on Linked shipments.`);
   };
   const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
   // its customers not told and its short-shipped cargo (Owl Council 2, S2, L6). Managers also hear of a box with no costs close to departure.
   const flags =
     sailing && box
-      ? sailingPageAttention(sailing, box, screening, businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
+      ? sailingPageAttention(sailing, box, screeningForMarks(screening, screeningFailed), businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
       : [];
   const openTab = (key: string) => {
     // A hand-over note not saved yet is not dropped without asking.
@@ -161,7 +170,7 @@ export function CoLoadingSailingPage() {
                 <Fact label="Container Type">{text(containersWords(sailing))}</Fact>
                 <Fact label="Created">
                   {text(
-                    [formatDate(sailing.createdAt), sailing.createdByName]
+                    [formatDate(businessDayOf(sailing.createdAt)), sailing.createdByName]
                       .filter(Boolean)
                       .join(" · "),
                   )}
@@ -196,10 +205,10 @@ export function CoLoadingSailingPage() {
               </div>
             </div>
 
-            {/* A closed service's sailing says so on every tab, in the words its tabs use. */}
+            {/* A closed service's sailing says so on every tab, with what can still be recorded on it. */}
             {service?.closedAt && (
               <p role="status" className="m-0 mt-2.5 text-[13px] text-slate-700">
-                <span className="font-semibold">The service is closed:</span> nothing changes until a manager reopens it. {closedLine(service, formatDate)}.
+                <span className="font-semibold">The service is closed:</span> {closedSailingWords(isManager)} {closedLine(service, formatDate)}.
               </p>
             )}
 
@@ -270,8 +279,8 @@ export function CoLoadingSailingPage() {
         ) : sailing && tab === "box" ? (
           <BoxUtilizationTab sailingId={sailing.id} onOpenShipments={() => openTab("shipments")} />
         ) : sailing && tab === "log" ? (
-          // Until the service is read the ticks and the note stay read-only: a closed service changes nothing.
-          <SailingLogTab sailingId={sailing.id} closed={!service || !!service.closedAt} />
+          // Until the service is read the ticks and the note stay read-only, and the tab says why: a closed service changes nothing.
+          <SailingLogTab sailingId={sailing.id} service={service} serviceLoading={serviceLoading} onReadService={refetchService} />
         ) : sailing ? (
           <EarningsTab sailingId={sailing.id} containerType={sailing.containerType} closed={!!service?.closedAt} hasLeft={stageHasLeft(sailing)} onOpenShipments={() => openTab("shipments")} />
         ) : isLoading ? (

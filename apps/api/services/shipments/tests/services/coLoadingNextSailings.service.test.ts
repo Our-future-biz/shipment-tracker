@@ -76,16 +76,25 @@ describe("nextOfService", () => {
     repo.comingOfServices.mockResolvedValue(rows);
     repo.listByService.mockResolvedValue(rows);
     services.list.mockResolvedValue([{ ...open, transitDays: 30, hubDays: 3 }]);
-    services.get.mockResolvedValue({ ...open, transitDays: 30, hubDays: 3 });
+    services.get.mockResolvedValue({ ...open, direction: "import", transitDays: 30, hubDays: 3 });
     repo.masterJobArrivals.mockResolvedValue(new Map([["mj-1", { estimatedArrival: "2027-01-11", actualArrival: null }]]));
     const held = [{ estimatedArrival: "2027-01-11", actualArrival: null, availableAtHub: "2027-01-14" }, undefined, undefined];
     expect((await service.nextOfService(SERVICE, COMPANY, 3)).sailings.map((s) => s.masterJobArrival)).toEqual(held);
-    expect((await service.list(SERVICE, COMPANY)).map((s) => s.masterJobArrival)).toEqual(held);
+    const listed = await service.list(SERVICE, COMPANY);
+    expect(listed.map((s) => s.masterJobArrival)).toEqual(held);
+    // With the service's direction, which the marks of an Arrived sailing follow.
+    expect(listed.map((s) => s.direction)).toEqual(["import", "import", "import"]);
     expect(repo.masterJobArrivals).toHaveBeenCalledWith(["mj-1", "mj-2"], COMPANY);
   });
 
   it("gives none, and says the service is not open, for a closed service or one the company does not have", async () => {
     services.list.mockResolvedValue([{ ...open, id: OTHER }]);
+    await expect(service.nextOfService(SERVICE, COMPANY, 3)).resolves.toEqual({ open: false, name: "", sailings: [] });
+    expect(repo.comingOfServices).not.toHaveBeenCalled();
+  });
+
+  it("gives none for a service whose mode was changed to another one since: the quote is a Sea LCL one", async () => {
+    services.list.mockResolvedValue([{ ...open, mode: "sea_fcl" }]);
     await expect(service.nextOfService(SERVICE, COMPANY, 3)).resolves.toEqual({ open: false, name: "", sailings: [] });
     expect(repo.comingOfServices).not.toHaveBeenCalled();
   });

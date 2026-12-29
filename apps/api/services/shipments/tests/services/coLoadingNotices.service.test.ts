@@ -128,7 +128,7 @@ describe("recording that a sailing's customers were told", () => {
   });
 
   it("refuses a shipment that is not on that list, a kind or a way that is none, and a long note: nothing is written", async () => {
-    await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [B], channel: "email" }, USER)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A, B], channel: "email" }, USER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/^CZLCL2: no longer on this list/) });
     await expect(service.record(SAILING, { kind: "lost", shipmentIds: [A], channel: "email" }, USER)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "pigeon" }, USER)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email", note: "x".repeat(501) }, USER)).rejects.toMatchObject({ code: "invalid_argument" });

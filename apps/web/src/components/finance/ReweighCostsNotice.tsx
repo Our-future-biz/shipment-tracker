@@ -7,9 +7,9 @@ import { useCoLoadingWarehouseStates } from "@/hooks/useCoLoadingWarehouseStates
 // nor the price - the co-loader bills us on measured W/M, so under-declared cargo is pure leak). When
 // the warehouse re-weighed the cargo beyond its tolerance of the declared weight, Costs Breakdown says
 // so, as it does after an accepted remeasurement. The quantities and prices are never changed by the
-// app. Shown only while the warehouse answers.
+// app. The mark is the weighing day's, by that day's tolerance, so today's is not named. Shown only while the warehouse answers.
 export function ReweighCostsNotice({ shipmentId }: { shipmentId: string }) {
-  const { shown, byShipment, tolerancePct } = useCoLoadingWarehouseStates([shipmentId]);
+  const { shown, byShipment } = useCoLoadingWarehouseStates([shipmentId]);
   const w = byShipment.get(shipmentId);
   const m = w?.measured;
   if (!shown || !w || !m?.weighedFlagged || m.weighedKg === null) return null;
@@ -19,7 +19,7 @@ export function ReweighCostsNotice({ shipmentId }: { shipmentId: string }) {
       className="mb-4"
       type="warning"
       showIcon
-      message={`The warehouse re-weighed the cargo: ${m.weighedKg.toLocaleString("en-US", { maximumFractionDigits: 1 })} kg${pct} — more than ${tolerancePct} % off the declared weight`}
+      message={`The warehouse re-weighed the cargo: ${m.weighedKg.toLocaleString("en-US", { maximumFractionDigits: 1 })} kg${pct} — more than its tolerance off the weight declared on that day`}
       description={`Warehouse position ${w.ref}. The co-loader and the carrier bill what was measured: check the quantities of the costs and the selling lines. The app changes neither.`}
     />
   );

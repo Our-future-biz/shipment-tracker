@@ -101,7 +101,8 @@ export interface MasterJobFactsDiff {
 /**
  * What differs between a sailing and its Master Job. The vessel, voyage, ETD and Closing Date may be changed from the
  * sailing after a question; the ports, the HUB and the ATD are only shown. Once the Master Job has an ATD, the sailing's
- * departure date is the day it left, no plan: its ETD and Closing Date are then left as they are.
+ * departure date is the day it left, no plan: its ETD and Closing Date are then left as they are. A sailing that has
+ * left beside a Master Job with no ATD is said too (only shown): its shipments have none from it.
  */
 export function masterJobFactsDiff(
   sailing: { vessel: string; voyage: string; departureDate: string | null; cutoffDate: string | null; pol: string; pod: string; hub: string; stage: string },
@@ -120,6 +121,7 @@ export function masterJobFactsDiff(
   }
   if (left && stageHasLeft(sailing.stage) && sailing.departureDate && sailing.departureDate !== masterJob.actualDeparture)
     mismatches.push({ label: "ATD", masterJob: czDay(masterJob.actualDeparture!), sailing: czDay(sailing.departureDate) });
+  if (!left && stageHasLeft(sailing.stage)) mismatches.push({ label: "ATD", masterJob: "none yet", sailing: sailing.departureDate ? czDay(sailing.departureDate) : "not given" });
   return { changes, mismatches };
 }
 

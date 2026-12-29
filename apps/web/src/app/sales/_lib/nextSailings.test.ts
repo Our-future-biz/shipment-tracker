@@ -21,7 +21,7 @@ describe("next sailings on a Sea LCL quote (Council Outlay 14, C7)", () => {
 
   it("says why it has nothing to show", () => {
     expect(nextSailingsEmpty(undefined, null, false)).toEqual({ text: expect.stringContaining("Pick the Co-Loading service"), alert: false });
-    expect(nextSailingsEmpty("s1", answer({ state: "gone", sailings: [] }), false)?.text).toContain("closed or no longer exists");
+    expect(nextSailingsEmpty("s1", answer({ state: "gone", sailings: [] }), false)?.text).toContain("closed, no longer for Sea LCL or no longer exists");
     expect(nextSailingsEmpty("s1", answer({ sailings: [] }), false)?.text).toContain("no sailing still to come");
   });
 

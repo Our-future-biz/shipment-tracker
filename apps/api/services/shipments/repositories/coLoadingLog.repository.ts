@@ -112,6 +112,7 @@ export const coLoadingLogRepository = {
   /**
    * What the customers-to-tell lists of several sailings are worked out from, in one read (the board,
    * Owl Council 2, S2): every link of these sailings to a live shipment, with the sailing it is of.
+   * No limit but the sailings asked for: a link left out would miscount who is told.
    */
   async noticeLinksOf(sailingIds: string[], companyId: string) {
     if (sailingIds.length === 0) return [];
@@ -130,8 +131,7 @@ export const coLoadingLogRepository = {
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
-      .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
-      .limit(5000);
+      .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)));
   },
 
   /** Every link the sailing ever had, live or taken off, with the shipment's job number - a deleted shipment's too - and where a moved one went. */

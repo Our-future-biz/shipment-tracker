@@ -6,19 +6,21 @@ import { useParams } from "next/navigation";
 import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit, useCoLoadingServices } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
-import { canManageServices, closedLine, hasOppositeService, tileLine } from "../_lib/services";
+import { canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
 import { InlandWeightModal } from "./InlandWeightModal";
 import { NewServiceModal } from "./NewServiceModal";
 import { TransitDaysModal } from "./TransitDaysModal";
 import { ScheduleModal } from "./ScheduleModal";
 import { transitWords } from "../_lib/sailings";
+import { RefreshFailed } from "./ReadFailed";
 import { ServiceMoneyModal } from "./ServiceMoneyModal";
 import { ServiceTrendCard } from "./ServiceTrendCard";
 import { ServiceMonthsCard } from "./ServiceMonthsCard";
@@ -33,7 +35,7 @@ import { WaitingShipments } from "./WaitingShipments";
 // it. A closed one still opens from a link, saying it is closed: it stays in the app.
 export function CoLoadingServicePage() {
   const { serviceId } = useParams<{ serviceId: string }>();
-  const { service, isLoading, notFound, isError, error, refetch } = useCoLoadingService(serviceId);
+  const { service, isLoading, notFound, isError, refreshFailed, error, refetch } = useCoLoadingService(serviceId);
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
   const { user } = useAuth();
@@ -44,7 +46,7 @@ export function CoLoadingServicePage() {
   const [moneyOpen, setMoneyOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const edit = useCoLoadingServiceEdit();
-  const { services } = useCoLoadingServices();
+  useTabTitle(service?.name, "Co-Loading");
   const { modal } = App.useApp();
   const message = useMessages();
 
@@ -107,16 +109,20 @@ export function CoLoadingServicePage() {
           <p className={`${HINT} m-0`}>This service was not found.</p>
         ) : (
           <>
+            {refreshFailed && <RefreshFailed boxed what="service" onRetry={refetch} />}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
-                <h1 className={PAGE_TITLE}>{service.name}</h1>
+                {/* A long unbroken word wraps, here and in the note, instead of widening the page. */}
+                <h1 className={`${PAGE_TITLE} min-w-0 [overflow-wrap:anywhere]`}>{service.name}</h1>
                 {service.closedAt && <Pill tone="slate">Closed</Pill>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-              {/* The next sailings to send a customer: dates only (Owl Council 2, S11). */}
-              <button type="button" onClick={() => setScheduleOpen(true)} className={BTN}>
-                Schedule to send
-              </button>
+              {/* The next sailings to send a customer: dates only (Owl Council 2, S11). Not on a closed service: nothing new can be put in it. */}
+              {!service.closedAt && (
+                <button type="button" onClick={() => setScheduleOpen(true)} className={BTN}>
+                  Schedule to send
+                </button>
+              )}
               {/* Managers and admins change what the service is called and runs (its lane once it has no sailings). */}
               {isManager && (
                 <button type="button" onClick={() => setEditOpen(true)} className={BTN}>
@@ -154,7 +160,7 @@ export function CoLoadingServicePage() {
               </div>
             </div>
             <p className={`${PAGE_SUBTITLE} m-0`}>{tileLine(service)}</p>
-            {service.note && <p className={`${PAGE_SUBTITLE} m-0`}>{service.note}</p>}
+            {service.note && <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>{service.note}</p>}
             {service.inlandWeightKg !== null && (
               <p className={`${PAGE_SUBTITLE} m-0`}>
                 Inland weight: a box carries at most {service.inlandWeightKg.toLocaleString("en-US")} kg between the port and the hub.
@@ -163,7 +169,7 @@ export function CoLoadingServicePage() {
             {service.transitDays !== null && <p className={`${PAGE_SUBTITLE} m-0`}>Transit: {transitWords(service)}.</p>}
             <InlandWeightModal open={inlandOpen} onClose={() => setInlandOpen(false)} service={service} />
             <TransitDaysModal open={transitOpen} onClose={() => setTransitOpen(false)} service={service} />
-            <ScheduleModal open={scheduleOpen} onClose={() => setScheduleOpen(false)} service={service} />
+            <ScheduleModal open={scheduleOpen && !service.closedAt} onClose={() => setScheduleOpen(false)} service={service} />
             {isManager && (
               <NewServiceModal
                 open={editOpen}
@@ -180,8 +186,7 @@ export function CoLoadingServicePage() {
             {isManager && <ServiceMoneyModal open={moneyOpen} onClose={() => setMoneyOpen(false)} service={service} />}
             {service.closedAt && (
               <div role="status" className="mt-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-700">
-                <span className="font-semibold">{closedLine(service, formatDate)}.</span> Users no longer see its tile, and nothing new can be put
-                in it until {isManager ? "you reopen it" : "a manager reopens it"}.
+                <span className="font-semibold">{closedLine(service, formatDate)}.</span> {closedServiceWords(isManager)}
               </div>
             )}
             <div className="mt-4 flex flex-col gap-5">
@@ -193,7 +198,7 @@ export function CoLoadingServicePage() {
               <ServiceFillersCard serviceId={service.id} serviceName={service.name} />
               {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} serviceDirection={service.direction} closed={!!service.closedAt} />}
               {service.serviceName ? (
-                <CoLoadingServiceShipments serviceName={service.serviceName} closed={!!service.closedAt} onlyDirection={hasOppositeService(service, services) ? service.direction : undefined} />
+                <CoLoadingServiceShipments serviceName={service.serviceName} serviceMode={service.mode} serviceDirection={service.direction} closed={!!service.closedAt} />
               ) : (
                 <p className={`${HINT} m-0`}>This service has no Service Name, so it has no shipments to show.</p>
               )}

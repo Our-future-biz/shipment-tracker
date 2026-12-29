@@ -22,6 +22,15 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
   const masterJob = data?.masterJob;
   const changes = masterJob?.changes ?? [];
   const hourCleared = closingHourCleared(changes, masterJob?.closingTime);
+  // Unlinked or deleted by a colleague while this asks: said, and closed for good, so it does not come back by itself with the next Master Job.
+  const gone = open && !!data && !masterJob;
+  useEffect(() => {
+    if (!gone) return;
+    message.error("The Master Job is no longer on this sailing: a colleague unlinked or deleted it meanwhile. It was not changed.");
+    onClose();
+    // Only its going sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone]);
 
   const handleCopy = async () => {
     if (!masterJob) return;
@@ -84,7 +93,8 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
           </p>
         )}
         <p className={`${HINT} m-0`}>
-          The Master Job writes these onto all its shipments. The ports and the HUB are never changed from here.
+          The Master Job writes these onto its shipments.
+          {changes.some((c) => c.field === "vessel" || c.field === "voyage") && " One marked Short-shipped keeps its own vessel and voyage."} The ports and the HUB are never changed from here.
           {changes.some((c) => c.field === "estimatedDeparture") && " Its ETA stays as it is: correct it on the Master Job once the carrier gives a new one."}
         </p>
         {error && (

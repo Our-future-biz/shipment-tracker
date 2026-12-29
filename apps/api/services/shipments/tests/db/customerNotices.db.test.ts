@@ -10,6 +10,7 @@ vi.mock("../../../../lib/companyUsers", async (original) => ({ ...(await origina
 import { db } from "../../db/db";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
+import { shipmentCustomerNoticeTable } from "../../schemas/shipmentCustomerNotice.schema";
 import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
 import { shipmentCustomerNoticeRepository } from "../../repositories/shipmentCustomerNotice.repository";
 import { trackingBellRepository } from "../../repositories/trackingBell.repository";
@@ -183,5 +184,12 @@ describe("a sailing's customers told together (Council Outlay 14, C6)", () => {
     expect(await shipmentCustomerNoticeRepository.ofKind([a.id], "rolled", a.companyId)).toEqual([]);
     expect(await shipmentCustomerNoticeRepository.ofKind([a.id], "sailed", randomUUID())).toEqual([]);
     expect(await shipmentCustomerNoticeRepository.ofKind([], "sailed", a.companyId)).toEqual([]);
+  });
+
+  it("reads every notice, however many there are: past 2,000 the older ones read as not told", async () => {
+    const a = await newShipment();
+    const row = { ...sailed(a.id, "one"), companyId: a.companyId };
+    for (let i = 0; i < 3; i++) await db.insert(shipmentCustomerNoticeTable).values(Array.from({ length: 700 }, () => ({ ...row })));
+    expect(await shipmentCustomerNoticeRepository.ofKind([a.id], "sailed", a.companyId)).toHaveLength(2100);
   });
 });

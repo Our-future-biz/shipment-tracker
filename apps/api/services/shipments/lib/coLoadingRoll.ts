@@ -239,7 +239,7 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
       const unread = field === "estimatedArrival" && next.transitUnread === true;
       if (filled(mine) && oldOnes.some((o) => filled(o) && o === mine)) set(field, null, label, "cleared");
       else if (filled(mine)) {
-        stale.push(`its ${label} ${dayWords(mine)} was kept: ${field !== "estimatedArrival" ? "the new sailing has none" : unread ? "the new sailing's service's transit days could not be read" : "the new sailing's service has no transit days"}`);
+        stale.push(`its ${label} ${dayWords(mine)} was kept: ${field !== "estimatedArrival" ? "the new sailing has none" : unread ? "the new sailing's service's transit days could not be read" : !next.departureDate ? "the new sailing has no departure date yet" : "the new sailing's service has no transit days"}`);
         continue;
       }
       if (unread) stale.push("no ETA of the new sailing was written: its service's transit days could not be read");

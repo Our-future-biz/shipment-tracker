@@ -173,6 +173,11 @@ describe("a screening recorded for a party typed by hand (S2-Q3)", () => {
       code: "permission_denied",
       message: "Ningbo  Tools in the Customer Database reads as this name and its screening found a match: only a manager records this party as clear.",
     });
+    // Renamed since: the name typed is one it had before.
+    customers._internalScreeningOf.mockResolvedValue({ parties: [], named: [{ ...ningboCompany(), companyName: "Blue Harbour Ltd", nameKeys: [input().name.trim().replace(/\s+/g, " ").toLowerCase()] }] });
+    await expect(service.recordTyped(SAILING, COMPANY, USER, input())).rejects.toMatchObject({
+      message: "Blue Harbour Ltd in the Customer Database had this name before and its screening found a match: only a manager records this party as clear.",
+    });
     await expect(service.recordTyped(SAILING, COMPANY, MANAGER, input({ note: "Another company: Yiwu, other registration" }))).resolves.toBeUndefined();
     // The manager's clear after the company's match stands on the shipments it was recorded with: there a plain user may screen again.
     onShipments = [[own(recorded("clear", "2026-11-10T09:00:00.000Z", { note: "Another company: Yiwu" }))]];

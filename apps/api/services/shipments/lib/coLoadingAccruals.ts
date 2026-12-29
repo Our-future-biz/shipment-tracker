@@ -76,6 +76,9 @@ export const LOOK_BACK_MONTHS = 24;
 /** At most this many earlier sailings are read for a month's list, the newest first (Review money M3). */
 export const EARLIER_READ_LIMIT = 2000;
 
+/** And at most this many in each of its other reads: the departures around the month, and the sailings with no departure date. A list that reached it says so (CO31-2420). */
+export const MONTH_READ_LIMIT = 2000;
+
 /** The groups a box of an earlier month is carried in: still something to accrue, or a person must look (Review money M3). */
 const CARRIED_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check"];
 
@@ -227,6 +230,8 @@ export interface MonthAccruals {
   /** The month's own boxes and those of earlier months together (Review money M3). */
   totalToAccrueCzk: number;
   totalToAccrueByCurrency: MoneyIn[];
+  /** More sailings than one read takes (MONTH_READ_LIMIT): boxes may be missing. Left out when all were read. */
+  notAllRead?: boolean;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100 || 0;

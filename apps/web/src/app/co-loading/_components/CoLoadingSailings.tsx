@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tooltip } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useCoLoadingSailings, useSailingProfits } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
 import { onTheWater, waterAttention } from "../_lib/attention";
@@ -19,6 +21,7 @@ import { canManageServices } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { CreateSailingModal } from "./CreateSailingModal";
+import { RefreshFailed } from "./ReadFailed";
 
 /** A sailing's profit in the list: the figure, with its margin and any remark underneath. */
 function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) {
@@ -43,7 +46,7 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
 // soonest first, then the ones that have left, folded away (Council Outlay 14, A2). "Create new
 // sailing" on the right, above the grid's Export. A closed service takes no new sailing until it is reopened.
 export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId: string; closed: boolean; /** weekly | bi_weekly | ad_hoc: how far the next sailing is moved on */ frequency: string }) {
-  const { sailings, isLoading, isError, create } = useCoLoadingSailings(serviceId);
+  const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create } = useCoLoadingSailings(serviceId);
   // Managers and admins see each sailing's profit (Council Outlay 13, D19); nobody else asks for it.
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
@@ -61,7 +64,11 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
   const button = (
     <button
       type="button"
-      onClick={() => setCreating(true)}
+      onClick={() => {
+        setCreating(true);
+        // A colleague may have made the next one meanwhile: the dialog starts after it, and warns of one made twice.
+        void refetch();
+      }}
       disabled={closed}
       className={`${BTN_PRIMARY} disabled:opacity-50 disabled:cursor-not-allowed`}
     >
@@ -70,9 +77,9 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
     </button>
   );
 
-  let empty: string | null = null;
+  let empty: ReactNode = null;
   if (isLoading) empty = "Loading sailings…";
-  else if (isError) empty = "Could not load the sailings.";
+  else if (isLoadingError) empty = <LoadFailed what="the sailings" error={apiErrorMessage(error)} onRetry={() => void refetch()} />;
   else if (sailings.length === 0)
     empty = closed
       ? "No sailings."
@@ -91,6 +98,11 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
           button
         )}
       </div>
+      {refreshFailed && (
+        <div className="mt-2">
+          <RefreshFailed boxed what="list of sailings" onRetry={refetch} />
+        </div>
+      )}
       {empty ? (
         <p className={`${EMPTY_STATE} m-0 !py-4`}>{empty}</p>
       ) : (
@@ -156,7 +168,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                   </td>
                   {isManager && <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{profitsLoading ? "…" : <ProfitCell profit={profits.get(s.id)} />}</td>}
                   <td className={`${TD} whitespace-nowrap !text-slate-500`}>
-                    {formatDate(s.createdAt)}
+                    {formatDate(businessDayOf(s.createdAt))}
                     {/* Who, under the day: beside it the column ran off the table. */}
                     {s.createdByName && <span className="block max-w-[140px] truncate text-[11px]" title={s.createdByName}>{s.createdByName}</span>}
                   </td>
@@ -179,6 +191,8 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
         onClose={() => setCreating(false)}
         saving={create.isPending}
         start={nextSailingStart(sailings, frequency, today)}
+        sailings={sailings}
+        listState={isLoading ? "reading" : isLoadingError ? "failed" : null}
         onCreate={async (input) => {
           const { sailing } = await create.mutateAsync(input);
           message.success(

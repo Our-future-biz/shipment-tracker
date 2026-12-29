@@ -111,6 +111,8 @@ describe("a typed name's screening follows the name (Review money M2)", () => {
     const counted = typedNameScreening("ningbo tools co", [], [company("match", "2026-11-02T08:00:00.000Z")]);
     expect(counted).toEqual({ nameKey: "ningbo tools co", result: "match", lists: "", note: "", by: "", at: "2026-11-02T08:00:00.000Z", company: { id: "c0000000-0000-4000-8000-00000000000c", name: "Ningbo Tools Co" } });
     expect(typedNameScreening("ningbo tools co", [], [company("possible_match", "2026-11-02T08:00:00.000Z")])).toMatchObject({ result: "possible_match", company: { name: "Ningbo Tools Co" } });
+    // Found by a name it had before it was renamed: said so.
+    expect(typedNameScreening("ningbo tools co", [], [company("match", "2026-11-02T08:00:00.000Z", "Blue Harbour Ltd")])).toMatchObject({ company: { name: "Blue Harbour Ltd", formerly: true } });
     // Only a match or a possible match: a company of the name that is clear, due or never screened says nothing of the name.
     expect(typedNameScreening("ningbo tools co", [], [company("clear", "2026-11-02T08:00:00.000Z"), company("", "2026-11-02T08:00:00.000Z"), company("match", null)])).toBeNull();
     expect(typedNameScreening("ningbo tools co", [], [])).toBeNull();

@@ -2,8 +2,8 @@
 // the app already knows and used to show only on the right tab. Pure, so it is tested without React.
 // Every mark is a few words with a tone; none of them stops anything.
 
-import { fillOfBox, isAboard, type BoxFill, type BoxUtilization } from "./boxUtilization";
-import { cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
+import { cbm, fillOfBox, isAboard, kg, overBy, type BoxFill, type BoxUtilization, type MeterKind } from "./boxUtilization";
+import { cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
 export interface AttentionFlag {
   key: string;
@@ -41,8 +41,8 @@ export interface AttentionSailing {
   screening?: { unscreened: number; hits: number; read?: boolean } | null;
 }
 
-/** The mark for customers nobody has told yet (Owl Council 2, S2); none when all were told, or the count was not read. */
-const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) > 0 ? [{ key: "told", tone: "amber", text: many(s.notTold!, "customer not told", "customers not told") }] : []);
+/** The mark for shipments whose customer nobody has told yet (Owl Council 2, S2), counted by shipment; none when all were told, or the count was not read. */
+const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) > 0 ? [{ key: "told", tone: "amber", text: many(s.notTold!, "shipment not told", "shipments not told") }] : []);
 
 /**
  * A party whose screening matched (Owl Council 2, C9): red on every sailing, coming or gone - one
@@ -179,7 +179,8 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });
   const cutoff = cutoffState(s.cutoffDate, today);
-  if (cutoff === "passed") flags.push({ key: "cutoff", tone: "red", text: `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` });
+  // Closed for cargo, a cut-off that has passed is in order.
+  if (cutoff === "passed" && !linkNeedsReason(s)) flags.push({ key: "cutoff", tone: "red", text: `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` });
   else if (cutoff === "near") flags.push({ key: "cutoff", tone: "amber", text: `Cut-off ${cutoffWords(s.cutoffDate, today)}` });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });
   if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: many(s.dangerous!, "dangerous shipment", "dangerous shipments") });
@@ -255,7 +256,6 @@ export function byCutoff<T extends { cutoffDate: string | null; departureDate: s
 
 /** The room left in a box, in words: "55.8 cbm · 24,250 kg", "over by 2.1 cbm · 1,200 kg"; a dash where the box has no meter. */
 export function freeWords(free: { cbm: number | null; kg: number | null }): string {
-  const one = (value: number | null, unit: string, decimals: number) =>
-    value === null ? null : `${value < 0 ? "over by " : ""}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: decimals })} ${unit}`;
-  return [one(free.cbm, "cbm", 1), one(free.kg, "kg", 0)].filter(Boolean).join(" · ") || "—";
+  const one = (value: number | null, kind: MeterKind) => (value === null ? null : value < 0 ? `over by ${overBy(kind, -value)}` : kind === "volume" ? cbm(value) : kg(value));
+  return [one(free.cbm, "volume"), one(free.kg, "weight")].filter(Boolean).join(" · ") || "—";
 }

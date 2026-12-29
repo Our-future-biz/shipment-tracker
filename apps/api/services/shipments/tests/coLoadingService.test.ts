@@ -12,7 +12,7 @@ import {
   serviceEditProblem,
   servicesSeenBy,
 } from "../lib/coLoadingService";
-import { LINK_REASON_MAX, MOVE_REASON_MAX } from "../lib/coLoadingSailing";
+import { LINK_REASON_MAX, MOVE_REASON_MAX, VESSEL_MAX, VOYAGE_MAX } from "../lib/coLoadingSailing";
 import { REMOVAL_REASON_MAX, SCREENING_REASON_MAX } from "../lib/coLoadingLoadState";
 import { TYPED_NAME_MAX } from "../lib/coLoadingScreening";
 import { SCREENING_LISTS_MAX, SCREENING_NOTE_MAX } from "../../../lib/screening";
@@ -44,6 +44,11 @@ describe("a Co-Loading service", () => {
       ["coLoadingSailing.controller.ts", "reason?", Math.max(LINK_REASON_MAX, REMOVAL_REASON_MAX)],
       ["coLoadingSailing.controller.ts", "reason", MOVE_REASON_MAX],
       ["coLoadingSailing.controller.ts", "screeningReason?", SCREENING_REASON_MAX],
+      // As created ("vessel", "voyage?"), as edited ("vessel?", "voyage?") and as the form showed them ("vessel", "voyage").
+      ["coLoadingSailing.controller.ts", "vessel", VESSEL_MAX],
+      ["coLoadingSailing.controller.ts", "vessel?", VESSEL_MAX],
+      ["coLoadingSailing.controller.ts", "voyage", VOYAGE_MAX],
+      ["coLoadingSailing.controller.ts", "voyage?", VOYAGE_MAX],
       ["coLoadingScreening.controller.ts", "name", TYPED_NAME_MAX],
       ["coLoadingScreening.controller.ts", "lists", SCREENING_LISTS_MAX],
       ["coLoadingScreening.controller.ts", "note?", SCREENING_NOTE_MAX],

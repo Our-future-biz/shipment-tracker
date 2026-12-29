@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookableSailings, scheduleFileName, scheduleOf, scheduleText, scheduleView } from "./schedule";
+import { bookableSailings, missingDaysWords, scheduleFileName, scheduleOf, scheduleText, scheduleView } from "./schedule";
 import { buildSchedulePdf } from "./schedulePdf";
 import { arrivalWords, transitWords } from "./sailings";
 
@@ -109,6 +109,18 @@ describe("the schedule", () => {
     expect(scheduleView({ isLoading: false, isError: false }, some)).toBe("rows");
     // A list read before stays while it is read again, or when the new read fails.
     expect(scheduleView({ isLoading: false, isError: true }, some)).toBe("rows");
+  });
+
+  it("says why a date is a dash: no days at sea, or only no days to the hub", () => {
+    const rowsOf = (more: object) => scheduleOf("X", [sailing("WEEK 50", "2026-12-10", more)], today, fmt).rows;
+    const noHub = "No days to the hub are set on the service, so no sailing says when it is available at the hub — a manager sets them with “Transit days”.";
+    const noSea = "No transit days are set on the service, so a sailing without the carrier's ETA has none — a manager sets them with “Transit days”.";
+    expect(missingDaysWords({ transitDays: 18, hubDays: null }, rowsOf({ availableAtHub: null }))).toEqual([noHub]);
+    expect(missingDaysWords({ transitDays: null, hubDays: null }, rowsOf({ etaPort: null, availableAtHub: null }))).toEqual([noSea]);
+    // No days at all, the carrier's ETA known: only the day at the hub is missing.
+    expect(missingDaysWords({ transitDays: null, hubDays: null }, rowsOf({ availableAtHub: null }))).toEqual([noHub]);
+    expect(missingDaysWords({ transitDays: 18, hubDays: 3 }, rowsOf({}))).toEqual([]);
+    expect(missingDaysWords({ transitDays: null, hubDays: null }, [])).toEqual([]);
   });
 
   it("keeps Czech letters in the PDF's file name, without their accents, as the load list does (Test Council S2-11)", () => {

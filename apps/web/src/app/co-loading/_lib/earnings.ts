@@ -2,8 +2,9 @@
 // is tested without React. The server works the figures out (api lib/coLoadingEarnings); this says them.
 
 import type { interfaces } from "@/lib/api/client";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
+import { lapsedTickWords } from "./accruals";
 import { LOAD_STATE_LABEL, loadStateOf } from "./loadState";
 
 export type SailingEarnings = interfaces.SailingEarnings;
@@ -114,7 +115,8 @@ function boxWarnings(e: SailingEarnings): string[] {
     out.push(`No exchange rate for the box costs in ${box.missingCurrencies.join(", ")}: those amounts are left out, so the profit is too high.`);
   if (box.notSet.length > 0)
     out.push(`Not set yet: ${notSetNames(e)}. The profit does not carry ${box.notSet.length === 1 ? "it" : "them"}.`);
-  if (e.boxUnshared) out.push("No shipment has a weight or a volume, so the box costs cannot be shared: the total carries them, no shipment does.");
+  // With nothing loaded there is nobody to share them yet: no fault, the profit's tile says it (CO31-2020).
+  if (e.boxUnshared && e.totals.shipments > 0) out.push("No shipment has a weight or a volume, so the box costs cannot be shared: the total carries them, no shipment does.");
   else if (e.notes.noShare > 0) out.push(`${shipments(e.notes.noShare)} ${has(e.notes.noShare)} no weight and no volume, so ${e.notes.noShare === 1 ? "it carries" : "they carry"} no share of the box costs.`);
   if (box.ignoredContainers.length > 0)
     out.push(`Costs are kept for container ${box.ignoredContainers.join(", ")}, which the sailing no longer has. They are not counted.`);
@@ -134,8 +136,10 @@ export function breakEvenWords(e: SailingEarnings): string | null {
   if (!b && e.boxCosts.set && e.boxCosts.notSet.length > 0) return `Box costs not complete: no break-even, unused space or rate for the rest until every one is set. Not set yet: ${notSetNames(e)}.`;
   if (!b) return null;
   if (b.wm === null) return `No break-even: the ${b.loadedWm === 1 ? "loaded W/M earns" : `${wm(b.loadedWm)} W/M loaded earn`} nothing before the box costs.`;
-  if (b.reached) return `Break-even at ${wm(b.wm)} W/M: reached, ${wm(b.loadedWm)} W/M are loaded.`;
-  const short = `Break-even at ${wm(b.wm)} W/M: not reached, ${wm(b.loadedWm)} W/M are loaded.`;
+  // What is loaded, with the one decimal the break-even has (CO31-2131).
+  const loaded = b.loadedWm.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  if (b.reached) return `Break-even at ${wm(b.wm)} W/M: reached, ${loaded} W/M are loaded.`;
+  const short = `Break-even at ${wm(b.wm)} W/M: not reached, ${loaded} W/M are loaded.`;
   // More than the box is planned to take, with the same mix of cargo: no load at this earning pays for it.
   if (b.boxPct !== null && b.boxPct > 100) return `${short} That is ${b.boxPct}% of the box: more than it takes, so it cannot break even at today's earning per W/M.`;
   return `${short} ${wm(Math.max(0.1, Math.round((b.wm - b.loadedWm) * 10) / 10))} W/M more at today's average earning would cover the box.`;
@@ -145,10 +149,15 @@ export function breakEvenWords(e: SailingEarnings): string | null {
 export const unpricedShipments = (e: SailingEarnings): { shipmentId: string; jobNumber: string }[] =>
   e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => r.counted && (r.noSelling || !r.moneyKnown)).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
 
+/** The loaded shipments with an amount in a currency with no exchange rate, which break-even waits for too (CO31-2120): priced, but not all valued. */
+export const unvaluedShipments = (e: SailingEarnings): { shipmentId: string; jobNumber: string }[] =>
+  e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => r.counted && r.moneyKnown && !r.noSelling && r.missingCurrencies.length > 0).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
+
 /** The unsold space in a sentence, or null while it is not known. */
 export function unsoldWords(e: SailingEarnings): string | null {
   const u = e.unsold;
   if (!u) return null;
+  if (e.totals.shipments === 0) return `Unused space: the whole box, ${amountWords(u.cost).main} of box costs. Nothing is loaded, so no shipment carries them yet.`;
   if (u.pct <= 0) return "No unused space: the box is full.";
   return `Unused space: ${u.pct}% of the box against its planning limit, which is ${amountWords(u.cost).main} of the box costs. It is already inside the profit: the loaded shipments carry it.`;
 }
@@ -164,6 +173,7 @@ export const sailingProfitOf = (sailingId: string, e: SailingEarnings): interfac
   boxCostsComplete: e.boxCosts.notSet.length === 0 && e.boxCosts.ignoredContainers.length === 0,
   revenueComplete: e.notes.noSelling === 0,
   provisional: profitProvisional(e),
+  ...(e.totals.shipments === 0 ? { nothingLoaded: true } : {}),
 });
 
 /** What makes a profit less than final, the gravest first, in a few words each; empty for a firm profit. */
@@ -182,6 +192,11 @@ export function profitGlance(p: interfaces.SailingProfit | null | undefined): { 
   if (!p) return { main: "Could not be read", note: null, tone: "amber" };
   if (!p.moneyKnown) return { main: "Not known", note: "the shipments' money could not be read", tone: "amber" };
   if (!p.boxCostsSet || !p.profit) return { main: "No box costs yet", note: null, tone: "slate" };
+  // Nothing loaded: what would read as a loss is only the box costs, which no shipment carries yet (CO31-2020).
+  if (p.nothingLoaded) {
+    const costs = { czk: -p.profit.czk, eur: p.profit.eur === null ? null : -p.profit.eur };
+    return { main: "Nothing loaded", note: [`box costs ${amountWords(costs).main}`, ...profitRemarks(p)].join(" · "), tone: "slate" };
+  }
   const notes = [p.marginPct === null ? null : marginWords(p.marginPct), ...profitRemarks(p)].filter(Boolean);
   return { main: amountWords(p.profit).main, note: notes.join(" · ") || null, tone: lead(p.profit) < 0 ? "red" : null };
 }
@@ -260,8 +275,10 @@ export function earningsNotes(row: EarningsRow): EarningsNote[] {
   if (row.handRoadLines > 0) add("Road freight by hand", "slate", "Road freight typed by hand: if it is the trunk haul to the hub, it belongs under Origin Costs of the box.");
   // Below the service's minimum earning per W/M (Council Outlay 14, B4): a mark, nothing is refused.
   if (row.belowFloor) add("Below the minimum", "amber", "It earns less per W/M before the box than the minimum set for this service.");
-  if (row.counted && lead(row.beforeBox) < 0) add("Sells below cost", "red", "Its own costs are more than it sells for, before any box costs.");
-  else if (row.profit && lead(row.profit) < 0) add("Loss after box share", "red", "It earns less than its share of the box costs.");
+  // Not while an amount of it could not be valued: a loss is not known then (CO31-2120). "No rate" says so.
+  const valued = row.missingCurrencies.length === 0;
+  if (row.counted && valued && lead(row.beforeBox) < 0) add("Sells below cost", "red", "Its own costs are more than it sells for, before any box costs.");
+  else if (valued && row.profit && lead(row.profit) < 0) add("Loss after box share", "red", "It earns less than its share of the box costs.");
   if (row.ownBox.czk !== 0) add(`Own freight ${amountWords(row.ownBox).main}`, "amber", "Freight, fuel or terminal handling as its own buying cost: not counted here, the box costs cover it.");
   if (row.inMasterJob) add("Master job", "slate", "In a master job as well: costs shared from the master job are not counted here.");
   if (row.unrecognisedLines > 0) add(`${row.unrecognisedLines} ${row.unrecognisedLines === 1 ? "line" : "lines"}, no code`, "slate", "Buying lines with no charge code the app knows: counted as other costs.");
@@ -335,16 +352,19 @@ export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: nu
 
 /**
  * The departure date was moved after the box costs were last set (Owl Council 2, L5): who moved it,
- * when, and from which day to which. Anyone may move the date, and the box costs are valued at its
- * day's rates - so the managers are told here, where they look at the money. Null when the date was
- * not moved since the costs were set, or when no cost was ever set by a change on record.
+ * when, and from which day to which - from the day the costs were entered for, whatever the number of moves (CO31-2171).
+ * Anyone may move the date, and the box costs are valued at its day's rates - so the managers are told here, where they
+ * look at the money. Null when the date was not moved since the costs were set or is back on that day, or when no cost
+ * was ever set by a person: a service's defaults, written when the sailing was made, are nobody's (CO31-2214).
  */
 export function departureMovedSinceCosts(changes: readonly BoxCostChange[]): { by: string; at: string; from: string; to: string } | null {
   // A box cost's change is one of a container (1 and up); the sailing's own changes carry container 0.
-  const lastCost = changes.filter((c) => c.containerNo > 0).reduce<string | null>((latest, c) => (latest === null || c.changedAt > latest ? c.changedAt : latest), null);
+  const lastCost = changes.filter((c) => c.containerNo > 0 && !c.serviceDefault).reduce<string | null>((latest, c) => (latest === null || c.changedAt > latest ? c.changedAt : latest), null);
   if (lastCost === null) return null;
-  const moved = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > lastCost).sort((a, b) => b.changedAt.localeCompare(a.changedAt))[0];
-  return moved ? { by: moved.changedByName, at: moved.changedAt, from: moved.oldNote, to: moved.newNote } : null;
+  const moves = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > lastCost).sort((a, b) => a.changedAt.localeCompare(b.changedAt));
+  const [first, last] = [moves[0], moves.at(-1)];
+  if (!first || !last || first.oldNote === last.newNote) return null;
+  return { by: last.changedByName, at: last.changedAt, from: first.oldNote, to: last.newNote };
 }
 
 /**
@@ -377,8 +397,8 @@ export const BOOKED_FAR_SHARE = 0.1;
 export function invoicesInWords(c: interfaces.BoxCostBooking): string {
   const ticked = c.invoicesIn;
   if (!ticked) return "";
-  const [label, by, day] = [BOX_COST_LABEL[c.kind], ticked.byName || "a manager", formatDate(ticked.at)];
-  if (ticked.lapsed) return `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: tick it again if they are all in.`;
+  const [label, by, day] = [BOX_COST_LABEL[c.kind], ticked.byName || "a manager", formatDate(businessDayOf(ticked.at))];
+  if (ticked.lapsed) return `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: ${lapsedTickWords(c)}.`;
   const one = c.estimate.length === 1 && c.booked.length > 0 && c.booked.every((m) => m.currency === c.estimate[0]!.currency) ? c.estimate[0]!.currency : null;
   const diff = one ? Math.round((c.booked.reduce((s, m) => s + m.amount, 0) - c.estimate[0]!.amount) * 100) / 100 : c.variance ? lead(c.variance) : null;
   const inWords = (v: number) => (one ? fmtMoney(v, one, true) : c.variance && c.variance.eur !== null ? fmtMoney(v, "EUR", true) : fmtMoney(v, "CZK", true));

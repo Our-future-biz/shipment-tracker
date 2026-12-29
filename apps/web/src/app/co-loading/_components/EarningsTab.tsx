@@ -10,7 +10,7 @@ import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingBoxCostChanges, useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate, formatDateTime } from "@/lib/date";
+import { formatDate, businessDateTime } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { boxCurrency, boxPerWmOf, earnedPerWm, sellRestOf, sellRestWords } from "../_lib/sellRest";
 import { WhatIfCard } from "./WhatIfCard";
@@ -24,6 +24,7 @@ import { floorWords,
   boxRateWords,
   breakEvenWords,
   unpricedShipments,
+  unvaluedShipments,
   unsoldWords,
   changeWords,
   checksSummary,
@@ -73,7 +74,7 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
       )}
       {moved && (
         <p className="m-0 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
-          The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {formatDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates; check them.
+          The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {businessDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates; check them.
         </p>
       )}
       <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -92,7 +93,7 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
           <ul className="m-0 mt-2 flex list-none flex-col gap-1.5 p-0 text-[13px] text-slate-700">
             {changes.map((c) => (
               <li key={c.id}>
-                <span className="text-slate-500 tabular-nums">{formatDateTime(c.changedAt)}</span> · {c.changedByName || "Unknown user"} · {changeWords(c, several, formatDate)}
+                <span className="text-slate-500 tabular-nums">{businessDateTime(c.changedAt)}</span> · {c.changedByName || "Unknown user"} · {changeWords(c, several, formatDate)}
               </li>
             ))}
           </ul>
@@ -325,7 +326,7 @@ interface EarningsTabProps {
 export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenShipments }: EarningsTabProps) {
   const { earnings, isLoading, isError, isFetching, refetch } = useSailingEarnings(sailingId);
   // The box's room, for what the free space must earn (Council Outlay 14, B1) and "What if I add this" (B3).
-  const { box } = useSailingUtilization(sailingId);
+  const { box, isError: boxFailed } = useSailingUtilization(sailingId);
   const boxCard = useRef<HTMLDivElement>(null);
 
   if (!earnings) {
@@ -362,9 +363,12 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
   const totalPerWm = known && totals.freightTons > 0 ? earnedPerWm({ counted: true, moneyKnown: true, freightTons: totals.freightTons, beforeBox: totals.beforeBox }, perWmCurrency) : null;
   const floor = floorWords(earnings);
   const unpriced = unpricedShipments(earnings);
+  const unvalued = unvaluedShipments(earnings);
   // What makes the profit less than final, said on its tile (Council Review 7, K7 and K8).
   const remarks = known && boxSet ? profitRemarks(sailingProfitOf(sailingId, earnings)) : [];
-  const profit = known ? totals.profit : null;
+  // Nothing loaded, or only cancelled shipments: the box costs alone are no loss yet (CO31-2020, CO31-2057).
+  const empty = totals.shipments === 0;
+  const profit = known && !empty ? totals.profit : null;
   const margin = known && totals.marginPct !== null ? `margin ${marginWords(totals.marginPct)}` : null;
 
   return (
@@ -404,8 +408,8 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
           value={!known ? "Not known" : profit ? amountWords(profit).main : "—"}
           size="text"
           tone={profit ? profitTone(lead(profit)) : undefined}
-          hint={profit ? [amountWords(profit).under, margin, ...remarks].filter(Boolean).join(" · ") || undefined : known ? "once box costs are set" : undefined}
-          hintTone={remarks.length > 0 ? "amber" : undefined}
+          hint={profit ? [amountWords(profit).under, margin, ...remarks].filter(Boolean).join(" · ") || undefined : known ? (boxSet && empty ? "nothing loaded yet" : "once box costs are set") : undefined}
+          hintTone={profit && remarks.length > 0 ? "amber" : undefined}
         />
       </div>
 
@@ -417,13 +421,28 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
         </p>
       )}
 
-      {known && (breakEvenWords(earnings) || unsoldWords(earnings) || unpriced.length > 0) && (
+      {known && (breakEvenWords(earnings) || unsoldWords(earnings) || unpriced.length > 0 || unvalued.length > 0) && (
         <section className={`${CARD} flex flex-col gap-1.5 px-5 py-4 text-[13px] text-slate-700`} aria-label="Break-even and unused space">
           {/* Not worked out while a loaded shipment is not priced: these are the ones to open and price. */}
           {unpriced.length > 0 && (
             <p className="m-0 font-medium text-slate-900">
               Break-even is shown once every loaded shipment is priced. Still to price:{" "}
               {unpriced.map((s, i) => (
+                <span key={s.shipmentId}>
+                  {i > 0 && ", "}
+                  <Link href={`/shipments/${s.shipmentId}?tab=costs`} className={`${REF} ${LINK}`}>
+                    {s.jobNumber || "(no number yet)"}
+                  </Link>
+                </span>
+              ))}
+              .
+            </p>
+          )}
+          {/* Nor while an amount has no exchange rate: it would count as nothing earned (CO31-2120). */}
+          {unvalued.length > 0 && (
+            <p className="m-0 font-medium text-slate-900">
+              Break-even is shown once every amount has an exchange rate. An amount has none on:{" "}
+              {unvalued.map((s, i) => (
                 <span key={s.shipmentId}>
                   {i > 0 && ", "}
                   <Link href={`/shipments/${s.shipmentId}?tab=costs`} className={`${REF} ${LINK}`}>
@@ -581,7 +600,7 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
       </SectionCard>
 
       {/* A sum for an enquiry (B3): only once the box has costs to share and something is loaded. */}
-      {known && boxSet && linked > 0 && totals.profit && <WhatIfCard earnings={earnings} box={box} />}
+      {known && boxSet && linked > 0 && totals.profit && <WhatIfCard earnings={earnings} box={box} boxFailed={boxFailed} />}
 
       <details className={`${HINT} m-0`}>
         <summary className="cursor-pointer font-medium text-slate-600">How these figures are worked out</summary>

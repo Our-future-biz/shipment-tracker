@@ -6,8 +6,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "antd";
 import { PlusOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
 import { ArrowsMergeIcon, CaretRightIcon } from "@phosphor-icons/react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingBoard, useCoLoadingServices } from "@/hooks/useCoLoadingServices";
+import { useBoardProfits, useCoLoadingBoard, useCoLoadingServices } from "@/hooks/useCoLoadingServices";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
@@ -18,6 +20,7 @@ import { cutoffWords, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
 import { AccrualsModal } from "./AccrualsModal";
+import { RefreshFailed } from "./ReadFailed";
 import { SailingsBoard } from "./SailingsBoard";
 import { NewServiceModal } from "./NewServiceModal";
 
@@ -27,7 +30,7 @@ import { NewServiceModal } from "./NewServiceModal";
 // make services (New Service) and see the closed ones too, after the open ones, to reopen them; for
 // everyone else a closed service's tile is gone.
 export function CoLoadingOverview() {
-  const { services, isLoading, isError, create } = useCoLoadingServices();
+  const { services, isLoading, isError, error, refreshFailed, refetch, create } = useCoLoadingServices();
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const message = useMessages();
@@ -43,12 +46,13 @@ export function CoLoadingOverview() {
   const view = searchParams.get("view") === "sailings" ? "sailings" : "services";
   const openView = (next: "services" | "sailings") => router.replace(next === "sailings" ? `${pathname}?view=sailings` : pathname, { scroll: false });
   // Each tile says what is next on its service: read with the board, so the tiles need no read of their own.
-  const { board } = useCoLoadingBoard();
+  const { board, isError: boardFailed, refetch: refetchBoard } = useCoLoadingBoard();
+  // Managers' tiles also mark a box with no costs close to its departure, as the board does.
+  const { profits } = useBoardProfits(isManager);
   const today = businessToday();
 
   let empty: string | null = null;
   if (isLoading) empty = "Loading services…";
-  else if (isError) empty = "Could not load the services.";
   else if (services.length === 0) empty = isManager ? "No services yet - create the first one with New Service." : "No services are open.";
   else if (shown.length === 0) empty = "No service matches this search.";
 
@@ -125,9 +129,22 @@ export function CoLoadingOverview() {
 
         {view === "sailings" ? (
           <SailingsBoard isManager={isManager} />
+        ) : isError ? (
+          <LoadFailed what="the services" error={apiErrorMessage(error)} onRetry={() => void refetch()} />
         ) : empty ? (
           <p className={`${HINT} m-0`}>{empty}</p>
         ) : (
+          <>
+          {refreshFailed && <RefreshFailed boxed what="list of services" onRetry={refetch} />}
+          {/* Without the board the tiles only lack their "Next" line and marks, which would read as nothing waiting: said instead. */}
+          {!board && boardFailed && (
+            <p className={`${HINT} m-0 flex flex-wrap items-center gap-2`} role="alert">
+              Could not load the sailings to come, so the tiles do not show what is next or what needs a look.
+              <button type="button" className={BTN} onClick={() => void refetchBoard()}>
+                Try again
+              </button>
+            </p>
+          )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {shown.map((s) => (
               <Link
@@ -140,7 +157,7 @@ export function CoLoadingOverview() {
               >
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-2">
-                    <span className={`text-[14px] font-semibold group-hover:text-indigo-700 ${s.closedAt ? "text-slate-500" : "text-slate-900"}`}>{s.name}</span>
+                    <span className={`min-w-0 text-[14px] font-semibold [overflow-wrap:anywhere] group-hover:text-indigo-700 ${s.closedAt ? "text-slate-500" : "text-slate-900"}`}>{s.name}</span>
                     {s.closedAt && <Pill tone="slate">Closed</Pill>}
                   </span>
                   <span className={`block ${HINT} mt-1`}>{tileLine(s)}</span>
@@ -148,7 +165,7 @@ export function CoLoadingOverview() {
                   {s.note && <span className={`block ${HINT} mt-0.5 [overflow-wrap:anywhere]`}>{s.note}</span>}
                   {s.closedAt && <span className={`block ${HINT} mt-0.5`}>{closedLine(s, formatDate)} · hidden from users</span>}
                   {/* Two open services of one lane (Test Council S1-13): a manager closes one. */}
-                  {!s.closedAt && sameLaneWords(s) && <span className="mt-0.5 block text-[12px] font-medium text-red-600">{sameLaneWords(s)}</span>}
+                  {!s.closedAt && sameLaneWords(s, isManager) && <span className="mt-0.5 block text-[12px] font-medium text-red-600">{sameLaneWords(s, isManager)}</span>}
                   {/* What is next on the service: its soonest sailing by cut-off, and what needs a look (Council Outlay 14, A6 and A7). */}
                   {!s.closedAt &&
                     board &&
@@ -158,6 +175,7 @@ export function CoLoadingOverview() {
                       const mine = byCutoff(sailingsAhead(all, today));
                       const next = mine[0];
                       const service = board.services.find((x) => x.id === s.id);
+                      const profit = next && profits.get(next.id);
                       const near = next ? cutoffWords(next.cutoffDate, today) : "";
                       return (
                         <span className="mt-2 flex flex-col gap-1">
@@ -169,7 +187,7 @@ export function CoLoadingOverview() {
                               {mine.length > 1 ? ` · ${mine.length} sailings to come` : ""}
                             </span>
                           )}
-                          <AttentionChips flags={[...lateSailingsFlag(all, today), ...(next ? sailingAttention(next, today) : []), ...(service ? serviceAttention(service, mine.length) : [])]} />
+                          <AttentionChips flags={[...lateSailingsFlag(all, today), ...(next ? sailingAttention(next, today, isManager && profit ? profit.boxCostsSet : undefined) : []), ...(service ? serviceAttention(service, mine.length) : [])]} />
                         </span>
                       );
                     })()}
@@ -178,6 +196,7 @@ export function CoLoadingOverview() {
               </Link>
             ))}
           </div>
+          </>
         )}
       </div>
 

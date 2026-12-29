@@ -1,19 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, Input } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { Button, Input, type InputRef } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
 import { useCoLoadingSettings } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate } from "@/lib/date";
+import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { planningPctProblem } from "../_lib/figures";
+import { notOneNumber, planningPctProblem, waitingFromProblem } from "../_lib/figures";
 import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
 import type { ChecklistDirection } from "../_lib/sailingLog";
-import { afterPartSave, partNowWords, partUnsaved, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
+import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 
 /** The dialog while its settings are read: empty, never the ones read last time as if they were the stored ones. */
@@ -38,7 +38,13 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
   const { form, shown } = edited;
   const { pct, from } = form;
   // Out of range, or with decimals, is said and Save waits - never changed to the limit (COL-2595).
-  const pctProblem = planningPctProblem(pct);
+  // So is a text that is no one number ("80-85"), of which the field would keep a part.
+  const [pctTyped, setPctTyped] = useState("");
+  const pctUnread = notOneNumber(pctTyped);
+  const pctProblem = pctUnread ? `${pctUnread}: type one number.` : planningPctProblem(pct);
+  // What is wrong with the day the waiting lists count from, once it was to be saved; the field tells a half-typed day.
+  const [fromProblem, setFromProblem] = useState<string | null>(null);
+  const fromRef = useRef<InputRef>(null);
   // The parts a colleague changed meanwhile, once a save was refused over them.
   const [changed, setChanged] = useState<SettingsPart[]>([]);
   // Closing with a part typed and not saved asks once: the second try closes, as the box costs do.
@@ -55,6 +61,8 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     setEdited(startFrom(NOT_READ));
     setChanged([]);
     setLeaving(false);
+    setPctTyped("");
+    setFromProblem(null);
     setReading(true);
     void refetch().then(({ data, isError: failed }) => {
       if (!live || failed || !data) return;
@@ -70,6 +78,11 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
   const set = (more: Partial<SettingsForm>) => {
     setEdited((now) => ({ ...now, form: { ...now.form, ...more } }));
     setLeaving(false);
+  };
+  // The field's onInput comes after its onChange, so what is typed now stands.
+  const setPct = (share: number | null) => {
+    set({ pct: share });
+    setPctTyped("");
   };
   const close = () => {
     if (save.isPending) return;
@@ -93,6 +106,9 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     setEdited((e) => rebase(e, now).edited);
   };
   const saveFrom = async () => {
+    const problem = waitingFromProblem(from, businessToday(), fromRef.current?.input?.validity.badInput);
+    setFromProblem(problem);
+    if (problem) return;
     try {
       took("from", await saveWaitingFrom.mutateAsync({ waitingFrom: from || null, expected: shown.from || null }));
       message.success(from ? `Waiting lists count shipments made from ${formatDate(from)}` : "Waiting lists count every shipment not yet departed");
@@ -101,8 +117,11 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     }
   };
   const saveList = async (direction: ChecklistDirection) => {
+    const steps = checklistSteps(form[direction]);
+    const problem = checklistProblem(steps);
+    if (problem) return void message.error(problem);
     try {
-      took(direction, await saveChecklist.mutateAsync({ direction, steps: form[direction].split("\n"), expected: shown[direction] ? shown[direction].split("\n") : [] }));
+      took(direction, await saveChecklist.mutateAsync({ direction, steps, expected: shown[direction] ? shown[direction].split("\n") : [] }));
       message.success(`Checklist for ${direction} sailings saved`);
     } catch (err) {
       await failed(err);
@@ -134,7 +153,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
       footer={
         <div className="flex justify-end gap-2">
           {canEdit && (
-            <Button className="mr-auto" disabled={save.isPending || reading} onClick={() => set({ pct: START_PCT })}>
+            <Button className="mr-auto" disabled={save.isPending || reading} onClick={() => setPct(START_PCT)}>
               Starting figure
             </Button>
           )}
@@ -157,7 +176,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
       <div className="flex flex-col gap-4">
         {isError && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
-            The settings could not be read. Boxes are planned to {START_PCT}% until they can.
+            The settings could not be read. Boxes are still planned to the share saved last. Close this and open it again to try once more.
           </p>
         )}
         {reading && !isError && <p className={`${HINT} m-0`}>Reading the settings…</p>}
@@ -170,7 +189,8 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
             controls={false}
             disabled={!canEdit || reading}
             value={pct}
-            onChange={(share) => set({ pct: share })}
+            onChange={setPct}
+            onInput={setPctTyped}
             className="!w-full"
           />
           {pctProblem ? (
@@ -184,7 +204,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
         {pct !== null && !pctProblem && (
           <p className="m-0 rounded-lg bg-slate-50 px-3 py-2.5 text-[13px] text-slate-700">
             At {pct}%:{" "}
-            {EXAMPLES.map(([name, inside]) => `a ${name} is planned to ${(Math.round(inside * pct) / 100).toLocaleString("en-US", { maximumFractionDigits: 1 })} of ${inside} cbm`).join(", ")}.
+            {EXAMPLES.map(([name, inside]) => `a ${name} is planned to ${plannedCbm(inside, pct).toLocaleString("en-US", { maximumFractionDigits: 1 })} of ${inside} cbm`).join(", ")}.
           </p>
         )}
         <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
@@ -193,13 +213,29 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
             A shipment waits for a sailing while it is on none, is not cancelled and has not departed (no ATD). Set the day Co-Loading started to be worked, and older jobs stop waiting; they can still be linked by hand. Empty: every shipment not yet departed waits.
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <Input type="date" aria-label="The day the waiting lists count from" className="!w-[170px]" disabled={!canEdit || reading} value={from} onChange={(e) => set({ from: e.target.value })} />
+            <Input
+              ref={fromRef}
+              type="date"
+              aria-label="The day the waiting lists count from"
+              className="!w-[170px]"
+              disabled={!canEdit || reading}
+              value={from}
+              onChange={(e) => {
+                set({ from: e.target.value });
+                setFromProblem(null);
+              }}
+            />
             {canEdit && (
               <Button size="small" loading={saveWaitingFrom.isPending} disabled={!partUnsaved(edited, "from")} onClick={() => void saveFrom()}>
                 Save the day
               </Button>
             )}
           </div>
+          {fromProblem && (
+            <span className="text-[12px] text-red-600" role="alert">
+              {fromProblem}
+            </span>
+          )}
         </div>
         <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
           <span className={LABEL_TEXT}>Sailing checklist</span>
@@ -218,7 +254,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
                   onChange={(e) => set({ [direction]: e.target.value })}
                 />
                 {canEdit && (
-                  <Button className="self-start" size="small" loading={saveChecklist.isPending} disabled={!partUnsaved(edited, direction)} onClick={() => void saveList(direction)}>
+                  <Button className="self-start" size="small" loading={saveChecklist.isPending && saveChecklist.variables?.direction === direction} disabled={saveChecklist.isPending || !partUnsaved(edited, direction)} onClick={() => void saveList(direction)}>
                     Save {direction} checklist
                   </Button>
                 )}
@@ -227,8 +263,8 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
           </div>
         </div>
         <p className={`${HINT} m-0`}>
-          {canEdit ? "" : "Managers and admins change these settings. "}
-          {settings && !settings.changed ? "This is the starting figure; nobody has changed it yet. " : ""}
+          {canEdit ? "" : "Managers, admins and superadmins change these settings. "}
+          {settings && !settings.changed ? `The planning share is the starting figure, ${START_PCT}%. ` : ""}
           A lower weight for the leg between the port and the hub is set per service, on the service&apos;s own page.
         </p>
       </div>

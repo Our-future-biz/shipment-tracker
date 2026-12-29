@@ -97,6 +97,20 @@ describe("a sailing beside its Master Job", () => {
     expect(masterJobFactsDiff({ ...sailing, stage: "departed" }, { ...left, vessel: "MSC Old" }).changes.map((c) => c.field)).toEqual(["vessel"]);
   });
 
+  it("takes the same vessel and voyage in other capitals for the same", () => {
+    expect(masterJobFactsDiff({ ...sailing, vessel: "TEST VESSEL" }, { ...same, vessel: "Test Vessel", voyage: "445w" }).changes).toEqual([]);
+  });
+
+  it("says that the Master Job has no ATD once the sailing has left, and only then", () => {
+    const planned = { ...same, estimatedDeparture: "2026-12-08" };
+    expect(masterJobFactsDiff({ ...sailing, stage: "departed" }, planned)).toEqual({
+      changes: [{ field: "estimatedDeparture", label: "ETD", old: "2026-12-08", next: "2026-12-10" }],
+      mismatches: [{ label: "ATD", masterJob: "none yet", sailing: "10.12.2026" }],
+    });
+    expect(masterJobFactsDiff({ ...sailing, stage: "arrived", departureDate: null }, planned).mismatches).toEqual([{ label: "ATD", masterJob: "none yet", sailing: "not given" }]);
+    expect(masterJobFactsDiff({ ...sailing, stage: "closed" }, planned).mismatches).toEqual([]);
+  });
+
   it("knows whether the differences confirmed are still the ones there are", () => {
     const now = masterJobFactsDiff(sailing, { ...same, vessel: "MSC Old", voyage: "1E" }).changes;
     expect(sameChanges([...now].reverse(), now)).toBe(true);

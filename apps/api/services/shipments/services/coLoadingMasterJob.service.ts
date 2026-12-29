@@ -186,8 +186,8 @@ class CoLoadingMasterJobService {
    * "Create master job" from the sailing: a new Master Job that starts with what the ticked
    * shipments agree on (as the Master Jobs page makes one) and with the sailing's vessel, voyage,
    * departure and cut-off where it has none; the shipments are then linked to it by the Master
-   * Job's own rules. It is made and becomes the sailing's Master Job under the sailing's lock
-   * (repository setMasterJobJudged): of two creates at one moment the second finds the first one's
+   * Job's own rules. It is made and becomes the sailing's Master Job in one transaction, under the
+   * sailing's lock (repository setMasterJobJudged): of two creates at one moment the second finds the first one's
    * and makes none, so no Master Job is left orphaned. Shipments that cannot be on one Master Job are
    * refused before it is made; when linking fails after, it is taken back, so the next try starts anew.
    */
@@ -203,7 +203,7 @@ class CoLoadingMasterJobService {
     const inBox = picked.filter((s) => s.loadState !== "short_shipped").map((s) => s.id);
     const from = inBox.length > 0 ? inBox : ids;
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const made = await repo.setMasterJobJudged(sailing.id, actor.companyID, by, (now) => this.hasNone(now, actor.companyID), () => masterJobService.create(actor.companyID, actor.userID, from));
+    const made = await repo.setMasterJobJudged(sailing.id, actor.companyID, by, (now) => this.hasNone(now, actor.companyID), (tx) => masterJobService.create(actor.companyID, actor.userID, from, {}, {}, tx));
     if (!made) throw APIError.notFound("Sailing not found");
     try {
       const facts = factsForMasterJob(sailing, made);
@@ -226,8 +226,10 @@ class CoLoadingMasterJobService {
   async link(id: string, mczNumber: string, actor: Actor): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
     await this.hasNone(sailing, actor.companyID);
-    const found = await masterJobRepository.findByMczNumber(mczNumber.trim().toUpperCase(), actor.companyID);
-    if (!found) throw APIError.notFound(`No Master Job with the number "${mczNumber.trim()}" was found.`);
+    const number = mczNumber.trim();
+    if (!number) throw APIError.invalidArgument("Give the MCZ number of the Master Job to link.");
+    const found = await masterJobRepository.findByMczNumber(number.toUpperCase(), actor.companyID);
+    if (!found) throw APIError.notFound(`No Master Job with the number "${number}" was found.`);
     const taken = await repo.sailingOfMasterJob(found.id, actor.companyID);
     if (taken && taken.id !== sailing.id) throw APIError.failedPrecondition(`${found.mczNumber} is the Master Job of sailing ${[taken.vessel, taken.voyage].filter(Boolean).join(" ")} already.`);
     const service = await coLoadingServiceService.get(sailing.serviceId, actor.companyID);

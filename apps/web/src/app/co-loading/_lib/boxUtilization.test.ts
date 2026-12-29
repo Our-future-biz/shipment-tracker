@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { boxCargoOf, breakEvenMark, moveFillWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
+import { boxCargoOf, breakEvenMark, moveFillWords, putFillWords, linkedCargo, removedCountWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, inlandWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
 
 const HC = { containerType: "40' HC", insideCbm: 76.4, planningCbm: 64.9, standardKg: 26200, heavyTestedKg: 28400, maxKg: 28400, inlandKg: null as number | null, planningPct: 85, containers: 1 };
 const OT = { containerType: "40' OT", insideCbm: 67.3, planningCbm: 57.2, standardKg: 26600, heavyTestedKg: null, maxKg: 28550, inlandKg: null, planningPct: 85, containers: 1 };
@@ -63,9 +63,27 @@ describe("a meter in words", () => {
     expect(meterWords("volume", meter(66.1, 64.9, 76.4, "over"), HC)).toBe("Over the planning volume by 1.2 cbm. The box holds 76.4 cbm inside, so it may still load if the cargo stows well.");
     expect(meterWords("weight", meter(27000, 26200, 28400, "over"), HC)).toBe("Over the standard limit by 800 kg. A heavy-tested box takes up to 28,400 kg.");
     expect(meterWords("weight", meter(27000, 26600, 28550, "over"), OT)).toBe("Over the standard limit by 400 kg. Up to 28,550 kg needs the shipping line's confirmation.");
-    expect(meterWords("volume", meter(80, 64.9, 76.4, "beyond"), HC)).toBe("Over by 15.1 cbm: more than the box holds inside (76.4 cbm).");
-    expect(meterWords("weight", meter(29000, 26200, 28400, "beyond"), HC)).toBe("Over by 2,800 kg: more than a 40' HC can take (28,400 kg).");
+    expect(meterWords("volume", meter(80, 64.9, 76.4, "beyond"), HC)).toBe("Over the planning volume by 15.1 cbm: 3.6 cbm more than the box holds inside (76.4 cbm).");
+    expect(meterWords("weight", meter(29000, 26200, 28400, "beyond"), HC)).toBe("Over the standard limit by 2,800 kg: 600 kg more than a 40' HC can take (28,400 kg).");
+    expect(meterWords("weight", meter(29000, 24000, 28400, "beyond"), { ...HC, inlandKg: 24000 })).toBe("Over the inland weight by 5,000 kg: 600 kg more than a 40' HC can take (28,400 kg).");
     expect(meterTone(meter(80, 64.9, 76.4, "beyond"))).toBe("red");
+  });
+
+  it("says a hair over the limit with the decimals it takes, never as 0 over (CO31-1020)", () => {
+    const volume = meter(64.915, 64.9, 76.4, "over");
+    expect(usedOfLimit("volume", volume)).toBe("64.915 of 64.9 cbm");
+    expect(meterWords("volume", volume, HC)).toMatch(/^Over the planning volume by 0\.015 cbm\./);
+    const weight = meter(26200.4, 26200, 28400, "over");
+    expect(usedOfLimit("weight", weight)).toBe("26,200.4 of 26,200 kg");
+    expect(meterWords("weight", weight, HC)).toMatch(/^Over the standard limit by 0\.4 kg\./);
+    // Within the limit nothing is said more precisely than before.
+    expect(usedOfLimit("volume", meter(64.88, 64.9, 76.4, "nearly_full"))).toBe("64.9 of 64.9 cbm");
+  });
+
+  it("says the service's inland weight as a container's, with the sum for several (CO31-1817)", () => {
+    expect(inlandWords(HC)).toBe("");
+    expect(inlandWords({ ...HC, inlandKg: 20000 })).toBe("This service's inland weight of 20,000 kg is the weight limit.");
+    expect(inlandWords({ ...HC, containers: 2, inlandKg: 40000 })).toBe("This service's inland weight of 20,000 kg a container is the weight limit: 40,000 kg for the 2 containers.");
   });
 
   it("draws the bar to the most the box can take, with the limit as a mark", () => {
@@ -177,6 +195,11 @@ describe("a box's fill in short", () => {
       "Linking these 3 shipments would bring the box's volume to 111% (over by 7.4 cbm) and its weight to 108% (over by 2,100 kg). You can still link them.",
     );
     expect(overfillWarning(box(), { shipments: 2, weightKg: 99999, volumeCbm: 999 })).toBeNull();
+    // Exactly up to the limit is not over it, whatever the floating point makes of the sum; a hair over it is (CO31-1020).
+    const near = box({ volume: meter(45.2, 64.9, 76.4, "room") });
+    expect(overfillWarning(near, { shipments: 1, weightKg: 0, volumeCbm: 19.7 })).toBeNull();
+    expect(fillAfterWords(near, { shipments: 1, weightKg: 0, volumeCbm: 19.7 })).toBe("After the move: volume 100%");
+    expect(overfillWarning(near, { shipments: 1, weightKg: 0, volumeCbm: 19.715 })).toBe("Linking this shipment would bring the box's volume to 101% (over by 0.015 cbm). You can still link it.");
   });
 
   it("says the same of a move, and how full the box is after one that fits", () => {
@@ -188,6 +211,29 @@ describe("a box's fill in short", () => {
     expect(moveFillWords(filled, { containerType: filled.containerType }, one).after).toMatch(/^After the move: /);
     expect(moveFillWords(filled, { containerType: "another" }, one)).toEqual({ warning: null, after: null });
     expect(moveFillWords(null, { containerType: filled.containerType }, one)).toEqual({ warning: null, after: null });
+  });
+
+  it("says of a sailing picked in Put on a sailing what Link shipments says", () => {
+    const one = { shipments: 1, weightKg: 4200, volumeCbm: 5 };
+    const there = { containerType: filled.containerType };
+    expect(putFillWords(filled, false, there, one)).toBe(overfillWarning(filled, one));
+    expect(putFillWords(filled, false, there, { ...one, weightKg: 1 })).toBeNull();
+    expect(putFillWords(filled, false, { containerType: "another" }, one)).toBeNull();
+    expect(putFillWords(null, true, there, one)).toBe(roomUnknownWords(null, true));
+    expect(putFillWords(null, false, there, one)).toBeNull();
+    // No sailing picked yet.
+    expect(putFillWords(null, true, undefined, one)).toBeNull();
+  });
+
+  it("counts for the link's warning only the ticked ones the box is for", () => {
+    const cargo = (weightKg: number, odd: string | null = null) => ({ weightKg, volumeCbm: 2, odd });
+    expect(linkedCargo([cargo(1000), cargo(99999, "Air Freight"), cargo(500)])).toEqual({ shipments: 2, weightKg: 1500, volumeCbm: 4 });
+    expect(overfillWarning(filled, linkedCargo([cargo(99999, "Air Freight")]))).toBeNull();
+  });
+
+  it("says that a full history gives the last ones only", () => {
+    expect(removedCountWords(3)).toBe("(3)");
+    expect(removedCountWords(200)).toBe("(the last 200)");
   });
 
   it("moves what its rows count: a cancelled shipment brings nothing", () => {
@@ -272,7 +318,7 @@ describe("several containers and the cut-off", () => {
     const two = { ...HC, containers: 2, insideCbm: 152.8, planningCbm: 129.8, standardKg: 52400, heavyTestedKg: 56800, maxKg: 56800 };
     expect(meterWords("volume", meter(131, 129.8, 152.8, "over"), two)).toBe("Over the planning volume by 1.2 cbm. The boxes hold 152.8 cbm inside, so it may still load if the cargo stows well.");
     expect(meterWords("weight", meter(53000, 52400, 56800, "over"), two)).toBe("Over the standard limit by 600 kg. Heavy-tested boxes take up to 56,800 kg.");
-    expect(meterWords("weight", meter(57000, 52400, 56800, "beyond"), two)).toBe("Over by 4,600 kg: more than 2 × 40' HC can take (56,800 kg).");
+    expect(meterWords("weight", meter(57000, 52400, 56800, "beyond"), two)).toBe("Over the standard limit by 4,600 kg: 200 kg more than 2 × 40' HC can take (56,800 kg).");
   });
 
   it("remarks on linking after the cut-off, not on the day or before", () => {

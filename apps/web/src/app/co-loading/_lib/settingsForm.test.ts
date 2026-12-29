@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { startFrom } from "./meanwhile";
-import { afterPartSave, partNowWords, partUnsaved, settingsForm, unsavedWords } from "./settingsForm";
+import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, unsavedWords } from "./settingsForm";
 
 describe("Co-Loading settings' dialog", () => {
   const stored: interfaces.CoLoadingSettings = { planningVolumePct: 85, changed: false, canEdit: true, checklistImport: ["Booking confirmed", "Seal checked"], checklistExport: ["VGM sent"], waitingFrom: null };
@@ -11,6 +11,12 @@ describe("Co-Loading settings' dialog", () => {
   it("shows the stored settings, and the starting figure before they are read", () => {
     expect(settingsForm(stored)).toEqual({ pct: 85, from: "", import: "Booking confirmed\nSeal checked", export: "VGM sent" });
     expect(settingsForm(null)).toEqual({ pct: 85, from: "", import: "", export: "" });
+  });
+
+  it("plans a box to the figure Box utilization measures against, rounded once (CO31-1795)", () => {
+    // 82% of 76.4 is 62.648: rounded to 62.65 first it read 62.7.
+    expect(plannedCbm(76.4, 82)).toBe(62.6);
+    expect([33.1, 67.5, 76.4].map((inside) => plannedCbm(inside, 85))).toEqual([28.1, 57.4, 64.9]);
   });
 
   it("names the parts typed in and not saved; blank lines around a checklist are no change", () => {
@@ -29,6 +35,15 @@ describe("Co-Loading settings' dialog", () => {
     // The checklist being typed stays, and its save is still judged against what it started from.
     expect(next.form.import).toBe("My step");
     expect(next.shown.import).toBe("Booking confirmed\nSeal checked");
+  });
+
+  it("counts only the steps typed, and says too many or too long a one in words before it is sent", () => {
+    expect(checklistSteps(" VGM  sent \n\n\nSeal\n")).toEqual(["VGM sent", "Seal"]);
+    expect(checklistProblem(checklistSteps(`${"\n".repeat(80)}Seal`))).toBeNull();
+    expect(checklistProblem(Array.from({ length: 15 }, (_, i) => `Step ${i}`))).toBeNull();
+    expect(checklistProblem(Array.from({ length: 60 }, (_, i) => `Step ${i}`))).toBe("A checklist takes at most 15 steps.");
+    expect(checklistProblem(["a".repeat(60)])).toBeNull();
+    expect(checklistProblem(["Seal", "a".repeat(300)])).toBe(`Keep each step to 60 characters: "${"a".repeat(30)}…" is longer.`);
   });
 
   it("shows a saved checklist as the server keeps it", () => {

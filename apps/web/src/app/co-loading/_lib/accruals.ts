@@ -4,7 +4,7 @@
 // each box is in the month of its tax date, and the list says which day it went by (S2-Q1).
 
 import type { interfaces } from "@/lib/api/client";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, formatDate } from "@/lib/date";
 import { csvNumber } from "@/lib/csv";
 import { fmtMoney } from "@/lib/money";
 
@@ -75,7 +75,7 @@ export const MONTH_OPEN_HINT = "The month is not over: boxes whose day is still 
 
 /** How the list is made, under it: the tax date, what counts as invoiced, each box cost by itself, and how long a box stays on it. */
 export const ACCRUALS_EXPLAINED = [
-  "A box is in the month of its tax date: an import box by its arrival (the actual one once its shipments carry it, else the estimated one), an export box by its departure.",
+  "A box is in the month of its tax date: an import box by its arrival (the actual one once its shipments carry it, else the estimated one, else the one worked out from its departure and the service's Transit days; with none of these known, by its departure), an export box by its departure.",
   "One that left with no departure date and no date on its shipments goes by the day it was set to Departed, else its cut-off date. One with box costs that was never set to Departed and has no departure date is listed in the month its shipments' dates give, with nothing accrued.",
   "Invoiced is what the carrier's and agents' invoices come to: real costs on the sailing's Master Job, or on the shipments' own Costs where the Master Job has no line of that cost - an estimate is not an invoice, and the Master Job's extras (demurrage, storage, …) are not box costs: they are shown apart, and Accounts Payable's Expected list accrues them.",
   "Origin Costs, Ocean Freight and Destination Costs are each judged by themselves: once one is invoiced nothing of it is accrued, and a difference from its estimate is only shown - unless its invoices are far below the estimate (more than a quarter, or on a box of several containers most of one container's): then one invoice may still be to come, and what it is short by is accrued until it is in - or until a manager ticks \"All invoices are in\" on it, which holds while its invoices stay as they are.",
@@ -147,6 +147,8 @@ export function accrualBasisWords(row: Pick<AccrualRow, "accrualBasis" | "direct
 export const BOX_COST_WORDS: Record<AccrualRow["costs"][number]["kind"], string> = { origin: "Origin Costs", ocean: "Ocean Freight", destination: "Destination Costs" };
 
 type AccrualCost = AccrualRow["costs"][number];
+/** What of a box cost decides whether its tick is offered: the list's row and Earnings' booking both carry it. */
+type JudgedCost = Pick<AccrualCost, "state" | "booked" | "ownInvoiced" | "invoicesIn" | "alsoOwn">;
 
 /**
  * What the list offers a manager on one box cost (Review 2 money M2, the owner's answer "Yes, add the tick"), as the
@@ -155,14 +157,18 @@ type AccrualCost = AccrualRow["costs"][number];
  * house's own Costs line (`ownInvoiced`) or beside one (`alsoOwn`), which stays on the list to be checked until a
  * manager says its invoices are all in; a lapsed tick may be ticked again. "Undo" on a ticked one.
  */
-export function invoicesInOffer(cost: AccrualCost): { tick: boolean; undo: boolean } {
+export function invoicesInOffer(cost: JudgedCost): { tick: boolean; undo: boolean } {
   const ticked = cost.invoicesIn;
   const toTick = cost.state === "part" || (cost.ownInvoiced ?? []).length > 0 || (cost.alsoOwn ?? []).some((m) => m.amount !== 0);
   return { tick: (!ticked || ticked.lapsed) && toTick && (cost.booked ?? []).length > 0, undo: !!ticked };
 }
 
+/** What to do about a lapsed tick: to tick it again only where that is offered, else why there is nothing to tick (CO31-2438). */
+export const lapsedTickWords = (cost: JudgedCost): string =>
+  invoicesInOffer(cost).tick ? "tick it again if they are all in" : (cost.booked ?? []).length === 0 ? "it has no invoice now, so there is nothing to tick until one is in" : "it is invoiced in full now, so it need not be ticked again";
+
 /** A ticked cost on the list: "All invoices are in · Jana Nová · 27.11.2026". */
-export const invoicesInTickedWords = (ticked: NonNullable<AccrualCost["invoicesIn"]>): string => `All invoices are in · ${ticked.byName || "a manager"} · ${formatDate(ticked.at)}`;
+export const invoicesInTickedWords = (ticked: NonNullable<AccrualCost["invoicesIn"]>): string => `All invoices are in · ${ticked.byName || "a manager"} · ${formatDate(businessDayOf(ticked.at))}`;
 
 /** A row's box costs that carry "All invoices are in" or its Undo, each with what is offered and whether a tick holds (one lapsed shows no tick). */
 export function invoicesInCosts(row: Pick<AccrualRow, "costs">): { cost: AccrualCost; offer: { tick: boolean; undo: boolean }; holds: boolean }[] {
@@ -189,8 +195,8 @@ export const invoicesInConfirmWords = (kind: AccrualCost["kind"], sailingName: s
 function invoicesInRemark(cost: AccrualCost): string {
   const ticked = cost.invoicesIn;
   if (!ticked) return "";
-  const [label, by, day] = [BOX_COST_WORDS[cost.kind], ticked.byName || "a manager", formatDate(ticked.at)];
-  return ticked.lapsed ? `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: tick it again if they are all in` : `${label}: All invoices in (${by}, ${day})`;
+  const [label, by, day] = [BOX_COST_WORDS[cost.kind], ticked.byName || "a manager", formatDate(businessDayOf(ticked.at))];
+  return ticked.lapsed ? `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: ${lapsedTickWords(cost)}` : `${label}: All invoices in (${by}, ${day})`;
 }
 
 const moneyList = (list: readonly interfaces.MoneyIn[]) => list.map((m) => fmtMoney(m.amount, m.currency, true)).join(" + ");
@@ -209,8 +215,8 @@ export const toAccrueWords = (list: Pick<interfaces.MonthAccruals, "toAccrueByCu
  */
 export const needLookCount = (list: Pick<interfaces.MonthAccruals, "rows">): number => ownRows(list).filter((r) => r.group !== "differs").length;
 
-/** An amount in each currency with CZK beside: "1,850.00 USD + 9,000.00 CZK (46,000.00 CZK)"; the CZK alone with no currency figure. */
-const withCzk = (list: readonly interfaces.MoneyIn[], czk: number) => (list.length > 0 ? `${moneyList(list)} (${fmtMoney(czk, "CZK", true)})` : fmtMoney(czk, "CZK", true));
+/** An amount in each currency with CZK beside: "1,850.00 USD + 9,000.00 CZK (46,000.00 CZK)"; the CZK alone with no currency figure, or none but CZK. */
+const withCzk = (list: readonly interfaces.MoneyIn[], czk: number) => (list.some((m) => m.currency !== "CZK") ? `${moneyList(list)} (${fmtMoney(czk, "CZK", true)})` : fmtMoney(czk, "CZK", true));
 
 
 /**
@@ -241,6 +247,10 @@ export function earlierNotes(list: Partial<Pick<interfaces.MonthAccruals, "earli
       : "",
   ].filter(Boolean);
 }
+
+/** Said over a list that could not read every sailing of its months: some of its boxes may be missing (CO31-2420); "" when it read them all. */
+export const notAllReadWords = (list: Partial<Pick<interfaces.MonthAccruals, "notAllRead">>): string =>
+  list.notAllRead ? "There are more sailings around this month than the list can read, so boxes may be missing from it and from its totals. Do not close the month by this list alone." : "";
 
 /** A box of an earlier month as the list says where it is from (Review money M3): "from October 2026 · Partly invoiced". */
 export const fromMonthWords = (row: Pick<AccrualRow, "fromMonth" | "group">): string => (row.fromMonth ? `from ${monthWords(row.fromMonth)} · ${ACCRUAL_GROUP_LABEL[row.group] ?? row.group}` : "");

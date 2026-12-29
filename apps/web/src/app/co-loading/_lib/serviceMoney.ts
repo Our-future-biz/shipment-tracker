@@ -24,10 +24,24 @@ export function moneyForm(money: interfaces.ServiceMoney | null | undefined): Mo
   return { origin: line("origin"), ocean: line("ocean"), destination: line("destination"), floor: money?.minEarningPerWm ?? null };
 }
 
-/** What a save sends, and what it says the dialog showed: costs with no amount at all are none, and so is a minimum of 0. */
+/** What a save sends, and what it says the dialog showed: costs with no amount and no note at all are none. */
 export function moneyRequest(form: MoneyForm): { defaultBoxCosts: MoneyLine[] | null; minEarningPerWm: number | null } {
   const lines = MONEY_KINDS.map((kind) => form[kind]);
-  return { defaultBoxCosts: lines.some((l) => l.amount !== null) ? lines : null, minEarningPerWm: form.floor && form.floor > 0 ? form.floor : null };
+  return { defaultBoxCosts: lines.some((l) => l.amount !== null || l.note.trim() !== "") ? lines : null, minEarningPerWm: form.floor };
+}
+
+export const COST_MAX = 99_999_999.99;
+export const FLOOR_MAX = 99_999.99;
+
+/** Why these settings cannot be saved, in the server's words (api checkBoxCosts, cleanServiceMoney), or null: said, never saved as another figure. */
+export function moneyProblem(form: MoneyForm): string | null {
+  for (const kind of MONEY_KINDS) {
+    const { amount } = form[kind];
+    if (amount !== null && amount < 0) return `${BOX_COST_LABEL[kind]}: give an amount of 0 or more.`;
+    if (amount !== null && amount > COST_MAX) return `${BOX_COST_LABEL[kind]}: the amount is too large.`;
+  }
+  if (form.floor !== null && form.floor <= 0) return "The minimum earning per W/M must be more than 0, or left empty for none.";
+  return form.floor !== null && form.floor > FLOOR_MAX ? "The minimum earning per W/M is too large." : null;
 }
 
 /** A setting a colleague changed meanwhile, as it is now: "Ocean Freight is now 2,100 USD (tariff)". */

@@ -1,12 +1,12 @@
 import { APIError } from "encore.dev/api";
-import { isRealYmd } from "../../../lib/businessDate";
+import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
-import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem } from "../lib/coLoadingSettings";
+import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { SERVICE_RUN_LOCKED, canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, serviceRunChanges, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -99,6 +99,8 @@ class CoLoadingServiceService {
   async saveWaitingFrom(waitingFrom: string | null, actor: { userID: string; companyID: string; role: string }, expected?: string | null): Promise<CoLoadingSettings> {
     // A day that exists: 2026-02-31 would reach the database as an error, not this sentence.
     if (waitingFrom !== null && !isRealYmd(waitingFrom)) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
+    const problem = waitingFrom === null ? null : waitingFromProblem(waitingFrom, businessDay(new Date()));
+    if (problem) throw APIError.invalidArgument(problem);
     await unlessChanged("The day the waiting lists count from was", coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
@@ -262,9 +264,9 @@ class CoLoadingServiceService {
         throw APIError.alreadyExists(now ? sameLaneError(now) : "Another open service took this lane just now. Reload and look again.");
       }
       throw APIError.alreadyExists(
-        taken?.closedAt
+        taken.closedAt
           ? `There is a closed service called "${taken.name}" already. Reopen it instead.`
-          : `There is a service called "${checked.values.name}" already.`,
+          : `There is a service called "${taken.name}" already.`,
       );
     }
     return toItem(row);

@@ -8,6 +8,9 @@ import { checklistTexts } from "./sailingLog";
 
 export const START_PCT = 85;
 
+/** What a box is planned to, in cbm, rounded once and in the same order as the server does for Box utilization (api lib/boxUtilization), so both show one figure (CO31-1795). */
+export const plannedCbm = (insideCbm: number, pct: number): number => Math.round(insideCbm * (pct / 100) * 10) / 10;
+
 export interface SettingsForm {
   /** The planning share, in percent; null while its field is empty. */
   pct: number | null;
@@ -34,6 +37,26 @@ export const unsavedWords = (e: Edited<SettingsForm>): string =>
     .filter((part) => partUnsaved(e, part))
     .map((part) => PART_WORDS[part])
     .join(", ");
+
+export const CHECKLIST_MAX = 15;
+export const CHECK_STEP_MAX = 60;
+
+/** The steps typed in a checklist's box, one per line: an empty line is none. */
+export const checklistSteps = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((s) => s.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+
+/**
+ * Why these steps are too many or too long to save, in the server's words (api lib/coLoadingLog cleanChecklist), or
+ * null. Judged here too: a far longer list is refused by the server before it gets to those words.
+ */
+export function checklistProblem(steps: readonly string[]): string | null {
+  if (steps.length > CHECKLIST_MAX) return `A checklist takes at most ${CHECKLIST_MAX} steps.`;
+  const long = steps.find((s) => s.length > CHECK_STEP_MAX);
+  return long ? `Keep each step to ${CHECK_STEP_MAX} characters: "${long.slice(0, 30)}…" is longer.` : null;
+}
 
 /** The dialog once one part is saved: that part as the server keeps it, the others as stored now - but one being typed in stays. */
 export function afterPartSave(e: Edited<SettingsForm>, part: SettingsPart, saved: interfaces.CoLoadingSettings): Edited<SettingsForm> {

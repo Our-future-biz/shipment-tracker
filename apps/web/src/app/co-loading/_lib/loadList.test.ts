@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxRow } from "./boxUtilization";
-import { freightTermsOf, listFailedWords, listUnready, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
+import { freightTermsOf, listFailedWords, listUnready, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
 import { buildLoadListPdf } from "./loadListPdf";
 
 const sailing = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-03", departureDate: null };
@@ -76,7 +76,9 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     expect(cells[9]).toEqual(["Made on", "24.11.2026"]);
     expect(cells[11]).toEqual(["No.", "Shipment", "House B/L", "Shipper", "Consignee", "Colli", "Packages", "Weight (kg)", "Volume (cbm)", "Cargo", "HS code", "Freight", "Marks", "Delivery"]);
     expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400,5", "1,25", "Hand tools", "", "", "DG UN 1263 · class 3; Not stackable", ""]);
-    expect(cells[14]!.slice(0, 9)).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350,5", "10,33"]);
+    // As many cells as there are headings.
+    expect(cells[14]).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350,5", "10,33", "", "", "", "", ""]);
+    expect(cells[14]).toHaveLength(cells[11]!.length);
     expect(cells[15]).toEqual(["", "1 cancelled, not on the list"]);
     expect(cells).toHaveLength(16);
   });
@@ -148,6 +150,27 @@ describe("the manifest", () => {
     // b is whole on the second one, and only its own figures add up there.
     expect(second!.rows[1]!.marks).toEqual([]);
     expect(second!.totals).toMatchObject({ colli: 1, weightKg: 100 });
+  });
+
+  it("says a shipment on two containers is ready only when its part on each of them is", () => {
+    const split = (second: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[], more = {}) =>
+      manifestMissingOf(
+        manifestsOf(
+          sailingOf,
+          "S",
+          [ship("a", more), ship("b"), ship("c")],
+          rows,
+          { ...mj, containers: [{ ...mj.containers[0]!, shipmentIds: ["a"], parts: [{ shipmentId: "a", colli: 1, weightKg: 120, volumeCbm: 0.5 }] }, { ...mj.containers[1]!, shipmentIds: ["a", "b"], parts: second }] },
+          "2026-11-26",
+        ),
+      );
+    // Nobody gave its part on the second container: the mark names it, as that container's manifest does.
+    const lacking = split([]);
+    expect(lacking.get("a")).toEqual(["Colli on TGHU1111110 · 40' HC", "Weight on TGHU1111110 · 40' HC"]);
+    expect([lacking.get("b"), lacking.get("c")]).toEqual([[], []]);
+    expect(split([{ shipmentId: "a", colli: 1, weightKg: 180, volumeCbm: 0.5 }]).get("a")).toEqual([]);
+    // What the whole shipment lacks is said once, with no container.
+    expect(split([{ shipmentId: "a", colli: 1, weightKg: 180, volumeCbm: 0.5 }], { hsCode: "" }).get("a")).toEqual(["HS code"]);
   });
 
   it("is one list, saying so, without a master job", () => {

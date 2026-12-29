@@ -7,10 +7,13 @@ import { GeoSelect } from "@/components/GeoSelect";
 import { apiErrorMessage } from "@/lib/api";
 import { containerTypeOptions } from "@/lib/cargo";
 import type { CoLoadingSailing, CoLoadingSailingNew } from "@/hooks/useCoLoadingServices";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { businessToday } from "@/lib/date";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
-import { sailingFormError, sailingWeek, voyageNeeded } from "../_lib/sailings";
+import { isEdited, startFrom, type Edited } from "../_lib/meanwhile";
+import { sailingFormError, sailingWeek, sameSailingWords, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
 
 /** The form: as the sailing is sent, but an emptied Containers field stays empty - never taken as 1 (COL-2480). */
 type Form = Omit<CoLoadingSailingNew, "containerCount"> & { containerCount: number | null };
@@ -40,7 +43,13 @@ export function CreateSailingModal({
   onCreate,
   saving,
   start,
+  sailings,
+  listState,
 }: {
+  /** The service's sailings: one made twice is warned of, never refused. */
+  sailings: readonly CoLoadingSailing[];
+  /** Why the service's last sailing is not known: its sailings are still read, or could not be; null once they are. */
+  listState: "reading" | "failed" | null;
   /** What the form starts from: the service's last sailing moved on (lib nextSailingStart); null on a service with none. */
   start?: { from: string; values: CoLoadingSailingNew } | null;
   open: boolean;
@@ -48,30 +57,49 @@ export function CreateSailingModal({
   onCreate: (input: CoLoadingSailingNew) => Promise<CoLoadingSailing>;
   saving: boolean;
 }) {
-  const [form, setForm] = useState<Form>(EMPTY);
+  const [edited, setEdited] = useState<Edited<Form>>(startFrom(EMPTY));
+  const { form } = edited;
   const focus = useFocusOnOpen<InputRef>();
   // Out of range or empty is said under the field and Create waits, as Edit sailing does - never changed to 1 or 20.
   const countProblem = containersProblem(form.containerCount);
   const [error, setError] = useState<string | null>(null);
-  // Each opening starts from the last sailing as it is then (Council Outlay 14, A4): only the user's own changes follow.
+  // Each opening starts from the last sailing as it is then (Council Outlay 14, A4). The sailings are read again as it
+  // opens: until something is typed, the form follows a sailing a colleague made meanwhile (CO31-0985).
+  const startKey = JSON.stringify(start ?? null);
+  // The start the form was filled in from: said above it.
+  const [filled, setFilled] = useState<typeof start>(null);
+  const fillIn = () => {
+    setEdited(startFrom(start ? { ...EMPTY, ...start.values } : EMPTY));
+    setFilled(start);
+  };
   useEffect(() => {
-    if (open) setForm(start ? { ...EMPTY, ...start.values } : EMPTY);
+    if (open) fillIn();
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  useEffect(() => {
+    if (open && !saving && !isEdited(edited)) fillIn();
+    // Only another start sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startKey]);
   // A change answers what the form last said was wrong, so that line goes until the next try.
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
+    setEdited((now) => ({ ...now, form: { ...now.form, [key]: value } }));
     setError(null);
+    ask.stay();
   };
   const week = sailingWeek(form.vessel);
   const needsVoyage = voyageNeeded(form.vessel);
+  // Warnings only: the user decides. Not while it saves: the sailing just made is then in the list itself.
+  const warnings = saving ? [] : [sameSailingWords(form, sailings, businessToday()), weekMismatchWords(form.vessel, form.departureDate)].filter((words) => words !== null);
 
   const close = () => {
-    setForm(EMPTY);
+    setEdited(startFrom(EMPTY));
     setError(null);
     onClose();
   };
+  // Closing with something typed asks once, and waits while it saves: a refusal is then still seen here.
+  const ask = useAskToDiscard({ saving, unsaved: isEdited(edited), onClose: close });
   // One create at a time: a double click must not make the sailing twice (COL-0610). A ref, as `saving` only follows a render later.
   const sending = useRef(false);
   const save = async () => {
@@ -80,6 +108,7 @@ export function CreateSailingModal({
     if (missing) return setError(missing);
     if (form.containerCount === null || countProblem) return;
     sending.current = true;
+    ask.stay();
     try {
       await onCreate({ ...form, containerCount: form.containerCount });
       close();
@@ -102,13 +131,20 @@ export function CreateSailingModal({
     <Modal
       open={open}
       title={<span className={MODAL_TITLE}>Create new sailing</span>}
-      onCancel={close}
+      onCancel={ask.close}
       afterOpenChange={focus.afterOpenChange}
       width={560}
       destroyOnHidden
       footer={
-        <Space>
-          <Button onClick={close}>Cancel</Button>
+        <Space wrap>
+          {ask.leaving && (
+            <span className="text-[13px] text-amber-700" role="alert">
+              The sailing is not saved. Close again to discard it.
+            </span>
+          )}
+          <Button onClick={ask.close} disabled={saving}>
+            {ask.leaving ? "Discard" : "Cancel"}
+          </Button>
           <Button type="primary" loading={saving} disabled={countProblem !== null} onClick={save}>
             Create sailing
           </Button>
@@ -116,12 +152,22 @@ export function CreateSailingModal({
       }
     >
       <div className="flex flex-col gap-4 pt-2">
-        {start && (
+        {filled && (
           <p className={`${HINT} m-0`} role="status">
-            Filled in from {start.from}, the service&apos;s last sailing{start.values.departureDate || start.values.vessel ? ", moved on to the next one" : ""}. Check it and change what differs.
+            Filled in from {filled.from}, the service&apos;s last sailing{filled.values.departureDate || filled.values.vessel ? ", moved on to the next one" : ""}. Check it and change what differs.
           </p>
         )}
-        <div className="grid grid-cols-2 gap-4 items-start">
+        {!start && listState === "reading" && (
+          <p className={`${HINT} m-0`} role="status">
+            Reading the service&apos;s sailings, to fill in the next one…
+          </p>
+        )}
+        {!start && listState === "failed" && (
+          <p className="m-0 text-[13px] text-amber-700" role="status">
+            The service&apos;s sailings could not be read, so nothing is filled in from the last one. Check that this sailing is not there already.
+          </p>
+        )}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
           {field(
             "Vessel",
             <Input
@@ -146,7 +192,7 @@ export function CreateSailingModal({
             />,
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {field(
             "Port of Loading",
             <GeoSelect
@@ -168,7 +214,7 @@ export function CreateSailingModal({
             />,
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {field(
             "HUB",
             <GeoSelect
@@ -189,7 +235,7 @@ export function CreateSailingModal({
             />,
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4 items-start">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
           {field(
             "Containers",
             <DecimalInput
@@ -212,6 +258,11 @@ export function CreateSailingModal({
             "The day the sailing leaves. Its exchange rates value the box costs.",
           )}
         </div>
+        {warnings.map((words) => (
+          <p key={words} className="m-0 text-[13px] text-amber-700" role="status">
+            {words}
+          </p>
+        ))}
         {error && (
           <div role="alert" className="text-[13px] text-red-600">
             {error}
