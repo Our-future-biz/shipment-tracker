@@ -76,6 +76,21 @@ class MasterJobBoxService {
     if (!had) throw APIError.failedPrecondition(`Master job ${masterJob.mczNumber} has no container ${containerNumber} — add it there, then send the seal again`);
     return { mczNumber: masterJob.mczNumber, previous: had.previous };
   }
+
+  /**
+   * The seal of a close the warehouse voided, off the Master Job's container line of that number and off the houses that
+   * hold it. Answers what the line held: another seal than this one stays. Asked again, or for a container the Master Job
+   * does not list, there is nothing to take off.
+   */
+  async sealOff(companyId: string, userId: string, masterJobId: string, containerNumber: string, seal: string): Promise<{ mczNumber: string; previous: string }> {
+    if (!isUuid(masterJobId)) throw APIError.notFound("Master job not found");
+    const number = normalizeContainerNumber(containerNumber);
+    const clean = seal.trim();
+    if (!number || !clean) throw APIError.invalidArgument("Name the container and the seal");
+    const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
+    if (!masterJob) throw APIError.notFound("Master job not found");
+    return { mczNumber: masterJob.mczNumber, previous: await masterJobService.clearContainerSeal(masterJob.id, companyId, number, clean, userId) };
+  }
 }
 
 export const masterJobBoxService = new MasterJobBoxService();

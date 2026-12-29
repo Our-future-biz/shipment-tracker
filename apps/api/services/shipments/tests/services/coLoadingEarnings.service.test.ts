@@ -29,6 +29,7 @@ const repo = vi.hoisted(() => ({
   setLoadStates: vi.fn(),
   claimDangerousNotice: vi.fn(),
   unclaimDangerousNotice: vi.fn(),
+  dangerousToldAt: vi.fn(async (..._args: unknown[]): Promise<Date | null> => null),
   partiesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   departedBetween: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   // Review money: the sailings that left with no departure date (minor 8), the Master Jobs that are other sailings' own
@@ -66,11 +67,11 @@ const boxCosts = vi.hoisted(() => {
   return {
     BoxCostsChangedMeanwhile,
     // invoicesInOf / setInvoicesIn: a manager's "All invoices are in" of a box cost (Review 2 money M2).
-    repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn(), lapseInvoicesIn: vi.fn(async (..._args: unknown[]): Promise<void> => {}), invoicesInOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), setInvoicesIn: vi.fn() },
+    repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn(), lapseInvoicesIn: vi.fn(async (..._args: unknown[]): Promise<void> => {}), invoicesInOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), setInvoicesIn: vi.fn(), setChecked: vi.fn() },
   };
 });
 const told = vi.hoisted(() => ({ log: { noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
-const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), usersWithRoles: vi.fn(async () => [] as { id: string; email: string; displayName: string; role: string }[]), post: vi.fn() }));
+const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), usersWithRoles: vi.fn(async () => [] as { id: string; email: string; displayName: string; role: string }[]), post: vi.fn(), messages: [] as string[], history: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalCoLoadingMoney: vi.fn(), _internalCoLoadingMasterJobLines: vi.fn() }));
@@ -85,7 +86,17 @@ vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSail
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, companyUsersWithRoles: chat.usersWithRoles }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: told.log }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: told.notices }));
-vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
+vi.mock("../../repositories/shipmentComment.repository", () => ({
+  shipmentCommentRepository: {
+    createForCompany: chat.post,
+    createUnless: async (company: string, comment: { message: string }, _since: Date, said: (messages: string[]) => boolean) => {
+      if (said(chat.messages)) return false;
+      await chat.post(company, comment);
+      return true;
+    },
+  },
+}));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { listByShipmentId: chat.history } }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: boxCosts.repo, BoxCostsChangedMeanwhile: boxCosts.BoxCostsChangedMeanwhile }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 // A change no person made is written in a chat as the company's service identity.
@@ -720,9 +731,16 @@ describe("\"Edit sailing\" saved over a colleague's change (Owl Council 2, T6)",
   it("hands the sailing as the form showed it to the write under the lock, and none where the form sent none", async () => {
     repo.setDetailsRecorded.mockResolvedValue(sailing({ cutoffDate: "2026-12-01" }));
     await service.setDetails(SAILING, { containerCount: 1, cutoffDate: "2026-12-01" }, USER, shown);
-    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, { containerCount: 1, cutoffDate: "2026-12-01" }, { id: "u-user", name: "Jana Nová" }, expect.any(Function), shown);
+    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, { containerCount: 1, cutoffDate: "2026-12-01" }, { id: "u-user", name: "Jana Nová" }, expect.any(Function), shown, expect.anything());
     await service.setDetails(SAILING, { containerCount: 1, cutoffDate: "2026-12-01" }, USER);
-    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, expect.anything(), expect.anything(), expect.any(Function), null);
+    expect(repo.setDetailsRecorded).toHaveBeenLastCalledWith(SAILING, COMPANY, expect.anything(), expect.anything(), expect.any(Function), null, expect.anything());
+  });
+
+  it("hands the service's default box costs, those with an amount, for a container it adds (CO31-0460)", async () => {
+    repo.setDetailsRecorded.mockResolvedValue(sailing({ containerCount: 2 }));
+    services.requireOpen.mockResolvedValue({ id: SERVICE, defaultBoxCosts: [{ kind: "origin", amount: null, currency: "EUR", note: "" }, { kind: "ocean", amount: 2100, currency: "USD", note: "" }] });
+    await service.setDetails(SAILING, { containerCount: 2, cutoffDate: null }, USER);
+    expect(repo.setDetailsRecorded.mock.lastCall![6]).toEqual({ lines: [{ kind: "ocean", amount: 2100, currency: "USD", note: "Service default" }], by: { id: null, name: "Service default" } });
   });
 
   it("is refused naming what was changed meanwhile and by whom: nothing was saved (Test Council S1-10)", async () => {
@@ -757,6 +775,18 @@ describe("only what the box is for goes on a sailing", () => {
     expect(repo.link).not.toHaveBeenCalled();
     repo.boxShipments.mockResolvedValue([shipment({ tradeDirection: "Export" }), shipment()]);
     expect((await service.earnings(SAILING, COMPANY)).rows.map((r) => r.odd)).toEqual(["Export", null]);
+  });
+
+  it("refuses linking a cancelled shipment, and still moves one cancelled once it was linked (CO31-1364)", async () => {
+    const cancelled = { id: "00000000-0000-4000-8000-00000000dddd", jobNumber: "CZLCL00000778", status: "Cancelled Shipment", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" };
+    repo.get.mockImplementation(async (id: string) => sailing({ id }));
+    repo.shipmentsToLink.mockResolvedValue([cancelled]);
+    repo.sailingsOf.mockResolvedValue([]);
+    await expect(service.linkShipments(SAILING, [cancelled.id], MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "CZLCL00000778 is cancelled: a cancelled shipment does not go on a sailing." });
+    expect(repo.link).not.toHaveBeenCalled();
+    repo.move.mockResolvedValue("moved");
+    await service.moveShipment(SAILING, cancelled.id, OTHER, "Box full", MANAGER);
+    expect(repo.move).toHaveBeenCalledTimes(1);
   });
 
   it("refuses moving such a shipment on to another sailing", async () => {
@@ -1075,10 +1105,33 @@ describe("the rates of the service's sailings", () => {
   });
 });
 
+describe("a sailing that has left (owner's decision, 29 Dec 2026)", () => {
+  it("is measured by the share and the inland weight it left with, one still to come by today's", async () => {
+    services.get.mockResolvedValue({ id: SERVICE, name: "Import", direction: "import", mode: "sea_lcl", inlandWeightKg: 10000 });
+    services.planningVolumePct.mockResolvedValue(50);
+    repo.boxShipments.mockResolvedValue([]);
+    repo.get.mockResolvedValue(sailing());
+    expect((await service.utilization(SAILING, COMPANY)).capacity).toMatchObject({ planningPct: 50, inlandKg: 10000 });
+    repo.get.mockResolvedValue(sailing({ stage: "departed", leftPlanningPct: 85, leftInlandWeightKg: 18000 }));
+    expect((await service.utilization(SAILING, COMPANY)).capacity).toMatchObject({ planningPct: 85, inlandKg: 18000, asItLeft: true });
+    // The service had no inland weight then: today's does not reach it.
+    repo.get.mockResolvedValue(sailing({ stage: "arrived", leftPlanningPct: 85, leftInlandWeightKg: null }));
+    expect((await service.utilization(SAILING, COMPANY)).capacity).toMatchObject({ planningPct: 85, inlandKg: null });
+  });
+
+  it("has its box costs marked as checked for the date shown, and refuses a date moved since", async () => {
+    boxCosts.repo.setChecked.mockResolvedValue("done");
+    await expect(service.costsChecked(SAILING, "2026-12-12", MANAGER)).resolves.toBeUndefined();
+    expect(boxCosts.repo.setChecked).toHaveBeenCalledWith(SAILING, COMPANY, "2026-12-12", expect.objectContaining({ id: MANAGER.userID }));
+    boxCosts.repo.setChecked.mockResolvedValue("moved");
+    await expect(service.costsChecked(SAILING, "2026-12-12", MANAGER)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+});
+
 describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
   // The repository hands the judge what the sailing holds under its lock.
   const holding = (linkedShipments: number, costed: number[], masterJob: string | null = null, cancelled = 0) =>
-    repo.removeJudged.mockImplementation(async (_id: string, _c: string, judge: (linked: number, costed: number[], masterJob: string | null, cancelled: number) => void) => {
+    repo.removeJudged.mockImplementation(async (_id: string, _c: string, _by: object, judge: (linked: number, costed: number[], masterJob: string | null, cancelled: number) => void) => {
       judge(linkedShipments, costed, masterJob, cancelled);
       return true;
     });
@@ -1086,7 +1139,7 @@ describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
   it("lets a manager remove an empty one", async () => {
     holding(0, []);
     await expect(service.remove(SAILING, MANAGER)).resolves.toBeUndefined();
-    expect(repo.removeJudged).toHaveBeenCalledWith(SAILING, COMPANY, expect.any(Function));
+    expect(repo.removeJudged).toHaveBeenCalledWith(SAILING, COMPANY, expect.objectContaining({ id: MANAGER.userID }), expect.any(Function));
   });
 
   it("refuses a plain user", async () => {
@@ -1452,6 +1505,38 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
       expect(chat.post).not.toHaveBeenCalled();
     });
 
+    it("tells once more, with the full details, by the save that completes a half-filled line after the first message (CO31-3177)", async () => {
+      const cargoLine = (adrUn: string | null, adrClass: string | null) => ({ pieces: "2", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", packageType: "", stackable: "", adrUn, adrClass });
+      const save = { before: [cargoLine("1263", null)], after: [cargoLine("1263", "3")] };
+      const first = "CZLCL1 is now dangerous goods (UN 1263). It was not when it was linked to Co-Loading sailing WEEK 51.";
+      repo.boxShipments.mockResolvedValue([dg()]);
+      repo.claimDangerousNotice.mockResolvedValue(false);
+      repo.dangerousToldAt.mockResolvedValue(new Date("2026-11-20T10:00:00Z"));
+      try {
+        chat.messages = [first];
+        await service.cargoChanged(A, COMPANY, OTHER_USER, false, save);
+        expect(chat.post).toHaveBeenCalledTimes(1);
+        const second = (chat.post.mock.calls[0] as unknown as [string, { message: string }])[1].message;
+        expect(second).toContain("CZLCL1: the details of its dangerous goods (UN 1263 · class 3) are filled in now. It is on Co-Loading sailing WEEK 51.");
+        // Said already: the same save delivered again says nothing more.
+        chat.messages = [first, second];
+        await service.cargoChanged(A, COMPANY, OTHER_USER, false, save);
+        // Nor does a first message that named it in full.
+        chat.messages = ["CZLCL1 is now dangerous goods (UN 1263 · class 3). It was not when it was linked to Co-Loading sailing WEEK 51."];
+        await service.cargoChanged(A, COMPANY, OTHER_USER, false, save);
+        // Nor a line that was complete before, cleared and filled again.
+        chat.messages = [first];
+        chat.history.mockResolvedValueOnce([
+          { oldValue: JSON.stringify(save.before), newValue: JSON.stringify(save.after), changedAt: new Date("2026-11-20T12:00:00Z") },
+          { oldValue: JSON.stringify([cargoLine("1263", "8")]), newValue: JSON.stringify(save.before), changedAt: new Date("2026-11-20T11:00:00Z") },
+        ]);
+        await service.cargoChanged(A, COMPANY, OTHER_USER, false, save);
+        expect(chat.post).toHaveBeenCalledTimes(1);
+      } finally {
+        chat.messages = [];
+      }
+    });
+
     it("gives the claim back when the line cannot be written, and never fails the shipment's save", async () => {
       repo.boxShipments.mockResolvedValue([dg()]);
       repo.claimDangerousNotice.mockResolvedValue(true);
@@ -1654,7 +1739,7 @@ describe("the box's \"told that it is over\" mark follows every change of the bo
     repo.comingOfServices.mockResolvedValue([sailing()]);
     repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment({ totalWeightTons: "1.5" })]]]));
     expect(await service.setInlandWeight(SERVICE, 1000, COMPANY)).toMatchObject({ inlandWeightKg: 1000 });
-    expect(services.setInlandWeight).toHaveBeenCalledWith(SERVICE, 1000, COMPANY, undefined);
+    expect(services.setInlandWeight).toHaveBeenCalledWith(SERVICE, 1000, COMPANY, undefined, undefined);
     expect(repo.comingOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
     expect(repo.setOverNotified).toHaveBeenCalledWith(SAILING, COMPANY, true);
     expect(chat.post).not.toHaveBeenCalled();

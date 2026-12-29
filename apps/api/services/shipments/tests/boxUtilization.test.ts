@@ -6,6 +6,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
 import { adrClassesOf, adrOf, boxFillOf, boxUtilization, dangerousAboard, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
 import { NOT_STACKABLE } from "../lib/cargoProjection";
+import { keptCargo } from "../lib/masterJobSync";
 
 // A 40' HC: 64.9 cbm planning of 76.4 inside; 26,200 kg standard, 28,400 at most.
 
@@ -229,6 +230,61 @@ describe("boxUtilization", () => {
     const box = fill(Array.from({ length: 250 }, () => typed("0.1", "0.2")));
     expect(box.totals).toMatchObject({ shipments: 250, weightKg: 25000, volumeCbm: 50 });
     expect(box.rows).toHaveLength(250);
+  });
+});
+
+describe("cargo written only on the shipment's containers (CO31-1525)", () => {
+  const box = (packages: string, grossWeight: string, volume: string) => ({ packages, grossWeight, volume });
+  const counted = (s: BoxShipment) => {
+    const { colli, weightKg, volumeCbm, weightMissing, volumeMissing } = fill([s]).rows[0]!;
+    return { colli, weightKg, volumeCbm, weightMissing, volumeMissing };
+  };
+
+  it("counts, each of its containers with its own part", () => {
+    expect(counted(shipment({ containers: [box("4", "1200", "3.5"), box("2", "800", "1.5")] }))).toEqual({ colli: 6, weightKg: 2000, volumeCbm: 5, weightMissing: false, volumeMissing: false });
+  });
+
+  it("gives way to the shipment's own cargo, figure by figure, and never adds to it", () => {
+    const containers = [box("4", "1200", "3.5")];
+    expect(counted(typed("2", "9", { pcs: "8", containers }))).toMatchObject({ colli: 8, weightKg: 2000, volumeCbm: 9 });
+    expect(counted(typed("2", "", { containers }))).toMatchObject({ colli: 4, weightKg: 2000, volumeCbm: 3.5 });
+    // Its lines have the sizes and no weight: the weight is the container's.
+    expect(counted(shipment({ cargoDimensions: [line("2", "100", "100", "100", "")], containers }))).toEqual({ colli: 2, weightKg: 1200, volumeCbm: 2, weightMissing: false, volumeMissing: false });
+    // One line weighed, one not: the shipment's own part stays, said to be missing some.
+    expect(counted(shipment({ cargoDimensions: [line("1", "100", "100", "100", "600"), line("1", "100", "100", "100", "")], containers }))).toMatchObject({ weightKg: 600, weightMissing: true });
+  });
+
+  it("says a figure is missing while one of the containers has none", () => {
+    expect(counted(shipment({ containers: [box("4", "1200", "3.5"), box("2", "", "1.5")] }))).toEqual({ colli: 6, weightKg: 1200, volumeCbm: 5, weightMissing: true, volumeMissing: false });
+    expect(counted(shipment({ containers: [box("", "", "")] }))).toMatchObject({ weightKg: 0, weightMissing: true, volumeMissing: true });
+  });
+
+  it("is not read for an air shipment", () => {
+    expect(counted(shipment({ freightMode: "Air Freight", containers: [box("4", "1200", "3.5")] }))).toMatchObject({ colli: 0, weightKg: 0, volumeCbm: 0 });
+  });
+
+  it("counts the same once the shipment is taken off its Master Job, so nothing changed since it was linked", () => {
+    const row = (id: string, packages: string, grossWeight: string, volume: string) => ({ id, containerNumber: `MSCU${id}`, sealNumber: "", type: "40' HC", teu: "", packages, packageType: "Pallets", grossWeight, volume });
+    const own = row("9", "1", "100", "0.5");
+    for (const [before, after] of [
+      [[row("1", "4", "1234.56", "3.4567")], []],
+      [[row("1", "4", "1200", "3.5"), row("2", "2", "800", "1.5")], []],
+      // A container of the shipment's own stays: what stood on the other one stays beside it.
+      [[row("1", "4", "1200", "3.5"), own], [own]],
+    ] as const) {
+      const linkedAs = counted(shipment({ containers: [...before] }));
+      const kept = keptCargo(before, after, [], []);
+      const later = shipment({
+        pcs: kept.figures.pcs ?? "",
+        totalWeightTons: kept.figures.totalWeightTons ?? null,
+        totalVolumeCbm: kept.figures.totalVolumeCbm ?? null,
+        containers: kept.lines,
+        linkedWeightKg: String(linkedAs.weightKg),
+        linkedVolumeCbm: String(linkedAs.volumeCbm),
+      });
+      expect(counted(later)).toEqual(linkedAs);
+      expect(fill([later]).rows[0]!.sinceLinked).toBeNull();
+    }
   });
 });
 

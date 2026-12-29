@@ -353,6 +353,24 @@ describe("a Co-Loading box hears of a change of what its shipment counts (Counci
     expect(coLoadingSailingService.cargoChanged).toHaveBeenLastCalledWith(SHIPMENT, COMPANY, USER, true);
   });
 
+  it("is handed the cargo lines before and after by the save that fills in a dangerous line's class (CO31-3177)", async () => {
+    const line = (adrClass: string | null) => ({ containerId: null, pieces: "2", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "", adrUn: "1263", adrClass });
+    const list = vi.mocked(cargoDimensionRepository.listByShipmentId);
+    let written = false;
+    vi.mocked(cargoDimensionRepository.replaceForShipment).mockImplementationOnce(async () => void (written = true));
+    list.mockImplementation(async () => [line(written ? "3" : null)] as never);
+    try {
+      await shipmentService.update(SHIPMENT, COMPANY, { cargoDimensions: [line("3")] } as never, USER, "manager");
+    } finally {
+      list.mockReset();
+      list.mockResolvedValue([]);
+    }
+    expect(coLoadingSailingService.cargoChanged).toHaveBeenLastCalledWith(SHIPMENT, COMPANY, USER, false, {
+      before: [expect.objectContaining({ adrUn: "1263", adrClass: null })],
+      after: [expect.objectContaining({ adrUn: "1263", adrClass: "3" })],
+    });
+  });
+
   it("is not asked about a change that leaves the box as it is", async () => {
     await shipmentService.update(SHIPMENT, COMPANY, { plannedDeliveryDate: "2026-11-21", vessel: "MSC Anna" } as never, USER, "manager");
     expect(coLoadingSailingService.cargoChanged).not.toHaveBeenCalled();

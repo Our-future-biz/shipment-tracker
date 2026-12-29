@@ -15,6 +15,7 @@ import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwh
 import type { ChecklistDirection } from "../_lib/sailingLog";
 import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { ChangeHistory } from "./ChangeHistory";
 
 /** The dialog while its settings are read: empty, never the ones read last time as if they were the stored ones. */
 const NOT_READ: SettingsForm = { pct: null, from: "", import: "", export: "" };
@@ -132,7 +133,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     if (pct === null || pctProblem) return;
     try {
       const saved = await save.mutateAsync({ planningVolumePct: pct, expected: shown.pct ?? undefined });
-      message.success("Settings saved. Every box's fill is worked out again with them.");
+      message.success("Settings saved. The boxes that have not left yet are measured by them; the others keep the share they left with.");
       // Another part typed and not saved keeps the dialog open, and is said.
       const rest = unsavedWords(afterPartSave(edited, "pct", saved));
       took("pct", saved);
@@ -210,7 +211,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
         <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
           <span className={LABEL_TEXT}>Waiting lists count shipments made from</span>
           <span className={HINT}>
-            A shipment waits for a sailing while it is on none, is not cancelled and has not departed (no ATD). Set the day Co-Loading started to be worked, and older jobs stop waiting; they can still be linked by hand. Empty: every shipment not yet departed waits.
+            A shipment waits for a sailing while it is on none, is not cancelled and has not departed (no ATD). Set the day Co-Loading started to be worked, and older jobs stop waiting, except one taken off a sailing; they can still be linked by hand. Empty: every shipment not yet departed waits.
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <Input
@@ -267,6 +268,9 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
           {settings && !settings.changed ? `The planning share is the starting figure, ${START_PCT}%. ` : ""}
           A lower weight for the leg between the port and the hub is set per service, on the service&apos;s own page.
         </p>
+        <div className="border-t border-slate-100 pt-4">
+          <ChangeHistory serviceId={null} />
+        </div>
       </div>
     </AppModal>
   );

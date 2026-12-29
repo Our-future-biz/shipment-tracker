@@ -390,6 +390,7 @@ async function usesOf(customer: CustomerRecord, action: "deleted" | "declined"):
   const typedDebts = await customerInvoiceRepository.typedOwedCount(customer.companyId, customer.id);
   return {
     shipments: held.count,
+    asParty: held.asParty,
     openQuotes: open.count,
     unpaidInvoices: unpaid.count,
     typedDebts,

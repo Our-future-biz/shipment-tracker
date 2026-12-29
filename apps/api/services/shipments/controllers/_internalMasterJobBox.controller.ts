@@ -27,17 +27,21 @@ interface MasterJobSealBackRequest {
   masterJobId: string;
   containerNumber: string & MaxLen<50>;
   seal: string & MaxLen<50>;
+  /** The close was voided: this seal comes off the line instead, if the line still holds it. */
+  takeOff?: boolean;
 }
 
 /**
  * Internal API of Warehouse (Owl Council 2, W9: the seal typed at the close never went back):
  * the seal recorded when the warehouse closed the box, onto the Master Job's container line - and so
- * onto the houses on it - as the user closing.
+ * onto the houses on it - as the user closing. With `takeOff` it comes off there again, as the user
+ * voiding the close.
  */
 export const _internalMasterJobSealBack = api(
   { expose: false, auth: true, method: "POST", path: "/internal/shipments/master-jobs/seal-back" },
-  async ({ masterJobId, containerNumber, seal }: MasterJobSealBackRequest): Promise<{ mczNumber: string; previous: string }> => {
+  async ({ masterJobId, containerNumber, seal, takeOff }: MasterJobSealBackRequest): Promise<{ mczNumber: string; previous: string }> => {
     const { companyID, userID } = getAuthData()!;
+    if (takeOff) return masterJobBoxService.sealOff(companyID, userID, masterJobId, containerNumber, seal);
     return masterJobBoxService.sealBack(companyID, userID, masterJobId, containerNumber, seal);
   },
 );

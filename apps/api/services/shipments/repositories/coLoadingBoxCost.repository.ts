@@ -4,7 +4,7 @@ import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs,
 import { coLoadingInvoicesInTable as ticks, type CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import type { BoxCostKind, MoneyIn } from "../interfaces/interfaces";
-import { boxCostChanges, boxCostsChangedBy, boxCostsToConfirm, type BoxCostLineInput } from "../lib/coLoadingBoxCosts";
+import { boxCostChanges, boxCostsChangedBy, boxCostsToConfirm, containersToDefault, type BoxCostLineInput } from "../lib/coLoadingBoxCosts";
 import { invoicesInNote } from "../lib/coLoadingInvoicesIn";
 
 /** The container's costs were changed by somebody else since the dialog read them: nothing was written. */
@@ -116,6 +116,47 @@ export const coLoadingBoxCostRepository = {
         });
       }
     });
+  },
+
+  /**
+   * Keeps that a manager checked the box costs for this departure date and left them, under the sailing's lock a move of
+   * the date takes too. "moved": the date is another one by now, nothing is kept. One checked since the date last
+   * changed is not kept twice.
+   */
+  async setChecked(sailingId: string, companyId: string, departureDate: string | null, by: { id: string; name: string }): Promise<"done" | "moved" | "gone"> {
+    return db.transaction(async (tx) => {
+      const [sailing] = await tx
+        .select({ departureDate: sailings.departureDate })
+        .from(sailings)
+        .where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+        .for("update");
+      if (!sailing) return "gone";
+      if (sailing.departureDate !== departureDate) return "moved";
+      const [last] = await tx
+        .select({ kind: changes.kind })
+        .from(changes)
+        .where(and(eq(changes.companyId, companyId), eq(changes.sailingId, sailingId), eq(changes.containerNo, 0), inArray(changes.kind, ["departure", "costs_checked"])))
+        .orderBy(desc(changes.changedAt))
+        .limit(1);
+      if (last?.kind !== "costs_checked") await tx.insert(changes).values({ companyId, sailingId, containerNo: 0, kind: "costs_checked", newNote: departureDate ?? "", changedById: by.id, changedByName: by.name });
+      return "done";
+    });
+  },
+
+  /**
+   * Gives containers just added to the sailing the service's default costs (`lines`), each with its record of change, set
+   * by nobody (`by`, see costedContainers). In the transaction that holds the sailing's lock (setDetailsRecorded).
+   */
+  async addDefaults(tx: Tx, sailingId: string, companyId: string, was: number, now: number, hasLeft: boolean, lines: readonly BoxCostLineInput[], by: { id: null; name: string }): Promise<void> {
+    if (lines.length === 0 || now <= was) return;
+    const stored = await tx
+      .selectDistinct({ containerNo: costs.containerNo })
+      .from(costs)
+      .where(and(eq(costs.companyId, companyId), eq(costs.sailingId, sailingId)));
+    const added = containersToDefault(was, now, stored.map((r) => r.containerNo), hasLeft).flatMap((containerNo) => lines.map((l) => ({ ...l, containerNo })));
+    if (added.length === 0) return;
+    await tx.insert(costs).values(added.map((l) => ({ companyId, sailingId, containerNo: l.containerNo, kind: l.kind, amount: text(l.amount), currency: l.currency, note: l.note, updatedById: by.id, updatedByName: by.name })));
+    await tx.insert(changes).values(added.map((l) => ({ companyId, sailingId, containerNo: l.containerNo, kind: l.kind, newAmount: text(l.amount), newCurrency: l.currency, newNote: l.note, changedById: by.id, changedByName: by.name })));
   },
 
   // A change of the sailing itself that moves its box costs (its number of containers, its departure

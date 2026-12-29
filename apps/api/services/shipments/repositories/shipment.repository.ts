@@ -438,6 +438,7 @@ export const serviceNameKey = (): SQL => sql`lower(btrim(${shipmentTable.service
  * not yet departed (no Actual Departure), and made on or after the day its company's waiting lists
  * count from (co_loading_setting.waiting_from, the company's own calendar day), when one is set.
  * An old job nobody linked no longer waits for ever; it can still be linked by hand ("none" below).
+ * One made before that day that was on a sailing and was taken off it waits again: it is Co-Loading's.
  */
 export function waitingForBox(): SQL {
   const link = coLoadingSailingShipmentTable;
@@ -445,12 +446,13 @@ export function waitingForBox(): SQL {
   return sql`(NOT EXISTS (SELECT 1 FROM ${link} WHERE ${link.shipmentId} = ${shipmentTable.id} AND ${link.companyId} = ${shipmentTable.companyId} AND ${link.deletedAt} IS NULL)
     AND ${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}
     AND ${shipmentTable.actualDeparture} IS NULL
-    AND (${shipmentTable.createdAt} AT TIME ZONE 'Europe/Prague')::date >= COALESCE((SELECT ${setting.waitingFrom} FROM ${setting} WHERE ${setting.companyId} = ${shipmentTable.companyId}), '0001-01-01'::date))`;
+    AND ((${shipmentTable.createdAt} AT TIME ZONE 'Europe/Prague')::date >= COALESCE((SELECT ${setting.waitingFrom} FROM ${setting} WHERE ${setting.companyId} = ${shipmentTable.companyId}), '0001-01-01'::date)
+      OR EXISTS (SELECT 1 FROM ${link} WHERE ${link.shipmentId} = ${shipmentTable.id} AND ${link.companyId} = ${shipmentTable.companyId} AND ${link.deletedAt} IS NOT NULL)))`;
 }
 
 /**
  * The list's Co-Loading sailing filter: the jobs linked to this sailing (its id); with
- * "none" the jobs on no sailing - those a sailing's Link shipments offers; with "waiting" the jobs
+ * "none" the jobs on no sailing and not cancelled - those a sailing's Link shipments offers; with "waiting" the jobs
  * still waiting for a box (waitingForBox). Undefined for anything else.
  */
 export function sailingMatch(sailing: string | undefined): SQL | undefined {
@@ -458,7 +460,7 @@ export function sailingMatch(sailing: string | undefined): SQL | undefined {
   if (!asked) return undefined;
   const link = coLoadingSailingShipmentTable;
   const onA = (sailingClause: SQL) => sql`EXISTS (SELECT 1 FROM ${link} WHERE ${link.shipmentId} = ${shipmentTable.id} AND ${link.companyId} = ${shipmentTable.companyId} AND ${link.deletedAt} IS NULL${sailingClause})`;
-  if (asked === "none") return sql`NOT ${onA(sql``)}`;
+  if (asked === "none") return sql`(NOT ${onA(sql``)} AND ${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS})`;
   if (asked === "waiting") return waitingForBox();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(asked)) return undefined;
   return onA(sql` AND ${link.sailingId} = ${asked}`);
@@ -526,7 +528,7 @@ export interface ShipmentListFilters {
   direction?: string;
   /** Service Name, trimmed and in any case (serviceNameMatch): a Co-Loading service's shipments. */
   serviceName?: string;
-  /** A Co-Loading sailing's id: the jobs linked to it; "none": the jobs on no sailing (sailingMatch). */
+  /** A Co-Loading sailing's id: the jobs linked to it; "none": the jobs on no sailing, not cancelled (sailingMatch). */
   sailing?: string;
   /** A Co-Loading service's mode and direction: only the jobs its box takes (boxKindMatch). */
   boxMode?: string;
@@ -1214,6 +1216,26 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.customerId, customerId), isNull(shipmentTable.deletedAt)));
     return Number(value);
+  }
+
+  /**
+   * How many live shipments of the company name it as Shipper, Consignee, Agent or Principal Party by its record, and as
+   * which of them (the Customer Database asks before a delete). A name only typed is no link.
+   */
+  async partyUseOf(companyId: string, customerId: string) {
+    const t = shipmentTable;
+    const named = (column: PgColumn) => sql<boolean>`COALESCE(bool_or(${eq(column, customerId)}), false)`;
+    const [{ value, ...roles }] = await this.db
+      .select({ value: count(), shipper: named(t.shipperId), consignee: named(t.consigneeId), agent: named(t.agentId), principalParty: named(t.principalPartyId) })
+      .from(t)
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          or(eq(t.shipperId, customerId), eq(t.consigneeId, customerId), eq(t.agentId, customerId), eq(t.principalPartyId, customerId)),
+          isNull(t.deletedAt),
+        ),
+      );
+    return { count: Number(value), ...roles };
   }
 
   async findByCustomerId(customerId: string, companyId: string) {

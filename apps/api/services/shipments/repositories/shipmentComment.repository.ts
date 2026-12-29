@@ -1,4 +1,4 @@
-import { eq, and, gt, inArray, isNull, ne, or, asc, desc, sql } from "drizzle-orm";
+import { eq, and, gt, gte, inArray, isNull, ne, or, asc, desc, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { shipmentCommentTable, type ShipmentCommentRecord } from "../schemas/shipmentComment.schema";
@@ -47,6 +47,30 @@ class ShipmentCommentRepository extends TenantRepository<typeof shipmentCommentT
       const [row] = await tx.insert(shipmentCommentTable).values({ ...comment, companyId }).returning();
       await shipmentAuditRepository.create({ companyId, shipmentId: comment.shipmentId, userId: comment.authorId, ...history(row!.id) }, tx);
       return row!;
+    });
+  }
+
+  /**
+   * Writes a message unless `said` finds it said already among the shipment's messages written since `since` (the oldest
+   * first, deleted ones too). The look and the write are one turn under a lock of the shipment, so of two messages about
+   * the same thing at one moment the second sees the first (dangerous goods after linking, CO31-3177). Whether it was written.
+   */
+  async createUnless(
+    companyId: string,
+    comment: { shipmentId: string; authorId: string; message: string; mentionedUserIds: string[] },
+    since: Date,
+    said: (messages: string[]) => boolean,
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`shipments-said:${companyId}:${comment.shipmentId}`}))`);
+      const rows = await tx
+        .select({ message: shipmentCommentTable.message })
+        .from(shipmentCommentTable)
+        .where(and(eq(shipmentCommentTable.companyId, companyId), eq(shipmentCommentTable.shipmentId, comment.shipmentId), gte(shipmentCommentTable.createdAt, since)))
+        .orderBy(asc(shipmentCommentTable.createdAt));
+      if (said(rows.map((r) => r.message))) return false;
+      await tx.insert(shipmentCommentTable).values({ ...comment, companyId });
+      return true;
     });
   }
 

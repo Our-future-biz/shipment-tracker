@@ -874,8 +874,8 @@ function LinkSailingShipmentsModal({
     >
       <div className="flex flex-col gap-3 pt-1">
         <p className={`m-0 ${HINT}`}>
-          The {serviceName} shipments that are on no sailing yet. A shipment sits in one box at a
-          time.
+          The {serviceName} shipments that are on no sailing yet, without the cancelled ones. A shipment
+          sits in one box at a time.
         </p>
         <Input
           ref={focus.ref}

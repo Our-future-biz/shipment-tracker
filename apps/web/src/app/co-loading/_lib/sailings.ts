@@ -53,8 +53,15 @@ export const stageOf = (s: { stage?: string | null }): SailingStage => ((SAILING
 export const stageHasLeft = (s: { stage?: string | null }): boolean => SAILING_STAGES.indexOf(stageOf(s)) >= SAILING_STAGES.indexOf("departed");
 /** Linking to it asks for a reason: closed for cargo, or any later stage. */
 export const linkNeedsReason = (s: { stage?: string | null }): boolean => stageOf(s) !== "open";
-/** Its departure date has passed and nobody has set it to Departed: a stage to bring up to date, or a date to correct. */
-export const stageBehind = (s: { stage?: string | null; departureDate: string | null }, today: string): boolean => !stageHasLeft(s) && s.departureDate !== null && s.departureDate < today;
+/**
+ * It is late: its departure date - without one, its cut-off - has passed and nobody has set it to Departed: a stage to bring
+ * up to date, or a date to correct. Late by its cut-off it has not left (sailingDeparted). The server's board reads it the
+ * same (coLoadingSailing.repository dueDay).
+ */
+export const stageBehind = (s: { stage?: string | null; departureDate: string | null; cutoffDate?: string | null }, today: string): boolean => {
+  const due = s.departureDate ?? s.cutoffDate ?? null;
+  return !stageHasLeft(s) && due !== null && due < today;
+};
 
 /**
  * The shipment statuses from before a departure: on a sailing that has left, a shipment still at one
@@ -197,11 +204,11 @@ export function nextSailingStart(
 /**
  * The sailing cargo is rolled to: the first one still to come that leaves after this one. One with
  * no departure date yet - this one or the one to go to - is judged by when it was made: it counts as
- * later only when it was made after this one, so an earlier week is never offered as "next". Null
- * when there is none: then the sailing is picked by hand.
+ * later only when it was made after this one, so an earlier week is never offered as "next" - nor is
+ * one whose cut-off has passed (stageBehind). Null when there is none: then the sailing is picked by hand.
  */
-export function nextSailingAfter<T extends { id: string; departureDate: string | null; createdAt: string; stage?: string | null }>(sailing: { id: string; departureDate: string | null; createdAt: string }, sailings: readonly T[], today: string): T | null {
-  const coming = sailingsInOrder(sailings, today).coming.filter((s) => s.id !== sailing.id);
+export function nextSailingAfter<T extends { id: string; departureDate: string | null; cutoffDate?: string | null; createdAt: string; stage?: string | null }>(sailing: { id: string; departureDate: string | null; createdAt: string }, sailings: readonly T[], today: string): T | null {
+  const coming = sailingsInOrder(sailings, today).coming.filter((s) => s.id !== sailing.id && !stageBehind(s, today));
   const madeAfter = (s: T) => s.createdAt > sailing.createdAt;
   if (!sailing.departureDate) return coming.find(madeAfter) ?? null;
   return coming.find((s) => (s.departureDate === null ? madeAfter(s) : s.departureDate >= sailing.departureDate!)) ?? null;
@@ -327,7 +334,7 @@ export const masterJobKeepsSailing = (mczNumber: string | null | undefined): str
 
 /** The board's count of the sailings that slipped longer ago than it lists (Test Council S1-09), in words; "" for none. */
 export const slippedBeforeWords = (n: number): string =>
-  n <= 0 ? "" : `${n === 1 ? "1 older sailing is" : `${n} older sailings are`} still Open or Closed for cargo with a departure date more than 60 days ago: set ${n === 1 ? "it" : "them"} to Departed, or correct the date, on the service's page.`;
+  n <= 0 ? "" : `${n === 1 ? "1 older sailing is" : `${n} older sailings are`} still Open or Closed for cargo with a departure date (or, without one, a cut-off) more than 60 days ago: set ${n === 1 ? "it" : "them"} to Departed, or correct the date, on the service's page.`;
 
 /** A sailing's own page, under its service's: /co-loading/<service>/sailings/<sailing>. */
 export const sailingHref = (s: { id: string; serviceId: string }, fromQuote?: string) =>

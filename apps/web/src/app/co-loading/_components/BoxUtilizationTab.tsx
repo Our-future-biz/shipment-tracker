@@ -20,6 +20,7 @@ import {
   meterScale,
   meterTone,
   meterWords,
+  planningWords,
   missingNote,
   plannerLimitNote,
   noVolumeWords,
@@ -313,7 +314,7 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
 
       <p className={`${HINT} m-0`}>
         The figures are each shipment&apos;s own: its cargo lines, or its typed totals where it has none. This is a sum, not a stowage check: cargo that cannot be stacked or is long
-        fills a box sooner than its cbm says.{capacity?.planningCbm ? ` A box is planned to ${capacity.planningPct}% of its inside volume (Co-Loading, Settings).` : ""}
+        fills a box sooner than its cbm says.{planningWords(capacity) && ` ${planningWords(capacity)}`}
         {inlandWords(capacity) && ` ${inlandWords(capacity)}`}
       </p>
     </div>

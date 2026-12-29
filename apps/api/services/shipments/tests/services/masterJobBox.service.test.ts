@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { findByMczNumber: vi.fn(), getByIdForCompany: vi.fn() } }));
 vi.mock("../../repositories/masterJobBox.repository", () => ({ masterJobBoxRepository: { facts: vi.fn() } }));
-vi.mock("../../services/masterJob.service", () => ({ masterJobService: { get: vi.fn(), setContainerSeal: vi.fn() } }));
+vi.mock("../../services/masterJob.service", () => ({ masterJobService: { get: vi.fn(), setContainerSeal: vi.fn(), clearContainerSeal: vi.fn() } }));
 
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
@@ -98,5 +98,15 @@ describe("the seal sent back", () => {
     await expect(masterJobBoxService.sealBack(COMPANY, USER, MJ, "MSCU6119027", "  ")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(masterJobBoxService.sealBack(COMPANY, USER, "not-an-id", "MSCU6119027", "S1")).rejects.toMatchObject({ code: "not_found" });
     expect(masterJobService.setContainerSeal).not.toHaveBeenCalled();
+  });
+
+  it("comes off again when the close is voided, answering what the line held", async () => {
+    vi.mocked(masterJobService.clearContainerSeal).mockResolvedValueOnce("CZ0084412").mockResolvedValueOnce("");
+    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "mscu 611 902-7", " CZ0084412 ")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "CZ0084412" });
+    expect(masterJobService.clearContainerSeal).toHaveBeenCalledWith(MJ, COMPANY, "MSCU6119027", "CZ0084412", USER);
+    // Asked again: nothing to take off, and no refusal.
+    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "MSCU6119027", "CZ0084412")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "" });
+    vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(null as never);
+    await expect(masterJobBoxService.sealOff(COMPANY, USER, MJ, "MSCU6119027", "CZ0084412")).rejects.toMatchObject({ code: "not_found" });
   });
 });

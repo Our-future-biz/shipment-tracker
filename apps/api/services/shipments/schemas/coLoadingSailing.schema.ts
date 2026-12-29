@@ -29,6 +29,11 @@ export const coLoadingSailingTable = pgTable(
     // Where the sailing stands, set by hand (Council Outlay 14, C3): open, closed (for cargo), departed,
     // arrived, devanned. From "closed" on, linking a shipment asks for a reason.
     stage: text("stage").notNull().default("open"),
+    // The planning share and the service's inland weight the box was measured by when the sailing left (owner's
+    // decision, 29 Dec 2026): a later change of either leaves its fill as it was. A null share: it has not left,
+    // and today's figures count; the inland weight is null too where the service had none.
+    leftPlanningPct: integer("left_planning_pct"),
+    leftInlandWeightKg: integer("left_inland_weight_kg"),
     // The sailing's Master Job (Council Outlay 14, C2): one per sailing, and one live sailing per
     // Master Job (co_loading_sailing_one_master_job); null while it has none. A bare uuid: the
     // Master Job may be deleted, and the sailing then simply has none.

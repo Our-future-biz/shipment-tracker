@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, datesBeforeEta, datesBeforeSailing, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, datesBeforeEta, datesBeforeSailing, datesInText, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, notSailedYet, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -238,6 +238,60 @@ describe("a rolled shipment's old dates (28 Dec 2026, no. 33)", () => {
     expect(datesBeforeSailing(right, old, { ...later, departureDate: null })).toEqual([]);
     expect(datesBeforeSailing(right, old, null)).toEqual([]);
     expect(datesBeforeSailing(right, [{ key: "departed", planned: null, actual: "2027-01-14" }] as TrackingMilestone[], later)).toEqual([]);
+  });
+});
+
+describe("the dates a message really gave, for the Communication log (system-31 no. 193)", () => {
+  const dates = { eta: "2026-10-16", warehouse: "2026-10-20", delivery: "2026-10-22" };
+  const textOf = (kind: "rolled" | "eta_change", language: "en" | "cs", v = values) => {
+    const { subject, message } = fillDraft(standardDraft(kind, language), v);
+    return `${subject}\n${message}`;
+  };
+
+  it("are all three in the built-in wording, in both languages", () => {
+    for (const language of ["en", "cs"] as const) {
+      expect(datesInText(dates, [], textOf("eta_change", language, draftValues(shipment, milestones, language, "", "")), values.reference)).toEqual(["eta", "warehouse", "delivery"]);
+    }
+  });
+
+  it("leave out a date whose line was deleted, also when another date is on the same day", () => {
+    const text = textOf("rolled", "en");
+    expect(datesInText(dates, [], text.replace("Planned delivery: 22.10.2026", ""))).toEqual(["eta", "warehouse"]);
+    const sameDay = { ...dates, delivery: "2026-10-20" };
+    expect(datesInText(sameDay, [], "ETA warehouse: 20.10.2026")).toEqual(["warehouse"]);
+    // The words name none of them: all of that day.
+    expect(datesInText(sameDay, [], "We expect it on 20. 10. 2026")).toEqual(["warehouse", "delivery"]);
+    expect(datesInText(dates, [], "No dates yet.")).toEqual([]);
+  });
+
+  it("leave out the old sailing's dates of a rolled shipment, also one on the day the new sailing leaves", () => {
+    const later = { vessel: "WEEK 2", voyage: "", departureDate: "2027-01-10" };
+    const job = { ...shipment, etaWarehouse: "2027-01-10" } as ShipmentItem;
+    const old = [{ key: "arrived", planned: "2027-02-10", actual: null }] as TrackingMilestone[];
+    const told = noticeDates(job, old);
+    const leftOut = datesBeforeEta(told, old, later);
+    expect(leftOut).toEqual(["warehouse"]);
+    for (const language of ["en", "cs"] as const) {
+      expect(datesInText(told, leftOut, textOf("rolled", language, draftValues(job, old, language, "", "", later, told)))).toEqual(["eta"]);
+    }
+    // Written in by hand all the same: the customer got it.
+    expect(datesInText(told, leftOut, "ETA warehouse: 10.01.2027")).toEqual(["warehouse"]);
+  });
+
+  it("are not named by the job's own reference", () => {
+    const sameDay = { ...dates, delivery: "2026-10-20" };
+    expect(datesInText(sameDay, [], "CZ42 // Warehouse 7: 20.10.2026", "CZ42 // Warehouse 7")).toEqual(["warehouse", "delivery"]);
+  });
+});
+
+describe("Sailed before the sailing has left (system-31 no. 188)", () => {
+  it("is explained while its sailing is not set to Departed, and only for Sailed", () => {
+    const sailing = { vessel: "WEEK 53", voyage: "", stage: "closed" };
+    expect(notSailedYet("sailed", sailing)).toBe("This shipment is on WEEK 53, which is not set to Departed yet: set the sailing's stage first.");
+    expect(notSailedYet("sailed", { ...sailing, stage: "departed" })).toBeNull();
+    expect(notSailedYet("sailed", { ...sailing, stage: "devanned" })).toBeNull();
+    expect(notSailedYet("rolled", sailing)).toBeNull();
+    expect(notSailedYet("sailed", null)).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilizationRow } from "../interfaces/interfaces";
-import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
+import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, containersToDefault, sailingDetailChanges, serviceDefaultCosts, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
 import { profitProvisional, sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 
 const cost = (containerNo: number, kind: string, amount: number | null, currency = "EUR", note = ""): BoxCostStored => ({ containerNo, kind, amount, currency, note });
@@ -521,6 +521,22 @@ describe("a cost left out of a save (CO31-2262)", () => {
   it("is not where it was never set, nor where it is sent with no amount to clear it", () => {
     expect(boxCostLeftOutRefusal([line("origin", 100)], [{ old: null, next: line("ocean", null) }, { old: line("origin", 90), next: line("origin", 100) }])).toBeNull();
     expect(boxCostLeftOutRefusal([line("ocean", null)], [{ old: line("ocean", 2100), next: line("ocean", null) }])).toBeNull();
+  });
+});
+
+describe("the service's default costs of a container added in Edit sailing (CO31-0460)", () => {
+  it("are those with an amount, each saying where it comes from", () => {
+    const line = (kind: string, amount: number | null, note = "") => ({ kind, amount, currency: "USD", note });
+    expect(serviceDefaultCosts([line("origin", null, "asked"), line("ocean", 2100), line("destination", 0, "terminal")])).toEqual([line("ocean", 2100, "Service default"), line("destination", 0, "terminal")]);
+    expect(serviceDefaultCosts(null)).toEqual([]);
+  });
+  it("go to the added containers only, never over kept costs and never once the sailing has left", () => {
+    expect(containersToDefault(1, 3, [1], false)).toEqual([2, 3]);
+    // Container 2 was taken off and is back: it keeps what it had.
+    expect(containersToDefault(1, 3, [1, 2], false)).toEqual([3]);
+    expect(containersToDefault(2, 2, [], false)).toEqual([]);
+    expect(containersToDefault(3, 1, [], false)).toEqual([]);
+    expect(containersToDefault(1, 3, [], true)).toEqual([]);
   });
 });
 

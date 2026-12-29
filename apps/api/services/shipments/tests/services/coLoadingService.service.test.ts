@@ -5,6 +5,8 @@ const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), sav
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: repo }));
+const changes = vi.hoisted(() => ({ list: vi.fn() }));
+vi.mock("../../repositories/coLoadingChange.repository", () => ({ coLoadingChangeRepository: changes }));
 vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: settings }));
 // What a service's sailings are decides whether its lane may change on an edit (update).
 const sailingRepo = vi.hoisted(() => ({ listByService: vi.fn(async () => [] as unknown[]) }));
@@ -19,6 +21,8 @@ import { coLoadingServiceService as service } from "../../services/coLoadingServ
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const SERVICE = "11111111-1111-4111-8111-111111111111";
 const MANAGER = { userID: "u-manager", companyID: COMPANY, role: "manager" };
+// Who a change is kept under in the history.
+const JANA = { id: "u-manager", name: "Jana Nová" };
 
 const row = (more = {}) => ({
   id: SERVICE,
@@ -121,19 +125,19 @@ describe("one open service per Service Name, direction and kind of freight (Owl 
     repo.get.mockResolvedValue(row({ closedAt: new Date() }));
     repo.list.mockResolvedValueOnce([row({ closedAt: new Date() })]).mockResolvedValueOnce([row({ closedAt: new Date() }), row({ id: OTHER, name: "Shanghai second box" })]);
     repo.setClosed.mockRejectedValueOnce(Object.assign(new Error("duplicate key"), { code: "23505" }));
-    await expect(service.reopen(SERVICE, COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open') });
+    await expect(service.reopen(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open') });
   });
 
   it("refuses to reopen a service whose lane another open one took meanwhile, and reopens it when it is the only one", async () => {
     repo.get.mockResolvedValue(row({ closedAt: new Date() }));
     repo.list.mockResolvedValue([row({ closedAt: new Date() }), row({ id: OTHER, name: "Shanghai second box" })]);
-    await expect(service.reopen(SERVICE, COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open and already takes the ISHA import shipments') });
+    await expect(service.reopen(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining('"Shanghai second box" is open and already takes the ISHA import shipments') });
     expect(repo.setClosed).not.toHaveBeenCalled();
     // Itself in the list is no clash.
     repo.list.mockResolvedValue([row({ closedAt: new Date() })]);
     repo.setClosed.mockResolvedValue(row());
-    await service.reopen(SERVICE, COMPANY);
-    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, null);
+    await service.reopen(SERVICE, MANAGER);
+    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, false, JANA);
   });
 
   it("names, on the list, the other open service of a lane that two already share - made before the rule or at the same moment (Test Council S1-13)", async () => {
@@ -152,6 +156,34 @@ describe("one open service per Service Name, direction and kind of freight (Owl 
   });
 });
 
+describe("the history of a service and of the settings (owner's decision, 29 Dec 2026)", () => {
+  const kept = (kind: string, more = {}) => ({ id: `c-${kind}`, kind, oldValue: "", newValue: "", changedAt: new Date("2026-12-29T09:00:00Z"), changedByName: "Eva Malá", ...more });
+
+  it("is read by everyone down to the service's making, its money changes by managers only", async () => {
+    changes.list.mockResolvedValue([kept("money"), kept("reopened"), kept("closed")]);
+    expect((await service.history(SERVICE, COMPANY, "manager")).map((e) => e.text)).toEqual(["Money settings changed", "Service reopened", "Service closed", "Service created"]);
+    const seen = await service.history(SERVICE, COMPANY, "user");
+    expect(seen.map((e) => e.text)).toEqual(["Service reopened", "Service closed", "Service created"]);
+    expect(seen.at(-1)).toMatchObject({ by: "Jana Nová", at: "2026-11-20T08:00:00.000Z" });
+    expect(changes.list).toHaveBeenCalledWith(COMPANY, SERVICE);
+  });
+
+  it("says a closing from before the history was kept", async () => {
+    changes.list.mockResolvedValue([]);
+    repo.get.mockResolvedValue(row({ closedAt: new Date("2026-12-01T09:00:00Z"), closedByName: "Petr" }));
+    expect((await service.history(SERVICE, COMPANY, "user")).map((e) => [e.text, e.by])).toEqual([["Service closed", "Petr"], ["Service created", "Jana Nová"]]);
+  });
+
+  it("does not read a service of another company, and reads the settings' own", async () => {
+    repo.get.mockResolvedValue(null);
+    await expect(service.history(SERVICE, COMPANY, "manager")).rejects.toMatchObject({ code: "not_found" });
+    expect(changes.list).not.toHaveBeenCalled();
+    changes.list.mockResolvedValue([kept("planning_pct", { oldValue: "85", newValue: "90" })]);
+    expect(await service.settingsHistory(COMPANY)).toEqual([{ id: "c-planning_pct", at: "2026-12-29T09:00:00.000Z", by: "Eva Malá", text: "Planning share: 85% → 90%" }]);
+    expect(changes.list).toHaveBeenCalledWith(COMPANY, null);
+  });
+});
+
 describe("closing and reopening a service", () => {
   it("keeps who closed it first when it is closed again", async () => {
     const closedAt = new Date("2026-11-21T10:00:00Z");
@@ -163,16 +195,16 @@ describe("closing and reopening a service", () => {
   it("closes an open one as the manager who does it", async () => {
     repo.setClosed.mockResolvedValue(row({ closedAt: new Date(), closedByName: "Jana Nová" }));
     await service.close(SERVICE, MANAGER);
-    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, { id: "u-manager", name: "Jana Nová" });
+    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, true, JANA);
   });
 
   it("reopens a closed one, and leaves an open one as it is", async () => {
-    expect(await service.reopen(SERVICE, COMPANY)).toMatchObject({ closedAt: null });
+    expect(await service.reopen(SERVICE, MANAGER)).toMatchObject({ closedAt: null });
     expect(repo.setClosed).not.toHaveBeenCalled();
     repo.get.mockResolvedValue(row({ closedAt: new Date() }));
     repo.setClosed.mockResolvedValue(row());
-    await service.reopen(SERVICE, COMPANY);
-    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, null);
+    await service.reopen(SERVICE, MANAGER);
+    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, false, JANA);
   });
 
   it("does not find a service of another company", async () => {
@@ -192,8 +224,8 @@ describe("a service's inland weight", () => {
   it("is refused outside 1,000 to 50,000 kg, and taken off with null", async () => {
     await expect(service.setInlandWeight(SERVICE, 500, COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
     repo.setInlandWeight.mockResolvedValue(row());
-    await service.setInlandWeight(SERVICE, null, COMPANY);
-    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, null, undefined);
+    await service.setInlandWeight(SERVICE, null, COMPANY, undefined, "u-manager");
+    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, null, undefined, JANA);
   });
 });
 
@@ -204,7 +236,7 @@ describe("the company's planning share", () => {
     await expect(service.saveSettings(49, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     settings.get.mockResolvedValue({ companyId: COMPANY, planningVolumePct: 80 });
     expect(await service.saveSettings(80, MANAGER)).toMatchObject({ planningVolumePct: 80, changed: true, canEdit: true });
-    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, "u-manager", undefined);
+    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, JANA, undefined);
   });
 
   it("keeps the company's own checklist per direction, tidied, and the six steps where none is set (C5)", async () => {
@@ -214,7 +246,7 @@ describe("the company's planning share", () => {
     await expect(service.saveChecklist("import", ["A", "a"], MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     settings.get.mockResolvedValue({ companyId: COMPANY, planningVolumePct: 85, checklistImport: ["Booking confirmed", "Devanned"], checklistExport: null });
     const saved = await service.saveChecklist("import", [" Booking confirmed ", "Devanned", ""], MANAGER);
-    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], "u-manager", 85, undefined);
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], JANA, 85, undefined);
     // A row made for the checklist alone still plans with the starting figure.
     expect(saved).toMatchObject({ changed: false, checklistImport: ["Booking confirmed", "Devanned"] });
     expect(saved.checklistExport).toHaveLength(6);
@@ -227,9 +259,9 @@ describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
     expect((await service.settings(COMPANY, "user")).waitingFrom).toBeNull();
     settings.get.mockResolvedValue({ planningVolumePct: 85, checklistImport: null, checklistExport: null, waitingFrom: "2026-12-01" });
     expect((await service.saveWaitingFrom("2026-12-01", MANAGER)).waitingFrom).toBe("2026-12-01");
-    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, "2026-12-01", "u-manager", 85, undefined);
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, "2026-12-01", JANA, 85, undefined);
     await service.saveWaitingFrom(null, MANAGER);
-    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, null, "u-manager", 85, undefined);
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, null, JANA, 85, undefined);
   });
 
   it("refuses what is not a day: nothing is written", async () => {
@@ -264,10 +296,10 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
         { kind: "destination", amount: null, currency: "EUR", note: "" },
       ],
       minEarningPerWm: 80,
-    }, "", undefined);
+    }, { id: null, name: "" }, undefined);
     // With who saves them, kept by name (Owl Council 2, F11).
     await service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 60 }, COMPANY, "u-manager");
-    expect(repo.setMoney).toHaveBeenLastCalledWith(SERVICE, COMPANY, { defaultBoxCosts: null, minEarningPerWm: 60 }, "Jana Nová", undefined);
+    expect(repo.setMoney).toHaveBeenLastCalledWith(SERVICE, COMPANY, { defaultBoxCosts: null, minEarningPerWm: 60 }, JANA, undefined);
     expect(saved.minEarningPerWm).toBe(80);
   });
 
@@ -296,12 +328,12 @@ describe("a save over a colleague's change since the dialog opened", () => {
 
   it("hands what the dialog showed to the write, and says its refusal in words", async () => {
     repo.setTransit.mockRejectedValueOnce(new ChangedMeanwhile());
-    await expect(service.setTransit(SERVICE, 20, 3, COMPANY, { transitDays: 18, hubDays: 3 })).rejects.toMatchObject(refusal("The transit days of this service were"));
-    expect(repo.setTransit).toHaveBeenCalledWith(SERVICE, COMPANY, 20, 3, { transitDays: 18, hubDays: 3 });
+    await expect(service.setTransit(SERVICE, 20, 3, COMPANY, { transitDays: 18, hubDays: 3 }, "u-manager")).rejects.toMatchObject(refusal("The transit days of this service were"));
+    expect(repo.setTransit).toHaveBeenCalledWith(SERVICE, COMPANY, 20, 3, { transitDays: 18, hubDays: 3 }, JANA);
     // None is shown as null, which is not "not sent".
     repo.setInlandWeight.mockRejectedValueOnce(new ChangedMeanwhile());
-    await expect(service.setInlandWeight(SERVICE, 20000, COMPANY, null)).rejects.toMatchObject(refusal("The inland weight of this service was"));
-    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, 20000, null);
+    await expect(service.setInlandWeight(SERVICE, 20000, COMPANY, null, "u-manager")).rejects.toMatchObject(refusal("The inland weight of this service was"));
+    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, 20000, null, JANA);
     // The money settings keep who saved them last: named.
     repo.setMoney.mockRejectedValueOnce(new ChangedMeanwhile("Eva Malá"));
     await expect(service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 60 }, COMPANY, "u-manager", { defaultBoxCosts: null, minEarningPerWm: 80 })).rejects.toMatchObject(refusal("The money settings of this service were", " by Eva Malá"));
@@ -311,31 +343,31 @@ describe("a save over a colleague's change since the dialog opened", () => {
     settings.get.mockResolvedValue(null);
     settings.savePlanningPct.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.saveSettings(80, MANAGER, 85)).rejects.toMatchObject(refusal("The planning share was"));
-    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, "u-manager", 85);
+    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, JANA, 85);
     settings.saveChecklist.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.saveChecklist("export", ["A"], MANAGER, ["B"])).rejects.toMatchObject(refusal("The checklist for export sailings was"));
-    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "export", ["A"], "u-manager", 85, ["B"]);
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "export", ["A"], JANA, 85, ["B"]);
     settings.saveWaitingFrom.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.saveWaitingFrom("2026-12-01", MANAGER, null)).rejects.toMatchObject(refusal("The day the waiting lists count from was"));
-    expect(settings.saveWaitingFrom).toHaveBeenCalledWith(COMPANY, "2026-12-01", "u-manager", 85, null);
+    expect(settings.saveWaitingFrom).toHaveBeenCalledWith(COMPANY, "2026-12-01", JANA, 85, null);
   });
 
   it("refuses Edit service over another name, before the write and in it", async () => {
     repo.byName.mockResolvedValue(null);
     const shown = { ...input, origin: "", destination: "", note: "" };
     repo.get.mockResolvedValueOnce(row({ name: "Shanghai weekly" }));
-    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown)).rejects.toMatchObject(refusal("This service was"));
+    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown, "u-manager")).rejects.toMatchObject(refusal("This service was"));
     expect(repo.update).not.toHaveBeenCalled();
     // Changed between the check and the write: the row's lock tells.
     repo.update.mockRejectedValueOnce(new ChangedMeanwhile());
-    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown)).rejects.toMatchObject(refusal("This service was"));
-    expect(repo.update).toHaveBeenCalledWith(SERVICE, COMPANY, expect.objectContaining({ note: "x" }), { withoutSailings: false, expected: shown });
+    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown, "u-manager")).rejects.toMatchObject(refusal("This service was"));
+    expect(repo.update).toHaveBeenCalledWith(SERVICE, COMPANY, expect.objectContaining({ note: "x" }), { withoutSailings: false, expected: shown, by: JANA });
   });
 });
 
 describe("editing a service", () => {
   const OTHER = "22222222-2222-4222-8222-222222222222";
-  const edit = (more = {}) => service.update(SERVICE, { ...input, ...more }, COMPANY);
+  const edit = (more = {}) => service.update(SERVICE, { ...input, ...more }, COMPANY, undefined, "u-manager");
   const LOCKED = /Service Name, direction and mode can't change once the service has sailings/;
 
   beforeEach(() => {
@@ -351,13 +383,13 @@ describe("editing a service", () => {
 
   it("writes a new lane only while the service still has no sailing, and refuses it when one was made since they were counted", async () => {
     await edit({ serviceName: "Domestic" });
-    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ serviceName: "Domestic" }), { withoutSailings: true });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ serviceName: "Domestic" }), { withoutSailings: true, by: JANA });
     // A sailing made between the count and the write: the write changes nothing, though the service is still there.
     repo.update.mockResolvedValueOnce(null);
     await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(LOCKED) });
     // An edit that keeps the lane is not held to the sailings.
     await edit({ name: "Shanghai weekly" });
-    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ name: "Shanghai weekly" }), { withoutSailings: false });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ name: "Shanghai weekly" }), { withoutSailings: false, by: JANA });
   });
 
   it("refuses a name another service has, also when the database's rule stops it at the same moment", async () => {

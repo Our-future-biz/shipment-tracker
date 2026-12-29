@@ -167,20 +167,23 @@ export function waterAttention(s: AttentionSailing): AttentionFlag[] {
  * there (waterAttention): a party that matched in screening, short-shipped cargo still on it and
  * customers not told - so its own page says what the board says. Off the water - Devanned, or an
  * export box that has Arrived - it is off the board and its work here is done: only a match in
- * screening stays. A stage left behind its date comes first.
+ * screening stays. A late one (stageBehind) says so first and keeps its other marks until it is set to
+ * Departed: its box may still be loaded.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
-  // Its date has passed and its stage was not moved on: the one thing a sailing that has left may still need (C3).
-  // Red: until its date or its stage is moved, nothing can be moved onto it and no quote offers it (Owl Council 2, L5).
-  if (stageBehind(s, today)) return [{ key: "stage", tone: "red", text: `Departure date passed, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` }, ...screeningHitFlag(s), ...notToldFlag(s)];
-  if (sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s) : screeningHitFlag(s);
-  const flags: AttentionFlag[] = [...screeningHitFlag(s)];
+  const late = stageBehind(s, today);
+  if (!late && sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s) : screeningHitFlag(s);
+  const flags: AttentionFlag[] = [];
+  // Its date has passed and its stage was not moved on (C3); with no departure date, its cut-off has. Red: until its date
+  // or its stage is moved, no quote offers it, and past its departure date nothing can be moved onto it (Owl Council 2, L5).
+  if (late) flags.push({ key: "stage", tone: "red", text: `${s.departureDate ? "Departure date passed" : `Cut-off passed ${cutoffWords(s.cutoffDate, today)}`}, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` });
+  flags.push(...screeningHitFlag(s));
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });
   const cutoff = cutoffState(s.cutoffDate, today);
-  // Closed for cargo, a cut-off that has passed is in order.
-  if (cutoff === "passed" && !linkNeedsReason(s)) flags.push({ key: "cutoff", tone: "red", text: `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` });
+  // Closed for cargo, a cut-off that has passed is in order; one the sailing is late by is said above.
+  if (cutoff === "passed" && !linkNeedsReason(s) && !(late && !s.departureDate)) flags.push({ key: "cutoff", tone: "red", text: `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` });
   else if (cutoff === "near") flags.push({ key: "cutoff", tone: "amber", text: `Cut-off ${cutoffWords(s.cutoffDate, today)}` });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });
   if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: many(s.dangerous!, "dangerous shipment", "dangerous shipments") });
@@ -220,16 +223,18 @@ export function serviceAttention(service: { frequency: string; waiting: number }
 }
 
 /**
- * The sailings that are really still ahead: not the late ones, whose departure date has passed while they still stand at
- * Open or Closed for cargo (stageBehind). Those stay on the board with their red mark, but nothing goes on them any more.
+ * The sailings that are really still ahead: not the late ones, whose departure date - without one, their cut-off - has passed
+ * while they still stand at Open or Closed for cargo (stageBehind). Those stay on the board with their red mark, but none is a next one.
  */
-export const sailingsAhead = <T extends { stage?: string | null; departureDate: string | null }>(sailings: readonly T[], today: string): T[] => sailings.filter((s) => !stageBehind(s, today));
+export const sailingsAhead = <T extends { stage?: string | null; departureDate: string | null; cutoffDate?: string | null }>(sailings: readonly T[], today: string): T[] => sailings.filter((s) => !stageBehind(s, today));
 
 /** A service's late sailings as one mark on its tile, where only the ones ahead are named. */
-export function lateSailingsFlag(sailings: readonly { stage?: string | null; departureDate: string | null; vessel: string; voyage: string }[], today: string): AttentionFlag[] {
+export function lateSailingsFlag(sailings: readonly { stage?: string | null; departureDate: string | null; cutoffDate?: string | null; vessel: string; voyage: string }[], today: string): AttentionFlag[] {
   const late = sailings.filter((s) => stageBehind(s, today));
   if (late.length === 0) return [];
-  return [{ key: "late", tone: "red", text: late.length === 1 ? `${sailingTitle(late[0]!)}: departure date passed` : `${late.length} sailings past their departure date` }];
+  // Which day passed: one with no departure date is late by its cut-off.
+  const past = [late.some((s) => s.departureDate) && "departure date", late.some((s) => !s.departureDate) && "cut-off"].filter(Boolean).join(" or ");
+  return [{ key: "late", tone: "red", text: late.length === 1 ? `${sailingTitle(late[0]!)}: ${past} passed` : `${late.length} sailings past their ${past}` }];
 }
 
 /** At most this many sailings are named in one line of a question. */

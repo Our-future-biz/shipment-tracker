@@ -1,13 +1,14 @@
 // Who fills the box, and who is missing (Owl Council 2, S12): a service's customers by W/M over its
 // last eight sailings that left, and those not seen for four weeks - a call list. No money. Pure.
 
+import { screeningNameKey } from "../../../lib/screening";
 import { boxNeverSailed, leftDay, sailingHasLeft } from "./coLoadingMonths";
 
 export const FILLER_SAILINGS = 8;
 export const NOT_SEEN_DAYS = 28;
 
 export interface FillerSailing {
-  /** YYYY-MM-DD, or null for one set to Departed without it; the sailings counted are those that left. */
+  /** YYYY-MM-DD, or null for one without it; the sailings counted are those that left. */
   departureDate: string | null;
   /** What one with no departure date is ordered by (lib/coLoadingMonths leftDay). */
   cutoffDate?: string | null;
@@ -16,6 +17,13 @@ export interface FillerSailing {
   stage?: string;
   /** `customerId`: the company picked from the Customer Database; null or left out for a name typed by hand. */
   rows: readonly { customer: string; customerId?: string | null; counted: boolean; freightTons: number }[];
+}
+
+/** A company of the Customer Database a name typed by hand may read as, with the names it had before it was renamed. */
+export interface NamedCompany {
+  id: string;
+  companyName: string;
+  formerNames: readonly string[];
 }
 
 export interface ServiceFiller {
@@ -31,7 +39,7 @@ export interface ServiceFiller {
   sailings: number;
   /** Its last sailing's departure, YYYY-MM-DD; "" when that sailing has no departure date. */
   lastDeparture: string;
-  /** Its last sailing left more than four weeks ago: one to call. */
+  /** Its last sailing left more than four weeks ago and it has no counted shipment on one still to come: one to call. */
   notSeen: boolean;
 }
 
@@ -58,9 +66,11 @@ const minus = (ymd: string, days: number) => {
  * sailed is left out before the eight are picked, as the trend leaves it out (Test Council S2-07): eight show when
  * eight sailed. A company is one customer whatever its shipments call it - an invoiced one keeps the name it was billed
  * with after a rename - shown by its name now (`names`, by id), or the newest its shipments hold when that is not known;
- * a name typed by hand joins the one company of that name.
+ * a name typed by hand joins the one company of that name - of the shipments', then of the Customer Database (`companies`) -
+ * and else the one company that had that name before it was renamed: a name two companies had is neither's.
+ * The sailings still to come only say who is booked: a customer with a counted shipment on one is not missing.
  */
-export function serviceFillers(sailings: readonly FillerSailing[], today: string, names: ReadonlyMap<string, string> = new Map()): ServiceFillers {
+export function serviceFillers(sailings: readonly FillerSailing[], today: string, names: ReadonlyMap<string, string> = new Map(), companies: readonly NamedCompany[] = []): ServiceFillers {
   const left = sailings
     .filter((s) => sailingHasLeft({ stage: s.stage ?? "", departureDate: s.departureDate }, today))
     .filter((s) => s.stage === undefined || !boxNeverSailed(s.stage, s.rows.filter((r) => r.counted).length))
@@ -73,18 +83,30 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
   for (const r of left.flatMap((s) => s.rows)) {
     if (r.counted && r.customerId && !named.has(r.customerId)) named.set(r.customerId, tidy(names.get(r.customerId) ?? "") || tidy(r.customer) || "(no customer)");
   }
-  const idsByName = new Map<string, string[]>();
-  for (const [id, name] of named) idsByName.set(name.toLowerCase(), [...(idsByName.get(name.toLowerCase()) ?? []), id]);
+  // Which companies a name typed by hand reads as (lib/screening screeningNameKey): of the shipments', by the name now, by a former one.
+  const [ofShipments, byName, byFormer] = [new Map<string, Set<string>>(), new Map<string, Set<string>>(), new Map<string, Set<string>>()];
+  const add = (to: Map<string, Set<string>>, name: string, id: string) => to.set(screeningNameKey(name), (to.get(screeningNameKey(name)) ?? new Set<string>()).add(id));
+  for (const [id, name] of named) add(ofShipments, name, id);
+  for (const c of companies) {
+    add(byName, c.companyName, c.id);
+    for (const former of c.formerNames) add(byFormer, former, c.id);
+  }
+  const companyTyped = (name: string): string | null => {
+    const key = screeningNameKey(name);
+    const ids = [...(ofShipments.get(key) ?? byName.get(key) ?? byFormer.get(key) ?? [])];
+    return ids.length === 1 ? ids[0]! : null;
+  };
+  const nameOf = (id: string) => named.get(id) ?? tidy(companies.find((c) => c.id === id)?.companyName ?? "");
+  const typedKey = (name: string) => `typed:${screeningNameKey(name)}`;
   let total = 0;
   for (const s of left) {
     for (const r of s.rows) {
       if (!r.counted) continue;
       const typed = tidy(r.customer) || "(no customer)";
-      const sameName = idsByName.get(typed.toLowerCase()) ?? [];
-      const id = r.customerId || (sameName.length === 1 ? sameName[0]! : null);
-      const key = id ?? `typed:${typed.toLowerCase()}`;
+      const id = r.customerId || companyTyped(typed);
+      const key = id ?? typedKey(typed);
       // The newest sailing comes first, so the first one a customer is met on is its last.
-      const e = by.get(key) ?? { customerId: id, customer: id ? named.get(id)! : typed, wm: 0, shipments: 0, sailings: new Set<number>(), last: s };
+      const e = by.get(key) ?? { customerId: id, customer: id ? nameOf(id) : typed, wm: 0, shipments: 0, sailings: new Set<number>(), last: s };
       e.wm += r.freightTons || 0;
       e.shipments += 1;
       e.sailings.add(left.indexOf(s));
@@ -92,9 +114,16 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
       total += r.freightTons || 0;
     }
   }
+  // Who is on a sailing still to come, by company and by the name its shipment shows: one typed by hand on the sailings that left is found by it too.
+  const booked = new Set(
+    sailings
+      .filter((s) => !sailingHasLeft({ stage: s.stage ?? "", departureDate: s.departureDate }, today))
+      .flatMap((s) => s.rows.filter((r) => r.counted))
+      .flatMap((r) => [r.customerId || companyTyped(r.customer) || "", typedKey(r.customer)]),
+  );
   const cutoff = minus(today, NOT_SEEN_DAYS);
-  const customers = [...by.values()]
-    .map((e) => ({
+  const customers = [...by]
+    .map(([key, e]) => ({
       customerId: e.customerId,
       customer: e.customer,
       wm: round(e.wm, 2),
@@ -102,7 +131,7 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
       shipments: e.shipments,
       sailings: e.sailings.size,
       lastDeparture: e.last.departureDate ?? "",
-      notSeen: leftDay(e.last) < cutoff,
+      notSeen: leftDay(e.last) < cutoff && !booked.has(key),
     }))
     .sort((a, b) => b.wm - a.wm || a.customer.localeCompare(b.customer));
   const dates = left.flatMap((s) => (s.departureDate ? [s.departureDate] : []));

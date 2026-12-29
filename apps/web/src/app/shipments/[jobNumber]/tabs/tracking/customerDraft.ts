@@ -1,6 +1,6 @@
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { sailingTitle } from "@/app/co-loading/_lib/sailings";
+import { sailingTitle, stageHasLeft } from "@/app/co-loading/_lib/sailings";
 import { formatDate } from "@/lib/date";
 import { shipmentEmailSubject } from "../../../_lib/shipmentEmail";
 
@@ -245,6 +245,13 @@ export function missingDateOf(kind: NoticeKindValue, dates: NoticeDates): string
   return null;
 }
 
+/**
+ * Why "Sailed" cannot be marked as told yet: the shipment is on a Co-Loading sailing not set to Departed, as the sailing's
+ * own Customers to tell says it. Null for another kind, and for a shipment on no sailing.
+ */
+export const notSailedYet = (kind: NoticeKindValue, sailing: { vessel: string; voyage: string; stage?: string | null } | null): string | null =>
+  kind === "sailed" && sailing && !stageHasLeft(sailing) ? `This shipment is on ${sailingTitle(sailing)}, which is not set to Departed yet: set the sailing's stage first.` : null;
+
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // What a line says a date is, before the date. A warehouse's arrival is the warehouse's, whatever "arrival" stands by it.
@@ -262,6 +269,31 @@ function dateMeant(before: string, keys: readonly NoticeDateKey[]): NoticeDateKe
 }
 
 const WRITTEN_DATE = /\d{1,2}\. ?\d{1,2}\. ?\d{4}/g;
+
+// A day that is the departure's, or the real arrival's: none of the dates a notice gives, though it may be the same day.
+const OTHER_DATE_CUE = /\b(?:ETD|ATD|ATA)\b|depart|odjezd/i;
+
+/**
+ * Which of the told dates the message really gives, for the customer's Communication log: not one whose line the user
+ * deleted, nor one left out (`leftOut`) unless a line names it all the same. Of dates on one day, the one the words
+ * before it name; where they don't tell, all of them. `reference`: its words are the job's, not the date's.
+ */
+export function datesInText(told: NoticeDates, leftOut: readonly NoticeDateKey[], text: string, reference = ""): NoticeDateKey[] {
+  const found = new Set<NoticeDateKey>();
+  for (const line of (reference ? text.replaceAll(reference, "") : text).split("\n")) {
+    let from = 0;
+    for (const match of line.matchAll(WRITTEN_DATE)) {
+      const before = line.slice(from, match.index);
+      from = match.index + match[0].length;
+      const [day, month, year] = match[0].split(".").map((part) => part.trim());
+      const onDay = NOTICE_DATE_KEYS.filter((key) => told[key] === `${year}-${month!.padStart(2, "0")}-${day!.padStart(2, "0")}`);
+      const meant = dateMeant(before, onDay);
+      if (meant) found.add(meant);
+      else if (!OTHER_DATE_CUE.test(before)) for (const key of onDay) if (!leftOut.includes(key)) found.add(key);
+    }
+  }
+  return NOTICE_DATE_KEYS.filter((key) => found.has(key));
+}
 
 /** The dates written out in a kept wording, each once: the same in every job's message, so the user is told of them. */
 export const fixedDates = (text: DraftText): string[] => [...new Set(`${text.subject}\n${text.message}`.match(WRITTEN_DATE) ?? [])];

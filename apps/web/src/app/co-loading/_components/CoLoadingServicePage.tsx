@@ -12,7 +12,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { BTN, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
+import { BTN, CARD, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
 import { canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
 import { InlandWeightModal } from "./InlandWeightModal";
@@ -26,6 +26,7 @@ import { ServiceTrendCard } from "./ServiceTrendCard";
 import { ServiceMonthsCard } from "./ServiceMonthsCard";
 import { ServiceFillersCard } from "./ServiceFillersCard";
 import { CoLoadingSailings } from "./CoLoadingSailings";
+import { ChangeHistory } from "./ChangeHistory";
 import { CoLoadingServiceShipments } from "./CoLoadingServiceShipments";
 import { WaitingShipments } from "./WaitingShipments";
 
@@ -202,6 +203,9 @@ export function CoLoadingServicePage() {
               ) : (
                 <p className={`${HINT} m-0`}>This service has no Service Name, so it has no shipments to show.</p>
               )}
+              <div className={`${CARD} px-4 py-3`}>
+                <ChangeHistory serviceId={service.id} />
+              </div>
             </div>
           </>
         )}

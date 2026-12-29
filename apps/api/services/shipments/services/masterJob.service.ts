@@ -226,6 +226,8 @@ interface ContainerChange {
   renamed: ReadonlyMap<string, string>;
   /** What the shipments were given before, where it is not the list as it was shown (setContainerSeal). */
   given?: MasterJobContainerLine[];
+  /** The only shipments whose own containers follow the change (clearContainerSeal); all that are on it otherwise. */
+  only?: ReadonlySet<string>;
 }
 
 /**
@@ -775,6 +777,24 @@ class MasterJobService {
   }
 
   /**
+   * The seal the warehouse gave a container, off it again: its close was voided there. Only while the container still holds
+   * exactly that seal, and only off the shipments that hold it too - one typed since stays. Answers the seal it had; "" for
+   * none, and when the master job has no such container.
+   */
+  async clearContainerSeal(id: string, companyId: string, containerNumber: string, seal: string, userId: string): Promise<string> {
+    const number = normalizeContainerNumber(containerNumber);
+    let held = "";
+    await this.saveContainers(id, companyId, userId, undefined, (now, _onMasterJob, houseRows) => {
+      const line = now.find((c) => normalizeContainerNumber(c.containerNumber) === number);
+      held = line?.sealNumber.trim() ?? "";
+      if (!line || held !== seal) return null;
+      const holding = houseRows.filter((r) => normalizeContainerNumber(r.containerNumber) === number && r.sealNumber.trim() === seal);
+      return { lines: now.map((c) => (c === line ? { ...c, sealNumber: "" } : c)), renamed: new Map(), only: new Set(holding.map((r) => r.shipmentId)) };
+    });
+    return held;
+  }
+
+  /**
    * Writes what `change` makes of the containers there are (null for nothing), with the master job and its shipments
    * held; worked out anew when any of them changed meanwhile.
    */
@@ -831,6 +851,7 @@ class MasterJobService {
     }
 
     const changed = houses.flatMap((house) => {
+      if (wanted.only && !wanted.only.has(house.id)) return [];
       const own = houseRows.filter((c) => c.shipmentId === house.id).map(toContainerLine);
       const next = houseContainerLines(house.id, own, lines, wanted.given ?? previous, wanted.renamed);
       return next ? [{ house, own, next }] : [];

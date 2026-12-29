@@ -132,6 +132,21 @@ export function useCoLoadingSettings() {
 }
 
 /**
+ * What was changed on a service - or, without one, in the company's settings - and by whom, the latest first. Read once
+ * it is opened (`enabled`), and again after any change in Co-Loading, as all under LIST_KEY.
+ */
+export function useCoLoadingHistory(serviceId: string | null, enabled: boolean) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "history", serviceId ?? "settings"],
+    queryFn: () => (serviceId === null ? api.shipments.coLoadingSettingsHistory() : api.shipments.coLoadingServiceHistory(serviceId)),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  return { history: query.data?.data ?? null, isLoading: query.isLoading, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch };
+}
+
+/**
  * A sailing's checklist, hand-over note and history (Council Outlay 14, C5), with the tick and the
  * note to set. Under the sailing's key: a link, a move or an edit of the sailing reads it again.
  */
@@ -330,6 +345,15 @@ export function useSailingBoxCostChanges(id: string, enabled: boolean) {
     refetchOnWindowFocus: true,
   });
   return { changes: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error };
+}
+
+/** A manager checked the box costs after the departure date was moved, and they stay as they are. Refused when it was moved again: the record is read again either way. */
+export function useSailingCostsChecked(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { departureDate: string | null }) => api.shipments.coLoadingSailingCostsChecked(id, input),
+    onSettled: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
+  });
 }
 
 /** The sailing as "Edit sailing" showed it when it opened: sent with the save, so one over a colleague's change since then is refused (Owl Council 2, T6). */
@@ -586,7 +610,7 @@ export function useLinkToSailing() {
  * sailing that have not departed and are not cancelled, made since the day the company's waiting
  * lists count from - the newest 100 of the kind the service's box takes (its mode and direction),
  * with how many there are in all. A shipments list, so a link
- * reads it again. (Link shipments still offers every job on no sailing: useSailingCandidates.)
+ * reads it again. (Link shipments still offers every job on no sailing that is not cancelled: useSailingCandidates.)
  */
 export function useWaitingShipments(serviceName: string, serviceMode: string, serviceDirection: string, enabled = true) {
   const query = useQuery({
@@ -604,7 +628,7 @@ export function useWaitingShipments(serviceName: string, serviceMode: string, se
 const CANDIDATES_KEY = ["shipments", "sailing-picker"] as const;
 
 /**
- * What Link shipments offers: the service's own shipments (its Service Name) on no sailing yet,
+ * What Link shipments offers: the service's own shipments (its Service Name) on no sailing yet, no cancelled one,
  * searched on the server, the newest 100, each with its parties' sanctions screening (Test Council S2-Q2).
  */
 export function useSailingCandidates(serviceName: string, search: string, enabled: boolean) {
@@ -673,7 +697,8 @@ export type SailingShipmentFacts = ReturnType<typeof useSailingShipmentFacts>["f
 /**
  * Customer notices recorded for a sailing's shipments: the sailing's list as the server gives it back. They stand on each
  * shipment's Tracking tab too, and a "rolled" one in the customer's Communication log (Owl Council 2, S2): those are read again,
- * and so are the sailing's own read and the board, whose count of customers not told the header and the board show.
+ * and so are the sailing's own read and the board, whose count of customers not told the header and the board show - and the
+ * other sailings' lists and counts: a shipment rolled twice is on two of them, and told on one it is told on both.
  */
 export function afterSailingNotices(qc: QueryClient, id: string, notices: interfaces.SailingCustomerNotices) {
   qc.setQueryData(sailingKey(id, "notices"), notices);
@@ -682,6 +707,7 @@ export function afterSailingNotices(qc: QueryClient, id: string, notices: interf
     qc.invalidateQueries({ queryKey: ["customer-notes"] }),
     qc.invalidateQueries({ queryKey: sailingKey(id), exact: true }),
     qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true }),
+    qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === LIST_KEY[0] && q.queryKey[1] === "sailing" && q.queryKey[2] !== id && (q.queryKey.length === 3 || q.queryKey[3] === "notices") }),
   ]);
 }
 
@@ -691,9 +717,9 @@ export function useSailingNotices(id: string) {
   const key = sailingKey(id, "notices");
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingNotices(id), enabled: !!id });
   const record = useMutation({
-    mutationFn: (input: { kind: "sailed" | "rolled"; shipmentIds: string[]; channel: string; note?: string }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
+    mutationFn: (input: { kind: "sailed" | "rolled"; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
     onSuccess: (notices) => afterSailingNotices(qc, id, notices),
-    // Refused as a ticked shipment left the list meanwhile: read again, so it goes and takes its tick with it.
+    // Refused as a ticked shipment left the list meanwhile, was moved on or its customer told: read again, so it goes and takes its tick with it, or shows who told them.
     onError: () => qc.invalidateQueries({ queryKey: key }),
   });
   // Only a failed first read is an error (isLoadingError): a failed refresh keeps the lists, their ticks and the note typed.

@@ -447,6 +447,14 @@ describe("a departure date moved after the box costs were set (Owl Council 2, L5
     expect(departureMovedSinceCosts([change({}), cost("2026-11-25T10:00:00Z"), byService])).toMatchObject({ from: "2026-12-05", to: "2026-12-12" });
   });
 
+  it("is not said once a manager checked the costs for the new day, and again when it moves after that", () => {
+    const checked = change({ kind: "costs_checked", oldNote: "", newNote: "2026-12-12", changedAt: "2026-11-26T11:00:00Z" });
+    expect(departureMovedSinceCosts([checked, change({}), cost("2026-11-25T09:00:00Z")])).toBeNull();
+    const again = change({ changedAt: "2026-11-27T08:00:00Z", oldNote: "2026-12-12", newNote: "2026-12-19" });
+    expect(departureMovedSinceCosts([again, checked, change({}), cost("2026-11-25T09:00:00Z")])).toMatchObject({ from: "2026-12-12", to: "2026-12-19" });
+    expect(changeWords(checked, false, (d) => d)).toBe("Box costs checked for the departure date 2026-12-12 and left as they are");
+  });
+
   it("is not said once the costs were saved again, nor when no cost was ever set, nor for another change of the sailing", () => {
     expect(departureMovedSinceCosts([cost("2026-11-27T09:00:00Z"), change({}), cost("2026-11-25T09:00:00Z")])).toBeNull();
     expect(departureMovedSinceCosts([change({})])).toBeNull();

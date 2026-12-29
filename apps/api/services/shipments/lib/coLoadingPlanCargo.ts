@@ -9,8 +9,7 @@
 import type { SailingPlanCargo, SailingPlanLine, SailingPlanShipment } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
 import { STACKABLE } from "./cargoProjection";
-import type { BoxShipment } from "./boxUtilization";
-import { declaredFigures } from "./remeasureNotice";
+import { boxFigures, type BoxShipment } from "./boxUtilization";
 
 /** The most characters a plan keeps of what it is linked to (the Loading Planner's limit on a reference). */
 export const PLAN_REFERENCE_MAX = 60;
@@ -28,7 +27,7 @@ export function sailingReference(sailing: { vessel: string; voyage: string }, se
 }
 
 /** What the plan needs of a shipment of the box. */
-type PlanShipment = Pick<BoxShipment, "dangerous" | "pcs" | "totalWeightTons" | "cargoDimensions">;
+type PlanShipment = Pick<BoxShipment, "dangerous" | "pcs" | "totalWeightTons" | "cargoDimensions" | "containers" | "freightMode">;
 
 /** One shipment's cargo lines for the planner. */
 export function planLinesOf(s: PlanShipment): { lines: SailingPlanLine[]; totalsOnly: boolean } {
@@ -53,9 +52,11 @@ export function planLinesOf(s: PlanShipment): { lines: SailingPlanLine[]; totals
     };
   }
   // Totals only: its colli and its weight are known, its sizes are not. With no colli, the weight of one piece is not known either.
-  // The colli read as the box reads them: "1,200" is 1 200, not 1.2.
-  const pieces = Math.floor(declaredFigures({ pcs: s.pcs }).colli);
-  const kg = cargoNum(s.totalWeightTons ?? "") * 1000;
+  // The colli and the weight read as the box reads them (boxFigures): "1,200" is 1 200, not 1.2, and a figure typed nowhere on
+  // the shipment is its containers'.
+  const figures = boxFigures({ ...s, totalVolumeCbm: null, cargoDimensions: [] });
+  const pieces = Math.floor(figures.colli);
+  const kg = figures.weightKg;
   return {
     totalsOnly: true,
     lines: [{ packageType: "", pieces, lengthCm: 0, widthCm: 0, heightCm: 0, weightPerPcKg: kg > 0 && pieces > 0 ? Math.round((kg / pieces) * 10) / 10 : 0, stackable: false, dangerous: yes(s.dangerous), adrUn: "", adrClass: "" }],

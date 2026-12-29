@@ -55,6 +55,40 @@ describe("what the customer was told", () => {
   });
 });
 
+describe("a customer told the same already (system-31 no. 192)", () => {
+  const notice = (shipmentId: string, kind = "status") => ({ shipmentId, kind, channel: "email", toldTo: "Alfa", subject: "", note: "", toldById: USER });
+
+  it("is not recorded twice unseen, also when two people record at once, and is once the notice there was shown", async () => {
+    const s = await newShipment();
+    const write = (seen: string, since: Date | null = null, kind?: string) => shipmentCustomerNoticeRepository.createUnlessTold(s.companyId, notice(s.id, kind), since, seen);
+    const both = await Promise.all([write(""), write("")]);
+    const row = both.flatMap((w) => (w && "row" in w ? [w.row] : []));
+    expect(row).toHaveLength(1);
+    expect(both.flatMap((w) => (w && "told" in w ? [w.told.id] : []))).toEqual([row[0]!.id]);
+    expect(await write(row[0]!.id)).toHaveProperty("row");
+    // Another kind, and one told before the moment that counts, are not the same thing.
+    expect(await write("", null, "sailed")).toHaveProperty("row");
+    expect(await write("", new Date(Date.now() + 60_000))).toHaveProperty("row");
+  });
+
+  it("is news again with another date, until that date was told too", async () => {
+    const s = await newShipment();
+    const write = (etaPod: string, byDates = true) => shipmentCustomerNoticeRepository.createUnlessTold(s.companyId, { ...notice(s.id, "eta_change"), etaPod }, null, "", byDates);
+    expect(await write("2027-01-10")).toHaveProperty("row");
+    expect(await write("2027-01-10")).toHaveProperty("told");
+    expect(await write("2027-01-12")).toHaveProperty("row");
+    // Back to the first day: the latest word was another.
+    expect(await write("2027-01-10")).toHaveProperty("row");
+    expect(await write("2027-01-12", false)).toHaveProperty("told");
+  });
+
+  it("is written on no other company's shipment", async () => {
+    const s = await newShipment();
+    expect(await shipmentCustomerNoticeRepository.createUnlessTold(randomUUID(), notice(s.id), null, "")).toBeNull();
+    expect(await shipmentCustomerNoticeRepository.ofKind([s.id], "status", s.companyId)).toEqual([]);
+  });
+});
+
 describe("the bell's customer not told", () => {
   const told = (shipmentId: string, companyId: string) => customerNoticeService.record(shipmentId, companyId, USER, { kind: "status", channel: "email" });
   const moveEta = (shipmentId: string, more: Partial<typeof shipmentTable.$inferInsert> = {}) =>

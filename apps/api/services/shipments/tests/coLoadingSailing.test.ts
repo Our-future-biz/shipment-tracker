@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSailingInput, cutoffOnLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
+import { checkSailingInput, cutoffOnLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, sailingLate, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
 
 const PORTS = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" };
 // A sailing made without them has one container and no cut-off.
@@ -72,6 +72,11 @@ describe("linking a shipment to a sailing", () => {
     expect(linkRefusal({ ...free, onSailing: { id: "other", name: "MSC Anna 445W" } }, "ISHA", SAILING)).toBe(
       "CZLCL00000299 is on MSC Anna 445W: remove it from there first.",
     );
+  });
+
+  it("puts no cancelled shipment on a sailing (CO31-1364)", () => {
+    expect(linkRefusal({ ...free, status: "Cancelled Shipment" }, "ISHA", SAILING)).toBe("CZLCL00000299 is cancelled: a cancelled shipment does not go on a sailing.");
+    expect(linkRefusal({ ...free, status: "Booking Confirmed" }, "ISHA", SAILING)).toBeNull();
   });
 });
 
@@ -438,6 +443,12 @@ describe("a sailing's stage (Council Outlay 14, C3)", () => {
     expect(SAILING_STAGES.filter(stageHasLeft)).toEqual(["departed", "arrived", "devanned"]);
     expect(isSailingStage("closed")).toBe(true);
     expect(isSailingStage("Closed")).toBe(false);
+  });
+
+  it("is late past its departure date, without one past its cut-off, until it is set to Departed (CO31-0572)", () => {
+    const late = (departureDate: string | null, cutoffDate: string | null, stage = "open") => sailingLate({ departureDate, cutoffDate, stage }, "2026-11-24");
+    expect([late("2026-11-23", null), late(null, "2026-11-23"), late(null, "2026-11-23", "closed")]).toEqual([true, true, true]);
+    expect([late("2026-12-01", "2026-11-20"), late(null, "2026-11-24"), late(null, null), late(null, "2026-11-23", "departed")]).toEqual([false, false, false, false]);
   });
 });
 

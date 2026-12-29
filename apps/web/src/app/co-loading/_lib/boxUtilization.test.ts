@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { boxCargoOf, breakEvenMark, moveFillWords, putFillWords, linkedCargo, removedCountWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, inlandWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
+import { boxCargoOf, breakEvenMark, moveFillWords, putFillWords, linkedCargo, removedCountWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, inlandWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, planningWords, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
 
 const HC = { containerType: "40' HC", insideCbm: 76.4, planningCbm: 64.9, standardKg: 26200, heavyTestedKg: 28400, maxKg: 28400, inlandKg: null as number | null, planningPct: 85, containers: 1 };
 const OT = { containerType: "40' OT", insideCbm: 67.3, planningCbm: 57.2, standardKg: 26600, heavyTestedKg: null, maxKg: 28550, inlandKg: null, planningPct: 85, containers: 1 };
@@ -84,6 +84,11 @@ describe("a meter in words", () => {
     expect(inlandWords(HC)).toBe("");
     expect(inlandWords({ ...HC, inlandKg: 20000 })).toBe("This service's inland weight of 20,000 kg is the weight limit.");
     expect(inlandWords({ ...HC, containers: 2, inlandKg: 40000 })).toBe("This service's inland weight of 20,000 kg a container is the weight limit: 40,000 kg for the 2 containers.");
+    // One that has left goes by what it left with (owner's decision, 29 Dec 2026).
+    expect(inlandWords({ ...HC, inlandKg: 20000, asItLeft: true })).toBe("The service's inland weight when this sailing left, 20,000 kg, was the weight limit.");
+    expect(planningWords(HC)).toBe("A box is planned to 85% of its inside volume (Co-Loading, Settings).");
+    expect(planningWords({ ...HC, asItLeft: true })).toBe("A box is planned to 85% of its inside volume (as it was when this sailing left).");
+    expect(planningWords(null)).toBe("");
   });
 
   it("draws the bar to the most the box can take, with the limit as a mark", () => {
@@ -252,6 +257,18 @@ describe("a box's fill in short", () => {
     // The lines win over a typed total that says otherwise; typed totals, a decimal comma too, stand in where there are no lines.
     expect(boxCargoOf({ cargoDimensions: lines, pcs: "4", totalWeightTons: "5", totalVolumeCbm: "3" }).weightKg).toBe(3200);
     expect(boxCargoOf({ cargoDimensions: [], pcs: "2", totalWeightTons: "2,5", totalVolumeCbm: "4,5" })).toEqual({ colli: 2, weightKg: 2500, volumeCbm: 4.5 });
+  });
+
+  it("counts a figure the shipment has only on its containers from them, and never both (CO31-1525)", () => {
+    const containers = [
+      { id: "a", packages: "4", grossWeight: "1200", volume: "3.5" },
+      { id: "b", packages: "2", grossWeight: "800", volume: "1.5" },
+    ];
+    const none = { cargoDimensions: [], pcs: "", totalWeightTons: "", totalVolumeCbm: "" };
+    expect(boxCargoOf({ ...none, containers })).toEqual({ colli: 6, weightKg: 2000, volumeCbm: 5 });
+    expect(boxCargoOf({ ...none, totalWeightTons: "2.5", containers })).toEqual({ colli: 6, weightKg: 2500, volumeCbm: 5 });
+    // An air job's container rows say nothing of its cargo.
+    expect(boxCargoOf({ ...none, containers, freightMode: "Air Freight" })).toEqual({ colli: 0, weightKg: 0, volumeCbm: 0 });
   });
 });
 

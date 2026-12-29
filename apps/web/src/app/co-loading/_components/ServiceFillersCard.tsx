@@ -58,7 +58,7 @@ export function ServiceFillersCard({ serviceId, serviceName }: { serviceId: stri
         <>
           <p className="m-0 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
             Over the last {fillers.sailings} sailing{fillers.sailings === 1 ? "" : "s"} that left{fillers.from && ` (${formatDate(fillers.from)} – ${formatDate(fillers.to)})`}:{" "}
-            {fillers.totalWm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M. <span className={HINT}>Not seen: their last sailing left more than four weeks ago.</span>
+            {fillers.totalWm.toLocaleString("en-US", { maximumFractionDigits: 2 })} W/M. <span className={HINT}>Not seen: their last sailing left more than four weeks ago and nothing of theirs is on a sailing to come.</span>
           </p>
           <div className="overflow-x-auto px-4 py-3">
             <table className="w-full min-w-[640px] border-collapse">

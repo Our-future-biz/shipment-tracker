@@ -769,8 +769,14 @@ describe("the list's Co-Loading sailing filter", () => {
     expect(sent(sailingMatch(SAILING))).toEqual({ sql: `${ON_A_SAILING} AND "co_loading_sailing_shipment"."sailing_id" = $1)`, params: [SAILING] });
   });
 
-  it("finds the jobs on no sailing with none: what Link shipments offers", () => {
-    expect(sent(sailingMatch("none"))).toEqual({ sql: `NOT ${ON_A_SAILING})`, params: [] });
+  it("finds the jobs on no sailing and not cancelled with none: what Link shipments offers", () => {
+    expect(sent(sailingMatch("none"))).toEqual({ sql: `(NOT ${ON_A_SAILING}) AND "shipment"."status" IS DISTINCT FROM $1)`, params: ["Cancelled Shipment"] });
+  });
+
+  it("finds the waiting ones by the day the lists count from, or taken off a sailing (CO31-0285)", () => {
+    const { sql } = sent(sailingMatch("waiting"))!;
+    expect(sql).toContain(`(NOT ${ON_A_SAILING})`);
+    expect(sql).toMatch(/AND \(\(.*'0001-01-01'::date\)\s+OR EXISTS \(SELECT 1 FROM "co_loading_sailing_shipment" WHERE .*"company_id" = "shipment"."company_id" AND "co_loading_sailing_shipment"."deleted_at" IS NOT NULL\)\)\)$/);
   });
 
   it("asks nothing for no sailing or a word that is no sailing's id", () => {
@@ -1122,6 +1128,15 @@ describe("countOfCustomer", () => {
     expect(sent(fake.state.counts[0])).toEqual({
       sql: '("shipment"."company_id" = $1 and "shipment"."customer_id" = $2 and "shipment"."deleted_at" is null)',
       params: [COMPANY, CUSTOMER],
+    });
+  });
+
+  it("counts those that name it as another party by its record, not by a typed name (fault 217)", async () => {
+    fake.state.total = "2";
+    await expect(shipmentRepository.partyUseOf(COMPANY, CUSTOMER)).resolves.toMatchObject({ count: 2 });
+    expect(sent(fake.state.counts[0])).toEqual({
+      sql: '("shipment"."company_id" = $1 and ("shipment"."shipper_id" = $2 or "shipment"."consignee_id" = $3 or "shipment"."agent_id" = $4 or "shipment"."principal_party_id" = $5) and "shipment"."deleted_at" is null)',
+      params: [COMPANY, CUSTOMER, CUSTOMER, CUSTOMER, CUSTOMER],
     });
   });
 });

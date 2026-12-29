@@ -108,6 +108,15 @@ export const coLoadingSailingBoxCostChanges = api(
   },
 );
 
+// A manager checked the box costs after the departure date was moved, and they stay as they are: `departureDate` is the
+// date as the screen showed it (YYYY-MM-DD, null for none); refused when it was moved again since.
+export const coLoadingSailingCostsChecked = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/costs-checked" },
+  async ({ id, departureDate }: { id: string; departureDate: (string & MaxLen<10>) | null }): Promise<void> => {
+    await service.costsChecked(id, departureDate, requireRole("superadmin", "admin", "manager"));
+  },
+);
+
 interface InvoicesInRequest {
   id: string;
   /** The box cost: "origin", "ocean" or "destination". */
@@ -494,6 +503,8 @@ interface SailingNoticesRecordRequest {
   /** How they were told: "email", "phone" or "other" */
   channel: string & MaxLen<10>;
   note?: string & MaxLen<2000>; // bytes; the service counts the characters
+  /** What the list showed of each ticked shipment (its row's told.at and movedAt): a customer told, or a shipment moved on, since then refuses the recording. Left out: nothing is asked. */
+  seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] & MaxLen<200>;
 }
 
 // Records that these shipments' customers were told, one customer notice on each shipment. The app sends nothing: it keeps the user's word.

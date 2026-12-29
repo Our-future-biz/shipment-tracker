@@ -12,7 +12,7 @@ import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { boxCargoOf, cutoffWarning, fillWords, overfillWarning, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
-import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sailingTitle, stageOf } from "../_lib/sailings";
+import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sailingTitle, stageBehind, stageOf } from "../_lib/sailings";
 
 // "Not on a sailing yet" on a service's page (Council Outlay 14, A5): the service's shipments that
 // are in no box, with what each would bring, to tick and put on one of the sailings still to come.
@@ -43,8 +43,8 @@ export function WaitingShipments({
   const [to, setTo] = useState<string | null>(null);
   // Asked only for a sailing closed for cargo (Council Outlay 14, C3).
   const [reason, setReason] = useState("");
-  // The soonest sailing is the one offered, until another is picked; one that left the list is forgotten.
-  const target = coming.find((s) => s.id === to) ?? coming[0] ?? null;
+  // The soonest sailing is the one offered, a late one only when there is no other, until another is picked; one that left the list is forgotten.
+  const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
   const { box } = useSailingUtilization(target?.id ?? "");
   // A shipment linked meanwhile leaves the list: its tick goes with it.
   useEffect(() => {

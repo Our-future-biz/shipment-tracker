@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { api, apiErrorMessage } from "@/lib/api";
+import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import { useToast } from "@/lib/toast";
@@ -36,6 +36,19 @@ export interface CustomerNoticeInput {
   taskKey?: string;
   /** The dates the message gave; left out: the job's dates as they stand. */
   dates?: { etaPod: string | null; etaWarehouse: string | null; plannedDelivery: string | null };
+  /** Which of those dates were in the message, for the Communication log; left out: all of them. */
+  datesInMessage?: ("etaPod" | "etaWarehouse" | "plannedDelivery")[];
+  /** The notice shown as telling the customer the same already, "" for none (alreadyToldOf). */
+  seenTold?: string;
+}
+
+/**
+ * The notice a recording was refused for, as the customer was told the same already: recorded again with its id as
+ * `seenTold`, it is written. Null when it was refused for something else.
+ */
+export function alreadyToldOf(err: unknown): string | null {
+  const told = isAPIError(err) && err.code === ErrCode.Aborted ? (err.details as { alreadyTold?: { id?: unknown } } | undefined)?.alreadyTold : undefined;
+  return typeof told?.id === "string" ? told.id : null;
 }
 
 const BELL_KEY = ["tracking-bell"] as const;

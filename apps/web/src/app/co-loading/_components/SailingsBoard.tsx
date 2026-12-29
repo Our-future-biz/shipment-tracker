@@ -186,7 +186,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         )}
       </section>
       <p className={`${HINT} m-0`}>
-        Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date has passed in the last 60 days is marked in red: move its date if the vessel slipped, or set its stage; older ones are counted above, by service. Below them, the boxes that have left and are not devanned yet, each with its arrival worked out from the day it left: set a sailing to Devanned and it leaves the board - an export box, unpacked abroad, once it has Arrived.
+        Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date (or, without one, its cut-off) has passed in the last 60 days is marked in red: move its date if the vessel slipped, or set its stage; older ones are counted above, by service. Below them, the boxes that have left and are not devanned yet, each with its arrival worked out from the day it left: set a sailing to Devanned and it leaves the board - an export box, unpacked abroad, once it has Arrived.
       </p>
     </div>
   );

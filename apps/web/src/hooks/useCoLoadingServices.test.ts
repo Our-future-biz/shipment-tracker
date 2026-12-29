@@ -114,7 +114,7 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
 
   it("customer notices recorded on a sailing keep its list as saved, and read again the shipments' Tracking, the customers' Communication log, and the count of customers not told on the sailing's header and the board", () => {
     const board = [...CO_LOADING_KEY, "board"];
-    const { qc, stale } = holding([["shipment-tracking", "x1"], ["customer-notes", "c1"], sailingKey("s1"), sailingKey("s2"), board, sailingKey("s1", "log")]);
+    const { qc, stale } = holding([["shipment-tracking", "x1"], ["customer-notes", "c1"], sailingKey("s1"), sailingKey("s2"), sailingKey("s2", "notices"), board, sailingKey("s1", "log"), sailingKey("s2", "log")]);
     const notices = { sailed: [], rolled: [] } as unknown as interfaces.SailingCustomerNotices;
     void afterSailingNotices(qc, "s1", notices);
     expect(qc.getQueryData(sailingKey("s1", "notices"))).toBe(notices);
@@ -122,8 +122,12 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
     expect(stale(["customer-notes", "c1"])).toBe(true);
     expect(stale(sailingKey("s1"))).toBe(true);
     expect(stale(board)).toBe(true);
-    expect(stale(sailingKey("s2"))).toBe(false);
+    // A shipment rolled twice is on two sailings' lists: told on one, it is told on both (system-31 no. 199).
+    expect(stale(sailingKey("s2"))).toBe(true);
+    expect(stale(sailingKey("s2", "notices"))).toBe(true);
+    expect(stale(sailingKey("s1", "notices"))).toBe(false);
     expect(stale(sailingKey("s1", "log"))).toBe(false);
+    expect(stale(sailingKey("s2", "log"))).toBe(false);
   });
 
   it("\"All invoices are in\" reads again every month's accrual list and every view of the sailing, not another sailing's", () => {

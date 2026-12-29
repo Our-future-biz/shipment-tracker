@@ -12,6 +12,18 @@ describe("a customer still in use", () => {
     );
   });
 
+  // Fault 217: a company that was only Shipper or Consignee was deleted without a word.
+  it("is kept while shipments name it as another party, saying as what", () => {
+    const none = { shipments: 0, openQuotes: 0, unpaidInvoices: 0, truckingTrips: 0, haulierInvoices: 0, haulierNotInvoiced: 0, typedDebts: 0, supplierInvoices: 0 };
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, asParty: { count: 1, roles: ["Shipper"] } })).toBe(
+      "Alfa s.r.o. can't be deleted while it is Shipper on 1 shipment: set it Inactive instead, or first name another company as Shipper there",
+    );
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, shipments: 2, asParty: { count: 3, roles: ["Shipper", "Consignee"] } })).toBe(
+      "Alfa s.r.o. can't be deleted while it has 2 shipments and is Shipper or Consignee on 3 shipments: set it Inactive instead, or first give the shipments another customer and name another company as Shipper or Consignee there",
+    );
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, asParty: { count: 0, roles: [] } })).toBeNull();
+  });
+
   it("is kept while open quotes name it", () => {
     expect(customerDeleteRefusal("Alfa s.r.o.", { shipments: 0, openQuotes: 2, unpaidInvoices: 0, truckingTrips: 0, haulierInvoices: 0, haulierNotInvoiced: 0, typedDebts: 0, supplierInvoices: 0 })).toBe(
       "Alfa s.r.o. can't be deleted while it has 2 open quotes: set it Inactive instead, or first mark the quotes Lost",

@@ -101,6 +101,46 @@ describe("who fills the box (S12)", () => {
     ]);
   });
 
+  it("does not name one with a counted shipment on a sailing still to come, and leaves the shares alone (CO31-0683)", () => {
+    const left = sailing("2026-10-20", [{ ...row("Alfa", 1), customerId: "c1" }, row("Beta", 3), row("Gama", 2), row("Delta", 4)] as ReturnType<typeof row>[]);
+    const ahead = { departureDate: null, cutoffDate: "2026-11-01", stage: "open", rows: [{ ...row("Alfa", 9), customerId: "c1" }, row(" beta ", 9), row("Gama", 9, false)] };
+    const got = serviceFillers([left, ahead], today);
+    // Gama's shipment is cancelled; the sailing late by its cut-off has not left.
+    expect(got.customers.filter((c) => c.notSeen).map((c) => c.customer)).toEqual(["Delta", "Gama"]);
+    const shares = (from: ReturnType<typeof serviceFillers>) => ({ ...from, customers: from.customers.map((c) => ({ ...c, notSeen: null })) });
+    expect(shares(got)).toEqual(shares(serviceFillers([left], today)));
+    // Set to Departed today or past its date, it is one that left.
+    expect(serviceFillers([left, { ...ahead, departureDate: "2026-10-21" }], today).customers.find((c) => c.customer === "Alfa")?.notSeen).toBe(true);
+  });
+
+  describe("a name typed by hand that a company had before it was renamed (CO31-0674)", () => {
+    const linked = { ...row("New Alfa", 6), customerId: "c1" };
+    const alfa = { id: "c1", companyName: "New Alfa", formerNames: ["Alfa s.r.o."] };
+    const of = (rows: ReturnType<typeof row>[], companies: Parameters<typeof serviceFillers>[3]) =>
+      serviceFillers([sailing("2026-11-20", rows)], today, new Map(), companies).customers.map((c) => [c.customerId, c.customer, c.wm]);
+
+    it("joins that company, on the shipments by its id or not", () => {
+      expect(of([linked, row(" alfa  S.R.O.", 4)], [alfa])).toEqual([["c1", "New Alfa", 10]]);
+      expect(of([row("New Alfa", 6), row("Alfa s.r.o.", 4)], [alfa])).toEqual([["c1", "New Alfa", 10]]);
+    });
+
+    it("is the company's that has the name now, before one that had it", () => {
+      const now = { id: "c2", companyName: "Alfa s.r.o.", formerNames: [] };
+      expect(of([linked, row("Alfa s.r.o.", 4)], [alfa, now])).toEqual([["c1", "New Alfa", 6], ["c2", "Alfa s.r.o.", 4]]);
+    });
+
+    it("is neither's when two companies had it, and stands by itself when the names could not be read", () => {
+      const apart = [["c1", "New Alfa", 6], [null, "Alfa s.r.o.", 4]];
+      expect(of([linked, row("Alfa s.r.o.", 4)], [alfa, { id: "c3", companyName: "Omega", formerNames: ["ALFA s.r.o."] }])).toEqual(apart);
+      expect(of([linked, row("Alfa s.r.o.", 4)], [])).toEqual(apart);
+    });
+
+    it("is found booked under the old name too", () => {
+      const got = serviceFillers([sailing("2026-10-20", [linked]), { departureDate: "2026-12-04", rows: [row("Alfa s.r.o.", 1)] }], today, new Map(), [alfa]);
+      expect(got.customers).toMatchObject([{ customerId: "c1", notSeen: false }]);
+    });
+  });
+
   it("leaves a box that most likely never sailed out before the last eight are picked (Test Council S2-07)", () => {
     const eight = Array.from({ length: 8 }, (_, i) => ({ departureDate: `2026-0${i + 1}-10`, stage: "departed", rows: [row(`C${i}`, 1)] }));
     // The newest one is a blank box: never set to Departed, nothing counted on it (a cancelled shipment is not counted).

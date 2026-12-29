@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import type { SailingCustomerNotices } from "../interfaces/interfaces";
 import { isNoticeChannel, noteTypeOf } from "../lib/customerNotice";
-import { isSailingNoticeKind, NOTICE_NOTE_MAX, noticeSubject, recordRefusal, rolledRows, sailedRows, type ToldNotice } from "../lib/coLoadingNotices";
+import { changedSinceSeen, isSailingNoticeKind, NOTICE_NOTE_MAX, noticeSubject, recordRefusal, rolledRows, sailedRows, type SeenRow, type ToldNotice } from "../lib/coLoadingNotices";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { userNameOf } from "../lib/userName";
@@ -62,7 +62,8 @@ class CoLoadingNoticesService {
   /**
    * Records that the customers of these shipments were told, one notice on each shipment, all
    * together or none. All are checked first; a shipment already told it sailed is told again without
-   * harm - the latest word stands. One already told it was rolled, since that move, is not recorded
+   * harm - the latest word stands - but with `seen`, what the list showed, only by somebody who saw
+   * that (changedSinceSeen). One already told it was rolled, since that move, is not recorded
    * again: a double click or a retry after a timeout would put a second notice on the shipment and a
    * second entry in the customer's Communication log (Test Council S1-12). Two recordings at the
    * same moment take turns on the shipments' rows, and the second writes nothing on a shipment told
@@ -70,7 +71,7 @@ class CoLoadingNoticesService {
    * kinds the Communication log takes, nor a checklist tick's (lib/customerNotice): the notices are
    * all there is to write.
    */
-  async record(id: string, input: { kind: string; shipmentIds: string[]; channel: string; note?: string }, actor: { userID: string; companyID: string }): Promise<SailingCustomerNotices> {
+  async record(id: string, input: { kind: string; shipmentIds: string[]; channel: string; note?: string; seen?: SeenRow[] }, actor: { userID: string; companyID: string }): Promise<SailingCustomerNotices> {
     if (!isSailingNoticeKind(input.kind)) throw APIError.invalidArgument("Say whether the customers were told the cargo sailed, or that it was rolled.");
     if (!isNoticeChannel(input.channel)) throw APIError.invalidArgument("Say how the customers were told.");
     const note = (input.note ?? "").trim();
@@ -82,6 +83,8 @@ class CoLoadingNoticesService {
     const asked = [...new Set(input.shipmentIds)];
     const refusal = recordRefusal(asked, rows, input.kind, links);
     if (refusal) throw APIError.invalidArgument(refusal);
+    const changed = input.seen ? changedSinceSeen(asked, rows, input.kind, input.seen) : null;
+    if (changed) throw APIError.aborted(changed);
     const ids = input.kind === "rolled" ? asked.filter((id) => !rows.find((r) => r.shipmentId === id)?.told) : asked;
     if (ids.length === 0) return { ...now, recorded: 0 };
     const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");

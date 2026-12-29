@@ -341,6 +341,20 @@ describe("the seam in the warehouse (database)", () => {
     expect((await containerService.containersOfMasterJobs(c, [mj.id])).containers).toEqual([{ id: box.id, masterJobId: mj.id, number: "MSCU6119027", gateOutAt: null }]);
     expect((await containerService.containersOfMasterJobs(randomUUID(), [mj.id])).containers).toEqual([]);
 
+    // The close voided: the seal last sent comes off the master job (fault 230). Not reached, the notice says what to do.
+    boxes.sealBack.mockRejectedValueOnce(new Error("shipments down"));
+    const voided = await containerService.voidStamp(box.id, c, user, "manager", "close", "closed the wrong box");
+    expect(voided.notice).toBe("The seal CZ0099999 was not taken off the master job: the master job could not be reached — clear it on the master job's container line by hand.");
+    expect(voided.container).toMatchObject({ closedAt: null, masterSealSent: "CZ0099999" });
+    // Closed again with another seal and voided: that one is taken off.
+    boxes.sealBack.mockResolvedValueOnce({ mczNumber: "MCZCONSOL00000030", previous: "CZ0099999" });
+    await containerService.stamp(box.id, c, user, "user", "close", { seal: "CZ0077777" });
+    boxes.sealBack.mockResolvedValueOnce({ mczNumber: "MCZCONSOL00000030", previous: "CZ0077777" });
+    const off = await containerService.voidStamp(box.id, c, user, "manager", "close", "one more house");
+    expect(boxes.sealBack).toHaveBeenLastCalledWith({ masterJobId: mj.id, containerNumber: "MSCU6119027", seal: "CZ0077777", takeOff: true });
+    expect(off).toMatchObject({ notice: "", container: { masterSealSent: "" } });
+    expect(off.container.events.at(-1)).toMatchObject({ kind: "sealTakenOff", label: "Seal CZ0077777 taken off master job MCZCONSOL00000030" });
+
     // The master job not answering leaves the container with its own MCZ text and no line.
     boxes.fail = true;
     expect((await containerService.detail(box.id, c)).fromMasterJob).toEqual({ id: mj.id, mczNumber: "MCZCONSOL00000030", line: null, cancelledShipmentIds: [], otherLineShipmentIds: [], now: null });

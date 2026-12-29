@@ -244,6 +244,10 @@ export const useWarehouseContainer = (id: string | undefined) => {
   });
   const voidStamp = useMutation({
     mutationFn: ({ kind, reason }: { kind: ContainerStampKind; reason: string }) => w.warehouseContainerVoidStamp(id!, { kind, reason }).then(withContainer),
+    // Voiding the close takes the box's seal off its Master Job.
+    onSuccess: (_res, input) => {
+      if (input.kind === "close") void afterSealToMasterJob(queryClient);
+    },
   });
   const update = useMutation({
     mutationFn: (input: interfaces.WarehouseContainerInput) => w.warehouseContainerUpdate(id!, input).then(withContainer),

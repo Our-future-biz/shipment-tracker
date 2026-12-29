@@ -2495,9 +2495,20 @@ export interface CoLoadingSettings {
   checklistExport: string[];
   /**
    * The day the waiting lists count from, YYYY-MM-DD (Owl Council 2, L3): a shipment made before it
-   * waits for no box. Null while none is set: every shipment not yet departed counts.
+   * waits for no box, unless it was on a sailing and was taken off it. Null while none is set: every
+   * shipment not yet departed counts.
    */
   waitingFrom: string | null;
+}
+
+/** One kept change of a service or of the settings, in words. */
+export interface CoLoadingHistoryEntry {
+  id: string;
+  /** When, ISO. */
+  at: string;
+  /** Who, as named then; "" when not known. */
+  by: string;
+  text: string;
 }
 
 /** One step of a sailing's checklist. */
@@ -2574,7 +2585,7 @@ export interface SailingNoticeRow {
   shipmentId: string;
   jobNumber: string;
   customer: string;
-  /** For a rolled shipment: where it went and why, and when it was moved (ISO). */
+  /** For a rolled shipment: the sailing it is on now - moved on again since, the last one - and when it got there (ISO); on none, where it went from here. The reason is the one it left this sailing for. */
   movedTo?: string;
   reason?: string;
   movedAt?: string;
@@ -2737,8 +2748,8 @@ export interface CoLoadingBoardService {
 export interface CoLoadingBoard {
   /**
    * No departure date yet, or one of today or later; the soonest departure first, the undated last.
-   * With them the slipped ones: a departure date in the last 60 days passed while the stage still
-   * says Open or Closed for cargo (Test Council S1-09).
+   * With them the slipped ones: a departure date - without one, a cut-off - in the last 60 days passed
+   * while the stage still says Open or Closed for cargo (Test Council S1-09).
    */
   sailings: CoLoadingBoardSailing[];
   /**
@@ -2749,9 +2760,9 @@ export interface CoLoadingBoard {
   onTheWater: CoLoadingBoardSailing[];
   services: CoLoadingBoardService[];
   /**
-   * The services with sailings whose departure date passed more than 60 days ago while their stage
-   * still says Open or Closed for cargo: counted, not listed (Test Council S1-09). Left out by an
-   * older API.
+   * The services with sailings whose departure date - without one, their cut-off - passed more than 60
+   * days ago while their stage still says Open or Closed for cargo: counted, not listed (Test Council
+   * S1-09). Left out by an older API.
    */
   slippedBefore?: { serviceId: string; sailings: number }[];
 }
@@ -3040,6 +3051,8 @@ export interface BoxUtilization {
     planningPct: number;
     /** How many containers the figures above are added up over. */
     containers: number;
+    /** The sailing has left: the share and the inland weight are those it left with, not today's. Left out before. */
+    asItLeft?: boolean;
   } | null;
   /** null where the type has no volume (reefers, flat racks) or no capacity at all. */
   volume: BoxMeter | null;
@@ -3402,8 +3415,9 @@ export interface BoxCostChange {
    * "cutoff" (old and new date in the notes), "vessel", "voyage", "pol", "pod", "hub", "container_type" (old and new words in the notes).
    * "invoices_in": a manager's "All invoices are in" of a box cost ticked (the cost and its invoices in the new note) or
    * taken back (in the old note) (Review 2 money M2).
+   * "costs_checked": a manager checked the box costs for the departure date in the new note, and left them as they are.
    */
-  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in";
+  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked";
   oldAmount: number | null;
   oldCurrency: string;
   oldNote: string;

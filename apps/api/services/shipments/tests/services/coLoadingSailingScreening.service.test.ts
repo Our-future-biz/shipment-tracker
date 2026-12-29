@@ -23,6 +23,7 @@ vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxC
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: { noticeLinksOf: vi.fn(async () => []) } }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: { ofKind: vi.fn(async () => []) } }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(async () => []), companyUsersWithRoles: vi.fn(async () => []) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));

@@ -8,7 +8,7 @@ import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useShipmentSailingOnPage } from "@/hooks/useCoLoadingServices";
 import { findContact, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import type { ShipmentItem } from "@/hooks/useShipments";
-import { shipmentTrackingKey, useTrackingActions, type ShipmentTracking } from "@/hooks/useShipmentTracking";
+import { alreadyToldOf, shipmentTrackingKey, useTrackingActions, type ShipmentTracking } from "@/hooks/useShipmentTracking";
 import { api, apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { mailtoLink } from "@/lib/mailto";
@@ -18,22 +18,28 @@ import {
   NOTICE_KIND_OPTIONS,
   datesBeforeEta,
   datesBeforeSailing,
+  datesInText,
   datesTold,
   draftValues,
   fillDraft,
   fixedDates,
   missingDateOf,
   movedDatesText,
+  notSailedYet,
   noticeDates,
   noticeDatesText,
   recordedKind,
   standardDraft,
   toTemplate,
   type DraftText,
+  type NoticeDateKey,
   type NoticeDates,
   type NoticeKindValue,
   type NoticeLanguage,
 } from "./customerDraft";
+
+/** The told dates as the server names them. */
+const SERVER_DATE = { eta: "etaPod", warehouse: "etaWarehouse", delivery: "plannedDelivery" } as const satisfies Record<NoticeDateKey, string>;
 
 const PREF_KEY = "tracking-email-templates";
 type MyTexts = Record<string, DraftText>;
@@ -99,6 +105,9 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const [writtenWith, setWrittenWith] = useState<NoticeDates | null>(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The customer was told the same already, as the server said on the first click: who and when, and that notice. The second click records it all the same; another kind is another thing to tell.
+  const [refusedAsTold, setRefusedAsTold] = useState<{ kind: NoticeKindValue; id: string; words: string } | null>(null);
+  const toldAlready = refusedAsTold?.kind === kind ? refusedAsTold : null;
   // Typed in the subject or the message, not only copied or opened in mail: closing asks before it is lost.
   const [typed, setTyped] = useState(false);
   const ask = useAskToDiscard({ saving: tellCustomer.isPending, unsaved: typed || !!note.trim(), onClose });
@@ -123,6 +132,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   // An arrival notice with no ETA (a delivery advice with no delivery date) tells the customer no date: it is
   // said above the message, and it is not marked as told until the date is there (SHP-1802).
   const missingDate = missingDateOf(kind, told);
+  const notSailed = notSailedYet(kind, sailingNow);
 
   // The ETA and the delivery come with the tracking, the page reads the shipment again by itself: read the tracking with
   // it, and as the dialog opens (the Tasks panel's may be a minute old), so a date a colleague moved is seen here.
@@ -199,9 +209,29 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const markTold = () => {
     setError(null);
     ask.stay();
+    // The Communication log lists the dates the customer really got: those in the message, or, with no message, those not said to be left out.
+    const notTold = [...leftOut, ...leftOutByEta];
+    const given = channel === "email" ? datesInText(told, notTold, `${subject}\n${message}`, values.reference) : (Object.keys(SERVER_DATE) as NoticeDateKey[]).filter((key) => told[key] && !notTold.includes(key));
     tellCustomer.mutate(
-      { kind: recordedKind(kind), channel, toldTo: (channel === "email" ? to : spokeTo).trim() || undefined, subject: channel === "email" ? subject.trim() || undefined : undefined, note: note.trim() || undefined, taskKey, dates: { etaPod: told.eta, etaWarehouse: told.warehouse, plannedDelivery: told.delivery } },
-      { onSuccess: onClose, onError: (err) => setError(apiErrorMessage(err)) },
+      {
+        kind: recordedKind(kind),
+        channel,
+        toldTo: (channel === "email" ? to : spokeTo).trim() || undefined,
+        subject: channel === "email" ? subject.trim() || undefined : undefined,
+        note: note.trim() || undefined,
+        taskKey,
+        dates: { etaPod: told.eta, etaWarehouse: told.warehouse, plannedDelivery: told.delivery },
+        datesInMessage: given.map((key) => SERVER_DATE[key]),
+        seenTold: toldAlready?.id ?? "",
+      },
+      {
+        onSuccess: onClose,
+        onError: (err) => {
+          const already = alreadyToldOf(err);
+          if (already) setRefusedAsTold({ kind, id: already, words: apiErrorMessage(err) });
+          else setError(apiErrorMessage(err));
+        },
+      },
     );
   };
 
@@ -242,15 +272,17 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
               </Button>
             </>
           )}
-          <Button type="primary" loading={tellCustomer.isPending} disabled={!!missingDate} title={missingDate ?? undefined} onClick={markTold}>
-            Mark as told
+          <Button type="primary" loading={tellCustomer.isPending} disabled={!!missingDate || !!notSailed} title={missingDate ?? notSailed ?? undefined} onClick={markTold}>
+            {toldAlready ? "Record again" : "Mark as told"}
           </Button>
         </div>
       }
     >
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
+        {toldAlready && <Alert type="warning" showIcon message={toldAlready.words} />}
         {missingDate && <Alert type="warning" showIcon message={missingDate} />}
+        {notSailed && <Alert type="warning" showIcon message={notSailed} />}
         {movedSince && (
           <Alert
             type="warning"

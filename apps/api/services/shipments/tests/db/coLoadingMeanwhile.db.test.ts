@@ -13,7 +13,7 @@ import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 // goes through - also when the company has no settings row yet. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 
-const USER = randomUUID();
+const USER = { id: randomUUID(), name: "Jana" };
 const newService = async (companyId: string) => {
   const [row] = await db
     .insert(coLoadingServiceTable)
@@ -36,11 +36,11 @@ describe("a service saved over a colleague's change", () => {
     const values = { name: s.name, serviceName: s.serviceName, frequency: s.frequency, direction: s.direction, mode: s.mode, origin: s.origin, destination: s.destination, note: s.note };
     await expect(services.setTransit(s.id, companyId, 25, 3, { transitDays: 20, hubDays: 3 })).rejects.toBeInstanceOf(ChangedMeanwhile);
     await expect(services.setInlandWeight(s.id, companyId, 20000, 18000)).rejects.toBeInstanceOf(ChangedMeanwhile);
-    await expect(services.setMoney(s.id, companyId, { defaultBoxCosts: null, minEarningPerWm: 50 }, "Jana", { defaultBoxCosts: null, minEarningPerWm: 80 })).rejects.toBeInstanceOf(ChangedMeanwhile);
+    await expect(services.setMoney(s.id, companyId, { defaultBoxCosts: null, minEarningPerWm: 50 }, USER, { defaultBoxCosts: null, minEarningPerWm: 80 })).rejects.toBeInstanceOf(ChangedMeanwhile);
     await expect(services.update(s.id, companyId, { ...values, note: "x" }, { expected: { ...values, name: "Old name" } })).rejects.toBeInstanceOf(ChangedMeanwhile);
     expect(await services.get(s.id, companyId)).toMatchObject({ transitDays: 18, inlandWeightKg: null, minEarningPerWm: null, note: "" });
     expect(await services.setInlandWeight(s.id, companyId, 20000, null)).toMatchObject({ inlandWeightKg: 20000 });
-    expect(await services.setMoney(s.id, companyId, { defaultBoxCosts: null, minEarningPerWm: 50 }, "Jana", { defaultBoxCosts: null, minEarningPerWm: null })).toMatchObject({ minEarningPerWm: "50.00" });
+    expect(await services.setMoney(s.id, companyId, { defaultBoxCosts: null, minEarningPerWm: 50 }, USER, { defaultBoxCosts: null, minEarningPerWm: null })).toMatchObject({ minEarningPerWm: "50.00" });
     expect(await services.update(s.id, companyId, { ...values, note: "x" }, { expected: values })).toMatchObject({ note: "x" });
   });
 

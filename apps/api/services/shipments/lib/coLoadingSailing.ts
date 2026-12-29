@@ -4,6 +4,7 @@
 
 import { isRealYmd } from "../../../lib/businessDate";
 import { sailingDetailChanges } from "./coLoadingBoxCosts";
+import { isCancelledStatus } from "./fieldDefaults";
 
 /**
  * The container types a sailing takes: twins of the web's CONTAINER_TYPES (lib/cargo), size by size,
@@ -116,6 +117,14 @@ export const SAILING_STAGE_LABEL: Record<SailingStage, string> = { open: "Open",
 export const isSailingStage = (stage: unknown): stage is SailingStage => typeof stage === "string" && (SAILING_STAGES as readonly string[]).includes(stage);
 /** The sailing has left: its stage says so, whatever its departure date. */
 export const stageHasLeft = (stage: string): boolean => stage === "departed" || stage === "arrived" || stage === "devanned";
+/**
+ * It is late: not set to Departed though its departure date - without one, its cut-off - is before `today` (YYYY-MM-DD).
+ * Late by its cut-off it has not left. The web marks it the same (co-loading/_lib/sailings stageBehind).
+ */
+export const sailingLate = (s: { stage: string; departureDate: string | null; cutoffDate: string | null }, today: string): boolean => {
+  const due = s.departureDate ?? s.cutoffDate;
+  return !stageHasLeft(s.stage) && due !== null && due < today;
+};
 export const LINK_REASON_MAX = 300;
 
 /**
@@ -399,6 +408,8 @@ export function oddInBox(serviceMode: string, shipment: { freightMode: string; l
 export interface ShipmentToLink {
   jobNumber: string;
   serviceName: string;
+  /** Its status: a cancelled one goes on no sailing. */
+  status?: string;
   /** Its mode of transport and load type ("Sea Freight", "Full Load"): what kind of box it belongs in. */
   freightMode?: string;
   loadType?: string;
@@ -411,9 +422,11 @@ export interface ShipmentToLink {
 /**
  * Why a shipment cannot be linked to the sailing, or null when it can: only the service's own
  * shipments (its Service Name, trimmed and in any case), going the service's way (`serviceDirection`,
- * "import" or "export"), and a shipment is on one sailing at a time.
+ * "import" or "export"), not a cancelled one (one cancelled once it is linked stays), and a shipment
+ * is on one sailing at a time.
  */
 export function linkRefusal(shipment: ShipmentToLink, serviceName: string, sailingId: string, serviceMode?: string, serviceDirection?: string): string | null {
+  if (isCancelledStatus(shipment.status)) return `${shipment.jobNumber} is cancelled: a cancelled shipment does not go on a sailing.`;
   // Only the shipments the box is for go in (Council Review 7, K3): another mode of transport, an
   // export in an import box (or the other way round), or a full load or project shipment in a
   // consolidation box, is refused - its own freight is not the box's.

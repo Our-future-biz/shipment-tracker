@@ -13,6 +13,7 @@ vi.mock("../../topics", () => ({ shipmentPartiesChanged: { publish: fake.publish
 
 import { db } from "../../db/db";
 import { partyLinksRepository } from "../../repositories/partyLinks.repository";
+import { shipmentRepository } from "../../repositories/shipment.repository";
 import { partyLinksService } from "../../services/partyLinks.service";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { masterJobTable } from "../../schemas/masterJob.schema";
@@ -24,6 +25,22 @@ import { masterJobTable } from "../../schemas/masterJob.schema";
 const named = (name: string | null) => async () => name;
 const shipmentOf = async (companyId: string, id: string) =>
   (await db.select().from(shipmentTable).where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.id, id))))[0]!;
+
+describe("partyUseOf (what keeps a company from being deleted, fault 217)", () => {
+  it("counts the company's live shipments that name it by its record, and says as what", async () => {
+    const [companyId, customerId] = [randomUUID(), randomUUID()];
+    await db.insert(shipmentTable).values([
+      { companyId, jobNumber: "CZ1", shipperId: customerId, shipper: "Alfa" },
+      { companyId, jobNumber: "CZ2", consigneeId: customerId, consignee: "Alfa", shipperId: customerId, shipper: "Alfa" },
+      { companyId, jobNumber: "CZ3", agentId: customerId, agent: "Alfa", deletedAt: new Date() },
+      { companyId, jobNumber: "CZ4", consignee: "Alfa" },
+      { companyId, jobNumber: "CZ5", customerId, customer: "Alfa" },
+      { companyId: randomUUID(), jobNumber: "CZ1", principalPartyId: customerId, principalParty: "Alfa" },
+    ]);
+    expect(await shipmentRepository.partyUseOf(companyId, customerId)).toEqual({ count: 2, shipper: true, consignee: true, agent: false, principalParty: false });
+    expect(await shipmentRepository.partyUseOf(companyId, randomUUID())).toEqual({ count: 0, shipper: false, consignee: false, agent: false, principalParty: false });
+  });
+});
 
 describe("renameCustomer", () => {
   it("renames the live copies of the customer, in its company only, and leaves updatedAt alone", async () => {

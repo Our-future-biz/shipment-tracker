@@ -47,6 +47,14 @@ describe("a sailing's box for the Loading Planner (Council Outlay 14, C1)", () =
     expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: "1.95" })).lines[0]).toMatchObject({ pieces: 0, weightPerPcKg: 0 });
   });
 
+  it("takes the colli and the weight the shipment has only on its containers from them, as the box counts them (CO31-1525)", () => {
+    const containers = [{ packages: "4", grossWeight: "1200", volume: "3.5" }, { packages: "2", grossWeight: "600", volume: "1" }];
+    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: null, containers })).lines).toEqual([expect.objectContaining({ pieces: 6, weightPerPcKg: 300, lengthCm: 0 })]);
+    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "3", totalWeightTons: null, containers })).lines[0]).toMatchObject({ pieces: 3, weightPerPcKg: 600 });
+    // Its own lines are its cargo: the containers add nothing.
+    expect(planLinesOf(job(1, { cargoDimensions: [row()], containers })).lines).toHaveLength(1);
+  });
+
   it("reads the colli as the box does: 1,200 is one thousand two hundred", () => {
     expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "1,200", totalWeightTons: "6" })).lines[0]).toMatchObject({ pieces: 1200, weightPerPcKg: 5 });
   });

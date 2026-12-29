@@ -33,7 +33,7 @@ import {
   type JobLink,
 } from "../_lib/cargoForm";
 import { CONTAINERS } from "../_lib/containers";
-import { JOB_KIND_LABEL, jobHref, plannerTypeOf } from "../_lib/jobCargo";
+import { JOB_KIND_LABEL, jobHref, nominatedForBox } from "../_lib/jobCargo";
 import { lineColour, planTotals } from "../_lib/loadStats";
 import { planLoad, type LoadPlan } from "../_lib/plan";
 import {
@@ -218,6 +218,11 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
     const unfinished = unplannedCount(job.lines);
     if (unfinished > 0) message.warning(unfinishedJobWords(job.lines, job.kind, job.ref));
   };
+  // Linked anew, from "Plan this box" or from the dialog: a sailing's own container is nominated too, unless the user chose the equipment.
+  const linkJob = (job: PlanJob, loadCargo: boolean) => {
+    takeJob(job, loadCargo);
+    setNominated((current) => nominatedForBox(current, job.box, CONTAINERS));
+  };
 
   // A new plan opened from a job takes that job once, when the page opens. Until it is read, the
   // page says so and the cargo table waits: nothing typed in that moment is lost to it.
@@ -235,10 +240,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
     readJob(startJob)
       .then(
         (found) => {
-          takeJob(found, true);
-          // A sailing's box is planned in the sailing's own container type, where the planner knows it.
-          const type = found.box ? plannerTypeOf(found.box.containerType, CONTAINERS) : null;
-          if (type) setNominated([type]);
+          linkJob(found, true);
         },
         (err) => message.error(err instanceof JobNotFound ? err.message : apiErrorMessage(err)),
       )
@@ -695,7 +697,7 @@ function PlanEditor({ saved, gone }: PlanEditorProps) {
         onAdd={(read) => setLines([...lines.filter((line) => !isBlank(line)), ...read])}
       />
       <PlannerSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      <LinkJobModal open={linking} onClose={() => setLinking(false)} readJob={readJob} onLinked={takeJob} hasCargo={hasCargo} />
+      <LinkJobModal open={linking} onClose={() => setLinking(false)} readJob={readJob} onLinked={linkJob} hasCargo={hasCargo} />
       <ConfirmModal
         open={deleting}
         onClose={() => setDeleting(false)}

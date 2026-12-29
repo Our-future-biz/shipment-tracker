@@ -81,6 +81,18 @@ export function boxCostLeftOutRefusal(sent: readonly { kind: string }[], changed
   return `${lost.join(" and ")} ${lost.length === 1 ? "has an amount and was" : "have amounts and were"} left out. Nothing was saved: send all three costs, and one with no amount to clear it.`;
 }
 
+/** A service's default costs as a sailing's container gets them: only those with an amount, each saying where it comes from. */
+export const serviceDefaultCosts = (defaults: readonly BoxCostLineInput[] | null): BoxCostLineInput[] => (defaults ?? []).filter((d) => d.amount !== null).map((d) => ({ ...d, note: d.note || "Service default" }));
+
+/**
+ * The containers "Edit sailing" adds that get the service's default costs (CO31-0460): none on a sailing that has left,
+ * and not one whose costs are kept from before it was taken off (`withCosts`: the containers with any cost stored).
+ */
+export function containersToDefault(was: number, now: number, withCosts: readonly number[], hasLeft: boolean): number[] {
+  if (hasLeft) return [];
+  return Array.from({ length: Math.max(0, now - was) }, (_, i) => was + 1 + i).filter((n) => !withCosts.includes(n));
+}
+
 /** The most a reason for changing box costs after the sailing left may hold. */
 export const BOX_COST_REASON_MAX = 300;
 

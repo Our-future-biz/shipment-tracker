@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noticeSubject, recordRefusal, rolledRows, sailedRows, type NoticeLink, type ToldNotice } from "../lib/coLoadingNotices";
+import { changedSinceSeen, noticeSubject, notToldCount, recordRefusal, rolledRows, sailedRows, sailingsNowOf, sameThingSince, type NoticeLink, type StandingLink, type ToldNotice } from "../lib/coLoadingNotices";
 
 const at = (iso: string) => new Date(iso);
 const CANCELLED = "Cancelled Shipment";
@@ -66,6 +66,51 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     expect(rolledRows([second], [ofFirst], CANCELLED)[0]!.told).toBeNull();
     // Told of the later move only: they know where the cargo is now, so nothing is left to tell of the first.
     expect(rolledRows([first], [ofSecond], CANCELLED)[0]!.told).toMatchObject({ channel: "phone" });
+  });
+
+  it("lists a shipment moved on again with the sailing it is on now, and to be told again on both sailings' lists (system-31 no. 199)", () => {
+    const secondMove = at("2026-11-23T08:00:00Z");
+    const onNow = { name: "WEEK 1", since: secondMove };
+    const first = link("1", { removedAt: at("2026-11-21T08:00:00Z"), removedReason: "moved", removedNote: "Box full", movedTo: "WEEK 53", onNow });
+    const second = link("1", { linkedAt: at("2026-11-21T08:00:00Z"), removedAt: secondMove, removedReason: "moved", movedTo: "WEEK 1", onNow });
+    const ofFirst = told("1", "2026-11-21T09:00:00Z");
+    const [row] = rolledRows([first], [ofFirst], CANCELLED);
+    expect(row).toMatchObject({ movedTo: "WEEK 1", movedAt: secondMove.toISOString(), reason: "Box full", told: null });
+    expect(noticeSubject("rolled", "WEEK 52", row!)).toBe("Rolled from WEEK 52 to WEEK 1: Box full");
+    // Counted as listed, on either sailing; told since the second move, they are told on both.
+    for (const l of [first, second]) {
+      expect(notToldCount([l], { sailed: [], rolled: [ofFirst] }, false, CANCELLED)).toBe(1);
+      expect(notToldCount([l], { sailed: [], rolled: [ofFirst, told("1", "2026-11-23T09:00:00Z")] }, false, CANCELLED)).toBe(0);
+    }
+    // Moved once: told since that move, as before.
+    expect(rolledRows([link("1", { removedAt: secondMove, removedReason: "moved", movedTo: "WEEK 1", onNow })], [told("1", "2026-11-23T08:30:00Z")], CANCELLED)[0]!.told).not.toBeNull();
+    // On no sailing now: where it went from here, told since then.
+    expect(rolledRows([{ ...first, onNow: undefined }], [ofFirst], CANCELLED)[0]).toMatchObject({ movedTo: "WEEK 53", told: { byName: "Jana" } });
+  });
+
+  it("reads where a shipment is now, and since when, from its links", () => {
+    const standing = (sailingId: string, linkedAt: string, removedAt: string | null, movedToSailingId: string | null): StandingLink => ({ shipmentId: "1", sailingId, linkedAt: at(linkedAt), removedAt: removedAt ? at(removedAt) : null, movedToSailingId, vessel: `WEEK ${sailingId}`, voyage: "" });
+    const [a, b, c] = [standing("A", "2026-11-20T08:00:00Z", "2026-11-21T08:00:00Z", "B"), standing("B", "2026-11-21T08:00:01Z", "2026-11-23T08:00:00Z", "C"), standing("C", "2026-11-23T08:00:01Z", null, null)];
+    expect(sailingsNowOf([c, a, b])).toEqual(new Map([["1", { name: "WEEK C", since: b.removedAt }]]));
+    // Taken off by hand and linked by hand to another sailing than its last move went to: since that link.
+    expect(sailingsNowOf([a, c]).get("1")!.since).toEqual(c.linkedAt);
+    // Moved, then on none.
+    expect(sailingsNowOf([a]).size).toBe(0);
+    expect(sameThingSince("rolled", [a, b, c])).toEqual(b.removedAt);
+    expect(sameThingSince("rolled", [a])).toEqual(a.removedAt);
+    expect(sameThingSince("rolled", [c])).toBeNull();
+    expect(sameThingSince("sailed", [a, b, c])).toEqual(c.linkedAt);
+    expect(sameThingSince("sailed", [a])).toBeNull();
+  });
+
+  it("refuses a recording judged on a list that is out of date, naming who told the customer and when (system-31 no. 192, 199)", () => {
+    const sailed = sailedRows([link("1"), link("2")], [told("1", "2026-11-23T09:00:00Z")], CANCELLED);
+    expect(changedSinceSeen(["1", "2"], sailed, "sailed", [{ shipmentId: "1" }, { shipmentId: "2" }])).toBe("The customer was told already. CZ1: Jana, 23.11.2026 10:00. Nothing was recorded: record it again if you told them once more.");
+    expect(changedSinceSeen(["1", "2"], sailed, "sailed", [{ shipmentId: "1", toldAt: "2026-11-23T09:00:00.000Z" }, { shipmentId: "2" }])).toBeNull();
+    const rolled = rolledRows([link("1", { removedAt: at("2026-11-21T08:00:00Z"), removedReason: "moved", movedTo: "WEEK 53" })], [told("1", "2026-11-22T09:00:00Z")], CANCELLED);
+    expect(changedSinceSeen(["1"], rolled, "rolled", [{ shipmentId: "1", movedAt: "2026-11-20T08:00:00.000Z" }])).toBe("CZ1: moved on again since the list was read. Nothing was recorded: read the list again.");
+    // Told of the same roll meanwhile: not refused here, it gets no second notice.
+    expect(changedSinceSeen(["1"], rolled, "rolled", [{ shipmentId: "1", movedAt: "2026-11-21T08:00:00.000Z" }])).toBeNull();
   });
 
   it("records only shipments that are on the list", () => {

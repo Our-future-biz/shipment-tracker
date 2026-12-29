@@ -2,8 +2,8 @@
 // shipments against what its container type takes, by volume and by weight. Pure: the service reads
 // the sailing and its shipments, this works the figures out.
 //
-// A shipment's figures are the ones its own page shows (dimensionFiguresFilled: its cargo dimension
-// lines, a figure they lack from its typed totals). A cancelled shipment stays listed and is not
+// A shipment's figures are boxFigures: its cargo dimension lines, a figure they lack from its typed
+// totals, and one it has in neither from its container rows. A cancelled shipment stays listed and is not
 // counted. A shipment without a weight or a volume counts as zero and is named, and so is one with a
 // cargo line lacking it and no typed total (its other lines count): a total with gaps says so. Over
 // the limit is a state to show, never an error.
@@ -12,8 +12,9 @@ import { sinceLinked } from "./coLoadingCargoChange";
 import { loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
 import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow } from "../interfaces/interfaces";
-import { NOT_STACKABLE } from "./cargoProjection";
-import { dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
+import { cargoNum } from "../../../lib/cargoVolume";
+import { cargoTotals, NOT_STACKABLE } from "./cargoProjection";
+import { chargeKindOf, dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
 
 /** A meter turns "nearly full" from this share of its limit (decision D9: as Warehouse and Trucking). */
 export const NEARLY_FULL_PCT = 90;
@@ -47,6 +48,34 @@ export interface BoxShipment {
   totalWeightTons: string | null;
   totalVolumeCbm: string | null;
   cargoDimensions: { pieces: string; lengthCm: string; widthCm: string; heightCm: string; weightPerPcKg: string; volumePerPcM3: string | null; stackable: string; adrUn?: string | null; adrClass?: string | null; adrPackingGroup?: string | null; adrLimitedQuantity?: boolean; packageType?: string }[];
+  /** The shipment's own rows of the containers it is in, its Master Job's among them: each says what of this shipment is in it. */
+  containers?: { packages: string; grossWeight: string; volume: string }[];
+  freightMode?: string;
+}
+
+/**
+ * What a shipment counts in its box, the one rule of every box figure (owner's decision, 29 Dec 2026, CO31-1525): its own
+ * cargo first - its cargo dimension lines, a figure they lack from its typed totals - and a figure it has in neither from its
+ * container rows together, added up as a Master Job taken off leaves them on the shipment (lib/masterJobSync keptCargo): the
+ * box says the same before and after. Never both, so nothing counts twice. `partial`: the figures a part of the cargo lacks,
+ * a container row without one included. An air shipment's container rows say nothing of its cargo (18 Nov 2026).
+ */
+export function boxFigures(s: Pick<BoxShipment, "pcs" | "totalWeightTons" | "totalVolumeCbm" | "cargoDimensions" | "containers" | "freightMode">): { colli: number; weightKg: number; volumeCbm: number; partial: { weight: boolean; volume: boolean } } {
+  const own = { pcs: s.pcs, totalWeightTons: s.totalWeightTons, totalVolumeCbm: s.totalVolumeCbm, cargoDimensions: s.cargoDimensions };
+  const figures = dimensionFiguresFilled(own);
+  const partial = dimensionFiguresPartial(own);
+  const containers = chargeKindOf(s.freightMode, "") === "air" ? [] : (s.containers ?? []);
+  const theirs = cargoTotals(containers.map((c) => ({ ...c, teu: "", type: "", packageType: "" })), [], []);
+  const lacks = (key: "grossWeight" | "volume") => containers.some((c) => !(cargoNum(c[key]) > 0));
+  return {
+    colli: figures.colli || theirs.pcs,
+    weightKg: figures.weightKg || theirs.grossWeight,
+    volumeCbm: figures.volumeCbm || theirs.volume,
+    partial: {
+      weight: figures.weightKg > 0 ? partial.weight : lacks("grossWeight"),
+      volume: figures.volumeCbm > 0 ? partial.volume : lacks("volume"),
+    },
+  };
 }
 
 /**
@@ -95,6 +124,8 @@ export interface BoxPlanning {
   inlandWeightKg: number | null;
   /** How many containers the sailing has: `capacity` is already theirs together (lib/containerCapacity capacityOf). */
   containers: number;
+  /** The share and the inland weight are those the sailing left with, not today's. */
+  asItLeft?: boolean;
 }
 
 /** Whether a row is dangerous cargo in the box or meant for it: counted, and not Short-shipped (owner's decision, 29 Dec 2026). */
@@ -113,8 +144,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
   const weightLimit = capacity ? (inlandKg ?? capacity.standardKg) : null;
 
   const rows: BoxUtilizationRow[] = shipments.map((s) => {
-    const figures = dimensionFiguresFilled(s);
-    const partial = dimensionFiguresPartial(s);
+    const { partial, ...figures } = boxFigures(s);
     const counted = !s.cancelled;
     const weightKg = round(figures.weightKg, 1);
     const volumeCbm = round(figures.volumeCbm, 3);
@@ -166,7 +196,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
 
   return {
     containerType,
-    capacity: capacity ? { ...capacity, inlandKg, planningPct: planning.planningPct, containers: planning.containers } : null,
+    capacity: capacity ? { ...capacity, inlandKg, planningPct: planning.planningPct, containers: planning.containers, ...(planning.asItLeft ? { asItLeft: true } : {}) } : null,
     volume,
     weight,
     fullPct,

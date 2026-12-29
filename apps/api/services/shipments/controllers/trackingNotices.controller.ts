@@ -36,6 +36,10 @@ interface CustomerNoticeRecordRequest {
   taskKey?: string;
   /** The dates the message gave (YYYY-MM-DD, null for none); left out: the job's dates as they stand. */
   dates?: { etaPod: string | null; etaWarehouse: string | null; plannedDelivery: string | null };
+  /** Which of those dates were in the message, for the customer's Communication log: "etaPod", "etaWarehouse", "plannedDelivery"; left out: all of them. */
+  datesInMessage?: ("etaPod" | "etaWarehouse" | "plannedDelivery")[];
+  /** The id of the notice the person was shown as telling the customer the same already, "" for none: another one by now refuses it (aborted, with `alreadyTold`). Left out: nothing is asked. */
+  seenTold?: string;
 }
 
 // Somebody says the customer was told, with a copy of the dates told. Open to any user:

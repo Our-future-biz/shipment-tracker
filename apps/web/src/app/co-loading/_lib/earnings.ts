@@ -224,6 +224,7 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   // A change of the sailing itself that moves the box costs.
   if (c.kind === "containers") return `Number of containers: ${c.oldAmount ?? "—"} → ${c.newAmount ?? "—"}`;
   if (c.kind === "departure") return `Departure date: ${c.oldNote ? formatDate(c.oldNote) : "none"} → ${c.newNote ? formatDate(c.newNote) : "none"}`;
+  if (c.kind === "costs_checked") return `Box costs checked for the departure date ${c.newNote ? formatDate(c.newNote) : "none"} and left as they are`;
   if (c.kind === "cutoff") return `Cut-off: ${c.oldNote ? formatDate(c.oldNote) : "none"} → ${c.newNote ? formatDate(c.newNote) : "none"}`;
   // What the sailing's own history keeps in the same record (Council Outlay 14, C3 and C5).
   if (c.kind === "stage") return `Stage: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
@@ -355,13 +356,16 @@ export function trendWords(t: { sailings: readonly unknown[]; averageFillPct: nu
  * when, and from which day to which - from the day the costs were entered for, whatever the number of moves (CO31-2171).
  * Anyone may move the date, and the box costs are valued at its day's rates - so the managers are told here, where they
  * look at the money. Null when the date was not moved since the costs were set or is back on that day, or when no cost
- * was ever set by a person: a service's defaults, written when the sailing was made, are nobody's (CO31-2214).
+ * was ever set by a person: a service's defaults, written when the sailing was made, are nobody's (CO31-2214). A manager's
+ * "Costs checked" counts as setting them for the date they were checked for (owner's decision, 29 Dec 2026).
  */
 export function departureMovedSinceCosts(changes: readonly BoxCostChange[]): { by: string; at: string; from: string; to: string } | null {
   // A box cost's change is one of a container (1 and up); the sailing's own changes carry container 0.
   const lastCost = changes.filter((c) => c.containerNo > 0 && !c.serviceDefault).reduce<string | null>((latest, c) => (latest === null || c.changedAt > latest ? c.changedAt : latest), null);
   if (lastCost === null) return null;
-  const moves = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > lastCost).sort((a, b) => a.changedAt.localeCompare(b.changedAt));
+  const lastCheck = changes.filter((c) => c.kind === "costs_checked").reduce((latest, c) => (c.changedAt > latest ? c.changedAt : latest), "");
+  const since = lastCheck > lastCost ? lastCheck : lastCost;
+  const moves = changes.filter((c) => c.containerNo === 0 && c.kind === "departure" && c.changedAt > since).sort((a, b) => a.changedAt.localeCompare(b.changedAt));
   const [first, last] = [moves[0], moves.at(-1)];
   if (!first || !last || first.oldNote === last.newNote) return null;
   return { by: last.changedByName, at: last.changedAt, from: first.oldNote, to: last.newNote };

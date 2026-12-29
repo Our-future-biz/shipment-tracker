@@ -2,6 +2,7 @@
 // Outlay 8, D10, D12, D13). The app can't send e-mail: the user's own mail program or phone does,
 // and their word that it went is what is recorded. Pure, so it is unit-tested.
 
+import { businessDay, businessTime } from "../../../lib/businessDate";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import type { ShipmentCustomerNoticeRecord } from "../schemas/shipmentCustomerNotice.schema";
 
@@ -85,6 +86,15 @@ export function toldDifferences(notice: Pick<ShipmentCustomerNoticeRecord, "etaP
 }
 
 const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+
+/** When the customer was told, on the company's clock: "22.11.2026 10:00". */
+export const toldWhen = (at: Date): string => `${czDay(businessDay(at))} ${businessTime(at)}`;
+
+/** Only the dates that were in the message (`inMessage`); left out, all of them, as before the screen said which. */
+export function datesInMessageOf(dates: NoticeDates, inMessage?: readonly (keyof NoticeDates)[]): NoticeDates {
+  const told = (key: keyof NoticeDates) => (!inMessage || inMessage.includes(key) ? dates[key] : null);
+  return { etaPod: told("etaPod"), etaWarehouse: told("etaWarehouse"), plannedDelivery: told("plannedDelivery") };
+}
 
 /** The line a notice leaves in the Customer Database's Communication log. */
 export function communicationLogText(

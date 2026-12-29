@@ -2,6 +2,8 @@
 export interface CustomerUses {
   /** Live shipments of the customer. */
   shipments: number;
+  /** Live shipments that name it as another party by its record, and as what ("Shipper"). */
+  asParty?: { count: number; roles: string[] };
   /** Sales quotes still in play: not won, lost, replaced or expired. */
   openQuotes: number;
   /** Issued invoices billed to it with something left to pay (Finance → Accounts Receivable). */
@@ -21,7 +23,7 @@ export interface CustomerUses {
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * Why the customer can't be deleted yet - its live shipments, open quotes and open trips in Trucking would
+ * Why the customer can't be deleted yet - its live shipments (or those it is another party of), open quotes and open trips in Trucking would
  * name a deleted company, an unpaid invoice (issued, or typed by hand) is still to be collected from it, a
  * supplier or haulier invoice of it is still to be paid or turned down, and its work done in Trucking is still to be invoiced (its invoice could not
  * be entered for a deleted haulier) - with what to do instead; null when nothing holds it. Declining a new
@@ -34,6 +36,8 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses, a
     held.push(counted(uses.shipments, "shipment", "shipments"));
     todo.push(`give ${uses.shipments === 1 ? "the shipment" : "the shipments"} another customer`);
   }
+  const party = uses.asParty?.count ? `is ${uses.asParty.roles.join(" or ")} on ${counted(uses.asParty.count, "shipment", "shipments")}` : "";
+  if (party) todo.push(`name another company as ${uses.asParty!.roles.join(" or ")} there`);
   if (uses.openQuotes > 0) {
     held.push(counted(uses.openQuotes, "open quote", "open quotes"));
     todo.push(`mark ${uses.openQuotes === 1 ? "the quote" : "the quotes"} Lost`);
@@ -49,8 +53,8 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses, a
   const owed = uses.haulierInvoices > 0 ? `has ${counted(uses.haulierInvoices, "haulier invoice", "haulier invoices")} not paid or rejected in Trucking` : "";
   const toInvoice =
     uses.haulierNotInvoiced > 0 ? `has ${counted(uses.haulierNotInvoiced, "trip", "trips")} done in Trucking whose haulier invoice is not entered yet` : "";
-  if (!held.length && !owes && !owesTyped && !payable && !owed && !toInvoice) return null;
-  const why = [held.length ? `has ${held.join(" and ")}` : "", owes, owesTyped, payable, owed, toInvoice].filter(Boolean).join(" and ");
+  if (!held.length && !party && !owes && !owesTyped && !payable && !owed && !toInvoice) return null;
+  const why = [held.length ? `has ${held.join(" and ")}` : "", party, owes, owesTyped, payable, owed, toInvoice].filter(Boolean).join(" and ");
   const other = action === "declined" ? "approve it instead" : "set it Inactive instead";
   const instead = todo.length ? `${other}, or first ${todo.join(" and ")}` : other;
   return `${companyName} can't be ${action} while it ${why}: ${instead}`;

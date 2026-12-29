@@ -420,6 +420,13 @@ export interface CustomerRef {
   label: CustomerLabel;
 }
 
+/** A company a name typed by hand reads as: by its name now, or by one it had before it was renamed. */
+export interface NamedCustomerRef {
+  id: string;
+  companyName: string;
+  formerNames: string[];
+}
+
 /** A contact person as another service links to it. */
 export interface CustomerContactRef {
   id: string;

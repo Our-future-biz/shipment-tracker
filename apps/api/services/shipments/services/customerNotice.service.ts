@@ -2,7 +2,12 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { assertMaxChars } from "../../../lib/textLength";
-import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesToTell, isNoticeChannel, isNoticeDay, isNoticeKind, noteTypeOf, type NoticeChannel, type NoticeDates, type NoticeKind } from "../lib/customerNotice";
+import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesInMessageOf, datesToTell, isNoticeChannel, isNoticeDay, isNoticeKind, noteTypeOf, toldWhen, type NoticeChannel, type NoticeDates, type NoticeKind } from "../lib/customerNotice";
+import { isSailingNoticeKind, sameThingSince } from "../lib/coLoadingNotices";
+import { stageHasLeft } from "../lib/coLoadingSailing";
+import { userNameOf } from "../lib/userName";
+import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
+import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
@@ -19,6 +24,10 @@ export interface CustomerNoticeInput {
   taskKey?: string;
   /** The dates the message gave, as the person had them before them; left out: the job's dates now. */
   dates?: NoticeDates;
+  /** Which of those dates were in the message, for the Communication log; left out: all of them. */
+  datesInMessage?: (keyof NoticeDates)[];
+  /** The notice the person was shown as telling the same already, "" for none: another one by now refuses it. Left out: nothing is asked. */
+  seenTold?: string;
 }
 
 class CustomerNoticeService {
@@ -45,7 +54,8 @@ class CustomerNoticeService {
     assertMaxChars(note, 1000, "The note");
     const dates = input.dates ?? datesToTell(shipment);
     if (Object.values(dates).some((day) => day !== null && !isNoticeDay(day))) throw APIError.invalidArgument("A date told to the customer is no date");
-    const row = await shipmentCustomerNoticeRepository.createForCompany(companyId, {
+    if (input.kind === "sailed") await this.assertSailed(shipmentId, companyId);
+    const notice = {
       shipmentId,
       kind: input.kind,
       channel: input.channel,
@@ -56,11 +66,36 @@ class CustomerNoticeService {
       etaWarehouse: dates.etaWarehouse,
       plannedDelivery: dates.plannedDelivery,
       toldById: userId,
-    });
+    };
+    const row = input.seenTold === undefined ? await shipmentCustomerNoticeRepository.createForCompany(companyId, notice) : await this.writeUnlessTold(companyId, { ...notice, kind: input.kind }, input.seenTold);
     const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
     if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
-    const logged = await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, dates);
+    const logged = await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, datesInMessageOf(dates, input.datesInMessage));
     return logged ? row : { ...row, notLogged: shipment.jobNumber || "A shipment with no number yet" };
+  }
+
+  // Nobody is told that a sailing has sailed before it has, as on the sailing's own Customers to tell (coLoadingNotices.service). On no sailing, there is no stage to go by.
+  private async assertSailed(shipmentId: string, companyId: string): Promise<void> {
+    const sailing = await coLoadingSailingRepository.sailingOfShipment(shipmentId, companyId);
+    if (!sailing || stageHasLeft(sailing.stage)) return;
+    throw APIError.failedPrecondition(`This shipment is on ${[sailing.vessel, sailing.voyage].filter(Boolean).join(" ")}, which is not set to Departed yet: set the sailing's stage first.`);
+  }
+
+  /**
+   * Writes the notice, or refuses it saying who told the customer the same already and when: of the same kind and - for
+   * "sailed" and "rolled" - since the shipment is on its sailing, or since its last move (lib/coLoadingNotices
+   * sameThingSince), of any other kind with the same dates. The refusal names that notice (`alreadyTold`); recorded again with it as `seenTold`, it is written.
+   */
+  private async writeUnlessTold(companyId: string, notice: Parameters<typeof shipmentCustomerNoticeRepository.createUnlessTold>[1] & { kind: NoticeKind }, seenTold: string): Promise<ShipmentCustomerNoticeRecord> {
+    const since = isSailingNoticeKind(notice.kind) ? sameThingSince(notice.kind, await coLoadingLogRepository.standingLinks([notice.shipmentId], companyId)) : null;
+    const written = await shipmentCustomerNoticeRepository.createUnlessTold(companyId, notice, since, seenTold, !isSailingNoticeKind(notice.kind));
+    if (!written) throw APIError.notFound("Shipment not found");
+    if ("row" in written) return written.row;
+    const { told } = written;
+    const by = told.toldById ? await userNameOf(told.toldById).catch(() => "") : "";
+    throw APIError.aborted(
+      `${by || "Somebody"} already told the customer this (${NOTICE_KINDS[notice.kind]}) on ${toldWhen(told.createdAt)}. Nothing was recorded now: record it again if you told them once more.`,
+    ).withDetails({ alreadyTold: { id: told.id } });
   }
 
   // Sales' "Last contact" becomes true for what matters to them (D13). The notice stands either way:

@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { requireRole } from "../../../lib/rbac";
-import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
+import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney, ServiceTrend } from "../interfaces/interfaces";
 import type { ServiceFillers } from "../lib/coLoadingFillers";
 import type { ServiceMonths } from "../lib/coLoadingMonths";
 import { coLoadingSailingService } from "../services/coLoadingSailing.service";
@@ -62,7 +62,8 @@ interface CoLoadingServiceUpdateRequest extends CoLoadingServiceCreateRequest {
 export const coLoadingServiceUpdate = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id" },
   async ({ id, expected, ...req }: CoLoadingServiceUpdateRequest): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await service.update(id, req, managers().companyID, expected) };
+    const actor = managers();
+    return { service: await service.update(id, req, actor.companyID, expected, actor.userID) };
   },
 );
 
@@ -75,7 +76,24 @@ export const coLoadingSettingsGet = api(
   },
 );
 
-// A manager sets the planning share (50 to 100 percent); the boxes still to come are measured by it.
+// Who changed the settings, what and when, the latest first. For everyone, as the settings are.
+export const coLoadingSettingsHistory = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/settings/history" },
+  async (): Promise<{ data: CoLoadingHistoryEntry[] }> => {
+    return { data: await service.settingsHistory(getAuthData()!.companyID) };
+  },
+);
+
+// Who closed, reopened or edited the service, or removed a sailing from it, and when, the latest first. For everyone.
+export const coLoadingServiceHistory = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/history" },
+  async ({ id }: { id: string }): Promise<{ data: CoLoadingHistoryEntry[] }> => {
+    const { companyID, role } = getAuthData()!;
+    return { data: await service.history(id, companyID, role) };
+  },
+);
+
+// A manager sets the planning share (50 to 100 percent); the boxes still to come, and those that have not left, are measured by it.
 // `expected`, here and on every save below: what the dialog showed when it opened; a save over a colleague's change since then is refused.
 export const coLoadingSettingsSet = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/settings" },
@@ -161,7 +179,8 @@ export const coLoadingServiceFillers = api(
 export const coLoadingServiceTransit = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/transit" },
   async ({ id, transitDays, hubDays, expected }: { id: string; transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await service.setTransit(id, transitDays, hubDays, managers().companyID, expected) };
+    const actor = managers();
+    return { service: await service.setTransit(id, transitDays, hubDays, actor.companyID, expected, actor.userID) };
   },
 );
 
@@ -169,7 +188,8 @@ export const coLoadingServiceTransit = api(
 export const coLoadingServiceInlandWeight = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/inland-weight" },
   async ({ id, inlandWeightKg, expected }: { id: string; inlandWeightKg: number | null; expected?: number | null }): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await coLoadingSailingService.setInlandWeight(id, inlandWeightKg, managers().companyID, expected) };
+    const actor = managers();
+    return { service: await coLoadingSailingService.setInlandWeight(id, inlandWeightKg, actor.companyID, expected, actor.userID) };
   },
 );
 
@@ -185,6 +205,6 @@ export const coLoadingServiceClose = api(
 export const coLoadingServiceReopen = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/reopen" },
   async ({ id }: { id: string }): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await service.reopen(id, managers().companyID) };
+    return { service: await service.reopen(id, managers()) };
   },
 );

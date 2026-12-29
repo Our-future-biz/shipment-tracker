@@ -2,18 +2,19 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
-import { Spin } from "antd";
+import { Button, Spin } from "antd";
 import { WarningOutlined } from "@ant-design/icons";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { KPI_GRID_CLASS, KpiTile, profitTone } from "@/components/KpiTile";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useSailingBoxCostChanges, useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useSailingBoxCostChanges, useSailingCostsChecked, useSailingEarnings, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate, businessDateTime } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { boxCurrency, boxPerWmOf, earnedPerWm, sellRestOf, sellRestWords } from "../_lib/sellRest";
 import { WhatIfCard } from "./WhatIfCard";
+import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { tableFreightTons } from "../_lib/boxUtilization";
 import { floorWords,
@@ -64,6 +65,17 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
   const [open, setOpen] = useState(false);
   const { changes, isLoading, isError, error } = useSailingBoxCostChanges(sailingId, true);
   const moved = departureMovedSinceCosts(changes);
+  const checked = useSailingCostsChecked(sailingId);
+  const message = useMessages();
+  // For the date the note names: one moved again meanwhile is refused, and the note is read again.
+  const confirmChecked = async (departureDate: string | null) => {
+    try {
+      await checked.mutateAsync({ departureDate });
+      message.success("Box costs checked: they stay as they are");
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+  };
   return (
     <div className="border-t border-slate-100 px-4 py-3">
       {/* Not read, nothing is known of a moved date: said, never left out as if it had not moved. */}
@@ -73,9 +85,14 @@ function BoxCostChanges({ sailingId, several }: { sailingId: string; several: bo
         </p>
       )}
       {moved && (
-        <p className="m-0 mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
-          The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {businessDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates; check them.
-        </p>
+        <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+          <span className="min-w-0 flex-1 basis-72">
+          The departure date was moved{moved.by ? ` by ${moved.by}` : ""} on {businessDateTime(moved.at)}, after the box costs were set: {moved.from ? formatDate(moved.from) : "none"} → {moved.to ? formatDate(moved.to) : "none"}. The costs are valued at the new day&apos;s rates: change them, or say they are checked and stay as they are.
+          </span>
+          <Button size="small" loading={checked.isPending} onClick={() => void confirmChecked(moved.to || null)}>
+            Costs checked
+          </Button>
+        </div>
       )}
       <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-medium`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {open ? "Hide the record of changes" : "Show the record of changes"}

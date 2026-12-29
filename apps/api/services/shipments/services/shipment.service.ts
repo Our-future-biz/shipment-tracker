@@ -100,6 +100,7 @@ import {
   warehouseDatesRefusal,
 } from "../lib/shipmentEditRule";
 import { dangerousFromAdr, normalizeCargoDimensions, normalizeStops } from "../lib/roadFreight";
+import { goodsCompleted, type CargoLinesSave } from "../lib/coLoadingDangerousDetails";
 import { detailRowChanges, type DetailRowLists } from "../lib/detailRowsAudit";
 import { isConsigneeChange, partyContact, partyStop, stopKeys, type Party } from "../lib/partyAddress";
 import { AGENT_CONTACT, CONSIGNEE_CONTACT, CUSTOMER_PIC, SHIPPER_CONTACT, linkContact, type ContactMode } from "../lib/contactLinks";
@@ -2048,6 +2049,8 @@ class ShipmentService {
     const officeChangedBy = movesOffice ? ((await userNamesOf([userId])).get(userId) ?? "") : "";
 
     let pushesOwed = false;
+    // The cargo lines before and after, when this write filled in the UN number and class of dangerous goods (cargoChanged).
+    let detailsFilled: CargoLinesSave | undefined;
     const inTurn = async (tx: Tx): Promise<ShipmentRecord | null> => {
       // Its Load Type or Freight Mode, judged above against the master job it was on and that one's shipments: again
       // under the locks, as another shipment may have been put on it - or this one on another - meanwhile (MJ30-1462).
@@ -2119,9 +2122,12 @@ class ShipmentService {
       if (hasDetailRows(rows)) {
         const listsBefore = await this.detailRowLists(tx, id, companyId);
         await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true);
-        for (const change of detailRowChanges(listsBefore, await this.detailRowLists(tx, id, companyId))) {
+        const listsAfter = await this.detailRowLists(tx, id, companyId);
+        for (const change of detailRowChanges(listsBefore, listsAfter)) {
           await audit(change.field, change.oldValue, change.newValue);
         }
+        const cargoLines = { before: listsBefore.cargoDimensions, after: listsAfter.cargoDimensions };
+        if (goodsCompleted(cargoLines).length > 0) detailsFilled = cargoLines;
       }
       await this.writeTrackingFacts(tx, existing, shipmentData, userId, role !== undefined, origin);
       if (Object.keys(shipmentData).length === 0) return null;
@@ -2186,7 +2192,7 @@ class ShipmentService {
       const countsAgain = isCancelledStatus(existing.status) && !!updated && !isCancelledStatus(updated.status);
       // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4),
       // and so is a shipment that turned dangerous goods after it was linked (Owl Council 2, C10). Never throws.
-      if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId, ...(countsAgain ? [true] : []));
+      if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId, ...((detailsFilled ? [countsAgain, detailsFilled] : countsAgain ? [true] : []) as [boolean?, CargoLinesSave?]));
     };
     return {
       write: async (tx) => {
@@ -2254,6 +2260,14 @@ class ShipmentService {
   /** How many live shipments the customer has: what is not an id names no customer. */
   async countOfCustomer(companyId: string, customerId: string): Promise<number> {
     return isUuid(customerId) ? shipmentRepository.countOfCustomer(companyId, customerId) : 0;
+  }
+
+  /** How many live shipments name the company as a party beside their Customer, and as what, as the shipment's page words it. */
+  async partyUseOf(companyId: string, customerId: string): Promise<{ count: number; roles: string[] }> {
+    if (!isUuid(customerId)) return { count: 0, roles: [] };
+    const use = await shipmentRepository.partyUseOf(companyId, customerId);
+    const roles = [use.shipper && "Shipper", use.consignee && "Consignee", use.agent && "Agent", use.principalParty && "Principal Party"];
+    return { count: use.count, roles: roles.filter((r) => typeof r === "string") };
   }
 
   /** The quote references of the live shipments whose job number contains the text (the Quotes list's Shipment filter). */

@@ -140,6 +140,25 @@ describe("recording that a sailing's customers were told", () => {
     await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email" }, USER)).rejects.toMatchObject({ code: "not_found", message: "A ticked shipment was not found: nothing was recorded. Read the list again." });
   });
 
+  it("with what the list showed, records Sailed again only for somebody who saw who told the customer last (system-31 no. 192)", async () => {
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "sailed" ? [{ id: "n-1", shipmentId: A, createdAt: new Date("2026-11-23T09:00:00Z"), toldById: "u-1", channel: "email" }] : []));
+    const again = (seen?: { shipmentId: string; toldAt?: string }[]) => service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "phone", seen }, USER);
+    await expect(again([{ shipmentId: A }])).rejects.toMatchObject({ code: "aborted", message: "The customer was told already. CZLCL1: Jana Nová, 23.11.2026 10:00. Nothing was recorded: record it again if you told them once more." });
+    expect(notices.createForShipments).not.toHaveBeenCalled();
+    expect((await again([{ shipmentId: A, toldAt: "2026-11-23T09:00:00.000Z" }])).recorded).toBe(1);
+    // A caller that does not send it records as before.
+    expect((await again()).recorded).toBe(1);
+  });
+
+  it("records a customer told of the first move as told of the second, with the sailing the shipment is on now (system-31 no. 199)", async () => {
+    const onNow = { name: "WEEK 1", since: new Date("2026-11-24T08:00:00Z") };
+    logRepo.noticeLinks.mockResolvedValue([link(B, "CZLCL2", { removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", removedNote: "", movedToVessel: "WEEK 52", movedToVoyage: "", onNow })]);
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "rolled" ? [{ id: "n-1", shipmentId: B, createdAt: new Date("2026-11-22T09:00:00Z"), toldById: null, channel: "email" }] : []));
+    expect((await service.list(SAILING, COMPANY)).rolled[0]).toMatchObject({ movedTo: "WEEK 1", told: null });
+    await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER);
+    expect(notices.createForShipments).toHaveBeenCalledWith(COMPANY, [expect.objectContaining({ subject: "Rolled from MSC Anna 445W to WEEK 1" })], new Map([[B, "n-1"]]));
+  });
+
   it("is not found for another company's sailing", async () => {
     sailings.get.mockResolvedValue(null);
     await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email" }, USER)).rejects.toMatchObject({ code: "not_found" });

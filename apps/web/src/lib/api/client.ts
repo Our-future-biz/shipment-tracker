@@ -3598,6 +3598,7 @@ export namespace shipments {
             this.coLoadingSailingProfits = this.coLoadingSailingProfits.bind(this)
             this.coLoadingSailingBoxCostChanges = this.coLoadingSailingBoxCostChanges.bind(this)
             this.coLoadingSailingBoxCostsSave = this.coLoadingSailingBoxCostsSave.bind(this)
+            this.coLoadingSailingCostsChecked = this.coLoadingSailingCostsChecked.bind(this)
             this.coLoadingSailingInvoicesIn = this.coLoadingSailingInvoicesIn.bind(this)
             this.coLoadingSailingDetails = this.coLoadingSailingDetails.bind(this)
             this.coLoadingSailingStage = this.coLoadingSailingStage.bind(this)
@@ -3630,6 +3631,8 @@ export namespace shipments {
             this.coLoadingSettingsSet = this.coLoadingSettingsSet.bind(this)
             this.coLoadingWarehouseStates = this.coLoadingWarehouseStates.bind(this)
             this.coLoadingSettingsChecklist = this.coLoadingSettingsChecklist.bind(this)
+            this.coLoadingSettingsHistory = this.coLoadingSettingsHistory.bind(this)
+            this.coLoadingServiceHistory = this.coLoadingServiceHistory.bind(this)
             this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
@@ -4007,6 +4010,13 @@ export namespace shipments {
         }
 
         /**
+         * A manager checked the box costs after the departure date was moved, and they stay as they are; `departureDate` as shown.
+         */
+        public async coLoadingSailingCostsChecked(id: string, params: { departureDate: string | null }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/costs-checked`, JSON.stringify(params))
+        }
+
+        /**
          * A manager's "All invoices are in" of one box cost (Review 2 money M2): `confirmed` ticks it, false takes it back; `invoiced` is what its invoices came to as shown. Answers the cost as it now stands.
          */
         public async coLoadingSailingInvoicesIn(id: string, params: { kind: string; confirmed: boolean; invoiced: { currency: string; amount: number }[] }): Promise<interfaces.BoxCostBooking> {
@@ -4347,6 +4357,22 @@ export namespace shipments {
         }
 
         /**
+         * Who changed the settings, what and when, the latest first.
+         */
+        public async coLoadingSettingsHistory(): Promise<{ data: interfaces.CoLoadingHistoryEntry[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/settings/history`)
+            return await resp.json() as { data: interfaces.CoLoadingHistoryEntry[] }
+        }
+
+        /**
+         * Who closed, reopened or edited the service, or removed a sailing from it, and when, the latest first.
+         */
+        public async coLoadingServiceHistory(id: string): Promise<{ data: interfaces.CoLoadingHistoryEntry[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/history`)
+            return await resp.json() as { data: interfaces.CoLoadingHistoryEntry[] }
+        }
+
+        /**
          * A manager sets the steps of the sailings' checklist, for "import" or for "export" services.
          */
         public async coLoadingSettingsChecklist(params: { direction: string; steps: string[]; expected?: string[] }): Promise<interfaces.CoLoadingSettings> {
@@ -4421,7 +4447,7 @@ export namespace shipments {
         /**
          * Records that these shipments' customers were told, one customer notice on each shipment.
          */
-        public async coLoadingSailingNoticesRecord(id: string, params: { kind: string; shipmentIds: string[]; channel: string; note?: string }): Promise<interfaces.SailingCustomerNotices> {
+        public async coLoadingSailingNoticesRecord(id: string, params: { kind: string; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }): Promise<interfaces.SailingCustomerNotices> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/customer-notices`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingCustomerNotices
         }
@@ -11005,6 +11031,16 @@ export namespace controllers {
             etaWarehouse: string | null
             plannedDelivery: string | null
         }
+
+        /**
+         * Which of those dates were in the message, for the customer's Communication log: "etaPod", "etaWarehouse", "plannedDelivery"; left out: all of them.
+         */
+        datesInMessage?: ("etaPod" | "etaWarehouse" | "plannedDelivery")[]
+
+        /**
+         * The id of the notice the person was shown as telling the customer the same already, "" for none: another one by now refuses it (aborted, with `alreadyTold`). Left out: nothing is asked.
+         */
+        seenTold?: string
     }
 
     export interface CustomerRestoreResponse {
@@ -19147,6 +19183,22 @@ export namespace interfaces {
     }
 
     /**
+     * One kept change of a service or of the settings, in words.
+     */
+    export interface CoLoadingHistoryEntry {
+        id: string
+        /**
+         * When, ISO.
+         */
+        at: string
+        /**
+         * Who, as named then; "" when not known.
+         */
+        by: string
+        text: string
+    }
+
+    /**
      * One kept change of a box cost.
      */
     export interface BoxCostChange {
@@ -19158,7 +19210,7 @@ export namespace interfaces {
         /**
          * A box cost, or a change of the sailing that moves them: "containers" (numbers in the amounts) or "departure" (dates in the notes).
          */
-        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in"
+        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked"
         oldAmount: number | null
         oldCurrency: string
         oldNote: string
@@ -19531,6 +19583,10 @@ export namespace interfaces {
              * How many containers the figures above are added up over.
              */
             containers: number
+            /**
+             * The sailing has left: the share and the inland weight are those it left with, not today's. Left out before.
+             */
+            asItLeft?: boolean
         } | null
         /**
          * null where the type has no volume (reefers, flat racks) or no capacity at all.
@@ -19668,8 +19724,8 @@ export namespace interfaces {
      */
     export interface CoLoadingBoard {
         /**
-         * With them the slipped ones: a departure date in the last 60 days passed while the stage still says Open or
-         * Closed for cargo.
+         * With them the slipped ones: a departure date - without one, a cut-off - in the last 60 days passed while the
+         * stage still says Open or Closed for cargo.
          */
         sailings: CoLoadingBoardSailing[]
 
@@ -19680,8 +19736,8 @@ export namespace interfaces {
         onTheWater: CoLoadingBoardSailing[]
         services: CoLoadingBoardService[]
         /**
-         * The services with sailings whose departure date passed more than 60 days ago while their stage still says Open
-         * or Closed for cargo: counted, not listed. Left out by an older API.
+         * The services with sailings whose departure date - without one, their cut-off - passed more than 60 days ago
+         * while their stage still says Open or Closed for cargo: counted, not listed. Left out by an older API.
          */
         slippedBefore?: { serviceId: string; sailings: number }[]
     }
@@ -20053,7 +20109,8 @@ export namespace interfaces {
         checklistExport: string[]
 
         /**
-         * The day the waiting lists count from, YYYY-MM-DD: a shipment made before it waits for no box. Null while none is set.
+         * The day the waiting lists count from, YYYY-MM-DD: a shipment made before it waits for no box, unless it was taken
+         * off a sailing. Null while none is set.
          */
         waitingFrom: string | null
     }

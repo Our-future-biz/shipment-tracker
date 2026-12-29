@@ -15,6 +15,7 @@ import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailin
 // another's, and a service's defaults that lock nothing until a person changes them (Council
 // Outlay 14, B4). Runs only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 
+const NOBODY = { id: null, name: "" };
 const JANA = { id: randomUUID(), name: "Jana Nová" };
 const EVA = { id: randomUUID(), name: "Eva Malá" };
 const line = (kind: string, amount: number | null, currency = "EUR", note = "") => ({ kind, amount, currency, note });
@@ -145,7 +146,7 @@ describe("a container's box costs, saved", () => {
     expect(seen).toEqual([]);
     let held: number[] | null = null;
     await expect(
-      coLoadingSailingRepository.removeJudged(s.id, companyId, (_linked, costed) => {
+      coLoadingSailingRepository.removeJudged(s.id, companyId, NOBODY, (_linked, costed) => {
         held = costed;
         throw new Error("kept");
       }),
@@ -200,5 +201,32 @@ describe("a container's box costs, saved", () => {
       [0, "containers", "2.00", "1.00", "", "Eva Malá"],
       [0, "departure", null, null, "2026-11-20", "Eva Malá"],
     ]);
+  });
+
+  it("are the service's defaults on a container added in Edit sailing, never over kept ones nor once it has left (CO31-0460)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    const edit = (containerCount: number) =>
+      coLoadingSailingRepository.setDetailsRecorded(s.id, companyId, { containerCount, cutoffDate: null }, EVA, (now) => ({ facts: { vessel: now.vessel, voyage: now.voyage, pol: now.pol, pod: now.pod, hub: now.hub, containerType: now.containerType }, changes: [] }), null, {
+        lines: [line("ocean", 2100, "USD", "Service default")],
+        by: { id: null, name: "Service default" },
+      });
+    await repo.save(s.id, companyId, 1, three(1000), [], JANA);
+    await edit(2);
+    expect(await stored(s.id, companyId)).toEqual([
+      [1, "ocean", "1000.00", "USD", "Jana Nová"],
+      [2, "ocean", "2100.00", "USD", "Service default"],
+    ]);
+    expect((await recordOf(s.id, companyId)).filter((c) => c.containerNo === 2).map((c) => [c.kind, c.oldAmount, c.newAmount, c.newNote, c.changedById, c.changedByName])).toEqual([["ocean", null, "2100.00", "Service default", null, "Service default"]]);
+    // Nobody set them: they lock nothing.
+    expect(await repo.costedContainers(s.id, companyId)).toEqual([1]);
+    // Changed by a person, taken off and put back: container 2 keeps what it had, container 3 is new.
+    await repo.save(s.id, companyId, 2, three(1800), null, JANA);
+    await edit(1);
+    await edit(3);
+    expect((await stored(s.id, companyId)).map((r) => [r[0], r[2]]).sort()).toEqual([[1, "1000.00"], [2, "1800.00"], [3, "2100.00"]]);
+    await db.update(sailings).set({ stage: "departed" }).where(eq(sailings.id, s.id));
+    await edit(4);
+    expect((await stored(s.id, companyId)).some((r) => r[0] === 4)).toBe(false);
   });
 });

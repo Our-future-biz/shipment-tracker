@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { factToKeep, noticeNotLoggedWords } from "./useShipmentTracking";
+import { APIError, ErrCode } from "@/lib/api";
+import { alreadyToldOf, factToKeep, noticeNotLoggedWords } from "./useShipmentTracking";
+
+describe("a customer told the same already (system-31 no. 192)", () => {
+  it("gives the notice the recording was refused for, and none for another refusal", () => {
+    const refusal = (code: ErrCode, details?: unknown) => new APIError(409, { code, message: "x", details } as never);
+    expect(alreadyToldOf(refusal(ErrCode.Aborted, { alreadyTold: { id: "n1" } }))).toBe("n1");
+    expect(alreadyToldOf(refusal(ErrCode.Aborted))).toBeNull();
+    expect(alreadyToldOf(refusal(ErrCode.FailedPrecondition, { alreadyTold: { id: "n1" } }))).toBeNull();
+    expect(alreadyToldOf(new Error("offline"))).toBeNull();
+  });
+});
 
 describe("a customer told whose Communication log did not answer (Co-Loading fault 39)", () => {
   it("is said with the job, and nothing is said when the log got it", () => {

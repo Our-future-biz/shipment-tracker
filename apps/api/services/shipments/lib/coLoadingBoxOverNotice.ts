@@ -50,7 +50,8 @@ const DANGEROUS_STEP: Record<"open" | "closed" | "left", string> = {
  * it. Tags the same people as a box over its limit - the shipment's Person in Charge and Holiday
  * Cover and whoever made the sailing, never the one who made the change. Worded by the sailing's
  * stage: there is no "before it is closed" for a box already closed or on the water, and once it has
- * sailed the company's managers are tagged too (Test Council S1-11).
+ * sailed the company's managers are tagged too (Test Council S1-11). `completed`: the second message,
+ * once a half-filled line has its UN number and class (lib/coLoadingDangerousDetails, which reads both lines back).
  */
 export function dangerousSinceLinkedNotice(
   shipment: { jobNumber: string; personInCharge: string; holidayCover: string },
@@ -59,6 +60,7 @@ export function dangerousSinceLinkedNotice(
   adr: readonly string[],
   authorId: string,
   managers: readonly CompanyUser[] = [],
+  completed = false,
 ): { message: string; tagged: CompanyUser[] } {
   const tagged: CompanyUser[] = [];
   const add = (user: CompanyUser | null | undefined) => {
@@ -69,7 +71,9 @@ export function dangerousSinceLinkedNotice(
   const stage = sailing.stage === "departed" || sailing.stage === "arrived" || sailing.stage === "devanned" ? "left" : sailing.stage === "closed" ? "closed" : "open";
   if (stage === "left") for (const manager of managers) add(manager);
   const lines = [
-    `${shipment.jobNumber || "This shipment"} is now dangerous goods${adr.length ? ` (${adr.join(", ")})` : ""}. It was not when it was linked to Co-Loading sailing ${sailing.name}.`,
+    completed
+      ? `${shipment.jobNumber || "This shipment"}: the details of its dangerous goods (${adr.join(", ")}) are filled in now. It is on Co-Loading sailing ${sailing.name}.`
+      : `${shipment.jobNumber || "This shipment"} is now dangerous goods${adr.length ? ` (${adr.join(", ")})` : ""}. It was not when it was linked to Co-Loading sailing ${sailing.name}.`,
     DANGEROUS_STEP[stage],
   ];
   if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));

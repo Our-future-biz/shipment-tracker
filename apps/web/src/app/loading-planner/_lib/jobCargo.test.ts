@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { CONTAINERS } from "./containers";
-import { jobHref, linesFromQuote, linesFromSailing, linesFromShipment, plannerTypeOf } from "./jobCargo";
+import { jobHref, linesFromQuote, linesFromSailing, linesFromShipment, nominatedForBox, plannerTypeOf } from "./jobCargo";
 
 const line = (over: Partial<interfaces.SailingPlanLine> = {}): interfaces.SailingPlanLine => ({
   packageType: "Pallet",
@@ -47,6 +47,16 @@ describe("a sailing's box as planner cargo (Council Outlay 14, C1)", () => {
   it("finds the planner's container type by the sailing's, and none for a type it has no sizes for", () => {
     expect(plannerTypeOf("40' HC", CONTAINERS)).toBe(CONTAINERS.find((c) => c.name === "40' HC")?.id);
     expect(plannerTypeOf("no such box", CONTAINERS)).toBeNull();
+  });
+
+  it("nominates the sailing's container for a plan linked to it, unless the user chose the equipment (CO31-1980)", () => {
+    const hc = CONTAINERS.find((c) => c.name === "40' HC")!.id;
+    expect(nominatedForBox(null, box, CONTAINERS)).toEqual([hc]);
+    expect(nominatedForBox([], box, CONTAINERS)).toEqual([hc]);
+    expect(nominatedForBox(["own"], box, CONTAINERS)).toEqual(["own"]);
+    // A shipment or a quote, or a type the planner has no sizes for, changes nothing.
+    expect(nominatedForBox(null, undefined, CONTAINERS)).toBeNull();
+    expect(nominatedForBox(null, { containerType: "no such box" }, CONTAINERS)).toBeNull();
   });
 
   it("opens a linked sailing on its own page", () => {

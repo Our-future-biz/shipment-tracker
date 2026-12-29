@@ -39,7 +39,7 @@ const usersList = vi.hoisted(() => vi.fn(async (): Promise<{ users: { id: string
 const departmentList = vi.hoisted(() => vi.fn(async (): Promise<{ departments: { id: string; name: string }[] }> => ({ departments: [] })));
 // What the shipments, quotes and invoicing services count of a customer before it is deleted.
 const uses = vi.hoisted(() => ({
-  shipments: vi.fn(async () => ({ count: 0 })),
+  shipments: vi.fn(async (): Promise<{ count: number; asParty?: { count: number; roles: string[] } }> => ({ count: 0 })),
   openQuotes: vi.fn(async () => ({ count: 0 })),
   unpaidInvoices: vi.fn(async () => ({ count: 0 })),
   // Accounts Payable: its supplier invoices not paid and not refused
@@ -560,6 +560,16 @@ describe("deleting a customer that shipments or quotes still name", () => {
     expect(uses.openQuotes).toHaveBeenCalledWith({ customerId: "c1" });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
     expect(publishOwed).not.toHaveBeenCalled();
+  });
+
+  it("is refused while it is only the Consignee of a live shipment (fault 217)", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live());
+    uses.shipments.mockResolvedValueOnce({ count: 0, asParty: { count: 1, roles: ["Consignee"] } });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Alfa s.r.o. can't be deleted while it is Consignee on 1 shipment: set it Inactive instead, or first name another company as Consignee there",
+    });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });
 
   it("is refused, not done on a guess, when the shipments or the quotes can't be asked", async () => {

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { datesToTell } from "../lib/customerNotice";
@@ -69,6 +69,34 @@ class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
       const byId = new Map(shipments.map((s) => [s.id, s]));
       await tx.insert(t).values(toWrite.map((n) => ({ ...n, companyId, ...datesToTell(byId.get(n.shipmentId)!) })));
       return toWrite;
+    });
+  }
+
+  /**
+   * Writes one notice unless its customer was told the same already: a notice of its kind made since `since` (null: ever)
+   * whose latest is not the one the person was shown (`seenId`, "" for none). The shipment's row is locked first, as in
+   * createForShipments, so of two recordings at one moment the second sees the first. The notice written, or the one
+   * found (`told`) with nothing written; null when the shipment is not found. With `byDates`, a latest one that told other
+   * dates is not the same: a new ETA is news again.
+   */
+  async createUnlessTold(companyId: string, notice: Omit<NewShipmentCustomerNoticeRecord, "companyId">, since: Date | null, seenId: string, byDates = false): Promise<{ row: ShipmentCustomerNoticeRecord } | { told: ShipmentCustomerNoticeRecord } | null> {
+    return this.db.transaction(async (tx) => {
+      const [shipment] = await tx
+        .select({ id: shipmentTable.id })
+        .from(shipmentTable)
+        .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.id, notice.shipmentId), isNull(shipmentTable.deletedAt)))
+        .for("update");
+      if (!shipment) return null;
+      const [told] = await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.shipmentId, notice.shipmentId), eq(t.kind, notice.kind), isNull(t.deletedAt), since ? gte(t.createdAt, since) : undefined))
+        .orderBy(desc(t.createdAt), desc(t.id))
+        .limit(1);
+      const news = byDates && told && (["etaPod", "etaWarehouse", "plannedDelivery"] as const).some((key) => told[key] !== (notice[key] ?? null));
+      if (told && !news && told.id !== seenId) return { told };
+      const [row] = await tx.insert(t).values({ ...notice, companyId }).returning();
+      return { row: row! };
     });
   }
 

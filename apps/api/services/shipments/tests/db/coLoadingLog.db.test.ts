@@ -7,6 +7,7 @@ import { coLoadingLogRepository as repo, NoteChangedMeanwhile } from "../../repo
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 
 // The SQL a sailing's checklist, hand-over note and history rely on (migration 0105), against the
@@ -15,6 +16,7 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 // customer notices and the history are read from. Every row belongs to the test's own company. Runs
 // only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 
+const NOBODY = { id: null, name: "" };
 const JANA = { id: randomUUID(), name: "Jana Nová" };
 const EVA = { id: randomUUID(), name: "Eva Malá" };
 
@@ -66,7 +68,7 @@ describe("a sailing's checklist", () => {
     await repo.setTick(s.id, companyId, "Pre-alert", true, JANA);
     expect(await repo.setTick(s.id, randomUUID(), "Pre-alert", false, JANA)).toBe(false);
     expect(await repo.ticks(s.id, companyId)).toHaveLength(1);
-    await coLoadingSailingRepository.removeJudged(s.id, companyId, () => undefined);
+    await coLoadingSailingRepository.removeJudged(s.id, companyId, NOBODY, () => undefined);
     expect(await repo.setTick(s.id, companyId, "Booking confirmed", true, JANA)).toBe(false);
   });
 });
@@ -127,6 +129,24 @@ describe("what a sailing's customer notices and history are read from", () => {
       ["CZLCL3", "shipment_deleted", "Jana Nová"],
     ]);
     expect(await repo.historyLinks(x.id, randomUUID())).toEqual([]);
+  });
+
+  it("gives a shipment moved on again the sailing it is on now, on both sailings it left, and none once it is taken off (system-31 no. 199)", async () => {
+    const companyId = randomUUID();
+    const [x, y, z] = [await newSailing(companyId), await newSailing(companyId, { vessel: "WEEK 53" }), await newSailing(companyId, { vessel: "WEEK 1" })];
+    const a = await newShipment(companyId, "CZLCL1");
+    await coLoadingSailingRepository.link(x.id, [a.id], companyId, JANA, open);
+    await coLoadingSailingRepository.move(x.id, y.id, a.id, companyId, EVA, "Box full", open);
+    expect((await repo.noticeLinks(x.id, companyId))[0]!.onNow?.name).toBe("WEEK 53");
+    await coLoadingSailingRepository.move(y.id, z.id, a.id, companyId, EVA, "Box full", open);
+    const [first] = await repo.noticeLinks(x.id, companyId);
+    const [second] = await repo.noticeLinks(y.id, companyId);
+    expect(first).toMatchObject({ movedToVessel: "WEEK 53", onNow: { name: "WEEK 1", since: second!.removedAt } });
+    expect((await repo.noticeLinksOf([x.id, y.id, z.id], companyId)).map((l) => l.onNow?.name).sort()).toEqual(["WEEK 1", "WEEK 1", undefined]);
+    expect(await repo.standingLinks([a.id], companyId)).toHaveLength(3);
+    expect(await repo.standingLinks([a.id], randomUUID())).toEqual([]);
+    await db.update(links).set({ deletedAt: new Date(), removedReason: "removed" }).where(eq(links.sailingId, z.id));
+    expect((await repo.noticeLinks(x.id, companyId))[0]).not.toHaveProperty("onNow");
   });
 
   it("gives the history the changes of the sailing itself, never a container's box costs", async () => {

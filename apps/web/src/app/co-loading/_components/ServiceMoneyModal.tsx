@@ -138,7 +138,7 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
             </div>
           ))}
           <span className={HINT}>
-            A new sailing gets these on each of its containers, as estimates to correct on its Earnings tab. Leave the amounts empty for none. Sailings that exist keep their own costs.
+            A new sailing gets these on each of its containers, and so does a container added in Edit sailing, as estimates to correct on its Earnings tab. Leave the amounts empty for none. Costs that sailings already have stay as they are.
           </span>
         </div>
         <label className="flex flex-col gap-1.5 border-t border-slate-100 pt-4">

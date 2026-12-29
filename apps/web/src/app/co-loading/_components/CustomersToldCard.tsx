@@ -10,7 +10,7 @@ import type { interfaces } from "@/lib/api/client";
 import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { notLoggedWords, notToldOf, recordedWords, toTell } from "../_lib/sailingLog";
+import { notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -33,11 +33,19 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
 
   // One recording at a time: a double click is one, said once (COL-1952). A ref, as `isPending` only follows a render later.
   const sending = useRef(false);
+  // A customer told it sailed already is told again only on a second click, once who told them and when is said. A roll told already is not recorded again.
+  const [asked, setAsked] = useState(false);
+  const toldAgain = kind === "sailed" ? toldAgainWords(rows, ticked) : null;
+  const tick = (next: (now: string[]) => string[]) => {
+    setTicked(next);
+    setAsked(false);
+  };
   const save = async () => {
     if (sending.current) return;
+    if (toldAgain && !asked) return setAsked(true);
     sending.current = true;
     try {
-      const answer = await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined });
+      const answer = await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined, seen: seenOf(rows, ticked) });
       // What the server wrote, not what was ticked: a customer told of a roll already gets no second notice.
       const { done, already } = recordedWords(ticked.length, answer.recorded ?? ticked.length);
       if (done) message.success(done);
@@ -45,11 +53,13 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
       // Recorded, but not in the customer's Communication log: said, never passed off as done (COL-2785).
       const notLogged = notLoggedWords(answer.notLogged);
       if (notLogged) message.warning(notLogged);
-      setTicked([]);
+      tick(() => []);
       // A note that was written nowhere stays in its box.
       if (done) setNote("");
     } catch (err) {
       message.error(apiErrorMessage(err));
+      // Told by somebody meanwhile: the list is read again and says who below, so the next click is the second one.
+      setAsked(true);
     } finally {
       sending.current = false;
     }
@@ -64,9 +74,14 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
         <Select aria-label="How the customers were told" className="w-[140px]" value={channel} onChange={setChannel} options={CHANNELS} />
         <Input aria-label="Note for the record" className="!w-[260px]" maxLength={500} placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <Button type="primary" disabled={ticked.length === 0} loading={record.isPending} onClick={save}>
-          Record as told
+          {asked && toldAgain ? "Record again" : "Record as told"}
         </Button>
       </div>
+      {asked && toldAgain && (
+        <p className="m-0 px-4 pb-2.5 text-[13px] text-amber-700" role="alert">
+          {toldAgain}
+        </p>
+      )}
       <div className="overflow-x-auto px-4 pb-3">
         <table className="w-full min-w-[760px] border-collapse">
           <thead>
@@ -77,7 +92,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
                   checked={allOpenTicked}
                   indeterminate={ticked.length > 0 && !allOpenTicked}
                   disabled={open.length === 0}
-                  onChange={(e) => setTicked(e.target.checked ? open.map((r) => r.shipmentId) : [])}
+                  onChange={(e) => tick(() => (e.target.checked ? open.map((r) => r.shipmentId) : []))}
                 />
               </th>
               <th className={`${TH} w-[180px]`}>Internal Reference</th>
@@ -92,7 +107,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
               return (
                 <tr key={r.shipmentId} className={isTicked ? "bg-indigo-50/60" : ""}>
                   <td className={TD}>
-                    <Checkbox aria-label={`Tick ${r.jobNumber}`} checked={isTicked} onChange={(e) => setTicked((now) => (e.target.checked ? [...now, r.shipmentId] : now.filter((id) => id !== r.shipmentId)))} />
+                    <Checkbox aria-label={`Tick ${r.jobNumber}`} checked={isTicked} onChange={(e) => tick((now) => (e.target.checked ? [...now, r.shipmentId] : now.filter((id) => id !== r.shipmentId)))} />
                   </td>
                   <td className={TD}>
                     <Link href={`/shipments/${r.shipmentId}`} className={`${REF} ${LINK} font-semibold`}>

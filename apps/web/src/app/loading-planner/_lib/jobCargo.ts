@@ -138,6 +138,15 @@ export function linesFromSailing(box: interfaces.SailingPlanCargo, newId: () => 
 export const plannerTypeOf = (containerType: string, types: readonly { id: string; name: string }[]): string | null => types.find((t) => t.name === containerType.trim())?.id ?? null;
 
 /**
+ * The equipment of a plan linked to a job: a sailing's box is planned in the sailing's own container type, where the
+ * planner knows it. Types the user nominated stay as they are; any other job leaves the equipment alone.
+ */
+export function nominatedForBox(nominated: string[] | null, box: { containerType: string } | undefined, types: readonly { id: string; name: string }[]): string[] | null {
+  const type = box && !nominated?.length ? plannerTypeOf(box.containerType, types) : null;
+  return type ? [type] : nominated;
+}
+
+/**
  * Where a linked job opens. A sailing's page stands under its service; the page reads the sailing
  * by its own id, so the service's place in the address may be a dash.
  */

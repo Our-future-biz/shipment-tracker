@@ -73,6 +73,9 @@ describe("the notice of a void", () => {
     expect(voidNoticeTitle("The shipment is not changed back — its plate number was (or is being) set from this stamp. Check it in Shipments and correct it if needed.")).toBe("Shipment may need correcting");
     expect(voidNoticeTitle("The void does not take this back: the release on prepayment recorded from this stamp stays in its history and on its Tracking tab.")).toBe("Shipment may need correcting");
   });
+  it("names the master job when the seal of a voided close stayed on it", () => {
+    expect(voidNoticeTitle("The seal S1 was not taken off the master job: the master job could not be reached — clear it on the master job's container line by hand.", true)).toBe("Master job's seal may need correcting");
+  });
   it("files the new history lines under the shipment", () => {
     for (const kind of ["shipmentDayTakeBack", "shipmentDayKept", "shipmentOwnerChanged"]) expect(categoryOf(kind)).toBe("shipment");
   });

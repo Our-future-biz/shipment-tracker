@@ -71,6 +71,13 @@
       "when": 1798540167603,
       "tag": "0009_narrow_avengers",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798545353760,
+      "tag": "0010_overrated_valeria_richards",
+      "breakpoints": true
     }
   ]
 }

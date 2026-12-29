@@ -9,12 +9,14 @@ import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as costs 
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
+import { containerTable } from "../../schemas/container.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { masterJobTable } from "../../schemas/masterJob.schema";
 import { coLoadingSettingRepository } from "../../repositories/coLoadingSetting.repository";
 import { coLoadingLogRepository } from "../../repositories/coLoadingLog.repository";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
+import { shipmentCommentRepository } from "../../repositories/shipmentComment.repository";
 
 // The SQL a sailing's box and Edit sailing rely on (migrations 0098-0110), against the shipments
 // database: linking all or none under the one live link per shipment, a move that says where the
@@ -24,6 +26,7 @@ import { shipmentRepository } from "../../repositories/shipment.repository";
 // shipments and the one sailing per Master Job. Every row belongs to the test's own company. Runs
 // only under `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 
+const NOBODY = { id: null, name: "" };
 const JANA = { id: randomUUID(), name: "Jana Nová" };
 const EVA = { id: randomUUID(), name: "Eva Malá" };
 // A link or a move judged as on an open sailing: its links keep no reason.
@@ -81,7 +84,7 @@ describe("linking shipments to a sailing", () => {
     const [companyId, other] = [randomUUID(), randomUUID()];
     const x = await newSailing(companyId);
     expect(await repo.link(x.id, [randomUUID()], other, JANA, open)).toBe("gone");
-    await repo.removeJudged(x.id, companyId, () => undefined);
+    await repo.removeJudged(x.id, companyId, NOBODY, () => undefined);
     expect(await repo.link(x.id, [randomUUID()], companyId, JANA, open)).toBe("gone");
     expect(await linksOf(companyId)).toEqual([]);
     expect(await linksOf(other)).toEqual([]);
@@ -113,7 +116,7 @@ describe("linking shipments to a sailing", () => {
     // A link holds the sailing's lock (for share) while it writes; the removal waits, then counts the shipment.
     await db.transaction(async (tx) => {
       await tx.select({ id: sailings.id }).from(sailings).where(eq(sailings.id, x.id)).for("share");
-      removing = repo.removeJudged(x.id, companyId, (linked) => {
+      removing = repo.removeJudged(x.id, companyId, NOBODY, (linked) => {
         seen = linked;
         if (linked > 0) throw new Error("holds a shipment");
       });
@@ -190,7 +193,7 @@ describe("moving a shipment to another sailing", () => {
     expect((await live(companyId))[0]).toEqual([y.id, shipment]);
     expect((await linksOf(companyId)).find((l) => l.deletedAt === null)).toMatchObject({ linkedNote: "Box full" });
     const z = await newSailing(companyId);
-    await repo.removeJudged(z.id, companyId, () => undefined);
+    await repo.removeJudged(z.id, companyId, NOBODY, () => undefined);
     await expect(repo.move(y.id, z.id, shipment, companyId, EVA, "again", judge)).rejects.toThrow("no target");
     expect(seen).toEqual([[x.id, "closed"], [y.id, null]]);
     expect(await live(companyId)).toEqual([[y.id, shipment]]);
@@ -355,16 +358,16 @@ describe("removing a sailing, and the sailings still to come (Council Outlay 14)
       seen = [linked, costed];
       throw new Error("refused");
     };
-    await expect(repo.removeJudged(s.id, companyId, refuse)).rejects.toThrow("refused");
+    await expect(repo.removeJudged(s.id, companyId, NOBODY, refuse)).rejects.toThrow("refused");
     expect(seen).toEqual([0, []]);
     expect((await sailingRow(s.id)).deletedAt).toBeNull();
     // Another company removes nothing of this one's.
-    expect(await repo.removeJudged(s.id, randomUUID(), () => undefined)).toBe(false);
-    expect(await repo.removeJudged(s.id, companyId, () => undefined)).toBe(true);
+    expect(await repo.removeJudged(s.id, randomUUID(), NOBODY, () => undefined)).toBe(false);
+    expect(await repo.removeJudged(s.id, companyId, NOBODY, () => undefined)).toBe(true);
     expect((await sailingRow(s.id)).deletedAt).not.toBeNull();
     expect(await repo.get(s.id, companyId)).toBeNull();
     // Gone once: a second removal finds nothing.
-    expect(await repo.removeJudged(s.id, companyId, () => undefined)).toBe(false);
+    expect(await repo.removeJudged(s.id, companyId, NOBODY, () => undefined)).toBe(false);
   });
 
   it("tells the judge how many of the linked shipments are cancelled", async () => {
@@ -374,7 +377,7 @@ describe("removing a sailing, and the sailings still to come (Council Outlay 14)
     await repo.link(s.id, [going.id, cancelled.id], companyId, JANA, open);
     let seen: number[] = [];
     await expect(
-      repo.removeJudged(s.id, companyId, (linked, _costed, _mcz, cancelledShipments) => {
+      repo.removeJudged(s.id, companyId, NOBODY, (linked, _costed, _mcz, cancelledShipments) => {
         seen = [linked, cancelledShipments];
         throw new Error("refused");
       }),
@@ -391,9 +394,9 @@ describe("removing a sailing, and the sailings still to come (Council Outlay 14)
       seen.push(mcz);
       throw new Error("refused");
     };
-    await expect(repo.removeJudged(s.id, companyId, refuse)).rejects.toThrow("refused");
+    await expect(repo.removeJudged(s.id, companyId, NOBODY, refuse)).rejects.toThrow("refused");
     await db.update(masterJobTable).set({ deletedAt: new Date() }).where(eq(masterJobTable.id, masterJob!.id));
-    await expect(repo.removeJudged(s.id, companyId, refuse)).rejects.toThrow("refused");
+    await expect(repo.removeJudged(s.id, companyId, NOBODY, refuse)).rejects.toThrow("refused");
     expect(seen).toEqual(["MCZLCL00000021", null]);
   });
 
@@ -473,20 +476,31 @@ describe("the shipments waiting for a box (Council Outlay 14, A6)", () => {
     const waits = await newShipment(companyId, kind);
     const departed = await newShipment(companyId, { ...kind, actualDeparture: "2026-11-01" });
     const old = await newShipment(companyId, { ...kind, createdAt: new Date("2026-09-30T10:00:00Z") });
+    // Cancelled: neither waiting nor offered to link (CO31-1364).
+    await newShipment(companyId, { ...kind, status: "Cancelled Shipment" });
     const count = async () => (await repo.waitingByKind(companyId)).reduce((n, w) => n + Number(w.shipments), 0);
     const listed = async (sailing: string) => (await shipmentRepository.listFiltered(companyId, { sailing, limit: 50, offset: 0, sortDirection: "desc" })).data.map((r) => r.id).sort();
     // No day set: everything not yet departed waits, an old job too.
     expect(await count()).toBe(2);
     expect(await listed("waiting")).toEqual([waits.id, old.id].sort());
-    // "none" still offers all three to link by hand.
+    // "none" still offers those three to link by hand.
     expect(await listed("none")).toEqual([waits.id, departed.id, old.id].sort());
-    await coLoadingSettingRepository.saveWaitingFrom(companyId, "2026-10-01", JANA.id, 85);
+    await coLoadingSettingRepository.saveWaitingFrom(companyId, "2026-10-01", JANA, 85);
     expect(await count()).toBe(1);
     expect(await listed("waiting")).toEqual([waits.id]);
-    // Another company's day does not reach this one's shipments.
-    await coLoadingSettingRepository.saveWaitingFrom(randomUUID(), "2030-01-01", JANA.id, 85);
+    // One made before the day that was on a sailing and was taken off it waits again; on the sailing it does not (CO31-0285).
+    const rolled = await newShipment(companyId, { ...kind, createdAt: new Date("2026-09-30T10:00:00Z") });
+    const sailing = await newSailing(companyId);
+    await repo.link(sailing.id, [rolled.id], companyId, JANA, open);
     expect(await count()).toBe(1);
-    await coLoadingSettingRepository.saveWaitingFrom(companyId, null, JANA.id, 85);
+    await repo.unlink(sailing.id, rolled.id, companyId, JANA);
+    expect(await count()).toBe(2);
+    expect(await listed("waiting")).toEqual([waits.id, rolled.id].sort());
+    await db.update(shipmentTable).set({ deletedAt: new Date() }).where(eq(shipmentTable.id, rolled.id));
+    // Another company's day does not reach this one's shipments.
+    await coLoadingSettingRepository.saveWaitingFrom(randomUUID(), "2030-01-01", JANA, 85);
+    expect(await count()).toBe(1);
+    await coLoadingSettingRepository.saveWaitingFrom(companyId, null, JANA, 85);
     expect(await count()).toBe(2);
   });
 });
@@ -571,7 +585,7 @@ describe("a sailing's Master Job (Council Outlay 14, C2)", () => {
     const other = randomUUID();
     const s3 = await newSailing(other);
     expect(await repo.setMasterJobJudged(s3.id, other, EVA, async () => undefined, async () => masterJob)).toEqual(masterJob);
-    await repo.removeJudged(s1.id, companyId, () => undefined);
+    await repo.removeJudged(s1.id, companyId, NOBODY, () => undefined);
     expect(await repo.setMasterJobJudged(s2.id, companyId, EVA, async () => undefined, async () => masterJob)).toEqual(masterJob);
   });
 });
@@ -728,9 +742,22 @@ describe("what really sailed: the marks, the reason of a removal and Edit sailin
     expect(await repo.claimDangerousNotice(x.id, plain, randomUUID())).toBe(false);
     expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(true);
     expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(false);
+    expect(await repo.dangerousToldAt(x.id, plain, companyId)).toBeInstanceOf(Date);
+    expect(await repo.dangerousToldAt(x.id, plain, randomUUID())).toBeNull();
     // The line could not be written: the claim is given back for the next change.
     await repo.unclaimDangerousNotice(x.id, plain, companyId);
+    expect(await repo.dangerousToldAt(x.id, plain, companyId)).toBeNull();
     expect(await repo.claimDangerousNotice(x.id, plain, companyId)).toBe(true);
+  });
+
+  it("writes a chat line that is not said yet once, of two at one moment too (CO31-3177)", async () => {
+    const companyId = randomUUID();
+    const shipment = await newShipment(companyId);
+    const since = new Date(Date.now() - 5_000);
+    const say = (company: string) => shipmentCommentRepository.createUnless(company, { shipmentId: shipment.id, authorId: JANA.id, message: "dangerous goods", mentionedUserIds: [] }, since, (messages) => messages.includes("dangerous goods"));
+    expect((await Promise.all([say(companyId), say(companyId)])).sort()).toEqual([false, true]);
+    expect(await say(companyId)).toBe(false);
+    expect((await shipmentCommentRepository.listByShipmentId(shipment.id, companyId)).map((c) => c.message)).toEqual(["dangerous goods"]);
   });
 
   it("reads the mark and the day-of-linking dangerous goods with the box's shipments, and the mark with the customers to tell", async () => {
@@ -741,6 +768,22 @@ describe("what really sailed: the marks, the reason of a removal and Edit sailin
     await repo.rememberLinked(x.id, companyId, [{ shipmentId: a.id, weightKg: 100, volumeCbm: 1, dangerous: false }]);
     await repo.setLoadStates(x.id, [a.id], companyId, "loaded", EVA);
     expect(await repo.boxShipments(x.id, companyId)).toEqual([expect.objectContaining({ id: a.id, loadState: "loaded", dangerousAtLink: false })]);
+  });
+
+  it("reads each shipment's own live container rows with the box's shipments, for cargo written only there (CO31-1525)", async () => {
+    const companyId = randomUUID();
+    const x = await newSailing(companyId);
+    const [a, b] = [await newShipment(companyId), await newShipment(companyId)];
+    await repo.link(x.id, [a.id, b.id], companyId, JANA, open);
+    const row = { companyId, shipmentId: a.id, containerNumber: "MSCU1234567" };
+    await db.insert(containerTable).values([
+      { ...row, packages: "4", grossWeight: "1200", volume: "3.5" },
+      { ...row, packages: "9", grossWeight: "9000", volume: "9", deletedAt: new Date() },
+      { ...row, companyId: randomUUID(), packages: "7", grossWeight: "7000", volume: "7" },
+    ]);
+    const read = new Map((await repo.boxShipments(x.id, companyId)).map((s) => [s.id, s.containers]));
+    expect(read.get(a.id)).toEqual([{ packages: "4", grossWeight: "1200", volume: "3.5" }]);
+    expect(read.get(b.id)).toEqual([]);
   });
 });
 
@@ -834,6 +877,19 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     expect((await repo.comingOfServices([serviceId], companyId, "2026-11-26")).map((r) => r.id)).toEqual([ahead.id, undated.id]);
     expect(await repo.slippedBeforeOfServices([serviceId], companyId, "2026-11-26")).toEqual([{ serviceId, sailings: 1 }]);
     expect(await repo.slippedBeforeOfServices([serviceId], randomUUID(), "2026-11-26")).toEqual([]);
+  });
+
+  it("judges one with no departure date by its cut-off: slipped once that has passed, counted after 60 days, still to come elsewhere (CO31-0572)", async () => {
+    const [companyId, serviceId] = [randomUUID(), randomUUID()];
+    const late = await newSailing(companyId, { serviceId, cutoffDate: "2026-11-20" });
+    const today = await newSailing(companyId, { serviceId, cutoffDate: "2026-11-26" });
+    const old = await newSailing(companyId, { serviceId, cutoffDate: "2026-05-01" });
+    // A departure date still to come wins over a cut-off that has passed.
+    const dated = await newSailing(companyId, { serviceId, cutoffDate: "2026-05-01", departureDate: "2026-12-03" });
+    expect((await repo.comingOfServices([serviceId], companyId, "2026-11-26", true)).map((r) => r.id)).toEqual([late.id, dated.id, today.id]);
+    expect(await repo.slippedBeforeOfServices([serviceId], companyId, "2026-11-26")).toEqual([{ serviceId, sailings: 1 }]);
+    // It has not left: cargo may still go on it.
+    expect((await repo.comingOfServices([serviceId], companyId, "2026-11-26")).map((r) => r.id)).toEqual([dated.id, late.id, today.id, old.id]);
   });
 
   it("lets an export box leave the boxes on the water once it has Arrived, an import one only once Devanned (S1-Q3)", async () => {

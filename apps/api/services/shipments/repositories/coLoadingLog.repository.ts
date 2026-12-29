@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
+import { sailingsNowOf, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingCheckTable as checks, type CoLoadingSailingCheckRecord } from "../schemas/coLoadingSailingCheck.schema";
@@ -86,7 +87,7 @@ export const coLoadingLogRepository = {
    */
   async noticeLinks(sailingId: string, companyId: string) {
     const movedTo = alias(sailings, "moved_to");
-    return db
+    const rows = await db
       .select({
         shipmentId: shipmentTable.id,
         jobNumber: shipmentTable.jobNumber,
@@ -107,16 +108,53 @@ export const coLoadingLogRepository = {
       .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
       .orderBy(asc(shipmentTable.jobNumber), desc(links.createdAt))
       .limit(1000);
+    return this.withSailingNow(rows, companyId);
+  },
+
+  /** These links, each moved shipment's with the sailing it is on now (lib/coLoadingNotices sailingsNowOf): it may have been moved on again. */
+  async withSailingNow<L extends { shipmentId: string; removedReason: string }>(rows: L[], companyId: string): Promise<(L & { onNow?: SailingNow })[]> {
+    const moved = [...new Set(rows.filter((l) => l.removedReason === "moved").map((l) => l.shipmentId))];
+    const now = sailingsNowOf(await this.standingLinks(moved, companyId));
+    return rows.map((l) => {
+      const onNow = l.removedReason === "moved" ? now.get(l.shipmentId) : undefined;
+      return onNow ? { ...l, onNow } : l;
+    });
+  },
+
+  /** Where these shipments stand: the live link of each to a live sailing, and every one it was moved on from. */
+  async standingLinks(shipmentIds: string[], companyId: string): Promise<StandingLink[]> {
+    if (shipmentIds.length === 0) return [];
+    return db
+      .select({
+        shipmentId: links.shipmentId,
+        sailingId: links.sailingId,
+        linkedAt: links.createdAt,
+        removedAt: links.deletedAt,
+        movedToSailingId: links.movedToSailingId,
+        vessel: sailings.vessel,
+        voyage: sailings.voyage,
+      })
+      .from(links)
+      .innerJoin(sailings, eq(sailings.id, links.sailingId))
+      .where(
+        and(
+          eq(links.companyId, companyId),
+          eq(sailings.companyId, companyId),
+          inArray(links.shipmentId, shipmentIds),
+          or(and(isNull(links.deletedAt), isNull(sailings.deletedAt)), and(isNotNull(links.deletedAt), eq(links.removedReason, "moved"))),
+        ),
+      );
   },
 
   /**
    * What the customers-to-tell lists of several sailings are worked out from, in one read (the board,
-   * Owl Council 2, S2): every link of these sailings to a live shipment, with the sailing it is of.
+   * Owl Council 2, S2): every link of these sailings to a live shipment, with the sailing it is of (and
+   * a second read of where the moved ones are now, as noticeLinks gives them).
    * No limit but the sailings asked for: a link left out would miscount who is told.
    */
   async noticeLinksOf(sailingIds: string[], companyId: string) {
     if (sailingIds.length === 0) return [];
-    return db
+    const rows = await db
       .select({
         sailingId: links.sailingId,
         shipmentId: shipmentTable.id,
@@ -132,6 +170,7 @@ export const coLoadingLogRepository = {
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
       .where(and(eq(links.companyId, companyId), inArray(links.sailingId, sailingIds), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)));
+    return this.withSailingNow(rows, companyId);
   },
 
   /** Every link the sailing ever had, live or taken off, with the shipment's job number - a deleted shipment's too - and where a moved one went. */

@@ -10,6 +10,7 @@ vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {} }));
 vi.mock("../../lib/userName", () => ({ userNameOf: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn() }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: {} }));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
@@ -69,6 +70,11 @@ describe("nextOfService", () => {
     expect(answer.sailings[0]).toMatchObject({ serviceId: SERVICE, serviceLabel: "Import from Shanghai", cutoffDate: "2026-12-01", departureDate: "2026-12-11", cancelled: 0, dangerous: 0 });
     expect(answer.sailings[0]).toHaveProperty("fill");
     expect(answer.sailings[0]).toHaveProperty("free");
+  });
+
+  it("leaves out one with no departure date whose cut-off has passed: it is late, not next (CO31-0572)", async () => {
+    repo.comingOfServices.mockResolvedValue([{ ...sailing(1), departureDate: null, cutoffDate: "2026-11-24" }, { ...sailing(2), departureDate: null, cutoffDate: "2026-11-25" }, { ...sailing(3), departureDate: null, cutoffDate: null }]);
+    expect((await service.nextOfService(SERVICE, COMPANY, 2)).sailings.map((s) => s.id)).toEqual(["sailing-2", "sailing-3"]);
   });
 
   it("gives the arrival its Master Job holds, with the hub day from it - here and in the service's list", async () => {

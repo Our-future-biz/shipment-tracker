@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { checklistCount, checklistTexts, logEditing, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, recordedWords, sailedToldWords, toTell } from "./sailingLog";
+import { checklistCount, checklistTexts, logEditing, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, recordedWords, sailedToldWords, seenOf, toldAgainWords, toTell } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -20,6 +20,21 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     const rows = (...t: (typeof told | null)[]) => t.map((x, i) => ({ shipmentId: String(i), told: x })) as unknown as interfaces.SailingNoticeRow[];
     expect(notToldOf({ hasSailed: true, sailed: rows(null, told, null), rolled: rows(null) })).toBe(3);
     expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
+  });
+
+  it("told already are named with who told them and when before they are recorded again, and what the list showed goes with it (system-31 no. 192)", () => {
+    const rows = [
+      { shipmentId: "a", jobNumber: "CZLCL1", customer: "", told: { at: "2026-11-24T09:00:00Z", byName: "Eva", channel: "email" } },
+      { shipmentId: "b", jobNumber: "CZLCL2", customer: "", movedAt: "2026-11-22T08:00:00Z", told: null },
+      { shipmentId: "c", jobNumber: "", customer: "", told: { at: "2026-11-25T09:00:00Z", byName: "", channel: "email" } },
+    ];
+    expect(toldAgainWords(rows, ["b"])).toBeNull();
+    expect(toldAgainWords(rows, ["a", "b"])).toBe("Told already: CZLCL1 (Eva, 24.11.2026 10:00). Click Record again if you told that customer once more.");
+    expect(toldAgainWords(rows, ["a", "c"])).toContain("a shipment with no number yet (somebody, 25.11.2026 10:00). Click Record again if you told those customers once more.");
+    expect(seenOf(rows, ["a", "b"])).toEqual([
+      { shipmentId: "a", toldAt: "2026-11-24T09:00:00Z", movedAt: undefined },
+      { shipmentId: "b", toldAt: undefined, movedAt: "2026-11-22T08:00:00Z" },
+    ]);
   });
 });
 

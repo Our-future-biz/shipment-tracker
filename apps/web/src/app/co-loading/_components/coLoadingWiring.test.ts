@@ -384,9 +384,34 @@ describe("the small faults of the system-31 run", () => {
     expect(notices).toMatch(/isError: query\.isLoadingError/);
   });
 
+  it("a customer told the same already is told again only on a second click, on the sailing's card and in Tell the customer (no. 192)", () => {
+    const card = source("CustomersToldCard.tsx");
+    expect(card).toMatch(/if \(toldAgain && !asked\) return setAsked\(true\);/);
+    expect(card).toMatch(/seen: seenOf\(rows, ticked\)/);
+    const modal = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+    expect(modal).toMatch(/seenTold: toldAlready\?\.id \?\? ""/);
+    expect(modal).toMatch(/\{toldAlready \? "Record again" : "Mark as told"\}/);
+    // Sailed on a sailing that has not left is explained, and cannot be marked (no. 188).
+    expect(modal).toMatch(/disabled=\{!!missingDate \|\| !!notSailed\}/);
+  });
+
   it("two clicks on Record at once record a screening once", () => {
     const modal = readFileSync(join(__dirname, "../../customers/_components/RecordScreeningModal.tsx"), "utf8");
     expect(modal).toMatch(/if \(sending\.current\) return;\s+sending\.current = true;/);
     expect(modal).toMatch(/finally \{\s+sending\.current = false;/);
+  });
+});
+
+describe("the history, and the costs checked after a move (owner's decisions, 29 Dec 2026)", () => {
+  it("the service's page and the settings show who changed what", () => {
+    expect(source("CoLoadingServicePage.tsx")).toMatch(/<ChangeHistory serviceId=\{service\.id\} \/>/);
+    expect(source("CoLoadingSettingsModal.tsx")).toMatch(/<ChangeHistory serviceId=\{null\} \/>/);
+  });
+
+  it("Costs checked is sent for the date the note names, and the record is read again even when refused", () => {
+    expect(source("EarningsTab.tsx")).toMatch(/confirmChecked\(moved\.to \|\| null\)/);
+    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const from = hooks.indexOf("export function useSailingCostsChecked(");
+    expect(hooks.slice(from, hooks.indexOf("\n}\n", from))).toMatch(/onSettled: \(\) => qc\.invalidateQueries/);
   });
 });

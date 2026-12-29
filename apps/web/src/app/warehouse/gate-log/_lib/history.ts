@@ -143,9 +143,12 @@ export const VOID_TAKES_DAY_BACK =
 
 /**
  * The title of the notice a void answers with: the gate takes the day back (nothing to do), or - for what a void
- * cannot take back - the shipment may need a look. `many`: a container's void, of several shipments.
+ * cannot take back - the shipment may need a look. `many`: a container's void, of several shipments. The void of a
+ * close answers only about its seal on the master job.
  */
-export const voidNoticeTitle = (notice: string, many = false): string =>
-  /take(s|n) (it )?back/.test(notice) && !/Check it in Shipments/.test(notice)
+export const voidNoticeTitle = (notice: string, many = false): string => {
+  if (/^The seal /.test(notice)) return "Master job's seal may need correcting";
+  return /take(s|n) (it )?back/.test(notice) && !/Check it in Shipments/.test(notice)
     ? `${many ? "Shipments'" : "Shipment's"} date taken back`
     : `${many ? "Shipments" : "Shipment"} may need correcting`;
+};

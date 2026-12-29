@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The current names other services link their copies to (the shipments, quotes and sales backfills).
-const customers = vi.hoisted(() => ({ refsByIds: vi.fn() }));
+const customers = vi.hoisted(() => ({ refsByIds: vi.fn(), namesOf: vi.fn() }));
 const contacts = vi.hoisted(() => ({ refsByCustomers: vi.fn() }));
 vi.mock("../../repositories/customer.repository", () => ({ customerRepository: customers }));
 vi.mock("../../repositories/contact.repository", () => ({ contactRepository: contacts }));
@@ -13,6 +13,21 @@ const A = "0b6a1c1e-1111-4a4a-8a8a-000000000001";
 const B = "0b6a1c1e-2222-4a4a-8a8a-000000000002";
 
 beforeEach(() => vi.resetAllMocks());
+
+describe("customerRefsService.named", () => {
+  it("answers the company's customers whose name, now or before a rename, reads as one asked", async () => {
+    const renamed = { id: A, companyName: "Alfa Group s.r.o.", formerNames: ["  Alfa   s.r.o. "] };
+    const now = { id: B, companyName: "BETA GmbH", formerNames: [] };
+    customers.namesOf.mockResolvedValue([renamed, now, { id: "c", companyName: "Gama", formerNames: ["Delta"] }]);
+    await expect(customerRefsService.named(COMPANY, ["alfa s.r.o.", "beta gmbh"])).resolves.toEqual([renamed, now]);
+    expect(customers.namesOf).toHaveBeenCalledWith(COMPANY);
+  });
+
+  it("reads nothing when no name is asked", async () => {
+    await expect(customerRefsService.named(COMPANY, [""])).resolves.toEqual([]);
+    expect(customers.namesOf).not.toHaveBeenCalled();
+  });
+});
 
 describe("customerRefsService.refs", () => {
   it("asks each repository once, for the company, with every id once", async () => {

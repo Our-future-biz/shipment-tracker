@@ -31,6 +31,7 @@ vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxC
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: { noticeLinksOf: vi.fn(async () => []) } }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: { ofKind: vi.fn(async () => []) } }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(async () => []), companyUsersWithRoles: vi.fn(async () => []) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
@@ -345,10 +346,20 @@ describe("who fills the box, after a customer was renamed", () => {
     expect(customers._internalCustomerRefs).toHaveBeenCalledWith({ customerIds: [ACME] });
   });
 
-  it("reads the cargo of the sailings that left, as the trend counts them: Departed with no date too, not one still to leave", async () => {
-    repo.listByService.mockResolvedValue([sailing({ stage: "departed", departureDate: null, cutoffDate: null, createdAt: new Date("2026-01-05T08:00:00Z") }), sailing({ id: "00000000-0000-4000-8000-0000000000f9", stage: "open", departureDate: "2099-01-10" })]);
-    expect(await service.fillers(SERVICE, COMPANY)).toMatchObject({ sailings: 1, from: "", to: "", customers: [{ shipments: 2, lastDeparture: "" }] });
-    expect(repo.boxShipmentsOf).toHaveBeenLastCalledWith([SAILING], COMPANY);
+  it("counts the sailings that left, as the trend does: Departed with no date too; one still to leave only says who is booked", async () => {
+    const ahead = "00000000-0000-4000-8000-0000000000f9";
+    repo.listByService.mockResolvedValue([sailing({ stage: "departed", departureDate: null, cutoffDate: null, createdAt: new Date("2026-01-05T08:00:00Z") }), sailing({ id: ahead, stage: "open", departureDate: "2099-01-10" })]);
+    expect(await service.fillers(SERVICE, COMPANY)).toMatchObject({ sailings: 1, from: "", to: "", customers: [{ shipments: 2, lastDeparture: "", notSeen: true }] });
+    expect(repo.boxShipmentsOf).toHaveBeenLastCalledWith([SAILING, ahead], COMPANY);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [cargo("s1", "Acme s.r.o.")]], [ahead, [cargo("s3", "Acme s.r.o.")]]]));
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ shipments: 1, notSeen: false }]);
+  });
+
+  it("asks for the companies a name typed by hand reads as, and joins the one that had it before", async () => {
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [cargo("s1", "Acme Holding a.s."), { ...cargo("s2", " ACME  Old s.r.o."), customerId: null }]]]));
+    customers._internalCustomerRefs.mockResolvedValue({ customers: [{ id: ACME, companyName: "Acme Holding a.s." }], contacts: [], named: [{ id: ACME, companyName: "Acme Holding a.s.", formerNames: ["Acme Old s.r.o."] }] });
+    expect((await service.fillers(SERVICE, COMPANY)).customers).toMatchObject([{ customerId: ACME, customer: "Acme Holding a.s.", shipments: 2 }]);
+    expect(customers._internalCustomerRefs).toHaveBeenLastCalledWith({ customerIds: [ACME], nameKeys: ["acme old s.r.o."] });
   });
 
   it("is still one customer while the Customer Database cannot be read", async () => {

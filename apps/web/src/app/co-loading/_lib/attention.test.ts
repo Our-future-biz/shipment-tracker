@@ -12,8 +12,29 @@ describe("what needs a look on a sailing (Council Outlay 14, A7)", () => {
   it("is nothing on a sailing in good order, and nothing on one that has left", () => {
     expect(sailingAttention(sailing(), TODAY)).toEqual([]);
     expect(sailingAttention(sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", stage: "departed", fill: fill({ missing: 2 }) }), TODAY)).toEqual([]);
-    // Left by its date, its stage never moved on: that alone is marked (C3).
-    expect(sailingAttention(sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", fill: fill({ missing: 2 }) }), TODAY)).toEqual([{ key: "stage", tone: "red", text: "Departure date passed, still open" }]);
+  });
+
+  it("says first that a sailing is late, and keeps its other marks until it is set to Departed (CO31-0569, CO31-0717)", () => {
+    const late = sailing({ cutoffDate: "2026-11-10", departureDate: "2026-11-19", fill: fill({ volume: meter(104, "over"), missing: 2 }), dangerous: 1, cancelled: 1, notTold: 1, screening: { unscreened: 2, hits: 1 } });
+    expect(texts(sailingAttention(late, TODAY, false))).toEqual([
+      "Departure date passed, still open",
+      "1 party matched in screening",
+      "Over the limit",
+      "Cut-off passed 14 days ago",
+      "2 without weight or volume",
+      "1 dangerous shipment",
+      "2 parties not screened",
+      "No box costs yet",
+      "1 cancelled shipment still linked",
+      "1 shipment not told",
+    ]);
+    // Set to Departed, it shows what a left one does.
+    expect(texts(sailingAttention({ ...late, stage: "departed" }, TODAY, false))).toEqual(["1 party matched in screening", "1 shipment not told"]);
+  });
+
+  it("judges one with no departure date by its cut-off, and says so (CO31-0572)", () => {
+    expect(texts(sailingAttention(sailing({ cutoffDate: "2026-11-21", departureDate: null, dangerous: 1 }), TODAY))).toEqual(["Cut-off passed 3 days ago, still open", "1 dangerous shipment", "No departure date"]);
+    expect(texts(sailingAttention(sailing({ cutoffDate: "2026-11-23", departureDate: null, stage: "closed" }), TODAY))).toEqual(["Cut-off passed yesterday, still closed for cargo", "No departure date"]);
   });
 
   it("marks a cut-off amber from 3 days before and red once passed", () => {
@@ -72,6 +93,15 @@ describe("a late sailing is not a sailing ahead (Co-Loading medium fault 9)", ()
     expect(lateSailingsFlag([week("WEEK 47", "2026-11-23"), week("WEEK 48", "2026-12-01")], TODAY)).toEqual([{ key: "late", tone: "red", text: "WEEK 47: departure date passed" }]);
     expect(texts(lateSailingsFlag([week("WEEK 46", "2026-11-20"), week("WEEK 47", "2026-11-23", "closed")], TODAY))).toEqual(["2 sailings past their departure date"]);
     expect(lateSailingsFlag([week("WEEK 48", "2026-12-01")], TODAY)).toEqual([]);
+  });
+
+  it("takes one with no departure date as late once its cut-off has passed (CO31-0572)", () => {
+    const undated = (vessel: string, cutoffDate: string | null) => ({ ...week(vessel, null), cutoffDate });
+    const late = undated("WEEK 40", "2026-10-01");
+    expect(sailingsAhead([late, undated("WEEK 48", TODAY), undated("WEEK 49", null)], TODAY).map((s) => s.vessel)).toEqual(["WEEK 48", "WEEK 49"]);
+    expect(texts(lateSailingsFlag([late], TODAY))).toEqual(["WEEK 40: cut-off passed"]);
+    expect(texts(lateSailingsFlag([late, undated("WEEK 41", "2026-10-08")], TODAY))).toEqual(["2 sailings past their cut-off"]);
+    expect(texts(lateSailingsFlag([late, week("WEEK 47", "2026-11-23")], TODAY))).toEqual(["2 sailings past their departure date or cut-off"]);
   });
 });
 
@@ -201,7 +231,8 @@ describe("the parties' sanctions screening on a sailing (Owl Council 2, C9)", ()
     const gone = { cutoffDate: null, departureDate: "2026-11-20", stage: "departed", screening: { unscreened: 3, hits: 2 } };
     expect(texts(sailingAttention(gone, TODAY))).toEqual(["2 parties matched in screening"]);
     expect(texts(waterAttention(gone))).toEqual(["2 parties matched in screening"]);
-    expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "2 parties matched in screening"]);
+    // Late, not yet Departed: the rest is still asked for (CO31-0569).
+    expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "2 parties matched in screening", "3 parties not screened"]);
   });
 
   it("marks nothing when all are screened, or while the screening is not known yet", () => {

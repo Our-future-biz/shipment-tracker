@@ -3,6 +3,7 @@
 // Co-Loading settings edits them. Pure, so it is tested without React.
 
 import type { interfaces } from "@/lib/api/client";
+import { businessDateTime } from "@/lib/date";
 
 /** The rows not told yet: what the tick-all ticks, and what the count says is still to do. */
 export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows: readonly T[]): T[] => rows.filter((r) => r.told === null);
@@ -33,6 +34,17 @@ export function recordedWords(ticked: number, recorded: number): { done: string 
     already: rest > 0 ? `${rest === 1 ? "1 customer was" : `${rest} customers were`} told already: nothing new was recorded for ${rest === 1 ? "that shipment" : "those shipments"}.` : null,
   };
 }
+
+/** The ticked shipments whose customers were told that the cargo sailed already: who told them and when, said before it is recorded again; null when none was. */
+export function toldAgainWords(rows: readonly interfaces.SailingNoticeRow[], ticked: readonly string[]): string | null {
+  const told = rows.filter((r) => r.told !== null && ticked.includes(r.shipmentId));
+  if (told.length === 0) return null;
+  return `Told already: ${told.map((r) => `${r.jobNumber || "a shipment with no number yet"} (${r.told!.byName || "somebody"}, ${businessDateTime(r.told!.at)})`).join(", ")}. Click Record again if you told ${told.length === 1 ? "that customer" : "those customers"} once more.`;
+}
+
+/** What the list shows of the ticked shipments, sent with a recording: one told or moved on since then is refused by the server. */
+export const seenOf = (rows: readonly interfaces.SailingNoticeRow[], ticked: readonly string[]): { shipmentId: string; toldAt?: string; movedAt?: string }[] =>
+  rows.filter((r) => ticked.includes(r.shipmentId)).map((r) => ({ shipmentId: r.shipmentId, toldAt: r.told?.at, movedAt: r.movedAt }));
 
 /**
  * What taking these shipments off a sailing that has left warns of: the ones whose customer is recorded as told that the

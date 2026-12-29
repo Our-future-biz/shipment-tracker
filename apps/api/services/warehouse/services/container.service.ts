@@ -958,10 +958,11 @@ class ContainerService {
     const at = new Date().toISOString();
     try {
       const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal: c.seal.trim() });
-      await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
+      const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
         { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}) },
       ]);
-      return { notice: "", reached: true };
+      // The close was voided while its seal was on the way: it comes off again.
+      return { notice: row && !row.closedAt ? await this.takeSealOff(id, companyId, userId) : "", reached: true };
     } catch (err) {
       const code = err instanceof APIError ? err.code : "";
       // A failed_precondition is Shipments' own sentence: the master job has no such container - add it there, then send again.
@@ -975,6 +976,40 @@ class ContainerService {
       log.warn(err, "the seal could not be sent back to the master job", { containerId: id });
       await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotSentBack", label: `Seal not sent to the master job: ${why}`.slice(0, 300), at, by }]);
       return { notice: `The seal was not sent to the master job: ${why}${todo ? ` — ${todo}` : ""}.`, reached };
+    }
+  }
+
+  /**
+   * The close was voided: the seal it gave its Master Job's container line (and so the houses on it) comes off there, as
+   * the user; logged on the container. Shipments takes it off only while the line still holds exactly that seal - one typed
+   * there since stays. Answers a notice when it could not be done, saying what to do. Nothing to take off when no seal was
+   * sent, or the box is closed again by now.
+   */
+  private async takeSealOff(id: string, companyId: string, userId: string): Promise<string> {
+    const c = await containerRepository.findById(id, companyId);
+    const seal = c?.masterSealSent.trim();
+    if (!c?.masterJobId || !seal || c.closedAt || containerKind(c.direction) !== "export") return "";
+    const by = await userName(userId);
+    const at = new Date().toISOString();
+    try {
+      const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal, takeOff: true });
+      const event: GateEvent =
+        previous === seal
+          ? { kind: "sealTakenOff", label: `Seal ${seal} taken off master job ${mczNumber}`, at, by, detail: "the close was voided" }
+          : { kind: "sealTakenOff", label: `Seal ${seal} is no longer on master job ${mczNumber}`, at, by, ...(previous ? { detail: `it holds ${previous}, which stays` } : {}) };
+      const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: "" }, [event], sql`${ct.closedAt} IS NULL`);
+      // Closed again meanwhile: with the same seal, what was just taken off is that close's.
+      return row ? "" : await this.sealToMasterJob(id, companyId, userId);
+    } catch (err) {
+      const code = err instanceof APIError ? err.code : "";
+      const refusal = new Map<string, [why: string, todo: string]>([
+        ["failed_precondition", [err instanceof APIError ? err.message : "", "clear it on the master job's container line by hand"]],
+        ["not_found", ["the master job is not found (it may have been deleted)", "clear it on the houses' shipments by hand"]],
+      ]);
+      const [why, todo] = refusal.get(code) ?? ["the master job could not be reached", "clear it on the master job's container line by hand"];
+      log.warn(err, "the seal of a voided close could not be taken off the master job", { containerId: id });
+      await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotTakenOff", label: `Seal ${seal} not taken off the master job: ${why}`.slice(0, 300), at, by }]);
+      return `The seal ${seal} was not taken off the master job: ${why} — ${todo}.`;
     }
   }
 
@@ -1673,6 +1708,8 @@ class ContainerService {
     });
     // The days go back at once; what fails is retried by the outbox and shown on the records.
     if (takesBack.size) await deliverDue({ shipmentIds: [...takesBack] }).catch(() => undefined);
+    // The seal of a voided close comes off its Master Job, as the close put it there.
+    if (kind === "close") notice = await this.takeSealOff(id, companyId, userId);
     return { container: await this.detail(id, companyId), notice };
   }
 

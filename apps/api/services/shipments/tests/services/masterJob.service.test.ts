@@ -1160,6 +1160,40 @@ describe("a master job's containers and its shipments' as one save", () => {
     ]);
   });
 
+  it("takes the seal of a voided close off its container alone, and off the shipments that hold it (fault 230)", async () => {
+    const S2 = "00000000-0000-0000-0000-0000000000c2";
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZ1" }, { id: S2, jobNumber: "CZ2" }] as never);
+    store([box("MSKU1234565", { sealNumber: "WH1", shipmentIds: [S, S2] }), box("TGHU7654329", { sealNumber: "WH1" })]);
+    // The second shipment's own seal was typed there since.
+    houseHas(row("c1", "MSKU1234565", { sealNumber: "WH1", packages: "12" }), row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "TYPED" }));
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "msku 123456-5", "WH1", USER)).resolves.toBe("WH1");
+    expect(stored()).toMatchObject([{ containerNumber: "MSKU1234565", sealNumber: "" }, { containerNumber: "TGHU7654329", sealNumber: "WH1" }]);
+    expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => c[0])).toEqual([S]);
+    expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", sealNumber: "", packages: "12" })]);
+  });
+
+  it("leaves a seal typed on the master job since, also one that came while the old was being taken off; asked again does nothing", async () => {
+    let reads = 0;
+    Object.assign(masterJobContainerRepository, { listByMasterJobId: vi.fn(async () => [box("MSKU1234565", { sealNumber: reads++ === 0 ? "WH1" : "NEW" })]) });
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("NEW");
+    store([box("MSKU1234565")]);
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("");
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "OOLU1111110", "WH1", USER)).resolves.toBe("");
+    expect(masterJobContainerRepository.replaceInTurn).not.toHaveBeenCalled();
+  });
+
+  it("takes it off every shipment of a Full Load's shared container", async () => {
+    const S2 = "00000000-0000-0000-0000-0000000000c2";
+    repository.getByIdForCompany.mockResolvedValue(record({ loadType: "Full Load", mczNumber: "MCZFULL00000001" }) as never);
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZ1" }, { id: S2, jobNumber: "CZ2" }] as never);
+    houseHas(row("c1", "MSKU1234565", { sealNumber: "WH1" }), row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "WH1" }), row("c3", "TGHU7654329", { sealNumber: "OWN" }));
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("WH1");
+    expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => (c[2] as unknown as { containers: { id: string; sealNumber: string }[] }).containers.map((l) => [l.id, l.sealNumber]))).toEqual([
+      [["c1", ""], ["c3", "OWN"]],
+      [["c2", ""]],
+    ]);
+  });
+
   it("is worked out anew when a colleague saves a shipment's cargo or dimension lines alone meanwhile", async () => {
     const was = box("MSKU1234565", { shipmentIds: [S] });
     store([was]);

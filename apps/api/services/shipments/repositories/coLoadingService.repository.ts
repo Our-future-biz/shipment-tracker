@@ -1,13 +1,18 @@
 import { and, asc, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
+import { changesBetween, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
+import { coLoadingChangeRepository } from "./coLoadingChange.repository";
 import {
   coLoadingServiceTable as services,
   type CoLoadingServiceRecord,
   type NewCoLoadingServiceRecord,
 } from "../schemas/coLoadingService.schema";
+
+/** A write no person is named for. */
+const NOBODY: ChangedBy = { id: null, name: "" };
 
 // Co-Loading's services (lib/coLoadingService), always read within one company.
 class CoLoadingServiceRepository {
@@ -39,34 +44,39 @@ class CoLoadingServiceRepository {
     return row ?? null;
   }
 
-  /** Closes the service (by `who`) or reopens it (null); the service as it is now, null when not found. */
-  async setClosed(
-    id: string,
-    companyId: string,
-    who: { id: string; name: string } | null,
-  ): Promise<CoLoadingServiceRecord | null> {
-    const [row] = await db
-      .update(services)
-      .set(
-        who
-          ? { closedAt: new Date(), closedById: who.id, closedByName: who.name, updatedAt: new Date() }
-          : { closedAt: null, closedById: null, closedByName: "", updatedAt: new Date() },
-      )
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .returning();
-    return row ?? null;
+  /**
+   * Closes the service or reopens it, and keeps who did in its history: reopening clears who closed it from the row.
+   * The service as it is now, null when not found. One that stands so already keeps who closed it first.
+   */
+  async setClosed(id: string, companyId: string, closed: boolean, by: ChangedBy): Promise<CoLoadingServiceRecord | null> {
+    return db.transaction(async (tx) => {
+      const live = and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt));
+      const [now] = await tx.select().from(services).where(live).for("update");
+      if (!now || (now.closedAt !== null) === closed) return now ?? null;
+      const at = new Date();
+      const [row] = await tx
+        .update(services)
+        .set(closed ? { closedAt: at, closedById: by.id, closedByName: by.name, updatedAt: at } : { closedAt: null, closedById: null, closedByName: "", updatedAt: at })
+        .where(live)
+        .returning();
+      await coLoadingChangeRepository.record(tx, companyId, id, [{ kind: closed ? "closed" : "reopened", oldValue: "", newValue: "" }], by);
+      return row ?? null;
+    });
   }
 
   /**
    * Writes some of a service's fields; the service as it is now, null when not found (or `only` does not hold). The
    * row is locked first: when `differs` says it is no longer what the dialog showed, ChangedMeanwhile is thrown and
-   * nothing is written, so of two saves at one moment the second sees the first.
+   * nothing is written, so of two saves at one moment the second sees the first. What `changed` names is kept in
+   * the service's history with the write, by whom.
    */
   private async write(
     id: string,
     companyId: string,
     set: Partial<NewCoLoadingServiceRecord>,
     differs: (now: CoLoadingServiceRecord) => boolean,
+    by: ChangedBy,
+    changed: (now: CoLoadingServiceRecord) => KeptChange[],
     { byOf = () => "", only }: { byOf?: (now: CoLoadingServiceRecord) => string; only?: SQL } = {},
   ): Promise<CoLoadingServiceRecord | null> {
     return db.transaction(async (tx) => {
@@ -75,30 +85,34 @@ class CoLoadingServiceRepository {
       if (!now) return null;
       if (differs(now)) throw new ChangedMeanwhile(byOf(now));
       const [row] = await tx.update(services).set({ updatedAt: new Date(), ...set }).where(and(live, only)).returning();
+      if (row) await coLoadingChangeRepository.record(tx, companyId, id, changed(now), by);
       return row ?? null;
     });
   }
 
   /** Sets the service's default box costs and its minimum earning per W/M (EUR); null clears each. The service as it is now, null when not found. */
-  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }, byName = "", expected?: MoneyShown): Promise<CoLoadingServiceRecord | null> {
+  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }, by: ChangedBy = NOBODY, expected?: MoneyShown): Promise<CoLoadingServiceRecord | null> {
     const at = new Date();
     return this.write(
       id,
       companyId,
-      { defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), moneyUpdatedByName: byName, moneyUpdatedAt: at, updatedAt: at },
+      { defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), moneyUpdatedByName: by.name, moneyUpdatedAt: at, updatedAt: at },
       (now) => !!expected && moneyDiffers(now, expected),
+      by,
+      // Its figures are managers' and stay out of the history: that they changed is kept.
+      (now) => (moneyDiffers(now, money as MoneyShown) ? [{ kind: MONEY_KIND, oldValue: "", newValue: "" }] : []),
       { byOf: (now) => now.moneyUpdatedByName },
     );
   }
 
   /** Sets the service's inland weight (null for none); the service as it is now, null when not found. */
-  async setInlandWeight(id: string, companyId: string, inlandWeightKg: number | null, expected?: number | null): Promise<CoLoadingServiceRecord | null> {
-    return this.write(id, companyId, { inlandWeightKg }, (now) => expected !== undefined && now.inlandWeightKg !== expected);
+  async setInlandWeight(id: string, companyId: string, inlandWeightKg: number | null, expected?: number | null, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { inlandWeightKg }, (now) => expected !== undefined && now.inlandWeightKg !== expected, by, (now) => changesBetween(now, { inlandWeightKg }, { inlandWeightKg: "inland_weight" }));
   }
 
   /** Sets the service's days at sea and days to the hub (Owl Council 2, S7). */
-  async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null, expected?: TransitShown): Promise<CoLoadingServiceRecord | null> {
-    return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected));
+  async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null, expected?: TransitShown, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected), by, (now) => changesBetween(now, { transitDays, hubDays }, { transitDays: "transit_days", hubDays: "hub_days" }));
   }
 
   /**
@@ -110,7 +124,7 @@ class CoLoadingServiceRepository {
     id: string,
     companyId: string,
     values: Pick<NewCoLoadingServiceRecord, "name" | "serviceName" | "frequency" | "direction" | "mode" | "origin" | "destination" | "note">,
-    { withoutSailings = false, expected }: { withoutSailings?: boolean; expected?: CoLoadingServiceInput } = {},
+    { withoutSailings = false, expected, by = NOBODY }: { withoutSailings?: boolean; expected?: CoLoadingServiceInput; by?: ChangedBy } = {},
   ): Promise<CoLoadingServiceRecord | null> {
     const noSailing = notExists(
       db
@@ -118,7 +132,7 @@ class CoLoadingServiceRepository {
         .from(sailings)
         .where(and(eq(sailings.companyId, companyId), eq(sailings.serviceId, id), isNull(sailings.deletedAt))),
     );
-    return this.write(id, companyId, values, (now) => !!expected && serviceDiffers(now, expected), { only: withoutSailings ? noSailing : undefined });
+    return this.write(id, companyId, values, (now) => !!expected && serviceDiffers(now, expected), by, (now) => changesBetween(now, values, SERVICE_KINDS), { only: withoutSailings ? noSailing : undefined });
   }
 
   /** The new service; null when the company has a live one of that name already (any case). */

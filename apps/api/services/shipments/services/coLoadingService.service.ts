@@ -2,16 +2,19 @@ import { APIError } from "encore.dev/api";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
-import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
+import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
+import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
+import { coLoadingChangeRepository } from "../repositories/coLoadingChange.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { SERVICE_RUN_LOCKED, canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, serviceRunChanges, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository as repo } from "../repositories/coLoadingService.repository";
+import type { CoLoadingChangeRecord } from "../schemas/coLoadingChange.schema";
 import type { CoLoadingServiceRecord } from "../schemas/coLoadingService.schema";
 
 const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
@@ -42,6 +45,12 @@ const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => 
     throw err;
   }
 };
+
+type KeptRow = Pick<CoLoadingChangeRecord, "id" | "kind" | "oldValue" | "newValue" | "changedAt" | "changedByName">;
+const toEntry = (c: KeptRow): CoLoadingHistoryEntry => ({ id: c.id, at: c.changedAt.toISOString(), by: c.changedByName, text: changeText(c) });
+
+/** Who makes a change, as the history names them. */
+const whoIs = async (userId?: string): Promise<ChangedBy> => ({ id: userId ?? null, name: userId ? await userNameOf(userId) : "" });
 
 // Co-Loading's services: listed as the module's tiles, made with New Service, closed and
 // reopened by managers (the controller lets only them do it). A closed service's tile is hidden from
@@ -101,7 +110,7 @@ class CoLoadingServiceService {
     if (waitingFrom !== null && !isRealYmd(waitingFrom)) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
     const problem = waitingFrom === null ? null : waitingFromProblem(waitingFrom, businessDay(new Date()));
     if (problem) throw APIError.invalidArgument(problem);
-    await unlessChanged("The day the waiting lists count from was", coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID), expected));
+    await unlessChanged("The day the waiting lists count from was", coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 
@@ -110,14 +119,14 @@ class CoLoadingServiceService {
     if (!isChecklistDirection(direction)) throw APIError.invalidArgument("Say whether the checklist is for import or for export.");
     const cleaned = cleanChecklist(steps);
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
-    await unlessChanged(`The checklist for ${direction} sailings was`, coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, actor.userID, await this.planningVolumePct(actor.companyID), expected));
+    await unlessChanged(`The checklist for ${direction} sailings was`, coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 
   async saveSettings(planningVolumePct: number, actor: { userID: string; companyID: string; role: string }, expected?: number): Promise<CoLoadingSettings> {
     const problem = planningPctProblem(planningVolumePct);
     if (problem) throw APIError.invalidArgument(problem);
-    await unlessChanged("The planning share was", coLoadingSettingRepository.savePlanningPct(actor.companyID, planningVolumePct, actor.userID, expected));
+    await unlessChanged("The planning share was", coLoadingSettingRepository.savePlanningPct(actor.companyID, planningVolumePct, await whoIs(actor.userID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 
@@ -132,27 +141,27 @@ class CoLoadingServiceService {
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
     await this.row(id, companyId);
     // Who saved them is kept (Owl Council 2, F11): a minimum lowered and put back is somebody's.
-    const row = await unlessChanged("The money settings of this service were", repo.setMoney(id, companyId, cleaned.money, userId ? await userNameOf(userId) : "", expected));
+    const row = await unlessChanged("The money settings of this service were", repo.setMoney(id, companyId, cleaned.money, await whoIs(userId), expected));
     if (!row) throw APIError.notFound("Service not found");
     return moneyOfRow(row);
   }
 
   /** Sets a lower cargo weight for the service's inland leg, or takes it off (null). Not while the service is closed. `expected`: the weight the dialog showed. */
-  async setInlandWeight(id: string, inlandWeightKg: number | null, companyId: string, expected?: number | null): Promise<CoLoadingServiceItem> {
+  async setInlandWeight(id: string, inlandWeightKg: number | null, companyId: string, expected?: number | null, userId?: string): Promise<CoLoadingServiceItem> {
     const problem = inlandWeightProblem(inlandWeightKg);
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
-    const row = await unlessChanged("The inland weight of this service was", repo.setInlandWeight(id, companyId, inlandWeightKg, expected));
+    const row = await unlessChanged("The inland weight of this service was", repo.setInlandWeight(id, companyId, inlandWeightKg, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }
 
   /** Sets the days at sea and the days to the hub (S7); null takes one off. Not while the service is closed. `expected`: the days the dialog showed. */
-  async setTransit(id: string, transitDays: number | null, hubDays: number | null, companyId: string, expected?: TransitShown): Promise<CoLoadingServiceItem> {
+  async setTransit(id: string, transitDays: number | null, hubDays: number | null, companyId: string, expected?: TransitShown, userId?: string): Promise<CoLoadingServiceItem> {
     const problem = transitProblem(transitDays, hubDays);
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
-    const row = await unlessChanged("The transit days of this service were", repo.setTransit(id, companyId, transitDays, hubDays, expected));
+    const row = await unlessChanged("The transit days of this service were", repo.setTransit(id, companyId, transitDays, hubDays, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }
@@ -162,21 +171,22 @@ class CoLoadingServiceService {
     const row = await this.row(id, actor.companyID);
     // Closing a closed one again keeps who closed it first and when.
     if (row.closedAt) return toItem(row);
-    const closed = await repo.setClosed(id, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) });
+    const closed = await repo.setClosed(id, actor.companyID, true, await whoIs(actor.userID));
     if (!closed) throw APIError.notFound("Service not found");
     return toItem(closed);
   }
 
   /** Reopens the service: its tile is back for everyone and it takes new data again. */
-  async reopen(id: string, companyId: string): Promise<CoLoadingServiceItem> {
+  async reopen(id: string, { userID, companyID: companyId }: { userID: string; companyID: string }): Promise<CoLoadingServiceItem> {
     const row = await this.row(id, companyId);
     if (!row.closedAt) return toItem(row);
     // Another service took its lane while it was closed: two open ones would claim the same shipments.
     const taken = await this.sameLane(row, companyId, row.id);
     if (taken) throw APIError.failedPrecondition(sameLaneError(taken));
+    const by = await whoIs(userID);
     let open: CoLoadingServiceRecord | null;
     try {
-      open = await repo.setClosed(id, companyId, null);
+      open = await repo.setClosed(id, companyId, false, by);
     } catch (err) {
       // Another service opened on this lane at the same moment: the database's one-open-lane rule stopped this one (Test Council S1-13).
       if (!isUniqueViolation(err)) throw err;
@@ -185,6 +195,23 @@ class CoLoadingServiceService {
     }
     if (!open) throw APIError.notFound("Service not found");
     return toItem(open);
+  }
+
+  /**
+   * What was changed on the service and by whom, the latest first, down to its making (owner's decision, 29 Dec 2026):
+   * closed, reopened, edited, a sailing removed. For everyone; that its money settings changed, for managers.
+   */
+  async history(id: string, companyId: string, role: string): Promise<CoLoadingHistoryEntry[]> {
+    const service = await this.row(id, companyId);
+    const kept: KeptRow[] = (await coLoadingChangeRepository.list(companyId, service.id)).filter((c) => c.kind !== MONEY_KIND || canManageServices(role));
+    // Closed before its closing was kept: said from the service itself.
+    if (service.closedAt && !kept.some((c) => c.kind === "closed")) kept.push({ kind: "closed", oldValue: "", newValue: "", id: `${service.id}-closed`, changedAt: service.closedAt, changedByName: service.closedByName });
+    return [...kept.map(toEntry), { id: service.id, at: service.createdAt.toISOString(), by: service.createdByName, text: "Service created" }];
+  }
+
+  /** What was changed in the company's settings and by whom, the latest first. */
+  async settingsHistory(companyId: string): Promise<CoLoadingHistoryEntry[]> {
+    return (await coLoadingChangeRepository.list(companyId, null)).map(toEntry);
   }
 
   /** The company's open service that already takes this lane's shipments, or null (lib sameLaneService). */
@@ -209,7 +236,7 @@ class CoLoadingServiceService {
    * service's. Its Service Name, direction and mode stay once it has sailings (serviceEditProblem).
    * `expected`: the service as the form showed it.
    */
-  async update(id: string, input: CoLoadingServiceInput, companyId: string, expected?: CoLoadingServiceInput): Promise<CoLoadingServiceItem> {
+  async update(id: string, input: CoLoadingServiceInput, companyId: string, expected?: CoLoadingServiceInput, userId?: string): Promise<CoLoadingServiceItem> {
     const row = await this.row(id, companyId);
     // Said before the other rules, which would judge the form's old values as the person's own; judged again under the lock.
     if (expected && serviceDiffers(row, expected)) throw APIError.failedPrecondition(changedMeanwhileWords("This service was"));
@@ -227,9 +254,10 @@ class CoLoadingServiceService {
     // A Service Name, direction or mode that changes is written only while the service still has no
     // sailing, in the write itself: a sailing made since they were counted above stops it.
     const runChanges = serviceRunChanges(row, checked.values);
+    const by = await whoIs(userId);
     let saved: CoLoadingServiceRecord | null;
     try {
-      saved = await unlessChanged("This service was", repo.update(id, companyId, checked.values, { withoutSailings: runChanges, expected }));
+      saved = await unlessChanged("This service was", repo.update(id, companyId, checked.values, { withoutSailings: runChanges, expected, by }));
     } catch (err) {
       // Another service took the name or the lane at the same moment.
       if (!isUniqueViolation(err)) throw err;

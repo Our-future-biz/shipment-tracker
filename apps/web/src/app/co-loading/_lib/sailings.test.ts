@@ -328,6 +328,12 @@ describe("the sailing cargo is rolled to (Council Outlay 14, A9)", () => {
     expect(nextSailingAfter(week45, [week44, week45, week46], TODAY)?.id).toBe("w46");
   });
 
+  it("is never one with no departure date whose cut-off has passed, which can still be picked by hand (CO31-0572)", () => {
+    const late = { ...s("late", null, "2026-11-02T08:00:00Z"), cutoffDate: "2026-11-20" };
+    expect(nextSailingAfter(all[2]!, [all[2]!, late], TODAY)).toBeNull();
+    expect(noNextWords(all[2]!, [all[2]!, late], TODAY)).toContain("pick another one with Move to another sailing");
+  });
+
   it("is none when nothing else is to come", () => {
     expect(nextSailingAfter(all[0]!, [all[0]!, all[3]!], TODAY)).toBeNull();
     expect(noNextWords(all[0]!, [all[0]!, all[3]!], TODAY)).toBe("This service has no other sailing still to come: create the next one on the service's page.");
@@ -365,6 +371,12 @@ describe("a sailing's stage (Council Outlay 14, C3)", () => {
     expect(stageBehind({ departureDate: "2026-11-20", stage: "open" }, TODAY)).toBe(true);
     expect(stageBehind({ departureDate: "2026-11-20", stage: "departed" }, TODAY)).toBe(false);
     expect(stageBehind({ departureDate: "2026-11-24", stage: "closed" }, TODAY)).toBe(false);
+    // With no departure date its cut-off decides; it has not left by it (CO31-0572).
+    const undated = { departureDate: null, cutoffDate: "2026-11-20", stage: "open" };
+    expect(stageBehind(undated, TODAY)).toBe(true);
+    expect(sailingDeparted(undated, TODAY)).toBe(false);
+    expect(stageBehind({ ...undated, departureDate: "2026-12-01" }, TODAY)).toBe(false);
+    expect(stageBehind({ ...undated, cutoffDate: null }, TODAY)).toBe(false);
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "closed" }, TODAY)).toEqual([{ key: "stage", tone: "red", text: "Departure date passed, still closed for cargo" }]);
     expect(sailingAttention({ cutoffDate: null, departureDate: "2026-11-20", stage: "departed" }, TODAY)).toEqual([]);
   });
@@ -407,7 +419,7 @@ describe("Test Council S1/S2 on a sailing's own words", () => {
 
   it("counts the older slipped sailings in words (S1-09)", () => {
     expect(slippedBeforeWords(0)).toBe("");
-    expect(slippedBeforeWords(1)).toBe("1 older sailing is still Open or Closed for cargo with a departure date more than 60 days ago: set it to Departed, or correct the date, on the service's page.");
+    expect(slippedBeforeWords(1)).toBe("1 older sailing is still Open or Closed for cargo with a departure date (or, without one, a cut-off) more than 60 days ago: set it to Departed, or correct the date, on the service's page.");
     expect(slippedBeforeWords(3)).toContain("3 older sailings are");
   });
 

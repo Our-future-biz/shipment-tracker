@@ -1,7 +1,8 @@
 import type { interfaces } from "@/lib/api/client";
 import { CANCELLED_STATUS } from "@/lib/enums";
 import { plannerLimitKg } from "@/lib/plannerLimits";
-import { shipmentCargoFigures } from "@/components/warehouse/remeasuredLines";
+import { cargoContainers, num } from "@/lib/cargo";
+import { roundedFigures, shipmentCargoFigures } from "@/components/warehouse/remeasuredLines";
 
 // The words and figures of a sailing's Box utilization tab (Council Outlay 12). The server works
 // the fill out (lib/boxUtilization); here it is only put into words, the same on every screen that
@@ -93,8 +94,16 @@ export function meterWords(kind: MeterKind, meter: BoxMeter, capacity: NonNullab
 /** The line under the tab about the service's inland weight, which is a container's: "" while it is not the limit (CO31-1817). */
 export function inlandWords(capacity: BoxUtilization["capacity"]): string {
   if (!capacity || capacity.inlandKg === null) return "";
-  if (capacity.containers <= 1) return `This service's inland weight of ${kg(capacity.inlandKg)} is the weight limit.`;
-  return `This service's inland weight of ${kg(capacity.inlandKg / capacity.containers)} a container is the weight limit: ${kg(capacity.inlandKg)} for the ${capacity.containers} containers.`;
+  const whose = capacity.asItLeft ? "The service's inland weight when this sailing left," : "This service's inland weight of";
+  const [then, are] = capacity.asItLeft ? [",", "was"] : ["", "is"];
+  if (capacity.containers <= 1) return `${whose} ${kg(capacity.inlandKg)}${then} ${are} the weight limit.`;
+  return `${whose} ${kg(capacity.inlandKg / capacity.containers)} a container${then} ${are} the weight limit: ${kg(capacity.inlandKg)} for the ${capacity.containers} containers.`;
+}
+
+/** What the box is planned to, and since when that is kept: a sailing that has left goes by the share it left with (owner's decision, 29 Dec 2026). "" without a volume. */
+export function planningWords(capacity: BoxUtilization["capacity"]): string {
+  if (!capacity?.planningCbm) return "";
+  return `A box is planned to ${capacity.planningPct}% of its inside volume (${capacity.asItLeft ? "as it was when this sailing left" : "Co-Loading, Settings"}).`;
 }
 
 /** What the scale under a meter says: its limit and the most the box can take. */
@@ -232,13 +241,23 @@ export function fillWords(fill: BoxFill): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** What a shipment's box figures are read from. */
+type BoxCargo = Parameters<typeof shipmentCargoFigures>[0] & { containers?: { id?: string | null; packages?: string; grossWeight: string; volume: string }[] | null };
+
 /**
- * What a shipment brings into a box, by the box's own rule (server lib/boxUtilization,
- * dimensionFiguresFilled): its Dimensions lines, a figure they lack from its typed totals. Link
- * shipments and a row whose box is still being read say what the box will count. The server counts a
- * shipment there without its containers' figures, so they are left out here too.
+ * What a shipment brings into a box, by the box's own rule (server lib/boxUtilization boxFigures): its Dimensions lines, a
+ * figure they lack from its typed totals, and one it has in neither from its containers together. Link shipments and a row
+ * whose box is still being read say what the box will count.
  */
-export const boxCargoOf = (s: Parameters<typeof shipmentCargoFigures>[0]): { colli: number; weightKg: number; volumeCbm: number } => shipmentCargoFigures({ ...s, containers: null });
+export const boxCargoOf = (s: BoxCargo): { colli: number; weightKg: number; volumeCbm: number } => {
+  const own = shipmentCargoFigures({ ...s, containers: null });
+  const inContainers = (key: "packages" | "grossWeight" | "volume") => cargoContainers(s).reduce((sum, c) => sum + num(c[key] ?? ""), 0);
+  return roundedFigures({
+    colli: own.colli || inContainers("packages"),
+    weightKg: own.weightKg || inContainers("grossWeight"),
+    volumeCbm: own.volumeCbm || inContainers("volume"),
+  });
+};
 
 /** What shipments about to be linked would add to the box. */
 export interface AddedCargo {
