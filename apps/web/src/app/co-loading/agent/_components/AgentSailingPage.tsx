@@ -10,7 +10,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBooking, useAgentSailing, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { AGENT_HOME, isAgentAccount } from "@/lib/agentAccount";
 import { apiErrorMessage } from "@/lib/api";
@@ -18,7 +18,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
+import { acceptedNote, BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
 import { agentMissingWords } from "../../_lib/agentPortal";
 import { containersWords, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
@@ -118,6 +118,60 @@ function Bookings({ bookings, open, actions }: { bookings: AgentBooking[]; open:
           </tbody>
         </table>
       </div>
+    </SectionCard>
+  );
+}
+
+/** What we answered to the agent's bookings, the last answer first. */
+function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
+  if (answered.length === 0) return null;
+  return (
+    <SectionCard title="Answered bookings" bodyClassName="p-0" extra={<CountChip count={answered.length} />}>
+      <div className="relative overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr>
+              <th className={`${TH} !pl-4`}>Booking</th>
+              <th className={TH}>Shipper</th>
+              <th className={TH}>Consignee</th>
+              <th className={`${TH} !text-right`}>Colli</th>
+              <th className={`${TH} !text-right`}>Weight (kg)</th>
+              <th className={`${TH} !text-right`}>Volume (cbm)</th>
+              <th className={TH}>Revenue and collectables</th>
+              <th className={`${TH} !pr-4`}>Answer</th>
+            </tr>
+          </thead>
+          <tbody>
+            {answered.map((b) => {
+              const note = b.status === "refused" ? b.reason : acceptedNote(b);
+              return (
+                <tr key={b.id}>
+                  <td className={`${TD} !pl-4`}>
+                    <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
+                    {b.reference && <span className={`block text-[11px] text-slate-500 ${REF}`}>{b.reference}</span>}
+                    {b.cargoDescription && <span className="block max-w-[260px] truncate text-[11px] text-slate-500">{b.cargoDescription}</span>}
+                  </td>
+                  <td className={TD}>{b.shipper || EMPTY_CELL}</td>
+                  <td className={TD}>{b.consignee || EMPTY_CELL}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{b.colli.toLocaleString("en-US")}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{tableKg(b.weightKg)}</td>
+                  <td className={`${TD} text-right tabular-nums`}>{tableCbm(b.volumeCbm)}</td>
+                  <td className={`${TD} tabular-nums`}>{b.charges.length === 0 ? EMPTY_CELL : b.charges.map((c, i) => <span key={i} className="block">{chargeWords(c)}</span>)}</td>
+                  <td className={`${TD} !pr-4`}>
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Pill tone={b.status === "refused" ? "red" : "green"}>{b.status === "refused" ? "Refused" : "Accepted"}</Pill>
+                      {b.jobNumber && <span className={`${REF} font-semibold`}>{b.jobNumber}</span>}
+                      <span className="text-[11px] text-slate-500">{formatDate(b.decidedAt)}</span>
+                    </span>
+                    {note && <span className="mt-0.5 block max-w-[320px] text-[12px] text-slate-700 [overflow-wrap:anywhere]">{note}</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className={`${HINT} m-0 px-4 py-3`}>The cargo is as it was booked. An accepted booking stands among the shipments in the box with the shipment&apos;s own figures.</p>
     </SectionCard>
   );
 }
@@ -292,6 +346,8 @@ export function AgentSailingPage() {
             </p>
           )}
           <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
+          {/* A guard for an older API, which sends none. */}
+          <Answers answered={data.answered ?? []} />
           <BoxShipments box={box} isAgent={isAgent} />
           {isAgent && (
             <>

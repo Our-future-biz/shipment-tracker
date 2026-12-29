@@ -2507,6 +2507,8 @@ export interface AgentSailing {
   ownShipments: number;
   /** How many of its bookings on the sailing wait for us. */
   ownBookings: number;
+  /** How many of its bookings on the sailing we refused. */
+  ownRefused: number;
 }
 
 /** A shipment in the box that names the agent's company as its Agent. */
@@ -2588,6 +2590,28 @@ export interface AgentBooking extends AgentBookingInput {
   bookedByName: string;
   /** Sent back with a change, so one made meanwhile is not written over. */
   updatedAt: string;
+}
+
+/** Our answer to one of the agent's bookings, for the agent. Who of ours gave it is not said. */
+export interface AgentAnsweredBooking {
+  id: string;
+  kind: "nominated" | "routed";
+  status: "accepted" | "refused";
+  /** The shipment it became, or the one it named; "" when there is none. */
+  jobNumber: string;
+  shipper: string;
+  consignee: string;
+  reference: string;
+  cargoDescription: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  charges: AgentCharge[];
+  /** Why it was refused; "" for an accepted one. */
+  reason: string;
+  /** Where an accepted one's shipment stands now: in this box, off this sailing since, or cancelled. "" for a refused one. */
+  shipmentIs: "" | "in_box" | "off_sailing" | "cancelled";
+  decidedAt: string;
 }
 
 /** One of our shipments naming the agent that it may book, with the cargo it has. */

@@ -131,3 +131,7 @@ export function figuresDiffer(b: ToDecide): string | null {
   ].filter(Boolean);
   return parts.length > 0 ? `The shipment says ${parts.join("; ")} as the agent booked. The box counts the shipment's figures once it is accepted.` : null;
 }
+
+/** Where an accepted booking's shipment stands now, when that is not simply in the box; "" otherwise. */
+export const acceptedNote = (b: Pick<interfaces.AgentAnsweredBooking, "shipmentIs">): string =>
+  b.shipmentIs === "cancelled" ? "The shipment was cancelled since." : b.shipmentIs === "off_sailing" ? "The shipment is no longer on this sailing." : "";

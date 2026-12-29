@@ -116,7 +116,7 @@ export const DECISION_REASON_MAX = 300;
 /** Why a refusal cannot be saved, or null: it always has its reason. */
 export function refusalReasonProblem(reason: string): string | null {
   const text = reason.trim();
-  if (!text) return "Say why the booking is refused.";
+  if (!text) return "Say why the booking is refused: the agent sees it.";
   return text.length > DECISION_REASON_MAX ? `Keep the reason to ${DECISION_REASON_MAX} characters.` : null;
 }
 

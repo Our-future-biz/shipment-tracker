@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { AgentBooking, BoxUtilization, BoxWaitingBooking, BoxUtilizationRow, CoLoadingSailingItem } from "../interfaces/interfaces";
-import { agentBox, agentOrder, agentSailing } from "../lib/coLoadingAgent";
+import { agentAnswered, agentBox, agentOrder, agentSailing } from "../lib/coLoadingAgent";
 
 // What leaves the building for a handling agent: everything put in is searched for in what comes out.
 
@@ -84,5 +84,26 @@ describe("the agent's sailing", () => {
   it("stands by its cut-off, else its departure, the undated last", () => {
     const at = (vessel: string, cutoffDate: string | null, departureDate: string | null) => agentSailing({ ...item, vessel, cutoffDate, departureDate }, { name: "", direction: "import" }, box, own);
     expect([at("C", null, null), at("B", null, "2027-01-09"), at("A", "2027-01-05", "2027-01-20")].sort(agentOrder).map((s) => s.vessel)).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("our answer to the agent's booking", () => {
+  const at = new Date("2026-12-29T10:00:00Z");
+  const b = { id: "b", companyId: "SECRET", createdById: "SECRET", decidedById: "SECRET", decidedByName: "SECRET COLLEAGUE", shipmentId: "SECRET ID", kind: "routed", status: "accepted", sailingId: "sail", jobNumber: "CZLCL1", shipmentCancelled: false, onSailingId: "sail" as string | null, shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: "1200.5", volumeCbm: "5.125", charges: [], decisionReason: "SECRET REMARK", decidedAt: at, updatedAt: at };
+
+  it("gives the job number, and none of our remarks or names", () => {
+    const answer = agentAnswered(b);
+    expect(answer).toMatchObject({ status: "accepted", jobNumber: "CZLCL1", reason: "", shipmentIs: "in_box", weightKg: 1200.5, decidedAt: at.toISOString() });
+    expect(JSON.stringify(answer)).not.toMatch(/SECRET/);
+  });
+  it("says the reason of a refusal", () => {
+    expect(agentAnswered({ ...b, status: "refused", jobNumber: "", decisionReason: "The box is full" })).toMatchObject({ status: "refused", reason: "The box is full", shipmentIs: "" });
+  });
+  it("says when the accepted shipment left the sailing or was cancelled since, not where it went", () => {
+    const moved = agentAnswered({ ...b, onSailingId: "SECRET SAILING" });
+    expect(moved.shipmentIs).toBe("off_sailing");
+    expect(JSON.stringify(moved)).not.toMatch(/SECRET/);
+    expect(agentAnswered({ ...b, onSailingId: null }).shipmentIs).toBe("off_sailing");
+    expect(agentAnswered({ ...b, shipmentCancelled: true }).shipmentIs).toBe("cancelled");
   });
 });

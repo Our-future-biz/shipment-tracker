@@ -66,6 +66,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                 <td className={`${TD} !pr-4 text-right tabular-nums`}>
                   {s.ownShipments}
                   {s.ownBookings > 0 && <span className="block text-[11px] text-amber-700">{s.ownBookings} waiting</span>}
+                  {!left && s.ownRefused > 0 && <span className="block text-[11px] text-red-600">{s.ownRefused} refused</span>}
                 </td>
               </tr>
             );

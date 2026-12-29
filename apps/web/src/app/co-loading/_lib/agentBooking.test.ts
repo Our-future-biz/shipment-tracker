@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm, acceptWords, figuresDiffer } from "./agentBooking";
+import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm, acceptWords, acceptedNote, figuresDiffer } from "./agentBooking";
 import { breakEvenMark, fillWords, waitingPartWords, type BoxMeter } from "./boxUtilization";
 
 const ready: BookingForm = { ...bookingForm(null), shipper: "Tools", consignee: "Trade", colli: 4, weightKg: 1200, volumeCbm: 5.5 };
@@ -70,4 +70,10 @@ describe("our people's answer", () => {
     expect(figuresDiffer({ ...b, shipment: own })).toMatch(/1,500 kg, not 1,200 kg/);
     expect(acceptWords({ ...b, jobNumber: "CZ1", shipment: own })).toEqual(["CZ1 goes in the box, with its own figures."]);
   });
+});
+
+it("tells the agent when an accepted shipment is not in the box any more", () => {
+  expect(acceptedNote({ shipmentIs: "in_box" })).toBe("");
+  expect(acceptedNote({ shipmentIs: "off_sailing" })).toMatch(/no longer on this sailing/);
+  expect(acceptedNote({ shipmentIs: "cancelled" })).toMatch(/cancelled/);
 });

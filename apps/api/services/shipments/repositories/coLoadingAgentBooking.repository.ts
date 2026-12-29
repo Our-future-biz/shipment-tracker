@@ -14,6 +14,9 @@ import { endLeftBehind, heldLive } from "./coLoadingSailing.repository";
 /** A waiting booking, with where the shipment it names stands now. */
 export type WaitingBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentGone: boolean; onSailingId: string | null };
 
+/** A booking our people answered, with where its shipment stands now. */
+export type AnsweredBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentCancelled: boolean; onSailingId: string | null };
+
 type By = { id: string; name: string };
 type Judge = (sailing: CoLoadingSailingRecord, waiting: number) => void;
 
@@ -40,6 +43,35 @@ class CoLoadingAgentBookingRepository {
       .orderBy(asc(bookings.createdAt), asc(bookings.id));
     for (const { booking, ...now } of rows) bySailing.set(booking.sailingId, [...(bySailing.get(booking.sailingId) ?? []), { ...booking, ...now }]);
     return bySailing;
+  }
+
+  /** This agent's bookings on the sailing that our people accepted or refused, the last answered first. */
+  async answeredOf(sailingId: string, agentCustomerId: string, companyId: string): Promise<AnsweredBooking[]> {
+    const rows = await db
+      .select({
+        booking: bookings,
+        jobNumber: sql<string>`COALESCE(${shipmentTable.jobNumber}, '')`,
+        shipmentCancelled: sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED_STATUS}, FALSE)`,
+        onSailingId: links.sailingId,
+      })
+      .from(bookings)
+      .leftJoin(shipmentTable, and(eq(shipmentTable.id, bookings.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
+      .where(and(eq(bookings.companyId, companyId), eq(bookings.sailingId, sailingId), eq(bookings.agentCustomerId, agentCustomerId), inArray(bookings.status, ["accepted", "refused"]), isNull(bookings.deletedAt)))
+      .orderBy(desc(bookings.decidedAt), desc(bookings.id))
+      .limit(200);
+    return rows.map(({ booking, ...now }) => ({ ...booking, ...now }));
+  }
+
+  /** How many of this agent's bookings were refused on each of these sailings. */
+  async refusedCounts(sailingIds: string[], agentCustomerId: string, companyId: string): Promise<Map<string, number>> {
+    if (sailingIds.length === 0) return new Map();
+    const rows = await db
+      .select({ sailingId: bookings.sailingId, n: count() })
+      .from(bookings)
+      .where(and(eq(bookings.companyId, companyId), inArray(bookings.sailingId, sailingIds), eq(bookings.agentCustomerId, agentCustomerId), eq(bookings.status, "refused"), isNull(bookings.deletedAt)))
+      .groupBy(bookings.sailingId);
+    return new Map(rows.map((r) => [r.sailingId, r.n]));
   }
 
   /** One booking of this agent's company, whatever its status. */

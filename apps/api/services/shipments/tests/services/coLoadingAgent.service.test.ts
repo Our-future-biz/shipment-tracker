@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn() }));
 const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
-const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), create: vi.fn(), change: vi.fn() }));
+const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), create: vi.fn(), change: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth }));
@@ -35,6 +35,8 @@ beforeEach(() => {
   for (const read of [repo.comingOfServices, repo.onTheWaterOfServices, repo.agentShipmentsOf, repo.boxShipments]) read.mockResolvedValue([]);
   repo.boxShipmentsOf.mockResolvedValue(new Map());
   bookings.waitingOf.mockResolvedValue(new Map());
+  bookings.answeredOf.mockResolvedValue([]);
+  bookings.refusedCounts.mockResolvedValue(new Map());
   repo.comingOfServices.mockResolvedValue([{ id: SAILING, serviceId: "mine", vessel: "WEEK 2" }]);
 });
 
@@ -81,6 +83,17 @@ describe("one sailing of the agent portal", () => {
     repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", vessel: "WEEK 2" });
     expect(await service.sailing(SAILING, agent)).toMatchObject({ sailing: { id: SAILING }, box: { own: [], others: [], bookings: [] } });
     expect(repo.get).toHaveBeenCalledWith(SAILING, COMPANY);
+  });
+
+  it("brings our answers to the agent's own bookings, and counts the refused ones", async () => {
+    repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", vessel: "WEEK 2" });
+    const at = new Date("2026-12-29T10:00:00Z");
+    bookings.answeredOf.mockResolvedValue([{ id: "b", kind: "routed", status: "refused", sailingId: SAILING, jobNumber: "", charges: [], decisionReason: "Full", decidedAt: at, updatedAt: at }]);
+    expect(await service.sailing(SAILING, agent, THEIRS)).toMatchObject({ sailing: { ownRefused: 1 }, answered: [{ id: "b", status: "refused", reason: "Full" }] });
+    expect(bookings.answeredOf).toHaveBeenCalledWith(SAILING, MINE, COMPANY);
+    bookings.refusedCounts.mockResolvedValue(new Map([[SAILING, 2]]));
+    expect((await service.sailings(agent, THEIRS)).coming[0]).toMatchObject({ ownRefused: 2 });
+    expect(bookings.refusedCounts).toHaveBeenCalledWith([SAILING], MINE, COMPANY);
   });
 });
 

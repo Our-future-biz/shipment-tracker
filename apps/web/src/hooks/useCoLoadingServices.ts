@@ -666,6 +666,7 @@ export function useAgentSailings(agent?: string, enabled = true) {
 export type AgentSailing = interfaces.AgentSailing;
 export type AgentBox = interfaces.AgentBox;
 export type AgentBooking = interfaces.AgentBooking;
+export type AgentAnsweredBooking = interfaces.AgentAnsweredBooking;
 export type AgentBookingInput = interfaces.AgentBookingInput;
 export type AgentShipmentToBook = interfaces.AgentShipmentToBook;
 

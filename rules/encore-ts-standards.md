@@ -88,7 +88,9 @@ call (`expose: false`) are not held to it.
   an agent. A waiting booking counts in the box's meters, never among its shipments, Earnings or W/M.
   Our people answer it under `/co-loading/agent-bookings` (`coLoadingBookingDecision.service.ts`), never on
   the agent's list: accepted, it becomes a shipment in the box in one transaction, and its money reaches
-  Invoicing through the shipment push outbox, once per booking (`source_agent_ref`).
+  Invoicing through the shipment push outbox, once per booking (`source_agent_ref`). The agent is shown the
+  answer (`agentAnswered`): the job number, or the reason of a refusal - never a reason kept with an
+  acceptance, nor who of us decided.
 
 ```typescript
 // services/customers/encore.service.ts

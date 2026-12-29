@@ -107,7 +107,7 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted }: Deci
                   setError(null);
                 }}
               />
-              <span className={HINT}>{accepting ? `This sailing is ${SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}: its history keeps the reason.` : "The sailing's history keeps the reason."}</span>
+              <span className={HINT}>{accepting ? `This sailing is ${SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}: its history keeps the reason. The agent does not see it.` : "The agent sees this reason in its portal. The sailing's history keeps it too."}</span>
             </label>
           )}
           {error && (

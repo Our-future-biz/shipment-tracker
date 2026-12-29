@@ -1,4 +1,4 @@
-import type { AgentBooking, AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBooking, AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
 import { bookingFreightTons } from "./coLoadingBooking";
 
@@ -35,11 +35,35 @@ export const agentBooking = (
   updatedAt: b.updatedAt.toISOString(),
 });
 
+/** Our answer to the agent's booking. The reason goes out with a refusal only: one kept with an acceptance is a remark of ours. */
+export function agentAnswered(
+  b: { id: string; kind: string; status: string; sailingId: string; jobNumber: string; shipmentCancelled: boolean; onSailingId: string | null; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; charges: AgentBooking["charges"]; decisionReason: string; decidedAt: Date | null; updatedAt: Date },
+): AgentAnsweredBooking {
+  const refused = b.status === "refused";
+  return {
+    id: b.id,
+    kind: b.kind as AgentBooking["kind"],
+    status: refused ? "refused" : "accepted",
+    jobNumber: b.jobNumber,
+    shipper: b.shipper,
+    consignee: b.consignee,
+    reference: b.reference,
+    cargoDescription: b.cargoDescription,
+    colli: b.colli,
+    weightKg: Number(b.weightKg),
+    volumeCbm: Number(b.volumeCbm),
+    charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+    reason: refused ? b.decisionReason : "",
+    shipmentIs: refused ? "" : b.shipmentCancelled ? "cancelled" : b.onSailingId === b.sailingId ? "in_box" : "off_sailing",
+    decidedAt: (b.decidedAt ?? b.updatedAt).toISOString(),
+  };
+}
+
 const round = (value: number, decimals: number) => Math.round(value * 10 ** decimals) / 10 ** decimals;
 const meterOf = (m: BoxMeter | null): BoxMeter | null => (m ? { used: m.used, limit: m.limit, max: m.max, pct: m.pct, free: m.free, state: m.state } : null);
 
 /** A sailing in the agent's list and at the top of its page. */
-export function agentSailing(item: CoLoadingSailingItem, service: { name: string; direction: string }, box: BoxUtilization, own: OwnShipments, ownBookings = 0): AgentSailing {
+export function agentSailing(item: CoLoadingSailingItem, service: { name: string; direction: string }, box: BoxUtilization, own: OwnShipments, ownBookings = 0, ownRefused = 0): AgentSailing {
   const arrival = item.masterJobArrival;
   return {
     id: item.id,
@@ -62,6 +86,7 @@ export function agentSailing(item: CoLoadingSailingItem, service: { name: string
     free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
     ownShipments: box.rows.filter((r) => r.counted && own.has(r.shipmentId)).length,
     ownBookings,
+    ownRefused,
   };
 }
 

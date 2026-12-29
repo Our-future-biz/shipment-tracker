@@ -172,4 +172,29 @@ describe("a handling agent's booking", () => {
     expect(await repo.waitingSailings(companyId, randomUUID())).toEqual([]);
     expect(await repo.waitingSailings(randomUUID(), null)).toEqual([]);
   });
+
+  it("is answered to its own agent only, with where its shipment stands now", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const mine = await newShipment(companyId, agent);
+    const [named, refused, waits] = [await book(s.id, companyId, agent, mine.id), await book(s.id, companyId, agent), await book(s.id, companyId, agent)];
+    if (typeof named === "string" || typeof refused === "string" || typeof waits === "string") throw new Error("not booked");
+    await db.transaction(async (tx) => {
+      const held = await repo.hold(tx, named, named.updatedAt.toISOString());
+      if (typeof held === "string") throw new Error(held);
+      await repo.accept(tx, held, mine, "", BOSS);
+    });
+    await repo.refuse(refused, refused.updatedAt.toISOString(), "Full", "", BOSS);
+    const read = () => repo.answeredOf(s.id, agent, companyId);
+    expect((await read()).map((b) => [b.status, b.jobNumber, b.onSailingId])).toEqual([["refused", "", null], ["accepted", mine.jobNumber, s.id]]);
+    expect(await repo.refusedCounts([s.id], agent, companyId)).toEqual(new Map([[s.id, 1]]));
+    for (const [a, c] of [[randomUUID(), companyId], [agent, randomUUID()]] as const) {
+      expect(await repo.answeredOf(s.id, a, c)).toEqual([]);
+      expect((await repo.refusedCounts([s.id], a, c)).size).toBe(0);
+    }
+    // Taken off the sailing, then cancelled.
+    await db.update(links).set({ deletedAt: new Date() }).where(eq(links.shipmentId, mine.id));
+    await db.update(shipmentTable).set({ status: CANCELLED_STATUS }).where(eq(shipmentTable.id, mine.id));
+    expect((await read())[1]).toMatchObject({ onSailingId: null, shipmentCancelled: true });
+  });
 });

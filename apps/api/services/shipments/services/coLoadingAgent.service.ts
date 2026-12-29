@@ -3,9 +3,9 @@ import { auth } from "~encore/clients";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentBookingInput, AgentBox, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { boxFigures } from "../lib/boxUtilization";
-import { agentBooking, agentBox, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
+import { agentAnswered, agentBooking, agentBox, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
 import { bookingClosed, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
@@ -71,33 +71,36 @@ class CoLoadingAgentService {
     const [coming, water, planningPct] = await Promise.all([repo.comingOfServices(ids, companyId, businessDay(new Date()), true), repo.onTheWaterOfServices(ids, companyId), coLoadingServiceService.planningVolumePct(companyId)]);
     const all = [...coming, ...water];
     const sailingIds = all.map((r) => r.id);
-    const [cargo, own, arrivals, waiting] = await Promise.all([repo.boxShipmentsOf(sailingIds, companyId), this.ownOf(sailingIds, agent, companyId), masterJobArrivalsOf(all, serviceOf, companyId), bookingRepo.waitingOf(sailingIds, companyId)]);
+    const [cargo, own, arrivals, waiting, refused] = await Promise.all([repo.boxShipmentsOf(sailingIds, companyId), this.ownOf(sailingIds, agent, companyId), masterJobArrivalsOf(all, serviceOf, companyId), bookingRepo.waitingOf(sailingIds, companyId), bookingRepo.refusedCounts(sailingIds, agent, companyId)]);
     const row = (r: CoLoadingSailingRecord): AgentSailing[] => {
       const service = serviceOf(r);
       if (!service) return [];
       const { inside, mine } = bookingsOf(r, waiting.get(r.id) ?? [], agent);
-      return [agentSailing({ ...toItem(r, service), ...arrivals.get(r.id) }, service, fillOf(r, service, planningPct, cargo.get(r.id) ?? [], inside), own.get(r.id) ?? new Map(), mine.length)];
+      return [agentSailing({ ...toItem(r, service), ...arrivals.get(r.id) }, service, fillOf(r, service, planningPct, cargo.get(r.id) ?? [], inside), own.get(r.id) ?? new Map(), mine.length, refused.get(r.id) ?? 0)];
     };
     return { coming: coming.flatMap(row).sort(agentOrder), onTheWater: water.flatMap(row), services: services.length };
   }
 
-  /** One sailing with its box. One of a service that does not name the agent is not found, as one that does not exist. */
-  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox }> {
+  /** One sailing with its box, and our answers to the agent's bookings on it. One of a service that does not name the agent is not found, as one that does not exist. */
+  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[] }> {
     const { companyID: companyId } = caller;
     const agent = await this.agentOf(caller, asked);
     const { row, service } = await this.found(id, agent, companyId);
-    const [planningPct, cargo, own, arrivals, waiting] = await Promise.all([
+    const [planningPct, cargo, own, arrivals, waiting, decided] = await Promise.all([
       coLoadingServiceService.planningVolumePct(companyId),
       repo.boxShipments(row.id, companyId),
       this.ownOf([row.id], agent, companyId),
       masterJobArrivalsOf([row], () => service, companyId),
       bookingRepo.waitingOf([row.id], companyId),
+      bookingRepo.answeredOf(row.id, agent, companyId),
     ]);
     const booked = bookingsOf(row, waiting.get(row.id) ?? [], agent);
     const box = fillOf(row, service, planningPct, cargo, booked.inside);
     const mine: OwnShipments = own.get(row.id) ?? new Map();
     const bookings = booked.mine.map((b) => agentBooking(b, notCountedWhy(row, b) ?? ""));
-    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length), box: agentBox(box, mine, bookings) };
+    const answered = decided.map(agentAnswered);
+    const refused = answered.filter((b) => b.status === "refused").length;
+    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings), answered };
   }
 
   private async found(id: string, agentCustomerId: string, companyId: string) {
