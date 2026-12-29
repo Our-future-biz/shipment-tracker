@@ -2,6 +2,7 @@ import { isRealYmd } from "../../../lib/businessDate";
 import type { ClaimCarrier } from "./claimTimeLimits";
 import type { AnyClaimStatus, CargoClaimStatus, ClaimKind } from "../interfaces/interfaces";
 import { CLAIM_STATUSES, amountProblem, currencyProblem } from "./costClaim";
+import { czDay } from "./trackingEvents";
 
 // A claim on the shipment itself - how the cargo arrived - has a life of its own (Council Outlay
 // 11, D20): raised (open), the carrier notified, handed to the insurer, and closed as settled,
@@ -137,11 +138,68 @@ export function claimSummary(claim: {
   return [claimWords(claim), amount, claimStatusWords(claim.status, who), said.length > 200 ? `${said.slice(0, 200)}…` : said].filter(Boolean).join(" · ");
 }
 
+/** A claim's fields a change of is written into the job's history; its status and its owner have a line of their own. */
+export interface ClaimDetails {
+  kind: ClaimKind;
+  cargoState: string;
+  note: string;
+  supplier: string;
+  invoiceNumber: string;
+  reason: string;
+  amount: string;
+  noticeDate: string | null;
+  supplierInvoiceId: string | null;
+  claimAmount: string | null;
+  claimCurrency: string;
+  insurerNotifiedOn: string | null;
+  settledAmount: string | null;
+  settledCurrency: string;
+  lateNoticeConfirmedAt: Date | null;
+  lateNoticeConfirmedBy: string;
+}
+
+const figure = (amount: string | null, currency: string) => [amount, currency].filter(Boolean).join(" ");
+const dayWords = (day: string | null) => (day ? czDay(day) : "");
+
+/** Each detail in words, "" for none; the figures first and the long texts last, as the history cuts a long line at its end. */
+function detailWords(c: ClaimDetails, who: ClaimCarrier): Record<string, string> {
+  return {
+    // An older claim's amount typed as text stands in for a missing figure, as on the Claim tab.
+    "claimed amount": c.claimAmount ? figure(c.claimAmount, c.claimCurrency) : c.amount.trim() || c.claimCurrency,
+    "settled amount": figure(c.settledAmount, c.settledCurrency),
+    [`${c.kind === "cargo" ? who : "supplier"} notified`]: dayWords(c.noticeDate),
+    "insurer notified": dayWords(c.insurerNotifiedOn),
+    "late notice, insurer knows": c.lateNoticeConfirmedAt ? `confirmed by ${c.lateNoticeConfirmedBy || "a manager"}` : "not confirmed",
+    "cargo state": c.cargoState.trim(),
+    supplier: c.supplier.trim(),
+    "invoice number": c.invoiceNumber.trim(),
+    reason: c.reason.trim(),
+    note: c.note.trim(),
+  };
+}
+
+/** What a save changed of a claim's details, as one history line naming only those: old and new; null when nothing changed. */
+export function claimChangeWords(before: ClaimDetails, after: ClaimDetails, who: ClaimCarrier = "carrier"): { oldValue: string; newValue: string } | null {
+  const [was, now] = [detailWords(before, who), detailWords(after, who)];
+  const changed = Object.keys(was).filter((k) => was[k] !== now[k]).map((k) => ({ name: k, was: was[k] || "none", now: now[k] || "none" }));
+  // The invoice is known here by its id only, which says nothing to a reader: whether one is linked, and whether it is another.
+  if (before.supplierInvoiceId !== after.supplierInvoiceId) {
+    const linked = before.supplierInvoiceId ? "another one linked" : "linked";
+    changed.unshift({ name: "Accounts Payable invoice", was: before.supplierInvoiceId ? "linked" : "none", now: after.supplierInvoiceId ? linked : "none" });
+  }
+  if (!changed.length) return null;
+  const line = (claim: ClaimDetails, side: "was" | "now") => `${claimWords(claim)}: ${changed.map((c) => `${c.name}: ${c[side]}`).join(" · ")}`;
+  return { oldValue: line(before, "was"), newValue: line(after, "now") };
+}
+
 /** The fields the job's history keeps a claim's life under (shipment_audit.field). The job's own Claim field (Yes / No) is "claim". */
 export const CLAIM_HISTORY = {
   created: "claimCreated",
   status: "claimStatus",
   owner: "claimOwner",
+  changed: "claimChanged",
+  /** A further damage or shortage from Trucking added to the open claim; its old value is the exception's id. */
+  fromTrucking: "claimFromTrucking",
   deleted: "claimDeleted",
   lateNotice: "claimLateNotice",
   flag: "claim",

@@ -56,8 +56,8 @@ class ShipmentAuditRepository {
   }
 
   /** A shipment's changes of the given fields, newest first. */
-  async listByShipmentId(shipmentId: string, companyId: string, fields: readonly string[], limit: number): Promise<ShipmentAuditRecord[]> {
-    return db
+  async listByShipmentId(shipmentId: string, companyId: string, fields: readonly string[], limit: number, tx: Tx | typeof db = db): Promise<ShipmentAuditRecord[]> {
+    return tx
       .select()
       .from(shipmentAuditTable)
       .where(and(

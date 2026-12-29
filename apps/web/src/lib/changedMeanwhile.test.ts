@@ -18,6 +18,14 @@ describe("a save refused because someone changed the field meanwhile (CU30 #58)"
     expect(saveProblem(refused([{ field: "eta", now: "2026-12-28" }]), "ETA", "2026-12-29")).toContain('ETA is now "28.12.2026". Your ETA ("29.12.2026")');
     expect(saveProblem(refused([{ field: "principalPartyId", now: "3c1e2f0a" }]), "Principal Party", "Alfa", labels)).toContain("Principal Party is now another one");
   });
+
+  it("names the company a link is now, once with its name, and a value in the screen's words", () => {
+    const both = [{ field: "shipperId", now: "3c1e2f0a", name: "Beta" }, { field: "shipper", now: "Beta" }];
+    expect(saveProblem(refused(both), "Shipper", "Alfa")).toContain('meanwhile: Shipper is now "Beta". Your Shipper ("Alfa")');
+    expect(saveProblem(refused([{ field: "status", now: "Arrived [IMP]" }]), "Shipment Status", "Booked [IMP]", {}, (v) => v.replace(" [IMP]", ""))).toContain(
+      'is now "Arrived". Your Shipment Status ("Booked")',
+    );
+  });
 });
 
 describe("any other refused save", () => {

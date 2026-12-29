@@ -3,7 +3,7 @@
 import { Spin } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { SectionCard } from "@/components/SectionCard";
-import { API_BASE, isNotFound, publicApi } from "@/lib/api";
+import { API_BASE, ErrCode, isAPIError, isNotFound, publicApi } from "@/lib/api";
 import { businessDateTime, businessDayOf, businessToday, formatDate } from "@/lib/date";
 import type { interfaces } from "@/lib/api/client";
 import { BTN, EMPTY, HINT, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
@@ -82,12 +82,13 @@ export function ShipmentStatusView({ token }: { token: string }) {
     );
   }
   if (!data) {
-    // A customer reads no server's wording: a link that doesn't open is just no longer valid.
+    // A customer reads no server's wording: a link that doesn't open is just no longer valid, one asked too often waits.
     const gone = isNotFound(error);
+    const tooOften = isAPIError(error) && error.code === ErrCode.ResourceExhausted;
     return (
       <main className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3 px-4">
         <p className="m-0 text-center text-[14px] text-slate-700">
-          <Bi text={gone ? TEXT.linkInvalid : TEXT.loadFailed} />
+          <Bi text={gone ? TEXT.linkInvalid : tooOften ? TEXT.tooOften : TEXT.loadFailed} />
         </p>
         {!gone && (
           <button type="button" disabled={isFetching} onClick={() => void refetch()} className={BTN}>

@@ -13,9 +13,12 @@ import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
 import { saveProblem } from "@/lib/changedMeanwhile";
 import { namesCustomsOffice } from "@/lib/customsOffices";
+import { loadTypeLabel } from "@/lib/enums";
 import { sendHeld } from "@/lib/heldSaves";
 import { dropFromPlaces } from "@/lib/listPlace";
+import { CONTACT_ID_FIELD, isContactField, linkHeldTo } from "@/lib/partyLinks";
 import { dayEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
+import { statusLabel } from "@/lib/shipmentStatus";
 import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
 import type { interfaces, controllers } from "@/lib/api/client";
 
@@ -119,19 +122,31 @@ export interface ShipmentQueryParams {
 // Fields that trigger automation when changed
 const AUTOMATION_FIELDS = new Set(["department", "status", "holidayCover"]);
 
-// The fields customs works with, on whichever screen: a save of one goes with the value the user saw, so
-// the server refuses to write over what a colleague saved meanwhile (a release, an MRN).
-const CUSTOMS_FIELDS = new Set(["customsStatus", "customsProcedure", "customsOffice", "mrn", "csRecvInvoice", "csRecvPacking", "cargoOrigin"]);
-
 /**
- * The values a field's save is held to (`expected`), or none for a field that is not customs'. `saw`: the
- * value the user saw. Leaving T1 clears the Customs Office on the server: that is held to the one shown.
+ * The values a field's save is held to (`expected`): it goes with the value the user saw, so the server refuses to
+ * write over what a colleague saved meanwhile. `saw`: the value the field was opened on; a date with a time is held to
+ * both, a picked contact to its link. `links`: what is written along with the field (a cancel's reason), held to what
+ * the shipment shows. Leaving T1 clears the Customs Office on the server: that is held to the one shown.
  */
-export function heldTo(fieldKey: string, value: string, saw: string, shipment?: ShipmentItem): Record<string, string> | undefined {
-  if (!CUSTOMS_FIELDS.has(fieldKey)) return undefined;
+export function heldTo(fieldKey: string, value: string, saw: string, shipment?: ShipmentItem, links: controllers.ShipmentUpdateRequest = {}): Record<string, string> | undefined {
+  const col = COLUMN_MAP.get(fieldKey);
+  if (!col) return undefined;
+  const row = (shipment ?? {}) as Record<string, unknown>;
+  const stored = (field: string) => String(row[field] ?? "");
+  // Still what the shipment shows: the values as they are stored, where the screen joins them (a date and its time).
+  const asShown = !!shipment && saw === getFieldValue(shipment, fieldKey);
+  if (asShown && isContactField(fieldKey) && CONTACT_ID_FIELD[fieldKey] in links) {
+    return linkHeldTo(fieldKey, { name: saw, id: stored(CONTACT_ID_FIELD[fieldKey]) });
+  }
+  const held = Object.fromEntries(Object.entries(dateTimeUpdate(col, saw)).map(([field, was]) => [field, asShown ? stored(field) : was]));
+  const along = shipment && !isContactField(fieldKey) ? Object.keys(links).filter((field) => !(field in held)) : [];
   const dropsOffice = fieldKey === "customsProcedure" && !!shipment && !namesCustomsOffice(value);
-  return { [fieldKey]: saw, ...(dropsOffice ? { customsOffice: shipment.customsOffice ?? "" } : {}) };
+  return { ...held, ...Object.fromEntries(along.map((field) => [field, stored(field)])), ...(dropsOffice ? { customsOffice: stored("customsOffice") } : {}) };
 }
+
+/** A value of a field in the words its cell shows it in (a refused save says it). */
+const fieldWords = (fieldKey: string, freightMode?: string | null) => (value: string) =>
+  fieldKey === "status" ? statusLabel(value) : fieldKey === "loadType" ? loadTypeLabel(value, freightMode) : value;
 
 /** Mutation key of every shipment write, so a reader can wait for writes of shipments only. */
 export const SHIPMENT_WRITE_KEY = ["shipment-write"] as const;
@@ -421,7 +436,7 @@ export const useShipmentMutations = () => {
 
       if (!col.apiField) return;
 
-      const expected = shipment || saw !== undefined ? heldTo(fieldKey, value, saw ?? oldValue, shipment) : undefined;
+      const expected = shipment || saw !== undefined ? heldTo(fieldKey, value, saw ?? oldValue, shipment, links) : undefined;
       const edit = { ...dateTimeUpdate(col, value), ...links, ...(expected ? { expected } : {}) } as controllers.ShipmentUpdateRequest;
       // A day typed in its column is checked as Record an event checks it, once saved (mock council S7-4).
       const dayCheck = value !== oldValue ? dayEditWarning(fieldKey, value, shipment) : "";
@@ -439,7 +454,8 @@ export const useShipmentMutations = () => {
       // second edit made before the first was saved would lose the first one's answer.
       updateMutation.mutateAsync({ id: shipmentId, data: edit }).then(saved, (err) => {
         // The edit is rolled back on failure; say why (e.g. a customs status the paperwork does not allow yet).
-        message.error(saveProblem(err, col.title, value, { customsOffice: "Customs Office" }));
+        const labels = { customsOffice: "Customs Office", cancelReason: "Cancel Reason", ...(col.timeField ? { [col.timeField]: `${col.title} (time)` } : {}) };
+        message.error(saveProblem(err, col.title, value, labels, fieldWords(fieldKey, shipment?.freightMode)));
       });
     },
     [updateMutation, queryClient, message],

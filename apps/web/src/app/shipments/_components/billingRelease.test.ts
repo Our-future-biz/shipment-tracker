@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EXPORT_TASKS } from "../[jobNumber]/_components/taskDefinitions";
-import { BILLING_HINT, asksBillingRelease, billingGaps, isBillingStatus, statusHint, type BillingReleaseFacts } from "./billingRelease";
+import { BILLING_HINT, asksBillingRelease, billingGaps, customsReleaseWarning, isBillingStatus, statusHint, type BillingReleaseFacts } from "./billingRelease";
 
 // User Council O11, owner's answer Q9 (b): setting Shipment Status "Billing" warns - never blocks - with what the job
 // still lacks, from facts the app already has.
@@ -141,5 +141,21 @@ describe("what the job still lacks", () => {
   it("asks the safety paperwork of dangerous goods too", () => {
     const docs = billingGaps({ ...bare, shipment: { ...bare.shipment, dangerous: "Yes" } }).find((g) => g.startsWith("Documents missing"));
     expect(docs).toContain("MSDS");
+  });
+});
+
+// SH31-4472: the House BoL's release said nothing of a customs status still waiting.
+describe("customsReleaseWarning", () => {
+  const job = { tradeDirection: "Import", department: "", freightMode: "Sea Freight", customsStatus: "Waiting For Commercial Paperwork", mrn: "", customsDeadline: "", customsProcedure: "" };
+
+  it("names the Customs Status of a job customs has not released, and that it has no MRN", () => {
+    expect(customsReleaseWarning(job)).toBe("Not cleared by customs: Waiting For Commercial Paperwork, no MRN. You can still release it.");
+    expect(customsReleaseWarning({ ...job, customsStatus: "Under Customs Clearance", mrn: "26CZ1234567890ABC1" })).toBe("Not cleared by customs: Under Customs Clearance. You can still release it.");
+  });
+
+  it("says nothing once customs released it, nor of a job customs does not clear", () => {
+    expect(customsReleaseWarning({ ...job, customsStatus: "Customs Cleared/Released" })).toBeNull();
+    expect(customsReleaseWarning({ ...job, customsProcedure: "C-Goods" })).toBeNull();
+    expect(customsReleaseWarning({ ...job, department: "Road", tradeDirection: "Domestic" })).toBeNull();
   });
 });

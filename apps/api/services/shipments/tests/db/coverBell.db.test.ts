@@ -12,7 +12,7 @@ import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentNoteTable } from "../../schemas/shipmentNote.schema";
 import { coverBellService } from "../../services/coverBell.service";
 
-// Migration 0084 against the shipments database: the bell's "To-dos on shipments you now cover"
+// Migration 0084 against the shipments database: the bell's "Shipments you now cover"
 // and the Notes To-Do tab's read mark. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
 
@@ -31,7 +31,7 @@ const madeCover = (s: { id: string; companyId: string }, by = JAN, changedAt = n
 const todo = (s: { id: string; companyId: string }, text: string, over: Partial<typeof shipmentNoteTable.$inferInsert> = {}) =>
   db.insert(shipmentNoteTable).values({ companyId: s.companyId, shipmentId: s.id, text, ...over });
 
-describe("to-dos on shipments you now cover", () => {
+describe("shipments you now cover", () => {
   it("lists a shipment somebody else made you cover with its open to-dos, until you open its Notes To-Do tab", async () => {
     const s = await newShipment();
     await madeCover(s);
@@ -51,12 +51,23 @@ describe("to-dos on shipments you now cover", () => {
     expect(await coverBellService.forMe(s.companyId, EVA)).toEqual([]);
   });
 
-  it("lists nothing for a change you made yourself, a shipment with nothing open, deleted or cancelled, or one you no longer cover", async () => {
+  it("lists a shipment with nothing open too, and marks a whole hand-over seen, the company's own only", async () => {
+    const one = await newShipment();
+    await madeCover(one);
+    const two = await newShipment({ companyId: one.companyId, jobNumber: "CZ00000002" });
+    await madeCover(two);
+    expect(await coverBellService.forMe(one.companyId, EVA)).toMatchObject([{ openCount: 0, titles: [] }, { openCount: 0, titles: [] }]);
+    // Asked from another company, or with an id that is none, nothing is marked and nothing fails.
+    await coverBellService.markAllRead([one.id, two.id], randomUUID(), EVA);
+    expect(await coverBellService.forMe(one.companyId, EVA)).toHaveLength(2);
+    await coverBellService.markAllRead([one.id, two.id, one.id, randomUUID(), "x"], one.companyId, EVA);
+    expect(await coverBellService.forMe(one.companyId, EVA)).toEqual([]);
+  });
+
+  it("lists nothing for a change you made yourself, a shipment deleted or cancelled, or one you no longer cover", async () => {
     const own = await newShipment();
     await madeCover(own, EVA);
     await todo(own, "Mine");
-    const nothingOpen = await newShipment({ companyId: own.companyId, jobNumber: "CZ00000002" });
-    await madeCover(nothingOpen);
     const cancelled = await newShipment({ companyId: own.companyId, jobNumber: "CZ00000003", status: "Cancelled Shipment" });
     await madeCover(cancelled);
     await todo(cancelled, "Gone with it");

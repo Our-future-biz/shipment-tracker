@@ -212,8 +212,9 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                     )}
                     {/* The claim time limits (D21), while they are on: what is due by when, red once passed. */}
                     {deadlines.map((d) => (
-                      <div key={d.label} className={`text-[12px] ${d.passed ? "text-red-600 font-medium" : "text-slate-500"}`} title={from ? `Counted ${from}` : undefined}>
+                      <div key={d.label} className={`text-[12px] ${d.passed ? "text-red-600 font-medium" : "text-slate-500"}`} title={[d.hint, from && `Counted ${from}`].filter(Boolean).join(" · ") || undefined}>
                         {d.label} {d.day}
+                        {d.off && `, ${d.off}`}
                         {d.passed && " (passed)"}
                       </div>
                     ))}
@@ -247,7 +248,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                     )}
                     {c.lateNoticeOpen && (
                       <div className="mt-1 flex flex-col items-start gap-1">
-                        <span className="text-[12px] font-medium text-red-600">Notified late{c.noticeDeadline && `: the deadline was ${formatDate(c.noticeDeadline)}`}</span>
+                        <span className="text-[12px] font-medium text-red-600">Notified late{c.noticeDeadline && `: the deadline was ${formatDate(c.noticeDeadline)}${c.noticeDeadlineOff ? `, ${c.noticeDeadlineOff}` : ""}`}</span>
                         {!mayDelete ? (
                           <span className={HINT}>A manager confirms that the insurer knows</span>
                         ) : c.insurerNotifiedOn ? (

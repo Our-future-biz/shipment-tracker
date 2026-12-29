@@ -215,6 +215,23 @@ describe("a document's values written over what the page showed (expected)", () 
   });
 });
 
+describe("an ordinary field changed since the page showed it (expected)", () => {
+  const write = (s: Shipment, userId: string, vessel: string, saw: string) =>
+    shipmentService.update(s.id, s.companyId, { vessel } as never, userId, "manager", undefined, undefined, { expected: { vessel: saw } } as never);
+
+  it("is refused to a colleague, but not to the person whose own saves changed it", async () => {
+    const s = await newShipment();
+    const colleague = randomUUID();
+    await write(s, USER, "ONE", "");
+    await write(s, USER, "TWO", "ONE");
+    // The same person's other tab still shows it empty; the colleague's does too.
+    await expect(write(s, colleague, "THEIRS", "")).rejects.toMatchObject({ code: "aborted", details: { changed: [{ field: "vessel", now: "TWO" }] } });
+    await expect(write(s, USER, "THREE", "")).resolves.toMatchObject({ vessel: "THREE" });
+    await expect(write(s, colleague, "THEIRS", "THREE")).resolves.toMatchObject({ vessel: "THEIRS" });
+    await expect(write(s, USER, "FOUR", "THREE")).rejects.toMatchObject({ code: "aborted" });
+  });
+});
+
 describe("a date in another form than YYYY-MM-DD", () => {
   it("is refused, not stored with day and month swapped", async () => {
     const s = await newShipment();

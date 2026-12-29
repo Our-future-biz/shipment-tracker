@@ -9,7 +9,7 @@ import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 const key = (shipmentId: string) => ["shipment-claims", shipmentId];
 
 /**
- * A shipment's claims (its Claims tab) and the ways to change them. After a write what shows the claims is read again:
+ * A shipment's claims (its Claim tab) and the ways to change them. After a write what shows the claims is read again:
  * the tab, the shipment's Claim field (Yes/No) and Accounts Payable, where an open claim on costs holds its supplier
  * invoice's payment (D15). A failed write says the server's reason.
  */

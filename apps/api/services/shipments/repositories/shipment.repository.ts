@@ -13,7 +13,7 @@ import { shipmentAuditTable } from "../schemas/shipmentAudit.schema";
 import { shipmentCustomerNoticeTable } from "../schemas/shipmentCustomerNotice.schema";
 import { shipmentTrackingEventTable } from "../schemas/shipmentTrackingEvent.schema";
 import { shipmentRefCounterRepository, type Tx as CounterTx } from "./shipmentRefCounter.repository";
-import { jobNumberFor } from "../lib/jobNumber";
+import { INVOICED_STATUS, jobNumberFor } from "../lib/jobNumber";
 import { MASTER_JOB_DIGITS_PATTERN, masterJobNumberForms, masterJobSearchDigits } from "../lib/masterJobNumber";
 import { shipmentWriteLock } from "./shipmentWriteLock";
 import { lockShipments } from "./rowLocks";
@@ -33,7 +33,7 @@ import type { LinkedPersonField, UserIdField, UserLinkPlan } from "../lib/userLi
 // lib/userLinks USER_ID_FIELDS, written again: that file reads lib/personPick, which loads the Encore
 // runtime - the repository stays free of it (its tests run without one).
 const USER_ID_COLUMN = { personInCharge: "personInChargeUserId", holidayCover: "holidayCoverUserId" } as const satisfies Record<LinkedPersonField, UserIdField>;
-import { plainSalesReference } from "../../../lib/salesReference";
+import { plainReferenceSearched, plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql } from "../../../lib/db/salesReferenceSql";
 import { isUuid } from "../../../lib/uuid";
 import { BILL_OF_LADING_KEY_PATTERN, billOfLadingKey } from "../../../lib/billOfLading";
@@ -196,6 +196,12 @@ const sameMczNumber = (word: string): SQL | undefined => {
   return digits === null ? undefined : sql`substring(${MCZ_TEXT} from ${sql.raw(`'${MASTER_JOB_DIGITS_PATTERN}'`)}) LIKE ${`${digits}%`}`;
 };
 
+// And for the quote it names, whatever letters either is written with: an invoiced shipment keeps its Sales Reference when the quote's letters change.
+const sameSalesNumber = (word: string): SQL | undefined => {
+  const plain = plainReferenceSearched(word);
+  return plain === null ? undefined : sql`${PLAIN_SALES_NUMBER} LIKE ${`${plain}%`}`;
+};
+
 /** The person columns of the list's "all fields" search: Handled By and Holiday Cover. */
 const PERSON_COLUMNS = [...PERSON_SEARCH_COLUMNS].map((key) => SHIPMENT_COLUMNS[key]!);
 
@@ -229,6 +235,7 @@ export function searchMatch(companyId: string, search: string, columnKeys?: stri
   return jobsShowing(companyId, search, text, chosen ? columnKeys : undefined, (word) => [
     sameJobNumber(word),
     !chosen || columnKeys.includes("masterJob") ? sameMczNumber(word) : undefined,
+    !chosen || columnKeys.includes("salesNumber") ? sameSalesNumber(word) : undefined,
     names ? personNameMatch(people, names, word) : undefined,
     // Chosen columns: an e-mail typed is looked for in the chosen person columns only.
     chosen ? personEmailMatch(word, chosenPeople) : names ? personEmailMatch(word) : undefined,
@@ -747,23 +754,39 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   /**
-   * A quote's reference took the letters of its Freight Mode (quote-renamed): every shipment of the
-   * company that names the quote under another spelling (compared without the letters) names it
-   * as `to`, each with a line in its history for its Sales Reference, old → new, as `userId`, in
-   * one transaction. The rows are read locked and only those that still differ are rewritten, so
-   * the same event delivered again - at the same time too - finds nothing left and writes no second
-   * line. The job numbers rewritten.
+   * The shipments whose Sales Reference follows a quote's rename from `from` to `to`: the company's
+   * live ones that name the quote under another spelling (compared without the letters) and are not
+   * marked Invoiced. Those with an open invoice stay too, which Invoicing knows (lib/openInvoices).
    */
-  async followQuoteRename(companyId: string, from: string, to: string, userId: string): Promise<string[]> {
+  private followsQuoteRename(companyId: string, from: string, to: string): SQL {
+    return and(
+      eq(shipmentTable.companyId, companyId),
+      isNull(shipmentTable.deletedAt),
+      ne(shipmentTable.invoicingStatus, INVOICED_STATUS),
+      sql`${plainSalesReferenceSql(shipmentTable.salesNumber)} = ${plainSalesReference(from)}`,
+      ne(shipmentTable.salesNumber, to),
+    )!;
+  }
+
+  /** The ids of those shipments, read without a lock: Invoicing is asked about them before any row is held. */
+  async quoteRenameCandidates(companyId: string, from: string, to: string): Promise<string[]> {
+    const rows = await this.db.select({ id: shipmentTable.id }).from(shipmentTable).where(this.followsQuoteRename(companyId, from, to));
+    return rows.map((r) => r.id);
+  }
+
+  /**
+   * A quote's reference took the letters of its Freight Mode (quote-renamed): of `ids`, every shipment
+   * that still follows it names it as `to`, each with a line in its history for its Sales Reference,
+   * old → new, as `userId`, in one transaction. The rows are read locked and only those that still
+   * differ are rewritten, so the same event delivered again - at the same time too - finds nothing
+   * left and writes no second line. The job numbers rewritten.
+   */
+  async followQuoteRename(companyId: string, from: string, to: string, userId: string, ids: readonly string[]): Promise<string[]> {
     return againOnDeadlock(() => this.db.transaction(async (tx) => {
       const naming = await tx
         .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, salesNumber: shipmentTable.salesNumber })
         .from(shipmentTable)
-        .where(and(
-          eq(shipmentTable.companyId, companyId),
-          sql`${plainSalesReferenceSql(shipmentTable.salesNumber)} = ${plainSalesReference(from)}`,
-          ne(shipmentTable.salesNumber, to),
-        ))
+        .where(and(this.followsQuoteRename(companyId, from, to), inArray(shipmentTable.id, [...ids])))
         // The one order of the locks (./rowLocks).
         .orderBy(asc(shipmentTable.id))
         .for("update");

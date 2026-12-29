@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { customerLinkUrl, hashLinkToken, linkMayOpen, linkOpenUntil, looksLikeLinkToken, newLinkToken, publicStatusOf, publicWeightKg } from "../lib/customerLink";
+import { LINK_ASKS_PER_MINUTE, customerLinkUrl, hashLinkToken, linkAskAllowed, linkMayOpen, linkOpenUntil, looksLikeLinkToken, newLinkToken, publicStatusOf, publicWeightKg } from "../lib/customerLink";
 import type { TrackingMilestone } from "../interfaces/interfaces";
 
 const job = { status: "Arrived [IMP]", actualDeliveryDate: null as string | null };
@@ -127,5 +127,25 @@ describe("what a customer sees", () => {
   it("keeps a detail only on the customs row: others can hold a person's note", () => {
     const rows = publicStatusOf(shipment, [milestone({ key: "pod", detail: "Left with the guard, ring Jana" }), milestone({ key: "customs", detail: "Under Customs Clearance" })], [], NOBODY, new Date()).milestones;
     expect(rows.map((r) => r.detail)).toEqual(["", "Under Customs Clearance"]);
+  });
+});
+
+// SH31-3375: a flood of one link is stopped, a customer reloading the page is not.
+describe("how often a link may be asked", () => {
+  it("lets one link through a set number of times in a rolling minute, each link on its own", () => {
+    const t0 = 1_000_000;
+    for (let i = 0; i < LINK_ASKS_PER_MINUTE; i++) expect(linkAskAllowed("busy", t0 + i)).toBe(true);
+    expect(linkAskAllowed("busy", t0 + 100)).toBe(false);
+    expect(linkAskAllowed("other", t0 + 100)).toBe(true);
+    // A refused ask is not counted: the minute ends however often the page is reloaded meanwhile.
+    expect(linkAskAllowed("busy", t0 + 60_000)).toBe(true);
+  });
+
+  it("forgets the link asked longest ago when too many are counted", () => {
+    const t0 = 9_000_000;
+    for (let i = 0; i < LINK_ASKS_PER_MINUTE; i++) linkAskAllowed("first", t0);
+    expect(linkAskAllowed("first", t0)).toBe(false);
+    for (let i = 0; i < 10_000; i++) linkAskAllowed(`link-${i}`, t0);
+    expect(linkAskAllowed("first", t0)).toBe(true);
   });
 });

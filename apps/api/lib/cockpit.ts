@@ -17,6 +17,10 @@ export interface CockpitTag {
   consignmentId?: string;
   /** The shipment whose claims file it speaks of: the tag leads there (Shipments → Managers, Trucking → Managers). */
   claimsOf?: string;
+  /** More of it, on hover. */
+  title?: string;
+  /** Of a missed or overdue cut-off: its day, YYYY-MM-DD (what a manager's dismissal is kept for). */
+  cutoffDate?: string;
 }
 
 export interface CockpitSignal extends CockpitTag {
@@ -43,12 +47,14 @@ export function rankRow<R extends { tags: CockpitTag[] }>(row: Omit<R, "tags">, 
   const ordered = [...signals].sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.rank - b.rank);
   // An attention signal never lifts a row within URGENT: only the signals of its own card rank it.
   const lead = ordered.filter((s) => s.urgent === isUrgent);
-  const tags: CockpitTag[] = ordered.map(({ text, urgent, kind, consignmentId, claimsOf }) => ({
+  const tags: CockpitTag[] = ordered.map(({ text, urgent, kind, consignmentId, claimsOf, title, cutoffDate }) => ({
     text,
     urgent,
     ...(kind === undefined ? {} : { kind }),
     ...(consignmentId === undefined ? {} : { consignmentId }),
     ...(claimsOf === undefined ? {} : { claimsOf }),
+    ...(title === undefined ? {} : { title }),
+    ...(cutoffDate === undefined ? {} : { cutoffDate }),
   }));
   return { row: { ...row, tags } as R, urgent: isUrgent, rank: Math.min(...lead.map((s) => s.rank)) };
 }

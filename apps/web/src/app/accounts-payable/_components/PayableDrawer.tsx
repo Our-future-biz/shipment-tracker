@@ -414,7 +414,7 @@ export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onC
             </div>
           </Section>
           <RefusedLines lines={detail.refusedLines} />
-          {/* Anyone may raise one, as on the job's Claims tab (D15); never on a refused invoice. */}
+          {/* Anyone may raise one, as on the job's Claim tab (D15); never on a refused invoice. */}
           <Section title="Claims" extra={<RaiseClaim invoice={invoice} />}>
             <Claims claims={invoice.claims} read={detail.claimsRead} />
           </Section>

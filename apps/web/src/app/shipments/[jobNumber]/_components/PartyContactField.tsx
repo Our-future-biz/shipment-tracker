@@ -7,6 +7,7 @@ import { contactNamed, useCustomerContacts } from "@/hooks/useCustomerContacts";
 import { FadeText } from "@/components/FadeText";
 import { KeepTyped } from "@/components/KeepTyped";
 import { ShipmentDetailsEditableContext } from "./EditableCell";
+import type { LinkSeen } from "@/lib/partyLinks";
 import { EMPTY, LABEL, ROW } from "./detailStyles";
 
 interface PartyContactFieldProps {
@@ -17,8 +18,8 @@ interface PartyContactFieldProps {
   // CRM customer this party is linked to; without it there are no saved
   // contacts to offer and the field stays free text.
   customerId?: string | null;
-  /** The contact picked, with its id; or typed, with the id of the saved contact of that name, else null. */
-  onChange: (name: string, contactId: string | null) => void;
+  /** The contact picked, with its id; or typed, with the id of the saved contact of that name, else null. `saw`: the contact the edit was opened on. */
+  onChange: (name: string, contactId: string | null, saw: LinkSeen) => void;
 }
 
 // The Contact row under Shipper / Consignee. Clicking it opens the contacts
@@ -32,7 +33,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   const [draft, setDraft] = useState(value);
   const justSelected = useRef(false);
   // The contact the edit was opened on; null while the field is closed (KeepTyped).
-  const openedOn = useRef<string | null>(null);
+  const openedOn = useRef<LinkSeen | null>(null);
 
   // Loaded only once the field is being edited ("" keeps the query off).
   const { contacts, loadError } = useCustomerContacts(editing && customerId ? customerId : "");
@@ -56,7 +57,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   const startEdit = () => {
     setDraft(value);
     justSelected.current = false;
-    openedOn.current = value;
+    openedOn.current = { name: value, id: contactId };
     setEditing(true);
   };
   const close = () => {
@@ -65,15 +66,16 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
   };
 
   const commit = (next: string, nextId: string | null) => {
+    const saw = openedOn.current ?? { name: value, id: contactId };
     close();
-    if (next !== value || nextId !== (contactId ?? null)) onChange(next, nextId);
+    if (next !== saw.name || nextId !== (saw.id ?? null)) onChange(next, nextId, saw);
   };
 
   // Text left as it was changes nothing (not even its link); new text is the saved contact of
   // that name, if there is one.
   const commitDraft = () => {
     const typed = draft.trim();
-    if (justSelected.current || typed === value) {
+    if (justSelected.current || typed === (openedOn.current?.name ?? value)) {
       justSelected.current = false;
       close();
       return;
@@ -85,7 +87,7 @@ export function PartyContactField({ label, value, contactId, customerId, onChang
     <div className={ROW}>
       <span className={LABEL}>{label}</span>
       <div className="flex-1 min-w-0">
-        {editing && <KeepTyped unsaved={() => openedOn.current !== null && draft.trim() !== openedOn.current.trim()} save={commitDraft} />}
+        {editing && <KeepTyped unsaved={() => openedOn.current !== null && draft.trim() !== openedOn.current.name.trim()} save={commitDraft} />}
         {editing ? (
           <AutoComplete
             autoFocus

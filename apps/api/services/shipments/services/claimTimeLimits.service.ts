@@ -7,7 +7,7 @@ import { GENERAL_PRACTICE, TIME_LIMITS_OFF, savedLimits, type ClaimTimeLimits } 
 import { claimTimeLimitsRepository } from "../repositories/claimTimeLimits.repository";
 import type { ClaimTimeLimitsRecord } from "../schemas/claimTimeLimits.schema";
 
-// The company's claim time limits (Council Outlay 11, D21): read by the Claims tab and Shipments →
+// The company's claim time limits (Council Outlay 11, D21): read by the Claim tab and Shipments →
 // Managers, kept by a manager (the controller lets only managers in). Switched off by default -
 // general practice, not confirmed with the insurer; switching them on stamps who confirmed the
 // numbers and when (lib/claimTimeLimits).
@@ -53,7 +53,7 @@ export interface ClaimTimeLimitsSave {
 }
 
 class ClaimTimeLimitsService {
-  /** The company's limits as the rules read them (the Claims tab, Shipments → Managers). */
+  /** The company's limits as the rules read them (the Claim tab, Shipments → Managers). */
   async of(companyId: string): Promise<ClaimTimeLimits> {
     return timeLimitsOfRow(await claimTimeLimitsRepository.of(companyId));
   }

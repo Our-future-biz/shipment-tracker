@@ -140,7 +140,7 @@ export const useSupplierInvoiceSeen = () => {
 };
 
 /**
- * A claim on costs raised from the drawer (D15): the job's Claims tab's own call, on the job the claim is on. The
+ * A claim on costs raised from the drawer (D15): the job's Claim tab's own call, on the job the claim is on. The
  * job's claims and Claim field read again as there, and Accounts Payable with them: an open claim holds the
  * invoice's payment and puts it in the Claimed tab.
  */

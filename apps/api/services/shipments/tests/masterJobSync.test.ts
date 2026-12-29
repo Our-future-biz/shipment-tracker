@@ -4,6 +4,7 @@ import {
   boxFactsOf,
   withWholeVessel,
   containersFromHouses,
+  containerDifferences,
   formerContainerNumbers,
   isLoadTypeChange,
   houseContainerLines,
@@ -243,6 +244,32 @@ describe("houseContainerLines", () => {
     it("is read from the history, past an entry that cannot be read", () => {
       expect(formerContainerNumbers([null, "{", '"x"', JSON.stringify([{ id: "c1", containerNumber: "" }])]).size).toBe(0);
       expect([...former]).toEqual([["c1", new Set(["TESU4000006"])]]);
+    });
+  });
+
+  describe("what a shipment has otherwise than its master job (SH31-1809)", () => {
+    const given = [{ containerNumber: "TESU4000006", sealNumber: "S1", type: "40' HC", shipmentIds: ["a"] }];
+    const row = line("TESU4000006", { id: "c1", sealNumber: "S1", type: "40' HC" });
+    const differences = (house: ReturnType<typeof line>[], former = new Map<string, Set<string>>(), master = given) => containerDifferences({ id: "a", jobNumber: "CZ1" }, house, master, former);
+
+    it("is nothing for the same container, one not given to it, and a value the master job does not have", () => {
+      expect(differences([row, line("ABCU1111111", { id: "own" })])).toEqual([]);
+      expect(differences([], undefined, [{ ...given[0]!, shipmentIds: ["b"] }])).toEqual([]);
+      expect(differences([row], undefined, [{ ...given[0]!, sealNumber: "" }])).toEqual([]);
+    });
+
+    it("is another seal or type, and a container taken off", () => {
+      expect(differences([{ ...row, sealNumber: "S2", type: "" }])).toMatchObject([
+        { containerNumber: "TESU4000006", jobNumber: "CZ1", removed: false, changes: [{ field: "sealNumber", onMasterJob: "S1", onShipment: "S2" }, { field: "type", onShipment: "" }] },
+      ]);
+      expect(differences([line("ABCU1111111", { id: "own" })])).toMatchObject([{ containerNumber: "TESU4000006", removed: true, changes: [] }]);
+    });
+
+    it("knows a number corrected on the shipment by the numbers the row had", () => {
+      const former = new Map([["c1", new Set(["TESU4000006"])]]);
+      expect(differences([{ ...row, containerNumber: "TESU4000011" }], former)).toMatchObject([
+        { removed: false, changes: [{ field: "containerNumber", onMasterJob: "TESU4000006", onShipment: "TESU4000011" }] },
+      ]);
     });
   });
 

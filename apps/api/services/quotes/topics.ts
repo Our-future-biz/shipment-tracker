@@ -4,7 +4,7 @@ import { Topic } from "encore.dev/pubsub";
 // (lib/salesReference, owner decision 10 Nov 2026): QCZ20261109001 becomes QCZLCL20261109001, and
 // QCZAIR… when it turns to Air. Other services keep the reference as text next to what they hold (a
 // shipment's Sales Reference, a customer's approval, invoicing's costs, a follow-up task, a trucking
-// job); this event moves those copies to the new reference. Subscribers rewrite the copies that hold
+// job); this event moves those copies to the new reference - but an invoiced shipment's. Subscribers rewrite the copies that hold
 // `from` and must be idempotent. A copy not moved yet still names the quote: references are looked
 // up without their letters.
 

@@ -23,39 +23,48 @@ const CUTOFF_OF_WORD: Record<string, CutoffKey> = {
 /** Whether a tag says a cut-off is missed or overdue: the only state a manager may dismiss. */
 const saysMissed = (tag: Tag): boolean => tag.kind === "cutoff" && tag.urgent && (tag.text.startsWith("Closing missed") || tag.text.includes(" overdue"));
 
+/** A missed cut-off a row offers: `date` is the day it has now (left out by an older answer). */
+export interface DismissableCutoff {
+  key: CutoffKey;
+  label: string;
+  date?: string;
+}
+
 /**
  * The cut-offs of a row a manager may dismiss, each under its tag's own words ("VGM overdue 2
  * days"): the urgent cut-off tags that say missed or overdue - not one that is due today or
  * tomorrow, which is still to be met. Each cut-off once; a tag whose first word names no cut-off
  * this page knows is left out (the server would refuse it anyway).
  */
-export function dismissableCutoffs(tags: readonly Tag[]): { key: CutoffKey; label: string }[] {
-  const found = new Map<CutoffKey, string>();
+export function dismissableCutoffs(tags: readonly Tag[]): DismissableCutoff[] {
+  const found = new Map<CutoffKey, DismissableCutoff>();
   for (const tag of tags) {
     if (!saysMissed(tag)) continue;
     const word = tag.text.trim().split(/\s+/)[0] ?? "";
     const key = Object.prototype.hasOwnProperty.call(CUTOFF_OF_WORD, word) ? CUTOFF_OF_WORD[word] : undefined;
-    if (key && !found.has(key)) found.set(key, tag.text);
+    if (key && !found.has(key)) found.set(key, { key, label: tag.text, ...(tag.cutoffDate ? { date: tag.cutoffDate } : {}) });
   }
-  return [...found].map(([key, label]) => ({ key, label }));
+  return [...found.values()];
 }
+
+type StandingDismissal = { cutoff: string; cutoffDate: string };
+
+/** Whether a standing dismissal covers the cut-off: the same one, for the day it has now - the server's own rule (withoutDismissed). With no day known, the cut-off alone. */
+const covers = (c: { key: string; date?: string }, standing: readonly StandingDismissal[]): boolean => standing.some((d) => d.cutoff === c.key && (!c.date || d.cutoffDate === c.date));
 
 /**
  * The cut-offs the missed cut-offs' dialog still offers to dismiss: not one dismissed while it is open, and not
  * one a dismissal on the job already covers. A page read before another manager dismissed the cut-off still
  * tags it; offered, the server answers the dismissal that stands and the new reason is dropped (SHP-2989). A
- * cut-off whose date moved after it was dismissed counts again, but its old dismissal still stands in the list:
- * taken back there, the cut-off is offered again.
+ * cut-off moved to another missed day since is a new one: it is offered, whatever stands for its old day.
  */
-export function offeredCutoffs<C extends { key: string }>(cutoffs: readonly C[], standing: readonly { cutoff: string }[], dismissedNow: Readonly<Record<string, string>>): C[] {
-  const covered = new Set(standing.map((d) => d.cutoff));
-  return cutoffs.filter((c) => !(c.key in dismissedNow) && !covered.has(c.key));
+export function offeredCutoffs<C extends { key: string; date?: string }>(cutoffs: readonly C[], standing: readonly StandingDismissal[], dismissedNow: Readonly<Record<string, string>>): C[] {
+  return cutoffs.filter((c) => !(c.key in dismissedNow) && !covers(c, standing));
 }
 
 /** The cut-offs a dismissal already covers, though the page offered them: the dialog says why they are not offered. */
-export function coveredCutoffs<C extends { key: string }>(cutoffs: readonly C[], standing: readonly { cutoff: string }[], dismissedNow: Readonly<Record<string, string>>): C[] {
-  const covered = new Set(standing.map((d) => d.cutoff));
-  return cutoffs.filter((c) => !(c.key in dismissedNow) && covered.has(c.key));
+export function coveredCutoffs<C extends { key: string; date?: string }>(cutoffs: readonly C[], standing: readonly StandingDismissal[], dismissedNow: Readonly<Record<string, string>>): C[] {
+  return cutoffs.filter((c) => !(c.key in dismissedNow) && covers(c, standing));
 }
 
 type DismissalAnswer = Pick<interfaces.CutoffDismissalItem, "id" | "cutoff" | "cutoffDate" | "reason" | "dismissedByName" | "dismissedAt">;

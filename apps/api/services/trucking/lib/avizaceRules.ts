@@ -342,7 +342,7 @@ export function waitingCharge(surcharge: TariffSurcharge | null, minutes: number
 export const freeMinutesFor = (scope: TariffScope, free: WaitingFreeTime): number => (scope === "LTL" ? free.ltlMinutes : free.ftlMinutes);
 
 export const NOTHING_TO_CLAIM = "Nothing to claim against: the consignment has no trip or partner delivery";
-export const NO_SHOW_UNKNOWN = "This record does not say which haulier did not come: raise the claim against it by hand in the job's Claims tab (Claim on costs)";
+export const NO_SHOW_UNKNOWN = "This record does not say which haulier did not come: raise the claim against it by hand in the job's Claim tab (Claim on costs)";
 
 /**
  * Whether a no-show can be claimed in Trucking, and why not (Test Council S9-01). A no-show keeps the trip and
@@ -355,7 +355,7 @@ export const NO_SHOW_UNKNOWN = "This record does not say which haulier did not c
 export function noShowClaimRefusal(e: { haulierCustomerId?: string | null }, trip: { ref: string; haulierName: string; haulierCustomerId: string; cancelledAt: Date | null } | null): string | null {
   if (!trip || (e.haulierCustomerId && e.haulierCustomerId !== trip.haulierCustomerId)) return NO_SHOW_UNKNOWN;
   if (trip.cancelledAt) {
-    return `${trip.haulierName} did not come and its trip ${trip.ref} is cancelled: it sends no invoice a claim could be taken off. Raise the claim against ${trip.haulierName} by hand in the job's Claims tab (Claim on costs), and choose another decision here`;
+    return `${trip.haulierName} did not come and its trip ${trip.ref} is cancelled: it sends no invoice a claim could be taken off. Raise the claim against ${trip.haulierName} by hand in the job's Claim tab (Claim on costs), and choose another decision here`;
   }
   return null;
 }

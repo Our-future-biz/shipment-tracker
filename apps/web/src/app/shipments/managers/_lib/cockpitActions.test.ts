@@ -174,7 +174,7 @@ describe("Shipments → Managers: what the missed cut-offs' dialog offers (SHP-2
     { key: "closingDate", label: "Closing missed · 16.11. 10:00" },
     { key: "vgmClosing", label: "VGM overdue 2 days" },
   ];
-  const standing = [{ cutoff: "closingDate" }];
+  const standing = [{ cutoff: "closingDate", cutoffDate: "2026-12-25" }];
 
   it("does not offer a cut-off a standing dismissal covers, though the page behind still tags it", () => {
     expect(offeredCutoffs(cutoffs, standing, {}).map((c) => c.key)).toEqual(["vgmClosing"]);
@@ -183,7 +183,18 @@ describe("Shipments → Managers: what the missed cut-offs' dialog offers (SHP-2
 
   it("does not offer one dismissed while it is open, nor call it covered", () => {
     expect(offeredCutoffs(cutoffs, [], { vgmClosing: "d1" }).map((c) => c.key)).toEqual(["closingDate"]);
-    expect(coveredCutoffs(cutoffs, [{ cutoff: "vgmClosing" }], { vgmClosing: "d1" })).toEqual([]);
+    expect(coveredCutoffs(cutoffs, [{ cutoff: "vgmClosing", cutoffDate: "2026-12-25" }], { vgmClosing: "d1" })).toEqual([]);
+  });
+
+  // System-31 fault 57: dismissed for the 25th, the Closing moved to the 27th and was missed again.
+  it("offers one whose date moved to another missed day since, not one dismissed for the very same day", () => {
+    const [closing] = dismissableCutoffs([{ ...tag("Closing missed · 27.12."), cutoffDate: "2026-12-27" }]);
+    expect(closing).toEqual({ key: "closingDate", label: "Closing missed · 27.12.", date: "2026-12-27" });
+    expect(offeredCutoffs([closing!], standing, {})).toEqual([closing]);
+    expect(coveredCutoffs([closing!], standing, {})).toEqual([]);
+    const both = [...standing, { cutoff: "closingDate", cutoffDate: "2026-12-27" }];
+    expect(offeredCutoffs([closing!], both, {})).toEqual([]);
+    expect(coveredCutoffs([closing!], both, {})).toEqual([closing]);
   });
 
   it("offers them all when nothing is dismissed", () => {

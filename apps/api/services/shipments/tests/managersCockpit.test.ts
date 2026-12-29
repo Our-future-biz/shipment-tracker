@@ -667,6 +667,13 @@ describe("the cut-off signals", () => {
     expect(tagsOf({ closingDate: "2026-11-13", closingTime: "16:00" })).toEqual(["URGENT 40 Closing missed · 13.11. 16:00"]);
   });
 
+  it("a missed one carries the day a dismissal is kept for; one still to be met has none (system-31 fault 57)", () => {
+    const days = (over: Partial<OpsCockpitJob>) => cutoffSignals(cutoffsOf(job(over), WED, false), TODAY).map((s) => s.cutoffDate);
+    expect(days({ closingDate: "2026-11-18", closingTime: "09:30" })).toEqual(["2026-11-18"]);
+    expect(days({ vgmClosing: "2026-11-16" })).toEqual(["2026-11-16"]);
+    expect(days({ closingDate: "2026-11-19" })).toEqual([undefined]);
+  });
+
   it("beyond tomorrow a day is named: after a Friday the next working day is no \"tomorrow\"", () => {
     expect(tagsOf({ closingDate: "2026-11-21" }, FRI)).toEqual(["URGENT 50 Closing tomorrow"]);
     expect(tagsOf({ closingDate: "2026-11-23", closingTime: "12:00" }, FRI)).toEqual(["URGENT 50 Closing on Mon 23.11. 12:00"]);

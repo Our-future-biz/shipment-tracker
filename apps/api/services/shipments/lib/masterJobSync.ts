@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { cargoTotals, normalizeContainerNumber, num, projectCargo, type DimensionCargo, type ItemCargo } from "./cargoProjection";
 import { placeCodeOf } from "../../../lib/geo/format";
 import { normaliseName } from "../../../lib/personName";
-import type { ContainerLine } from "../interfaces/interfaces";
+import type { ContainerLine, MasterJobContainerChange, MasterJobContainerDifference } from "../interfaces/interfaces";
 
 // Pure rules for how a master job's MBL details flow onto its house shipments.
 // The master job is the source of truth: a synced field on the master job
@@ -357,6 +357,39 @@ export function houseContainerLines(
   const all = [...lines, ...house.filter((l) => !masters.has(numberOf(l)) && !taken.has(l))];
   // The same rows as they are: nothing to write.
   return all.length === house.length && all.every((l) => house.includes(l)) ? null : all;
+}
+
+/**
+ * What a shipment's containers have otherwise than the master job that gave them: another seal or type, a number
+ * corrected on the shipment (`former`, as houseContainerLines knows it), or none of it left. A seal or type the master
+ * job does not have is only not known there, as in houseContainerLines.
+ */
+export function containerDifferences(
+  shipment: { id: string; jobNumber: string },
+  house: readonly ContainerLine[],
+  masterContainers: readonly MasterContainer[],
+  former: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+): MasterJobContainerDifference[] {
+  const numberOf = (l: { containerNumber: string }) => normalizeContainerNumber(l.containerNumber);
+  const listed = new Set(masterContainers.map(numberOf));
+  const taken = new Set<ContainerLine>();
+  const correctedOnHouse = (number: string) => {
+    const line = house.find((l) => !listed.has(numberOf(l)) && !taken.has(l) && !!former.get(l.id ?? "")?.has(number));
+    if (line) taken.add(line);
+    return line;
+  };
+  return masterContainers
+    .filter((c) => c.shipmentIds.includes(shipment.id))
+    .flatMap((c) => {
+      const line = house.filter((l) => numberOf(l) === numberOf(c)).at(-1) ?? correctedOnHouse(numberOf(c));
+      const changes: MasterJobContainerChange[] = [];
+      if (line && numberOf(line) !== numberOf(c)) changes.push({ field: "containerNumber", onMasterJob: c.containerNumber, onShipment: line.containerNumber });
+      for (const field of ["sealNumber", "type"] as const) {
+        if (line && c[field].trim() && line[field].trim() !== c[field].trim()) changes.push({ field, onMasterJob: c[field], onShipment: line[field] });
+      }
+      if (line && changes.length === 0) return [];
+      return [{ containerNumber: c.containerNumber, shipmentId: shipment.id, jobNumber: shipment.jobNumber, removed: !line, changes }];
+    });
 }
 
 /** A shipment's own stored cargo figures, shown where its lines give none. */

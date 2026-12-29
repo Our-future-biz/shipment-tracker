@@ -480,11 +480,31 @@ export interface MasterJobContainerLine {
   shipmentIds: string[] & MaxLen<500>;
 }
 
+/** A value of a container that is another one on the shipment than on the master job; "" is none there. */
+export interface MasterJobContainerChange {
+  field: "containerNumber" | "sealNumber" | "type";
+  onMasterJob: string;
+  onShipment: string;
+}
+
+/** A container the master job gave to a shipment that is not the same there (lib/masterJobSync containerDifferences). */
+export interface MasterJobContainerDifference {
+  /** Its number on the master job. */
+  containerNumber: string;
+  shipmentId: string;
+  jobNumber: string;
+  /** It is no longer on the shipment; `changes` is empty then. */
+  removed: boolean;
+  changes: MasterJobContainerChange[];
+}
+
 /** A master job with its containers and house shipments. */
 export interface MasterJobDetail {
   masterJob: MasterJobItem;
   containers: MasterJobContainerLine[];
   shipments: MasterJobShipmentItem[];
+  /** Empty on a Full Load, whose containers are the shipments' own. */
+  containerDifferences: MasterJobContainerDifference[];
 }
 
 /** A house shipment as the invoicing service splits its master job's costs over it. */
@@ -1381,7 +1401,7 @@ export interface TrackingBellNotice {
 
 /**
  * A shipment somebody else made the user the Handled By or Holiday Cover of, with the to-dos still
- * open on it (the bell's "To-dos on shipments you now cover", lib/coverBell).
+ * open on it, if any (the bell's "Shipments you now cover", lib/coverBell).
  */
 export interface CoverNotesNotice {
   shipmentId: string;
@@ -2206,7 +2226,7 @@ export type AnyClaimStatus = ClaimStatus | CargoClaimStatus;
 /** How a job travels, as the claim time limits are kept by. */
 export type ClaimMode = "sea" | "air" | "rail" | "road";
 
-/** One claim of a shipment as the Claims tab shows it (ClaimItem with a cargo claim's life). */
+/** One claim of a shipment as the Claim tab shows it (ClaimItem with a cargo claim's life). */
 export interface ShipmentClaimView {
   id: string;
   shipmentId: string;
@@ -2260,6 +2280,10 @@ export interface ShipmentClaimView {
   noticeDeadline: string | null;
   /** Cargo, with the time limits on: the day a suit is time-barred; null when not counted. */
   suitDeadline: string | null;
+  /** On the list only: what noticeDeadline's day is when it is no working day ("Saturday", "Sunday", "public holiday"). */
+  noticeDeadlineOff?: string;
+  /** The same of suitDeadline's day. */
+  suitDeadlineOff?: string;
   /**
    * A claim against a haulier decided in Trucking (Owl Council 3, D15): the delivery exception it came from;
    * null for a claim raised here. Its status decides the haulier's invoice in Trucking.
@@ -2331,7 +2355,7 @@ export interface ClaimModesLimits {
 
 /** GET / PUT /shipments/claim-time-limits. */
 export interface ClaimTimeLimitsSettings {
-  /** Switched on: the Claims tab shows the deadlines and Shipments → Managers tags them. Off by default. */
+  /** Switched on: the Claim tab shows the deadlines and Shipments → Managers tags them. Off by default. */
   enabled: boolean;
   /** The numbers kept (the general practice while never saved). */
   limits: ClaimModesLimits;

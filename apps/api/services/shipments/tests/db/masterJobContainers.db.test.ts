@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 
 vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {} }));
+vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
 
 import { db } from "../../db/db";
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
@@ -13,6 +14,8 @@ import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { masterJobService } from "../../services/masterJob.service";
+import { shipmentService } from "../../services/shipment.service";
 
 // A master job's containers and shipments against the shipments database. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db); a plain `vitest run` skips it.
@@ -33,6 +36,26 @@ describe("a master job's containers", () => {
     await masterJobContainerRepository.unassignShipment(job.id, companyId, a);
     const now = await masterJobContainerRepository.listByMasterJobId(job.id, companyId);
     expect(now).toMatchObject([{ id: first!.id, sealNumber: "S2", shipmentIds: [b] }, { containerNumber: "TGHU7654329", shipmentIds: [b] }]);
+  });
+});
+
+describe("a container that is not the same on the shipment", () => {
+  it("is told with the master job, also when its number was corrected on the shipment", async () => {
+    const companyId = randomUUID();
+    const job = await newJob(companyId);
+    const s = await newShipment(companyId, "CZLCL00000001", { masterJobId: job.id });
+    const row = { id: randomUUID(), containerNumber: "MSKU1234565", sealNumber: "S1", type: "40' HC", teu: "", packages: "", packageType: "", grossWeight: "", volume: "" };
+    const put = (containers: (typeof row)[]) => shipmentService.update(s.id, companyId, { containers }, randomUUID());
+    await db.transaction((tx) => masterJobContainerRepository.replaceInTurn(tx, job.id, companyId, [{ containerNumber: "MSKU1234565", sealNumber: "S1", type: "40' HC", shipmentIds: [s.id] }]));
+    const differences = async () => (await masterJobService.get(job.id, companyId)).containerDifferences;
+    await put([row]);
+    expect(await differences()).toEqual([]);
+    await put([{ ...row, containerNumber: "TGHU7654329", sealNumber: "S2" }]);
+    expect(await differences()).toMatchObject([
+      { containerNumber: "MSKU1234565", jobNumber: "CZLCL00000001", removed: false, changes: [{ field: "containerNumber", onShipment: "TGHU7654329" }, { field: "sealNumber", onMasterJob: "S1", onShipment: "S2" }] },
+    ]);
+    await put([]);
+    expect(await differences()).toMatchObject([{ removed: true, changes: [] }]);
   });
 });
 

@@ -5,6 +5,7 @@ import { BELL_KEEP_DAYS } from "../lib/trackingThresholds";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
 import { coverBellRepository } from "../repositories/coverBell.repository";
+import { isUuid } from "../../../lib/uuid";
 import { shipmentService } from "./shipment.service";
 
 const DAY_MS = 86_400_000;
@@ -12,7 +13,7 @@ const DAY_MS = 86_400_000;
 const LIMIT = 200;
 
 class CoverBellService {
-  /** The shipments somebody else made this user cover lately, with their open to-dos (lib/coverBell). */
+  /** The shipments somebody else made this user cover lately, with their open to-dos if any (lib/coverBell). */
   async forMe(companyId: string, userId: string, now = Date.now()): Promise<CoverNotesNotice[]> {
     const email = (await userEmailOf(userId).catch(() => "")).trim().toLowerCase();
     if (!email) return [];
@@ -27,7 +28,12 @@ class CoverBellService {
   /** The user opened the shipment's Notes To-Do tab: what they were made to cover so far is seen. */
   async markRead(shipmentId: string, companyId: string, userId: string): Promise<void> {
     await shipmentService.requireLive(shipmentId, companyId);
-    await coverBellRepository.markRead(companyId, userId, shipmentId);
+    await coverBellRepository.markRead(companyId, userId, [shipmentId]);
+  }
+
+  /** The user opened the bell's line of these shipments, one or a whole hand-over: it is seen. One gone since is left out. */
+  async markAllRead(shipmentIds: readonly string[], companyId: string, userId: string): Promise<void> {
+    await coverBellRepository.markRead(companyId, userId, [...new Set(shipmentIds.filter(isUuid))]);
   }
 }
 

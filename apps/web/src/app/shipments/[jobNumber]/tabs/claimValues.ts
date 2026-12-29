@@ -4,7 +4,7 @@ import { ambiguousFigure, money, normaliseAmount, parseMoney } from "@/lib/money
 import type { PillTone } from "@/components/Pill";
 import { isRoadJob } from "../freightModeFields";
 
-// What the claim dialog sends, and what the Claims tab says of a claim. Pure, so it is unit-tested.
+// What the claim dialog sends, and what the Claim tab says of a claim. Pure, so it is unit-tested.
 
 export type ClaimValues = controllers.ClaimUpdateRequest;
 export type Claim = interfaces.ShipmentClaimView;
@@ -151,14 +151,21 @@ export interface DeadlineLine {
   day: string;
   /** Passed and not done: the carrier not notified by then, or the claim still open at its time bar. */
   passed: boolean;
+  /** What the day is when it is no working day: "Saturday", "Sunday", "public holiday". */
+  off?: string;
+  /** What that asks for, on hover, while the day is still ahead. */
+  hint?: string;
 }
+
+/** The day off a deadline falls on, as its line says it: the date itself is not moved. */
+const dayOff = (off: string | undefined, passed: boolean, todo: string): Pick<DeadlineLine, "off" | "hint"> => (!off ? {} : { off, ...(passed ? {} : { hint: `Not a working day: ${todo} before it` }) });
 
 /**
  * A cargo claim's deadlines while the company's claim time limits are on (D21): the last day to notify the
  * carrier (until it is notified) and the day a suit is time-barred (while the claim is open). None when off.
  */
 export function claimDeadlines(
-  claim: Pick<Claim, "kind" | "isOpen" | "noticeDate" | "noticeDeadline" | "suitDeadline">,
+  claim: Pick<Claim, "kind" | "isOpen" | "noticeDate" | "noticeDeadline" | "suitDeadline" | "noticeDeadlineOff" | "suitDeadlineOff">,
   timeLimitsOn: boolean,
   today: string,
   who: ClaimCarrier = "carrier",
@@ -166,10 +173,12 @@ export function claimDeadlines(
   if (!timeLimitsOn || claim.kind !== "cargo") return [];
   const lines: DeadlineLine[] = [];
   if (claim.noticeDeadline && !claim.noticeDate && claim.isOpen) {
-    lines.push({ label: `Notify the ${who} by`, day: formatDate(claim.noticeDeadline), passed: claim.noticeDeadline < today });
+    const passed = claim.noticeDeadline < today;
+    lines.push({ label: `Notify the ${who} by`, day: formatDate(claim.noticeDeadline), passed, ...dayOff(claim.noticeDeadlineOff, passed, `notify the ${who}`) });
   }
   if (claim.suitDeadline && claim.isOpen) {
-    lines.push({ label: "Time bar for a suit", day: formatDate(claim.suitDeadline), passed: claim.suitDeadline < today });
+    const passed = claim.suitDeadline < today;
+    lines.push({ label: "Time bar for a suit", day: formatDate(claim.suitDeadline), passed, ...dayOff(claim.suitDeadlineOff, passed, "act") });
   }
   return lines;
 }

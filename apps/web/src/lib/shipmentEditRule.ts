@@ -10,6 +10,9 @@ const MANAGER_ROLES = ["superadmin", "admin", "manager"];
 export const salesReferenceLocked = (invoicingStatus: string | null | undefined): boolean => invoicingStatus === "Invoiced";
 export const SALES_REFERENCE_LOCKED_HINT = "This shipment is invoiced: its Sales Reference can't be changed";
 
+/** Why Invoicing Status can't leave Invoiced while every charge is on an open invoice, for a manager neither. The words of the server's INVOICED_STATUS_KEPT. */
+export const INVOICED_STATUS_KEPT = "All charges of this shipment are on an open invoice: its Invoicing Status stays Invoiced. Credit the invoice first";
+
 /** Whether a role is a manager's, who may do what a regular user may not. */
 export const isDetailsManager = (role: string): boolean => MANAGER_ROLES.includes(role);
 

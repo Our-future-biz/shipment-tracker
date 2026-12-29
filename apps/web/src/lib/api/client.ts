@@ -164,6 +164,14 @@ export namespace lib {
          * The shipment whose claims file it speaks of: the tag leads there (Shipments → Managers, Trucking → Managers).
          */
         claimsOf?: string
+        /**
+         * More of it, on hover.
+         */
+        title?: string
+        /**
+         * Of a missed or overdue cut-off: its day, YYYY-MM-DD (what a manager's dismissal is kept for).
+         */
+        cutoffDate?: string
     }
 }
 
@@ -3671,6 +3679,7 @@ export namespace shipments {
             this.commentStrike = this.commentStrike.bind(this)
             this.commentUnread = this.commentUnread.bind(this)
             this.coverNotesForMe = this.coverNotesForMe.bind(this)
+            this.coverNotesMarkAllRead = this.coverNotesMarkAllRead.bind(this)
             this.coverNotesMarkRead = this.coverNotesMarkRead.bind(this)
             this.customerLinkCreate = this.customerLinkCreate.bind(this)
             this.customerLinkGet = this.customerLinkGet.bind(this)
@@ -4578,12 +4587,25 @@ export namespace shipments {
 
         /**
          * The bell: shipments somebody else made the user the Handled By or Holiday Cover of, with their
-         * open to-dos, in one answer (titles included), until the user opens the shipment's Notes To-Do tab.
+         * open to-dos if any, in one answer (titles included), until the user opens the line or the shipment's Notes To-Do tab.
          */
         public async coverNotesForMe(): Promise<controllers.CoverNotesForMeResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/shipment-notes/for-me`)
             return await resp.json() as controllers.CoverNotesForMeResponse
+        }
+
+        /**
+         * The bell's line was opened - of one shipment, or of a whole hand-over: it is no longer listed for this user.
+         */
+        public async coverNotesMarkAllRead(params: controllers.CoverNotesMarkAllReadRequest): Promise<{
+    ok: boolean
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipment-notes/read`, JSON.stringify(params))
+            return await resp.json() as {
+    ok: boolean
+}
         }
 
         /**
@@ -10838,6 +10860,13 @@ export namespace controllers {
         notices: interfaces.CoverNotesNotice[]
     }
 
+    export interface CoverNotesMarkAllReadRequest {
+        /**
+         * The shipments of the line, at most as many as the bell lists.
+         */
+        shipmentIds: string[]
+    }
+
     export interface MasterJobSplitStandingResponse {
         standing: interfaces.MasterJobSplitStanding
     }
@@ -15833,9 +15862,9 @@ export namespace controllers {
         salesPerson?: string
 
         /**
-         * The values the user saw when they chose what to write (a document's review): field name to value, ""
-         * for an empty one. Only fields this request sends are asked about. When one holds another value by now
-         * nothing is saved: code aborted, details { changed: [{ field, now }] }. Not stored.
+         * The values the user saw when they chose what to write (a field they opened, a document's review): field name to
+         * value, "" for an empty one. Only fields this request sends are asked about. When somebody else gave one another
+         * value since, nothing is saved: code aborted, details { changed: [{ field, now, name? }] }. Not stored.
          */
         expected?: { [key: string]: string }
 
@@ -18995,7 +19024,7 @@ export namespace interfaces {
      */
     export interface ClaimTimeLimitsSettings {
         /**
-         * Switched on: the Claims tab shows the deadlines and Shipments → Managers tags them. Off by default.
+         * Switched on: the Claim tab shows the deadlines and Shipments → Managers tags them. Off by default.
          */
         enabled: boolean
 
@@ -22501,7 +22530,7 @@ export namespace interfaces {
 
     /**
      * A shipment somebody else made the user the Handled By or Holiday Cover of, with the to-dos still
-     * open on it (the bell's "To-dos on shipments you now cover", lib/coverBell).
+     * open on it, if any (the bell's "Shipments you now cover", lib/coverBell).
      */
     export interface CoverNotesNotice {
         shipmentId: string
@@ -27205,6 +27234,36 @@ export namespace interfaces {
         masterJob: MasterJobItem
         containers: MasterJobContainerLine[]
         shipments: MasterJobShipmentItem[]
+        /**
+         * Empty on a Full Load, whose containers are the shipments' own.
+         */
+        containerDifferences: MasterJobContainerDifference[]
+    }
+
+    /**
+     * A value of a container that is another one on the shipment than on the master job; "" is none there.
+     */
+    export interface MasterJobContainerChange {
+        field: "containerNumber" | "sealNumber" | "type"
+        onMasterJob: string
+        onShipment: string
+    }
+
+    /**
+     * A container the master job gave to a shipment that is not the same there (lib/masterJobSync containerDifferences).
+     */
+    export interface MasterJobContainerDifference {
+        /**
+         * Its number on the master job.
+         */
+        containerNumber: string
+        shipmentId: string
+        jobNumber: string
+        /**
+         * It is no longer on the shipment; `changes` is empty then.
+         */
+        removed: boolean
+        changes: MasterJobContainerChange[]
     }
 
     /**
@@ -33126,7 +33185,7 @@ export namespace interfaces {
     }
 
     /**
-     * One claim of a shipment as the Claims tab shows it (ClaimItem with a cargo claim's life).
+     * One claim of a shipment as the Claim tab shows it (ClaimItem with a cargo claim's life).
      */
     export interface ShipmentClaimView {
         id: string
@@ -33246,6 +33305,14 @@ export namespace interfaces {
          * Cargo, with the time limits on: the day a suit is time-barred; null when not counted.
          */
         suitDeadline: string | null
+        /**
+         * On the list only: what noticeDeadline's day is when it is no working day ("Saturday", "Sunday", "public holiday").
+         */
+        noticeDeadlineOff?: string
+        /**
+         * The same of suitDeadline's day.
+         */
+        suitDeadlineOff?: string
 
         /**
          * A claim against a haulier decided in Trucking (Owl Council 3, D15): the delivery exception it came from;

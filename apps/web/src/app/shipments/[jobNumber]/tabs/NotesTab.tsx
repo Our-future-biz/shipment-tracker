@@ -50,7 +50,7 @@ export function NotesTab({
    */
   freeCommentsEditable: boolean;
   /** Free Comments, the shipment's older single note: kept here while it holds something. */
-  onSaveFreeComments: (value: string) => void;
+  onSaveFreeComments: (value: string, saw: string) => void;
 }) {
   const { notes, openCount, isLoading, loadError, reload, add, change, remove } = useShipmentNotes(shipment.id);
   // Opening the tab is seeing the to-dos of a shipment the bell says this user now covers, and so
@@ -214,7 +214,7 @@ export function NotesTab({
             onSave={onSaveFreeComments}
             moving={add.isPending}
             // Emptied only once the to-do is made from it.
-            onMoveToList={(note) => add.mutate(note, { onSuccess: () => onSaveFreeComments("") })}
+            onMoveToList={(note, moved) => add.mutate(note, { onSuccess: () => onSaveFreeComments("", moved) })}
           />
         )}
 
@@ -621,25 +621,33 @@ function FreeComments({
   value: string;
   /** False for a user who may not change the shipment's details: it is only shown. */
   editable: boolean;
-  onSave: (value: string) => void;
-  onMoveToList: (note: { text: string; details?: string }) => void;
+  /** `saw`: the text the edit was opened on, which the save is held to. */
+  onSave: (value: string, saw: string) => void;
+  /** `moved`: the text the to-do is made of. */
+  onMoveToList: (note: { text: string; details?: string }, moved: string) => void;
   moving: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
+  const [openedOn, setOpenedOn] = useState(value);
+  const startEdit = () => {
+    setDraft(value);
+    setOpenedOn(value);
+    setEditing(true);
+  };
   // The text on screen: what is typed while it is edited, else the saved one.
   const shown = editing ? draft : value;
   // Moved whole (the first line the title, all of it the details) or not at all.
-  const move = freeCommentsMove(value, shown);
+  const move = freeCommentsMove(editing ? openedOn : value, shown);
   const save = () => {
     setEditing(false);
-    if (draft !== value) onSave(draft);
+    if (draft !== openedOn) onSave(draft, openedOn);
   };
   const handleMoveToList = () => {
     if (!move) return;
     setEditing(false);
-    if (move.saveFirst !== undefined) onSave(move.saveFirst);
-    onMoveToList(move.note);
+    if (move.saveFirst !== undefined) onSave(move.saveFirst, openedOn);
+    onMoveToList(move.note, shown);
   };
   return (
     <div className="mt-6 border-t border-slate-100 pt-4">
@@ -685,16 +693,12 @@ function FreeComments({
                 title: "Double-click to edit",
                 role: "button",
                 tabIndex: 0,
-                onDoubleClick: () => {
-                  setDraft(value);
-                  setEditing(true);
-                },
+                onDoubleClick: startEdit,
                 // Reached with the keyboard too: Enter edits it.
                 onKeyDown: (e: React.KeyboardEvent) => {
                   if (e.key !== "Enter") return;
                   e.preventDefault();
-                  setDraft(value);
-                  setEditing(true);
+                  startEdit();
                 },
               }
             : {})}

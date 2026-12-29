@@ -898,6 +898,11 @@ describe("list", () => {
     expect(sql.endsWith("LIKE ALL (ARRAY(SELECT jsonb_array_elements_text($12::jsonb)))")).toBe(true);
   });
 
+  it("looks for a reference without its letters: a shipment's copy may have the ones from before (SH31-6245)", async () => {
+    const { params } = await added({ search: ["qczlcl20261228002", "praha"] });
+    expect(params.at(-1)).toBe(JSON.stringify(["%qcz20261228002%", "%praha%"]));
+  });
+
   describe("the owner, as the list shows it", () => {
     // The company's users: the owner of a quote is shown by the owner user's e-mail as they have it now.
     const OWNERS = [

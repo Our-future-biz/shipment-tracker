@@ -772,10 +772,12 @@ export function cutoffSignals(cutoffs: readonly CutoffDue[], today: string): Ops
     const isClosing = c.key === "closingDate";
     const at = c.time ? ` ${c.time}` : "";
     if (c.state === "missed") {
-      return isClosing
+      const missed = isClosing
         ? urgent(OPS_RANK.closingMissed, "cutoff", "details", `Closing missed · ${c.days === 0 ? "today" : dm(c.date)}${at}`)
         : // Overdue since its time today: no day has passed yet, so the time says since when.
           urgent(OPS_RANK.filingOverdue, "cutoff", "details", c.days === 0 ? `${def.name} overdue · today${at}` : `${def.name} overdue ${plural(-c.days, "day")}`);
+      // Its day goes along: a dismissal covers that day only, and "overdue 2 days" does not name it.
+      return { ...missed, cutoffDate: c.date };
     }
     const text = `${def.due} ${dueWords(c.date, today)}${at}`;
     return c.state === "urgent" ? urgent(isClosing ? OPS_RANK.closingDue : OPS_RANK.filingDue, "cutoff", "details", text) : attention(OPS_RANK.cutoffAhead, "cutoff", "details", text);

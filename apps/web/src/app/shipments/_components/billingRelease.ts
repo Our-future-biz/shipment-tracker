@@ -3,7 +3,7 @@ import { formatDate } from "@/lib/date";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { documentTypeLabel } from "@/lib/documentTypes";
 import { freightKindOf, getTasksForDirection } from "../[jobNumber]/_components/taskDefinitions";
-import { needsCustoms, requiredDocumentTypes } from "../_lib/requiredDocuments";
+import { needsCustoms, requiredDocumentTypes, type DocumentsJob } from "../_lib/requiredDocuments";
 
 // Setting Shipment Status "Billing" releases the job to Invoicing → To bill (owner's decisions, 2026-10-14 and
 // 2026-11-17). The User Council found nothing told operations so, and that the release asked for nothing (O11): the
@@ -87,9 +87,15 @@ function taxDateGap(s: ReleaseShipment): string | null {
  * names an MRN or a customs deadline (as the managers' cockpit reads it: goesThroughCustoms), and not of C-Goods:
  * Community goods, which customs does not clear. Said, never held against it.
  */
-function customsGap(s: ReleaseShipment): string | null {
+function customsGap(s: DocumentsJob & { customsStatus?: string | null }): string | null {
   if (!needsCustoms(s)) return null;
   return s.customsStatus === "Customs Cleared/Released" ? null : `Not cleared by customs${s.customsStatus ? `: ${s.customsStatus}` : ""}`;
+}
+
+/** What the House BoL's release says of customs that has not released the goods yet, with no MRN if so; null when there is nothing to say. */
+export function customsReleaseWarning(s: DocumentsJob & { customsStatus?: string | null }): string | null {
+  const gap = customsGap(s);
+  return gap && `${gap}${blank(s.mrn) ? ", no MRN" : ""}. You can still release it.`;
 }
 
 /** What the job still lacks before billing, in the order a clerk would look; empty when nothing is. */

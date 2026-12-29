@@ -130,8 +130,8 @@ export function truckingExceptionNotice(
   const pieces = e.pieces ? `, ${e.pieces} colli` : "";
   const notify = `Tell the customer, and notify the ${claimCarrierOf(shipment)} within the claim period.`;
   const lines = [`Trucking exception on ${e.consignmentRef}: ${e.label}${pieces}${e.note.trim() ? ` — ${e.note.trim()}` : ""}`];
-  if (e.claim === "opened") lines.push(`A cargo claim is opened on the job (Claims tab). ${notify}`);
-  else if (e.claim === "joined") lines.push(`Added to the job's open cargo claim (Claims tab). ${notify}`);
+  if (e.claim === "opened") lines.push(`A cargo claim is opened on the job (Claim tab). ${notify}`);
+  else if (e.claim === "joined") lines.push(`Added to the job's open cargo claim (Claim tab). ${notify}`);
   else lines.push("Tell the customer if it changes the delivery. Trucking decides who pays for it.");
   if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
   return { message: lines.join("\n"), tagged };

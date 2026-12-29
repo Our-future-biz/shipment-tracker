@@ -1,4 +1,5 @@
 import { businessDay } from "../../../lib/businessDate";
+import { dayOffWord } from "../../../lib/workingDays";
 import type { AnyClaimStatus } from "../interfaces/interfaces";
 import { claimCarrierOf, claimDeadlines, TIME_LIMITS_OFF, type ClaimJob, type ClaimTimeLimits } from "./claimTimeLimits";
 import { CLAIM_NOTICE_URGENT_DAYS_BEFORE, CLAIM_OPEN_ATTENTION_DAYS, CLAIM_SUIT_ATTENTION_DAYS, CLAIM_SUIT_URGENT_DAYS } from "./cockpitThresholds";
@@ -65,7 +66,7 @@ const dm = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.`;
 const dmy = (day: string) => `${dm(day)}${day.slice(0, 4)}`;
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-const tag = (urgent: boolean, rank: number, text: string): OpsSignal => ({ rank, text, urgent, kind: "claim", area: "details" });
+const tag = (urgent: boolean, rank: number, text: string, title?: string): OpsSignal => ({ rank, text, urgent, kind: "claim", area: "details", ...(title ? { title } : {}) });
 
 /** The rows of a read as the facts, by job: every open claim counts, whatever is filled in on it, as for the job's Claim field. */
 export function claimFactsByJob(rows: readonly (CargoClaimFact & { shipmentId: string })[]): Map<string, CargoClaimFact[]> {
@@ -87,22 +88,29 @@ function oneClaim(claim: CargoClaimFact, job: ClaimJob, limits: ClaimTimeLimits 
   const out: OpsSignal[] = [];
   if (limits?.enabled) {
     const { noticeBy, suitBy } = claimDeadlines(job, limits);
+    // The deadline stays the calendar day; on a weekend or a holiday that is said, as nobody takes the notice then.
+    const off = (day: string) => {
+      const word = dayOffWord(day, holidays);
+      return word ? ` (${word})` : "";
+    };
+    const noticeTitle = noticeBy && off(noticeBy) ? `Not a working day: notify the ${who} before it` : undefined;
+    const suitTitle = suitBy && off(suitBy) ? "Not a working day: act before it" : undefined;
     if (!claim.noticeDate) {
       if (!noticeBy) out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified`));
-      else if (noticeBy < today) out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} not notified, notice deadline ${dm(noticeBy)} passed`));
+      else if (noticeBy < today) out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} not notified, notice deadline ${dm(noticeBy)}${off(noticeBy)} passed`));
       // From the working day before the deadline (D6): a deadline on a Monday is URGENT on the Friday before.
       else if (noticeBy <= workingDayEnd(today, CLAIM_NOTICE_URGENT_DAYS_BEFORE, holidays)) {
-        out.push(tag(true, CLAIM_RANK.noticeUrgent, noticeBy === today ? `Cargo claim: notify the ${who} today` : `Cargo claim: notify the ${who} by ${dm(noticeBy)}`));
-      } else out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified · notice by ${dm(noticeBy)}`));
+        out.push(tag(true, CLAIM_RANK.noticeUrgent, noticeBy === today ? `Cargo claim: notify the ${who} today${off(noticeBy)}` : `Cargo claim: notify the ${who} by ${dm(noticeBy)}${off(noticeBy)}`, noticeBy === today ? undefined : noticeTitle));
+      } else out.push(tag(false, CLAIM_RANK.notNotified, `Cargo claim: ${who} not notified · notice by ${dm(noticeBy)}${off(noticeBy)}`, noticeTitle));
     }
     if (lateNoticeOpen(claim, noticeBy)) {
-      out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} notified late, ${dm(claim.noticeDate!)} instead of ${dm(noticeBy!)} · a manager confirms the insurer knows`));
+      out.push(tag(true, CLAIM_RANK.noticeUrgent, `Cargo claim: ${who} notified late, ${dm(claim.noticeDate!)} instead of ${dm(noticeBy!)}${off(noticeBy!)} · a manager confirms the insurer knows`));
     }
     if (suitBy) {
       const left = daysBetween(today, suitBy);
-      if (left < 0) out.push(tag(true, CLAIM_RANK.suitUrgent, `Cargo claim: suit time-barred since ${dmy(suitBy)}`));
-      else if (left <= CLAIM_SUIT_URGENT_DAYS) out.push(tag(true, CLAIM_RANK.suitUrgent, `Cargo claim: suit time bar ${dmy(suitBy)} · ${plural(left, "day")} left`));
-      else if (left <= CLAIM_SUIT_ATTENTION_DAYS) out.push(tag(false, CLAIM_RANK.suitAhead, `Cargo claim: suit time bar ${dmy(suitBy)} · ${plural(left, "day")} left`));
+      if (left < 0) out.push(tag(true, CLAIM_RANK.suitUrgent, `Cargo claim: suit time-barred since ${dmy(suitBy)}${off(suitBy)}`));
+      else if (left <= CLAIM_SUIT_URGENT_DAYS) out.push(tag(true, CLAIM_RANK.suitUrgent, `Cargo claim: suit time bar ${dmy(suitBy)}${off(suitBy)} · ${plural(left, "day")} left`, suitTitle));
+      else if (left <= CLAIM_SUIT_ATTENTION_DAYS) out.push(tag(false, CLAIM_RANK.suitAhead, `Cargo claim: suit time bar ${dmy(suitBy)}${off(suitBy)} · ${plural(left, "day")} left`, suitTitle));
     }
   }
   if (out.length === 0) {

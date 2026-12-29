@@ -1,5 +1,5 @@
-import { api } from "encore.dev/api";
-import { writeFileResponse, writeNotFound } from "../../../lib/fileContent";
+import { APIError, ErrCode, api } from "encore.dev/api";
+import { writeFileResponse, writeNotFound, writeTooManyRequests } from "../../../lib/fileContent";
 import { getAuthData } from "~encore/auth";
 import type { PublicShipmentStatus, ShipmentCustomerLink } from "../interfaces/interfaces";
 import { customerLinkService } from "../services/customerLink.service";
@@ -34,7 +34,7 @@ export const customerLinkRevoke = api(
 );
 
 // The customer's page, without a login: the link's token is the only key. Every invalid, revoked or
-// expired link answers the same 404.
+// expired link answers the same 404. A link asked too often answers 429 (lib/customerLink linkAskAllowed), its PODs too.
 export const publicShipmentStatus = api(
   { expose: true, auth: false, method: "GET", path: "/public/shipment-status/:token", sensitive: true },
   async ({ token }: { token: string }): Promise<{ status: PublicShipmentStatus }> => {
@@ -49,11 +49,13 @@ export const publicShipmentPod = api.raw(
   { expose: true, auth: false, method: "GET", path: "/public/shipment-status/:token/pods/:podId", sensitive: true },
   async (req, resp) => {
     const parts = new URL(req.url ?? "", "http://localhost").pathname.split("/").filter(Boolean); // [public, shipment-status, token, pods, id]
-    const file = await customerLinkService.podContent(parts[2] ?? "", parts[4] ?? "");
-    if (!file) {
-      writeNotFound(resp);
-      return;
+    try {
+      const file = await customerLinkService.podContent(parts[2] ?? "", parts[4] ?? "");
+      if (file) writeFileResponse(resp, file, true);
+      else writeNotFound(resp);
+    } catch (err) {
+      if (!(err instanceof APIError) || err.code !== ErrCode.ResourceExhausted) throw err;
+      writeTooManyRequests(resp, err.message);
     }
-    writeFileResponse(resp, file, true);
   },
 );

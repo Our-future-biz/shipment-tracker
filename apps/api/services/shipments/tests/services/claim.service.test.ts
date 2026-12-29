@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // A shipment's claims (Council Outlay 11, D20, D21). They are changed only while the shipment is
 // live, by its Handled By, Holiday Cover or a manager, and deleted by a manager; a claim on costs is
 // tied to a supplier invoice, with an amount, a currency and a status Accounts Payable reads; a cargo
-// claim has its own life, an owner and amounts. Creation, status and owner changes, deletion and the
+// claim has its own life, an owner and amounts. Creation, every change, deletion and the
 // job's Claim field go into the job's history in the claim's own turn. Run against stand-ins for the
 // repositories, the shipments service, the time limits and the auth service's look-ups.
 const claims = vi.hoisted(() => ({
@@ -21,12 +21,13 @@ const claims = vi.hoisted(() => ({
   openCargoClaimUnderJobLock: vi.fn(),
 }));
 const jobs = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
-const history = vi.hoisted(() => ({ create: vi.fn() }));
+const history = vi.hoisted(() => ({ create: vi.fn(), hasValue: vi.fn() }));
 const shipments = vi.hoisted(() => ({ mayChangeDetails: vi.fn() }));
 const limits = vi.hoisted(() => ({ of: vi.fn() }));
 const lookup = vi.hoisted(() => ({ userEmailOf: vi.fn(), companyUsers: vi.fn() }));
+const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalLiveSupplierInvoices: vi.fn(), _internalSupplierInvoicesClaimed: vi.fn() }));
-vi.mock("~encore/clients", () => ({ invoicing }));
+vi.mock("~encore/clients", () => ({ invoicing, holidays }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../repositories/shipmentClaim.repository", () => ({ shipmentClaimRepository: claims }));
@@ -88,6 +89,8 @@ const lines = () => history.create.mock.calls.map(([entry]) => entry);
 beforeEach(() => {
   vi.clearAllMocks();
   jobs.getByIdForCompany.mockResolvedValue(job);
+  history.hasValue.mockResolvedValue(false);
+  holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
   invoicing._internalSupplierInvoicesClaimed.mockResolvedValue({ held: [] });
   shipments.mayChangeDetails.mockResolvedValue(true);
   limits.of.mockResolvedValue(TIME_LIMITS_OFF);
@@ -202,12 +205,12 @@ describe("a claim", () => {
     expect(claims.syncShipmentFlag).not.toHaveBeenCalled();
   });
 
-  it("keeps its free-text fields as sent, in one turn with the job's Claim field; no history line when neither status nor owner moved", async () => {
+  it("keeps its free-text fields as sent, in one turn with the job's Claim field; the history says what changed", async () => {
     await claimService.update(operator, SHIPMENT, CLAIM, { note: "Wet", noticeDate: "" });
     expect(written()).toEqual({ note: "Wet", noticeDate: null });
     expect(claims.updateClaim.mock.calls.at(-1)![4]).toBe(TX);
     expect(claims.syncShipmentFlag).toHaveBeenCalledWith(SHIPMENT, "c1", TX);
-    expect(history.create).not.toHaveBeenCalled();
+    expect(lines()).toEqual([expect.objectContaining({ field: "claimChanged", oldValue: "Cargo claim (Damaged): note: none", newValue: "Cargo claim (Damaged): note: Wet" })]);
   });
 
   it("deleted by a manager is kept in the job's history as what it was", async () => {
@@ -256,6 +259,63 @@ describe("a claim", () => {
   });
 });
 
+// System-31 fault 47: a claim lowered from 5 000 to 200 EUR could not be traced to anybody.
+describe("a claim's change in the job's history", () => {
+  const figures = { ...claim, claimAmount: "5000.00", claimCurrency: "EUR" };
+  const change = async (stored: object, input: object) => {
+    claims.findClaim.mockResolvedValue(stored);
+    history.create.mockClear();
+    await claimService.update(manager, SHIPMENT, CLAIM, input);
+    return lines();
+  };
+
+  it("is one line a save, naming only what changed, old and new, in the claim's own turn", async () => {
+    const written = await change(figures, { claimAmount: "3000.00", cargoState: "Lost", note: "Two pallets", insurerNotifiedOn: "2026-11-12" });
+    expect(written).toEqual([
+      {
+        companyId: "c1",
+        shipmentId: SHIPMENT,
+        userId: USER,
+        field: "claimChanged",
+        oldValue: "Cargo claim (Damaged): claimed amount: 5000.00 EUR · insurer notified: none · cargo state: Damaged · note: none",
+        newValue: "Cargo claim (Lost): claimed amount: 3000.00 EUR · insurer notified: 12.11.2026 · cargo state: Lost · note: Two pallets",
+      },
+    ]);
+    expect(history.create.mock.calls[0]![1]).toBe(TX);
+  });
+
+  it("says the settled amount and the currency", async () => {
+    expect(await change({ ...figures, settledAmount: "500.00", settledCurrency: "EUR" }, { claimCurrency: "CZK", settledAmount: "200.00" })).toEqual([
+      expect.objectContaining({ oldValue: "Cargo claim (Damaged): claimed amount: 5000.00 EUR · settled amount: 500.00 EUR", newValue: "Cargo claim (Damaged): claimed amount: 5000.00 CZK · settled amount: 200.00 EUR" }),
+    ]);
+  });
+
+  it("says which supplier invoice a claim on costs moved to, or that it is linked to none", async () => {
+    const linked = { ...costClaim, supplierInvoiceId: INVOICE };
+    expect(await change(linked, { supplierInvoiceId: JAN, invoiceNumber: "F-78" })).toEqual([
+      expect.objectContaining({
+        oldValue: "Claim on costs (Rail Cargo, F-77): Accounts Payable invoice: linked · invoice number: F-77",
+        newValue: "Claim on costs (Rail Cargo, F-78): Accounts Payable invoice: another one linked · invoice number: F-78",
+      }),
+    ]);
+    expect((await change(linked, { supplierInvoiceId: "" }))[0].newValue).toBe("Claim on costs (Rail Cargo, F-77): Accounts Payable invoice: none");
+  });
+
+  it("says that a late notice is to be confirmed again when its day moved", async () => {
+    const late = { ...claim, noticeDate: "2026-11-20", insurerNotifiedOn: "2026-11-21", lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: "eva@firma.cz" };
+    expect(await change(late, { noticeDate: "2026-11-22" })).toEqual([
+      expect.objectContaining({
+        oldValue: "Cargo claim (Damaged): carrier notified: 20.11.2026 · late notice, insurer knows: confirmed by eva@firma.cz",
+        newValue: "Cargo claim (Damaged): carrier notified: 22.11.2026 · late notice, insurer knows: not confirmed",
+      }),
+    ]);
+  });
+
+  it("is not written when nothing changed", async () => {
+    expect(await change({ ...figures, note: "Wet" }, { note: "Wet", claimAmount: "5000.00", cargoState: "Damaged" })).toEqual([]);
+  });
+});
+
 describe("a cargo claim's life", () => {
   it("is raised open, owned by whoever raised it, with a claimed amount", async () => {
     await claimService.create(operator, SHIPMENT, "cargo", { cargoState: "Damaged", claimAmount: "80", claimCurrency: "EUR" });
@@ -276,7 +336,10 @@ describe("a cargo claim's life", () => {
   it("moves through its statuses, each move in the job's history; closing is stamped", async () => {
     await claimService.update(operator, SHIPMENT, CLAIM, { status: "notified", noticeDate: "2026-11-11" });
     expect(written()).toEqual({ status: "notified", noticeDate: "2026-11-11", closedAt: null, closedBy: "", lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
-    expect(lines()).toEqual([expect.objectContaining({ field: "claimStatus", oldValue: "Cargo claim (Damaged): Open", newValue: "Cargo claim (Damaged): Carrier notified" })]);
+    expect(lines()).toEqual([
+      expect.objectContaining({ field: "claimStatus", oldValue: "Cargo claim (Damaged): Open", newValue: "Cargo claim (Damaged): Carrier notified" }),
+      expect.objectContaining({ field: "claimChanged", oldValue: "Cargo claim (Damaged): carrier notified: none", newValue: "Cargo claim (Damaged): carrier notified: 11.11.2026" }),
+    ]);
 
     history.create.mockClear();
     claims.findClaim.mockResolvedValue({ ...claim, status: "with_insurer", insurerNotifiedOn: "2026-11-12" });
@@ -332,6 +395,22 @@ describe("a cargo claim's life", () => {
     expect(answer.claims[0]).toMatchObject({ deadlineFrom: "delivery", noticeDeadline: "2026-11-13", suitDeadline: "2027-11-10" });
     // A claim on costs has none.
     expect(answer.claims[1]).toMatchObject({ isOpen: true, deadlineFrom: null, noticeDeadline: null, suitDeadline: null });
+    expect(answer.claims[0]).not.toHaveProperty("noticeDeadlineOff");
+  });
+
+  it("says beside a deadline that its day is no working day, the date unmoved (system-31 fault 48)", async () => {
+    limits.of.mockResolvedValue({ enabled: true, limits: GENERAL_PRACTICE });
+    jobs.getByIdForCompany.mockResolvedValue({ ...job, actualDeliveryDate: "2026-12-24" });
+    const [cargo, cost] = (await claimService.list(operator, SHIPMENT)).claims;
+    expect(cargo).toMatchObject({ noticeDeadline: "2026-12-27", noticeDeadlineOff: "Sunday", suitDeadline: "2027-12-24", suitDeadlineOff: "public holiday" });
+    expect(cost).not.toHaveProperty("noticeDeadlineOff");
+    expect(holidays._internalHolidaysNational).not.toHaveBeenCalled();
+    // The company's own day off, read around the deadline; not read: only weekends and the statutory days are known.
+    jobs.getByIdForCompany.mockResolvedValue(job);
+    holidays._internalHolidaysNational.mockResolvedValue({ dates: ["2026-11-13"] });
+    expect((await claimService.list(operator, SHIPMENT)).claims[0]).toMatchObject({ noticeDeadline: "2026-11-13", noticeDeadlineOff: "public holiday" });
+    holidays._internalHolidaysNational.mockRejectedValue(new Error("down"));
+    expect((await claimService.list(operator, SHIPMENT)).claims[0]).not.toHaveProperty("noticeDeadlineOff");
   });
 });
 
@@ -488,12 +567,12 @@ describe("a claim on costs", () => {
     expect(lookup.userEmailOf).not.toHaveBeenCalled();
   });
 
-  it("saved again in the status it has keeps its stamps, and no history line", async () => {
+  it("saved again in the status it has keeps its stamps, and no history line of its status", async () => {
     claims.findClaim.mockResolvedValue({ ...costClaim, status: "rejected", closedAt: new Date(), closedBy: "jan@firma.cz" });
     await claimService.update(operator, SHIPMENT, CLAIM, { status: "rejected", reason: "Too late" });
     expect(written()).toEqual({ reason: "Too late", status: "rejected" });
     expect(lookup.userEmailOf).not.toHaveBeenCalled();
-    expect(history.create).not.toHaveBeenCalled();
+    expect(lines().map((l) => l.field)).toEqual(["claimChanged"]);
   });
 
   it("is created open without stamps or owner, or closed with stamps", async () => {
@@ -651,7 +730,10 @@ describe("a claim against a haulier decided in Trucking (Owl Council 3, D15)", (
   it("is decided in the claims file by a manager: withdrawn, or accepted at what the haulier agreed to, in the job's history under the manager's name (S7-02)", async () => {
     claims.findClaim.mockResolvedValue(filed);
     await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "accepted", claimAmount: "900.00" })).resolves.toMatchObject({ status: "accepted", claimAmount: "900.00" });
-    expect(lines()).toEqual([expect.objectContaining({ field: "claimStatus", userId: USER })]);
+    expect(lines()).toEqual([
+      expect.objectContaining({ field: "claimStatus", userId: USER }),
+      expect.objectContaining({ field: "claimChanged", userId: USER, oldValue: "Claim on costs (Bravo Trans): claimed amount: 1200.00 CZK", newValue: "Claim on costs (Bravo Trans): claimed amount: 900.00 CZK" }),
+    ]);
     await expect(claimService.update(manager, SHIPMENT, CLAIM, { status: "withdrawn" })).resolves.toMatchObject({ status: "withdrawn" });
   });
 
@@ -723,7 +805,14 @@ describe("a damage or shortage recorded in Trucking (Owl Council 3, S5)", () => 
 
   it("is added to the job's open cargo claim instead, and opens nothing", async () => {
     claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: "open-one" }]);
+    claims.findClaim.mockResolvedValue({ ...claim, id: "open-one", note: "Photos at the depot\n" });
     expect(await claimService.truckingCargoClaim(operator, input({ cargoState: "Incomplete" }), false)).toEqual({ claimId: "open-one", opened: false });
+    // Really added (system-31 fault 51): under what a person wrote, their cargo state left as it is, in one turn with the history.
+    expect(claims.findClaim).toHaveBeenCalledWith("open-one", SHIPMENT, "c1", TX, true);
+    expect(claims.updateClaim).toHaveBeenCalledWith("open-one", SHIPMENT, "c1", { note: "Photos at the depot\nDamage on TCZ2026000017, 2 colli: crushed" }, TX);
+    expect(lines()).toEqual([
+      { companyId: "c1", shipmentId: SHIPMENT, userId: USER, field: "claimFromTrucking", oldValue: EXCEPTION, newValue: "Cargo claim (Damaged): Damage on TCZ2026000017, 2 colli: crushed" },
+    ]);
     expect(claims.openCargoClaimsByShipmentIds).toHaveBeenCalledWith("c1", [SHIPMENT]);
     expect(claims.insertClaim).not.toHaveBeenCalled();
   });
@@ -732,10 +821,46 @@ describe("a damage or shortage recorded in Trucking (Owl Council 3, S5)", () => 
     // Nothing open when first looked; with the job locked, the other one's claim is there.
     claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
     claims.openCargoClaimUnderJobLock.mockResolvedValueOnce({ id: "opened-meanwhile" });
+    claims.findClaim.mockResolvedValue({ ...claim, id: "opened-meanwhile", note: "Shortage on TCZ2026000018" });
     expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: "opened-meanwhile", opened: false });
     expect(claims.openCargoClaimUnderJobLock).toHaveBeenCalledWith("c1", SHIPMENT, TX);
     expect(claims.insertClaim).not.toHaveBeenCalled();
-    expect(lines()).toEqual([]);
+    expect(written()).toEqual({ note: "Shortage on TCZ2026000018\nDamage on TCZ2026000017, 2 colli: crushed" });
+    expect(lines().map((l) => l.field)).toEqual(["claimFromTrucking"]);
+  });
+
+  it("fills in the cargo state of an open claim that has none, and says so", async () => {
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: CLAIM }]);
+    claims.findClaim.mockResolvedValue({ ...claim, cargoState: "" });
+    await claimService.truckingCargoClaim(operator, input({ cargoState: "Incomplete", note: "Shortage on TCZ2026000017" }), false);
+    expect(written()).toEqual({ note: "Shortage on TCZ2026000017", cargoState: "Incomplete" });
+    expect(lines()[0]).toMatchObject({ newValue: "Cargo claim: cargo state set to Incomplete · Shortage on TCZ2026000017" });
+  });
+
+  it("is added once: sent again, or twice at the same moment, it adds nothing more - nor when told before this was built", async () => {
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: CLAIM }]);
+    history.hasValue.mockResolvedValue(true);
+    expect(await claimService.truckingCargoClaim(operator, input(), true)).toEqual({ claimId: CLAIM, opened: false });
+    expect(history.hasValue).toHaveBeenCalledWith("c1", SHIPMENT, "claimFromTrucking", EXCEPTION);
+    // Not there at the first look, there once the claim is locked: the other delivery added it.
+    history.hasValue.mockResolvedValueOnce(false);
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: CLAIM, opened: false });
+    expect(history.hasValue).toHaveBeenLastCalledWith("c1", SHIPMENT, "claimFromTrucking", EXCEPTION, TX);
+    // Added, and the claim closed since: no new one is opened for it.
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([]);
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: null, opened: false });
+    history.hasValue.mockResolvedValue(false);
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: CLAIM }]);
+    expect(await claimService.truckingCargoClaim(operator, input(), true)).toBeNull();
+    expect(claims.updateClaim).not.toHaveBeenCalled();
+    expect(claims.insertClaim).not.toHaveBeenCalled();
+  });
+
+  it("opens a claim of its own when the open one was closed at the same moment", async () => {
+    claims.openCargoClaimsByShipmentIds.mockResolvedValue([{ id: "closing" }]);
+    claims.findClaim.mockResolvedValue({ ...claim, status: "withdrawn" });
+    expect(await claimService.truckingCargoClaim(operator, input(), false)).toEqual({ claimId: CLAIM, opened: true });
+    expect(claims.updateClaim).not.toHaveBeenCalled();
   });
 
   it("is opened once: a send repeated finds it, even one deleted since; told before, nothing new is opened", async () => {

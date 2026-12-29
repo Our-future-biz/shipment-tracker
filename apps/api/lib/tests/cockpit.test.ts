@@ -52,6 +52,11 @@ describe("a ranked row", () => {
     expect(r.row.tags).toEqual([{ text: "late", urgent: true, kind: "road", consignmentId: "k1" }, { text: "now", urgent: true, kind: "road" }]);
   });
 
+  it("carries a signal's hover text and its cut-off's day, only where there are some", () => {
+    const r = ranked("A", { ...urgentSignal(1, "late"), title: "More", cutoffDate: "2026-12-27" }, urgentSignal(2, "now"))!;
+    expect(r.row.tags).toEqual([{ text: "late", urgent: true, title: "More", cutoffDate: "2026-12-27" }, { text: "now", urgent: true }]);
+  });
+
   it("is urgent when any signal is, and ranks by its best urgent signal: an attention one never lifts it", () => {
     expect(ranked("A", attentionSignal(0, "soon"), urgentSignal(5, "late"), urgentSignal(7, "later"))).toMatchObject({ urgent: true, rank: 5 });
   });

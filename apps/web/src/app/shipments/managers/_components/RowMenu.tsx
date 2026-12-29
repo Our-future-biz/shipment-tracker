@@ -3,15 +3,15 @@
 import { Button, Dropdown } from "antd";
 import { EllipsisOutlined } from "@ant-design/icons";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
-import { NUDGE_NEEDS_HANDLED_BY, canNudge, type CutoffKey } from "@/lib/managerActions";
-import { dismissableCutoffs, hasActions } from "../_lib/cockpitActions";
+import { NUDGE_NEEDS_HANDLED_BY, canNudge } from "@/lib/managerActions";
+import { dismissableCutoffs, hasActions, type DismissableCutoff } from "../_lib/cockpitActions";
 
 interface RowMenuProps {
   row: OpsCockpitRow;
   onHandOver: (row: OpsCockpitRow) => void;
   onNudge: (row: OpsCockpitRow) => void;
   /** Opens the missed cut-offs' dialog: with the cut-offs the row can dismiss, or with none for the dismissals that stand. */
-  onDismissCutoff: (row: OpsCockpitRow, cutoffs: { key: CutoffKey; label: string }[]) => void;
+  onDismissCutoff: (row: OpsCockpitRow, cutoffs: DismissableCutoff[]) => void;
 }
 
 // What a manager does about a row, behind "⋯" as a table row's actions are elsewhere in the app

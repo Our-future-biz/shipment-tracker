@@ -50,6 +50,18 @@ export function plainSalesReference(ref: string): string {
   return ref.replace(LETTERED, "QCZ$2");
 }
 
+const REFERENCE_SEARCHED = new RegExp(`^QCZ(?:${SALES_REFERENCE_LETTERS.join("|")})?[0-9]{8}`);
+
+/**
+ * The reference a search word is written as, in any case, without its letters; null for any other word. A quote and
+ * what names it are found by it whatever the letters of either: an invoiced shipment keeps the reference it was
+ * invoiced with after the quote's letters changed.
+ */
+export function plainReferenceSearched(word: string): string | null {
+  const ref = word.toUpperCase();
+  return REFERENCE_SEARCHED.test(ref) ? plainSalesReference(ref) : null;
+}
+
 /**
  * The reference with the letters this Freight Mode gives it, the rest kept: QCZ20261109001 as a
  * Sea LCL quote → QCZLCL20261109001, and back to plain without a Freight Mode. Text that is no

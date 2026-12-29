@@ -12,6 +12,7 @@ import { invalidateAfterMasterJobLink, queuedWrite } from "./useShipments";
 export type MasterJobItem = interfaces.MasterJobItem;
 export type MasterJobContainerLine = interfaces.MasterJobContainerLine;
 export type MasterJobShipmentItem = interfaces.MasterJobShipmentItem;
+export type MasterJobContainerDifference = interfaces.MasterJobContainerDifference;
 export type MasterJobUpdate = controllers.MasterJobUpdateRequest;
 
 /** `cancelledConfirmed`: the person said to link the cancelled ones too. */
@@ -136,6 +137,7 @@ export function useMasterJob(id: string | null) {
     masterJob,
     containers: query.data?.containers ?? [],
     shipments: query.data?.shipments ?? [],
+    containerDifferences: query.data?.containerDifferences ?? [],
     isLoading: isId && !masterJob && !notFound && query.isPending,
     notFound,
     isError: failed,

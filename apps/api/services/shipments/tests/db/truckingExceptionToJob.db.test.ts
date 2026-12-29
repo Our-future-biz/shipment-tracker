@@ -76,13 +76,25 @@ describe("an exception from Trucking on its job", () => {
     const s = await newShipment();
     const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
     const first = await truckingExceptionToJob(actor, req(s.id));
-    const short = await truckingExceptionToJob(actor, req(s.id, { kind: "SHORTAGE", label: "Shortage", pieces: 1 }));
+    const shortage = req(s.id, { kind: "SHORTAGE", label: "Shortage", pieces: 1 });
+    const before = (await claimsOf(s))[0]!;
+    const short = await truckingExceptionToJob(actor, shortage);
     expect(short).toEqual({ posted: true, claimId: first.claimId, claimOpened: false });
+    // Sent again, and as if its chat line had not come through: added to the claim once.
+    expect(await truckingExceptionToJob(actor, shortage)).toEqual({ posted: false, claimId: first.claimId, claimOpened: false });
+    await db.delete(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, s.id), eq(shipmentAuditTable.field, "truckingExceptionTold"), eq(shipmentAuditTable.oldValue, shortage.exceptionId)));
+    expect(await truckingExceptionToJob(actor, shortage)).toEqual({ posted: true, claimId: first.claimId, claimOpened: false });
+    const after = (await claimsOf(s))[0]!;
+    expect(after).toMatchObject({ cargoState: "Damaged", note: "Damage on TCZ2026000017, 2 colli: crushed\nShortage on TCZ2026000017, 1 colli: crushed" });
+    // A claim window opened before it is then refused, not written over it.
+    expect(after.updatedAt.getTime()).toBeGreaterThan(before.updatedAt.getTime());
+    const added = await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, s.id), eq(shipmentAuditTable.field, "claimFromTrucking")));
+    expect(added.map((l) => [l.oldValue, l.newValue, l.userId])).toEqual([[shortage.exceptionId, "Cargo claim (Damaged): Shortage on TCZ2026000017, 1 colli: crushed", DISPATCHER]]);
     const waiting = await truckingExceptionToJob(actor, req(s.id, { kind: "WAITING_TIME", label: "Waiting time 45 min", pieces: null, note: "" }));
     expect(waiting).toEqual({ posted: true, claimId: null, claimOpened: false });
     expect(await claimsOf(s)).toHaveLength(1);
     expect((await chatOf(s)).map((c) => c.message.split("\n")[1])).toEqual(
-      expect.arrayContaining(["Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period."]),
+      expect.arrayContaining(["Added to the job's open cargo claim (Claim tab). Tell the customer, and notify the carrier within the claim period."]),
     );
   });
 
@@ -99,6 +111,17 @@ describe("an exception from Trucking on its job", () => {
     // One of the two opened it; the other was added to it.
     expect(results.map((r) => r.claimOpened).sort()).toEqual([false, true]);
     expect(await chatOf(s)).toHaveLength(2);
+    // Both are written on it.
+    expect(claims[0]!.note.split("\n").sort()).toEqual(["Damage on TCZ2026000017, 2 colli: crushed", "Shortage on TCZ2026000018, 1 colli: crushed"]);
+  });
+
+  it("a shortage delivered twice at the same moment is added to the open claim once", async () => {
+    const s = await newShipment();
+    const actor = { userID: DISPATCHER, companyID: s.companyId, role: "user" };
+    await truckingExceptionToJob(actor, req(s.id));
+    const shortage = req(s.id, { kind: "SHORTAGE", label: "Shortage", pieces: 1 });
+    await Promise.all([truckingExceptionToJob(actor, shortage), truckingExceptionToJob(actor, shortage)]);
+    expect((await claimsOf(s)).map((c) => c.note)).toEqual(["Damage on TCZ2026000017, 2 colli: crushed\nShortage on TCZ2026000017, 1 colli: crushed"]);
   });
 
   it("one exception delivered twice at the same moment posts one chat line, opens one claim, and both answers say this exception opened it", async () => {

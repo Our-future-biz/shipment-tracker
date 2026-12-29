@@ -44,6 +44,8 @@ export function CustomsProcedureRow({ label, value, shipmentId, customsOffice, o
   // A chosen office reads as text; a double-click opens the list again, and picking one, leaving
   // the field or Esc closes it. With none chosen yet the list stays open, to be filled in.
   const [editing, setEditing] = useState(false);
+  // The office the list was opened on, which the save is held to (useShipments heldTo).
+  const officeSeen = useRef(office);
   // The procedure picked instead of T1, while the loss of the office is asked about.
   const [leaving, setLeaving] = useState<{ value: string; saw?: string } | null>(null);
   const commitProcedure = (fieldKey: string, next: string, _links?: unknown, saw?: string) =>
@@ -81,7 +83,10 @@ export function CustomsProcedureRow({ label, value, shipmentId, customsOffice, o
             <span
               className={`flex-1 min-w-0 truncate ${WRAP_NARROW} text-slate-900 cursor-pointer`}
               title={`${office} - double-click to change`}
-              onDoubleClick={() => setEditing(true)}
+              onDoubleClick={() => {
+                officeSeen.current = office;
+                setEditing(true);
+              }}
             >
               {office}
             </span>
@@ -102,12 +107,13 @@ export function CustomsProcedureRow({ label, value, shipmentId, customsOffice, o
               options={OFFICE_OPTIONS}
               filterOption={filterOffice}
               onChange={(next) => {
-                onCommit("customsOffice", next ?? "");
+                onCommit("customsOffice", next ?? "", undefined, officeSeen.current);
                 setEditing(false);
               }}
               // Closed by its arrow with nothing picked, it keeps the focus: back to the office, as Esc.
               onOpenChange={(open) => {
                 if (!open) setEditing(false);
+                else if (!editing) officeSeen.current = office;
               }}
               onBlur={() => setEditing(false)}
               onKeyDown={(e) => {

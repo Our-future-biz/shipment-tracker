@@ -41,7 +41,8 @@ import { useTruckingApprovals } from "@/hooks/useTruckingApprovals";
 import { useTruckingBell } from "@/hooks/useTruckingBell";
 import { consignmentHref, tripHref as truckingTripHref } from "@/lib/truckingLinks";
 import { TRUCKING_APPROVALS_HREF, TRUCKING_APPROVALS_UNREAD, truckingApprovalsTitle, truckingBellTitle, truckingNobodyTitle } from "@/lib/truckingBell";
-import { useCoverNotesBell, useCoverNotesMarkRead, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
+import { useCoverLineRead, useCoverNotesBell, type CoverNotesNotice } from "@/hooks/useShipmentNotes";
+import { coverLines, type CoverLine } from "@/lib/coverBell";
 import { useDocumentChangeAnswers, type DocumentChangeRequestItem } from "@/hooks/useDocumentChangeRequests";
 import { HINT, ICON_BTN_GHOST, LABEL_TEXT } from "@/styles/ui";
 import { fold } from "@/lib/fold";
@@ -82,10 +83,6 @@ const verdictText = (v: CustomsVerdictNotice) => `${v.fileName}${v.note ? ` — 
 // What the bell says about a shipment's dates: its number first, which a narrow line must not cut off.
 const trackingTitle = (n: TrackingBellNotice) => `${n.jobNumber} · ${n.title}`;
 const TRACKING_DOT: Record<TrackingBellNotice["kind"], string> = { date_moved: "bg-amber-500", to_confirm: "bg-indigo-500", not_told: "bg-red-500" };
-
-// A shipment somebody else made the user cover, with what is still to do on it.
-const coverTitle = (n: CoverNotesNotice) => `${n.openCount} open to-do${n.openCount === 1 ? "" : "s"} · ${n.jobNumber}`;
-const coverText = (n: CoverNotesNotice) => `You are now its ${n.role}: ${n.titles.join(" · ")}${n.openCount > n.titles.length ? " · …" : ""}`;
 
 // A manager's answer to a request to replace an approved document, as the bell says it.
 const documentAnswerTitle = (a: DocumentChangeRequestItem) => `Document change ${a.status === "approved" ? "approved" : "rejected"} · ${a.jobNumber}`;
@@ -302,10 +299,10 @@ export function NotificationBell() {
   // A date of a shipment this user is on moved, waits to be confirmed, or no longer holds what the customer was told.
   const { notices: trackingNotices, hasLoaded: trackingLoaded } = useTrackingBell();
   const { mutate: markTrackingRead } = useTrackingMarkRead();
-  // Shipments somebody else made this user the Handled By or Holiday Cover of, with their open to-dos,
-  // until the user opens the shipment's Notes To-Do tab (the server lists them only until then).
+  // Shipments somebody else made this user the Handled By or Holiday Cover of, with their open to-dos if any,
+  // until the user opens the line or the shipment's Notes To-Do tab (the server lists them only until then).
   const { notices: coverNotices, hasLoaded: coverLoaded } = useCoverNotesBell();
-  const { mutate: markCoverRead } = useCoverNotesMarkRead();
+  const { mutate: markCoverRead } = useCoverLineRead();
   // Margin questions this user is told about (the owner's manager, or an admin once it waits
   // long), and managers' answers to their questions or quotes (Council Outlay 6).
   const { waiting: marginWaiting, answers: marginAnswers, hasLoaded: marginLoaded, seen: marginSeen } = useMarginInquiryBell();
@@ -381,7 +378,8 @@ export function NotificationBell() {
   const truckingShown = (view === "unread" ? unreadTrucking : truckingNotices).filter((n) => matchesAll(query, n.tripRef, n.text, n.haulierName));
   const trackingShown = (view === "unread" ? unreadTracking : trackingNotices).filter((n) => matchesAll(query, trackingTitle(n), n.text, n.by));
   // Listed in both views: each stays until its tab is opened or its to-dos are finished.
-  const coverShown = coverNotices.filter((n) => matchesAll(query, coverTitle(n), coverText(n), n.by));
+  // Searched one by one, so a job is found by its number in a hand-over of many too.
+  const coverShown = coverLines(coverNotices.filter((n) => coverLines([n]).some((l) => matchesAll(query, l.title, l.text, l.by))));
   const unreadOfficeAnswers = officeAnswers.filter((a) => !a.answerSeenAt);
   const officeAnswersShown = (view === "unread" ? unreadOfficeAnswers : officeAnswers).filter((a) => matchesAll(query, officeAnswerTitle(a), officeAnswerText(a), a.decidedByName));
   const unreadReleaseAnswers = releaseAnswers.filter((a) => !a.answerSeenAt);
@@ -497,7 +495,7 @@ export function NotificationBell() {
     const before = seenCover.current;
     const fresh = before ? coverNotices.filter((n) => !before.has(keyOf(n))) : [];
     seenCover.current = new Set(coverNotices.map(keyOf));
-    for (const n of fresh) toast.notify({ title: coverTitle(n), description: coverText(n), type: "info" });
+    for (const line of coverLines(fresh)) toast.notify({ title: line.title, description: line.text, type: "info" });
   }, [coverNotices, coverLoaded, toast]);
 
   // The same for answers about a Customs Office.
@@ -713,7 +711,7 @@ export function NotificationBell() {
   const total =
     importInstructions.length +
     approvalChats.length +
-    unreadTracking.length + unreadTrucking.length + coverNotices.length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
+    unreadTracking.length + unreadTrucking.length + coverLines(coverNotices).length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
     go(a.quoteNumber ? `/sales/quote/${encodeURIComponent(a.quoteNumber)}` : a.decision === "approved" && a.customerId ? `/customers/${a.customerId}` : "/customers", () => {
       if (!a.answerSeen) supplierSeen.mutate([a.threadId]);
@@ -769,9 +767,9 @@ export function NotificationBell() {
       if (!a.answerSeenAt) changeSeen.mutate([a.id]);
     });
   };
-  const openCover = (n: CoverNotesNotice) => {
+  const openCover = (line: CoverLine) => {
     // Seen here, not only once the tab opens: the shipment may open on another tab.
-    go(`/shipments/${n.shipmentId}?tab=notes`, () => markCoverRead(n.shipmentId));
+    go(line.href, () => markCoverRead(line.shipmentIds));
   };
   const openPayableBooked = (b: PayableNotice) => {
     go(apInvoiceHref(b.invoiceId), () => payableSeen.mutate([b.invoiceId]));
@@ -1173,14 +1171,14 @@ export function NotificationBell() {
           <span className="block text-[11px] text-slate-400 mt-0.5">{[n.haulierName, n.kind === "SELL_LIST_ENDING" ? "" : formatTime(n.at)].filter(Boolean).join(" · ")}</span>
         </button>
       ))}
-      {coverShown.length > 0 && <div className={headingClass}>To-dos on shipments you now cover</div>}
+      {coverShown.length > 0 && <div className={headingClass}>Shipments you now cover</div>}
       {coverShown.map((n) => (
-        <button key={`cover:${n.shipmentId}`} type="button" onClick={() => openCover(n)} className={rowClass}>
+        <button key={`cover:${n.key}`} type="button" onClick={() => openCover(n)} className={rowClass}>
           <span className="flex items-center gap-2">
             <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-indigo-500" />
-            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{coverTitle(n)}</span>
+            <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{n.title}</span>
           </span>
-          <span className="text-[12px] text-slate-700 line-clamp-2">{coverText(n)}</span>
+          <span className="text-[12px] text-slate-700 line-clamp-2">{n.text}</span>
           <span className="block text-[11px] text-slate-400 mt-0.5">{[n.by, formatTime(n.at)].filter(Boolean).join(" · ")}</span>
         </button>
       ))}

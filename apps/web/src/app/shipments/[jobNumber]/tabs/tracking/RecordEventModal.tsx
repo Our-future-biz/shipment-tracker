@@ -63,6 +63,8 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   const { updateField } = useShipmentMutations();
   const mayChangeStatus = canChangeShipmentDetails(user, shipment);
   const [statusTicked, setStatusTicked] = useState(false);
+  // The status the form was opened on, which its change is held to.
+  const [statusSeen] = useState(shipment.status ?? "");
   const [nextStatus, setNextStatus] = useState(() => statusOfferAfter(firstKind, shipment)?.suggested ?? "");
 
   // What has happened can't be in the future; the server lets it be tomorrow, as a port ahead of
@@ -119,7 +121,7 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
         onSuccess: () => {
           // The status is the job's own write, after the event is kept; a refusal of it is said as any
           // status change's is (updateField), and the event stays recorded.
-          if (statusToSet) updateField(shipment.id, "status", statusToSet, shipment);
+          if (statusToSet) updateField(shipment.id, "status", statusToSet, shipment, undefined, statusSeen);
           onClose();
         },
         onError: (err) => setError(apiErrorMessage(err)),

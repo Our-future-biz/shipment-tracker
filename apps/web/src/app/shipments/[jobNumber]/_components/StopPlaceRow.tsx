@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Input } from "antd";
 import { ShipmentDetailsEditableContext } from "./EditableCell";
 import { KeepTyped } from "@/components/KeepTyped";
@@ -11,7 +11,8 @@ interface StopPlaceRowProps {
   postcode?: string | null;
   country?: string | null;
   // Saves both values ("" clears one). The server stores a CZ postcode as its five digits.
-  onSave: (postcode: string, country: string) => void;
+  // `saw`: the two values as they were when the boxes were opened, which the save is held to.
+  onSave: (postcode: string, country: string, saw: { postcode: string; country: string }) => void;
 }
 
 // Postcode and country of a pick-up / delivery place, shown under its address text. Its two boxes
@@ -29,17 +30,22 @@ export function StopPlaceRow({ postcode, country, onSave }: StopPlaceRowProps) {
   const [postcodeDraft, setPostcodeDraft] = useState(postcode ?? "");
   const [countryDraft, setCountryDraft] = useState(country ?? "");
 
-  // Follow the saved values (the normalised postcode, or a rollback after a refused save).
-  useEffect(() => setPostcodeDraft(postcode ?? ""), [postcode]);
-  useEffect(() => setCountryDraft(country ?? ""), [country]);
+  // The values the boxes were opened on: what is typed stays, also when the shipment is read again meanwhile.
+  const openedOn = useRef({ postcode: "", country: "" });
+  const startEdit = () => {
+    openedOn.current = { postcode: postcode ?? "", country: country ?? "" };
+    setPostcodeDraft(openedOn.current.postcode);
+    setCountryDraft(openedOn.current.country);
+    setEditing(true);
+  };
 
   const nextPostcode = postcodeDraft.trim();
   const nextCountry = countryDraft.trim().toUpperCase();
-  const changed = nextPostcode !== (postcode ?? "") || nextCountry !== (country ?? "");
+  const changed = nextPostcode !== openedOn.current.postcode || nextCountry !== openedOn.current.country;
   const handleSave = () => {
     if (!open.current) return;
     setEditing(false);
-    if (changed) onSave(nextPostcode, nextCountry);
+    if (changed) onSave(nextPostcode, nextCountry, openedOn.current);
   };
 
   if (!editing) {
@@ -49,7 +55,7 @@ export function StopPlaceRow({ postcode, country, onSave }: StopPlaceRowProps) {
         <span
           className={`flex-1 min-w-0 flex gap-2 ${editable ? "cursor-pointer" : ""}`}
           title={editable ? "Double-click to edit" : undefined}
-          onDoubleClick={editable ? () => setEditing(true) : undefined}
+          onDoubleClick={editable ? startEdit : undefined}
         >
           <LockedBox className="flex-1" value={postcode ?? ""} placeholder="Postcode" />
           <LockedBox className="w-14" value={country ?? ""} placeholder="CZ" />

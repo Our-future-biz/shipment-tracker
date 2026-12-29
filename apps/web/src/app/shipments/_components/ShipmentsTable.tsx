@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { partyUpdate } from "@/app/shipments/_lib/parties";
+import { linkHeldTo } from "@/lib/partyLinks";
+import { saveProblem } from "@/lib/changedMeanwhile";
 import { invoiceCellMode } from "@/app/shipments/_lib/commercialInvoices";
 import { useQuery } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
@@ -346,14 +348,14 @@ export const ShipmentsTable = ({
   const [invoicesShipment, setInvoicesShipment] = useState<ShipmentItem | null>(null);
   const [chatShipment, setChatShipment] = useState<Pick<ShipmentItem, "id" | "jobNumber"> | null>(null);
   // A row whose status is being set to Cancelled Shipment: the reason is asked first (D22).
-  const [cancelling, setCancelling] = useState<ShipmentItem | null>(null);
+  const [cancelling, setCancelling] = useState<{ shipment: ShipmentItem; saw?: string } | null>(null);
   // A T1 job being given another procedure: the loss of its Customs Office is asked about first (CU30 #24).
   const [leavingT1, setLeavingT1] = useState<{ shipment: ShipmentItem; value: string; saw?: string } | null>(null);
   // A job being set to Billing, and the Billing status picked: what it still lacks is shown first (O11 / Q9 b).
-  const [releasing, setReleasing] = useState<{ shipment: ShipmentItem; status: string } | null>(null);
+  const [releasing, setReleasing] = useState<{ shipment: ShipmentItem; status: string; saw?: string } | null>(null);
   // Credit Checks being set to Green: asked first when the customer has a credit warning, as on the shipment. One after
   // the other: Green chosen on a second job while the first one's credit is read waits its turn.
-  const [greens, setGreens] = useState<{ shipment: ShipmentItem; value: string }[]>([]);
+  const [greens, setGreens] = useState<{ shipment: ShipmentItem; value: string; saw?: string }[]>([]);
   const greening = greens[0];
   const greenAnswered = (id: string) => setGreens((waiting) => waiting.filter((g) => g.shipment.id !== id));
   // ?chat=<shipmentId> (from a mention notification) opens that shipment's chat, then
@@ -727,8 +729,10 @@ export const ShipmentsTable = ({
               locked={!!viewReadonly?.includes(col.key) || !canChangeShipmentField(user, record, col.key)}
               customersOnly={nameKey === "customer"}
               // A refused party is rolled back and said (e.g. a company without the Customer role).
-              onChange={(name, id) =>
-                updateShipment({ id: record.id, data: partyUpdate(nameKey, name, id) }).catch((e) => message.error(apiErrorMessage(e)))
+              onChange={(name, id, saw) =>
+                updateShipment({ id: record.id, data: { ...partyUpdate(nameKey, name, id), expected: linkHeldTo(nameKey, { name: saw.name, id: saw.customerId }) } }).catch((e) =>
+                  message.error(saveProblem(e, col.title, name)),
+                )
               }
             />
           );
@@ -778,7 +782,7 @@ export const ShipmentsTable = ({
               label={col.title}
               editable={!viewReadonly?.includes(col.key) && canChangeShipmentField(user, record, col.key)}
               style={textStyle}
-              onCommit={(value) => updateField(record.id, col.key, value, record)}
+              onCommit={(value, saw) => updateField(record.id, col.key, value, record, undefined, saw)}
             />
           );
         }
@@ -830,11 +834,11 @@ export const ShipmentsTable = ({
                 // Cancelling asks why first; the status and the reason then go in one write. Billing warns first of
                 // what the job still lacks.
                 asksCancelReason(fieldKey, value, record.status)
-                  ? setCancelling(record)
+                  ? setCancelling({ shipment: record, saw })
                   : asksBillingRelease(fieldKey, value, record.status)
-                    ? setReleasing({ shipment: record, status: value })
+                    ? setReleasing({ shipment: record, status: value, saw })
                     : checksCreditOnGreen(fieldKey, value, record.customerId)
-                    ? setGreens((waiting) => [...waiting.filter((g) => g.shipment.id !== record.id), { shipment: record, value }])
+                    ? setGreens((waiting) => [...waiting.filter((g) => g.shipment.id !== record.id), { shipment: record, value, saw }])
                     : dropsCustomsOffice(fieldKey, value, record)
                     ? setLeavingT1({ shipment: record, value, saw })
                     : updateField(record.id, fieldKey, value, record, links, saw)
@@ -1467,13 +1471,13 @@ export const ShipmentsTable = ({
 
       {cancelling && (
         <CancelReasonDialog
-          shipmentId={cancelling.id}
-          jobNumber={cancelling.jobNumber}
-          initial={cancelling.cancelReason}
+          shipmentId={cancelling.shipment.id}
+          jobNumber={cancelling.shipment.jobNumber}
+          initial={cancelling.shipment.cancelReason}
           onClose={() => setCancelling(null)}
           onConfirm={(reason) => {
             // The status with its reason, in one write (the status's automations run as for any change).
-            updateField(cancelling.id, "status", CANCELLED_STATUS, cancelling, cancelUpdate(reason));
+            updateField(cancelling.shipment.id, "status", CANCELLED_STATUS, cancelling.shipment, cancelUpdate(reason), cancelling.saw);
             setCancelling(null);
           }}
         />
@@ -1496,7 +1500,7 @@ export const ShipmentsTable = ({
           shipment={releasing.shipment}
           onClose={() => setReleasing(null)}
           onConfirm={() => {
-            updateField(releasing.shipment.id, "status", releasing.status, releasing.shipment);
+            updateField(releasing.shipment.id, "status", releasing.status, releasing.shipment, undefined, releasing.saw);
             setReleasing(null);
           }}
         />
@@ -1509,7 +1513,7 @@ export const ShipmentsTable = ({
           onClose={() => greenAnswered(greening.shipment.id)}
           onConfirm={(unread) => {
             if (unread) message.warning("Credit could not be checked.");
-            updateField(greening.shipment.id, "creditCheck", greening.value, greening.shipment);
+            updateField(greening.shipment.id, "creditCheck", greening.value, greening.shipment, undefined, greening.saw);
             greenAnswered(greening.shipment.id);
           }}
         />

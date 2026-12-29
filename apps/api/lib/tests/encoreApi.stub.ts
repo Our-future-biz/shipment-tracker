@@ -9,6 +9,7 @@ export const ErrCode = {
   PermissionDenied: "permission_denied",
   Unavailable: "unavailable",
   DeadlineExceeded: "deadline_exceeded",
+  ResourceExhausted: "resource_exhausted",
 } as const;
 
 export class APIError extends Error {

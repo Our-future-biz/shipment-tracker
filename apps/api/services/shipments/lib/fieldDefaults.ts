@@ -275,7 +275,7 @@ export function listedChoice(field: "status" | "freightMode" | "invoicingStatus"
 
 // The shipment's figures stored as numbers (Total Weight in tons, Total Volume, the Commercial Invoice Value), with
 // the most each column holds below 10^n.
-const NUMBER_FIELDS: Record<string, { label: string; digits: number }> = {
+export const NUMBER_FIELDS: Record<string, { label: string; digits: number }> = {
   totalWeightTons: { label: "Total Weight", digits: 10 },
   totalVolumeCbm: { label: "Total Volume", digits: 10 },
   commercialInvoiceValue: { label: "Commercial Invoice Value", digits: 12 },

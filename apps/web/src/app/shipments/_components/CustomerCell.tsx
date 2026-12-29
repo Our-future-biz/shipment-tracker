@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { EMPTY, LINK } from "@/styles/ui";
 import { useToast } from "@/lib/toast";
-import { companyOptions, lookUpParty, partyChanged, refusedCustomerMessage, tabOut, unlinkedNameMessage } from "./partyCommit";
+import { companyOptions, lookUpParty, partyChanged, refusedCustomerMessage, tabOut, unlinkedNameMessage, type PartySeen } from "./partyCommit";
 
 // Minimum characters before the customer database is queried — typing one or two
 // letters would match most of the database and isn't worth a round trip.
@@ -27,7 +27,8 @@ interface CustomerCellProps {
   name: string;
   customerId?: string | null;
   textStyle?: React.CSSProperties;
-  onChange: (name: string, customerId: string | null) => void;
+  /** `saw`: the party the cell was opened on, which the save is held to. */
+  onChange: (name: string, customerId: string | null, saw: PartySeen) => void;
   /** The user may not change this shipment's details: the name is shown (with its link and card) and not edited. */
   locked?: boolean;
   /** Offer only companies with the Customer role (the shipment's Customer; a typed name stays allowed). */
@@ -45,6 +46,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
   // Debounced so holding down a key doesn't fire a request per character.
   const query = useDebounced(draft.trim(), 250);
   const justSelected = useRef(false);
+  const openedOn = useRef<PartySeen>({ name, customerId });
   // Whether an arrow key went into the offered companies since the last typing: only then does Enter take one.
   const arrowed = useRef(false);
 
@@ -71,6 +73,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
     // The name typed before is still being looked up.
     if (lookingUp !== null) return;
     setDraft(name);
+    openedOn.current = { name, customerId };
     justSelected.current = false;
     arrowed.current = false;
     setEditing(true);
@@ -83,7 +86,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
     // Closed already: by a company picked, by Enter (the box then loses the focus too) or by Esc.
     if (justSelected.current) return;
     justSelected.current = true;
-    const saw = { name, customerId };
+    const saw = openedOn.current;
     setEditing(false);
     setLookingUp(draft.trim());
     const { result, unread } = await lookUpParty(draft, saw, async (typed) => (await queryClient.fetchQuery(lookupOf(typed))).data, customersOnly);
@@ -93,7 +96,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
       return;
     }
     if (!partyChanged(result, saw)) return;
-    onChange(result.name, result.customerId);
+    onChange(result.name, result.customerId, saw);
     if (unread) toast.warning(unlinkedNameMessage(customersOnly ? "Customer" : "Company", result.name));
   };
 
@@ -135,7 +138,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
           onSelect={(_, company) => {
             justSelected.current = true;
             setEditing(false);
-            onChange(company.label, company.id);
+            if (partyChanged({ name: company.label, customerId: company.id }, openedOn.current)) onChange(company.label, company.id, openedOn.current);
           }}
           onBlur={() => void commitFreeText()}
           onKeyDown={(e) => {

@@ -103,6 +103,12 @@ export const INVOICED_UNCHECKED = "Whether the job is invoiced could not be chec
 /** A user taking Invoicing Status off Invoiced while an invoice of the job is open (mock test council n35). */
 export const INVOICED_STATUS_LOCKED = "This shipment has an open invoice: only a manager can move its Invoicing Status away from Invoiced";
 
+/** Nobody, a manager neither, takes Invoicing Status off Invoiced while all the charges are on open invoices (owner's decision, 29 Dec 2026). */
+export const INVOICED_STATUS_KEPT = "All charges of this shipment are on an open invoice: its Invoicing Status stays Invoiced. Credit the invoice first";
+
+/** Invoicing did not answer whether all the charges are invoiced: for everyone, a manager too. */
+export const CHARGES_UNCHECKED = "Whether all charges of this shipment are invoiced could not be checked, so its Invoicing Status was not changed: try again in a moment";
+
 /** Whether the write takes Invoicing Status off Invoiced: it reads Invoiced and the write sets something else. */
 export const leavesInvoicedStatus = (before: string | null | undefined, data: { invoicingStatus?: string | null }): boolean =>
   "invoicingStatus" in data && isInvoicedStatus(before) && !isInvoicedStatus(data.invoicingStatus);

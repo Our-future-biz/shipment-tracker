@@ -136,6 +136,11 @@ export const TEXT = {
   cargo: { cs: "Zboží", en: "Cargo" },
   linkInvalid: { cs: "Tento odkaz již neplatí.", en: "This link is no longer valid." },
   loadFailed: { cs: "Stránku se nepodařilo načíst. Zkuste to prosím za chvíli.", en: "Could not load this page. Please try again in a moment." },
+  // The server's LINK_TOO_OFTEN (shipments lib/customerLink), in both languages.
+  tooOften: {
+    cs: "Tato stránka byla v krátké době otevřena příliš mnohokrát. Počkejte prosím minutu a zkuste to znovu.",
+    en: "This page was opened too many times in a short while. Please wait a minute and try again.",
+  },
   tryAgain: { cs: "Zkusit znovu", en: "Try again" },
   // Owl Council 2, S9: the warehouse's word that the driver can come.
   pickupReady: { cs: "Zboží je připraveno k vyzvednutí v našem skladu.", en: "Your cargo is ready for pick-up at our warehouse." },

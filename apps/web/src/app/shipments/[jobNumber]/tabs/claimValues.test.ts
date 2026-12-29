@@ -188,6 +188,12 @@ describe("a claim on the shipment", () => {
     expect(claimDeadlines(dated, true, "2026-11-21", "haulier")[0]!.label).toBe("Notify the haulier by");
     expect(claimDeadlines({ ...dated, noticeDate: "2026-11-19" }, true, "2026-11-21").map((d) => d.label)).toEqual(["Time bar for a suit"]);
     // a closed claim has nothing due
+    // System-31 fault 48: a day off is said beside the date, and what to do while there is time.
+    expect(claimDeadlines({ ...dated, noticeDeadlineOff: "Sunday", suitDeadlineOff: "public holiday" }, true, "2026-11-19")).toEqual([
+      { label: "Notify the carrier by", day: "20.11.2026", passed: false, off: "Sunday", hint: "Not a working day: notify the carrier before it" },
+      { label: "Time bar for a suit", day: "17.11.2027", passed: false, off: "public holiday", hint: "Not a working day: act before it" },
+    ]);
+    expect(claimDeadlines({ ...dated, noticeDeadlineOff: "Sunday" }, true, "2026-11-21")[0]).toEqual({ label: "Notify the carrier by", day: "20.11.2026", passed: true, off: "Sunday" });
     expect(claimDeadlines({ ...dated, isOpen: false }, true, "2026-11-19")).toEqual([]);
     // a claim on costs has no such deadlines
     expect(claimDeadlines({ ...dated, kind: "cost" }, true, "2026-11-19")).toEqual([]);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addWorkingDays,
+  dayOffWord,
   easterSunday,
   effectiveStartDate,
   isCzechHoliday,
@@ -12,6 +13,13 @@ import {
   workingDaysAfter,
 } from "../workingDays";
 import { addDays } from "../businessDate";
+
+describe("dayOffWord", () => {
+  it("names a weekend day, a public holiday or a day the company added; a working day has none", () => {
+    expect(["2026-12-26", "2026-12-27", "2027-01-01", "2026-12-29"].map((d) => dayOffWord(d))).toEqual(["Saturday", "Sunday", "public holiday", null]);
+    expect(dayOffWord("2026-12-29", ["2026-12-29"])).toBe("public holiday");
+  });
+});
 
 describe("Czech public holidays", () => {
   it("finds Easter and its Good Friday and Easter Monday", () => {

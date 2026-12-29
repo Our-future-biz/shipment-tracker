@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import { FadeText } from "@/components/FadeText";
 import { UserPicker } from "@/components/UserPicker";
 import { personChange } from "@/lib/personFields";
@@ -22,12 +22,18 @@ interface PersonCellProps {
   editable: boolean;
   /** A conditional format's colour. */
   style?: CSSProperties;
-  onCommit: (value: string) => void;
+  /** `saw`: the person the cell was opened on, which the save is held to (useShipments heldTo). */
+  onCommit: (value: string, saw: string) => void;
 }
 
 export function PersonCell({ value, label, editable, style, onCommit }: PersonCellProps) {
   const names = usePeopleNames();
   const [editing, setEditing] = useState(false);
+  const openedOn = useRef(value);
+  const open = () => {
+    openedOn.current = value;
+    setEditing(true);
+  };
 
   if (editing) {
     return (
@@ -42,8 +48,8 @@ export function PersonCell({ value, label, editable, style, onCommit }: PersonCe
           value={value}
           onChange={(email) => {
             setEditing(false);
-            const next = personChange(value, email);
-            if (next !== null) onCommit(next);
+            const next = personChange(openedOn.current, email);
+            if (next !== null) onCommit(next, openedOn.current);
           }}
           // Closed by its arrow with nothing picked, it keeps the focus: back to the name, as Esc.
           onOpenChange={(open) => {
@@ -61,7 +67,7 @@ export function PersonCell({ value, label, editable, style, onCommit }: PersonCe
     <span
       // Locked, it reads as a plain value: no pointer, no hover and no hint to edit it.
       className={`${editable ? "cursor-pointer hover:bg-slate-100" : ""} rounded px-1 -mx-1 transition-colors flex items-center`}
-      onDoubleClick={editable ? () => setEditing(true) : undefined}
+      onDoubleClick={editable ? open : undefined}
     >
       <FadeText
         className={shown ? "text-slate-700" : EMPTY}

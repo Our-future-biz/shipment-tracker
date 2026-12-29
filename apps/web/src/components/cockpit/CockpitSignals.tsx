@@ -24,11 +24,13 @@ interface RowTag {
   consignmentId?: string;
   /** The shipment whose claims file it speaks of: the tag opens it */
   claimsOf?: string;
+  /** More of it, on hover */
+  title?: string;
 }
 
 /** Where a tag leads, when it speaks of one record. */
 const tagLink = (t: RowTag) =>
-  t.consignmentId ? { href: consignmentHref(t.consignmentId), title: "Open the consignment" } : t.claimsOf ? { href: `/shipments/${encodeURIComponent(t.claimsOf)}?tab=claim`, title: "Open the job's claims" } : null;
+  t.consignmentId ? { href: consignmentHref(t.consignmentId), title: "Open the consignment" } : t.claimsOf ? { href: `/shipments/${encodeURIComponent(t.claimsOf)}?tab=claim`, title: [t.title, "Open the job's claims"].filter(Boolean).join(" · ") } : null;
 
 const TagPill = ({ tag }: { tag: RowTag }) => (
   <Pill tone={tag.urgent ? "red" : "amber"} className="max-w-full !whitespace-normal break-words">

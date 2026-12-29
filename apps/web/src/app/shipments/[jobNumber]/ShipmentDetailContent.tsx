@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { contactUpdate, partyUpdate, type ContactField, type ContactLinks, type PartyField } from "@/app/shipments/_lib/parties";
+import { contactUpdate, partyUpdate, type ContactLinks } from "@/app/shipments/_lib/parties";
+import { linkHeldTo, type ContactField, type LinkSeen, type PartyField } from "@/lib/partyLinks";
 import { useQueryClient } from "@tanstack/react-query";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Alert, Badge, ConfigProvider, Spin, Dropdown, Select, Tabs, TimePicker, Button } from "antd";
@@ -33,12 +34,13 @@ import { useShipment } from "@/hooks/useShipment";
 import { NOT_STACKABLE, STACKABLE_OPTIONS, jobInvoiceValue, shipmentStackability, withShipmentStackability } from "@/lib/cargo";
 import { useInvoicing } from "@/hooks/useInvoicing";
 import { useAuth, useCanDeleteShipments } from "@/lib/auth/AuthContext";
-import { canChangeShipmentDetails, isDetailsManager, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked } from "@/lib/shipmentEditRule";
+import { canChangeShipmentDetails, isDetailsManager, isApprovedByLocked, isCreditCheckLocked, INVOICED_STATUS_KEPT, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked } from "@/lib/shipmentEditRule";
 import { useInvoiceDocList } from "@/hooks/useInvoiceDocs";
 import { isOpenInvoice } from "@/app/invoicing/_lib/openInvoices";
-import { notInvoicedReason } from "@/lib/invoicedLines";
+import { invoicedLineCount, notInvoicedReason } from "@/lib/invoicedLines";
 import { useShipmentMutations, getFieldValue, buildRowData, type ShipmentItem } from "@/hooks/useShipments";
-import { getCellConditionalStyle, getRowConditionalStyle, waitsForOriginalBl } from "@/lib/columnConfig";
+import { changedMeanwhile, saveProblem } from "@/lib/changedMeanwhile";
+import { COLUMN_MAP, getCellConditionalStyle, getRowConditionalStyle, waitsForOriginalBl } from "@/lib/columnConfig";
 import { businessToday, formatDate } from "@/lib/date";
 import { useCardFields } from "./useCardFields";
 import { CardFieldTools } from "./_components/CardFieldTools";
@@ -82,6 +84,7 @@ import { LOCKED_BOX } from "@/components/LockedBox";
 import { ReleasedMark } from "./_components/ReleasedMark";
 import { PAIRED_FIELD, PairedColumns } from "./_components/PairedColumns";
 import { FadeText } from "@/components/FadeText";
+import type { PartySeen } from "../_components/partyCommit";
 import { CustomerLinkField } from "./_components/CustomerLinkField";
 import { PartyContactField } from "./_components/PartyContactField";
 import { StopPlaceRow } from "./_components/StopPlaceRow";
@@ -108,13 +111,13 @@ import { OpenInvoicesNotice } from "../_components/OpenInvoicesNotice";
 import { ShipmentSendAgain } from "../_components/ShipmentSendAgain";
 import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
-import { asksBillingRelease } from "../_components/billingRelease";
+import { asksBillingRelease, customsReleaseWarning } from "../_components/billingRelease";
 import { BillingReleaseDialog } from "../_components/BillingReleaseDialog";
 import { CANCELLED_STATUS, FULL_LOAD } from "@/lib/enums";
 import { HistoryTab } from "./tabs/HistoryTab";
 import { CONTAINER_PARAM, containerToShow } from "../_lib/containerLink";
 import { NotesTab } from "./tabs/NotesTab";
-import { useShipmentNotes } from "@/hooks/useShipmentNotes";
+import { useHandOverSeen, useShipmentNotes } from "@/hooks/useShipmentNotes";
 import { CommercialInvoicesModal } from "../_components/CommercialInvoicesModal";
 import {
   AskManagerToRelease,
@@ -414,6 +417,12 @@ function MemberRow({
   const editable = React.useContext(ShipmentDetailsEditableContext);
   // Like every field of the page: read as text, picked after a double click, closed by a click elsewhere.
   const [editing, setEditing] = useState(false);
+  // The person the picker was opened on, which the save is held to (useShipments heldTo).
+  const openedOn = useRef("");
+  const startEdit = () => {
+    openedOn.current = value ?? "";
+    setEditing(true);
+  };
   return (
     <div className={ROW}>
       <span className={LABEL.replace(LABEL_W, labelW)}>{label}</span>
@@ -442,8 +451,8 @@ function MemberRow({
             value={person}
             onChange={(email) => {
               setEditing(false);
-              const next = personChange(value, email);
-              if (next !== null) onCommit(fieldKey, next);
+              const next = personChange(openedOn.current, email);
+              if (next !== null) onCommit(fieldKey, next, undefined, openedOn.current);
             }}
             // Closed by its arrow with nobody picked, the list keeps the focus: back to the plain value, as Esc.
             onOpenChange={(open) => {
@@ -458,14 +467,14 @@ function MemberRow({
             editable ? "cursor-pointer hover:bg-slate-100" : ""
           }`}
           title={[email, editable ? "Double-click to edit" : ""].filter(Boolean).join(" · ") || undefined}
-          onDoubleClick={editable ? () => setEditing(true) : undefined}
+          onDoubleClick={editable ? startEdit : undefined}
           // Reached with the keyboard too, as the Invoice rows are: Enter opens the picker.
           {...(editable
             ? {
                 role: "button",
                 tabIndex: 0,
                 onKeyDown: (e: React.KeyboardEvent) => {
-                  if (e.key === "Enter") setEditing(true);
+                  if (e.key === "Enter") startEdit();
                 },
               }
             : {})}
@@ -591,6 +600,18 @@ export function RoRow({ label, value, labelW = LABEL_W, wrap = false, mark, titl
 function PersonRoRow({ value, ...row }: Omit<RoRowProps, "value" | "title"> & { value?: string | null }) {
   const shown = personShown(value, usePeopleNames());
   return <RoRow {...row} value={shown.text} title={shown.email || undefined} />;
+}
+
+// Invoicing Status: read-only while the job is Invoiced and every charge is on an open invoice, as the server then
+// refuses a change to everybody.
+function InvoicingStatusRow({ shipment, value, onCommit, styleFor }: { shipment: ShipmentItem; value: string; onCommit: CommitFn; styleFor?: StyleFor }) {
+  const { data: costs } = useInvoicing(shipment.id);
+  const { data: docs } = useInvoiceDocList(shipment.id);
+  const lines = costs && docs && salesReferenceLocked(shipment.invoicingStatus) ? invoicedLineCount(costs.sellingCosts, docs.invoices) : null;
+  if (lines && lines.total > 0 && lines.invoiced >= lines.total) {
+    return <RoRow label="Invoicing Status" value={value} title={INVOICED_STATUS_KEPT} style={styleFor?.("invoicingStatus", value)} />;
+  }
+  return <FieldRow label="Invoicing Status" fieldKey="invoicingStatus" value={value} shipmentId={shipment.id} onCommit={onCommit} styleFor={styleFor} />;
 }
 
 // Under Invoicing Status: how many of the selling lines are on an invoice, and that an unticked one counts too - what
@@ -817,7 +838,8 @@ function HouseBolReleaseRow({ words, shipmentId, releasedAt, warehouseReleased, 
 interface OpeningHoursRowProps {
   from?: string | null;
   to?: string | null;
-  onChange: (from: string, to: string) => void;
+  /** `saw`: the hours as they were when the picker was opened, which the save is held to. */
+  onChange: (from: string, to: string, saw: { from: string; to: string }) => void;
 }
 
 // Opening hours as a plain time range (from–to), no date, rendered as a card row. It reads as text,
@@ -829,6 +851,11 @@ function OpeningHoursRow({
 }: OpeningHoursRowProps) {
   const editable = React.useContext(ShipmentDetailsEditableContext);
   const [editing, setEditing] = useState(false);
+  const openedOn = useRef({ from: "", to: "" });
+  const startEdit = () => {
+    openedOn.current = { from: from ?? "", to: to ?? "" };
+    setEditing(true);
+  };
   const parse = (v?: string | null) => {
     if (!v) return null;
     const d = dayjs(`1970-01-01T${v}`);
@@ -842,7 +869,7 @@ function OpeningHoursRow({
         <span
           className={`flex-1 min-w-0 ${editable ? "cursor-pointer" : ""}`}
           title={editable ? "Double-click to edit" : undefined}
-          onDoubleClick={editable ? () => setEditing(true) : undefined}
+          onDoubleClick={editable ? startEdit : undefined}
         >
           <span className={`${LOCKED_BOX} w-full`}>
             <span className="flex items-center gap-3 min-w-0 whitespace-nowrap">
@@ -869,7 +896,7 @@ function OpeningHoursRow({
           defaultOpen
           value={[parse(from), parse(to)]}
           onChange={(_, strs) => {
-            onChange(strs[0] || "", strs[1] || "");
+            onChange(strs[0] || "", strs[1] || "", openedOn.current);
             setEditing(false);
           }}
           // Closed without a new range (click-away, Escape): back to the text - after the tick, so a
@@ -1099,11 +1126,11 @@ function CargoRow({
 function CreditCheckRow({ label, shipment, onCommit, styleFor }: { label: string; shipment: ShipmentItem; onCommit: CommitFn; styleFor?: StyleFor }) {
   const value = getFieldValue(shipment, "creditCheck");
   const credit = useCreditWarningView(shipment.customerId);
-  const [green, setGreen] = useState<string | null>(null);
-  const commit: CommitFn = (fieldKey, next, links) => {
+  const [green, setGreen] = useState<{ value: string; saw?: string } | null>(null);
+  const commit: CommitFn = (fieldKey, next, links, saw) => {
     // The credit is asked before Green is saved, also while it is still being read (fault 276).
-    if (checksCreditOnGreen(fieldKey, next, shipment.customerId)) setGreen(next);
-    else onCommit(fieldKey, next, links);
+    if (checksCreditOnGreen(fieldKey, next, shipment.customerId)) setGreen({ value: next, saw });
+    else onCommit(fieldKey, next, links, saw);
   };
   return (
     <>
@@ -1130,7 +1157,7 @@ function CreditCheckRow({ label, shipment, onCommit, styleFor }: { label: string
         <GreenCreditCheck
           customerId={shipment.customerId}
           onConfirm={() => {
-            onCommit("creditCheck", green);
+            onCommit("creditCheck", green.value, undefined, green.saw);
             setGreen(null);
           }}
           onClose={() => setGreen(null)}
@@ -1206,9 +1233,10 @@ export function ShipmentDetailContent() {
   const [overrideReason, setOverrideReason] = useState("");
   const canOverrideStop = useCanOverrideReleaseStop();
   // The cancel reason's dialog (D22): asked when the status is set to Cancelled Shipment, or opened to change the reason.
-  const [cancelAsk, setCancelAsk] = useState<"cancel" | "change" | null>(null);
+  // `saw`: the status, or the reason, as it stood when it was asked.
+  const [cancelAsk, setCancelAsk] = useState<{ mode: "cancel" | "change"; saw?: string; reason: string } | null>(null);
   // Setting the status to Billing warns of what the job still lacks first (O11 / Q9 b): the Billing status picked.
-  const [billingAsk, setBillingAsk] = useState<string | null>(null);
+  const [billingAsk, setBillingAsk] = useState<{ status: string; saw?: string } | null>(null);
   const queryClient = useQueryClient();
   // vyber poli zobrazenych v kartach (tuzka v hlavicce karty)
   const { visibleKeys: visibleCardKeys } = useCardFields();
@@ -1247,6 +1275,8 @@ export function ShipmentDetailContent() {
           : releaseCheck.state === "warn"
             ? "Release anyway"
             : "Release";
+  // Said, never held against the release: the document goes by the payment, not by customs (owner's decision, 29 Dec 2026).
+  const customsWarning = shipment ? customsReleaseWarning(shipment) : null;
   // Where the page was opened from, by the id in its address: the way back beside Shipments.
   const cameFrom = useShipmentCameFrom(jobNumber);
 
@@ -1278,6 +1308,7 @@ export function ShipmentDetailContent() {
   const { newCount: newAlerts, markRead: markAlertsRead } = useShipmentAlerts(shipment?.id ?? "");
   // The notepad's open to-dos: their count shows on the Notes tab.
   const { openCount: openNotes } = useShipmentNotes(shipment?.id ?? "");
+  useHandOverSeen(shipment?.id ?? "");
   useEffect(() => {
     if (activeTab === "alerts" && newAlerts > 0) markAlertsRead();
   }, [activeTab, newAlerts, markAlertsRead]);
@@ -1389,28 +1420,32 @@ export function ShipmentDetailContent() {
   // Setting it to Billing warns first of what the job still lacks (O11 / Q9 b); the user may set it all the same.
   const handleCommit: CommitFn = (fieldKey, value, links, saw) =>
     asksCancelReason(fieldKey, value, shipment.status)
-      ? setCancelAsk("cancel")
+      ? setCancelAsk({ mode: "cancel", saw, reason: shipment.cancelReason ?? "" })
       : asksBillingRelease(fieldKey, value, shipment.status)
-        ? setBillingAsk(value)
+        ? setBillingAsk({ status: value, saw })
         : commitField(fieldKey, value, links, saw);
   const confirmCancelReason = (reason: string) => {
-    if (cancelAsk === "cancel") commitField("status", CANCELLED_STATUS, cancelUpdate(reason));
-    else void saveShipment({ cancelReason: reason });
+    if (cancelAsk?.mode === "cancel") updateField(shipment.id, "status", CANCELLED_STATUS, { ...shipment, cancelReason: cancelAsk.reason }, cancelUpdate(reason), cancelAsk.saw);
+    else if (cancelAsk) void saveShipment({ cancelReason: reason }, { label: "Cancel Reason", typed: reason, expected: { cancelReason: cancelAsk.reason } });
     setCancelAsk(null);
   };
 
   // A write of a field of its own (a party, a contact, opening hours): one that is refused is rolled
   // back and says why, instead of the value just snapping back.
-  const saveShipment = (data: controllers.ShipmentUpdateRequest) =>
-    updateShipment({ id: shipment.id, data }).catch((err) => toast.error(apiErrorMessage(err)));
+  // `held`: the values it was opened on, and how the refusal of a colleague's newer one names the field.
+  const saveShipment = (data: controllers.ShipmentUpdateRequest, held: { label: string; typed: string; expected: Record<string, string> }) =>
+    updateShipment({ id: shipment.id, data: { ...data, expected: held.expected } }).catch((err) =>
+      toast.error(changedMeanwhile(err).length > 0 ? saveProblem(err, held.label, held.typed) : apiErrorMessage(err)),
+    );
 
   // Update a party's name + its CRM customer link together.
-  const linkParty = (party: PartyField, name: string, customerId: string | null) => {
-    void saveShipment(partyUpdate(party, name, customerId));
+  const linkParty = (party: PartyField, name: string, customerId: string | null, saw: PartySeen) => {
+    void saveShipment(partyUpdate(party, name, customerId), { label: COLUMN_MAP.get(party)?.title ?? party, typed: name, expected: linkHeldTo(party, { name: saw.name, id: saw.customerId }) });
   };
 
   // A shipper's or consignee's Contact: its name with the contact's id (null for one typed by hand).
-  const commitContact = (field: ContactField, name: string, contactId: string | null) => saveShipment(contactUpdate(field, name, contactId));
+  const commitContact = (field: ContactField, label: string, name: string, contactId: string | null, saw: LinkSeen) =>
+    saveShipment(contactUpdate(field, name, contactId), { label, typed: name, expected: linkHeldTo(field, saw) });
 
   const styleFor = makeStyleFor(shipment);
   // Equipment & Depot on an air job with its container rows empty: the truck's Plate Number, named after the truck (mock test S21-044).
@@ -1668,11 +1703,11 @@ export function ShipmentDetailContent() {
                   // Radky, ktere nejsou obycejny FieldRow
                   const custom: Record<string, React.ReactNode> = {
                     cancelReason: (
-                      <CancelReasonRow status={shipment.status} reason={shipment.cancelReason} onChange={detailsEditable ? () => setCancelAsk("change") : undefined} />
+                      <CancelReasonRow status={shipment.status} reason={shipment.cancelReason} onChange={detailsEditable ? () => setCancelAsk({ mode: "change", reason: shipment.cancelReason ?? "" }) : undefined} />
                     ),
                     invoicingStatus: (
                       <>
-                        <FieldRow label="Invoicing Status" fieldKey="invoicingStatus" value={getFieldValue(shipment, "invoicingStatus")} shipmentId={shipment.id} onCommit={handleCommit} styleFor={styleFor} />
+                        <InvoicingStatusRow shipment={shipment} value={getFieldValue(shipment, "invoicingStatus")} onCommit={handleCommit} styleFor={styleFor} />
                         <LinesInvoicedRow shipment={shipment} />
                       </>
                     ),
@@ -1720,13 +1755,13 @@ export function ShipmentDetailContent() {
                       </div>
                     ),
                     customer: (
-                      <CustomerLinkField label="Customer" customersOnly name={shipment.customer} customerId={shipment.customerId} onChange={(n, id) => linkParty("customer", n, id)} />
+                      <CustomerLinkField label="Customer" customersOnly name={shipment.customer} customerId={shipment.customerId} onChange={(n, id, saw) => linkParty("customer", n, id, saw)} />
                     ),
                     shipper: (
-                      <CustomerLinkField label="Shipper" name={shipment.shipper} customerId={shipment.shipperId} onChange={(n, id) => linkParty("shipper", n, id)} />
+                      <CustomerLinkField label="Shipper" name={shipment.shipper} customerId={shipment.shipperId} onChange={(n, id, saw) => linkParty("shipper", n, id, saw)} />
                     ),
                     consignee: (
-                      <CustomerLinkField label="Consignee" name={shipment.consignee} customerId={shipment.consigneeId} onChange={(n, id) => linkParty("consignee", n, id)} />
+                      <CustomerLinkField label="Consignee" name={shipment.consignee} customerId={shipment.consigneeId} onChange={(n, id, saw) => linkParty("consignee", n, id, saw)} />
                     ),
                     // Not a column of the Shipments grid, so getFieldValue knows no such key: read
                     // from the shipment itself. It is changed in the Quote card below, so an old
@@ -1795,49 +1830,65 @@ export function ShipmentDetailContent() {
                     { key: "deliveryPhone", label: "Delivery Phone" },
                     { key: "deliveryNotes", label: "Delivery Notes" },
                   ];
-                  // A refused value (e.g. a CZ postcode that is not five digits) is rolled back and said.
-                  const saveStop = (data: controllers.ShipmentUpdateRequest) =>
-                    updateShipment({ id: shipment.id, data }).catch((err) => toast.error(apiErrorMessage(err)));
-
                   const custom: Record<string, React.ReactNode> = {
                     pickupPlace: (
                       <StopPlaceRow
                         postcode={shipment.pickupPostcode}
                         country={shipment.pickupCountry}
-                        onSave={(postcode, country) => saveStop({ pickupPostcode: postcode, pickupCountry: country })}
+                        onSave={(postcode, country, saw) =>
+                          saveShipment(
+                            { pickupPostcode: postcode, pickupCountry: country },
+                            { label: "Pick-up Postcode / Country", typed: [postcode, country].filter(Boolean).join(" "), expected: { pickupPostcode: saw.postcode, pickupCountry: saw.country } },
+                          )
+                        }
                       />
                     ),
                     deliveryPlace: (
                       <StopPlaceRow
                         postcode={shipment.deliveryPostcode}
                         country={shipment.deliveryCountry}
-                        onSave={(postcode, country) => saveStop({ deliveryPostcode: postcode, deliveryCountry: country })}
+                        onSave={(postcode, country, saw) =>
+                          saveShipment(
+                            { deliveryPostcode: postcode, deliveryCountry: country },
+                            { label: "Delivery Postcode / Country", typed: [postcode, country].filter(Boolean).join(" "), expected: { deliveryPostcode: saw.postcode, deliveryCountry: saw.country } },
+                          )
+                        }
                       />
                     ),
                     shipper: (
-                      <CustomerLinkField label="Shipper" name={shipment.shipper} customerId={shipment.shipperId} onChange={(n, id) => linkParty("shipper", n, id)} />
+                      <CustomerLinkField label="Shipper" name={shipment.shipper} customerId={shipment.shipperId} onChange={(n, id, saw) => linkParty("shipper", n, id, saw)} />
                     ),
                     shipperContact: (
-                      <PartyContactField label="Contact" value={shipment.shipperContact} contactId={shipment.shipperContactId} customerId={shipment.shipperId} onChange={(n, id) => commitContact("shipperContact", n, id)} />
+                      <PartyContactField label="Contact" value={shipment.shipperContact} contactId={shipment.shipperContactId} customerId={shipment.shipperId} onChange={(n, id, saw) => commitContact("shipperContact", "Shipper's Contact", n, id, saw)} />
                     ),
                     shipperOpening: (
                       <OpeningHoursRow
                         from={shipment.shipperOpeningFrom}
                         to={shipment.shipperOpeningTo}
-                        onChange={(f, t) => saveShipment({ shipperOpeningFrom: f, shipperOpeningTo: t })}
+                        onChange={(f, t, saw) =>
+                          saveShipment(
+                            { shipperOpeningFrom: f, shipperOpeningTo: t },
+                            { label: "Shipper's Opening Hours", typed: [f, t].filter(Boolean).join("–"), expected: { shipperOpeningFrom: saw.from, shipperOpeningTo: saw.to } },
+                          )
+                        }
                       />
                     ),
                     consignee: (
-                      <CustomerLinkField label="Consignee" name={shipment.consignee} customerId={shipment.consigneeId} onChange={(n, id) => linkParty("consignee", n, id)} />
+                      <CustomerLinkField label="Consignee" name={shipment.consignee} customerId={shipment.consigneeId} onChange={(n, id, saw) => linkParty("consignee", n, id, saw)} />
                     ),
                     consigneeContact: (
-                      <PartyContactField label="Contact" value={shipment.consigneeContact} contactId={shipment.consigneeContactId} customerId={shipment.consigneeId} onChange={(n, id) => commitContact("consigneeContact", n, id)} />
+                      <PartyContactField label="Contact" value={shipment.consigneeContact} contactId={shipment.consigneeContactId} customerId={shipment.consigneeId} onChange={(n, id, saw) => commitContact("consigneeContact", "Consignee's Contact", n, id, saw)} />
                     ),
                     consigneeOpening: (
                       <OpeningHoursRow
                         from={shipment.consigneeOpeningFrom}
                         to={shipment.consigneeOpeningTo}
-                        onChange={(f, t) => saveShipment({ consigneeOpeningFrom: f, consigneeOpeningTo: t })}
+                        onChange={(f, t, saw) =>
+                          saveShipment(
+                            { consigneeOpeningFrom: f, consigneeOpeningTo: t },
+                            { label: "Consignee's Opening Hours", typed: [f, t].filter(Boolean).join("–"), expected: { consigneeOpeningFrom: saw.from, consigneeOpeningTo: saw.to } },
+                          )
+                        }
                       />
                     ),
                   };
@@ -1952,9 +2003,9 @@ export function ShipmentDetailContent() {
                   styleFor={styleFor}
                   renderField={{
                     // Any company of the Customer Database, and one of its saved contacts (or a typed name).
-                    agent: <CustomerLinkField label="Agent" name={shipment.agent} customerId={shipment.agentId} onChange={(n, id) => linkParty("agent", n, id)} />,
+                    agent: <CustomerLinkField label="Agent" name={shipment.agent} customerId={shipment.agentId} onChange={(n, id, saw) => linkParty("agent", n, id, saw)} />,
                     agentPic: (
-                      <PartyContactField label="Agent's Contact" value={shipment.agentPic} contactId={shipment.agentPicContactId} customerId={shipment.agentId} onChange={(n, id) => commitContact("agentPic", n, id)} />
+                      <PartyContactField label="Agent's Contact" value={shipment.agentPic} contactId={shipment.agentPicContactId} customerId={shipment.agentId} onChange={(n, id, saw) => commitContact("agentPic", "Agent's Contact", n, id, saw)} />
                     ),
                   }}
                 />
@@ -2200,7 +2251,7 @@ export function ShipmentDetailContent() {
 
         {activeTab === "history" && isManager && <HistoryTab shipmentId={shipment.id} job={shipment} />}
 
-        {activeTab === "notes" && <NotesTab shipment={shipment} freeCommentsEditable={detailsEditable} onSaveFreeComments={(value) => handleCommit("freeComments", value)} />}
+        {activeTab === "notes" && <NotesTab shipment={shipment} freeCommentsEditable={detailsEditable} onSaveFreeComments={(value, saw) => handleCommit("freeComments", value, undefined, saw)} />}
       </div>
 
       <MasterJobDialog
@@ -2261,8 +2312,9 @@ export function ShipmentDetailContent() {
         onConfirm={confirmReleaseHouseBol}
         onClose={() => setReleaseOpen(false)}
       >
-        {(releaseStop || reasonShown || releasePass || releaseCheck.state !== "clear") && (
+        {(customsWarning || releaseStop || reasonShown || releasePass || releaseCheck.state !== "clear") && (
           <div className="flex flex-col gap-3">
+            {customsWarning && <div className="text-[13px] font-medium text-amber-700">{customsWarning}</div>}
             {releaseStop ? (
               <ReleaseStopAlert message={releaseStop.message} />
             ) : (
@@ -2282,8 +2334,8 @@ export function ShipmentDetailContent() {
         <CancelReasonDialog
           shipmentId={shipment.id}
           jobNumber={shipment.jobNumber}
-          mode={cancelAsk}
-          initial={shipment.cancelReason}
+          mode={cancelAsk.mode}
+          initial={cancelAsk.reason}
           onClose={() => setCancelAsk(null)}
           onConfirm={confirmCancelReason}
         />
@@ -2294,7 +2346,7 @@ export function ShipmentDetailContent() {
           shipment={shipment}
           onClose={() => setBillingAsk(null)}
           onConfirm={() => {
-            commitField("status", billingAsk);
+            commitField("status", billingAsk.status, undefined, billingAsk.saw);
             setBillingAsk(null);
           }}
         />

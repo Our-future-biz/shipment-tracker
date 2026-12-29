@@ -1,25 +1,5 @@
 import type { controllers, interfaces } from "@/lib/api/client";
-
-/** Shipment fields holding a party name, each with the CRM customer id it links to. */
-export type PartyField = "customer" | "shipper" | "consignee" | "agent" | "principalParty";
-
-/** The field that keeps the Customer Database id of each party name. */
-export const PARTY_ID_FIELD = {
-  customer: "customerId",
-  shipper: "shipperId",
-  consignee: "consigneeId",
-  agent: "agentId",
-  principalParty: "principalPartyId",
-} as const satisfies Record<PartyField, keyof interfaces.ShipmentItem>;
-
-/** Shipment fields holding a contact person's name, each with the field that keeps the contact's id. */
-export const CONTACT_ID_FIELD = {
-  customerPic: "customerPicContactId",
-  shipperContact: "shipperContactId",
-  consigneeContact: "consigneeContactId",
-  agentPic: "agentPicContactId",
-} as const satisfies Record<string, keyof interfaces.ShipmentItem>;
-export type ContactField = keyof typeof CONTACT_ID_FIELD;
+import { CONTACT_ID_FIELD, isContactField, isPartyField, PARTY_ID_FIELD, type ContactField, type PartyField } from "@/lib/partyLinks";
 
 /** A contact's id, written together with its name. */
 export type ContactLinks = Pick<controllers.ShipmentUpdateRequest, (typeof CONTACT_ID_FIELD)[ContactField]>;
@@ -39,9 +19,6 @@ export function partyUpdate(party: PartyField, name: string, customerId: string 
       return { principalParty: name, principalPartyId: customerId };
   }
 }
-
-const isPartyField = (field: string): field is PartyField => field in PARTY_ID_FIELD;
-const isContactField = (field: string): field is ContactField => field in CONTACT_ID_FIELD;
 
 /** The contact id that goes with a name written to `field`; nothing for a field that names no contact. */
 export function contactLinks(field: string, contactId: string | null): ContactLinks | undefined {

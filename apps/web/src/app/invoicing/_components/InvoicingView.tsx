@@ -18,8 +18,9 @@ import { CopyButton } from "@/components/CopyButton";
 import { formatDate } from "@/lib/date";
 import { StatusBadge } from "@/components/StatusBadge";
 import { money } from "@/lib/money";
+import { INVOICED_STATUS_KEPT } from "@/lib/shipmentEditRule";
 import { useToast } from "@/lib/toast";
-import { apiErrorMessage } from "@/lib/api";
+import { saveProblem } from "@/lib/changedMeanwhile";
 import { CostsTab } from "@/app/shipments/[jobNumber]/tabs/CostsTab";
 import { signed } from "@/app/shipments/[jobNumber]/tabs/costsCalc";
 import { useCostsData } from "@/app/shipments/[jobNumber]/tabs/useCostsData";
@@ -76,7 +77,8 @@ interface ShipmentProps {
  * Job facts at a glance with its two statuses: Shipment Status ("Billing" puts the job in the
  * queue) and Invoicing Status, which issuing the invoice of the last charge sets automatically.
  * By hand it may be set to Invoiced only once all the charges are on an open invoice (the server
- * refuses it before, whoever asks), so the option is off until Lines Invoiced is complete.
+ * refuses it before, whoever asks), so the option is off until Lines Invoiced is complete; while
+ * it is, an Invoiced job stays Invoiced and the other options are off.
  */
 function ShipmentSummary({ shipment, nextDuzp }: ShipmentProps & { nextDuzp: string | null }) {
   const toast = useToast();
@@ -92,10 +94,10 @@ function ShipmentSummary({ shipment, nextDuzp }: ShipmentProps & { nextDuzp: str
   const handleInvoicingStatus = async (value: string) => {
     setSaving(true);
     try {
-      await updateShipment({ id: shipment.id, data: { invoicingStatus: value } });
+      await updateShipment({ id: shipment.id, data: { invoicingStatus: value, expected: { invoicingStatus: shipment.invoicingStatus ?? "" } } });
       toast.success(`Invoicing Status of ${shipment.jobNumber} set to ${value}`);
     } catch (e) {
-      toast.error(`Failed to change the Invoicing Status: ${apiErrorMessage(e)}`);
+      toast.error(saveProblem(e, "Invoicing Status", value));
     } finally {
       setSaving(false);
     }
@@ -111,6 +113,8 @@ function ShipmentSummary({ shipment, nextDuzp }: ShipmentProps & { nextDuzp: str
         : lines.invoiced < lines.total
           ? `Not all charges are invoiced: ${lines.invoiced} of ${lines.total} selling lines`
           : null;
+  // And why an Invoiced job can't be taken off it, by anybody.
+  const keptInvoiced = lines && lines.total > 0 && lines.invoiced >= lines.total && shipment.invoicingStatus === "Invoiced" ? INVOICED_STATUS_KEPT : null;
 
   return (
     // Two rows of six on a wide screen, lined up as in the shipment header: Job, Direction, Customer,
@@ -144,7 +148,7 @@ function ShipmentSummary({ shipment, nextDuzp }: ShipmentProps & { nextDuzp: str
           onChange={(v) => void handleInvoicingStatus(v)}
           loading={saving}
           options={INVOICING_STATUSES.map((v) => {
-            const blocked = v === "Invoiced" ? invoicedBlocked : null;
+            const blocked = v === "Invoiced" ? invoicedBlocked : keptInvoiced;
             return { value: v, disabled: !!blocked, title: blocked ?? undefined, label: <InvoicingStatusTag value={v} /> };
           })}
           className="w-full max-w-[140px]"

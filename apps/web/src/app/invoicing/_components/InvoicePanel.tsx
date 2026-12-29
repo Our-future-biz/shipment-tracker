@@ -299,7 +299,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
 
   const linkCustomer = useMutation({
     mutationFn: ({ id, companyName }: { id: string; companyName: string }) =>
-      updateShipment({ id: shipment.id, data: { customer: companyName, customerId: id } }).then(() => companyName),
+      updateShipment({ id: shipment.id, data: { customer: companyName, customerId: id, expected: { customerId: "", customer: shipment.customer ?? "" } } }).then(() => companyName),
     onSuccess: (companyName) => toast.success(`${companyName} linked to ${shipment.jobNumber}`),
     onError: (e) => toast.error(`The customer is used for this invoice, but linking it to the shipment failed: ${apiErrorMessage(e)}`),
   });

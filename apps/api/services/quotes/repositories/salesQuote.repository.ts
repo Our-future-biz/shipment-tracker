@@ -22,7 +22,7 @@ import {
 } from "../utils/quoteLifecycle.utils";
 import { COMBINING_MARKS, FINAL_SIGMA, FOLD_FROM, FOLD_TO, SIGMA } from "../utils/quoteSearch.utils";
 import { foldSql } from "../../../lib/db/textSearch";
-import { plainSalesReference } from "../../../lib/salesReference";
+import { plainReferenceSearched, plainSalesReference } from "../../../lib/salesReference";
 import { plainSalesReferenceSql as plainNumber } from "../../../lib/db/salesReferenceSql";
 import { REVISION_SUFFIX, plainQuoteNumberSql, startsWithSql } from "../lib/quoteNumberSql";
 import type { QuoteColumnFilter, QuoteFilterColumn } from "../utils/quoteColumnFilters.utils";
@@ -167,7 +167,9 @@ const searchedText = (today: string, owners: ListOwner[]) => {
 // A search as SQL: every word occurs in the quote's searched text, or - for a word some shipments'
 // job numbers contain - the quote is one those shipments name (SAL#4). The words without such
 // shipments are looked for together (LIKE ALL builds the text once); a word with them on its own.
-const searchMatches = (words: string[], references: string[][], today: string, owners: ListOwner[]): SQL => {
+// A reference is looked for without its letters, which the text holds too: a shipment's copy may have other ones.
+const searchMatches = (typed: string[], references: string[][], today: string, owners: ListOwner[]): SQL => {
+  const words = typed.map((word) => plainReferenceSearched(word)?.toLowerCase() ?? word);
   const plain = words.filter((_, i) => !references[i]?.length);
   const named = words.flatMap((word, i) => {
     const refs = references[i];

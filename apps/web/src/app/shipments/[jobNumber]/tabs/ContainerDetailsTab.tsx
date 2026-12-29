@@ -7,6 +7,8 @@ import { useMessages } from "@/lib/toast";
 import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
+import { useMasterJob } from "@/hooks/useMasterJobs";
+import { containerDifferenceText } from "@/lib/containerDifferences";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useNumberTyping } from "@/hooks/useNumberTyping";
 import { useIsMutating } from "@tanstack/react-query";
@@ -30,6 +32,7 @@ import {
   figureReadKey,
   WEIGHT_READ_KEY,
 } from "@/lib/cargo";
+import { useContainerChangeAsk } from "./containerChangeAsk";
 
 // A new row gets its id here, so every save names it and the server keeps that id
 // (cargo lines can point at it) — rows are never matched by position.
@@ -213,12 +216,15 @@ export function ContainerDetailsTab({
   // fields are not rebuilt; rows added here and not typed into yet stay.
   const shipmentRef = useRef(shipment);
   shipmentRef.current = shipment;
+  const changeAsk = useContainerChangeAsk(shipment);
+  const { masterJob, containerDifferences } = useMasterJob(shipment.masterJobId || null);
+  const differs = containerDifferences.filter((d) => d.shipmentId === shipment.id);
   const pendingWrites = useIsMutating({ mutationKey: SHIPMENT_WRITE_KEY });
   // force: after a refused save - its rows go back to what is saved, but a row added
   // here that was not part of that save keeps what was typed into it and stays open.
   const resync = (force: boolean, refusedIds?: Set<string | undefined>) => {
     const local = rowsRef.current;
-    const typing = editingRef.current.size > 0 || numberProblems(local, baseContainers.current).size > 0;
+    const typing = changeAsk.isAsking() || editingRef.current.size > 0 || numberProblems(local, baseContainers.current).size > 0;
     const saved = shipmentRef.current.containers ?? [];
     const redraw = force || !typing;
     baseContainers.current = heldContainers(baseContainers.current, saved, { redraw });
@@ -254,7 +260,8 @@ export function ContainerDetailsTab({
   });
 
   // Sends the rows (containersToSave) unless that exact list was just sent. A refused save is
-  // reported by the caller; the saved list then shows again (effect above).
+  // reported by the caller; the saved list then shows again (effect above), as it does when the
+  // question about a cancelled, invoiced or released shipment is answered No.
   const save = (list: ContainerLine[]) => {
     const savedNow = new Set((shipmentRef.current.containers ?? []).map((c) => c.id));
     const payload = containersToSave(list, baseContainers.current, savedNow);
@@ -265,7 +272,10 @@ export function ContainerDetailsTab({
     const expectedContainers = baseContainers.current;
     baseContainers.current = payload;
     const refusedIds = new Set(payload.map((r) => r.id));
-    onChange(payload, expectedContainers).catch(() => {
+    // A row only left again is no change to ask about.
+    const answer = containersTyped(payload, expectedContainers) || payload.length !== expectedContainers.length ? changeAsk.ask() : null;
+    const sent = answer ? answer.then((yes) => (yes ? onChange(payload, expectedContainers) : Promise.reject(new Error("Not saved")))) : onChange(payload, expectedContainers);
+    sent.catch(() => {
       // The cache is rolled back by then; show the saved list again, also in an open row.
       setTimeout(() => resync(true, refusedIds), 50);
     });
@@ -304,7 +314,7 @@ export function ContainerDetailsTab({
   };
   // The browser's Back with a number not finished: the rest is saved and the number is said, as leaving its field would.
   useKeepTyped(
-    () => containersTyped(rowsRef.current, baseContainers.current),
+    () => changeAsk.isAsking() || containersTyped(rowsRef.current, baseContainers.current),
     () => {
       const [problem] = numberProblems(rowsRef.current, baseContainers.current).values();
       persist();
@@ -450,6 +460,7 @@ export function ContainerDetailsTab({
         ? `Its ${cargoLines} cargo line${cargoLines === 1 ? "" : "s"} in Cargo Details will be deleted too.`
         : `Its cargo lines stay on the shipment${left === 1 ? ", on the other container" : " as cargo without a container"}.`
       : "",
+    changeAsk.warning,
   ]
     .filter(Boolean)
     .join(" ");
@@ -479,6 +490,7 @@ export function ContainerDetailsTab({
         confirmLabel="Delete"
         onClose={() => setConfirmDeleteId(null)}
         onConfirm={() => {
+          changeAsk.answered();
           if (deleteIndex >= 0) remove(deleteIndex);
           setConfirmDeleteId(null);
         }}
@@ -499,6 +511,14 @@ export function ContainerDetailsTab({
               className={`${ADD_BTN} !absolute top-3 right-[31px] z-10`}
             />
           </Tooltip>
+        )}
+        {masterJob && differs.length > 0 && (
+          <div className="mb-3 mr-10 text-[12px] text-amber-700">
+            <div className="font-medium">Different from the Master Job</div>
+            {differs.map((d) => (
+              <div key={d.containerNumber}>{containerDifferenceText(d, masterJob.mczNumber)}</div>
+            ))}
+          </div>
         )}
         <div className="overflow-x-auto">
           <div className="min-w-[880px]">

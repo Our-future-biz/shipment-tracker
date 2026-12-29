@@ -1,6 +1,6 @@
-// The bell's "To-dos on shipments you now cover" (owner decision, 17 Nov 2026): a person made a
-// shipment's Handled By or Holiday Cover by somebody else is shown its open to-dos, so they see what
-// they now cover. Who is told and when it stops is decided here, pure, so it is unit-tested; the
+// The bell's "Shipments you now cover" (owner decisions, 17 Nov and 29 Dec 2026): a person made a
+// shipment's Handled By or Holiday Cover by somebody else is told so, with its open to-dos if it has
+// any, so they see what they now cover. Who is told and when it stops is decided here, pure, so it is unit-tested; the
 // repository only narrows the rows down (the company, the person's e-mail, live shipments).
 
 import type { CoverNotesNotice } from "../interfaces/interfaces";
@@ -49,10 +49,10 @@ export function tellsReader(row: Pick<CoverAssignmentRow, "field" | "oldValue" |
 }
 
 /**
- * The bell's lines, one per shipment (its latest change that tells the reader), the newest first.
- * A line stays while the reader is still the shipment's Handled By or Holiday Cover, has not opened
- * its Notes To-Do tab since the change, and the shipment has a to-do open; it goes once any of that
- * ends - the tab opened, the to-dos finished, the person changed again.
+ * The bell's lines, one per shipment (its latest change that tells the reader), the newest first, with
+ * its open to-dos if there are any. A line stays while the reader is still what the change made them -
+ * its Handled By or its Holiday Cover - and has not seen it since: opened the line, or the shipment's
+ * Notes To-Do tab.
  */
 export function coverNotices(
   rows: readonly CoverAssignmentRow[],
@@ -66,15 +66,16 @@ export function coverNotices(
   const out: CoverNotesNotice[] = [];
   for (const row of [...rows].sort((a, b) => b.changedAt.getTime() - a.changedAt.getTime())) {
     if (done.has(row.shipmentId) || !tellsReader(row, me)) continue;
+    // A role they no longer have is no news, an earlier change that gave them the other one still is.
+    const field = row.field as (typeof COVER_FIELDS)[number];
+    if (personEmail(row[field]) !== me.email) continue;
     done.add(row.shipmentId);
-    const stillCovers = [row.personInCharge, row.holidayCover].map(personEmail).includes(me.email);
-    const notSeen = !row.readAt || row.changedAt > row.readAt;
+    if (row.readAt && row.changedAt <= row.readAt) continue;
     const titles = open.get(row.shipmentId) ?? [];
-    if (!stillCovers || !notSeen || titles.length === 0) continue;
     out.push({
       shipmentId: row.shipmentId,
       jobNumber: row.jobNumber,
-      role: ROLE[row.field as (typeof COVER_FIELDS)[number]],
+      role: ROLE[field],
       by: names.get(row.userId) ?? "",
       at: row.changedAt.toISOString(),
       openCount: titles.length,

@@ -29,7 +29,7 @@ vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket: bucket }));
 
 import { containerRepository } from "../../repositories/container.repository";
 import { shipmentTrackingEventRepository } from "../../repositories/shipmentTrackingEvent.repository";
-import { newLinkToken } from "../../lib/customerLink";
+import { LINK_ASKS_PER_MINUTE, linkAskAllowed, newLinkToken } from "../../lib/customerLink";
 import { customerLinkService } from "../../services/customerLink.service";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -122,4 +122,17 @@ describe("the PODs on the customer's page", () => {
     bucket.download.mockRejectedValueOnce(new Error("gone"));
     expect(await customerLinkService.podContent(token, POD.id, NOW)).toBeNull();
   });
+});
+
+// SH31-3375: every ask of a link called Invoicing, the warehouse and Trucking and wrote "Last opened", however many came.
+it("refuses a link asked too often, its page and its PODs alike, before anything else is read or written", async () => {
+  const { token } = newLinkToken();
+  links.liveByHash.mockResolvedValue({ id: "flooded", companyId: "c1", shipmentId: SHIPMENT });
+  for (let i = 0; i < LINK_ASKS_PER_MINUTE; i++) linkAskAllowed("flooded");
+  const refusal = { code: "resource_exhausted", message: "This page was opened too many times in a short while. Please wait a minute and try again." };
+  await expect(customerLinkService.publicStatus(token, NOW)).rejects.toMatchObject(refusal);
+  await expect(customerLinkService.podContent(token, "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c0f", NOW)).rejects.toMatchObject(refusal);
+  expect(shipments.getByIdForCompany).not.toHaveBeenCalled();
+  expect(pods.customerPodsOf).not.toHaveBeenCalled();
+  expect(links.touchOpened).not.toHaveBeenCalled();
 });

@@ -22,7 +22,7 @@ import { cargoDimensionRepository } from "../repositories/cargoDimension.reposit
 import { commercialInvoiceRepository } from "../repositories/commercialInvoice.repository";
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { carrierCodeOf } from "../lib/carriers";
-import { changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
+import { changedByOthers, changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
 import { linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/masterJobSync";
 import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingKind, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
@@ -83,6 +83,8 @@ import {
   BILLED_WITHOUT_INVOICE,
   blDateRefusal,
   cancelInvoicedRefusal,
+  CHARGES_UNCHECKED,
+  INVOICED_STATUS_KEPT,
   INVOICED_STATUS_LOCKED,
   INVOICED_UNCHECKED,
   leavesInvoicedStatus,
@@ -635,6 +637,8 @@ const DATE_FIELDS = new Set([
 /** "2027-04-05", a time after it or not; " BC" is how the database gives back a year mistyped before Christ, sent on unchanged. */
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:?\d{2})?)?( BC)?$/;
 const MONEY_FIELDS = new Set(["selling", "buying"]);
+// How many of the newest changes of the fields in question tell whether all since the user's page are their own.
+const OWN_CHANGES_READ = 100;
 // What a new shipment starts with, whatever a document says: no line of a reading's history (recordReading).
 const START_FIELDS = new Set(["personInCharge", "holidayCover", "department", "shipmentsDate", "customsStatus", "carrierCode", "createdBy", "jobNumberFinal", "masterJobId", "cancelReason"]);
 // How many quotes one request may ask the shipments of: a page of the Quotes list at most.
@@ -1892,8 +1896,9 @@ class ShipmentService {
     }
     assertCancelReason(shipmentData, existing);
     // A person's cancel of an invoiced job is a manager's, and so is taking Invoicing Status off
-    // Invoiced while an invoice is open (lib/shipmentEditRule).
+    // Invoiced while an invoice is open; with all the charges invoiced it is nobody's (lib/shipmentEditRule).
     if (role !== undefined && !isDetailsManager(role)) await this.assertInvoicedJobRules(id, role, existing, shipmentData);
+    if (role !== undefined && leavesInvoicedStatus(existing.invoicingStatus, shipmentData)) await this.assertMayLeaveInvoiced(id, role);
     assertBlDates(shipmentData, existing);
     assertMrn(shipmentData, existing);
     // A person's: the app's own writes bring days judged where they were recorded.
@@ -2092,7 +2097,12 @@ class ShipmentService {
           shown.customsStatus = AFTER_VERIFIED.includes(now) || AFTER_VERIFIED.includes(saw) ? now : saw;
         }
         const shownAs = (field: string, value: string) => jobFieldShown(field, value, current);
-        const changed = changedSince(extras.expected, { ...data, ...shipmentData }, shown, shownAs);
+        let changed = changedSince(extras.expected, { ...data, ...shipmentData }, shown, shownAs);
+        // A person's own earlier save is no "meanwhile"; what a document was compared with is held to whoever changed it.
+        if (changed.length > 0 && role !== undefined && !extras.fromReading) {
+          const history = await shipmentAuditRepository.listByShipmentId(id, companyId, changed.map((c) => c.field), OWN_CHANGES_READ, tx);
+          changed = changedByOthers(changed, extras.expected, history, userId, shownAs);
+        }
         if (changed.length > 0) throw APIError.aborted(changedRefusal(existing.jobNumber)).withDetails({ changed });
       }
       // The gate's day goes only over an empty day or one the gate wrote itself: a person's day set meanwhile stays
@@ -2401,32 +2411,43 @@ class ShipmentService {
 
   /**
    * A user's write on an invoiced job (lib/shipmentEditRule): a cancel is a manager's when the job
-   * reads Invoiced before the write or after it, or has an open invoice (K22, mock test council n35);
-   * taking Invoicing Status off Invoiced is a manager's while an invoice is open - else a user would
-   * move it to Not Invoiced first and then cancel. Invoicing is asked only when the statuses don't
-   * say it; when it can't be asked, the write is refused (n36) rather than failing as an error.
+   * reads Invoiced before the write or after it, or has an open invoice (K22, mock test council n35).
+   * Invoicing is asked only when the statuses don't say it; when it can't be asked, the write is
+   * refused (n36) rather than failing as an error.
    */
   private async assertInvoicedJobRules(id: string, role: string, existing: ShipmentRecord, data: Partial<NewShipmentRecord>): Promise<void> {
-    const cancelling = isCancelling(existing.status, data.status);
-    const leaving = leavesInvoicedStatus(existing.invoicingStatus, data);
-    if (!cancelling && !leaving) return;
-    let open: boolean | undefined;
-    const openInvoice = async () => {
-      if (open !== undefined) return open;
+    if (!isCancelling(existing.status, data.status)) return;
+    let marked = isInvoicedStatus(existing.invoicingStatus) || ("invoicingStatus" in data && isInvoicedStatus(data.invoicingStatus));
+    if (!marked) {
       try {
-        open = await this.isInvoiced(id);
-        return open;
+        marked = await this.isInvoiced(id);
       } catch (err) {
         log.warn(err, "whether the job is invoiced could not be checked", { shipmentId: id });
         throw APIError.failedPrecondition(INVOICED_UNCHECKED);
       }
-    };
-    if (cancelling) {
-      const marked = isInvoicedStatus(existing.invoicingStatus) || ("invoicingStatus" in data && isInvoicedStatus(data.invoicingStatus));
-      const refusal = cancelInvoicedRefusal(role, marked || (await openInvoice()));
-      if (refusal) throw APIError.permissionDenied(refusal);
     }
-    if (leaving && (await openInvoice())) throw APIError.permissionDenied(INVOICED_STATUS_LOCKED);
+    const refusal = cancelInvoicedRefusal(role, marked);
+    if (refusal) throw APIError.permissionDenied(refusal);
+  }
+
+  /**
+   * A person's write that takes Invoicing Status off Invoiced: refused to everybody while all the charges are on open
+   * invoices (owner's decision, 29 Dec 2026) - nothing would set it back, and the job would read as not billed. With only
+   * some of them invoiced it is a manager's while an invoice is open - else a user would move it to Not Invoiced first
+   * and then cancel (n35). When Invoicing can't be asked, the write is refused, to try again.
+   */
+  private async assertMayLeaveInvoiced(id: string, role: string): Promise<void> {
+    let allInvoiced: boolean;
+    let open: boolean;
+    try {
+      allInvoiced = invoicedRefusal(await invoicing._internalChargeCount({ shipmentId: id })) === null;
+      open = allInvoiced || (!isDetailsManager(role) && (await this.isInvoiced(id)));
+    } catch (err) {
+      log.warn(err, "whether all charges of the job are invoiced could not be checked", { shipmentId: id });
+      throw APIError.failedPrecondition(CHARGES_UNCHECKED);
+    }
+    if (allInvoiced) throw APIError.failedPrecondition(INVOICED_STATUS_KEPT);
+    if (open) throw APIError.permissionDenied(INVOICED_STATUS_LOCKED);
   }
 
   /**

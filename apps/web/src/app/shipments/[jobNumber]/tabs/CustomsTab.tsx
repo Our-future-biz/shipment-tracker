@@ -19,6 +19,7 @@ import {
 } from "@ant-design/icons";
 import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { saveProblem } from "@/lib/changedMeanwhile";
+import { linkHeldTo } from "@/lib/partyLinks";
 import { customsDeadlineAt, customsDeadlineWarning, customsOverdue } from "@/lib/customsDeadline";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useNow } from "@/hooks/useNow";
@@ -537,16 +538,13 @@ export function CustomsTab({
                       label="Principal Party"
                       name={shipment.principalParty}
                       customerId={shipment.principalPartyId}
-                      onChange={(principalParty, principalPartyId) =>
+                      onChange={(principalParty, principalPartyId, saw) =>
                         updateShipment({
                           id: shipment.id,
                           data: {
                             principalParty,
                             principalPartyId,
-                            // A linked party is held to its link: its name follows the Customer Database by itself.
-                            expected: shipment.principalPartyId
-                              ? { principalPartyId: shipment.principalPartyId }
-                              : { principalPartyId: "", principalParty: shipment.principalParty ?? "" },
+                            expected: linkHeldTo("principalParty", { name: saw.name, id: saw.customerId }),
                           },
                         }).catch((err) => toast.error(saveProblem(err, "Principal Party", principalParty, HELD_LABELS)))
                       }

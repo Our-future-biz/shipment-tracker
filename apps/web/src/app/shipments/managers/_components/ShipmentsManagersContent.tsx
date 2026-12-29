@@ -29,14 +29,14 @@ import { useSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { useShipmentsManagersMoney } from "@/hooks/useShipmentsManagersMoney";
 import { SellingAmountRequests } from "@/app/sales/managers/_components/SellingAmountRequests";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { HAND_OVER_MAX_JOBS, handOverToast, nudgeToast, type ActionToast, type CutoffKey } from "@/lib/managerActions";
+import { HAND_OVER_MAX_JOBS, handOverToast, nudgeToast, type ActionToast } from "@/lib/managerActions";
 import { useToast } from "@/lib/toast";
 import { PersonText } from "@/components/cockpit/PeopleParts";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { personName } from "@/lib/personNames";
 import { BTN_PRIMARY, BTN_SM, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { approvalsBadge } from "../_lib/approvalsBadge";
-import { cutoffsToast, handOverJob, hasActions, type CutoffsChange } from "../_lib/cockpitActions";
+import { cutoffsToast, handOverJob, hasActions, type CutoffsChange, type DismissableCutoff } from "../_lib/cockpitActions";
 import {
   EVERYONE,
   LIST_TILES,
@@ -378,7 +378,7 @@ type RowAction =
   | { kind: "handOverPerson"; handledBy: string; as?: "handledBy" | "holidayCover" }
   | { kind: "nudge"; row: OpsCockpitRow }
   // `cutoffs` empty: the dialog lists the dismissals that stand, each to be taken back.
-  | { kind: "dismiss"; row: OpsCockpitRow; cutoffs: { key: CutoffKey; label: string }[] };
+  | { kind: "dismiss"; row: OpsCockpitRow; cutoffs: DismissableCutoff[] };
 
 // Where a click on a row does not open the job: a link (it leads there itself), a button, the tick
 // column of the dialog.

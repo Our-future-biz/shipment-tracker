@@ -10,7 +10,7 @@ function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] 
   return invalidate.mock.calls.map(([filters]) => filters?.queryKey);
 }
 
-describe("the value a customs save is held to (CU30 #58)", () => {
+describe("the value a save is held to (CU30 #58, SH31-1213)", () => {
   const job = { id: "j1", customsProcedure: "T1", customsOffice: "CZ100000" } as unknown as ShipmentItem;
   it("is what the user saw, an empty field as empty text", () => {
     expect(heldTo("mrn", "26CZ51000012345678", "", job)).toEqual({ mrn: "" });
@@ -20,9 +20,23 @@ describe("the value a customs save is held to (CU30 #58)", () => {
     expect(heldTo("customsProcedure", "IM4", "T1", job)).toEqual({ customsProcedure: "T1", customsOffice: "CZ100000" });
     expect(heldTo("customsProcedure", "T1", "IM4", job)).toEqual({ customsProcedure: "IM4" });
   });
-  it("is nothing for the fields of the other departments, saved as before", () => {
-    expect(heldTo("shipper", "Alfa", "Beta", job)).toBeUndefined();
-    expect(heldTo("status", "Arrived [IMP]", "", job)).toBeUndefined();
+  it("is the same for every other field, also when the shipment was read again while it was open", () => {
+    expect(heldTo("vessel", "MINE", "OLD", { ...job, vessel: "COLLEAGUE" } as ShipmentItem)).toEqual({ vessel: "OLD" });
+    expect(heldTo("estimatedArrival", "2027-01-20", "", { ...job, estimatedArrival: null } as unknown as ShipmentItem)).toEqual({ estimatedArrival: "" });
+  });
+  it("is the day and the time of a date kept with one", () => {
+    const closing = { ...job, closingDate: "2027-01-15", closingTime: "10:00" } as ShipmentItem;
+    expect(heldTo("closingDate", "2027-01-16", "2027-01-15 10:00", closing)).toEqual({ closingDate: "2027-01-15", closingTime: "10:00" });
+    expect(heldTo("closingDate", "2027-01-16", "2027-01-14", closing)).toEqual({ closingDate: "2027-01-14", closingTime: "" });
+  });
+  it("is the link of a picked contact, whose name may be corrected in the Customer Database; the name while there is none", () => {
+    const linked = { ...job, customerPic: "Jan", customerPicContactId: "p1" } as ShipmentItem;
+    expect(heldTo("customerPic", "Eva", "Jan", linked, { customerPicContactId: "p2" })).toEqual({ customerPicContactId: "p1" });
+    expect(heldTo("customerPic", "Eva", "Jan", { ...linked, customerPicContactId: null } as ShipmentItem, { customerPicContactId: "p2" })).toEqual({ customerPicContactId: "", customerPic: "Jan" });
+  });
+  it("is the reason of an earlier cancel too when a cancel writes one", () => {
+    const job2 = { ...job, status: "Arrived [IMP]", cancelReason: "first" } as ShipmentItem;
+    expect(heldTo("status", "Cancelled Shipment", "Arrived [IMP]", job2, { status: "Cancelled Shipment", cancelReason: "second" })).toEqual({ status: "Arrived [IMP]", cancelReason: "first" });
   });
 });
 

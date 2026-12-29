@@ -52,6 +52,9 @@ describe("a history entry", () => {
     expect(historyEntry({ ...row, oldValue: "a" }, new Map())).toMatchObject({ cut: false, userName: "former user", userEmail: "" });
     // The look-up failed: nobody is named.
     expect(historyEntry(row, null)).toMatchObject({ userName: "", userEmail: "" });
+    // The Trucking exception's id, kept so that it is added to the claim once, is nothing to read.
+    expect(historyEntry({ ...row, field: "claimFromTrucking", oldValue: "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c0a", newValue: "Cargo claim: Damage" }, null)).toMatchObject({ label: "Added to the claim from Trucking", oldValue: null, newValue: "Cargo claim: Damage" });
+    expect(historyEntry({ ...row, field: "claimChanged" }, null).label).toBe("Claim changed");
   });
 
   it("names the Holiday Cover's job for its own saves, not the service identity it writes as - Trucking's saves stay its own (m26)", () => {

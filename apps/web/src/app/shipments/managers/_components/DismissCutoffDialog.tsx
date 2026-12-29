@@ -25,9 +25,9 @@ export interface DismissCutoffDialogProps {
   job: DismissCutoffJob | null;
   /**
    * The job's cut-offs that are missed or overdue right now: `key` is the cut-off (closingDate, vgmClosing, …),
-   * `label` what the row calls it. Empty: nothing to dismiss - the dialog shows the standing dismissals only.
+   * `label` what the row calls it, `date` the day it has (a dismissal covers that day only). Empty: nothing to dismiss - the dialog shows the standing dismissals only.
    */
-  cutoffs: { key: string; label: string }[];
+  cutoffs: { key: string; label: string; date?: string }[];
   /** Closed with nothing changed. Also called after `onDone`. */
   onClose(): void;
   /** Something was changed and the dialog is closing: what was done last - a cut-off dismissed, or a dismissal taken back. */
@@ -89,7 +89,7 @@ function Dialog({ job, cutoffs, onClose, onDone }: Omit<DismissCutoffDialogProps
       .mutateAsync(d.id)
       .then(() => {
         setDismissedNow((now) => Object.fromEntries(Object.entries(now).filter(([, id]) => id !== d.id)));
-        setNote(`${dismissalTitle(d)} taken back: it counts again.`);
+        setNote(`${dismissalTitle(d)} taken back: it counts again while the cut-off keeps this date.`);
         setChanged("taken_back");
       })
       .catch((e) => setError(`Not taken back: ${apiErrorMessage(e)}`));
@@ -139,8 +139,8 @@ function Dialog({ job, cutoffs, onClose, onDone }: Omit<DismissCutoffDialogProps
 
         {!listOnly && covered.length > 0 && (
           <div className={HINT}>
-            {covered.map((c) => c.label || cutoffName(c.key)).join(", ")}: dismissed already (below), so not offered. If its date moved since, take the old dismissal back to
-            dismiss it again.
+            {covered.map((c) => c.label || cutoffName(c.key)).join(", ")}: dismissed already for this day (below), so not offered. Moved to another day and missed again, it is
+            offered here again.
           </div>
         )}
 

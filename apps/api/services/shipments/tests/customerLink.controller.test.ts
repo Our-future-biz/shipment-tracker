@@ -12,6 +12,7 @@ vi.mock("encore.dev/api", async () => ({
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../services/customerLink.service", () => ({ customerLinkService: links }));
 
+import { APIError } from "encore.dev/api";
 import { publicShipmentPod } from "../controllers/customerLink.controller";
 
 const TOKEN = "Zr4tK2-token";
@@ -55,6 +56,13 @@ describe("a POD from the customer's tracking link", () => {
     links.podContent.mockResolvedValue(null);
     const sent = await ask(`/public/shipment-status/${TOKEN}/pods/${POD}`);
     expect(sent).toMatchObject({ status: 404, body: "Not found" });
+  });
+
+  it("answers 429 with a plain sentence for a link asked too often, and lets any other failure through", async () => {
+    links.podContent.mockRejectedValue(APIError.resourceExhausted("Please wait a minute"));
+    expect(await ask(`/public/shipment-status/${TOKEN}/pods/${POD}`)).toMatchObject({ status: 429, body: "Please wait a minute" });
+    links.podContent.mockRejectedValue(new Error("database is down"));
+    await expect(ask(`/public/shipment-status/${TOKEN}/pods/${POD}`)).rejects.toThrow("database is down");
   });
 
   it("asks with nothing for what the path does not carry, and answers 404", async () => {

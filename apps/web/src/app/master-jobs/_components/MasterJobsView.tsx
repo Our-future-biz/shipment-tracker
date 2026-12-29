@@ -273,6 +273,7 @@ export function MasterJobsView() {
                 fromShipments={mj.loadType === FULL_LOAD}
                 containers={detail.containers}
                 shipments={detail.shipments}
+                differences={detail.containerDifferences}
                 onSave={(containers) => detail.setContainers.mutateAsync(containers)}
               />
             ) : shownTab === "shipments" ? (

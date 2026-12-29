@@ -214,7 +214,7 @@ describe("a Trucking exception in the shipment's chat", () => {
     expect(out.message).toBe(
       [
         "Trucking exception on TCZ2026000017: Damage, 2 colli — two cartons crushed",
-        "A cargo claim is opened on the job (Claims tab). Tell the customer, and notify the carrier within the claim period.",
+        "A cargo claim is opened on the job (Claim tab). Tell the customer, and notify the carrier within the claim period.",
         "@Jan @Eva @Sára",
       ].join("\n"),
     );
@@ -228,7 +228,7 @@ describe("a Trucking exception in the shipment's chat", () => {
 
   it("says when it joined the job's open claim, and what an exception with no claim means", () => {
     expect(truckingExceptionNotice(job, [JAN], { ...e, claim: "joined" }, "x").message.split("\n")[1]).toBe(
-      "Added to the job's open cargo claim (Claims tab). Tell the customer, and notify the carrier within the claim period.",
+      "Added to the job's open cargo claim (Claim tab). Tell the customer, and notify the carrier within the claim period.",
     );
     const waiting = truckingExceptionNotice(job, [JAN], { ...e, kind: "WAITING_TIME", label: "Waiting time 45 min", pieces: null, note: "", claim: null }, "x");
     expect(waiting.message.split("\n").slice(0, 2)).toEqual(["Trucking exception on TCZ2026000017: Waiting time 45 min", "Tell the customer if it changes the delivery. Trucking decides who pays for it."]);

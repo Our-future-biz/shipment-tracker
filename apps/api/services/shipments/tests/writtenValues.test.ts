@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
+import { changedByOthers, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
 
 describe("the text of a write", () => {
   it("is trimmed; spaces alone clear a field by hand but are left out of a reading (DR faults 11, 18)", () => {
@@ -45,5 +45,36 @@ describe("what changed since the user saw it (DR fault 10)", () => {
 
   it("takes a value as it is shown too", () => {
     expect(changedSince({ pol: "Ningbo" }, { pol: "Shanghai" }, stored, (f, v) => (f === "pol" ? "Ningbo" : v))).toEqual([]);
+  });
+});
+
+describe("the values two people compare", () => {
+  it("are the same figure however it is written, but not the same reference", () => {
+    expect(changedSince({ totalWeightTons: "1.2" }, { totalWeightTons: "1.5" }, { totalWeightTons: "1.5000" })).toEqual([]);
+    expect(changedSince({ voyage: "7" }, { voyage: "8" }, { voyage: "007" })).toEqual([{ field: "voyage", now: "007" }]);
+  });
+
+  it("name the company or contact a changed link goes with", () => {
+    const stored = { shipperId: "c2", shipper: "Beta", customerPicContactId: null, customerPic: "Jan" };
+    expect(changedSince({ shipperId: "c1", customerPicContactId: "p1" }, { shipperId: "c3", customerPicContactId: "p2" }, stored)).toEqual([
+      { field: "shipperId", now: "c2", name: "Beta" },
+      { field: "customerPicContactId", now: "", name: "Jan" },
+    ]);
+  });
+});
+
+describe("a field changed since the user's page showed it", () => {
+  const changed = [{ field: "status", now: "C" }];
+  const line = (userId: string, oldValue: string | null, newValue: string) => ({ field: "status", userId, oldValue, newValue });
+  const others = (...history: ReturnType<typeof line>[]) => changedByOthers(changed, { status: "" }, history, "me");
+
+  it("is nobody else's when every change since is the user's own, however many", () => {
+    expect(others(line("me", "B", "C"), line("me", null, "B"))).toEqual([]);
+  });
+
+  it("is somebody else's when one of them, or a change the history does not explain, is not", () => {
+    expect(others(line("me", "B", "C"), line("colleague", null, "B"))).toEqual(changed);
+    expect(others(line("me", null, "B"))).toEqual(changed);
+    expect(others()).toEqual(changed);
   });
 });

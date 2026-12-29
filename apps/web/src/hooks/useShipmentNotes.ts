@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
@@ -24,7 +25,7 @@ export function useShipmentNotes(shipmentId: string) {
     enabled: !!shipmentId,
   });
   const notes = data?.notes ?? [];
-  // The bell lists a shipment someone was made to cover while it has open to-dos: the last one finished ends it.
+  // The bell says how many to-dos are open on a shipment someone was made to cover.
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: COVER_BELL_KEY });
     return queryClient.invalidateQueries({ queryKey: key(shipmentId) });
@@ -64,7 +65,7 @@ export function useShipmentNotes(shipmentId: string) {
 
 /**
  * The bell: shipments somebody else made this user the Handled By or Holiday Cover of, with their
- * open to-dos, until the user opens the shipment's Notes To-Do tab. Polled like the bell's other requests.
+ * open to-dos if any, until the user opens the line or the shipment's Notes To-Do tab. Polled like the bell's other requests.
  */
 export function useCoverNotesBell() {
   useBellBeat(COVER_BELL_KEY, 30_000);
@@ -75,7 +76,26 @@ export function useCoverNotesBell() {
   return { notices: query.data ?? [], hasLoaded: query.data !== undefined };
 }
 
-/** The shipment's Notes To-Do tab was opened, from the bell's line or the shipment: the bell lists it no longer. */
+/** The bell's line of these shipments was opened: the bell lists them no longer. */
+export function useCoverLineRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (shipmentIds: string[]) => api.shipments.coverNotesMarkAllRead({ shipmentIds }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: COVER_BELL_KEY }),
+  });
+}
+
+/** The shipment's page is open: a hand-over with no to-dos is seen with it. One with to-dos waits for its Notes To-Do tab. */
+export function useHandOverSeen(shipmentId: string) {
+  const { notices } = useCoverNotesBell();
+  const { mutate } = useCoverLineRead();
+  const at = notices.find((n) => n.shipmentId === shipmentId && n.openCount === 0)?.at;
+  useEffect(() => {
+    if (at) mutate([shipmentId]);
+  }, [at, shipmentId, mutate]);
+}
+
+/** The shipment's Notes To-Do tab was opened: the bell lists it no longer. */
 export function useCoverNotesMarkRead() {
   const queryClient = useQueryClient();
   return useMutation({

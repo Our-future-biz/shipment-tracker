@@ -7,7 +7,7 @@ import { businessDateTime } from "@/lib/date";
 // practice, NOT confirmed with the insurer: the limits stay switched off until a manager switches
 // them on, and switching them on with the four modes' numbers is the confirmation the server
 // stamps with who did it (apps/api services/shipments lib/claimTimeLimits). Switched off, nothing
-// is said of deadlines: no date on the Claims tab, no time-limit tag on the Cockpit.
+// is said of deadlines: no date on the Claim tab, no time-limit tag on the Cockpit.
 
 export type ClaimTimeLimitsSettings = interfaces.ClaimTimeLimitsSettings;
 export type ClaimModesLimits = interfaces.ClaimModesLimits;

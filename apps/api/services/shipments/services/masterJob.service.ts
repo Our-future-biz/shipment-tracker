@@ -27,6 +27,7 @@ import {
   FULL_LOAD,
   agreedHouseValues,
   boxFactsOf,
+  containerDifferences,
   containersFromHouses,
   formerContainerNumbers,
   houseContainerLines,
@@ -491,10 +492,21 @@ class MasterJobService {
         telexReleaseReceivedDate: h.telexReleaseReceivedDate ?? undefined,
         ...cargoItemOf(houseCargo(h, of(houseContainers, h.id), of(houseItems, h.id), of(houseDimensions, h.id))),
       }));
+    // A Full Load has nothing to compare: its containers are the shipments' own.
+    const differences =
+      row.loadType === FULL_LOAD
+        ? []
+        : await Promise.all(
+            shipments.map(async (s) => {
+              const own = of(houseContainers, s.id).map(toContainerLine);
+              return containerDifferences(s, own, masterContainers, await this.formerNumbersOf(s.id, companyId, own, masterContainers));
+            }),
+          );
     return {
       masterJob: toItem(row, houses.filter((h) => !isCancelledStatus(h.status)).length, houses),
       containers: masterContainers,
       shipments,
+      containerDifferences: differences.flat(),
     };
   }
 

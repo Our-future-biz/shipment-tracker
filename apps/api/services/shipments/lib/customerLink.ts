@@ -14,6 +14,34 @@ export const LINK_DAYS_AFTER_DELIVERY = 30;
 /** The one answer to every link that doesn't open: nobody learns which ones existed. */
 export const LINK_INVALID = "This link is no longer valid";
 
+/** The answer to a link asked too often: the page shows it in the customer's language (web track/statusText). */
+export const LINK_TOO_OFTEN = "This page was opened too many times in a short while. Please wait a minute and try again.";
+
+/** How often one link may be asked in a rolling minute, its page and its PODs together: plenty for several people reloading it. */
+export const LINK_ASKS_PER_MINUTE = 60;
+/** How many links are counted at once: the one asked longest ago is forgotten first. */
+const LINKS_COUNTED = 10_000;
+const LINK_WINDOW_MS = 60_000;
+const linkAsks = new Map<string, number[]>();
+
+/**
+ * Counts an ask of a link (its id, so only links that exist take up room); false when that would pass the limit. Kept
+ * in this process only: with several instances each allows this many - a brake on a flood, not an exact quota.
+ */
+export function linkAskAllowed(linkId: string, now = Date.now()): boolean {
+  const recent = (linkAsks.get(linkId) ?? []).filter((at) => now - at < LINK_WINDOW_MS);
+  const allowed = recent.length < LINK_ASKS_PER_MINUTE;
+  if (allowed) recent.push(now);
+  // Put last, so the first ones are those not asked for the longest.
+  linkAsks.delete(linkId);
+  linkAsks.set(linkId, recent);
+  for (const [id, asks] of linkAsks) {
+    if (linkAsks.size <= LINKS_COUNTED && now - (asks.at(-1) ?? 0) < LINK_WINDOW_MS) break;
+    linkAsks.delete(id);
+  }
+  return allowed;
+}
+
 export const hashLinkToken = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
 
 export function newLinkToken(): { token: string; hash: string } {

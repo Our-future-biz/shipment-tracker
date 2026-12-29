@@ -6,6 +6,7 @@ import { companyUsers, userEmailOf } from "../../../lib/companyUsers";
 import { iso } from "../../../lib/db/serialize";
 import type { Actor } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
+import { dayOffWord } from "../../../lib/workingDays";
 import type { Tx } from "../db/db";
 import type {
   AnyClaimStatus,
@@ -23,6 +24,7 @@ import {
   CLAIM_HISTORY,
   cargoClaimColumns,
   cargoStateProblem,
+  claimChangeWords,
   claimStatusWords,
   claimSummary,
   claimWords,
@@ -33,7 +35,7 @@ import {
   statusProblem,
   type CargoClaimInput,
 } from "../lib/cargoClaim";
-import { claimCarrierOf, claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimCarrier, type ClaimTimeLimits } from "../lib/claimTimeLimits";
+import { claimCarrierOf, claimDeadlines, NO_DEADLINES, TIME_LIMITS_OFF, type ClaimCarrier, type ClaimDeadlines, type ClaimTimeLimits } from "../lib/claimTimeLimits";
 import { changesClaimDecision, closingStamps, costClaimColumns, isClosedStatus, TRUCKING_CLAIM_REFUSAL, type CostClaimInput } from "../lib/costClaim";
 import { lateNoticeOpen } from "../lib/managersCockpitClaims";
 import { isDetailsManager } from "../lib/shipmentEditRule";
@@ -43,6 +45,7 @@ import { shipmentRepository } from "../repositories/shipment.repository";
 import type { ShipmentClaimRecord } from "../schemas/shipmentClaim.schema";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import { claimTimeLimitsService } from "./claimTimeLimits.service";
+import { companyHolidays } from "./companyHolidays";
 import { shipmentService } from "./shipment.service";
 
 // A shipment's claims (Council Outlay 11, D20, D21): on the shipment itself (cargo) - with a life of
@@ -55,9 +58,9 @@ import { shipmentService } from "./shipment.service";
 // claim too (K23), but adds none and deletes none. A claim on costs stays open to every user of the company (D15: Accounts
 // Payable's "Raise claim" calls this same endpoint as the clerk) - but a claim against a haulier raised in Trucking is a
 // manager's decision there, so its status, amount and currency are a manager's to change here (Test Council S7-02).
-// Either kind is deleted by a manager only. Its creation, every change of its status or owner and its
-// deletion are written into the job's history, in the same turn as the claim and the job's Claim
-// field (Yes while an OPEN claim stands), which is written into the history too when it changes.
+// Either kind is deleted by a manager only. Its creation, every change of it (its status and its
+// owner on a line each, everything else one save changed on one more) and its deletion are written
+// into the job's history, in the same turn as the claim and the job's Claim field (Yes while an OPEN claim stands), which is written into the history too when it changes.
 
 const CARGO_STATES = ["Damaged", "Incomplete", "Undamaged", "Lost"];
 
@@ -74,7 +77,7 @@ export const SUPPLIER_INVOICES_NOT_KNOWN = "The supplier invoices could not be r
 export const OWNERS_NOT_KNOWN = "The company's users could not be read just now, so the owner can't be checked: try again in a moment";
 export const CLAIM_CHANGED_MEANWHILE = "This claim was changed meanwhile: open it again and save once more";
 
-/** A claim as the Claims tab shows it, with its deadlines (cargo, while the time limits are on). */
+/** A claim as the Claim tab shows it, with its deadlines (cargo, while the time limits are on). */
 export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): ShipmentClaimView {
   const cargo = r.kind === "cargo";
   return {
@@ -110,6 +113,17 @@ export function claimView(r: ShipmentClaimRecord, deadlines = NO_DEADLINES): Shi
     truckingExceptionId: r.truckingExceptionId ?? null,
     truckingCargoExceptionId: r.truckingCargoExceptionId ?? null,
   };
+}
+
+/**
+ * What the deadlines' days are when they are no working days ("Sunday", "public holiday"): said beside the date, which
+ * stays the calendar day the law counts. The company's own days off are read around the deadline itself, which can be
+ * a year ahead - and only when neither a weekend nor the statutory holidays answer already.
+ */
+async function deadlineDaysOff(companyId: string, deadlines: ClaimDeadlines): Promise<Pick<ShipmentClaimView, "noticeDeadlineOff" | "suitDeadlineOff">> {
+  const wordOf = async (day: string | null) => (day ? (dayOffWord(day) ?? dayOffWord(day, (await companyHolidays(companyId, day)) ?? [])) : null);
+  const [notice, suit] = await Promise.all([wordOf(deadlines.noticeBy), wordOf(deadlines.suitBy)]);
+  return { ...(notice ? { noticeDeadlineOff: notice } : {}), ...(suit ? { suitDeadlineOff: suit } : {}) };
 }
 
 /** What a damage or shortage recorded in Trucking opens on its job (Owl Council 3, S5). */
@@ -305,7 +319,7 @@ async function assertMayEdit(kind: ClaimKind, shipment: ShipmentRecord, actor: A
 /**
  * The company's time limits for the answer of a write, read before its turn: a claim that is saved
  * never answers an error. A read that fails gives the answer no deadlines (as if they were off);
- * the Claims tab reads them again with the list.
+ * the Claim tab reads them again with the list.
  */
 const limitsForAnswer = (companyId: string): Promise<ClaimTimeLimits> => claimTimeLimitsService.of(companyId).catch(() => TIME_LIMITS_OFF);
 
@@ -363,9 +377,13 @@ class ClaimService {
       shipmentService.mayChangeDetails(shipment, actor.userID, actor.role),
     ]);
     const deadlines = this.deadlines(shipment, limits);
-    const held = await heldByNumber(shipment, rows);
+    // The deadlines are said of the open cargo claims only.
+    const [held, daysOff] = await Promise.all([
+      heldByNumber(shipment, rows),
+      rows.some((r) => r.kind === "cargo" && isOpenClaim(r.kind, r.status)) ? deadlineDaysOff(actor.companyID, deadlines) : {},
+    ]);
     return {
-      claims: rows.map((r) => ({ ...claimView(r, deadlines), ...(held.has(r.id) ? { heldInvoiceId: held.get(r.id)! } : {}) })),
+      claims: rows.map((r) => ({ ...claimView(r, deadlines), ...(r.kind === "cargo" ? daysOff : {}), ...(held.has(r.id) ? { heldInvoiceId: held.get(r.id)! } : {}) })),
       timeLimitsOn: limits.enabled,
       mayEdit,
       mayEditCost: true,
@@ -454,6 +472,8 @@ class ClaimService {
       if (saved.ownerUserId !== existing.ownerUserId) {
         lines.push({ field: CLAIM_HISTORY.owner, oldValue: `${claimWords(saved)}: ${existing.ownerName || "nobody"}`, newValue: `${claimWords(saved)}: ${saved.ownerName || "nobody"}` });
       }
+      const changed = claimChangeWords(locked, saved, claimCarrierOf(shipment));
+      if (changed) lines.push({ field: CLAIM_HISTORY.changed, ...changed });
       await recordAndSync(tx, actor, shipmentId, lines);
       return saved;
     });
@@ -478,7 +498,7 @@ class ClaimService {
       if (!isOpenClaim(claim.kind, claim.status) || !claim.noticeDate || claim.lateNoticeConfirmedAt) throw APIError.failedPrecondition("This claim has no late notice to confirm");
       // Late by the job's own deadline - or, in time by it, late only by Trucking's: Trucking → Managers counts the notice
       // deadline from each consignment's own delivery, which the job does not know. That is a road job's, with the time
-      // limits on (as the Claims tab offers it). A claim in time anywhere else was never late (review of system-29).
+      // limits on (as the Claim tab offers it). A claim in time anywhere else was never late (review of system-29).
       const lateHere = lateNoticeOpen(claim, deadlines.noticeBy);
       if (!lateHere && !(limits.enabled && claimCarrierOf(shipment) === "haulier")) throw APIError.failedPrecondition("This claim was notified in time: there is no late notice to confirm");
       if (!claim.insurerNotifiedOn) throw APIError.failedPrecondition("Fill in the day the insurer was notified on the claim first");
@@ -533,12 +553,13 @@ class ClaimService {
   /**
    * A damage or shortage recorded in Trucking (Owl Council 3, S5) on its job's claims file: the cargo claim it
    * opened before (a send repeated, even one a manager deleted since: it stays deleted); else the job's open
-   * cargo claim, which it is added to (the oldest, when there are several); else a new cargo claim, open,
-   * Damaged or Incomplete, looked after by the job's Person in Charge (nobody's when that is no user), in the
-   * job's history as any claim. `told`: the job was told of this exception before - nothing new is opened then
-   * (the claim it opened or joined is only found). Null when there is none to give.
+   * cargo claim, which it is added to (addToOpenClaim; the oldest, when there are several); else a new cargo claim,
+   * open, Damaged or Incomplete, looked after by the job's Person in Charge (nobody's when that is no user), in the
+   * job's history as any claim. `told`: the job was told of this exception before - nothing new is opened
+   * then and nothing added (the claim it opened or joined is only found). Null when there is none to give;
+   * `claimId` null when the claim it was added to is open no more.
    */
-  async truckingCargoClaim(actor: Actor, input: TruckingCargoClaimInput, told: boolean): Promise<{ claimId: string; opened: boolean } | null> {
+  async truckingCargoClaim(actor: Actor, input: TruckingCargoClaimInput, told: boolean): Promise<{ claimId: string | null; opened: boolean } | null> {
     if (!isUuid(input.truckingExceptionId)) throw APIError.invalidArgument("The exception must be given by its id");
     if (!TRUCKING_CARGO_STATES.includes(input.cargoState)) throw APIError.invalidArgument(`The cargo state must be one of: ${TRUCKING_CARGO_STATES.join(", ")}`);
     const exceptionId = input.truckingExceptionId.toLowerCase();
@@ -546,8 +567,10 @@ class ClaimService {
     const known = await shipmentClaimRepository.byTruckingCargoException(actor.companyID, exceptionId);
     if (known) return { claimId: known.id, opened: true };
     const [open] = await shipmentClaimRepository.openCargoClaimsByShipmentIds(actor.companyID, [shipment.id]);
-    if (open) return { claimId: open.id, opened: false };
+    if (await shipmentAuditRepository.hasValue(actor.companyID, shipment.id, CLAIM_HISTORY.fromTrucking, exceptionId)) return { claimId: open?.id ?? null, opened: false };
     if (told) return null;
+    const further = { ...input, truckingExceptionId: exceptionId };
+    if (open && (await this.addToOpenClaim(actor, shipment.id, open.id, further))) return { claimId: open.id, opened: false };
     // The Person in Charge by its user id, else by its e-mail (an old value may carry a name after it). Read before
     // anything is written: a claim opened while the users could not be read would stay nobody's for good, as a
     // send repeated finds it opened and changes nothing - so nothing is opened, and Trucking sends it again.
@@ -562,7 +585,7 @@ class ClaimService {
     const picEmail = shipment.personInCharge.split(" — ")[0]!.trim().toLowerCase();
     const owner = (picId && users.find((u) => u.id.toLowerCase() === picId)) || (picEmail ? users.find((u) => u.email.toLowerCase() === picEmail) : undefined);
     try {
-      return await shipmentClaimRepository.inTransaction(async (tx) => {
+      const done = await shipmentClaimRepository.inTransaction(async (tx) => {
         // Looked for once more with the job locked (Test Council S12-14): another damage of the same job recorded
         // at the same moment may have opened the job's cargo claim since the read above - this one joins it.
         const meanwhile = await shipmentClaimRepository.openCargoClaimUnderJobLock(actor.companyID, shipment.id, tx);
@@ -570,6 +593,7 @@ class ClaimService {
         // and the answer says so whichever delivery comes second.
         const mine = meanwhile ? await shipmentClaimRepository.byTruckingCargoException(actor.companyID, exceptionId, tx) : null;
         if (mine) return { claimId: mine.id, opened: true };
+        // Added in a turn of its own: a save of a claim locks the claim first and the job after it, so must this.
         if (meanwhile) return { claimId: meanwhile.id, opened: false };
         const created = await shipmentClaimRepository.insertClaim(
           actor.companyID,
@@ -588,6 +612,9 @@ class ClaimService {
         await recordAndSync(tx, actor, shipment.id, [{ field: CLAIM_HISTORY.created, oldValue: null, newValue: claimSummary(created) }]);
         return { claimId: created.id, opened: true };
       });
+      // Closed again between the two turns: Trucking sends the exception again.
+      if (!done.opened && !(await this.addToOpenClaim(actor, shipment.id, done.claimId, further))) throw APIError.aborted(CLAIM_CHANGED_MEANWHILE);
+      return done;
     } catch (err) {
       // Opened by a send at the same moment: that one stands.
       if (!isUniqueViolation(err)) throw err;
@@ -595,6 +622,30 @@ class ClaimService {
       if (!same) throw err;
       return { claimId: same.id, opened: true };
     }
+  }
+
+  /**
+   * Adds a further damage or shortage from Trucking to the open cargo claim: its sentence on a new line under the note,
+   * whatever is written there, with a line in the job's history that carries the exception's id - written in the same
+   * turn, so the exception sent again adds nothing more. The cargo state is filled in when empty; one that is chosen
+   * stays. The claim's updatedAt moves, so a window opened before cannot write its old note over this. Whether the
+   * claim has it now: false when it is open no more.
+   */
+  private async addToOpenClaim(actor: Actor, shipmentId: string, claimId: string, input: TruckingCargoClaimInput): Promise<boolean> {
+    return shipmentClaimRepository.inTransaction(async (tx) => {
+      const claim = await shipmentClaimRepository.findClaim(claimId, shipmentId, actor.companyID, tx, true);
+      if (!claim || !isOpenClaim(claim.kind, claim.status)) return false;
+      // Asked with the claim locked: the same delivery sent twice at once is added once.
+      if (await shipmentAuditRepository.hasValue(actor.companyID, shipmentId, CLAIM_HISTORY.fromTrucking, input.truckingExceptionId, tx)) return true;
+      const added = input.note.trim().slice(0, MAX_CLAIM_TEXT);
+      const fillsState = !claim.cargoState.trim();
+      const note = claim.note.trim() ? `${claim.note.trimEnd()}\n${added}` : added;
+      const saved = await shipmentClaimRepository.updateClaim(claimId, shipmentId, actor.companyID, { note, ...(fillsState ? { cargoState: input.cargoState } : {}) }, tx);
+      if (!saved) return false;
+      const said = `${claimWords(claim)}: ${fillsState ? `cargo state set to ${input.cargoState} · ` : ""}${added}`;
+      await recordAndSync(tx, actor, shipmentId, [{ field: CLAIM_HISTORY.fromTrucking, oldValue: input.truckingExceptionId, newValue: said }]);
+      return true;
+    });
   }
 
   /**

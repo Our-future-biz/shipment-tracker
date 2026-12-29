@@ -19,7 +19,7 @@ export const useClaimTimeLimits = (enabled = true) => {
 
 /**
  * Save the switch and the numbers. What they change is read again: the Cockpit's claim signals and
- * the deadlines on every job's Claims tab.
+ * the deadlines on every job's Claim tab.
  */
 export const useClaimTimeLimitsSave = () => {
   const queryClient = useQueryClient();

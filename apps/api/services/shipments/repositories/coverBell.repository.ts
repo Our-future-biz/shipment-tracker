@@ -60,12 +60,17 @@ class CoverBellRepository {
       .orderBy(desc(note.pinned), sql`${note.pinnedAt} DESC NULLS LAST`, desc(note.createdAt));
   }
 
-  /** This user has just opened the shipment's Notes To-Do tab. */
-  async markRead(companyId: string, userId: string, shipmentId: string): Promise<void> {
+  /** This user has just seen these shipments: opened the Notes To-Do tab, or the bell's line. Only the company's live ones are marked. */
+  async markRead(companyId: string, userId: string, shipmentIds: readonly string[]): Promise<void> {
+    const live = await db
+      .select({ id: s.id })
+      .from(s)
+      .where(and(eq(s.companyId, companyId), inArray(s.id, [...shipmentIds]), isNull(s.deletedAt)));
+    if (live.length === 0) return;
     const now = new Date();
     await db
       .insert(read)
-      .values({ companyId, userId, shipmentId, readAt: now })
+      .values(live.map(({ id }) => ({ companyId, userId, shipmentId: id, readAt: now })))
       .onConflictDoUpdate({ target: [read.userId, read.shipmentId], set: { readAt: now, updatedAt: now } });
   }
 }

@@ -8,6 +8,8 @@ import { formatDate, formatDateTime } from "./date";
 export interface ChangedValue {
   field: string;
   now: string;
+  /** Of a link: the name of the company or contact it is now. */
+  name?: string;
 }
 
 /** What was changed meanwhile, when that is why the save was refused; none for any other failure. */
@@ -27,12 +29,15 @@ export const shown = (value: string): string =>
 /**
  * Why a field was not saved. Changed by someone else meanwhile: what it is now, and the value typed here,
  * which the refused save took off the screen (`typed`; "" for a field being emptied). Otherwise the
- * server's own sentence. `labels`: the names of other fields the save was held to.
+ * server's own sentence. `labels`: the names of other fields the save was held to. `words`: a value as the screen
+ * shows it, where that is not as it is stored (a status without its direction).
  */
-export function saveProblem(err: unknown, label: string, typed: string, labels: Record<string, string> = {}): string {
+export function saveProblem(err: unknown, label: string, typed: string, labels: Record<string, string> = {}, words: (value: string) => string = (value) => value): string {
   const changed = changedMeanwhile(err);
   if (changed.length === 0) return `Could not save ${label}: ${apiErrorMessage(err)}`;
-  // An id says nothing to a person: the name shows on the screen, which is read again.
-  const now = changed.map((c) => `${labels[c.field] ?? label} is now ${/Id$/.test(c.field) ? "another one" : shown(c.now)}`).join(", ");
-  return `Someone else changed this shipment meanwhile: ${now}. Your ${label} (${shown(typed)}) was not saved. If it is still right, enter it again.`;
+  // An id says nothing to a person: its name does, else the screen, which is read again.
+  const nowOf = (c: ChangedValue) => (/Id$/.test(c.field) ? (c.name === undefined ? "another one" : shown(c.name)) : shown(words(c.now)));
+  // A link and its name both changed are one change.
+  const now = [...new Set(changed.map((c) => `${labels[c.field] ?? label} is now ${nowOf(c)}`))].join(", ");
+  return `Someone else changed this shipment meanwhile: ${now}. Your ${label} (${shown(words(typed))}) was not saved. If it is still right, enter it again.`;
 }

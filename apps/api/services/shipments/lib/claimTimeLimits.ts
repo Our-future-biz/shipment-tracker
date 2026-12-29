@@ -7,7 +7,7 @@ import { freightKindOf } from "./trackingEvents";
 // the job travels. The numbers below are general practice (Hague-Visby, CMR, CIM, Montreal) - NOT
 // confirmed with the owner's insurer - so the limits are a company setting, switched OFF until a
 // manager confirms the numbers (claim_time_limits, services/claimTimeLimits.service). Switched off
-// nothing here is said: no deadline on the Claims tab and no time-limit tag on Shipments → Managers.
+// nothing here is said: no deadline on the Claim tab and no time-limit tag on Shipments → Managers.
 // Pure; tested in tests/claimTimeLimits.test.ts.
 
 export const CLAIM_MODES: readonly ClaimMode[] = ["sea", "air", "rail", "road"];

@@ -1,4 +1,5 @@
 import { cleanMrn, mrnFormatRefusal, validMrn } from "../../../lib/mrn";
+import { NUMBER_FIELDS } from "./fieldDefaults";
 
 // The text of a write to a shipment or a master job before it is judged: trimmed, and - when it was
 // read off a document - never a blank over what is stored. Pure; the services ask it. (An MRN: one per
@@ -41,9 +42,21 @@ export function shipmentMrn(sent: string, stored = ""): { value: string } | { re
 export interface ChangedValue {
   field: string;
   now: string;
+  /** Of a link (shipperId, customerPicContactId): the name it goes with now, as an id says nothing to a person. */
+  name?: string;
 }
 
 const textOf = (value: unknown): string => (value == null ? "" : String(value).trim());
+
+/** Two texts of a field that are one value: a figure (NUMBER_FIELDS) however it is written, "1.5" and "1.5000". */
+const sameValue = (field: string, a: string, b: string): boolean => a === b || (field in NUMBER_FIELDS && !!a && !!b && Number(a) === Number(b));
+
+/** The name kept beside a link: shipperId's shipper, customerPicContactId's customerPic; undefined for any other field. */
+function nameBeside(field: string, stored: Record<string, unknown>): string | undefined {
+  const names = [field.replace(/Id$/, ""), field.replace(/ContactId$/, "")];
+  const name = names.find((n) => n !== field && n in stored);
+  return name === undefined ? undefined : textOf(stored[name]);
+}
 
 /**
  * The fields of this write that hold another value than the user saw (`expected`: field to value, ""
@@ -61,8 +74,43 @@ export function changedSince(
     if (!(field in written) || !(field in stored)) return [];
     const now = textOf(stored[field]);
     const shown = textOf(shownAs(field, now));
-    if ([now, shown].includes(textOf(saw)) || now === textOf(written[field])) return [];
-    return [{ field, now: shown }];
+    if ([now, shown].some((v) => sameValue(field, v, textOf(saw))) || sameValue(field, now, textOf(written[field]))) return [];
+    const name = nameBeside(field, stored);
+    return [{ field, now: shown, ...(name === undefined ? {} : { name }) }];
+  });
+}
+
+/** A line of a shipment's history, as changedByOthers reads it. */
+interface HistoryLine {
+  field: string;
+  userId: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+}
+
+/**
+ * Of the changed fields, those somebody else had a hand in. The user's own save often moves other fields along (a Trade
+ * Direction the Status, a Sales Number the Sales Person), and their page may not show it yet: a field whose every change
+ * since the value they saw is their own is nobody else's. `history`: the changes of these fields, the newest first; one
+ * it does not explain counts as somebody else's.
+ */
+export function changedByOthers(
+  changed: readonly ChangedValue[],
+  expected: Record<string, string>,
+  history: readonly HistoryLine[],
+  userId: string,
+  shownAs: (field: string, value: string) => string = (_field, value) => value,
+): ChangedValue[] {
+  const text = (field: string, value: string | null) => textOf(shownAs(field, textOf(value)));
+  return changed.filter(({ field, now }) => {
+    let value = now;
+    for (const line of history) {
+      if (line.field !== field) continue;
+      if (line.userId !== userId || !sameValue(field, text(field, line.newValue), value)) return true;
+      value = text(field, line.oldValue);
+      if (sameValue(field, value, text(field, expected[field] ?? ""))) return false;
+    }
+    return true;
   });
 }
 

@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { appUrl } from "../../../lib/appUrl";
 import { businessDay } from "../../../lib/businessDate";
 import type { PublicShipmentStatus, ShipmentCustomerLink } from "../interfaces/interfaces";
-import { LINK_INVALID, customerLinkUrl, hashLinkToken, linkMayOpen, linkOpenUntil, looksLikeLinkToken, newLinkToken, publicStatusOf } from "../lib/customerLink";
+import { LINK_INVALID, LINK_TOO_OFTEN, customerLinkUrl, hashLinkToken, linkAskAllowed, linkMayOpen, linkOpenUntil, looksLikeLinkToken, newLinkToken, publicStatusOf } from "../lib/customerLink";
 import { buildTracking } from "../lib/trackingTimeline";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
@@ -67,11 +67,15 @@ class CustomerLinkService {
     if (!(await shipmentCustomerLinkRepository.revoke(shipmentId, actor.companyID, actor.userID))) throw APIError.notFound("This shipment has no link");
   }
 
-  /** The link that opens for this token today, with its shipment; null for every one that doesn't, alike. */
+  /**
+   * The link that opens for this token today, with its shipment; null for every one that doesn't, alike. A link asked
+   * too often is refused here, before anything else is read, asked or written for it.
+   */
   private async openLink(token: string, now: Date) {
     if (!looksLikeLinkToken(token)) return null;
     const link = await shipmentCustomerLinkRepository.liveByHash(hashLinkToken(token));
     if (!link) return null;
+    if (!linkAskAllowed(link.id)) throw APIError.resourceExhausted(LINK_TOO_OFTEN);
     const shipment = await shipmentRepository.getByIdForCompany(link.shipmentId, link.companyId);
     if (!shipment || !linkMayOpen(shipment, businessDay(now))) return null;
     return { link, shipment };

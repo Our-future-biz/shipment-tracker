@@ -240,9 +240,9 @@ interface ShipmentUpdateRequest {
   expectedCommercialInvoices?: CommercialInvoiceLine[] & MaxLen<500>;
 
   /**
-   * The values the user saw when they chose what to write (a document's review): field name to value, ""
-   * for an empty one. Only fields this request sends are asked about. When one holds another value by now
-   * nothing is saved: code aborted, details { changed: [{ field, now }] }. Not stored.
+   * The values the user saw when they chose what to write (a field they opened, a document's review): field name to
+   * value, "" for an empty one. Only fields this request sends are asked about. When somebody else gave one another
+   * value since, nothing is saved: code aborted, details { changed: [{ field, now, name? }] }. Not stored.
    */
   expected?: Record<string, string>;
   /** The values were read off a document: a blank one is left out, so it never clears what is stored. Not stored. */

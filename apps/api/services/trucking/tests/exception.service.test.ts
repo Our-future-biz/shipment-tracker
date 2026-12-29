@@ -399,7 +399,7 @@ describe("exceptions", () => {
     await expect(exceptionService.decide(manager, e.id, decide("CLAIM_HAULIER", { amount: 2500, currency: "CZK" }))).rejects.toMatchObject({
       code: "failed_precondition",
       message:
-        "Bravo Trans did not come and its trip LCZ2026000001 is cancelled: it sends no invoice a claim could be taken off. Raise the claim against Bravo Trans by hand in the job's Claims tab (Claim on costs), and choose another decision here",
+        "Bravo Trans did not come and its trip LCZ2026000001 is cancelled: it sends no invoice a claim could be taken off. Raise the claim against Bravo Trans by hand in the job's Claim tab (Claim on costs), and choose another decision here",
     });
     expect(store.exceptions[0]).toMatchObject({ decision: "PENDING", claimTargetId: null, claimHaulierCustomerId: null });
     expect(outboxOf("claim")).toEqual([]);

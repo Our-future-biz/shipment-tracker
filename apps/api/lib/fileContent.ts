@@ -37,3 +37,9 @@ export function writeNotFound(resp: ServerResponse): void {
   resp.writeHead(404, { "Content-Type": "text/plain" });
   resp.end("Not found");
 }
+
+/** A plain sentence for a person whose browser opened the address directly. */
+export function writeTooManyRequests(resp: ServerResponse, message: string): void {
+  resp.writeHead(429, { "Content-Type": "text/plain; charset=utf-8" });
+  resp.end(message);
+}

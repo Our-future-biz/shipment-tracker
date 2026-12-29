@@ -234,6 +234,7 @@ beforeEach(() => {
   vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(cargoItemRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(cargoDimensionRepository.listByShipmentId).mockResolvedValue([]);
+  vi.mocked(shipmentAuditRepository.listByShipmentId).mockResolvedValue([]);
   vi.mocked(warehouse._internalPickupPlates).mockResolvedValue({ jobs: [] });
   vi.mocked(trucking._internalTruckingJobConsignments).mockResolvedValue({ consignments: [] });
   salesQuoteGet.mockResolvedValue(quote());
@@ -1469,6 +1470,28 @@ describe("a customs save from an old page (CU30 #58)", () => {
     await expect(save({ customsProcedure: "IM4" }, { customsProcedure: "T1", customsOffice: "" })).rejects.toMatchObject({
       details: { changed: [{ field: "customsOffice", now: "CZ100000 Celní úřad v Brně, Brno" }] },
     });
+  });
+});
+
+describe("an ordinary field two people change", () => {
+  const save = (data: Record<string, unknown>, extras: Record<string, unknown>, role: string | undefined = "manager") =>
+    shipmentService.update(SHIPMENT, COMPANY, data as never, USER, role, undefined, undefined, extras as never);
+  const history = (...lines: { field: string; userId: string; oldValue: string; newValue: string }[]) =>
+    vi.mocked(shipmentAuditRepository.listByShipmentId).mockResolvedValue(lines as never);
+
+  it("refuses the second save and says what the field is now", async () => {
+    stored.set(SHIPMENT, row({ vessel: "COLLEAGUE" }));
+    history({ field: "vessel", userId: "colleague", oldValue: "OLD", newValue: "COLLEAGUE" });
+    await expect(save({ vessel: "MINE" }, { expected: { vessel: "OLD" } })).rejects.toMatchObject({ code: "aborted", details: { changed: [{ field: "vessel", now: "COLLEAGUE" }] } });
+    expect(stored.get(SHIPMENT)).toMatchObject({ vessel: "COLLEAGUE" });
+  });
+
+  it("takes a field the person's own earlier save moved along, but not over a document reading", async () => {
+    stored.set(SHIPMENT, row({ vessel: "MOVED" }));
+    history({ field: "vessel", userId: USER, oldValue: "OLD", newValue: "MOVED" });
+    await expect(save({ vessel: "MINE" }, { expected: { vessel: "OLD" }, fromReading: true })).rejects.toMatchObject({ code: "aborted" });
+    await save({ vessel: "MINE" }, { expected: { vessel: "OLD" } });
+    expect(stored.get(SHIPMENT)).toMatchObject({ vessel: "MINE" });
   });
 });
 
@@ -3899,8 +3922,9 @@ describe("step 6: the B/L dates, the cancel reason and the users' ids", () => {
     await expect(update({ ...cancel, invoicingStatus: "Not Invoiced" }, "user")).rejects.toMatchObject({ code: "permission_denied", message: "This shipment is invoiced: only a manager can cancel it" });
     open("");
     await expect(update({ ...cancel, invoicingStatus: "Invoiced" }, "user")).rejects.toMatchObject({ code: "permission_denied" });
-    // An open invoice: a user may not take the status off Invoiced, a manager may.
+    // An open invoice of some charges: a user may not take the status off Invoiced, a manager may.
     open("Invoiced");
+    vi.mocked(invoicing._internalChargeCount).mockResolvedValue({ invoiced: 1, total: 2 });
     vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 1 });
     await expect(update({ invoicingStatus: "Not Invoiced" }, "user")).rejects.toMatchObject({
       code: "permission_denied",
@@ -3912,8 +3936,41 @@ describe("step 6: the B/L dates, the cancel reason and the users' ids", () => {
     // Marked by hand with no invoice: a user may still correct it.
     open("Invoiced");
     vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 0 });
+    vi.mocked(invoicing._internalChargeCount).mockResolvedValue({ invoiced: 0, total: 2 });
     await update({ invoicingStatus: "Not Invoiced" }, "user");
     expect(stored.get(SHIPMENT)).toMatchObject({ invoicingStatus: "Not Invoiced" });
+  });
+
+  // SH31-2414: a manager's Not Invoiced stayed on a job whose every charge was on an open invoice.
+  it("keeps Invoiced for everybody while all the charges are on an open invoice, but not from the app's own writes", async () => {
+    const invoiced = () => stored.set(SHIPMENT, row({ status: "Billed [IMP]", invoicingStatus: "Invoiced", personInCharge: "", holidayCover: "" }));
+    vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 1 });
+    for (const role of ["user", "manager", "admin", "superadmin"]) {
+      invoiced();
+      await expect(update({ invoicingStatus: "Not Invoiced" }, role)).rejects.toMatchObject({
+        code: "failed_precondition",
+        message: "All charges of this shipment are on an open invoice: its Invoicing Status stays Invoiced. Credit the invoice first",
+      });
+    }
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // The follow-up of a credit note is the app's write: Invoicing has judged it.
+    vi.mocked(invoicing._internalChargeCount).mockClear();
+    await update({ invoicingStatus: "Not Invoiced" });
+    expect(stored.get(SHIPMENT)).toMatchObject({ invoicingStatus: "Not Invoiced" });
+    expect(invoicing._internalChargeCount).not.toHaveBeenCalled();
+  });
+
+  it("refuses to take Invoicing Status off Invoiced, a manager's too, when Invoicing can't say what is invoiced", async () => {
+    stored.set(SHIPMENT, row({ status: "Billed [IMP]", invoicingStatus: "Invoiced", personInCharge: "", holidayCover: "" }));
+    vi.mocked(invoicing._internalChargeCount).mockRejectedValue(new Error("invoicing is down"));
+    await expect(update({ invoicingStatus: "Not Invoiced" }, "manager")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Whether all charges of this shipment are invoiced could not be checked, so its Invoicing Status was not changed: try again in a moment",
+    });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // Any other edit does not ask.
+    await update({ pol: "Hamburg" }, "manager");
+    expect(stored.get(SHIPMENT)).toMatchObject({ pol: "Hamburg" });
   });
 
   // Mock test council n36.

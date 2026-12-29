@@ -485,6 +485,15 @@ describe("a person searched by the name the grid shows (mock council S7-5)", () 
     expect(chosenTyped.sql).not.toContain("holiday_cover");
   });
 
+  it("finds a shipment by its quote whatever letters either reference is written with (SH31-6245)", () => {
+    const { sql: text, params } = sent(searchMatch(COMPANY, "qczfcl20261228002"));
+    expect(text).toMatch(/regexp_replace\(btrim\("shipment"\."sales_number"\), \$\d+, \$\d+\) LIKE \$\d+/);
+    expect(params).toContain("QCZ20261228002%");
+    // Another column chosen, or another word: not asked.
+    expect(sent(searchMatch(COMPANY, "qczfcl20261228002", ["pol"])).params).not.toContain("QCZ20261228002%");
+    expect(sent(searchMatch(COMPANY, "qczfcl20261228002", ["salesNumber"])).params).toContain("QCZ20261228002%");
+  });
+
   it("looks for a container's number typed with its dash without it too (MJ30-2802)", () => {
     const { params } = sent(searchMatch(COMPANY, "TESU206152-7"));
     expect(params).toContain(storedPattern("tesu206152-7"));

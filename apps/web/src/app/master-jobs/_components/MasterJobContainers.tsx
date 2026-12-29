@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { tabOutOfList } from "@/lib/tabOutOfList";
 import { Button, Input, Select, Tooltip, type InputRef } from "antd";
@@ -10,7 +10,8 @@ import { ContainerOutlined, PlusOutlined, WarningOutlined } from "@ant-design/ic
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { CHECK_DIGIT_HINT, CONTAINER_NUMBER_EXAMPLE, CONTAINER_NUMBER_HINT, containerType, containerTypeOptions } from "@/lib/cargo";
 import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, normalizeContainerNumber } from "@/lib/container";
-import type { MasterJobContainerLine, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
+import { containerDifferenceText, differencesOf } from "@/lib/containerDifferences";
+import type { MasterJobContainerDifference, MasterJobContainerLine, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { isCancelled } from "@/lib/enums";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
@@ -28,6 +29,8 @@ interface MasterJobContainersProps {
   fromShipments?: boolean;
   containers: MasterJobContainerLine[];
   shipments: MasterJobShipmentItem[];
+  /** Where a container is not the same on the shipment it was given to: shown under it, nothing is changed by it. */
+  differences: readonly MasterJobContainerDifference[];
   onSave: (save: ContainersSave) => Promise<unknown>;
 }
 
@@ -53,7 +56,7 @@ export function MasterJobContainers(props: MasterJobContainersProps) {
 // The containers on the master BL, each assigned to the houses whose cargo it
 // carries. Edited as one list and saved together; a save copies every house's
 // assigned containers onto that house.
-function ContainersCard({ id, fromShipments, containers, shipments, onSave }: MasterJobContainersProps) {
+function ContainersCard({ id, fromShipments, containers, shipments, differences, onSave }: MasterJobContainersProps) {
   const message = useMessages();
   // Column widths the user dragged, kept per user in this browser, as on the Shipments grid.
   const { user } = useAuth();
@@ -232,9 +235,11 @@ function ContainersCard({ id, fromShipments, containers, shipments, onSave }: Ma
                 const problem = numberProblem(c);
                 const checkDigitOk = containerCheckDigitOk(c.containerNumber);
                 const locked = openKey !== key && !!c.containerNumber.trim() && !problem && !needsShipment(c);
+                // As the server has it: the row's number may be typed anew here.
+                const differs = c.was ? differencesOf(differences, c.was.containerNumber) : [];
                 return (
+                <Fragment key={key}>
                 <tr
-                  key={key}
                   {...(locked ? {} : { [OPEN_ROW_ATTR]: "" })}
                   // The field double-clicked takes the cursor.
                   onDoubleClick={locked ? (e) => open(key, e) : undefined}
@@ -242,7 +247,7 @@ function ContainersCard({ id, fromShipments, containers, shipments, onSave }: Ma
                   onFocus={locked ? undefined : () => openKey !== key && open(key)}
                   onKeyDown={locked ? openOnKey((e) => open(key, e)) : lockOnEnter(close)}
                   title={locked ? "Double-click to edit (Enter or F2 in a field)" : undefined}
-                  className={`${i < draft.length - 1 ? "border-b border-slate-100" : ""} ${locked ? LOCKED_ROW : ""}`}
+                  className={`${i < draft.length - 1 && differs.length === 0 ? "border-b border-slate-100" : ""} ${locked ? LOCKED_ROW : ""}`}
                 >
                   <td className={TD}>
                     {locked ? (
@@ -349,6 +354,14 @@ function ContainersCard({ id, fromShipments, containers, shipments, onSave }: Ma
                     />
                   </td>
                 </tr>
+                {differs.length > 0 && (
+                  <tr className={i < draft.length - 1 ? "border-b border-slate-100" : ""}>
+                    <td colSpan={5} className="px-4 pb-1.5 text-[12px] text-amber-700 break-words">
+                      Different on the shipment - {differs.map((d) => containerDifferenceText(d)).join("; ")}
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
                 );
               })}
             </tbody>

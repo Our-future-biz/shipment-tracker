@@ -56,11 +56,26 @@ describe("the bell's line of a shipment the person now covers", () => {
     const read = new Date(AT.getTime() + 60_000);
     expect(coverNotices([change({ readAt: read })], open("s1", "Call the depot"), ME, NAMES)).toEqual([]);
     const later = new Date(read.getTime() + 60_000);
-    expect(coverNotices([change({ readAt: read, changedAt: later, field: "personInCharge" })], open("s1", "Call the depot"), ME, NAMES)).toMatchObject([{ role: "Handled By" }]);
+    expect(coverNotices([change({ readAt: read, changedAt: later, field: "personInCharge", personInCharge: ME.email })], open("s1", "Call the depot"), ME, NAMES)).toMatchObject([{ role: "Handled By" }]);
   });
 
-  it("goes once the to-dos are finished, or when the person no longer covers it", () => {
-    expect(coverNotices([change()], [], ME, NAMES)).toEqual([]);
+  // SH31-4118: a shipment handed over with nothing to do was told to nobody.
+  it("tells of one with no to-dos too: which job, which role and who handed it over", () => {
+    expect(coverNotices([change()], [], ME, NAMES)).toEqual([
+      { shipmentId: "s1", jobNumber: "CZFCL00000101", role: "Holiday Cover", by: "jan@firma.cz", at: AT.toISOString(), openCount: 0, titles: [] },
+    ]);
+    expect(coverNotices([change({ readAt: AT })], [], ME, NAMES)).toEqual([]);
+    expect(coverNotices([change({ userId: ME.userId })], [], ME, NAMES)).toEqual([]);
+  });
+
+  it("names a role they still have, not the later one taken off them again", () => {
+    const later = new Date(AT.getTime() + 60_000);
+    const both = [change({ field: "personInCharge" }), change({ changedAt: later })].map((r) => ({ ...r, personInCharge: ME.email, holidayCover: "" }));
+    expect(coverNotices(both, [], ME, NAMES)).toMatchObject([{ role: "Handled By", at: AT.toISOString() }]);
+  });
+
+  it("goes when the person no longer covers it", () => {
+    expect(coverNotices([change({ holidayCover: "ana@firma.cz" })], [], ME, NAMES)).toEqual([]);
     expect(coverNotices([change({ holidayCover: "ana@firma.cz" })], open("s1", "Call the depot"), ME, NAMES)).toEqual([]);
   });
 

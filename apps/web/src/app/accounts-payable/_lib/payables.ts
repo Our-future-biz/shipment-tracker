@@ -523,7 +523,7 @@ export function paidDayProblem(day: string, today: string, invoice: Pick<Payable
 
 // ── Raise a claim (build step 5, D15) ──
 
-/** A job a claim on the invoice can be raised on: a claim belongs to one shipment, as on the job's Claims tab. */
+/** A job a claim on the invoice can be raised on: a claim belongs to one shipment, as on the job's Claim tab. */
 export interface ClaimJob {
   shipmentId: string;
   jobNumber: string;
@@ -531,7 +531,7 @@ export interface ClaimJob {
 
 /**
  * Whether the drawer offers Raise a claim, and why it can't be used now ("" when it can). Anyone may raise one, as
- * on the job's Claims tab; a refused invoice is off the jobs (D12), so there is nothing left to dispute. The jobs come
+ * on the job's Claim tab; a refused invoice is off the jobs (D12), so there is nothing left to dispute. The jobs come
  * from the server: its lines' shipments, and for a master job's line the shipments of that master job.
  */
 export function raiseClaimState(i: Pick<PayableInvoice, "status" | "claimJobs">): ActionState {
@@ -546,7 +546,7 @@ export function claimStart(i: Pick<PayableInvoice, "id" | "vendor" | "supplier" 
   const currency = i.currency || i.amounts[0]?.currency || "";
   return {
     values: { supplierInvoiceId: i.id, supplier, invoiceNumber: i.invoiceNumber, claimCurrency: currency },
-    // The dialog's invoice select names it as the job's Claims tab does: "Supplier · number".
+    // The dialog's invoice select names it as the job's Claim tab does: "Supplier · number".
     option: { value: i.id, label: [supplier, i.invoiceNumber].filter(Boolean).join(" · ") || "Supplier invoice", vendor: supplier, invoiceNumber: i.invoiceNumber, currency },
   };
 }

@@ -33,6 +33,8 @@ const OWN_LABELS: Record<string, string> = {
   [CLAIM_HISTORY.created]: "Claim added",
   [CLAIM_HISTORY.status]: "Claim status",
   [CLAIM_HISTORY.owner]: "Claim owner",
+  [CLAIM_HISTORY.changed]: "Claim changed",
+  [CLAIM_HISTORY.fromTrucking]: "Added to the claim from Trucking",
   [CLAIM_HISTORY.lateNotice]: "Late notice: the insurer knows",
   [CLAIM_HISTORY.deleted]: "Claim deleted",
   [HAND_OVER_FIELD]: "Handed over by a manager",
@@ -111,7 +113,8 @@ export const absenceCoverSaves = (rows: readonly HistoryRowRead[]): ReadonlySet<
  * A row of a save of the Holiday Cover's job (`coverSaves`, absenceCoverSaves) is named as that job.
  */
 export function historyEntry(row: HistoryRowRead, who: ReadonlyMap<string, { name: string; email: string }> | null, coverSaves: ReadonlySet<string> = new Set()): ShipmentHistoryEntry {
-  const oldValue = historyValue(row.oldValue);
+  // The id of the Trucking exception is kept there, so it is added once: nothing to read.
+  const oldValue = historyValue(row.field === CLAIM_HISTORY.fromTrucking ? null : row.oldValue);
   const newValue = historyValue(row.newValue);
   const person = coverSaves.has(saveOf(row)) ? { name: ABSENCE_COVER_ACTOR, email: "" } : who ? (who.get(row.userId) ?? { name: FORMER_USER, email: "" }) : undefined;
   return {

@@ -40,13 +40,24 @@ describe("with the claim time limits on", () => {
     expect(tags(friday, facts([raised]), "2026-11-21")).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: notify the carrier by 23.11.`]);
     // Delivered Thursday the 19th: notice by Sunday the 22nd - URGENT on the Friday, its working day before.
     const thursday = job({ actualDeliveryDate: "2026-11-19" });
-    expect(tags(thursday, facts([raised]), "2026-11-20")).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: notify the carrier by 22.11.`]);
-    expect(tags(thursday, facts([raised]), "2026-11-19")).toEqual([`attention ${CLAIM_RANK.notNotified} claim Cargo claim: carrier not notified · notice by 22.11.`]);
+    expect(tags(thursday, facts([raised]), "2026-11-20")).toEqual([`URGENT ${CLAIM_RANK.noticeUrgent} claim Cargo claim: notify the carrier by 22.11. (Sunday)`]);
+    expect(tags(thursday, facts([raised]), "2026-11-19")).toEqual([`attention ${CLAIM_RANK.notNotified} claim Cargo claim: carrier not notified · notice by 22.11. (Sunday)`]);
     // The company's day off is no working day: delivered Wednesday the 18th, notice by Saturday the 21st -
     // with Friday the 20th off, Thursday is its working day before.
     const wednesday = job({ actualDeliveryDate: "2026-11-18" });
     expect(claimSignals(wednesday, facts([claim()]), "2026-11-19", ["2026-11-20"]).map((s) => s.urgent)).toEqual([true]);
     expect(claimSignals(wednesday, facts([claim()]), "2026-11-19").map((s) => s.urgent)).toEqual([false]);
+  });
+
+  // System-31 fault 48: the deadline stays the calendar day; that nobody takes a notice then is said.
+  it("says when the deadline is no working day - a weekend, a public holiday or the company's own day off - and what to do", () => {
+    const said = (day: string, today: string, holidays: string[] = []) => claimSignals(job({ actualDeliveryDate: day }), facts([claim()]), today, holidays).map((s) => [s.text, s.title]);
+    expect(said("2026-11-18", "2026-11-18")).toEqual([["Cargo claim: carrier not notified · notice by 21.11. (Saturday)", "Not a working day: notify the carrier before it"]]);
+    expect(said("2026-11-14", "2026-11-16")).toEqual([["Cargo claim: notify the carrier by 17.11. (public holiday)", "Not a working day: notify the carrier before it"]]);
+    expect(said("2026-11-16", "2026-11-18", ["2026-11-19"])).toEqual([["Cargo claim: notify the carrier by 19.11. (public holiday)", "Not a working day: notify the carrier before it"]]);
+    expect(said("2026-11-16", "2026-11-18")).toEqual([["Cargo claim: notify the carrier by 19.11.", undefined]]);
+    // Too late to do it before: the day is still named.
+    expect(said("2026-11-18", "2026-11-23")).toEqual([["Cargo claim: carrier not notified, notice deadline 21.11. (Saturday) passed", undefined]]);
   });
 
   it("counts from the ATA when there is no delivery, and says no deadline when there is neither", () => {
@@ -60,7 +71,7 @@ describe("with the claim time limits on", () => {
     const notified = claim({ noticeDate: "2025-11-17", status: "with_insurer" });
     // Delivered 16.11.2025: time-barred 16.11.2026.
     const old = (deliveredOn: string) => job({ actualDeliveryDate: deliveredOn });
-    expect(tags(old("2026-01-10"), facts([notified]))).toEqual([`attention ${CLAIM_RANK.suitAhead} claim Cargo claim: suit time bar 10.01.2027 · 53 days left`]);
+    expect(tags(old("2026-01-10"), facts([notified]))).toEqual([`attention ${CLAIM_RANK.suitAhead} claim Cargo claim: suit time bar 10.01.2027 (Sunday) · 53 days left`]);
     expect(tags(old("2025-12-10"), facts([notified]))).toEqual([`URGENT ${CLAIM_RANK.suitUrgent} claim Cargo claim: suit time bar 10.12.2026 · 22 days left`]);
     expect(tags(old("2025-11-16"), facts([notified]))).toEqual([`URGENT ${CLAIM_RANK.suitUrgent} claim Cargo claim: suit time-barred since 16.11.2026`]);
     // Far off and notified: nothing of the limits - only how long it has stood, once that is long.

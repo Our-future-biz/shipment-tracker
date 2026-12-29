@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SALES_REFERENCE_PATTERN, baseReference, formatReference, isSalesReference, nextRevision, nextSequence, nextVariant, plainSalesReference, quoteThreadOf, revisionRoot, salesPrefix, salesReferenceFor, salesReferenceLetters, sameSalesReference } from "../salesReference";
+import { SALES_REFERENCE_PATTERN, baseReference, formatReference, isSalesReference, nextRevision, nextSequence, nextVariant, plainReferenceSearched, plainSalesReference, quoteThreadOf, revisionRoot, salesPrefix, salesReferenceFor, salesReferenceLetters, sameSalesReference } from "../salesReference";
 
 describe("isSalesReference", () => {
   it("accepts a quote reference and its variants", () => {
@@ -213,6 +213,10 @@ describe("a quote's letters (its Freight Mode)", () => {
     expect(plainSalesReference("QCZROAD20261109012-3")).toBe("QCZ20261109012-3");
     expect(sameSalesReference("QCZ20261109001", "QCZFCL20261109001")).toBe(true);
     expect(sameSalesReference("QCZ20261109001", "QCZFCL20261109002")).toBe(false);
+    // Typed in a search, in any case and while still being typed; no other word.
+    expect(plainReferenceSearched("qczlcl20261109001-2")).toBe("QCZ20261109001-2");
+    expect(plainReferenceSearched("QCZ2026110900")).toBe("QCZ2026110900");
+    for (const word of ["qczlcl", "czlcl00000023", "praha"]) expect(plainReferenceSearched(word)).toBeNull();
   });
 
   it("count no number of their own: the day, variants and revisions are counted across them", () => {

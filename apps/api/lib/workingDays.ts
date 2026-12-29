@@ -103,6 +103,12 @@ export function isWorkingDay(date: string, extraHolidays: readonly string[] = []
   return !isWeekend(date) && !isCzechHoliday(date) && !extraHolidays.includes(date);
 }
 
+/** Why a day is no working day (isWorkingDay), in a word or two; null for a working day. */
+export function dayOffWord(date: string, extraHolidays: readonly string[] = []): string | null {
+  if (isWeekend(date)) return weekday(date) === 6 ? "Saturday" : "Sunday";
+  return isWorkingDay(date, extraHolidays) ? null : "public holiday";
+}
+
 /** The first working day after `date`. */
 export function nextWorkingDay(date: string, extraHolidays: readonly string[] = []): string {
   let d = addDays(date, 1);
