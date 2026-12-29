@@ -35,7 +35,8 @@ export function transitProblem(sea: number | null, hub: number | null): string |
 }
 
 /**
- * The transit days after Days at sea is changed: emptied, Days to the hub goes too - it counts from the
- * arrival, and its field is greyed out then, so a figure left in it could be neither seen nor changed (COL-1893).
+ * The transit days as the dialog shows and saves them: with Days at sea empty, Days to the hub is empty too - it
+ * counts from the arrival, and its field is greyed out then, so a figure left in it could be neither seen nor
+ * changed (COL-1893). The dialog keeps the hub days typed last, so they are back once there are days at sea again.
  */
 export const afterSeaDays = (sea: number | null, hub: number | null): { sea: number | null; hub: number | null } => ({ sea, hub: sea === null ? null : hub });

@@ -397,49 +397,52 @@ export function SailingShipmentsTab({
                     onChange={(e) => setTicked((prev) => (e.target.checked ? [...prev, s.id] : prev.filter((id) => id !== s.id)))}
                   />
                 </td>
-                <td className={`${TD} truncate`}>
-                  <Link href={`/shipments/${s.id}`} className={`${REF} ${LINK} font-semibold`}>
-                    {s.jobNumber}
-                  </Link>
-                  {/* Manifest ready, or what it still lacks (Owl Council 2, L12) - for the counted shipments in the box. */}
-                  {manifestOf.has(s.jobNumber) && (
-                    <Tooltip title={manifestOf.get(s.jobNumber)!.length ? `Manifest: missing ${manifestOf.get(s.jobNumber)!.join(", ")}` : "Manifest ready: House B/L, parties, cargo, HS code, prepaid / collect and figures are there"}>
-                      <span
-                        className={`ml-1.5 rounded px-1 py-0.5 text-[10px] font-semibold ${manifestOf.get(s.jobNumber)!.length ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
-                        role="note"
-                      >
-                        {manifestOf.get(s.jobNumber)!.length ? `manifest: ${manifestOf.get(s.jobNumber)!.length} missing` : "manifest ready"}
-                      </span>
-                    </Tooltip>
-                  )}
-                  {differs && (
-                    <Tooltip title={differs}>
-                      <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-700" role="note" aria-label={`Differs from the sailing: ${differs}`}>
-                        differs
-                      </span>
-                    </Tooltip>
-                  )}
+                <td className={TD}>
+                  {/* The marks wrap under the number, never cut: "DG since linked" is one to be seen. */}
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                    <Link href={`/shipments/${s.id}`} className={`${REF} ${LINK} font-semibold`}>
+                      {s.jobNumber}
+                    </Link>
+                    {/* Manifest ready, or what it still lacks (Owl Council 2, L12) - for the counted shipments in the box. */}
+                    {manifestOf.has(s.jobNumber) && (
+                      <Tooltip title={manifestOf.get(s.jobNumber)!.length ? `Manifest: missing ${manifestOf.get(s.jobNumber)!.join(", ")}` : "Manifest ready: House B/L, parties, cargo, HS code, prepaid / collect and figures are there"}>
+                        <span
+                          className={`rounded px-1 py-0.5 text-[10px] font-semibold ${manifestOf.get(s.jobNumber)!.length ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
+                          role="note"
+                        >
+                          {manifestOf.get(s.jobNumber)!.length ? `manifest: ${manifestOf.get(s.jobNumber)!.length} missing` : "manifest ready"}
+                        </span>
+                      </Tooltip>
+                    )}
+                    {differs && (
+                      <Tooltip title={differs}>
+                        <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-700" role="note" aria-label={`Differs from the sailing: ${differs}`}>
+                          differs
+                        </span>
+                      </Tooltip>
+                    )}
+                    {/* Dangerous goods now, and not on the day it was linked (Owl Council 2, C10): the box was planned without it. */}
+                    {part?.dangerousSinceLinked && (
+                      <Tooltip title="Dangerous goods now, but not on the day it was linked. Check that the box and the service take it.">
+                        <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-semibold text-red-700" role="note" aria-label="Dangerous goods declared after it was linked">
+                          DG since linked
+                        </span>
+                      </Tooltip>
+                    )}
+                    {/* Linked after the sailing was closed for cargo: the reason given then (Council Outlay 14, C3). */}
+                    {part?.lateReason && (
+                      <Tooltip title={`Linked after the sailing was closed for cargo: ${part.lateReason}`}>
+                        <span className="rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-600" role="note" aria-label={`Linked late: ${part.lateReason}`}>
+                          late
+                        </span>
+                      </Tooltip>
+                    )}
+                  </div>
                   {/* Its cargo is not what it was on the day it was linked (Council Outlay 14, C4): more is amber, less is quiet. */}
                   {sinceLinkedWords(part?.sinceLinked) && (
                     <span className={`block text-[11px] font-medium ${(part!.sinceLinked!.weightKg > 0 || part!.sinceLinked!.volumeCbm > 0) ? "text-amber-700" : "text-slate-500"}`} role="note">
                       {sinceLinkedWords(part?.sinceLinked)}
                     </span>
-                  )}
-                  {/* Dangerous goods now, and not on the day it was linked (Owl Council 2, C10): the box was planned without it. */}
-                  {part?.dangerousSinceLinked && (
-                    <Tooltip title="Dangerous goods now, but not on the day it was linked. Check that the box and the service take it.">
-                      <span className="ml-1.5 rounded bg-red-100 px-1 py-0.5 text-[10px] font-semibold text-red-700" role="note" aria-label="Dangerous goods declared after it was linked">
-                        DG since linked
-                      </span>
-                    </Tooltip>
-                  )}
-                  {/* Linked after the sailing was closed for cargo: the reason given then (Council Outlay 14, C3). */}
-                  {part?.lateReason && (
-                    <Tooltip title={`Linked after the sailing was closed for cargo: ${part.lateReason}`}>
-                      <span className="ml-1.5 rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-600" role="note" aria-label={`Linked late: ${part.lateReason}`}>
-                        late
-                      </span>
-                    </Tooltip>
                   )}
                 </td>
                 <td className={`${TD} truncate`}>{cell(s.customer)}</td>

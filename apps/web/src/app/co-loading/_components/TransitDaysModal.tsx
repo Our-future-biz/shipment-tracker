@@ -26,23 +26,20 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
   const message = useMessages();
   const focus = useFocusOnOpen<GetRef<typeof InputNumber>>();
   const [sea, setSea] = useState<number | null>(service.transitDays);
-  const [hub, setHub] = useState<number | null>(service.hubDays);
+  const [hubTyped, setHubTyped] = useState<number | null>(service.hubDays);
   useEffect(() => {
     if (!open) return;
     setSea(service.transitDays);
-    setHub(service.hubDays);
+    setHubTyped(service.hubDays);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // Emptying Days at sea empties Days to the hub too: its field is greyed out then (COL-1893). The figure is
+  // kept aside, so retyping the days at sea - which empties them on the way - brings it back.
+  const { hub } = afterSeaDays(sea, hubTyped);
   const unchanged = sea === service.transitDays && hub === service.hubDays;
   // Out of range is said, never changed to the limit (COL-2599).
   const problem = transitProblem(sea, hub);
-  // Emptying Days at sea empties Days to the hub too: its field is greyed out then (COL-1893).
-  const handleSea = (value: number | null) => {
-    const next = afterSeaDays(value, hub);
-    setSea(next.sea);
-    setHub(next.hub);
-  };
 
   const handleSave = async () => {
     try {
@@ -76,12 +73,12 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
         <div className="flex flex-wrap gap-4">
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days at sea</span>
-            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={handleSea} className="!w-full" />
+            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={setSea} className="!w-full" />
             <span className={HINT}>Departure to the port of discharge</span>
           </label>
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days to the hub</span>
-            <DecimalInput aria-label="Days to the hub" controls={false} placeholder="not known" value={hub} onChange={setHub} className="!w-full" disabled={sea === null} />
+            <DecimalInput aria-label="Days to the hub" controls={false} placeholder="not known" value={hub} onChange={setHubTyped} className="!w-full" disabled={sea === null} />
             {/* Calendar days, as every service's figure has meant; a hub day on a weekend or a holiday moves to the next working day (Test Council S2-09, Review money minor 7). */}
             <span className={HINT}>Port of discharge to available at the hub; a weekend or holiday moves it to the next working day</span>
           </label>

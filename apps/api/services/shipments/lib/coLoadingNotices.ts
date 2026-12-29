@@ -45,9 +45,9 @@ export interface NoticeRow {
   told: { at: string; byName: string; channel: string } | null;
 }
 
-/** The latest notice of a shipment made at or after `since`: telling counts only once the thing has happened. */
-const toldSince = (notices: readonly ToldNotice[], shipmentId: string, since: Date): NoticeRow["told"] => {
-  const found = notices.filter((n) => n.shipmentId === shipmentId && n.toldAt.getTime() >= since.getTime()).sort((a, b) => b.toldAt.getTime() - a.toldAt.getTime())[0];
+/** The latest - or the first - notice of a shipment made at or after `since`: telling counts only once the thing has happened. */
+const toldSince = (notices: readonly ToldNotice[], shipmentId: string, since: Date, which: "latest" | "first"): NoticeRow["told"] => {
+  const found = notices.filter((n) => n.shipmentId === shipmentId && n.toldAt.getTime() >= since.getTime()).sort((a, b) => (which === "latest" ? b.toldAt.getTime() - a.toldAt.getTime() : a.toldAt.getTime() - b.toldAt.getTime()))[0];
   return found ? { at: found.toldAt.toISOString(), byName: found.toldByName, channel: found.channel } : null;
 };
 
@@ -60,13 +60,17 @@ const toldSince = (notices: readonly ToldNotice[], shipmentId: string, since: Da
 export function sailedRows(links: readonly NoticeLink[], notices: readonly ToldNotice[], cancelledStatus: string): NoticeRow[] {
   return links
     .filter((l) => l.removedAt === null && l.status !== cancelledStatus && (l.loadState ?? "loaded") === "loaded")
-    .map((l) => ({ shipmentId: l.shipmentId, jobNumber: l.jobNumber, customer: l.customer, told: toldSince(notices, l.shipmentId, l.linkedAt) }))
+    .map((l) => ({ shipmentId: l.shipmentId, jobNumber: l.jobNumber, customer: l.customer, told: toldSince(notices, l.shipmentId, l.linkedAt, "latest") }))
     .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
 }
 
 /**
  * The shipments moved on from this sailing to another, each once - by its last move - with who told
  * its customer since that move. The last moved first. One that is back on this sailing is left out.
+ *
+ * The first notice since the move, not the latest: a move is recorded as told once (record), so a later
+ * one is about a later move, from the sailing it went to. A customer told only of the later move counts
+ * as told here too: they know where the cargo is now.
  */
 export function rolledRows(links: readonly NoticeLink[], notices: readonly ToldNotice[], cancelledStatus: string): NoticeRow[] {
   // A shipment that came back and is on this sailing now was not rolled from it: it sails with it.
@@ -86,7 +90,7 @@ export function rolledRows(links: readonly NoticeLink[], notices: readonly ToldN
       movedTo: l.movedTo,
       reason: l.removedNote,
       movedAt: l.removedAt!.toISOString(),
-      told: toldSince(notices, l.shipmentId, l.removedAt!),
+      told: toldSince(notices, l.shipmentId, l.removedAt!, "first"),
     }));
 }
 

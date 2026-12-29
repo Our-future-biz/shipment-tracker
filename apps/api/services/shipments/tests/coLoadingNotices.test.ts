@@ -53,6 +53,21 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     expect(rows[1]!.told?.byName).toBe("Jana");
   });
 
+  it("keeps who told of a move when the shipment is moved on again and told of that too", () => {
+    const first = link("1", { removedAt: at("2026-11-21T08:00:00Z"), removedReason: "moved", movedTo: "WEEK 52" });
+    const second = link("1", { linkedAt: at("2026-11-21T08:00:00Z"), removedAt: at("2026-11-23T08:00:00Z"), removedReason: "moved", movedTo: "WEEK 53" });
+    const ofFirst = told("1", "2026-11-21T09:00:00Z");
+    const ofSecond = told("1", "2026-11-23T09:00:00Z", { toldByName: "Petr", channel: "phone" });
+    // As the repository reads them, the latest first.
+    const both = [ofSecond, ofFirst];
+    expect(rolledRows([first], both, CANCELLED)[0]!.told).toEqual({ at: "2026-11-21T09:00:00.000Z", byName: "Jana", channel: "email" });
+    expect(rolledRows([second], both, CANCELLED)[0]!.told).toEqual({ at: "2026-11-23T09:00:00.000Z", byName: "Petr", channel: "phone" });
+    // Told of the first move only: the second is still to tell.
+    expect(rolledRows([second], [ofFirst], CANCELLED)[0]!.told).toBeNull();
+    // Told of the later move only: they know where the cargo is now, so nothing is left to tell of the first.
+    expect(rolledRows([first], [ofSecond], CANCELLED)[0]!.told).toMatchObject({ channel: "phone" });
+  });
+
   it("records only shipments that are on the list", () => {
     const rows = sailedRows([link("1"), link("2")], [], CANCELLED);
     expect(recordRefusal(["1", "2"], rows, "sailed")).toBeNull();

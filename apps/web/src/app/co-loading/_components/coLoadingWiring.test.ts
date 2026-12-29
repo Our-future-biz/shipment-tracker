@@ -82,6 +82,14 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob, failed: masterJobFailed \}\)/);
   });
 
+  it("Linked shipments wraps a shipment's marks under its number, never cut", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    const cell = tab.slice(tab.indexOf("The marks wrap under the number"), tab.indexOf("{cell(s.customer)}"));
+    expect(tab).toMatch(/<td className=\{TD\}>\s*\{\/\* The marks wrap under the number/);
+    expect(cell).toMatch(/flex flex-wrap/);
+    for (const mark of ["manifest ready", "differs", "DG since linked", "late"]) expect(cell, mark).toContain(mark);
+  });
+
   it("Linked shipments makes the manifest only once the Master Job is read, and says a link's notes (Test Council S2-13, Review R1-m5)", () => {
     const tab = source("SailingShipmentsTab.tsx");
     expect(tab).toMatch(/const manifestUnready = manifestNotReady\(\{ answered: !!masterJobData, failed: masterJobFailed \}\)/);

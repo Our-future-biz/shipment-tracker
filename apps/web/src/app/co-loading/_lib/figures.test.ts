@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decimalInputText } from "@/lib/money";
 import { afterSeaDays, containersProblem, inlandWeightProblem, planningPctProblem, transitProblem } from "./figures";
@@ -33,6 +34,15 @@ describe("Co-Loading figures", () => {
   it("clears the days to the hub with the days at sea, and keeps them while there are days at sea", () => {
     expect(afterSeaDays(null, 5)).toEqual({ sea: null, hub: null });
     expect(afterSeaDays(28, 5)).toEqual({ sea: 28, hub: 5 });
+  });
+
+  it("Transit days keeps the hub days typed while the days at sea are retyped, and empties them only on the way", () => {
+    const modal = readFileSync(new URL("../_components/TransitDaysModal.tsx", import.meta.url), "utf8");
+    // The field, the check and the save read the figure through afterSeaDays; nothing overwrites the one kept aside.
+    expect(modal).toMatch(/const \{ hub \} = afterSeaDays\(sea, hubTyped\);/);
+    expect(modal.match(/setHubTyped\b/g)).toHaveLength(3);
+    expect(modal).toMatch(/aria-label="Days at sea"[^>]*onChange=\{setSea\}/);
+    expect(modal).toMatch(/hubDays: hub \}/);
   });
 });
 
