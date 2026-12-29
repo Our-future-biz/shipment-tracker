@@ -1,4 +1,4 @@
-import type { CargoDimensionLine, CustomerJob } from "../interfaces/interfaces";
+import type { CargoDimensionLine, CustomerJob, JobDates } from "../interfaces/interfaces";
 import { and, eq, ne, or, ilike, inArray, isNotNull, isNull, notInArray, desc, asc, count, sql, getTableColumns, type SQL } from "drizzle-orm";
 import { unionAll, type PgColumn } from "drizzle-orm/pg-core";
 import { TenantRepository } from "../../../lib/db/repository";
@@ -283,11 +283,8 @@ const DATE_MOVED_LATELY = sql`EXISTS (
 // (X8): its notice deadline and suit time bar run on after the job is billed or cancelled. The
 // Claim field alone would not do - an open claim on costs says Yes too, and Accounts Payable raises
 // those on invoiced jobs - so it is asked of the claims themselves, by the statuses
-// shipmentClaimRepository.openCargoClaimsByShipmentIds reads (lib/cargoClaim isOpenClaim). A row
-// added with "+" and never filled in is no claim (n21): it is asked to have something filled in,
-// by the same test as the Claim field (shipmentClaimRepository syncShipmentFlag) - the claims'
-// tags skip such a row too (lib/managersCockpitClaims claimFactsByJob), and without the test a
-// blank row kept an invoiced job on the page with no tag to say why.
+// shipmentClaimRepository.openCargoClaimsByShipmentIds reads (lib/cargoClaim isOpenClaim). Any open one
+// counts, whatever is filled in on it, as for the Claim field (shipmentClaimRepository syncShipmentFlag).
 const HAS_OPEN_CARGO_CLAIM = sql`EXISTS (
   SELECT 1 FROM ${shipmentClaimTable} cargo_claim
   WHERE cargo_claim.shipment_id = ${shipmentTable.id}
@@ -295,8 +292,6 @@ const HAS_OPEN_CARGO_CLAIM = sql`EXISTS (
     AND cargo_claim.deleted_at IS NULL
     AND cargo_claim.kind = 'cargo'
     AND cargo_claim.status IN ('open', 'notified', 'with_insurer')
-    AND (btrim(cargo_claim.cargo_state || cargo_claim.note || cargo_claim.supplier || cargo_claim.invoice_number || cargo_claim.reason || cargo_claim.amount || cargo_claim.claim_currency) <> ''
-      OR cargo_claim.supplier_invoice_id IS NOT NULL OR cargo_claim.claim_amount IS NOT NULL)
 )`;
 
 // The jobs Shipments → Managers shows for a claim: an active one whose Claim field says Yes, and one
@@ -1207,6 +1202,26 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), isNotNull(shipmentTable.customerId), isNull(shipmentTable.deletedAt), NOT_CANCELLED));
     return rows.map((r) => ({ ...r, customerId: r.customerId! }));
+  }
+
+  /** Of these ids, the company's live jobs with the dates that choose their ČNB rates and their Sales Person. */
+  async jobDates(companyId: string, ids: string[]): Promise<JobDates[]> {
+    if (!ids.length) return [];
+    return this.db
+      .select({
+        shipmentId: shipmentTable.id,
+        salesPerson: shipmentTable.salesPerson,
+        tradeDirection: shipmentTable.tradeDirection,
+        estimatedArrival: shipmentTable.estimatedArrival,
+        estimatedDeparture: shipmentTable.estimatedDeparture,
+        actualArrival: shipmentTable.actualArrival,
+        actualDeparture: shipmentTable.actualDeparture,
+        department: shipmentTable.department,
+        plannedDeliveryDate: shipmentTable.plannedDeliveryDate,
+        actualDeliveryDate: shipmentTable.actualDeliveryDate,
+      })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, ids), isNull(shipmentTable.deletedAt)));
   }
 
   /** How many live shipments of the company are for the customer (the Customer Database asks before a delete). */

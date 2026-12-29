@@ -184,15 +184,52 @@ function withoutThousands(v: string): string {
   return grouped ? `${(grouped[1] ?? "").replace(/[.,]/g, "")}.${grouped[2] ?? ""}` : v;
 }
 
+/** A whole number typed "1,234" or "1.234" is 1234; any other separator ends it, and `rest` is what stood behind it. */
+function wholePart(v: string): { whole: string; rest: string } {
+  const s = v.replace(/[^\d.,]/g, "");
+  if (/^[1-9]\d{0,2}(?:[.,]\d{3})+$/.test(s)) return { whole: s.replace(/[.,]/g, ""), rest: "" };
+  const [whole = "", ...rest] = withoutThousands(s).split(/[.,]/);
+  return { whole, rest: rest.join("") };
+}
+
 // What a number field accepts while typing: digits only, plus — when decimals are allowed —
 // one decimal point (a typed comma becomes a point). Letters and other characters are dropped,
-// and the whole-number part keeps at most maxDigits digits (extra ones are cut off).
+// and the whole-number part keeps at most maxDigits digits (extra ones are cut off). Without
+// decimals "12,5" is 12, never 125.
 export function numberInput(v: string, decimals = true, maxDigits = Infinity): string {
-  const s = (decimals ? withoutThousands(v) : v).replace(",", ".");
-  if (!decimals) return s.replace(/\D/g, "").slice(0, maxDigits);
+  if (!decimals) return wholePart(v).whole.slice(0, maxDigits);
+  const s = withoutThousands(v).replace(",", ".");
   const [whole = "", ...rest] = s.replace(/[^\d.]/g, "").split(".");
   const w = whole.slice(0, maxDigits);
   return rest.length ? `${w}.${rest.join("")}` : w;
+}
+
+/** A number field being typed into: the text as typed, and what the field shows of it. */
+export interface NumberTyping {
+  field: string;
+  typed: string;
+  shown: string;
+  decimals: boolean;
+}
+
+/**
+ * The next step of typing into a number field that showed `shown` and now holds `next`. The field shows the number read
+ * so far, without the separators typed, so a key is read with the text as typed (`last`): "1,234,567" typed key by key
+ * is then the 1234567 it is when pasted, not 1234.567 (SH31-1343).
+ */
+export function typeNumber(last: NumberTyping | null, field: string, shown: string, next: string, decimals = true, maxDigits = Infinity): NumberTyping {
+  const read = (typed: string): NumberTyping => ({ field, typed, shown: numberInput(typed, decimals, maxDigits), decimals });
+  if (last?.field !== field || last.shown !== shown) return read(next);
+  if (next.length > shown.length && next.startsWith(shown)) return read(last.typed + next.slice(shown.length));
+  // The last key taken back: the same of the text typed, while it reads as the field shows.
+  const shorter = read(last.typed.slice(0, -1));
+  return next === shown.slice(0, -1) && shorter.shown === next ? shorter : read(next);
+}
+
+/** What to say once a field for whole numbers is left with a decimal typed into it; null for a whole number. */
+export function wholeRead(what: string, t: NumberTyping | null): string | null {
+  if (!t || t.decimals || !/[1-9]/.test(wholePart(t.typed).rest)) return null;
+  return `${what} takes whole numbers only: ${t.typed.trim()} was read as ${t.shown || "nothing"}`;
 }
 
 /**

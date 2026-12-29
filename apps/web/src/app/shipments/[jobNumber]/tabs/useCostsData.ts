@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import { apiErrorMessage } from "@/lib/api";
 import { useInvoicing } from "@/hooks/useInvoicing";
 import { useJobFxRates } from "@/hooks/useFx";
 import type { ShipmentItem } from "@/hooks/useShipments";
@@ -16,7 +17,9 @@ import { buyRowsOf, jobFxDates, ratesOf, sellRowsOf } from "./costsRows";
 
 export function useCostsData(shipment: ShipmentItem | undefined) {
   // The one shared invoicing query, so the data is already in memory when a tab opens.
-  const { data, isLoading: costsLoading } = useInvoicing(shipment?.id ?? null);
+  const { data, isLoading: costsLoading, isError, error, refetch } = useInvoicing(shipment?.id ?? null);
+  // Never read: no rows here says nothing about what the job costs (fault 16). Costs read before stay on screen.
+  const costsUnread = isError && !data ? { error: apiErrorMessage(error), retry: () => void refetch() } : null;
 
   const billingCur = data?.billingSettings?.billingCurrency || "CZK";
 
@@ -31,5 +34,5 @@ export function useCostsData(shipment: ShipmentItem | undefined) {
 
   const totals = useMemo(() => computeCosts(buyRows, sellRows, billingCur, rates), [buyRows, sellRows, billingCur, rates]);
 
-  return { data, costsLoading, billingCur, fx, rates, ratesLoading: ratesQuery.isLoading, ratesError: ratesQuery.isError, buyRows, sellRows, totals };
+  return { data, costsLoading, costsUnread, billingCur, fx, rates, ratesLoading: ratesQuery.isLoading, ratesError: ratesQuery.isError, buyRows, sellRows, totals };
 }

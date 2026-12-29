@@ -236,7 +236,9 @@ describe("two people judging one document at once", () => {
 });
 
 describe("what customs may be told", () => {
-  it("is a reason of at most 1,000 characters", async () => {
+  it("is a reason, always given and of at most 1,000 characters", async () => {
+    // Without one operations saw only "Declined", not what to fix (system-31 fault 41).
+    await expect(attachmentService.review(SHIPMENT, DOC, "c1", "declined", "  ", "m", "manager")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(attachmentService.review(SHIPMENT, DOC, "c1", "declined", "x".repeat(1001), "m", "manager")).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(attachmentService.review(SHIPMENT, DOC, "c1", "declined", "x".repeat(1000), "m", "manager")).resolves.toMatchObject({ customsStatus: "declined" });
   });

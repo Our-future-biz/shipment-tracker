@@ -1,12 +1,14 @@
 import log from "encore.dev/log";
 import { getAuthData } from "~encore/auth";
 import { chargeLabel } from "../../../lib/chargeCodes";
+import { sellingLineText } from "../lib/costHistory";
 import { qtyOrOne } from "../lib/invoiceCalc";
 import { centsOf, chargeChangeOf, owedCentsOf } from "../lib/shipmentStatus";
 import { generatedInvoiceRepository } from "../repositories/generatedInvoice.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { invoiceFollowupOutboxRepository } from "../repositories/invoiceFollowupOutbox.repository";
 import type { AfterSellingSetWrite, AfterSellingWrite, SellingLineValue, SellingLineWrite } from "../repositories/sellingCost.repository";
+import { tellCostHistory, type CostChange } from "./costHistory.service";
 import { deliverInvoiceFollowups, followStatuses, followupsOfSellingChange, type FollowupActor } from "./invoiceFollowups.service";
 
 // What a selling line written by hand owes the shipment's statuses (mock test council X1 / K14):
@@ -98,7 +100,8 @@ export function setChangeOf(writes: SellingLineWrite[]): { change: "added" | "re
  * The hook a selling line's write runs in its transaction (`after`; `afterSet` for a write of several
  * lines at once - a Trucking push), and what to send once it has committed (`deliver`: the follow-ups
  * of the invoice the hook wrote under, straight away - or, for a job with no invoice to write under,
- * its statuses moved at once; never throws).
+ * its statuses moved at once; never throws). A line a person wrote (`after`) is told to the shipment's History with
+ * it; the sets the app writes itself (`afterSet`) are not.
  */
 export function statusesFollow(
   companyId: string,
@@ -106,6 +109,7 @@ export function statusesFollow(
 ): { after: AfterSellingWrite; afterSet: AfterSellingSetWrite; deliver: () => Promise<void> } {
   let owed: string | null = null;
   let moveNow: FollowupActor | null = null;
+  let written: CostChange | null = null;
   const afterSet: AfterSellingSetWrite = async (tx, writes) => {
     const set = setChangeOf(writes);
     if (!set) return;
@@ -128,9 +132,13 @@ export function statusesFollow(
     await invoiceFollowupOutboxRepository.enqueue(tx, followupsOfSellingChange(sale, actor));
     owed = invoiceId;
   };
-  const after: AfterSellingWrite = (tx, before, now) => afterSet(tx, [{ before, now }]);
+  const after: AfterSellingWrite = async (tx, before, now) => {
+    written = { what: "selling", before: before ? sellingLineText(before) : "", after: now ? sellingLineText(now) : "" };
+    await afterSet(tx, [{ before, now }]);
+  };
   // Sent straight away; what a service does not take now is sent again by the followups cron.
   const deliver = async () => {
+    if (written) await tellCostHistory(companyId, shipmentId, [written]);
     if (owed) await deliverInvoiceFollowups(owed);
     if (moveNow) await moveWithoutInvoice(companyId, shipmentId, moveNow);
   };

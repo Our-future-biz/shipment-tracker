@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("../services/costHistory.service", () => ({ tellCostHistory: async () => undefined }));
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
 vi.mock("../services/supplierInvoice.service", () => ({ supplierInvoiceService: { beforeLineChange: vi.fn(async () => undefined), afterLineWrite: vi.fn(async () => []) } }));
 vi.mock("../repositories/supplierInvoice.repository", () => ({

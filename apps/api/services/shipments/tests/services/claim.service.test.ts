@@ -25,7 +25,7 @@ const history = vi.hoisted(() => ({ create: vi.fn() }));
 const shipments = vi.hoisted(() => ({ mayChangeDetails: vi.fn() }));
 const limits = vi.hoisted(() => ({ of: vi.fn() }));
 const lookup = vi.hoisted(() => ({ userEmailOf: vi.fn(), companyUsers: vi.fn() }));
-const invoicing = vi.hoisted(() => ({ _internalLiveSupplierInvoices: vi.fn() }));
+const invoicing = vi.hoisted(() => ({ _internalLiveSupplierInvoices: vi.fn(), _internalSupplierInvoicesClaimed: vi.fn() }));
 vi.mock("~encore/clients", () => ({ invoicing }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -39,6 +39,7 @@ vi.mock("../../../../lib/companyUsers", () => lookup);
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { GENERAL_PRACTICE, TIME_LIMITS_OFF } from "../../lib/claimTimeLimits";
 import { CLAIM_DELETE_REFUSAL, CLAIM_EDIT_REFUSAL, CARGO_ONLY_REFUSAL, CLAIM_CHANGED_MEANWHILE, COST_ONLY_REFUSAL, OWNER_NOT_A_USER, SUPPLIER_INVOICE_UNKNOWN, claimService } from "../../services/claim.service";
+import { INSURER_DAY_IN_FUTURE } from "../../lib/cargoClaim";
 import { TRUCKING_CLAIM_REFUSAL } from "../../lib/costClaim";
 
 const SHIPMENT = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
@@ -87,6 +88,7 @@ const lines = () => history.create.mock.calls.map(([entry]) => entry);
 beforeEach(() => {
   vi.clearAllMocks();
   jobs.getByIdForCompany.mockResolvedValue(job);
+  invoicing._internalSupplierInvoicesClaimed.mockResolvedValue({ held: [] });
   shipments.mayChangeDetails.mockResolvedValue(true);
   limits.of.mockResolvedValue(TIME_LIMITS_OFF);
   claims.inTransaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work(TX));
@@ -154,6 +156,18 @@ describe("who may", () => {
     // Whoever may change all of them is given none apart.
     shipments.mayChangeDetails.mockResolvedValue(true);
     await expect(claimService.list(operator, SHIPMENT)).resolves.toMatchObject({ mayEdit: true, ownedClaimIds: [] });
+  });
+
+  // system-31 fault 49: Accounts Payable held the payment and the tab said nothing.
+  it("say on the list which supplier invoice an open claim holds by its number alone; the list opens when Invoicing can't", async () => {
+    const other = (id: string, over: Record<string, unknown>) => ({ ...costClaim, id, status: "open", supplierInvoiceId: null, ...over });
+    claims.listByShipmentId.mockResolvedValue([other(CLAIM, {}), other(JAN, { supplierInvoiceId: INVOICE }), other(USER, { status: "withdrawn" }), other("blank", { invoiceNumber: " " }), ownedByJan]);
+    invoicing._internalSupplierInvoicesClaimed.mockResolvedValue({ held: [{ claimId: CLAIM, supplierInvoiceId: INVOICE }] });
+    const held = async () => (await claimService.list(operator, SHIPMENT)).claims.map((c) => c.heldInvoiceId);
+    expect(await held()).toEqual([INVOICE, undefined, undefined, undefined, undefined]);
+    expect(invoicing._internalSupplierInvoicesClaimed).toHaveBeenCalledWith({ shipmentId: SHIPMENT, claims: [{ id: CLAIM, invoiceNumber: "F-77", createdAt: expect.any(String) }] });
+    invoicing._internalSupplierInvoicesClaimed.mockRejectedValue(new Error("down"));
+    expect(await held()).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 
   it("delete a claim on costs too: a manager only", async () => {
@@ -379,6 +393,25 @@ describe("a notice given too late", () => {
     expect(written()).not.toHaveProperty("lateNoticeConfirmedAt");
     await claimService.update(manager, SHIPMENT, CLAIM, { noticeDate: "2026-11-22" });
     expect(written()).toMatchObject({ lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
+  });
+
+  it("asks for the confirmation again when the day the insurer was told is taken back or changed", async () => {
+    claims.findClaim.mockResolvedValue({ ...late, lateNoticeConfirmedAt: new Date(), lateNoticeConfirmedBy: "eva@firma.cz" });
+    await claimService.update(manager, SHIPMENT, CLAIM, { insurerNotifiedOn: "2026-11-21", note: "Wet" });
+    expect(written()).not.toHaveProperty("lateNoticeConfirmedAt");
+    for (const insurerNotifiedOn of ["", "2026-11-19"]) {
+      await claimService.update(manager, SHIPMENT, CLAIM, { insurerNotifiedOn });
+      expect(written()).toMatchObject({ insurerNotifiedOn: insurerNotifiedOn || null, lateNoticeConfirmedAt: null, lateNoticeConfirmedBy: "" });
+    }
+  });
+
+  it("is told to the insurer on no day to come either: refused, and one stored so before is not confirmed", async () => {
+    const refused = { code: "invalid_argument", message: INSURER_DAY_IN_FUTURE };
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { insurerNotifiedOn: "2099-01-01" })).rejects.toMatchObject(refused);
+    await expect(claimService.create(manager, SHIPMENT, "cargo", { cargoState: "Damaged", insurerNotifiedOn: "2099-01-01" })).rejects.toMatchObject(refused);
+    claims.findClaim.mockResolvedValue({ ...late, insurerNotifiedOn: "2099-01-01" });
+    await expect(claimService.update(manager, SHIPMENT, CLAIM, { insurerNotifiedOn: "2099-01-01", note: "Wet" })).resolves.toBeTruthy();
+    await expect(claimService.confirmLateNotice(manager, SHIPMENT, CLAIM, AS_SHOWN)).rejects.toMatchObject({ code: "failed_precondition", message: INSURER_DAY_IN_FUTURE });
   });
 
   it("cannot be on a day to come; one stored so before stays saveable", async () => {

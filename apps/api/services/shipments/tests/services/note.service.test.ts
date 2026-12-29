@@ -7,7 +7,7 @@ vi.mock("../../lib/userName", () => ({
   userNamesOf: vi.fn(async () => new Map([["u1", "Jan Novák"], ["u2", "eva@firm.cz"]])),
 }));
 vi.mock("../../repositories/shipmentNote.repository", () => ({
-  shipmentNoteRepository: { listByShipmentId: vi.fn(), createForCompany: vi.fn(), updateNote: vi.fn(), deleteNote: vi.fn() },
+  shipmentNoteRepository: { listByShipmentId: vi.fn(), createForCompany: vi.fn(), updateNote: vi.fn(), getNote: vi.fn(), deleteNote: vi.fn() },
 }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: { requireLive: vi.fn() } }));
 
@@ -90,9 +90,21 @@ describe("noteService", () => {
   it("moves a deadline and takes it away", async () => {
     vi.mocked(repo.updateNote).mockResolvedValue(row() as never);
     await noteService.update("s1", "n1", "c1", "u1", { dueDate: "2026-11-20" });
-    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { dueDate: "2026-11-20" });
+    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { dueDate: "2026-11-20" }, {});
     await noteService.update("s1", "n1", "c1", "u1", { dueDate: "" });
-    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { dueDate: null });
+    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { dueDate: null }, {});
+  });
+
+  it("refuses words changed since the person saw them, and says what they are now", async () => {
+    vi.mocked(repo.updateNote).mockResolvedValue(null);
+    vi.mocked(repo.getNote).mockResolvedValue(row({ dueDate: "2026-11-15" }) as never);
+    await expect(noteService.update("s1", "n1", "c1", "u1", { dueDate: "2026-11-20", expected: { dueDate: "2026-11-12" } })).rejects.toMatchObject({
+      code: "aborted",
+      details: { changed: [{ field: "dueDate", now: "2026-11-15" }] },
+    });
+    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { dueDate: "2026-11-20" }, { dueDate: "2026-11-12" });
+    vi.mocked(repo.getNote).mockResolvedValue(null);
+    await expect(noteService.update("s1", "n1", "c1", "u1", { text: "X", expected: { text: "Y" } })).rejects.toThrow("Note not found");
   });
 
   it("does not write an empty note", async () => {
@@ -103,26 +115,26 @@ describe("noteService", () => {
   it("ticks a note off with who and when, and back to open", async () => {
     vi.mocked(repo.updateNote).mockResolvedValue(row({ doneAt: at, doneById: "u2" }) as never);
     await noteService.update("s1", "n1", "c1", "u2", { done: true });
-    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { doneAt: expect.any(Date), doneById: "u2" });
+    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { doneAt: expect.any(Date), doneById: "u2" }, {});
 
     vi.mocked(repo.updateNote).mockResolvedValue(row() as never);
     await noteService.update("s1", "n1", "c1", "u2", { done: false });
-    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { doneAt: null, doneById: null });
+    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { doneAt: null, doneById: null }, {});
   });
 
   it("stars a note and takes the star off", async () => {
     vi.mocked(repo.updateNote).mockResolvedValue(row({ pinned: true }) as never);
     const note = await noteService.update("s1", "n1", "c1", "u1", { pinned: true });
-    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { pinned: true, pinnedAt: expect.any(Date) });
+    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { pinned: true, pinnedAt: expect.any(Date) }, {});
     expect(note.pinned).toBe(true);
     await noteService.update("s1", "n1", "c1", "u1", { pinned: false });
-    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { pinned: false, pinnedAt: null });
+    expect(repo.updateNote).toHaveBeenLastCalledWith("n1", "s1", "c1", { pinned: false, pinnedAt: null }, {});
   });
 
   it("changes only the text when only the text is sent", async () => {
     vi.mocked(repo.updateNote).mockResolvedValue(row({ text: "Call the depot at 9" }) as never);
     await noteService.update("s1", "n1", "c1", "u1", { text: "Call the depot at 9" });
-    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { text: "Call the depot at 9" });
+    expect(repo.updateNote).toHaveBeenCalledWith("n1", "s1", "c1", { text: "Call the depot at 9" }, {});
   });
 
   it("changes and deletes the to-dos of a live shipment only", async () => {

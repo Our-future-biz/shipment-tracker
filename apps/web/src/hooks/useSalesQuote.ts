@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isNotFound } from "@/lib/api";
 import { salesQuoteKeys } from "@/hooks/salesQueryKeys";
@@ -76,7 +76,27 @@ export const useSalesQuote = (quoteNumber: string, shipmentId: string) => {
   };
 };
 
-/** One sales quote read as it is stored now (e.g. the quote a wizard was opened for). */
+/**
+ * Reads one sales quote as the server has it now, whatever copy is kept here: what is made from a quote must not
+ * start from a list read before a colleague changed it.
+ */
+export const useReadSalesQuote = () => {
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (quoteNumber: string) => {
+      const { quote } = await queryClient.fetchQuery({
+        queryKey: salesQuoteKeys.one(quoteNumber),
+        queryFn: () => api.quotes.salesQuoteGet(quoteNumber),
+        staleTime: 0,
+        retry: (failures, err) => !isNotFound(err) && failures < 1,
+      });
+      return quote;
+    },
+    [queryClient],
+  );
+};
+
+/** One sales quote by its reference (e.g. the quote a job's costs are compared with). */
 export const useSalesQuoteByRef = (quoteNumber: string | null, { enabled = true } = {}) =>
   useQuery({
     queryKey: salesQuoteKeys.one(quoteNumber ?? ""),

@@ -64,6 +64,9 @@ class AlertService {
       cargoDimensions: current.cargoDimensions ?? [],
       containers: current.containers ?? [],
       freightMode: current.freightMode,
+      loadType: current.loadType,
+      tradeDirection: current.tradeDirection,
+      department: current.department,
     };
     return rows.map((r) => {
       const shipment = readFigures(r.oldValue);

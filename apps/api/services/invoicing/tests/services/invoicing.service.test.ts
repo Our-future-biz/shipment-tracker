@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// What is told to the shipment's History (services/costHistory.service, tested by itself).
+const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => history);
 // The import of a quote's costs is run for real - with the mapping of its lines - against a
 // stand-in for the quotes service and for the repository that writes the rows.
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
@@ -574,4 +577,9 @@ describe("a billed shipment's buying", () => {
     await expect(invoicingService.addAdditionalCharge("ship", "co", {})).rejects.toThrow(refused);
     vi.mocked(invoiceRepository.countOpenInvoices).mockReset().mockResolvedValue(0);
   });
+});
+
+it("tells the shipment's History what a quote's copy brought (fault 25)", async () => {
+  await invoicingService.importQuote(SHIPMENT, COMPANY, REF, "both", false);
+  expect(history.tellCostHistory).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT, [{ what: "copied", before: "", after: `2 buying and 1 selling lines from ${REF}` }]);
 });

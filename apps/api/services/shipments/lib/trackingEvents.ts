@@ -377,9 +377,42 @@ export function ticksFromChanges(before: Record<string, unknown>, changes: Recor
   return out;
 }
 
-/** The ticks the app wrote that a change makes untrue: Billed, once the job no longer reads Invoiced (either side's, as the direction may have changed). */
+/**
+ * The ticks a change makes untrue: Billed, once the job no longer reads Invoiced (either side's, as the direction may
+ * have changed); Cargo shipped, Delivered and Customs cleared, once the date or the status they came with is taken
+ * back. On a Trucking job Cargo shipped and Customs cleared are plain ticks a person set (plainTickRefusal): they stay.
+ */
 export function unticksFromChanges(before: Record<string, unknown>, changes: Record<string, unknown>): string[] {
-  return before.invoicingStatus === "Invoiced" && "invoicingStatus" in changes && changes.invoicingStatus !== "Invoiced" ? ["imp_billed", "exp_billed"] : [];
+  const out: string[] = [];
+  if (before.invoicingStatus === "Invoiced" && "invoicingStatus" in changes && changes.invoicingStatus !== "Invoiced") out.push("imp_billed", "exp_billed");
+  const cleared = (field: string) => field in changes && filled(before[field]) && !filled(changes[field]);
+  if (cleared("actualDeliveryDate")) out.push("imp_delivered");
+  if (isTruckingJob({ ...before, ...changes } as unknown as JobMode)) return out;
+  if (cleared("actualDeparture")) out.push("imp_cargo_shipped");
+  if (before.customsStatus === CUSTOMS_CLEARED && "customsStatus" in changes && changes.customsStatus !== CUSTOMS_CLEARED) out.push("imp_customs_cleared");
+  return out;
+}
+
+/** What a recorded "Customs cleared" keeps when it set the customs status: the status it took the place of. */
+export const customsSetFrom = (status: string) => ({ customsStatusBefore: status });
+
+interface StruckRelease {
+  id: string;
+  effect: string;
+  createdAt: Date;
+  payload?: unknown;
+}
+
+/**
+ * What striking a "Customs cleared" does to the customs status, still stored as cleared: `back` is the status it is
+ * put back to - only when this event set it (customsSetFrom) and nobody changed it since (`setAt`: its last change).
+ * Otherwise it is `kept`, for a person to look at - but when another event says the same release, nothing is amiss.
+ */
+export function customsAfterStrike(event: StruckRelease, releases: readonly StruckRelease[], setAt: Date | undefined): { back: string } | { kept: boolean } {
+  const ofThisRelease = (e: StruckRelease) => !setAt || e.createdAt >= setAt;
+  if (releases.some((e) => e.id !== event.id && (e.effect === "none" || e.effect === "applied") && ofThisRelease(e))) return { kept: false };
+  const before = (event.payload as Partial<ReturnType<typeof customsSetFrom>> | null | undefined)?.customsStatusBefore;
+  return before && ofThisRelease(event) ? { back: before } : { kept: true };
 }
 
 export const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;

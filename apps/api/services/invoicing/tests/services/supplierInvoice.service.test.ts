@@ -15,6 +15,7 @@ const repo = vi.hoisted(() => ({
   otherLines: vi.fn(),
   approvalUndone: vi.fn(),
   earlierNumbers: vi.fn(),
+  idsOnMasterJob: vi.fn(),
   approvedWithDocument: vi.fn(),
   costLinesOf: vi.fn(),
   masterLinesOf: vi.fn(),
@@ -1324,6 +1325,26 @@ describe("detail", () => {
       expect(await service.detail(clerk, INV)).toMatchObject({ documentFile: null, documentGone: false });
       expect(log.warn).toHaveBeenCalled();
     });
+  });
+});
+
+// system-31 fault 49: a claim tied to no invoice held a payment by its number, and only Accounts Payable said so.
+describe("the claims that hold an invoice by their number", () => {
+  const ON_JOB = "00000000-0000-4000-8000-0000000000d1";
+  const ON_MASTER = "00000000-0000-4000-8000-0000000000d2";
+  const claim = (id: string, invoiceNumber: string) => ({ id, invoiceNumber, createdAt: "2026-12-01T00:00:00.000Z" });
+
+  it("are told with the unpaid invoice of the job, or of its Master Job, however the number is written", async () => {
+    costs.listByShipmentId.mockResolvedValue([costLine({ supplierInvoiceId: ON_JOB })]);
+    repo.idsOnMasterJob.mockResolvedValue([ON_MASTER]);
+    const list = [header({ id: ON_JOB, invoiceNumber: "FV-TEST-002", numberKey: "FV-TEST-002" }), header({ id: ON_MASTER, invoiceNumber: "MJ-9", numberKey: "MJ-9" })];
+    repo.byId.mockImplementation(async (_c: string, id: string) => list.find((h) => h.id === id) ?? null);
+    const asked = [claim("a", "fv test/002"), claim("b", "MJ-9"), claim("c", "OTHER")];
+    expect(await service.claimedByNumber(COMPANY, SHIP_A, ON_MASTER, asked)).toEqual([{ claimId: "a", supplierInvoiceId: ON_JOB }, { claimId: "b", supplierInvoiceId: ON_MASTER }]);
+    expect(repo.idsOnMasterJob).toHaveBeenCalledWith(COMPANY, ON_MASTER);
+    // Paid: there is no payment left to hold.
+    list[0] = header({ id: ON_JOB, numberKey: "FV-TEST-002", status: "approved", paidOn: "2026-12-10" });
+    expect(await service.claimedByNumber(COMPANY, SHIP_A, null, asked)).toEqual([]);
   });
 });
 

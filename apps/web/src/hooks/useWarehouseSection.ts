@@ -84,6 +84,10 @@ export function useWarehouseSection(shipmentId: string, section: string) {
     isLoading: query.isLoading,
     /** The section could not be read: an empty `data` then says nothing about what it holds. */
     isError: query.isError,
+    /** Read at least once: only then does an empty `data` mean nothing is entered. */
+    isRead: query.data !== undefined,
+    error: query.error,
+    reread: query.refetch,
     save: mutation.mutateAsync,
     saveKeys: patch.mutateAsync,
     informOperations: inform.mutateAsync,

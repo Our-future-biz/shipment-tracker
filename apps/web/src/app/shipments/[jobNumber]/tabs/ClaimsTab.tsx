@@ -38,6 +38,9 @@ const CARGO_STATE_TONE: Record<string, string> = {
 
 const CELL = TD;
 
+/** The supplier invoice a claim on costs disputes: the one picked, or the one its number alone ties it to. */
+const invoiceOf = (c: Claim): string | null => c.supplierInvoiceId || c.heldInvoiceId || null;
+
 export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   const { data, isLoading, loadError, reload, create, update, remove, confirmLate } = useShipmentClaims(shipment.id);
   const claims = data?.claims ?? [];
@@ -55,7 +58,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
   const today = businessToday();
   // The supplier invoices this shipment's buying lines are on (the Costs tab's own query): what a claim on
   // costs can name (Council Outlay 9, D15).
-  const { data: invoicing } = useInvoicing(shipment.id);
+  const { data: invoicing, isError: invoicingFailed } = useInvoicing(shipment.id);
   const invoiceOptions = supplierInvoiceOptions(invoicing?.costs ?? []);
 
   // The claim dialog: a new claim of a kind, or one claim to change.
@@ -157,6 +160,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
           who={who}
           claim={form.claim}
           invoiceOptions={invoiceOptions}
+          invoiceOptionsUnread={invoicingFailed && !invoicing}
           decisionLocked={decisionLocked(form.claim)}
           saving={create.isPending || update.isPending}
           onClose={() => setForm(null)}
@@ -316,11 +320,12 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                   <td className={CELL}>
                     {read(c.invoiceNumber)}
                     {/* the supplier invoice it disputes, on Finance → Accounts Payable (D15) */}
-                    {c.supplierInvoiceId && (
-                      <Link href={apInvoiceHref(c.supplierInvoiceId)} className={`${LINK} text-[12px]`}>
+                    {invoiceOf(c) && (
+                      <Link href={apInvoiceHref(invoiceOf(c)!)} className={`${LINK} text-[12px]`}>
                         Accounts Payable
                       </Link>
                     )}
+                    {c.heldInvoiceId && <div className={HINT}>Matched by number</div>}
                   </td>
                   <td className={CELL}>{read(c.reason, "two")}</td>
                   {/* the claimed figure; an older claim's amount typed as text */}
@@ -328,7 +333,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
                   <td className={CELL}>
                     <Pill tone={status.tone}>{status.label}</Pill>
                     {c.status === "open" ? (
-                      (c.supplierInvoiceId || c.truckingExceptionId) && (
+                      (invoiceOf(c) || c.truckingExceptionId) && (
                         <div className={HINT}>{c.truckingExceptionId ? "Holds the haulier's invoice in Trucking" : "Holds the invoice's payment"}</div>
                       )
                     ) : (

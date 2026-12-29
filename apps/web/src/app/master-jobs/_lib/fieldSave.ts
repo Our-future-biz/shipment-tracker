@@ -1,9 +1,8 @@
-import { atdEditWarning } from "@/lib/atdWarning";
+import { dayEditWarning } from "@/lib/atdWarning";
 import { apiErrorMessage, isAPIError } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { changedMeanwhile, shown, type ChangedValue } from "@/lib/changedMeanwhile";
 import { COLUMN_MAP, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
-import { formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { masterJobModeOf } from "./masterJobWords";
 import { kgFromTons, tonsFromKg } from "./mblWeight";
@@ -102,14 +101,7 @@ export function undone(now: MasterJob, before: MasterJob, data: Partial<MasterJo
 }
 
 /** What looks wrong about a day just saved ("" for nothing); it is saved all the same. */
-export function dayWarning(mj: MasterJob, fieldKey: string, value: string): string {
-  const atd = atdEditWarning(fieldKey, value, mj);
-  if (atd) return atd;
-  if (fieldKey !== "estimatedDeparture" && fieldKey !== "estimatedArrival") return "";
-  const etd = fieldKey === "estimatedDeparture" ? value : mj.estimatedDeparture;
-  const eta = fieldKey === "estimatedArrival" ? value : mj.estimatedArrival;
-  return etd && eta && eta < etd ? `ETA Estimated (${formatDate(eta)}) is before ETD Estimated (${formatDate(etd)}). Check the dates.` : "";
-}
+export const dayWarning = (mj: MasterJob, fieldKey: string, value: string): string => dayEditWarning(fieldKey, value, mj);
 
 /**
  * The date the original B/L (or its telex release) is in hand for the whole master job: once every shipment on it

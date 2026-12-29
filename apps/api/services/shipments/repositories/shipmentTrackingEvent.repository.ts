@@ -155,9 +155,9 @@ class ShipmentTrackingEventRepository extends TenantRepository<typeof t> {
     return created!;
   }
 
-  /** Adds the event unless the source already sent it (its external id). */
-  async addOnce(row: NewShipmentTrackingEventRecord): Promise<void> {
-    await this.db.insert(t).values(row).onConflictDoNothing();
+  /** Adds the event unless the source already sent it (its external id). Whether it was added. */
+  async addOnce(row: NewShipmentTrackingEventRecord): Promise<boolean> {
+    return (await this.db.insert(t).values(row).onConflictDoNothing().returning({ id: t.id })).length > 0;
   }
 
   /** The live events of these kinds on these shipments. */

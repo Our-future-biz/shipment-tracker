@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// What is told to the shipment's History (services/costHistory.service, tested by itself).
+const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => history);
 // An invoice read line by line, posted for real - its checks, its rows and where they go - against an
 // in-memory stand-in for the cost lines that writes as the repository does (lib/invoiceLines decides
 // which estimate a row goes onto) and a stand-in for the master job's shipments.
@@ -458,5 +461,15 @@ describe("an invoice and a credit note of the same number", () => {
     expect(vi.mocked(supplierInvoiceService.beforeLineChange).mock.lastCall?.[3]).toEqual({ creditNote: true });
     expect(supplierInvoiceRepository.idOf).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ vendor: "GLOBELINK", supplierCustomerId: null }), "AS260707595", "credit_note");
     expect(supplierInvoiceRepository.fillFromReading).toHaveBeenCalledWith(COMPANY, "credit-1", expect.objectContaining({ totalNet: "200.00", vatAmount: "42.00", totalGross: "242.00" }));
+  });
+});
+
+describe("what is told to the shipment's History (fault 25)", () => {
+  it("is one entry for the invoice, naming its lines; a dry run tells nothing", async () => {
+    history.tellCostHistory.mockClear();
+    await post({ dryRun: true });
+    expect(history.tellCostHistory).not.toHaveBeenCalled();
+    await post();
+    expect(history.tellCostHistory.mock.calls).toEqual([[COMPANY, A, [{ what: "buying", before: "", after: expect.stringMatching(/^Invoice AS260707595 · GLOBELINK\n.* · real 2100\.00 USD$/) }]]]);
   });
 });

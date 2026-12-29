@@ -103,9 +103,9 @@ describe("what is not known", () => {
 });
 
 describe("the rows read", () => {
-  it("are a job's claims, a row nobody filled in left out", () => {
-    const row = (over = {}) => ({ ...claim(), shipmentId: "j1", cargoState: "", note: "", claimAmount: null, claimCurrency: "", ...over });
-    const map = claimFactsByJob([row(), row({ id: "c2", cargoState: "Damaged" }), row({ id: "c3", claimAmount: "5" }), row({ id: "c4", shipmentId: "j2", note: "Wet" })]);
+  it("are a job's open claims, whatever is filled in on them: one with only a notice day is a claim", () => {
+    const row = (over = {}) => ({ ...claim(), shipmentId: "j1", ...over });
+    const map = claimFactsByJob([row({ id: "c2" }), row({ id: "c3", noticeDate: "2026-11-20" }), row({ id: "c4", shipmentId: "j2" })]);
     expect([...map].map(([id, list]) => [id, list.map((c) => c.id)])).toEqual([
       ["j1", ["c2", "c3"]],
       ["j2", ["c4"]],

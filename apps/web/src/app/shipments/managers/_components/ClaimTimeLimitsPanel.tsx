@@ -33,6 +33,8 @@ import {
 
 export function ClaimTimeLimitsPanel() {
   const { settings, isLoading, isError } = useClaimTimeLimits();
+  // Kept here: a save refused for a colleague's fills the form anew with theirs, and the reason must stay.
+  const [error, setError] = useState("");
   return (
     <section aria-label="Claim time limits" className={`${CARD} overflow-hidden`}>
       <div className={CARD_BAR}>
@@ -51,7 +53,7 @@ export function ClaimTimeLimitsPanel() {
         <div className="p-4 text-[13px] text-red-600">Could not load the claim time limits.</div>
       ) : (
         // Filled anew from what the server keeps after each save.
-        <LimitsForm key={`${settings.enabled}:${settings.updatedAt ?? ""}`} settings={settings} />
+        <LimitsForm key={`${settings.enabled}:${settings.updatedAt ?? ""}`} settings={settings} error={error} setError={setError} />
       )}
     </section>
   );
@@ -83,11 +85,10 @@ function WholeNumberInput({ value, onChange, ...rest }: { value: number | null; 
   );
 }
 
-function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
+function LimitsForm({ settings, error, setError }: { settings: ClaimTimeLimitsSettings; error: string; setError: (error: string) => void }) {
   const toast = useToast();
   const save = useClaimTimeLimitsSave();
   const [draft, setDraft] = useState<LimitsDraft>(() => draftOfSettings(settings));
-  const [error, setError] = useState("");
   const saving = save.isPending;
   const problem = limitsProblem(draft);
   const changed = limitsChanged(draft, settings);
@@ -100,7 +101,7 @@ function LimitsForm({ settings }: { settings: ClaimTimeLimitsSettings }) {
     if (problem || saving || !changed) return;
     setError("");
     save
-      .mutateAsync(saveRequest(draft))
+      .mutateAsync(saveRequest(draft, settings))
       .then((saved) => toast.success(saved.enabled ? "Claim time limits switched on and confirmed" : "Claim time limits saved, switched off"))
       .catch((e) => setError(apiErrorMessage(e)));
   };

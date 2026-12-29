@@ -7,6 +7,7 @@ import { formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
 import { StatusBadge } from "@/components/StatusBadge";
 import { CopyButton } from "@/components/CopyButton";
+import { LoadFailed } from "@/components/LoadFailed";
 import { CUSTOMS_CLEARED, getActiveStage, getTasksForDirection } from "./taskDefinitions";
 import { EMPTY, FACT_VALUE } from "./detailStyles";
 import { SEA_STAGES, currentStageOf, modeLabel, progressStagesFor, type ProgressStage } from "../freightModeFields";
@@ -119,7 +120,7 @@ export function ShipmentFacts({ shipment }: { shipment: ShipmentItem }) {
  * current one with a dot; the bars line up even when a name wraps.
  */
 export function ShipmentProgress({ shipment }: { shipment: ShipmentItem }) {
-  const { byKey } = useShipmentTasks(shipment.id);
+  const { byKey, loadError, reload } = useShipmentTasks(shipment.id);
   const taskList = getTasksForDirection(shipment.tradeDirection, shipment.freightMode, shipment.department);
   const activeIndex = getActiveStage(taskList, (key) => !!byKey.get(key)?.completed, shipment);
   const stages = progressStagesFor(shipment);
@@ -133,6 +134,14 @@ export function ShipmentProgress({ shipment }: { shipment: ShipmentItem }) {
   };
   const factOf = Object.fromEntries(stages.map((s) => [s.label, factAt[s.index] ?? ""]));
 
+  // Without the ticks the bar would stand a step or more back.
+  if (loadError) {
+    return (
+      <div className={`${CARD} px-5 py-3`}>
+        <LoadFailed what="the shipment's progress" error={loadError} onRetry={() => void reload()} />
+      </div>
+    );
+  }
   return <ProgressStages activeIndex={activeIndex} factOf={factOf} ariaLabel="Shipment progress" stages={stages} />;
 }
 

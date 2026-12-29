@@ -1,6 +1,7 @@
 import type { ShipmentHistoryEntry } from "../interfaces/interfaces";
 import { CLAIM_HISTORY } from "./cargoClaim";
 import { ABSENCE_COVER_ACTOR, ABSENCE_COVER_FIELD } from "./absenceCover";
+import { COST_HISTORY } from "./costHistory";
 import { CUTOFF_DISMISSED_FIELD } from "./cutoffDismissals";
 import { CUSTOMS_STATUS_BY_DOCUMENTS_FIELD, DOCUMENT_DELETED_FIELD, DOCUMENT_REPLACED_FIELD, DOCUMENT_REVIEW_FIELD } from "./documentHistory";
 import { HAND_OVER_FIELD } from "./handOver";
@@ -19,8 +20,13 @@ import { TRACKING_KINDS, isTrackingKind } from "./trackingEvents";
 
 export const HISTORY_PAGE_SIZE = 50;
 export const HISTORY_PAGE_MAX = 100;
-/** A value is cut at this many characters (a remeasurement keeps whole cargo lines as JSON). */
+/** A text is cut at this many characters. */
 export const HISTORY_VALUE_MAX = 2000;
+/** A list or record kept as JSON (cargo lines, containers) goes whole up to this, some 400 lines: cut, it no longer reads as one. */
+export const HISTORY_RECORD_MAX = 100_000;
+
+/** A manager's "Send again" of what the shipment could not pass on (services/shipmentSendAgain). */
+export const SENT_AGAIN_FIELD = "sentAgain";
 
 /** The entries the app writes under a key of its own, by key. */
 const OWN_LABELS: Record<string, string> = {
@@ -47,6 +53,10 @@ const OWN_LABELS: Record<string, string> = {
   freeTime: "Free time",
   // services/truckingQuoteLines QUOTE_LINE_REPLACED_FIELD (kept as text here: lib never imports a service).
   quoteLineReplacedByTrucking: "Quote line replaced by Trucking",
+  [SENT_AGAIN_FIELD]: "Sent again to the other modules",
+  [COST_HISTORY.buying]: "Buying cost",
+  [COST_HISTORY.selling]: "Selling cost",
+  [COST_HISTORY.copied]: "Costs copied",
   deletedAt: "Shipment deleted",
 };
 
@@ -66,10 +76,11 @@ export function historyLabel(field: string): string | null {
   return `${own.label}: ${isTrackingKind(key) ? TRACKING_KINDS[key].label : key}`;
 }
 
-/** A value as the page gets it: whole up to HISTORY_VALUE_MAX characters, cut with "…" beyond. */
+/** A value as the page gets it: whole up to HISTORY_VALUE_MAX characters (a record: HISTORY_RECORD_MAX), cut with "…" beyond. */
 export function historyValue(value: string | null): { value: string | null; cut: boolean } {
-  if (value === null || value.length <= HISTORY_VALUE_MAX) return { value, cut: false };
-  return { value: `${value.slice(0, HISTORY_VALUE_MAX)}…`, cut: true };
+  const max = /^[[{]/.test(value ?? "") ? HISTORY_RECORD_MAX : HISTORY_VALUE_MAX;
+  if (value === null || value.length <= max) return { value, cut: false };
+  return { value: `${value.slice(0, max)}…`, cut: true };
 }
 
 /** The page size asked for, within 1 and HISTORY_PAGE_MAX; HISTORY_PAGE_SIZE when not asked. */

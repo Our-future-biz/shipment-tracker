@@ -73,8 +73,10 @@ describe("claim time limits: the form", () => {
 
   it("sends all four modes with the switch, on or off", () => {
     const draft = { ...draftOfSettings(settings()), enabled: true };
-    expect(saveRequest(draft)).toEqual({ enabled: true, ...GENERAL });
-    expect(saveRequest({ ...draft, enabled: false })).toEqual({ enabled: false, ...GENERAL });
+    expect(saveRequest(draft, { updatedAt: null })).toEqual({ enabled: true, ...GENERAL, expectedUpdatedAt: "" });
+    // With when the numbers on screen were saved: the server refuses it once a colleague has saved since.
+    const updatedAt = "2026-11-18T10:00:00.000Z";
+    expect(saveRequest({ ...draft, enabled: false }, { updatedAt })).toEqual({ enabled: false, ...GENERAL, expectedUpdatedAt: updatedAt });
   });
 
   it("sees a change of the switch or of any number", () => {

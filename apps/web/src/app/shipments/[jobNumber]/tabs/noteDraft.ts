@@ -28,3 +28,21 @@ export function freeCommentsMove(saved: string, shown: string): { saveFirst?: st
   if (!note) return null;
   return shown === saved ? { note } : { saveFirst: shown, note };
 }
+
+/** A to-do's words as the edit dialog has them: the deadline as YYYY-MM-DD, "" for none. */
+export interface NoteWords {
+  text: string;
+  details: string;
+  dueDate: string;
+}
+
+/**
+ * What an edit of a to-do saves: only the words that changed, each with the one the user saw, which a
+ * colleague's newer one refuses. Null when nothing changed.
+ */
+export function noteChange(saw: NoteWords, now: NoteWords): { changes: Partial<NoteWords>; expected: Partial<NoteWords> } | null {
+  const fields = (["text", "details", "dueDate"] as const).filter((field) => now[field].trim() !== saw[field]);
+  if (fields.length === 0) return null;
+  const pick = (from: NoteWords): Partial<NoteWords> => Object.fromEntries(fields.map((field) => [field, from[field].trim()]));
+  return { changes: pick(now), expected: Object.fromEntries(fields.map((field) => [field, saw[field]])) };
+}

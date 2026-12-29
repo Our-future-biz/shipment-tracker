@@ -209,7 +209,7 @@ describe("the Money tab's reads", () => {
     basics({ "id-1": "c-1" });
     invoicingAnswers({ "id-1": { notYetInvoiced: [{ currency: "EUR", amount: 1450 }], totals: LOSS } });
     customers._internalCustomerCreditFacts.mockResolvedValue({ customers: [{ customerId: "c-1", creditLimit: 100_000, currency: "CZK", unpaid: [{ currency: "CZK", amount: 150_000 }], overdueCount: 2, oldestOverdueDue: "2026-10-01" }] });
-    claims.openCostClaimsByShipmentIds.mockResolvedValue([{ shipmentId: "id-1", createdAt: new Date("2026-10-01T08:00:00Z"), claimAmount: "240.00", claimCurrency: "EUR", supplierInvoiceId: null, supplier: "", invoiceNumber: "", reason: "", amount: "", note: "" }]);
+    claims.openCostClaimsByShipmentIds.mockResolvedValue([{ shipmentId: "id-1", createdAt: new Date("2026-10-01T08:00:00Z"), claimAmount: "240.00", claimCurrency: "EUR" }]);
     history.latestByShipmentIds.mockResolvedValue([{ shipmentId: "id-1", field: "status", newValue: "Billing [IMP]", changedAt: new Date("2026-11-12T08:00:00Z") }]);
     const m = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     expect(m.urgent.rows.map((r) => r.tags)).toEqual([
@@ -408,7 +408,7 @@ describe("what the Money tab says when a part could not be read", () => {
   it("names Invoicing and gives none of its figures or signals when its call fails - the rest still answers", async () => {
     givenJobs([row(1, { status: "Billing [IMP]" })]);
     invoicing._internalOperationsMoney.mockRejectedValue(new Error("invoicing is down"));
-    claims.openCostClaimsByShipmentIds.mockResolvedValue([{ shipmentId: "id-1", createdAt: new Date("2026-10-01T08:00:00Z"), claimAmount: "240.00", claimCurrency: "EUR", supplierInvoiceId: null, supplier: "", invoiceNumber: "", reason: "", amount: "", note: "" }]);
+    claims.openCostClaimsByShipmentIds.mockResolvedValue([{ shipmentId: "id-1", createdAt: new Date("2026-10-01T08:00:00Z"), claimAmount: "240.00", claimCurrency: "EUR" }]);
     const m = await managersMoneyService.money(COMPANY, EVERYONE, NOW);
     expect(m.notKnown).toEqual([MONEY_NOT_KNOWN.invoicing]);
     expect(MONEY_NOT_KNOWN.invoicing).toBe("Invoicing: selling, costs and supplier invoices");

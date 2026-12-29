@@ -26,5 +26,7 @@ export function useJobPosition(shipmentId: string) {
     position: livePositionOf(query.data?.tasks),
     isLoading: query.isLoading,
     isError: query.isError && !query.data,
+    error: query.error,
+    reread: query.refetch,
   };
 }

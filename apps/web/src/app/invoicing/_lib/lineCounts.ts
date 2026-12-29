@@ -1,37 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
-import { round2 } from "@/lib/money";
-import { openInvoiceRowIds } from "./openInvoices";
 
-/** A quantity left empty counts as 1, as on the invoice (API invoiceCalc qtyOrOne). */
-const qtyOrOne = (v: string | null | undefined) => {
-  if (v === null || v === undefined || v.trim() === "") return 1;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : 0;
-};
-
-/**
- * Whether a selling line has a value (amount × quantity), as the invoice requires: one without is never invoiced, and
- * neither is one that comes to 0.00 (0.01 × 0.10).
- */
-export const hasLineValue = (r: Pick<interfaces.SellingCostItem, "qty" | "amount">) => !!round2(Number(r.amount ?? 0) * qtyOrOne(r.qty));
-
-/**
- * How many of a job's selling lines are on an open (issued, not credited) invoice, of all of
- * them. The same count as the queue's Lines Invoiced column (API lib/billingQueue countInvoicedLines):
- * a line with no value is left out, as it is never invoiced; so is a line below nothing on no open
- * invoice (a credit owed, not a charge) and the row a partial credit note put on the job (user council
- * B19: 5 charges and that row read "5/6").
- */
-export function invoicedLineCount(
-  sellingCosts: readonly (Pick<interfaces.SellingCostItem, "id" | "qty" | "amount"> & { sourceCreditNoteId?: string | null })[],
-  docs: readonly (Pick<interfaces.InvoiceDocItem, "kind" | "status" | "lines"> & Partial<Pick<interfaces.InvoiceDocItem, "id" | "correctsInvoiceId">>)[],
-): { invoiced: number; total: number } {
-  const onOpenInvoice = openInvoiceRowIds(docs);
-  const lines = sellingCosts.filter(
-    (r) => hasLineValue(r) && !r.sourceCreditNoteId && (onOpenInvoice.has(r.id) || Number(r.amount ?? 0) * qtyOrOne(r.qty) > 0),
-  );
-  return { invoiced: lines.filter((r) => onOpenInvoice.has(r.id)).length, total: lines.length };
-}
+export { hasLineValue, invoicedLineCount } from "@/lib/invoicedLines";
 
 /**
  * The queue's Lines Invoiced cell: "invoiced/all" of the job's charges, and whether the job owes its customer a credit

@@ -77,6 +77,14 @@ export function readFactWords(fact: { effect: string; sets: string; replaces?: s
   return "Recorded, no date changes";
 }
 
+/** What striking an event does beside taking it off the timeline, said before it is struck. */
+export function strikeWords(event: { kind: string; effect: string; sets: string }): string {
+  if (event.kind === "customs_released") return "This also puts the customs status back, if this event set it and nobody changed it since.";
+  return event.effect === "applied" && event.sets && event.sets !== "ETA" && event.sets !== "ETD"
+    ? `This also clears the ${event.sets}, if it is still this date.`
+    : "The event goes away. Your reason is kept in the shipment's log.";
+}
+
 interface ClockWords {
   state: string;
   freeTimeDays?: number | null;
@@ -92,6 +100,10 @@ export function freeTimeWords(c: ClockWords): string {
   const counted = c.freeTimeDays != null ? `${c.freeTimeDays} d from ${c.freeTimeFrom === "gate_out" ? "leaving the terminal" : "discharge"}` : "";
   return [counted, c.lastFreeDayStated ? "carrier's date" : ""].filter(Boolean).join(" · ");
 }
+
+/** The free time a box has now, the carrier's day written out: said when a colleague changed it meanwhile. */
+export const freeTimeNow = (c: Pick<ClockWords, "freeTimeDays" | "freeTimeFrom" | "lastFreeDayStated">): string =>
+  [freeTimeWords({ ...c, lastFreeDayStated: null, state: "", chargeableDays: 0 }), c.lastFreeDayStated ? `carrier's date ${formatDate(c.lastFreeDayStated)}` : ""].filter(Boolean).join(" · ") || "no free time";
 
 /** Where a box's clock stands, in a word and a colour; no colour when there is nothing to watch. */
 export function clockStatus(c: ClockWords): { text: string; tone: "red" | "amber" | "green" | "slate" | null } {

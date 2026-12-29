@@ -30,5 +30,5 @@ export const useInvoicing = (shipmentId: string | null) => {
     ...invoicingQuery(shipmentId!),
     enabled: !!shipmentId,
   });
-  return { data: query.data, isLoading: query.isLoading, isError: query.isError };
+  return { data: query.data, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
 };

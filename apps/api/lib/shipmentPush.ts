@@ -77,6 +77,19 @@ export function pushesOwed(
   return out;
 }
 
+/**
+ * A row's changes as they go out: each field from the value the other side may still hold to the one the shipment
+ * has now. A row may wait for hours or be sent again days later: its own value could be out of date by then.
+ */
+export function changesToNow(changes: ShipmentChanges, shipment: Readonly<Record<string, unknown>>): ShipmentChanges {
+  const out = { ...changes };
+  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse"] as const) {
+    const change = changes[field];
+    if (change) out[field] = { from: change.from, to: value(shipment[field]) };
+  }
+  return out;
+}
+
 /** What the other side does with one change: take it, nothing (it holds it already), or keep its own. */
 export type PushDecision = { kind: "apply"; to: string } | { kind: "same" } | { kind: "skip"; reason: string };
 

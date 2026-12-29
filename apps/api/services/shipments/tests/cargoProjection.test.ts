@@ -7,6 +7,7 @@ import {
   dimensionVolumePerPiece,
   fmtNum,
   invalidContainerNumber,
+  repeatedContainerNumber,
   invoiceValueByCurrency,
   isValidContainerNumber,
   matchContainerRows,
@@ -284,5 +285,22 @@ describe("invalidContainerNumber", () => {
     expect(invalidContainerNumber([{ id: "c2", containerNumber: "TBA" }], stored)).toBe("TBA");
     expect(invalidContainerNumber([{ containerNumber: "XYZ" }], [])).toBe("XYZ");
     expect(invalidContainerNumber([{ id: "c1", containerNumber: "MSKU1234567" }], stored)).toBeUndefined();
+  });
+});
+
+describe("repeatedContainerNumber (SH31-1636)", () => {
+  const rows = (...numbers: string[]) => numbers.map((containerNumber) => ({ containerNumber }));
+
+  it("names a number listed twice, however it is written; containers without a number are not alike", () => {
+    expect(repeatedContainerNumber(rows("MSKU1234565", "TESU4000006", "msku 123456-5"), [])).toBe("MSKU1234565");
+    expect(repeatedContainerNumber(rows("MSKU1234565", "", " "), [])).toBeUndefined();
+    expect(repeatedContainerNumber(undefined, [])).toBeUndefined();
+  });
+
+  it("lets a job that already has it twice be saved, never a third time", () => {
+    const stored = rows("MSKU1234565", "MSKU1234565");
+    expect(repeatedContainerNumber(rows("MSKU1234565", "MSKU1234565"), stored)).toBeUndefined();
+    expect(repeatedContainerNumber(rows("MSKU1234565", "MSKU1234565", "MSKU1234565"), stored)).toBe("MSKU1234565");
+    expect(repeatedContainerNumber(rows("MSKU1234565", "MSKU1234565"), rows("MSKU1234565"))).toBe("MSKU1234565");
   });
 });

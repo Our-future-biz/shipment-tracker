@@ -13,7 +13,7 @@ import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { addDays, businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { actualDayHeld, atdWarning, billingHintAfter, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { actualDayHeld, billingHintAfter, eventDayWarning, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 import { composePlace, mayLieAhead } from "./trackingText";
 
 const GROUPS: { key: TrackingRecordableKind["group"]; label: string }[] = [
@@ -94,8 +94,8 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   const statusOffer = mayChangeStatus ? statusOfferAfter(kind, shipment) : null;
   const statusToSet = statusTicked && statusOffer && statusOffer.options.includes(nextStatus) ? nextStatus : "";
   const billingHint = mayChangeStatus ? billingHintAfter(kind, shipment.status) : "";
-  // A warning, never a refusal: an ATD before the Closing or days before the ETD is most often a slip.
-  const atdCheck = kind === "departed" && day ? atdWarning(day.format("YYYY-MM-DD"), shipment) : "";
+  // A warning, never a refusal: an ATD before the Closing or an arrival before the departure is most often a slip.
+  const dayCheck = day ? eventDayWarning(kind, day.format("YYYY-MM-DD"), shipment) : "";
 
   // Another day than the one known: asked about before it is saved.
   const replacesDay = !!held && !!day && day.format("YYYY-MM-DD") !== held;
@@ -225,7 +225,7 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
             message={replacesDay ? `The ${def?.sets} is already ${formatDate(held)}. You will be asked before it is replaced.` : `The ${def?.sets} is already ${formatDate(held)}. Saving keeps it.`}
           />
         )}
-        {atdCheck && !lockedByInvoice && <Alert type="warning" showIcon message={atdCheck} />}
+        {dayCheck && !lockedByInvoice && <Alert type="warning" showIcon message={dayCheck} />}
         {statusOffer && (
           <div>
             <Checkbox checked={statusTicked} onChange={(e) => setStatusTicked(e.target.checked)} disabled={!nextStatus}>

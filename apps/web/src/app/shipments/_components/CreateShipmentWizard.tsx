@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Segmented } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppModal } from "@/components/AppModal";
@@ -11,8 +11,9 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { COLUMN_MAP } from "@/lib/columnConfig";
 import { loadTypeLabel } from "@/lib/enums";
+import { swallowSecondClick } from "@/lib/swallowSecondClick";
 import { useCurrentExchangeRates } from "@/hooks/useExchangeRates";
-import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
+import { useReadSalesQuote } from "@/hooks/useSalesQuote";
 import { invalidateQuoteLists } from "@/hooks/useSalesQuotes";
 import { getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
 import { quoteProblem } from "@/app/sales/_lib/quoteProblem";
@@ -23,7 +24,7 @@ import { QuoteStatusPill } from "@/app/sales/_components/QuoteStatusPill";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { SHIPMENT_SOURCE_STATUSES, shipmentFromQuoteBlockedText } from "@/app/sales/_lib/shipmentLink";
 import { quoteToCreateRequest, quotePreview, unNumberLeftOut } from "./quoteToShipment";
-import { copiedLinks } from "@/app/shipments/_lib/parties";
+import { copiedLinks, withoutUnknownParty } from "@/app/shipments/_lib/parties";
 import { CreditWarning } from "@/components/finance/CreditWarning";
 import type { controllers, interfaces } from "@/lib/api/client";
 
@@ -138,6 +139,25 @@ export function wizardSubtitle(step: WizardStep, sourceJob: string, createdJob: 
   return `Job Number: ${createdJob}`;
 }
 
+/**
+ * Creates the copy with the copied names linked to the records they name. A party deleted from the
+ * Customer Database since the source was made is refused by id: the copy then takes its name as text
+ * only, and the other parties keep their links. Each try has a link less, so the tries end.
+ */
+export async function createLinked(
+  create: CreateShipmentWizardProps["createShipment"],
+  request: controllers.ShipmentCreateRequest,
+  links: Partial<controllers.ShipmentCreateRequest>,
+): Promise<controllers.ShipmentCreateResponse> {
+  try {
+    return await create({ ...request, ...links });
+  } catch (err) {
+    const kept = isAPIError(err) && err.code === ErrCode.InvalidArgument ? withoutUnknownParty(links, err.message) : null;
+    if (!kept) throw err;
+    return createLinked(create, request, kept);
+  }
+}
+
 export const CreateShipmentWizard = ({
   open,
   onClose,
@@ -157,9 +177,11 @@ export const CreateShipmentWizard = ({
   // The shipment picked in "Copy from Shipment", whole, as the picker found it on the server: any
   // shipment of the company, not only the newest the list has loaded.
   const [source, setSource] = useState<ShipmentItem | null>(null);
-  // The sales quote picked in "Copy from Quote", whole, as the picker found it: an open, expired or
-  // Won quote of the company, or the one the wizard was opened for.
+  // The sales quote picked in "Copy from Quote" - an open, expired or Won quote of the company, or the
+  // one the wizard was opened for: its reference, and the whole of it as the server had it when picked.
+  const [pickedRef, setPickedRef] = useState<string | null>(null);
   const [selectedQuote, setSelectedQuote] = useState<SalesQuote | null>(null);
+  const [quoteError, setQuoteError] = useState("");
   // The shipment the server refused to add another to: the picked quote already has it (HTTP 409).
   const [refusedFor, setRefusedFor] = useState<{ id: string; jobNumber: string } | null>(null);
   // "Create another shipment from this quote" is ticked.
@@ -171,25 +193,47 @@ export const CreateShipmentWizard = ({
   const [copyEstimatedCosts, setCopyEstimatedCosts] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Opened for one quote: it is read as it is stored now and picked, as if found in the picker.
-  const presetQuery = useSalesQuoteByRef(fromQuote, { enabled: open });
-  const preset = {
-    loading: !!fromQuote && presetQuery.isLoading,
-    error: presetQuery.error ? quoteProblem(presetQuery.error).reason : "",
-  };
-  const presetQuote = presetQuery.data?.quote;
+  // A picked quote is read as it is stored now: the picker's list may be from before a colleague
+  // changed it. Only the answer for the quote picked last counts.
+  const readSalesQuote = useReadSalesQuote();
+  const lastRead = useRef(0);
+  const readQuote = useCallback(
+    async (reference: string | null) => {
+      const read = ++lastRead.current;
+      setPickedRef(reference);
+      setSelectedQuote(null);
+      setQuoteError("");
+      setRefusedFor(null);
+      if (!reference) return;
+      try {
+        const quote = await readSalesQuote(reference);
+        if (read === lastRead.current) setSelectedQuote(toSalesQuote(quote));
+      } catch (err) {
+        if (read === lastRead.current) setQuoteError(quoteProblem(err).reason);
+      }
+    },
+    [readSalesQuote],
+  );
+
+  // Opened for one quote: it is picked, as if found in the picker.
   useEffect(() => {
     if (!open || !fromQuote) return;
     setCopyMode("quote");
-    if (presetQuote) setSelectedQuote(toSalesQuote(presetQuote));
+    void readQuote(fromQuote);
     if (anotherFromQuote) setAnother(true);
-  }, [open, fromQuote, presetQuote, anotherFromQuote]);
+  }, [open, fromQuote, anotherFromQuote, readQuote]);
 
   // Another quote is another question: what was answered or ticked for the last one goes.
-  const pickQuote = (quote: SalesQuote | null) => {
-    setSelectedQuote(quote);
-    setRefusedFor(null);
+  const pickQuote = (reference: string | null) => {
+    void readQuote(reference);
     setAnother(false);
+  };
+
+  // The next step puts something else under the pointer: the second click of a double-click on a
+  // step's button unticked a field there, or closed the dialog from beside it.
+  const goToStep = (next: WizardStep) => {
+    swallowSecondClick(window, { everyClick: true });
+    setStep(next);
   };
 
   // The shipment the picked quote already has: as the quote says, or as the server said when it
@@ -257,19 +301,6 @@ export const CreateShipmentWizard = ({
     }
   };
 
-  // The copied names with the records they name. A party deleted from the Customer Database
-  // since the source was made is refused by id; the copy then takes the names as text only.
-  const createLinked = async (request: controllers.ShipmentCreateRequest, links: Partial<controllers.ShipmentCreateRequest>) => {
-    try {
-      return await createShipment({ ...request, ...links });
-    } catch (err) {
-      const unknownParty =
-        isAPIError(err) && err.code === ErrCode.InvalidArgument && /^Unknown (customer|shipper|consignee|principal party)$/.test(err.message);
-      if (!unknownParty || Object.keys(links).length === 0) throw err;
-      return createShipment(request);
-    }
-  };
-
   const handleCreateWithCopy = async () => {
     if (!source) return;
     setSubmitting(true);
@@ -280,7 +311,7 @@ export const CreateShipmentWizard = ({
 
     let newId: string;
     try {
-      newId = (await createLinked(request, copiedLinks(source, copied))).shipment.id;
+      newId = (await createLinked(createShipment, request, copiedLinks(source, copied))).shipment.id;
     } catch (err) {
       toast.error(`Failed to create shipment - ${apiErrorMessage(err)}`);
       setSubmitting(false);
@@ -322,6 +353,7 @@ export const CreateShipmentWizard = ({
     const request: controllers.ShipmentCreateRequest = {
       ...baseRequest(),
       ...quoteToCreateRequest(selectedQuote.quoteNumber, selectedQuote.data, exchange.rates, exchange),
+      expectedQuoteDataVersion: selectedQuote.dataVersion,
       allowSecondShipment: (existing && another) || undefined,
     };
 
@@ -341,6 +373,10 @@ export const CreateShipmentWizard = ({
       if (isAPIError(err) && err.code === ErrCode.AlreadyExists && typeof err.details?.shipmentId === "string") {
         setRefusedFor({ id: err.details.shipmentId, jobNumber: String(err.details.jobNumber ?? "") });
         setAnother(false);
+      } else if (isAPIError(err) && err.code === ErrCode.Aborted) {
+        // The quote was changed since it was read here, and nothing was created: it is shown as it is now.
+        toast.error(`Shipment not created - ${apiErrorMessage(err)}. Check it as it is now and create the shipment again.`);
+        await readQuote(selectedQuote.quoteNumber);
       } else {
         toast.error(`Shipment not created - ${apiErrorMessage(err)}`);
       }
@@ -402,7 +438,7 @@ export const CreateShipmentWizard = ({
           Create Blank
         </Button>
         {copyMode === "shipment" && source && (
-          <Button type="primary" onClick={() => setStep("select-fields")}>
+          <Button type="primary" onClick={() => goToStep("select-fields")}>
             Next &mdash; Select Fields
           </Button>
         )}
@@ -415,18 +451,18 @@ export const CreateShipmentWizard = ({
       </div>
     ) : step === "select-fields" ? (
       <div className="flex justify-end gap-2">
-        <Button onClick={() => setStep("ask-copy")}>Back</Button>
+        <Button onClick={() => goToStep("ask-copy")}>Back</Button>
         <Button
           type="primary"
           disabled={selectedFields.size === 0}
-          onClick={() => setStep("confirm-costs")}
+          onClick={() => goToStep("confirm-costs")}
         >
           Next &mdash; Estimated Costs
         </Button>
       </div>
     ) : step === "confirm-costs" ? (
       <div className="flex justify-end gap-2">
-        <Button onClick={() => setStep("select-fields")}>Back</Button>
+        <Button onClick={() => goToStep("select-fields")}>Back</Button>
         <Button type="primary" onClick={handleCreateWithCopy} loading={busy}>
           Create Shipment
         </Button>
@@ -476,9 +512,13 @@ export const CreateShipmentWizard = ({
             <>
               <label className={`block ${LABEL_TEXT} mb-1`}>Copy from Quote Number</label>
               {/* Open, expired and Won quotes: the shipment makes one not Won yet Won. */}
-              <QuotePicker value={selectedQuote} onChange={pickQuote} statuses={SHIPMENT_SOURCE_STATUSES.join(",")} />
-              {preset.loading && <div className={`${HINT} mt-2`}>Loading {fromQuote}…</div>}
-              {preset.error && <Alert className="mt-3" type="error" showIcon message={`${fromQuote} - ${preset.error}`} />}
+              <QuotePicker
+                value={selectedQuote ?? (pickedRef ? { quoteNumber: pickedRef } : null)}
+                onChange={(quote) => pickQuote(quote?.quoteNumber ?? null)}
+                statuses={SHIPMENT_SOURCE_STATUSES.join(",")}
+              />
+              {pickedRef && !selectedQuote && !quoteError && <div className={`${HINT} mt-2`}>Loading {pickedRef}…</div>}
+              {quoteError && <Alert className="mt-3" type="error" showIcon message={`${pickedRef} - ${quoteError}`} />}
 
               {selectedQuote && (
                 <div className="mt-4 border border-slate-200 bg-slate-50 rounded-xl px-4 py-3.5">

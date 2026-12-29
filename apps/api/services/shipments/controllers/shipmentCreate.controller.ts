@@ -211,6 +211,11 @@ interface ShipmentCreateRequest {
    * shipment - unless allowSecondShipment is sent.
    */
   fromQuoteNumber?: string & MaxLen<50>;
+  /**
+   * With fromQuoteNumber: the dataVersion of the quote the values sent were read from. When the quote
+   * was changed since, nothing is created and the request is refused (aborted, HTTP 409).
+   */
+  expectedQuoteDataVersion?: number;
   /** With fromQuoteNumber: create the shipment although the quote already has one. */
   allowSecondShipment?: boolean;
   /**

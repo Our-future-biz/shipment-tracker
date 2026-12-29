@@ -7,17 +7,17 @@ import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { useShipmentHistory } from "@/hooks/useShipmentHistory";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, EMPTY, HINT, TD, TH } from "@/styles/ui";
 import type { JobMode } from "../freightModeFields";
-import { historyRows } from "./historyRows";
+import { changedLines, historyRows } from "./historyRows";
 
 // The job's history for managers (Council Outlay 11, step 6): every change recorded on it, newest
 // first - the field, what it was and what it became, who changed it and when (Prague time). 50 a page;
 // "Load older" reads the page before. The server holds the tab to managers too.
 
 /** A value, cut with "…" after two lines where its column ends; the whole of it in its title. No "block": it undoes the cut (SHP-1000). */
-function Value({ text }: { text: string }) {
+function Value({ text, other }: { text: string; other: string }) {
   return text ? (
     <span className="line-clamp-2 whitespace-pre-line break-words text-slate-900" title={text}>
-      {text}
+      {changedLines(text, other)}
     </span>
   ) : (
     <span className={EMPTY}>—</span>
@@ -35,10 +35,10 @@ export function HistoryTab({ shipmentId, job }: { shipmentId: string; /** The jo
           <HistoryOutlined />
         </span>
         <h3 className={`${CARD_TITLE} min-w-0`}>History</h3>
-        {/* Only the job's own record is logged here (shipment_audit): cost lines have no change log
-            yet and tracking events have their own tab, so the heading does not promise them (council O14 / Q7). */}
+        {/* The job's own record and the cost lines people change (shipment_audit); tracking events have their own
+            tab, so the heading does not promise them (council O14 / Q7). */}
         <span className={`${HINT} ml-auto`}>
-          Changes to the job&apos;s details, newest first · Prague time. Costs and tracking events are on their own tabs.
+          Changes to the job&apos;s details and costs, newest first · Prague time. Tracking events are on their own tab.
         </span>
       </div>
       {isLoading ? (
@@ -75,13 +75,13 @@ export function HistoryTab({ shipmentId, job }: { shipmentId: string; /** The jo
                       <span className="block truncate text-slate-900" title={r.label}>
                         {r.label}
                       </span>
-                      {r.cut && <span className={HINT}>A value is cut at 2,000 characters</span>}
+                      {r.cut && <span className={HINT}>A value is too long to show whole</span>}
                     </td>
                     <td className={TD}>
-                      <Value text={r.from} />
+                      <Value text={r.from} other={r.to} />
                     </td>
                     <td className={TD}>
-                      <Value text={r.to} />
+                      <Value text={r.to} other={r.from} />
                     </td>
                     <td className={TD}>
                       <span className="block truncate text-slate-900" title={r.who}>

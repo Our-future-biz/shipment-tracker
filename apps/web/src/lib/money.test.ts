@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, normalizeMoneyInput, num, parseMoney, round2, sumRounded, volumeInputText } from "./money";
+import { AMBIGUOUS_FIGURE, ambiguousFigure, amountEdited, amountFilledIn, amountInBox, amountTypingAllowed, decimalInputText, money, normaliseAmount, normalizeMoneyInput, num, parseMoney, round2, sumRounded, volumeInputText } from "./money";
 
 describe("num", () => {
   it.each([
@@ -63,6 +63,14 @@ describe("normaliseAmount", () => {
     expect(normaliseAmount("")).toBe("");
     expect(normaliseAmount("  ")).toBe("");
     expect(normaliseAmount("12a")).toBeNull();
+  });
+});
+
+describe("a figure that can be read both ways (faults 21, 47)", () => {
+  it("names 1,234 and takes what is clear, the app's own figures among it", () => {
+    for (const twoWays of ["1,234", " 10,555 ", "-1,250", "\u22121,250"]) expect(ambiguousFigure(twoWays)).toBe(AMBIGUOUS_FIGURE);
+    for (const clear of ["", null, undefined, "1234", "1,23", "1,234.00", "1,250.00", "0,500", "1 250", "1 250,50", "1,234,567", "1250,555"])
+      expect(ambiguousFigure(clear)).toBeNull();
   });
 });
 

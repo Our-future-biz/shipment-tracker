@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ContainerLine } from "@/lib/cargo";
-import { containerCountText, containersToSave, containersTyped, heldContainers } from "./ContainerDetailsTab";
+import { containerCountText, containersToSave, containersTyped, heldContainers, numberProblems } from "./ContainerDetailsTab";
 
 // Review: a Container Details page opened before an accepted remeasurement (the only container 20 pcs
 // / 300 kg then, 18 / 250 / 34.65 since) kept its rows while a seal was typed, and the seal's save
@@ -91,5 +91,32 @@ describe("containersTyped", () => {
     expect(containersTyped([{ ...saved, sealNumber: "SEAL77" }], [saved])).toBe(true);
     expect(containersTyped([{ ...saved, grossWeight: "" }], [saved])).toBe(true);
     expect(containersTyped([saved, { ...empty, sealNumber: "SEAL77" }], [saved])).toBe(true);
+  });
+});
+
+// SH31-1636: the same number typed again was saved, and its TEU counted twice; a master job refuses it.
+describe("a container number another row has", () => {
+  const saved = box("20", "300");
+  const ids = new Set(["c1"]);
+  const again: ContainerLine = { ...box("", ""), id: "new", packageType: "" };
+
+  it("is said of the row typed, not of the one that had it, and holds back only that row", () => {
+    const rows = [again, { ...saved, sealNumber: "S-1" }];
+    expect([...numberProblems(rows, [saved])]).toEqual([[again, "Container MSKU1234567 is listed twice"]]);
+    expect(containersToSave(rows, [saved], ids)).toEqual([rows[1]]);
+  });
+
+  it("is said of the second of two new ones, and leaves a saved row its last number", () => {
+    const other = { ...again, id: "new2" };
+    expect([...numberProblems([again, other], []).keys()]).toEqual([other]);
+    const second = { ...saved, id: "c2", containerNumber: "TESU1000002" };
+    const changed = { ...second, containerNumber: "MSKU1234567", sealNumber: "S-2" };
+    expect(containersToSave([saved, changed], [saved, second], new Set(["c1", "c2"]))).toEqual([saved, { ...changed, containerNumber: "TESU1000002" }]);
+  });
+
+  it("is left alone on a job saved with it twice, and free again once the other row gave it up", () => {
+    const twin = { ...saved, id: "c2" };
+    expect(numberProblems([saved, twin], [saved, twin]).size).toBe(0);
+    expect(numberProblems([{ ...saved, containerNumber: "TESU1000002" }, again], [saved]).size).toBe(0);
   });
 });

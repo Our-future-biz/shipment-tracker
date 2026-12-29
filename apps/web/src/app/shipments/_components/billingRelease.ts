@@ -1,9 +1,9 @@
 import type { interfaces } from "@/lib/api/client";
-import { isDangerousShipment } from "@/lib/cargo";
 import { formatDate } from "@/lib/date";
 import { isDeliveryDated } from "@/lib/deliveryDated";
-import { documentTypeLabel, requiredDocumentTypes } from "@/lib/documentTypes";
+import { documentTypeLabel } from "@/lib/documentTypes";
 import { freightKindOf, getTasksForDirection } from "../[jobNumber]/_components/taskDefinitions";
+import { needsCustoms, requiredDocumentTypes } from "../_lib/requiredDocuments";
 
 // Setting Shipment Status "Billing" releases the job to Invoicing → To bill (owner's decisions, 2026-10-14 and
 // 2026-11-17). The User Council found nothing told operations so, and that the release asked for nothing (O11): the
@@ -88,8 +88,7 @@ function taxDateGap(s: ReleaseShipment): string | null {
  * Community goods, which customs does not clear. Said, never held against it.
  */
 function customsGap(s: ReleaseShipment): string | null {
-  if ((s.customsProcedure ?? "").trim().toLowerCase() === "c-goods") return null;
-  if (isDeliveryDated(s) && blank(s.mrn) && blank(s.customsDeadline)) return null;
+  if (!needsCustoms(s)) return null;
   return s.customsStatus === "Customs Cleared/Released" ? null : `Not cleared by customs${s.customsStatus ? `: ${s.customsStatus}` : ""}`;
 }
 
@@ -116,7 +115,7 @@ export function billingGaps({ shipment, selling, buying, ticked }: BillingReleas
     if (left) gaps.push(`${left} of ${lines(tasks.length, "task", "tasks")} not ticked`);
   }
   const have = new Set(shipment.documentTypes ?? []);
-  const missing = requiredDocumentTypes(isDangerousShipment(shipment)).filter((t) => !have.has(t));
+  const missing = requiredDocumentTypes(shipment).filter((t) => !have.has(t));
   if (missing.length) gaps.push(`Documents missing: ${missing.map(documentTypeLabel).join(", ")}`);
   return gaps;
 }

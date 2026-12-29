@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CUSTOMS_CLEARED,
+  customsAfterStrike,
+  customsSetFrom,
   effectChanges,
   effectOf,
   eventsFromChanges,
@@ -189,6 +191,44 @@ describe("the ticks a change makes true", () => {
     expect(ticksFromChanges({ actualDeliveryDate: "2026-11-05" }, { actualDeliveryDate: "2026-11-05" }, "Import")).toEqual([]);
     expect(ticksFromChanges({}, { actualDeliveryDate: "2026-11-05" }, "Export")).toEqual([]);
     expect(ticksFromChanges({ actualDeliveryDate: "2026-11-05" }, { actualDeliveryDate: null }, "Import")).toEqual([]);
+  });
+});
+
+describe("the ticks a change makes untrue", () => {
+  const job = { ...sea, actualDeparture: "2026-11-01", actualDeliveryDate: "2026-11-05", customsStatus: CUSTOMS_CLEARED };
+
+  it("go back with the date or the status they came with, not when it is only corrected", () => {
+    expect(unticksFromChanges(job, { actualDeparture: null })).toEqual(["imp_cargo_shipped"]);
+    expect(unticksFromChanges(job, { actualDeliveryDate: "" })).toEqual(["imp_delivered"]);
+    expect(unticksFromChanges(job, { customsStatus: "Paperwork Verified" })).toEqual(["imp_customs_cleared"]);
+    expect(unticksFromChanges(job, { actualDeparture: "2026-11-02", actualDeliveryDate: "2026-11-06", customsStatus: CUSTOMS_CLEARED })).toEqual([]);
+    expect(unticksFromChanges({ ...sea, actualDeparture: null, customsStatus: "" }, { actualDeparture: null, customsStatus: "Paperwork Verified" })).toEqual([]);
+  });
+
+  it("leave a Trucking job's plain ticks, which a person set", () => {
+    const road = { ...job, tradeDirection: "Domestic", freightMode: "Road Freight" };
+    expect(unticksFromChanges(road, { actualDeparture: null, customsStatus: "", actualDeliveryDate: null })).toEqual(["imp_delivered"]);
+  });
+});
+
+describe("the customs status after a struck Customs cleared", () => {
+  const setAt = new Date("2026-11-05T10:00:00Z");
+  const release = (id: string, over: object = {}) => ({ id, effect: "applied", createdAt: setAt, payload: customsSetFrom("Under Customs Clearance"), ...over });
+
+  it("goes back to the one the event took the place of", () => {
+    expect(customsAfterStrike(release("e1"), [release("e1")], setAt)).toEqual({ back: "Under Customs Clearance" });
+  });
+
+  it("is kept when the event did not set it, or it was changed since", () => {
+    const byHand = release("e1", { payload: null });
+    expect(customsAfterStrike(byHand, [byHand], setAt)).toEqual({ kept: true });
+    expect(customsAfterStrike(release("e1"), [release("e1")], new Date("2026-11-06T10:00:00Z"))).toEqual({ kept: true });
+  });
+
+  it("stands without a word while another event says the same release, not one of an earlier release or set aside", () => {
+    expect(customsAfterStrike(release("e1"), [release("e1"), release("e2", { payload: null })], setAt)).toEqual({ kept: false });
+    const others = [release("old", { createdAt: new Date("2026-11-01T10:00:00Z") }), release("no", { effect: "dismissed" })];
+    expect(customsAfterStrike(release("e1"), [release("e1"), ...others], setAt)).toEqual({ back: "Under Customs Clearance" });
   });
 });
 

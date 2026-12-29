@@ -16,10 +16,10 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { SHIPMENT_COSTS_WRITE_KEY, useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
 import { billingCurrencyNow } from "@/hooks/useInvoicing";
 import { businessDayOf, formatDate, formatDateTime } from "@/lib/date";
-import { amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
+import { ambiguousFigure, amountFilledIn, amountInBox, normaliseAmount } from "@/lib/money";
 import { AmountInput, RealCostInput } from "./RealCostInput";
 import { RealCostSaveDropped, realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
-import { ambiguousQty, lineSaves, replacesLines, shownParts, textAfterFailure, type TextAfterSave } from "./lineSaves";
+import { lineSaves, replacesLines, shownParts, textAfterFailure, type TextAfterSave } from "./lineSaves";
 import { basisWords, locksAt, noRateDate } from "./costsRows";
 import { masterJobTagOf } from "./masterJobTag";
 import { isDeliveryDated } from "@/lib/deliveryDated";
@@ -41,6 +41,7 @@ import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import { clearsHandEstimate, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
+import { LoadFailed } from "@/components/LoadFailed";
 import { useCostsData } from "./useCostsData";
 import { useConsignments, useTripRefs } from "@/hooks/useTruckingConsignments";
 import { isTruckingCost, parseTruckingRef, truckingCostTag } from "@/lib/truckingCosts";
@@ -267,7 +268,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
 
   // Rows, rates and totals come from the shared hook, so the Quote card on the detail page
   // shows exactly the same figures as this tab.
-  const { data, costsLoading, billingCur, fx, rates, ratesLoading, ratesError, buyRows, sellRows, totals: t } = useCostsData(shipment);
+  const { data, costsLoading, costsUnread, billingCur, fx, rates, ratesLoading, ratesError, buyRows, sellRows, totals: t } = useCostsData(shipment);
 
   // Rows Trucking writes (a consignment's sell, its trips' buy, …) are kept by Trucking: shown
   // read-only here (plain text, so screen readers and the keyboard reach them), tagged with the
@@ -451,9 +452,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const saveText = (saving: Promise<unknown>): Promise<TextAfterSave> => saving.then(() => null, textAfterFailure);
   /** The same where nothing waits for the answer: a refusal was said by the mutation. */
   const saveBuyNow = (row: BuyingRow, change: controllers.UpdateBuyingRequest) => void saveBuy(row, change).catch(() => undefined);
-  /** A quantity that can be read two ways is not saved: said why, and the box keeps it. */
-  const holdQty = (typed: string) => {
-    const why = ambiguousQty(typed);
+  /** A quantity or an amount that can be read two ways is not saved: said why, and the box keeps it. */
+  const holdFigure = (typed: string) => {
+    const why = ambiguousFigure(typed);
     if (why) message.error(why);
     return !!why;
   };
@@ -928,10 +929,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               Undo
             </HeadBtn>
             {/* Copies the quote's buying and selling costs both. */}
-            <HeadBtn onClick={openQuoteModal} disabled={billed}>
+            <HeadBtn onClick={openQuoteModal} disabled={billed || !!costsUnread}>
               Copy from quote
             </HeadBtn>
-            <HeadBtn primary disabled={billed || adding} onClick={addBuyRow}><PlusOutlined />Add buying cost</HeadBtn>
+            <HeadBtn primary disabled={billed || adding || !!costsUnread} onClick={addBuyRow}><PlusOutlined />Add buying cost</HeadBtn>
           </>
         }
       >
@@ -1098,7 +1099,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showBox(r.id, "estQty")}
-                      onHold={holdQty}
+                      onHold={holdFigure}
                       onSave={(estQty) => saveBuy(r, { estQty })}
                     />
                   </td>
@@ -1111,6 +1112,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       aria-label="Est. Amount"
                       onKeyDown={(e) => { onlyNumbers(e); toCurOnEnter(e); }}
                       onShown={showBox(r.id, "estAmount")}
+                      onHold={holdFigure}
                       onSave={(estAmount) => saveBuy(r, { estAmount, ...(!fromQuote && clearsHandEstimate(quotePriced, estAmount) ? { estQty: "" } : {}) })}
                     />
                   </td>
@@ -1132,7 +1134,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showReal(r.id, "realQty")}
-                      onHold={holdQty}
+                      onHold={holdFigure}
                       onSave={(realQty) => saveRealCost(r, { realQty })}
                     />
                   </td>
@@ -1158,6 +1160,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                           aria-label="Real Cost"
                           onKeyDown={(e) => { onlyNumbers(e); if (!billed) toCurOnEnter(e); }}
                           onShown={showReal(r.id, "realAmount")}
+                          onHold={holdFigure}
                           onSave={(realAmount) => saveRealCost(r, { realAmount })}
                         />
                       </td>
@@ -1248,7 +1251,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   </td>
                 </tr>
               )}
-              {!buyRows.length && !costsLoading && (
+              {costsUnread && (
+                <tr>
+                  <td colSpan={13} className="px-4 py-8 text-center">
+                    <LoadFailed what="the costs" error={costsUnread.error} onRetry={costsUnread.retry} />
+                  </td>
+                </tr>
+              )}
+              {!buyRows.length && !costsLoading && !costsUnread && (
                 <tr>
                   <td colSpan={13} className="px-4 py-8 text-center">
                     <button
@@ -1269,7 +1279,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   Total buying
                 </td>
                 <td className={FOOT}>
-                  {money(t.estTotal)}
+                  {costsUnread ? <span className={EMPTY}>—</span> : money(t.estTotal)}
                 </td>
                 <td className={FOOT_UNIT}>{billingCur}</td>
                 <td className={`${SPLIT} ${FOOT_LINE}`} />
@@ -1302,8 +1312,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
               <RollbackOutlined />
               Undo
             </HeadBtn>
-            <HeadBtn onClick={guarded("Could not copy from buying", copyFromBuying)} disabled={adding}>Copy from buying</HeadBtn>
-            <HeadBtn primary disabled={adding} onClick={addSellRow}><PlusOutlined />Add selling cost</HeadBtn>
+            <HeadBtn onClick={guarded("Could not copy from buying", copyFromBuying)} disabled={adding || !!costsUnread}>Copy from buying</HeadBtn>
+            <HeadBtn primary disabled={adding || !!costsUnread} onClick={addSellRow}><PlusOutlined />Add selling cost</HeadBtn>
           </>
         }
       >
@@ -1494,7 +1504,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showBox(r.id, "qty")}
-                      onHold={holdQty}
+                      onHold={holdFigure}
                       onSave={(qty) => saveSell(r, { qty })}
                     />
                   </td>
@@ -1506,6 +1516,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showBox(r.id, "amount")}
+                      onHold={holdFigure}
                       onSave={(amount) => saveSell(r, { amount })}
                     />
                   </td>
@@ -1544,7 +1555,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   </td>
                 </tr>
               )}
-              {!sellRows.length && !costsLoading && (
+              {costsUnread && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center">
+                    <LoadFailed what="the costs" error={costsUnread.error} onRetry={costsUnread.retry} />
+                  </td>
+                </tr>
+              )}
+              {!sellRows.length && !costsLoading && !costsUnread && (
                 <tr>
                   <td colSpan={8} className="px-4 py-8 text-center">
                     <button
@@ -1566,13 +1584,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   {t.sellNotInvoicedCount > 0 && (
                     <span className={`ml-2 ${HINT} font-normal normal-case tracking-normal`}>
                       ({t.sellNotInvoicedCount} row{t.sellNotInvoicedCount === 1 ? "" : "s"} not
-                      ticked for Invoice — {money(t.sellNotInvoicedTotal)} {billingCur} excluded)
+                      ticked for Invoice — {money(t.sellNotInvoicedTotal)} {billingCur} excluded
+                      {t.sellNotInvoicedTotal > 0 && "; the shipment stays Not Invoiced until every row with an amount is on an invoice"})
                     </span>
                   )}
                 </td>
                 {/* under the rows' totals, in the same currency, as Total buying above */}
                 <td className={FOOT}>
-                  {money(t.sellTotal)}
+                  {costsUnread ? <span className={EMPTY}>—</span> : money(t.sellTotal)}
                   {billingCur !== "CZK" && <div className={`${HINT} font-normal`}>{money(t.sellTotalCZK)} CZK</div>}
                 </td>
                 <td className={FOOT_UNIT}>{billingCur}</td>

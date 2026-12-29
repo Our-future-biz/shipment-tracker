@@ -240,6 +240,20 @@ describe("the shipment's figures a remeasurement on Shipments → Warehouse is c
     // Every line weighed: the lines are the cargo's.
     expect(dimensionFiguresFilled({ ...job, cargoDimensions: [partly[0]!] }).weightKg).toBe(600);
   });
+
+  // SH31-1498: Operations were told -16,500 kg against the whole box's 18,000 kg.
+  it("are not a sea consolidation's container, which is the master's box", () => {
+    const line = { pieces: "10", lengthCm: "120", widthCm: "80", heightCm: "130", weightPerPcKg: "", volumePerPcM3: "" };
+    const job = { freightMode: "Sea Freight", tradeDirection: "Import", loadType: "Consolidation", cargoDimensions: [line], containers: [{ grossWeight: "18000", volume: "60" }] };
+    const ours = dimensionFiguresFilled(job);
+    expect(ours).toEqual({ colli: 10, weightKg: 0, volumeCbm: 12.48 });
+    expect(differenceText(ours, { colli: 10, weightKg: 1500, volumeCbm: 12.48 })).toBe("weight +1,500.0 kg");
+    expect(dimensionFiguresFilled({ ...job, cargoDimensions: [] })).toEqual({ colli: 0, weightKg: 0, volumeCbm: 0 });
+    // The typed total stays; a Full Load's container is its own, and a road consolidation has no master's box.
+    expect(dimensionFiguresFilled({ ...job, totalWeightTons: "1.6" }).weightKg).toBe(1600);
+    expect(dimensionFiguresFilled({ ...job, loadType: "Full Load" }).weightKg).toBe(18000);
+    expect(dimensionFiguresFilled({ ...job, department: "Road Department" }).weightKg).toBe(18000);
+  });
 });
 
 // Council finding L6: Warehouse's tolerance - any piece, more than 5 % on weight, volume or W/M.

@@ -6,6 +6,7 @@ import type { ShipmentNoteChangeInput, ShipmentNoteItem } from "../interfaces/in
 import { userNamesOf } from "../lib/userName";
 import { shipmentService } from "./shipment.service";
 import { isRealYmd } from "../../../lib/businessDate";
+import { changedRefusal, changedSince } from "../lib/writtenValues";
 
 /** The longest title: one line. */
 export const NOTE_MAX_LENGTH = 300;
@@ -94,8 +95,14 @@ class NoteService {
     }
     // A deleted shipment's to-dos are not shown, so they are not changed either.
     await shipmentService.requireLive(shipmentId, companyId);
-    const row = await shipmentNoteRepository.updateNote(id, shipmentId, companyId, change);
-    if (!row) throw APIError.notFound("Note not found");
+    const expected = input.expected ?? {};
+    const row = await shipmentNoteRepository.updateNote(id, shipmentId, companyId, change, expected);
+    if (!row) {
+      // Another title, details or deadline than the person saw: refused, not written over a colleague's.
+      const now = await shipmentNoteRepository.getNote(id, shipmentId, companyId);
+      if (!now) throw APIError.notFound("Note not found");
+      throw APIError.aborted(changedRefusal("This to-do")).withDetails({ changed: changedSince(expected, { ...change }, { ...now }) });
+    }
     return item(row, await namesFor([row]));
   }
 

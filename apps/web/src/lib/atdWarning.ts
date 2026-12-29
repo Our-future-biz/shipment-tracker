@@ -25,3 +25,38 @@ export function atdEditWarning(fieldKey: string, value: string | null | undefine
   const day = /^\d{4}-\d{2}-\d{2}/.exec((value ?? "").trim())?.[0];
   return fieldKey === "actualDeparture" && day && shipment ? atdWarning(day, shipment) : "";
 }
+
+/** The days of a journey that follow one another, the earlier first, and what the screens call them. */
+const DAY_ORDER = [
+  ["estimatedDeparture", "estimatedArrival"],
+  ["actualDeparture", "actualArrival"],
+  ["actualArrival", "actualDeliveryDate"],
+  ["actualDeparture", "actualDeliveryDate"],
+] as const;
+type JourneyDay = (typeof DAY_ORDER)[number][number];
+const DAY_NAMES: Record<JourneyDay, string> = {
+  estimatedDeparture: "ETD Estimated",
+  estimatedArrival: "ETA Estimated",
+  actualDeparture: "ATD Actual",
+  actualArrival: "ATA Actual",
+  actualDeliveryDate: "Delivery",
+};
+
+type JourneyDays = Partial<Record<JourneyDay, string | null>>;
+
+/** Why `day` in this date looks wrong beside the job's other days - an arrival before the departure - or "". A warning only. */
+export function dayOrderWarning(fieldKey: string, day: string, shipment: JourneyDays): string {
+  const dayOf = (field: JourneyDay) => (field === fieldKey ? day : (shipment[field] ?? "")).slice(0, 10);
+  for (const [earlier, later] of DAY_ORDER) {
+    if (fieldKey !== earlier && fieldKey !== later) continue;
+    const [from, to] = [dayOf(earlier), dayOf(later)];
+    if (from && to && to < from) return `${DAY_NAMES[later]} (${formatDate(to)}) is before ${DAY_NAMES[earlier]} (${formatDate(from)}). Check the dates.`;
+  }
+  return "";
+}
+
+/** What looks wrong about a day just typed in a column, "" for nothing: an odd ATD (atdEditWarning), or days out of order. It is saved all the same. */
+export function dayEditWarning(fieldKey: string, value: string | null | undefined, shipment: (JourneyDays & { closingDate?: string | null }) | undefined): string {
+  if (!shipment) return "";
+  return atdEditWarning(fieldKey, value, shipment) || dayOrderWarning(fieldKey, (value ?? "").trim(), shipment);
+}

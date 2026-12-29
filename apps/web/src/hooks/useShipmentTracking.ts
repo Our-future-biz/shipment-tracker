@@ -5,7 +5,7 @@ import { api, apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import { useToast } from "@/lib/toast";
-import type { interfaces } from "@/lib/api/client";
+import type { interfaces, services } from "@/lib/api/client";
 import { invalidateSailingNotices } from "./useCoLoadingServices";
 import { shipmentAttachmentsKey } from "./useShipmentAttachments";
 import { invalidateShipmentDerivedViews } from "./useShipments";
@@ -83,6 +83,9 @@ export interface RecordEventInput {
   /** The day the date it sets has now, as the person was shown it ("" for none): another one by now refuses it. */
   replaces?: string;
 }
+
+/** One box's free time as the person was shown it: another one by now refuses the save. */
+export type FreeTimeSeen = services.FreeTimeSeen;
 
 export const shipmentTrackingKey = (shipmentId: string) => ["shipment-tracking", shipmentId] as const;
 
@@ -211,12 +214,15 @@ export function useTrackingActions(shipmentId: string) {
     }),
     /** Says nothing on failure: the dialog stays open and shows why. */
     setFreeTime: useMutation({
-      mutationFn: (input: { containerIds: string[]; freeTimeDays: number | null; freeTimeFrom: string; lastFreeDay: string | null }) => api.shipments.trackingFreeTimeSet(shipmentId, input),
+      mutationFn: (input: { containerIds: string[]; freeTimeDays: number | null; freeTimeFrom: string; lastFreeDay: string | null; replaces: FreeTimeSeen[] }) => api.shipments.trackingFreeTimeSet(shipmentId, input),
       onSettled,
     }),
     /** Says nothing on failure: the dialog that asks why stays open and shows it. */
     strike: useMutation({
       mutationFn: ({ eventId, reason }: { eventId: string; reason: string }) => api.shipments.trackingEventStrike(shipmentId, eventId, { reason }),
+      onSuccess: ({ customsKept }) => {
+        if (customsKept) toast.warning("The event is struck, but the customs status was left as it is: this event did not set it, or it was changed since. Check it on the Customs tab.");
+      },
       onSettled,
     }),
     /** Says nothing on failure: the dialog that asks why stays open and shows it. */

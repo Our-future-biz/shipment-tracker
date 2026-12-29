@@ -110,6 +110,7 @@ Why each topic exists (who subscribes now is in the [inventory](inventory.md#pub
 | `shipment-parties-changed` | shipments | the gate record copies the Customer and Customer's PIC |
 | `customer-changed` | customers (through its outbox) | rewrite copied customer names |
 | `contact-changed` | customers (through its outbox) | rewrite copied contact names |
+| `shipment-costs-changed` | invoicing | the shipment's History keeps who changed which cost |
 | `quote-renamed` | quotes (through its outbox) | move copies of a quote reference to the new one |
 | `warehouse-gate-stamped` | warehouse (through its outbox) | move LTL consignments on gate-in/gate-out |
 

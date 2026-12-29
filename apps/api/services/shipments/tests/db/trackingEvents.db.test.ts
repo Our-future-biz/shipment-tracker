@@ -7,10 +7,13 @@ vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipment
 
 import { db } from "../../db/db";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
 import { shipmentTaskTable } from "../../schemas/shipmentTask.schema";
 import { shipmentTrackingEventTable } from "../../schemas/shipmentTrackingEvent.schema";
 import { shipmentTrackingEventRepository } from "../../repositories/shipmentTrackingEvent.repository";
 import { shipmentService } from "../../services/shipment.service";
+import { trackingService } from "../../services/tracking.service";
+import { CUSTOMS_CLEARED } from "../../lib/trackingEvents";
 
 // The event table against the shipments database, migration 0065 included. Runs only under
 // `encore test` (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
@@ -31,6 +34,31 @@ describe("tracking events", () => {
     expect(await eventsOf(s.id)).toMatchObject([{ kind: "delivered", occurredOn: "2026-11-05", source: "trucking", effect: "applied", effectValue: "2026-11-05", recordedById: USER }]);
     const ticks = await db.select().from(shipmentTaskTable).where(eq(shipmentTaskTable.shipmentId, s.id));
     expect(ticks).toMatchObject([{ taskKey: "imp_delivered", completed: true }]);
+  });
+
+  it("a struck Customs cleared puts back the status it set, and not one set by hand", async () => {
+    const s = await newShipment();
+    const actor = { userID: USER, companyID: s.companyId, role: "admin" };
+    const status = async () => (await db.select().from(shipmentTable).where(eq(shipmentTable.id, s.id)))[0]!.customsStatus;
+    const under = "Under Customs Clearance";
+    // The status is set by hand only while the paperwork is approved.
+    await db.insert(shipmentAttachmentTable).values(["Invoice", "Packing list"].map((documentType) => ({ companyId: s.companyId, shipmentId: s.id, fileName: `${documentType}.pdf`, documentType, customsStatus: "approved" as const })));
+    await db.update(shipmentTable).set({ customsStatus: under }).where(eq(shipmentTable.id, s.id));
+    const recorded = await trackingService.record(s.id, actor, { kind: "customs_released", occurredOn: "2026-11-05" });
+    expect(await status()).toBe(CUSTOMS_CLEARED);
+    expect(await trackingService.strike(s.id, recorded.id, "Wrong job", actor)).toEqual({ customsKept: false });
+    expect(await status()).toBe(under);
+    await shipmentService.update(s.id, s.companyId, { customsStatus: CUSTOMS_CLEARED } as never, USER, "admin");
+    const byHand = (await eventsOf(s.id)).find((e) => e.kind === "customs_released" && !e.deletedAt)!;
+    expect(await trackingService.strike(s.id, byHand.id, "Wrong job", actor)).toEqual({ customsKept: true });
+    expect(await status()).toBe(CUSTOMS_CLEARED);
+  });
+
+  it("a hold read off a notice is added once", async () => {
+    const s = await newShipment();
+    const hold = { companyId: s.companyId, shipmentId: s.id, kind: "hold", occurredOn: "2026-11-05", source: "document" as const, externalId: "document:hold:X-ray" };
+    expect(await shipmentTrackingEventRepository.addOnce(hold)).toBe(true);
+    expect(await shipmentTrackingEventRepository.addOnce(hold)).toBe(false);
   });
 
   it("the same fact isn't stored twice: cleared and set again, the one set aside stands again", async () => {

@@ -115,9 +115,8 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
   /**
    * The company's OPEN live claims on the shipment itself (cargo: open, notified, with the insurer)
    * on any of `shipmentIds`, the oldest first: what Shipments → Managers' claim signals go by
-   * (lib/managersCockpitClaims) - when it was raised, its status, the days the carrier and the
-   * insurer were told, and the typed fields that tell a claim from a row nobody filled in. One
-   * statement by the jobs' ids; nothing is read for no ids.
+   * (lib/managersCockpitClaims) - when it was raised, its status, and the days the carrier and the
+   * insurer were told. One statement by the jobs' ids; nothing is read for no ids.
    */
   async openCargoClaimsByShipmentIds(companyId: string, shipmentIds: readonly string[]) {
     if (!shipmentIds.length) return [];
@@ -127,10 +126,6 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
         shipmentId: shipmentClaimTable.shipmentId,
         createdAt: shipmentClaimTable.createdAt,
         status: shipmentClaimTable.status,
-        cargoState: shipmentClaimTable.cargoState,
-        note: shipmentClaimTable.note,
-        claimAmount: shipmentClaimTable.claimAmount,
-        claimCurrency: shipmentClaimTable.claimCurrency,
         noticeDate: shipmentClaimTable.noticeDate,
         lateNoticeConfirmedAt: shipmentClaimTable.lateNoticeConfirmedAt,
         insurerNotifiedOn: shipmentClaimTable.insurerNotifiedOn,
@@ -179,9 +174,8 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
   /**
    * The company's OPEN live claims on costs on any of `shipmentIds`, the oldest first: what the
    * Money tab of Shipments → Managers says of them (lib/managersMoney) - the claimed amount and
-   * currency, the supplier invoice it is tied to, when it was raised, and the typed fields that
-   * tell a claim from a row nobody filled in. One statement, by the jobs' ids (the jobs were read
-   * as live ones of the company, so the shipment is not joined). Nothing is read for no ids.
+   * currency, and when it was raised. One statement, by the jobs' ids (the jobs were read as live
+   * ones of the company, so the shipment is not joined). Nothing is read for no ids.
    */
   async openCostClaimsByShipmentIds(companyId: string, shipmentIds: readonly string[]) {
     if (!shipmentIds.length) return [];
@@ -191,12 +185,6 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
         createdAt: shipmentClaimTable.createdAt,
         claimAmount: shipmentClaimTable.claimAmount,
         claimCurrency: shipmentClaimTable.claimCurrency,
-        supplierInvoiceId: shipmentClaimTable.supplierInvoiceId,
-        supplier: shipmentClaimTable.supplier,
-        invoiceNumber: shipmentClaimTable.invoiceNumber,
-        reason: shipmentClaimTable.reason,
-        amount: shipmentClaimTable.amount,
-        note: shipmentClaimTable.note,
       })
       .from(shipmentClaimTable)
       .where(
@@ -267,11 +255,9 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
   }
 
   /**
-   * Keeps the shipment's "Claim" field in step with its claims: Yes while at least one OPEN claim
-   * row (step 6: a cargo claim open, notified or with the insurer; a claim on costs open - not one
-   * that ever was) has something filled in (a supplier invoice or a claimed amount among them), No
-   * otherwise. A row freshly added with "+" is still blank and does not count; neither does an
-   * owner alone. A deleted shipment is left as it was deleted. The job is locked for the turn, and
+   * Keeps the shipment's "Claim" field in step with its claims: Yes while at least one claim is OPEN
+   * (step 6: a cargo claim open, notified or with the insurer; a claim on costs open - not one that
+   * ever was), whatever is filled in on it, No otherwise. A deleted shipment is left as it was deleted. The job is locked for the turn, and
    * the field as it was and is now is answered (the caller writes the change into the job's
    * history); null when the job is not live.
    */
@@ -288,8 +274,6 @@ class ShipmentClaimRepository extends TenantRepository<typeof shipmentClaimTable
             AND c.company_id = ${companyId}
             AND c.deleted_at IS NULL
             AND ${OPEN_CLAIM}
-            AND (btrim(c.cargo_state || c.note || c.supplier || c.invoice_number || c.reason || c.amount || c.claim_currency) <> ''
-              OR c.supplier_invoice_id IS NOT NULL OR c.claim_amount IS NOT NULL)
         ) THEN 'Yes' ELSE 'No' END`,
       })
       .where(live)

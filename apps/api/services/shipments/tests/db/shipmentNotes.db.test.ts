@@ -48,6 +48,21 @@ describe("shipment to-dos", () => {
     expect(byJan).toMatchObject({ doneById: jan });
   });
 
+  it("writes no words over a colleague's, but takes the same save sent twice", async () => {
+    const s = await newJob();
+    const user = randomUUID();
+    const note = await noteService.create(s.id, s.companyId, user, { text: "Call the depot" });
+    const save = (change: { text?: string; dueDate?: string }, expected: Record<string, string>) => noteService.update(s.id, note.id, s.companyId, user, { ...change, expected });
+    await save({ dueDate: "2026-12-10" }, { dueDate: "" });
+    await save({ dueDate: "2026-12-10" }, { dueDate: "" });
+    await expect(save({ dueDate: "2026-12-20" }, { dueDate: "" })).rejects.toMatchObject({ code: "aborted" });
+    // Other words of it than the colleague changed are saved.
+    await save({ text: "Call the depot at 9" }, { text: "Call the depot" });
+    await save({ dueDate: "" }, { dueDate: "2026-12-10" });
+    const [row] = await shipmentNoteRepository.listByShipmentId(s.id, s.companyId);
+    expect(row).toMatchObject({ text: "Call the depot at 9", dueDate: null });
+  });
+
   it("changes no to-do of a deleted shipment", async () => {
     const s = await newJob();
     const note = await noteService.create(s.id, s.companyId, randomUUID(), { text: "Book the truck" });

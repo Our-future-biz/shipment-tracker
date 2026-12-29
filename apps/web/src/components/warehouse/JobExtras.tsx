@@ -6,6 +6,7 @@ import { CheckCircleFilled, CheckOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
 import { SectionConflictError, usePositionSection, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useJobPosition } from "@/hooks/useJobPosition";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { SectionCard as Card } from "@/components/SectionCard";
@@ -45,6 +46,8 @@ export function JobNotes({ ownerId, messageApi }: { ownerId: string; messageApi:
   const notes = typed.over === savedNotes ? typed.text : savedNotes;
   const setNotes = (text: string) => setTyped({ over: savedNotes, text });
   const dirty = notes !== savedNotes;
+  // Another tab, page or a reload would drop them: asked first, as the pick-up's rows are.
+  useUnsavedGuard(dirty, "warehouse-notes");
 
   return (
     <Card

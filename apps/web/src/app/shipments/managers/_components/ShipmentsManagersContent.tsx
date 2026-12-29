@@ -60,6 +60,7 @@ import { HANDOVER_HINT, HANDOVER_LABEL, HANDOVER_NOT_KNOWN, handoverParts, type 
 import { MONEY_LOAD_FAILED, moneyHandledByOptions, moneySignalOf } from "../_lib/cockpitMoney";
 import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } from "../_lib/cockpitPeople";
 import { SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
+import { ShipmentSendAgain } from "../../_components/ShipmentSendAgain";
 import { ApprovalLinks } from "./ApprovalLinks";
 import { AuditLine } from "./AuditLine";
 import { ClaimTimeLimitsPanel } from "./ClaimTimeLimitsPanel";
@@ -610,6 +611,7 @@ function ShipmentsManagersCockpit() {
             />
           ) : (
             <>
+              <ShipmentSendAgain manager />
               <Tiles cockpit={cockpit} isLoading={isLoading} isError={isError} filter={filter} signal={signal} onSignal={setSignal} />
 
               {signal && <SignalChip signal={signal} onClear={() => setSignal(null)} />}

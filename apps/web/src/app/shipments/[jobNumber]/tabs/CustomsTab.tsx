@@ -41,6 +41,7 @@ import { CustomerLinkField } from "../_components/CustomerLinkField";
 import { EditableCell } from "../_components/EditableCell";
 import { customsTabGroups, documentGroupOf, documentTypeLabel, isReviewedDocumentType, receivedDocumentsByType } from "@/lib/documentTypes";
 import { LABEL, ROW } from "../_components/detailStyles";
+import { requiredDocumentTypes } from "../../_lib/requiredDocuments";
 import { NOT_FOR_CUSTOMS, RequiredMilestones } from "./RequiredMilestones";
 import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip } from "@/components/SectionCard";
@@ -620,7 +621,7 @@ export function CustomsTab({
           without the booking confirmation and the CMR / POD, which customs does not need. */}
       {section === "documents" && (
         <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`}>
-          <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} dangerous={isDangerousShipment(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
+          <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} wanted={requiredDocumentTypes(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
         </section>
       )}
       {section !== "details" && tabGroups.map((group, index) => {
@@ -866,7 +867,8 @@ export function CustomsTab({
                                 <div className="flex gap-2 mt-2">
                                   <button
                                     onClick={() => review.mutate({ document: d, status: "declined", reason: declines[d.id] })}
-                                    disabled={review.isPending}
+                                    disabled={review.isPending || !declines[d.id]?.trim()}
+                                    title={declines[d.id]?.trim() ? undefined : "Say what is wrong with the document first"}
                                     className={BTN_DANGER}
                                   >
                                     Save decline

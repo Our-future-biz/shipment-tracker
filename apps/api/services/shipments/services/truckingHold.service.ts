@@ -26,6 +26,18 @@ export async function assertNoTruckingHold(companyId: string, shipmentId: string
   const newCustomerId = "customerId" in data ? (data.customerId ?? null) : (existing.customerId ?? null);
   const customerChanging = newCustomerId !== (existing.customerId ?? null);
   if (!cancelling && !customerChanging) return;
+  await refuseWhileHeld(companyId, shipmentId, { cancelling, customerChanging, newCustomerId });
+}
+
+/**
+ * Refuses deleting a job while Trucking has a consignment of it in work, as cancelling the job is refused: a loaded
+ * one would be left with no job to bill.
+ */
+export const assertDeletableInTrucking = (companyId: string, shipmentId: string): Promise<void> =>
+  refuseWhileHeld(companyId, shipmentId, { cancelling: true, customerChanging: false, newCustomerId: null });
+
+async function refuseWhileHeld(companyId: string, shipmentId: string, change: Parameters<typeof truckingHoldRefusal>[0]): Promise<void> {
+  const { cancelling, customerChanging } = change;
   let held: HeldConsignment[];
   try {
     ({ consignments: held } = await trucking._internalTruckingJobConsignments({ shipmentId }, asCompany(companyId)));
@@ -34,6 +46,6 @@ export async function assertNoTruckingHold(companyId: string, shipmentId: string
     else log.error(err, `trucking hold: Trucking's job consignments call failed; ${TRUCKING_HOLD_UNCHECKED}`, { shipmentId, cancelling, customerChanging });
     return;
   }
-  const refusal = truckingHoldRefusal({ cancelling, customerChanging, newCustomerId }, held);
+  const refusal = truckingHoldRefusal(change, held);
   if (refusal) throw APIError.failedPrecondition(refusal);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TrackingTaxDate } from "@/hooks/useShipmentTracking";
-import { clockStatus, composePlace, customerStateName, customerStates, detentionLineOn, freeTimeWords, mayLieAhead, mayRecordKind, movedDaysLabel, nothingPlanned, noticeKindOfMoved, noticeWords, readFactWords, taxDateParts } from "./trackingText";
+import { clockStatus, composePlace, customerStateName, customerStates, detentionLineOn, freeTimeNow, freeTimeWords, mayLieAhead, mayRecordKind, movedDaysLabel, nothingPlanned, noticeKindOfMoved, noticeWords, readFactWords, strikeWords, taxDateParts } from "./trackingText";
 
 describe("a moved date's mark", () => {
   it("is signed", () => {
@@ -205,5 +205,20 @@ describe("the Timeline's Nothing planned yet (SHP-1482)", () => {
 
   it("does not show while another row has a detail of its own", () => {
     expect(nothingPlanned([row("vessel", { detail: "MSC ANNA 123E" })])).toBe(false);
+  });
+});
+
+describe("what striking an event does", () => {
+  it("is said for the date it cleared and for the customs status", () => {
+    expect(strikeWords({ kind: "arrived", effect: "applied", sets: "ATA" })).toBe("This also clears the ATA, if it is still this date.");
+    expect(strikeWords({ kind: "eta_changed", effect: "applied", sets: "ETA" })).toContain("The event goes away");
+    for (const effect of ["applied", "none"]) expect(strikeWords({ kind: "customs_released", effect, sets: "customs status" })).toContain("puts the customs status back, if this event set it");
+  });
+});
+
+describe("the free time a colleague saved meanwhile", () => {
+  it("names the days and the carrier's date", () => {
+    expect(freeTimeNow({ freeTimeDays: 7, freeTimeFrom: "discharge", lastFreeDayStated: "2026-12-20" })).toBe("7 d from discharge · carrier's date 20.12.2026");
+    expect(freeTimeNow({ freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDayStated: null })).toBe("no free time");
   });
 });

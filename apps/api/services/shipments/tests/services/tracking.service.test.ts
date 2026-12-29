@@ -508,6 +508,55 @@ describe("closing and striking", () => {
     expect(events.softDeleteForCompany).not.toHaveBeenCalled();
   });
 
+  describe("a Customs cleared", () => {
+    const at = new Date("2026-11-05T10:00:00Z");
+    const release = { id: "e1", kind: "customs_released", source: "user", effect: "applied", effectField: "customsStatus", effectValue: null, occurredOn: "2026-11-05", createdAt: at, payload: { customsStatusBefore: "Under Customs Clearance" } };
+    const strike = (event: object) => {
+      events.getLive.mockResolvedValue(event);
+      events.ofKinds.mockResolvedValue([event]);
+      return trackingService.strike("s1", "e1", "Wrong job", ACTOR);
+    };
+    beforeEach(() => {
+      shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customsStatus: CUSTOMS_CLEARED });
+      service.customsStatusOf.mockResolvedValue(CUSTOMS_CLEARED);
+      auditRows.listByShipmentId.mockResolvedValue([{ field: "customsStatus", newValue: CUSTOMS_CLEARED, changedAt: at }]);
+    });
+
+    it("puts the customs status back that it set", async () => {
+      expect(await strike(release)).toEqual({ customsKept: false });
+      expect(service.update).toHaveBeenCalledWith("s1", "c1", { customsStatus: "Under Customs Clearance" }, "u1", "user", undefined, undefined, { expected: { customsStatus: CUSTOMS_CLEARED } });
+      expect(events.softDeleteForCompany).toHaveBeenCalledWith("e1", "c1");
+    });
+
+    it("leaves a status it did not set, or one that can't be written now, and says so", async () => {
+      expect(await strike({ ...release, payload: null })).toEqual({ customsKept: true });
+      service.customsStatusOf.mockResolvedValue("Paperwork Verification Pending");
+      expect(await strike(release)).toEqual({ customsKept: true });
+      expect(service.update).not.toHaveBeenCalled();
+      expect(events.softDeleteForCompany).toHaveBeenCalledTimes(2);
+    });
+
+    it("has nothing to say once the status is another one already", async () => {
+      shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customsStatus: "Paperwork Verified" });
+      expect(await strike(release)).toEqual({ customsKept: false });
+      expect(service.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps what it took the place of when it is recorded", async () => {
+      shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customsStatus: "Paperwork Verified" });
+      service.customsStatusOf.mockResolvedValue("Paperwork Verified");
+      events.latestOfKind.mockResolvedValue(null);
+      await record({ kind: "customs_released" });
+      expect(events.add).toHaveBeenCalledWith(expect.objectContaining({ payload: { customsStatusBefore: "Paperwork Verified" } }), TX);
+    });
+
+    it("claims no status that was cleared already", async () => {
+      events.latestOfKind.mockResolvedValue(null);
+      await record({ kind: "customs_released" });
+      expect(events.add.mock.calls[0]![0]).not.toHaveProperty("payload");
+    });
+  });
+
   it("refuses what came from another module", async () => {
     events.getLive.mockResolvedValue({ ...hand, kind: "gate_in", source: "warehouse" });
     await expect(trackingService.strike("s1", "e1", "Wrong", ACTOR)).rejects.toThrow("change it there");
@@ -649,6 +698,17 @@ describe("a read document", () => {
     expect(events.addOnce).toHaveBeenCalledWith(expect.objectContaining({ kind: "hold", externalId: "document:hold:X-ray" }));
   });
 
+  it("tells the chat of a hold as one recorded by hand does, once per hold and not again when kept again", async () => {
+    const hold = (occurredOn: string) => ({ kind: "hold", occurredOn, note: "X-ray" });
+    events.addOnce.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    await keep([{ ...hold("2026-11-05"), containerNumber: "CSQU3054383" }, { ...hold("2026-11-05"), containerNumber: "MSKU1234565" }, { kind: "note", occurredOn: "2026-11-05", note: "Fine" }]);
+    expect(comments.postExceptionNotice).toHaveBeenCalledTimes(1);
+    expect(comments.postExceptionNotice).toHaveBeenCalledWith(shipment, "c1", "u1", expect.objectContaining({ day: "2026-11-05", note: "X-ray" }));
+    events.addOnce.mockResolvedValue(false);
+    await keep([hold("2026-11-06")]);
+    expect(comments.postExceptionNotice).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves the vessel alone once it has sailed", async () => {
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, actualDeparture: "2026-11-01" });
     await keep([], { vesselChange: { vessel: "EVER TEST", voyage: "123E" } });
@@ -686,6 +746,16 @@ describe("free time", () => {
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, freightMode: "Air Freight" });
     await expect(trackingService.setFreeTime("s1", ACTOR, input)).rejects.toThrow("sea or rail");
     expect(containers.setFreeTime).not.toHaveBeenCalled();
+  });
+
+  it("writes nothing over a free time a colleague saved since the dialog opened", async () => {
+    containers.listByShipmentId.mockResolvedValue([box("a"), { ...box("b"), freeTimeDays: 21 }]);
+    const seen = (containerId: string, freeTimeDays: number | null) => ({ containerId, freeTimeDays, freeTimeFrom: "discharge", lastFreeDay: null });
+    const both = (b: number | null) => trackingService.setFreeTime("s1", ACTOR, { ...input, containerIds: ["a", "b"], replaces: [seen("a", null), seen("b", b)] });
+    await expect(both(7)).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("was changed meanwhile, so nothing was saved") });
+    expect(containers.setFreeTime).not.toHaveBeenCalled();
+    await both(21);
+    expect(containers.setFreeTime).toHaveBeenCalledTimes(1);
   });
 
   it("logs nothing when nothing changed", async () => {

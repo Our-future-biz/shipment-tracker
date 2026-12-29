@@ -520,6 +520,12 @@ export interface CustomerJob {
   actualDeliveryDate?: string | null;
 }
 
+/** A job, the dates that choose its ČNB rates and its Sales Person: what values it in the Shipments list. */
+export interface JobDates extends Omit<CustomerJob, "customerId"> {
+  /** As stored (an e-mail); "" for none */
+  salesPerson: string;
+}
+
 /** What Accounts Payable shows of a master job a supplier invoice is booked to. */
 export interface MasterJobBasics {
   id: string;
@@ -651,6 +657,11 @@ export interface ShipmentNoteChangeInput {
   dueDate?: string;
   done?: boolean;
   pinned?: boolean;
+  /**
+   * The title, details and deadline as the person saw them, of those they changed ("" for none): another one by now
+   * refuses the change (aborted), with the values it has now in the answer's details ({ changed }).
+   */
+  expected?: Record<string, string>;
 }
 
 /** One claim of a shipment. */
@@ -2215,6 +2226,8 @@ export interface ShipmentClaimView {
   updatedAt: string;
   /** Of a claim on costs: the supplier invoice it is raised against; null when none. */
   supplierInvoiceId: string | null;
+  /** On the list only, of an open claim raised against none: the unpaid supplier invoice of the job with its number, whose payment it holds. */
+  heldInvoiceId?: string;
   /** The amount claimed as a decimal ("120.50"), of either kind; null when not given. */
   claimAmount: string | null;
   /** 3-letter currency of claimAmount; "" when not given. */
@@ -2348,7 +2361,7 @@ export interface ShipmentHistoryEntry {
   label: string | null;
   oldValue: string | null;
   newValue: string | null;
-  /** Whether a value was cut at 2,000 characters. */
+  /** Whether a value was too long and is cut. */
   cut: boolean;
   changedAt: string;
   userId: string;
@@ -3531,4 +3544,18 @@ export interface TruckingCargoClaimTag {
   claimId: string;
   text: string;
   urgent: boolean;
+}
+
+/** What a shipment could not pass on to the other modules for good, for the managers' "Send again". */
+export interface ShipmentUnsent {
+  shipmentId: string;
+  jobNumber: string;
+  /** The shipment is deleted, and it is the delete the others have not heard of. */
+  deleted: boolean;
+  /** In words: "Pick-Up Date to Trucking". */
+  what: string[];
+  /** The latest error, in our own wording. */
+  lastError: string;
+  /** When the oldest of them was made (ISO). */
+  since: string;
 }

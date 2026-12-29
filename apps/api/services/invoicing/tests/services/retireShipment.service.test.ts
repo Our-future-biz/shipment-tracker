@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // A deleted shipment's rows retired (the shipment-deleted subscription → invoicingService.retireShipment), against
 // stand-ins for the repositories and Accounts Payable: what is asked in which order, and what the log is told.
 const ap = vi.hoisted(() => ({ beforeLineChange: vi.fn(), afterLineWrite: vi.fn(), beforeShipmentRetired: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => ({ tellCostHistory: async () => undefined }));
 vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceService: ap }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({ supplierInvoiceRepository: {} }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));

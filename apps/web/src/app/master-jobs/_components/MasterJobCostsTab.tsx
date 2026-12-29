@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
-import { amountFilledIn, amountInBox, money, normaliseAmount } from "@/lib/money";
+import { ambiguousFigure, amountFilledIn, amountInBox, money, normaliseAmount } from "@/lib/money";
 import { useLatestRates } from "@/lib/fx";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { masterJobModeOf } from "../_lib/masterJobWords";
@@ -251,8 +251,13 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   // A field typed in: what the save is judged on is the line as it was when the typing began. The box takes the line's
   // value again when it is not saved (CostInput).
   const saveTyped = (shown: Shown, patch: Patch) => update.mutateAsync({ shown, patch });
-  // An amount typed as people write it ("1 250,50"); one that isn't a number is refused here.
+  // An amount typed as people write it ("1 250,50"); one that isn't a number, or can be read two ways, is refused here.
   const saveAmount = (field: "estQty" | "estAmount" | "realQty" | "realAmount") => (text: string, shown: Shown, again: boolean) => {
+    const twoWays = ambiguousFigure(text);
+    if (twoWays) {
+      message.error(twoWays);
+      return undefined;
+    }
     const value = normaliseAmount(text);
     if (value === null) {
       message.error(`Could not save the change: ${notAnAmount(text)}`);

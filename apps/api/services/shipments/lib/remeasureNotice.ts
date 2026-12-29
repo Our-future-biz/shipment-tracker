@@ -6,6 +6,7 @@
 
 import { cargoNum, dimensionVolumePerPiece, type PieceSizes } from "../../../lib/cargoVolume";
 import { userByEmail, type CompanyUser } from "../../../lib/personPick";
+import { freightKindOf } from "./trackingEvents";
 
 export interface CargoFigures {
   colli: number;
@@ -68,15 +69,26 @@ type ShipmentCargo = {
   cargoDimensions?: readonly DimensionLine[] | null;
   containers?: readonly { grossWeight: string; volume: string }[] | null;
   freightMode?: string | null;
+  loadType?: string | null;
+  tradeDirection?: string | null;
+  department?: string | null;
 };
+
+/**
+ * A sea Consolidation, whose container is the master's box: its figures are the whole box's, other shipments' goods
+ * among them (owner's answer 22 Nov; the web's heldToHouseBl).
+ */
+const inMastersBox = (s: ShipmentCargo): boolean =>
+  (s.loadType ?? "").trim().toLowerCase() === "consolidation" &&
+  freightKindOf({ tradeDirection: s.tradeDirection ?? "", freightMode: s.freightMode ?? "", department: s.department }) === "sea";
 
 /**
  * What the shipment's containers say its cargo weighs (kg) or measures (m³) together; 0 while one of them
  * does not say: the others' sum is then not the whole cargo's. An air job's container rows say nothing of
- * its cargo (owner decision, 18 Nov 2026; the web's lib/cargo cargoContainers).
+ * its cargo (owner decision, 18 Nov 2026; the web's lib/cargo cargoContainers), nor does the master's box (inMastersBox).
  */
 function containersFigure(s: ShipmentCargo, key: "grossWeight" | "volume"): number {
-  if (chargeKindOf(s.freightMode, "") === "air") return 0;
+  if (chargeKindOf(s.freightMode, "") === "air" || inMastersBox(s)) return 0;
   const each = (s.containers ?? []).map((c) => cargoNum(c[key]));
   return each.every((n) => n > 0) ? each.reduce((sum, n) => sum + n, 0) : 0;
 }

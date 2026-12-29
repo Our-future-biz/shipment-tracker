@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { notInvoicedReason } from "@/lib/invoicedLines";
 import { hasLineValue, invoicedLineCount, linesInvoicedCell } from "./lineCounts";
 
 const row = (id: string, amount: string | null = "100.00", qty: string | null = "1.00") => ({ id, amount, qty });
@@ -68,5 +69,26 @@ describe("linesInvoicedCell (the queue's Lines Invoiced, M3)", () => {
       title: "4 of 5 selling lines invoiced; 1 line not ticked for Invoice: tick it on the job's Costs tab to bill it",
     });
     expect(linesInvoicedCell({ sellingLines: 5, invoicedLines: 3, notTickedLines: 2 })?.notTicked).toBe("2 lines not ticked for Invoice");
+  });
+});
+
+describe("notInvoicedReason (fault 22)", () => {
+  const line = (id: string, invoice: boolean, amount = "100") => ({ id, qty: "1", amount, invoice });
+
+  it("says that a line not ticked for Invoice keeps the job Not Invoiced", () => {
+    const why = notInvoicedReason([line("a", true), line("b", false)], [doc("invoice", "issued", ["a"])]);
+    expect(why?.text).toBe("1 of 2 - 1 line not ticked for Invoice");
+    expect(why?.title).toMatch(/ticked for Invoice or not/);
+  });
+
+  it("counts a job partly invoiced, with every line ticked", () => {
+    expect(notInvoicedReason([line("a", true), line("b", true)], [doc("invoice", "issued", ["a"])])?.text).toBe("1 of 2");
+  });
+
+  it("says nothing of a job not invoiced yet, one all invoiced, or a line of no amount", () => {
+    expect(notInvoicedReason([line("a", true), line("b", true)], [])).toBeNull();
+    expect(notInvoicedReason([line("a", true)], [doc("invoice", "issued", ["a"])])).toBeNull();
+    expect(notInvoicedReason([line("a", true), line("b", false, "0")], [doc("invoice", "issued", ["a"])])).toBeNull();
+    expect(notInvoicedReason([], [])).toBeNull();
   });
 });

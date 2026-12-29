@@ -1,6 +1,6 @@
 import type { controllers, interfaces } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
-import { money, normaliseAmount, parseMoney } from "@/lib/money";
+import { ambiguousFigure, money, normaliseAmount, parseMoney } from "@/lib/money";
 import type { PillTone } from "@/components/Pill";
 import { isRoadJob } from "../freightModeFields";
 
@@ -78,6 +78,10 @@ export function cargoClaimProblem(values: Pick<ClaimValues, "status" | "noticeDa
   if (values.status === "settled" && (!filled(values.settledAmount) || !filled(values.settledCurrency))) return SETTLED_AMOUNT_NEEDED;
   return null;
 }
+
+/** Why an amount of the claim can't be saved as typed ("1,250" can be read two ways); null when each is clear. */
+export const claimAmountProblem = (values: Pick<ClaimValues, "claimAmount" | "settledAmount">): string | null =>
+  ambiguousFigure(values.claimAmount) ?? ambiguousFigure(values.settledAmount);
 
 /** The two amounts are the same figure ("1,200.5" and "1200.50"), or both empty. */
 const sameAmount = (a: string, b: string) =>

@@ -799,6 +799,15 @@ class SupplierInvoiceRepository {
     return db.select().from(m).where(and(eq(m.companyId, companyId), isNull(m.deletedAt), inArray(m.supplierInvoiceId, invoiceIds)));
   }
 
+  /** The live supplier invoices on this Master Job's lines. */
+  async idsOnMasterJob(companyId: string, masterJobId: string): Promise<string[]> {
+    const rows = await db
+      .selectDistinct({ id: m.supplierInvoiceId })
+      .from(m)
+      .where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), isNull(m.deletedAt)));
+    return rows.map((r) => r.id).filter((id): id is string => !!id);
+  }
+
   /** The shipments that carry a share of these master job lines, by line: those on the master job, and a billed one that left it. */
   async shareShipmentsOf(companyId: string, lines: Pick<MasterJobCostRecord, "id" | "masterJobId">[]): Promise<Map<string, string[]>> {
     const out = new Map<string, string[]>();

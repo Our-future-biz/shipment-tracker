@@ -184,6 +184,18 @@ describe("the shipment's figures the remeasurement is held against", () => {
     // Every line weighed: the lines are the cargo's.
     expect(shipmentCargoFigures({ ...job, cargoDimensions: [partly[0]!] }).weightKg).toBe(600);
   });
+
+  // SH31-1498: 18,000 kg of the whole box stood as the weight of one shipment's 10 colli.
+  it("are not a sea consolidation's container, which is the master's box", () => {
+    const line = dim({ pieces: "10", lengthCm: "120", widthCm: "80", heightCm: "130", weightPerPcKg: "" });
+    const job = { freightMode: "Sea Freight", tradeDirection: "Import", loadType: "Consolidation", cargoDimensions: [line], containers: [{ id: "c1", grossWeight: "18000", volume: "60" }] };
+    expect(shipmentCargoFigures(job)).toEqual({ colli: 10, weightKg: 0, volumeCbm: 12.48 });
+    expect(shipmentCargoFigures({ ...job, cargoDimensions: [dim({ pieces: "10", lengthCm: "", widthCm: "", heightCm: "" })] }).volumeCbm).toBe(0);
+    expect(shipmentCargoFigures({ ...job, totalWeightTons: "1.6" }).weightKg).toBe(1600);
+    // A Full Load's container is its own, and a road consolidation has no master's box.
+    expect(shipmentCargoFigures({ ...job, loadType: "Full Load" }).weightKg).toBe(18000);
+    expect(shipmentCargoFigures({ ...job, freightMode: "Road Freight" }).weightKg).toBe(18000);
+  });
 });
 
 // Council finding m7: "120." and ".5" are numbers here as on the server.

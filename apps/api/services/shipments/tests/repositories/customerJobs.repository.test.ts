@@ -26,3 +26,14 @@ it("the jobs behind the Customer Database list's money: one statement, the compa
   for (const column of ["department", "planned_delivery_date", "actual_delivery_date"]) expect(text.split(" from ")[0]).toContain(`"${column}"`);
   expect(values).toEqual(["86f202b1-7449-441b-9c5b-5bf4d89f8d88", "Cancelled Shipment"]);
 });
+
+it("the jobs a page of the Shipments list is valued by: only the company's live ones of the ids given", async () => {
+  fake.queries.length = 0;
+  await shipmentRepository.jobDates("86f202b1-7449-441b-9c5b-5bf4d89f8d88", ["11111111-1111-4111-8111-111111111111"]);
+  await shipmentRepository.jobDates("86f202b1-7449-441b-9c5b-5bf4d89f8d88", []);
+  expect(fake.queries).toHaveLength(1);
+  const { text, values } = fake.queries[0]!;
+  expect(text).toContain('where ("shipment"."company_id" = $1 and "shipment"."id" in ($2) and "shipment"."deleted_at" is null)');
+  for (const column of ["sales_person", "actual_arrival", "actual_departure", "actual_delivery_date"]) expect(text.split(" from ")[0]).toContain(`"${column}"`);
+  expect(values).toEqual(["86f202b1-7449-441b-9c5b-5bf4d89f8d88", "11111111-1111-4111-8111-111111111111"]);
+});

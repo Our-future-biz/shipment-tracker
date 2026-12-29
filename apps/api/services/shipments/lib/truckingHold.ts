@@ -2,7 +2,7 @@
 // ordered on a cancelled job, or stay with the old customer's price on a job of another one (mock-test
 // run of system-28, TRC-2676 / TRC-2678). So Shipments refuses a cancel while Trucking still has a
 // consignment of the job in work (not cancelled, not delivered), and a new customer while one is not
-// billed yet (delivered but not Ready to bill counts too). Pure.
+// billed yet (delivered but not Ready to bill counts too). Deleting the job is held as its cancel is. Pure.
 
 /** A consignment of the job Trucking has not finished with: in work, or delivered and not billed yet. */
 export interface HeldConsignment {

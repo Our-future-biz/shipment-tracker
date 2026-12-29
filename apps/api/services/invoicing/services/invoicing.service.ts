@@ -20,6 +20,8 @@ import {
   touchesRealCost,
 } from "../lib/billedLock";
 import { toChargeCode } from "../../../lib/chargeCodes";
+import { buyingLineText } from "../lib/costHistory";
+import { tellCostHistory } from "./costHistory.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { canDecideQuoteInquiry, quoteCostCopyRefusal } from "../../../lib/salesPolicy";
 import { isSalesReference } from "../../../lib/salesReference";
@@ -322,6 +324,8 @@ interface CostPlan {
   write: Partial<NewInvoiceCostRecord>;
   create?: Parameters<typeof invoiceCostRepository.createForCompany>[1];
 }
+/** The line a planned cost goes onto, as the shipment's History reads it; "" for a new one. */
+const planBefore = (plan: CostPlan): string => (plan.existingId ? buyingLineText(plan.line as unknown as InvoiceCostRecord) : "");
 type CostWriter = Parameters<typeof invoiceCostRepository.createForCompany>[2];
 
 const bookedAlready = (what: "Invoice" | "Credit note", invoiceNumber: string, where: string) =>
@@ -558,6 +562,8 @@ class InvoicingService {
       supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, shipmentId }, values, undefined, tx),
     );
     if (!created) throw APIError.alreadyExists(LINE_GONE);
+    // Under the line's own id: added again after a lost answer, it is told once.
+    await tellCostHistory(companyId, shipmentId, [{ id: created.id, what: "buying", before: "", after: buyingLineText(created) }]);
     return this.matched(created, companyId, actorUserId, "typed");
   }
 
@@ -660,6 +666,7 @@ class InvoicingService {
       throw APIError.aborted(asRead ? BILLED_REAL_COST_CHANGED : LINE_CHANGED);
     }
     if (!row) throw APIError.notFound("Buying cost not found");
+    await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: buyingLineText(current), after: buyingLineText(row) }]);
     const cost = await this.matched(row, companyId, actorUserId, "typed");
     return cost.supplierInvoiceId && namesInvoice ? { ...cost, ...(await invoiceElsewhere(companyId, cost.supplierInvoiceId, { shipmentId })) } : cost;
   }
@@ -674,6 +681,7 @@ class InvoicingService {
     }
     await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete");
     if (!(await invoiceCostRepository.softDeleteLine(id, companyId, shipmentId))) throw APIError.notFound("Buying cost not found");
+    await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: buyingLineText(current), after: "" }]);
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { shipmentIds: [shipmentId] }, "typed");
   }
 
@@ -695,6 +703,7 @@ class InvoicingService {
     );
     if (row === "replaced") throw APIError.failedPrecondition("This line was replaced by another copy of a quote: bringing it back would count its cost twice");
     if (!row) throw APIError.notFound("Deleted buying cost not found");
+    await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: "", after: buyingLineText(row) }]);
     return this.matched(row, companyId, actorUserId, "typed");
   }
 
@@ -731,8 +740,11 @@ class InvoicingService {
       // An approval is taken back in the lock's transaction, after its locks: a write that then fails keeps it.
       await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, plan.line, plan.write, undefined, tx);
       // withShipmentLock holds the billing-currency lock already: a plain write in its transaction, which asks for none of its own.
-      return this.writeCost(companyId, plan, tx);
-    }).then((row) => this.matched(row, companyId, actorUserId, "reading"));
+      return { row: await this.writeCost(companyId, plan, tx), before: planBefore(plan) };
+    }).then(async ({ row, before }) => {
+      await tellCostHistory(companyId, shipmentId, [{ what: "buying", before, after: buyingLineText(row) }]);
+      return this.matched(row, companyId, actorUserId, "reading");
+    });
   }
 
   /** The line a cost of the code goes onto: the one its invoice is on already (posted again, D19), else the charge's first line. */
@@ -861,6 +873,7 @@ class InvoicingService {
     if (input.dryRun) return (await decide()).lines;
 
     const actor = { companyID: companyId, userID: actorUserId };
+    const told: { shipmentId: string; before: string; after: string }[] = [];
     const result = await truckingLinesRepository.withShipmentLock(companyId, sharing, async (tx) => {
       // Under the locks: what a Trucking push or another post wrote meanwhile is seen.
       await assertNotKeptByTrucking(companyId, sharing, code);
@@ -882,9 +895,10 @@ class InvoicingService {
       // are taken back in the parts' transaction, so a part that fails keeps them all.
       for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write, { checkOnly: true });
       for (const p of plans) await supplierInvoiceService.beforeLineChange(actor, p.line, p.write, undefined, tx);
-      for (const p of plans) await this.writeCost(companyId, p, tx);
+      for (const p of plans) told.push({ shipmentId: p.shipmentId, before: planBefore(p), after: buyingLineText(await this.writeCost(companyId, p, tx)) });
       return lines;
     }, input.invoiceNumber);
+    for (const { shipmentId, before, after } of told) await tellCostHistory(companyId, shipmentId, [{ what: "buying", before, after }]);
     const written = result.filter((l) => l.written).map((l) => l.shipmentId);
     if (written.length) await supplierInvoiceService.afterLineWrite(actor, { shipmentIds: written }, "reading");
     return result;
@@ -995,6 +1009,14 @@ class InvoicingService {
       { vendor: input.vendor?.trim() ?? "", fillEstimates: !creditNote, allowRepeat: input.allowRepeat === true, check, supplierCustomerId, received: true, creditNote, before },
     );
     if (written === "repeated") throw repeatedRefusal();
+    // One line per shipment for the whole invoice, naming what it put on it.
+    for (const shipmentId of shipmentIds) {
+      const posted = rows
+        .filter((r) => r.shipmentId === shipmentId)
+        .map((r) => buyingLineText({ category: r.category, description: r.description, realAmount: r.amount, realCurrency: r.currency }));
+      const after = [`${creditNote ? "Credit note" : "Invoice"} ${invoiceNumber}${input.vendor?.trim() ? ` · ${input.vendor.trim()}` : ""}`, ...posted].join("\n");
+      await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: "", after }]);
+    }
     // Booked on Accounts Payable (D6): the invoice record takes what was read of the document as a whole.
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { shipmentIds }, "reading");
     const supplier = { supplierCustomerId, haulierId: null, vendor: input.vendor ?? "" };
@@ -1128,6 +1150,8 @@ class InvoicingService {
       }
       throw APIError.failedPrecondition(`Copying ${quote.quoteNumber} replaces the lines copied from ${replaces.quoteNumbers.join(", ")}`).withDetails({ replaces });
     }
+    const sides = [copied.buying && `${copied.buying} buying`, copied.selling && `${copied.selling} selling`].filter(Boolean).join(" and ");
+    await tellCostHistory(companyId, shipmentId, [{ what: "copied", before: "", after: sides && `${sides} lines from ${quote.quoteNumber}` }]);
     return copied;
   }
 

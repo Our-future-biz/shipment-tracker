@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { handOverValue, historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
+import { changedLines, handOverValue, historyLabel, historyRows, historyValue, historyWho } from "./historyRows";
 
 const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.ShipmentHistoryEntry => ({
   id: "h1",
@@ -99,7 +99,7 @@ describe("a job's history", () => {
     expect(historyValue(cargo)).toBe("10 Pallet(s) AUTOMOTIVE PARTS, HS 870899, 1442 kg, value 5000 EUR");
     expect(historyValue('{"colli":1,"weightKg":500,"volumeCbm":6.292,"comparedWith":"dimensions","commentId":"d132"}')).toBe("1 colli, 500 kg, 6.292 m³");
     expect(historyValue("[]")).toBe("none");
-    // a value cut at 2,000 characters no longer reads as JSON: shown as stored
+    // a value that was cut no longer reads as JSON: shown as stored
     expect(historyValue('[{"pieces":"1","lengthCm":"12')).toBe('[{"pieces":"1","lengthCm":"12');
   });
 
@@ -325,5 +325,21 @@ describe("a hand-over's line", () => {
     const pages = [{ entries: [entry({ field: "handOver", label: "Handed over by a manager", oldValue: null, newValue: "jan@cto.cz → eva@cto.cz: ill" })], namesKnown: true }];
     expect(historyRows(pages, undefined, names)[0]?.to).toBe("Jan Novák → Eva Malá: ill");
     expect(historyRows(pages)[0]?.to).toBe("jan@cto.cz → eva@cto.cz: ill");
+  });
+});
+
+describe("changedLines: what a cell shows of a long list", () => {
+  const list = (last: string) => Array.from({ length: 12 }, (_, i) => `${i + 1}. 10 colli, ${i === 11 ? last : "50"} kg/pc`).join("\n");
+
+  it("is the lines that changed, by their numbers", () => {
+    expect(changedLines(list("50"), list("77"))).toBe("12. 10 colli, 50 kg/pc");
+    expect(changedLines(list("77"), list("50"))).toBe("12. 10 colli, 77 kg/pc");
+  });
+
+  it("is the whole of a list that only lost or got a line, of one line, and of a text", () => {
+    expect(changedLines("1. A\n2. B", "1. A\n2. B\n3. C")).toBe("1. A\n2. B");
+    expect(changedLines("1. A\n2. B\n3. C", "1. A\n2. B")).toBe("3. C");
+    expect(changedLines("10 colli", "1. 10 colli\n2. 5 colli")).toBe("10 colli");
+    expect(changedLines("Call first\nRing twice", "Call first")).toBe("Call first\nRing twice");
   });
 });

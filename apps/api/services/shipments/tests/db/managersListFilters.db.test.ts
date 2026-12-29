@@ -122,18 +122,16 @@ describe("the tiles the cockpit opens the list with", () => {
     await claimOn(settled, "cargo", "settled");
     await claimOn(settled, "cost", "open");
     await claimOn(await newJob(companyId, { claim: "Yes", status: CANCELLED_STATUS }), "cargo", "open", new Date());
-    // n21: a cargo claim row added with "+" and never filled in is no claim - here beside a claim on
-    // costs that makes the Claim field say Yes - as for the Claim field and the claims' tags.
-    const blank = await newJob(companyId, { claim: "Yes", invoicingStatus: "Invoiced" });
-    await claimOn(blank, "cost", "open");
-    await db.insert(shipmentClaimTable).values({ companyId, shipmentId: blank.id, kind: "cargo", status: "open" });
-    expect(await listed(companyId, { tile: "claims" })).toEqual(ids([claim, claimToo, invoiced, cancelled]));
+    // An open cargo claim with only a notice day on it is a claim as any other (the Claim field's own test).
+    const bare = await newJob(companyId, { claim: "Yes", invoicingStatus: "Invoiced" });
+    await db.insert(shipmentClaimTable).values({ companyId, shipmentId: bare.id, kind: "cargo", status: "open", noticeDate: day(0) });
+    expect(await listed(companyId, { tile: "claims" })).toEqual(ids([claim, claimToo, invoiced, cancelled, bare]));
     const c = await cockpit(companyId);
     // Counted by Open claims, not as active jobs.
-    expect(c.tiles).toMatchObject({ active: 4, openClaims: 4 });
-    expect(ids(await shipmentRepository.managersCockpitClaimOnlyRows(companyId, 10))).toEqual(ids([invoiced, cancelled]));
+    expect(c.tiles).toMatchObject({ active: 4, openClaims: 5 });
+    expect(ids(await shipmentRepository.managersCockpitClaimOnlyRows(companyId, 10))).toEqual(ids([invoiced, cancelled, bare]));
     // With the mode and the person beside it, as the tile's link sends them.
-    expect(await listed(companyId, { tile: "claims", mode: "sea", handledBy: "jan@firma.cz" })).toEqual(ids([claim, claimToo, invoiced, cancelled]));
+    expect(await listed(companyId, { tile: "claims", mode: "sea", handledBy: "jan@firma.cz" })).toEqual(ids([claim, claimToo, invoiced, cancelled, bare]));
     expect(await listed(companyId, { tile: "claims", mode: "air" })).toEqual([]);
   });
 

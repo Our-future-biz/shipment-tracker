@@ -178,25 +178,12 @@ export interface OpenCostClaimRow {
   createdAt: Date;
   claimAmount: string | null;
   claimCurrency: string;
-  supplierInvoiceId: string | null;
-  supplier: string;
-  invoiceNumber: string;
-  reason: string;
-  /** The disputed amount as it was typed before claims had a number and a currency. */
-  amount: string;
-  note: string;
 }
 
-/**
- * The open cost claims by job, the oldest first as read. A row freshly added with "+" and never
- * filled in is no claim yet (as the shipment's own "Claim" field reads it: repositories/
- * shipmentClaim.repository syncShipmentFlag) and is left out.
- */
+/** The open cost claims by job, the oldest first as read: every one, as the shipment's own "Claim" field counts them (repositories/shipmentClaim.repository syncShipmentFlag). */
 export function moneyClaimsOf(rows: readonly OpenCostClaimRow[]): Map<string, MoneyClaim[]> {
   const byJob = new Map<string, MoneyClaim[]>();
   for (const row of rows) {
-    const filled = !!row.supplierInvoiceId || row.claimAmount !== null || [row.supplier, row.invoiceNumber, row.reason, row.amount, row.note, row.claimCurrency].some((v) => (v ?? "").trim() !== "");
-    if (!filled) continue;
     const amount = row.claimAmount === null ? null : Number(row.claimAmount);
     const claim: MoneyClaim = { createdAt: row.createdAt, amount: amount !== null && Number.isFinite(amount) ? amount : null, currency: (row.claimCurrency ?? "").trim().toUpperCase() };
     byJob.set(row.shipmentId, [...(byJob.get(row.shipmentId) ?? []), claim]);

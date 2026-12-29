@@ -47,10 +47,10 @@ describe("the open cost claims of the jobs asked about", () => {
 
     const rows = await shipmentClaimRepository.openCostClaimsByShipmentIds(companyId, [asked!.id, second!.id, foreign.id]);
     expect(rows).toEqual([
-      { shipmentId: asked!.id, createdAt: older.createdAt, claimAmount: null, claimCurrency: "", supplierInvoiceId, supplier: "", invoiceNumber: "", reason: "Overcharged", amount: "", note: "" },
-      { shipmentId: asked!.id, createdAt: newer.createdAt, claimAmount: "120.50", claimCurrency: "EUR", supplierInvoiceId: null, supplier: "Maersk", invoiceNumber: "", reason: "", amount: "", note: "" },
-      // A row nobody filled in is read too: lib/managersMoney moneyClaimsOf leaves it out.
-      { shipmentId: second!.id, createdAt: blank.createdAt, claimAmount: null, claimCurrency: "", supplierInvoiceId: null, supplier: "", invoiceNumber: "", reason: "", amount: "", note: "" },
+      { shipmentId: asked!.id, createdAt: older.createdAt, claimAmount: null, claimCurrency: "" },
+      { shipmentId: asked!.id, createdAt: newer.createdAt, claimAmount: "120.50", claimCurrency: "EUR" },
+      // One with nothing filled in is an open claim too.
+      { shipmentId: second!.id, createdAt: blank.createdAt, claimAmount: null, claimCurrency: "" },
     ]);
   });
 

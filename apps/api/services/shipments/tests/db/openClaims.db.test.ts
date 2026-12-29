@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db/db";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
+import { shipmentClaimRepository } from "../../repositories/shipmentClaim.repository";
 import { claimService } from "../../services/claim.service";
 
 // Which shipments have a claim still open, against the shipments database (Review 5, M3): Warehouse's
@@ -59,5 +60,21 @@ describe("the shipments with a claim still open", () => {
     await db.update(shipmentClaimTable).set({ closedAt: new Date("2026-06-01T10:00:00Z") }).where(eq(shipmentClaimTable.shipmentId, ids.settled));
     expect(await claimService.shipmentsWithOpenClaims(company, [ids.settled, ids.none], new Date("2026-05-01T00:00:00Z"))).toEqual([ids.settled]);
     expect(await claimService.shipmentsWithOpenClaims(company, [ids.settled, ids.none], new Date("2026-07-01T00:00:00Z"))).toEqual([]);
+  });
+});
+
+describe("the job's Claim field", () => {
+  it("is Yes while any claim of the job is open, whatever is filled in on it, and No once none is", async () => {
+    const company = randomUUID();
+    const id = await newShipment(company);
+    const flag = async () => (await shipmentClaimRepository.syncShipmentFlag(id, company))!.after;
+    expect(await flag()).toBe("No");
+    // Nothing on it but the day the insurer was told; then not even that.
+    const [row] = await db.insert(shipmentClaimTable).values({ companyId: company, shipmentId: id, kind: "cargo", insurerNotifiedOn: "2026-12-26" }).returning();
+    expect(await flag()).toBe("Yes");
+    await shipmentClaimRepository.updateClaim(row!.id, id, company, { insurerNotifiedOn: null });
+    expect(await flag()).toBe("Yes");
+    await shipmentClaimRepository.updateClaim(row!.id, id, company, { status: "withdrawn" });
+    expect(await flag()).toBe("No");
   });
 });

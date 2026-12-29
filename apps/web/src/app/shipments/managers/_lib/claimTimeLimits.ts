@@ -71,11 +71,12 @@ export function limitsProblem(draft: LimitsDraft): string | null {
 /**
  * The save as the server takes it: always all four modes, so switching on is never refused for a
  * mode left out and the numbers on screen are the numbers confirmed. Call it only when
- * limitsProblem says nothing.
+ * limitsProblem says nothing. `kept`: the settings the form was filled with, so a colleague's save
+ * since is not written over.
  */
-export function saveRequest(draft: LimitsDraft): controllers.ClaimTimeLimitsSaveRequest {
+export function saveRequest(draft: LimitsDraft, kept: Pick<ClaimTimeLimitsSettings, "updatedAt">): controllers.ClaimTimeLimitsSaveRequest {
   const mode = (key: ClaimMode) => ({ noticeDays: draft.limits[key].noticeDays ?? 0, suitMonths: draft.limits[key].suitMonths ?? 0 });
-  return { enabled: draft.enabled, sea: mode("sea"), air: mode("air"), rail: mode("rail"), road: mode("road") };
+  return { enabled: draft.enabled, sea: mode("sea"), air: mode("air"), rail: mode("rail"), road: mode("road"), expectedUpdatedAt: kept.updatedAt ?? "" };
 }
 
 /** Whether the form differs from what is kept: the switch or any number. */

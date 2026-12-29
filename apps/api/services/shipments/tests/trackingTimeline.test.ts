@@ -220,6 +220,15 @@ describe("customs", () => {
     expect(row(t, "customs")).toMatchObject({ state: "done", actual: "2026-11-05", detail: "MRN 26CZ123", recorded: { source: "Customs" } });
   });
 
+  it("shows no day once the event that said it is struck, until the status is set again", () => {
+    const cleared = (at: string) => audit("customsStatus", "Paperwork Verified", CUSTOMS_CLEARED, at);
+    const struck = audit("trackingEvent:customs_released", "2026-11-01", "struck: Wrong job", "2026-11-04T10:00:00Z");
+    const job = shipment({ customsStatus: CUSTOMS_CLEARED });
+    expect(row(build({ shipment: job, audit: [struck, cleared("2026-11-03T10:00:00Z")] }), "customs")).toMatchObject({ state: "done", actual: null });
+    expect(row(build({ shipment: job, audit: [cleared("2026-11-05T10:00:00Z"), struck] }), "customs")).toMatchObject({ state: "done", actual: "2026-11-05" });
+    expect(build({ shipment: job, audit: [struck] }).changes).toEqual([]);
+  });
+
   it("goes by the status the shipment shows, not the stored one", () => {
     const t = build({ shipment: shipment({ customsStatus: CUSTOMS_CLEARED, customsDeadline: "2026-11-10" }), customsStatus: "Paperwork Verification Pending" });
     expect(row(t, "customs")).toMatchObject({ actual: null, detail: "Paperwork Verification Pending", recorded: null });

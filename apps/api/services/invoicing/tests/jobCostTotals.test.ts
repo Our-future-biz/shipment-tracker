@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countedCost, filledIn, jobCostTotals, realCounts, type CostBuyRow, type CostSellRow } from "../lib/jobCostTotals";
+import { countedCost, filledIn, jobCostTotals, quoteCardTotals, realCounts, type CostBuyRow, type CostSellRow } from "../lib/jobCostTotals";
 
 const buy = (over: Partial<CostBuyRow> = {}): CostBuyRow => ({
   estQty: null, estAmount: null, estCurrency: "CZK", realQty: null, realAmount: null, realCurrency: "CZK", ...over,
@@ -74,5 +74,29 @@ describe("a real cost counts once its amount is filled in, even when it comes to
     expect(t).toMatchObject({ costCzk: 0, missingCurrencies: [] });
     // A cost that is not 0 still needs its rate.
     expect(jobCostTotals([buy({ realAmount: "1", realCurrency: "JPY" })], [], "CZK", RATES, "CZK")).toMatchObject({ costCzk: null, missingCurrencies: ["JPY"] });
+  });
+});
+
+describe("quoteCardTotals, the figures of a job's Quote card (fault 18)", () => {
+  it("adds up rows rounded in the billing currency, as the card does", () => {
+    // 10 CZK at 24.35 is 0.41 EUR a row, 2.87 for seven; rounded only once the sum would read 2.87 or 2.88 by the job.
+    const rows = Array.from({ length: 7 }, () => sell({ amount: "10" }));
+    expect(quoteCardTotals([], rows, "EUR", { EUR: 24.35 })).toEqual({ currency: "EUR", selling: 2.87, buying: 0, profit: 2.87, missingCurrencies: [] });
+  });
+
+  it("counts the real cost over the estimate and only selling ticked for Invoice", () => {
+    const t = quoteCardTotals([buy({ estAmount: "100", realAmount: "120" }), buy({ estAmount: "80", realAmount: "0" })], [sell({ amount: "300" }), sell({ amount: "50", invoice: false })], "CZK", {});
+    expect(t).toEqual({ currency: "CZK", selling: 300, buying: 120, profit: 180, missingCurrencies: [] });
+  });
+
+  it("has no figures while nothing is entered, and 0.00 once a 0 is typed", () => {
+    expect(quoteCardTotals([buy()], [sell()], "CZK", {})).toEqual({ currency: "CZK", selling: null, buying: null, profit: null, missingCurrencies: [] });
+    expect(quoteCardTotals([buy({ realAmount: "0" })], [], "CZK", {})).toMatchObject({ selling: 0, buying: 0, profit: 0 });
+  });
+
+  it("names the currency without a rate instead of a total that leaves the line out", () => {
+    expect(quoteCardTotals([buy({ estAmount: "5", estCurrency: "GBP" })], [sell({ amount: "300" })], "CZK", { EUR: 25 })).toEqual({
+      currency: "CZK", selling: null, buying: null, profit: null, missingCurrencies: ["GBP"],
+    });
   });
 });

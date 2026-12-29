@@ -12,7 +12,8 @@ import { buildRowData, getFieldValue, type ShipmentItem } from "@/hooks/useShipm
 import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
-import { NOT_STACKABLE, STACKABLE, adrUnText, dimensionLineVolume, dimensionTotals, hasAdr, isDangerousShipment, numberInput, shipmentStackability } from "@/lib/cargo";
+import { NOT_STACKABLE, STACKABLE, adrUnText, dimensionLineVolume, dimensionTotals, hasAdr, isDangerousShipment, shipmentStackability } from "@/lib/cargo";
+import { useNumberTyping } from "@/hooks/useNumberTyping";
 import { SectionConflictError, useWarehouseSection } from "@/hooks/useWarehouseSection";
 import { useRemeasureAcceptance } from "@/hooks/useRemeasureAcceptance";
 import { apiErrorMessage } from "@/lib/api";
@@ -27,6 +28,7 @@ import { rowKey } from "@/lib/rowKey";
 import { TD_CELL, TH_CELL, TOTAL_CELL, rowLine } from "./warehouseUi";
 import { PickupPart } from "./PickupPart";
 import { JobNotes, SentMarks } from "./JobExtras";
+import { SectionRead } from "./SectionRead";
 import { RemeasureCompare, noFigures } from "./RemeasureCompare";
 import { remeasureBar, roundedFigures, shipmentCargoFigures, tidyNumber } from "./remeasuredLines";
 import { readHouseBlFigures } from "./houseBlFigures";
@@ -116,11 +118,13 @@ export function ShipmentWarehouseTab({ shipment }: { shipment: ShipmentItem }) {
           </Card>
 
           {/* the warehouse's own work first, then its notes and what it sent, side by side */}
-          <DimensionsEditor shipment={shipment} messageApi={messageApi} />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-            <JobNotes ownerId={shipment.id} messageApi={messageApi} />
-            <SentMarks ownerId={shipment.id} messageApi={messageApi} />
-          </div>
+          <SectionRead ownerId={shipment.id} section="job" what="the remeasured lines, the notes and what was sent">
+            <DimensionsEditor shipment={shipment} messageApi={messageApi} />
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+              <JobNotes ownerId={shipment.id} messageApi={messageApi} />
+              <SentMarks ownerId={shipment.id} messageApi={messageApi} />
+            </div>
+          </SectionRead>
         </>
       )}
 
@@ -323,7 +327,9 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
     if (!openRef.current.has(key)) setOpen(new Set(openRef.current).add(key));
     setFocus({ key, field });
   };
+  const typing = useNumberTyping();
   const leaveRow = (key: string) => {
+    typing.left();
     if (!openRef.current.has(key)) return;
     const next = new Set(openRef.current);
     next.delete(key);
@@ -334,6 +340,7 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
   useEffect(() => {
     leaveAllRef.current = () => {
       if (openRef.current.size === 0) return;
+      typing.left();
       setOpen(new Set());
       if (dirtyRef.current) persistRef.current(rowsRef.current);
     };
@@ -553,7 +560,8 @@ function DimensionsEditor({ shipment, messageApi }: { shipment: ShipmentItem; me
                         placeholder="0"
                         autoFocus={focus?.key === key && focus.field === field}
                         inputMode={field === "pieces" ? "numeric" : "decimal"}
-                        onChange={(e) => updateRow(key, field, numberInput(e.target.value, field !== "pieces", field === "weightPerPcKg" ? 5 : 4))}
+                        onChange={(e) => updateRow(key, field, typing.read(`${key}|${field}`, row[field], e.target.value, field !== "pieces", field === "weightPerPcKg" ? 5 : 4))}
+                        onBlur={typing.left}
                         className="w-full text-center tabular-nums"
                         aria-label={`${FIELD_NAMES[field]} of line ${idx + 1}`}
                       />

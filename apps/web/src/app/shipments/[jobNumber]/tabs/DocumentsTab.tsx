@@ -24,6 +24,7 @@ import { useShipment } from "@/hooks/useShipment";
 import { EMPTY_FILE, fileToBase64, notAddedMessage, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
 import { foldIncludes } from "@/lib/fold";
 import { formatFileSize, docPlural, ExtBadge, CustomsPill } from "./docsShared";
+import { requiredDocumentTypes } from "../../_lib/requiredDocuments";
 import { RequiredMilestones } from "./RequiredMilestones";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { formatDate } from "@/lib/date";
@@ -447,7 +448,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
 
       {/* The required documents as milestones, in a card of their own (as the shipment's progress bar). */}
       <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`} {...dropProps}>
-        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} dangerous={dangerous} />
+        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} wanted={requiredDocumentTypes(shipment)} />
       </section>
 
       {/* Documents: how many, the search, and one table for all the groups, so their columns line

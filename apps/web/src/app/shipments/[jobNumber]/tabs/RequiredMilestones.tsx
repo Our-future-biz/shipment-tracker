@@ -2,7 +2,7 @@
 
 import { Tooltip } from "antd";
 import { CheckOutlined } from "@ant-design/icons";
-import { REQUIRED_DOCUMENT_TYPES, SAFETY_PAPERWORK_TYPES, documentTypeLabel, requiredDocumentTypes } from "@/lib/documentTypes";
+import { SAFETY_PAPERWORK_TYPES, documentTypeLabel } from "@/lib/documentTypes";
 import { LABEL_TEXT } from "@/styles/ui";
 
 const FOCUS = "outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";
@@ -21,7 +21,7 @@ export function RequiredMilestones({
   byType,
   onPick,
   loading,
-  dangerous,
+  wanted,
   leaveOut = [],
 }: {
   byType: Map<string, { fileName?: string | null }>;
@@ -29,14 +29,15 @@ export function RequiredMilestones({
   onPick?: (type: string) => void;
   /** While the list loads, or could not be read, the states are not known: grey bars, no Missing and no count. */
   loading: boolean;
-  /** Dangerous goods: the safety paperwork is required too. */
-  dangerous: boolean;
+  /** The documents this shipment is expected to have (_lib/requiredDocuments). */
+  wanted: readonly string[];
   /** Documents this bar does not count or show (the Customs section's: NOT_FOR_CUSTOMS). */
   leaveOut?: readonly string[];
 }) {
-  const kept = (t: string) => !leaveOut.includes(t);
-  const required = requiredDocumentTypes(dangerous).filter(kept);
-  const main = REQUIRED_DOCUMENT_TYPES.filter(kept);
+  const required = wanted.filter((t) => !leaveOut.includes(t));
+  const isSafety = (t: string) => (SAFETY_PAPERWORK_TYPES as readonly string[]).includes(t);
+  const main = required.filter((t) => !isSafety(t));
+  const safety = required.filter(isSafety);
   const have = required.filter((t) => byType.has(t)).length;
   const left = required.length - have;
   const milestone = (type: string) => {
@@ -119,13 +120,13 @@ export function RequiredMilestones({
       >
         {main.map(milestone)}
       </ol>
-      {dangerous && (
+      {safety.length > 0 && (
         <div className="mt-3">
           <h3 id="safety-docs-title" className={`m-0 mb-2.5 ${LABEL_TEXT}`}>
             Safety Paperwork
           </h3>
           <ol aria-labelledby="safety-docs-title" className="list-none m-0 p-0 grid grid-cols-2 md:grid-cols-3 gap-x-1.5 gap-y-3">
-            {SAFETY_PAPERWORK_TYPES.map(milestone)}
+            {safety.map(milestone)}
           </ol>
         </div>
       )}

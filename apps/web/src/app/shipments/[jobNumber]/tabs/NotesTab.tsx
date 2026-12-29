@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Input, Button, Checkbox, DatePicker, Popconfirm, Tooltip } from "antd";
+import { Alert, Input, Button, Checkbox, DatePicker, Popconfirm, Tooltip } from "antd";
 import {
   AlignLeftOutlined,
   FileTextOutlined,
@@ -19,7 +19,8 @@ import { AppModal } from "@/components/AppModal";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { CARD, CARD_BAR, CARD_ICON, CARD_TITLE, LABEL_TEXT, TD, TH } from "@/styles/ui";
 import { dueInfo, type DueTone } from "./noteDue";
-import { NOTE_DETAILS_MAX, freeCommentsMove } from "./noteDraft";
+import { NOTE_DETAILS_MAX, freeCommentsMove, noteChange, type NoteWords } from "./noteDraft";
+import { changedMeanwhile, shown, type ChangedValue } from "@/lib/changedMeanwhile";
 
 
 /** The deadline chip's colours: a deadline is red; once past, solid red; a done to-do's grey. */
@@ -234,8 +235,11 @@ export function NotesTab({
             note={editing}
             saving={change.isPending}
             onClose={() => setEditing(null)}
-            onSave={(values) =>
-              change.mutate({ id: editing.id, ...values }, { onSuccess: () => setEditing(null) })
+            onSave={({ changes, expected }, onChangedMeanwhile) =>
+              change.mutate(
+                { id: editing.id, ...changes, expected },
+                { onSuccess: () => setEditing(null), onError: (err) => onChangedMeanwhile(changedMeanwhile(err)) },
+              )
             }
           />
         )}
@@ -509,7 +513,10 @@ function NoteViewModal({ note, today, onClose, onEdit }: { note: ShipmentNote; t
   );
 }
 
-// A to-do opened to edit: its title, details and deadline. Only what changed is saved.
+const NOTE_WORDS: Record<string, string> = { text: "Title", details: "Details", dueDate: "Deadline" };
+
+// A to-do opened to edit: its title, details and deadline. Only what changed is saved, and not over
+// what a colleague made of it meanwhile: that is shown first, and a second Save replaces it.
 function NoteEditModal({
   note,
   saving,
@@ -519,20 +526,23 @@ function NoteEditModal({
   note: ShipmentNote;
   saving: boolean;
   onClose: () => void;
-  onSave: (values: { text?: string; details?: string; dueDate?: string }) => void;
+  /** `onChangedMeanwhile`: refused, with what a colleague changed since (none for another failure). */
+  onSave: (change: NonNullable<ReturnType<typeof noteChange>>, onChangedMeanwhile: (changed: ChangedValue[]) => void) => void;
 }) {
+  const [saw, setSaw] = useState<NoteWords>({ text: note.text, details: note.details, dueDate: note.dueDate ?? "" });
+  const [theirs, setTheirs] = useState<ChangedValue[]>([]);
   const [text, setText] = useState(note.text);
   const [details, setDetails] = useState(note.details);
   const [due, setDue] = useState<dayjs.Dayjs | null>(note.dueDate ? dayjs(note.dueDate) : null);
   const save = () => {
     // Enter in the title saves as the button does: once, and not without a title.
     if (saving || !text.trim()) return;
-    const changes: { text?: string; details?: string; dueDate?: string } = {};
-    if (text.trim() !== note.text) changes.text = text.trim();
-    if (details.trim() !== note.details) changes.details = details.trim();
-    if (ymd(due) !== (note.dueDate ?? "")) changes.dueDate = ymd(due);
-    if (Object.keys(changes).length) onSave(changes);
-    else onClose();
+    const change = noteChange(saw, { text, details, dueDate: ymd(due) });
+    if (!change) return onClose();
+    onSave(change, (changed) => {
+      setTheirs(changed);
+      setSaw((was) => ({ ...was, ...Object.fromEntries(changed.map((c) => [c.field, c.now])) }));
+    });
   };
   return (
     <AppModal
@@ -554,6 +564,14 @@ function NoteEditModal({
       }
     >
       <div className="flex flex-col gap-4 py-1">
+        {theirs.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`Someone else changed this to-do meanwhile: ${theirs.map((c) => `${NOTE_WORDS[c.field] ?? c.field} is now ${shown(c.now)}`).join(", ")}`}
+            description="Yours is not saved yet. Save again to put it in its place, or Cancel to keep theirs."
+          />
+        )}
         <label className="flex flex-col gap-1.5">
           <span className={LABEL_TEXT}>Title</span>
           <Input

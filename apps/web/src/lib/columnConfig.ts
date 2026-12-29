@@ -353,8 +353,10 @@ export const COLUMNS: ColumnDef[] = [
 
   // Quote
   { key: "salesNumber", title: "Sales Reference", width: 140, type: "text", apiField: "salesNumber" },
-  { key: "selling", title: "Selling total", width: 140, type: "text", apiField: "selling" },
-  { key: "buying", title: "Total Buying Costs", width: 140, type: "text", apiField: "buying" },
+  // The money of the Costs Breakdown, read apart from the row (shipments/_lib/listMoney): never the shipment's own stored
+  // selling and buying, which follow no cost line. Changed on Costs Breakdown only.
+  { key: "selling", title: "Selling total", width: 140, type: "text", readonly: true, apiField: "selling" },
+  { key: "buying", title: "Total Buying Costs", width: 140, type: "text", readonly: true, apiField: "buying" },
   { key: "profit", title: "Profit", width: 120, type: "computed", readonly: true },
   { key: "quoteValidity", title: "Quote Validity", width: 120, type: "date", apiField: "quoteValidity" },
   { key: "validityStatus", title: "Validity Status", width: 110, type: "dropdown", options: DROPDOWN_OPTIONS["Validity Status"], apiField: "validityStatus" },
@@ -794,14 +796,6 @@ export function getComputedValue(key: string, rowData: Record<string, string>): 
     case "createdOn":
       // The creation time (ISO) as DD.MM.YYYY HH:mm, local time.
       return formatDateTime(rowData["createdOn"] || "");
-    case "profit": {
-      // No selling and no buying is no profit to show ("—"), not 0.00: the job stores both as 0 until a
-      // cost is entered, so a zero counts as none (QA SHP-0098). One side alone still gives a figure.
-      const sell = parseFloat(rowData["selling"] || "") || 0;
-      const buy = parseFloat(rowData["buying"] || "") || 0;
-      if (!sell && !buy) return "";
-      return (sell - buy).toFixed(2);
-    }
     case "shipmentsDate":
     case "shipmentsYear": {
       // Derived month / year: Export → ETD Estimated, Import → ETA Estimated.

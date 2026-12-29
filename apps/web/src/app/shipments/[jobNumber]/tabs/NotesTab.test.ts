@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dueInfo } from "./noteDue";
-import { NOTE_DETAILS_MAX, freeCommentsAsNote, freeCommentsMove } from "./noteDraft";
+import { NOTE_DETAILS_MAX, freeCommentsAsNote, freeCommentsMove, noteChange } from "./noteDraft";
 
 describe("freeCommentsAsNote", () => {
   it("is a title alone when Free Comments is one short line", () => {
@@ -57,5 +57,15 @@ describe("dueInfo", () => {
 
   it("stays quiet on a done to-do", () => {
     expect(dueInfo("2026-11-08", today, true)).toEqual({ label: "08.11.2026", tone: "done" });
+  });
+});
+
+describe("noteChange", () => {
+  const saw = { text: "Call the depot", details: "", dueDate: "2026-12-10" };
+
+  it("sends only the words that changed, each with the one that was seen", () => {
+    expect(noteChange(saw, { ...saw, dueDate: "" })).toEqual({ changes: { dueDate: "" }, expected: { dueDate: "2026-12-10" } });
+    expect(noteChange(saw, { ...saw, details: " At 9 " })).toEqual({ changes: { details: "At 9" }, expected: { details: "" } });
+    expect(noteChange(saw, { ...saw, text: "Call the depot " })).toBeNull();
   });
 });

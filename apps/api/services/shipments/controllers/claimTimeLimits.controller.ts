@@ -21,6 +21,8 @@ interface ClaimTimeLimitsSaveRequest {
   air?: ClaimModeLimits;
   rail?: ClaimModeLimits;
   road?: ClaimModeLimits;
+  /** The settings' updatedAt as the page showed them ("" while never saved): settings saved since are not written over. */
+  expectedUpdatedAt?: string;
 }
 
 export const claimTimeLimitsSave = api(

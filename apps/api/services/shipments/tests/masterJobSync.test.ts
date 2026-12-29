@@ -4,6 +4,7 @@ import {
   boxFactsOf,
   withWholeVessel,
   containersFromHouses,
+  formerContainerNumbers,
   isLoadTypeChange,
   houseContainerLines,
   keptCargo,
@@ -212,6 +213,37 @@ describe("houseContainerLines", () => {
       { ...house[0], containerNumber: "MSKU1234565" },
       house[1],
     ]);
+  });
+
+  describe("a number corrected on the shipment (SH31-1822)", () => {
+    const given = [{ containerNumber: "TESU4000006", sealNumber: "S1", type: "40' HC", shipmentIds: ["a"] }];
+    const row = line("TESU4000011", { id: "c1", sealNumber: "S1", type: "40' HC", packages: "12", grossWeight: "3400" });
+    const former = formerContainerNumbers([JSON.stringify([{ ...row, containerNumber: "tesu 400000-6" }])]);
+    const sync = (house: ReturnType<typeof line>[], next: Partial<(typeof given)[number]>, renamed = new Map<string, string>(), was = former) =>
+      houseContainerLines("a", house, [{ ...given[0]!, ...next }], given, renamed, was);
+
+    it("is the same container: it takes the new seal or type and keeps its number and cargo", () => {
+      expect(sync([row], { sealNumber: "S7" })).toEqual([{ ...row, sealNumber: "S7" }]);
+      expect(sync([{ ...row, sealNumber: "HS" }], { type: "20' DC" })).toEqual([{ ...row, sealNumber: "HS", type: "20' DC" }]);
+      expect(sync([row], {})).toBeNull();
+    });
+
+    it("takes the number when the master job corrects it too, and one emptied on the shipment comes back", () => {
+      expect(sync([row], { containerNumber: "TESU4000027" }, new Map([["TESU4000027", "TESU4000006"]]))).toEqual([{ ...row, containerNumber: "TESU4000027" }]);
+      expect(sync([{ ...row, containerNumber: "" }], { sealNumber: "S7" })).toEqual([{ ...row, containerNumber: "TESU4000006", sealNumber: "S7" }]);
+    });
+
+    it("is not taken of another container of the shipment, nor of one the master job lists itself", () => {
+      const own = line("ABCU1111111", { id: "own" });
+      expect(sync([own], { sealNumber: "S7" })).toEqual([expect.objectContaining({ containerNumber: "TESU4000006", sealNumber: "S7" }), own]);
+      const listed = [{ ...given[0]!, sealNumber: "S7" }, { containerNumber: "TESU4000011", sealNumber: "X", type: "", shipmentIds: [] }];
+      expect(houseContainerLines("a", [row], listed, given, new Map(), former)).toEqual([expect.objectContaining({ containerNumber: "TESU4000006" }), row]);
+    });
+
+    it("is read from the history, past an entry that cannot be read", () => {
+      expect(formerContainerNumbers([null, "{", '"x"', JSON.stringify([{ id: "c1", containerNumber: "" }])]).size).toBe(0);
+      expect([...former]).toEqual([["c1", new Set(["TESU4000006"])]]);
+    });
   });
 
   it("leaves a house alone when the master job has nothing for it", () => {

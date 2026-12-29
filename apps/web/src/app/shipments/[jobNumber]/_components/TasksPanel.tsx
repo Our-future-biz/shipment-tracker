@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Tooltip } from "antd";
 import { useShipmentTasks } from "@/hooks/useShipmentTasks";
 import { TRACKING_PEEK_STALE_MS, useShipmentTracking, useTrackingActions } from "@/hooks/useShipmentTracking";
+import { LoadFailed } from "@/components/LoadFailed";
 import { apiErrorMessage } from "@/lib/api";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -19,7 +20,7 @@ import { LINK } from "@/styles/ui";
 
 export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
   const { user } = useAuth();
-  const { byKey, setCompleted } = useShipmentTasks(shipment.id);
+  const { byKey, setCompleted, loadError, reload } = useShipmentTasks(shipment.id);
   const taskList = getTasksForDirection(shipment.tradeDirection, shipment.freightMode, shipment.department);
   // The first task not done yet is marked, so where the job stopped shows at a glance.
   const nextIdx = taskList.findIndex((d) => !byKey.get(d.key)?.completed);
@@ -57,6 +58,7 @@ export function TasksPanel({ shipment }: { shipment: ShipmentItem }) {
   };
   const mayTakeBack = !!user && isDetailsManager(user.role);
 
+  if (loadError) return <LoadFailed what="the tasks" error={loadError} onRetry={() => void reload()} />;
   return (
     <div className="space-y-0.5">
       {taskList.map((def, i) => {

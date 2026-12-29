@@ -1732,6 +1732,7 @@ export namespace invoicing {
             this.invoicingUpsertCost = this.invoicingUpsertCost.bind(this)
             this.jobProfitReportGet = this.jobProfitReportGet.bind(this)
             this.receivableAccountingExportFile = this.receivableAccountingExportFile.bind(this)
+            this.shipmentListMoneyGet = this.shipmentListMoneyGet.bind(this)
             this.receivableAccountingExports = this.receivableAccountingExports.bind(this)
             this.receivableAsAt = this.receivableAsAt.bind(this)
             this.receivableBatchPayment = this.receivableBatchPayment.bind(this)
@@ -2376,6 +2377,16 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/reports/job-profit`, undefined, {query})
             return await resp.json() as interfaces.JobProfitReport
+        }
+
+        /**
+         * The money columns of the Shipments list, as each job's Costs Breakdown works them out: for a manager of every job,
+         * for Sales of their own, for anybody else none (lib/salesPolicy jobProfitScope). Fixes no rate.
+         */
+        public async shipmentListMoneyGet(params: controllers.ShipmentListMoneyRequest): Promise<interfaces.ShipmentListMoney> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/shipment-list-money`, JSON.stringify(params))
+            return await resp.json() as interfaces.ShipmentListMoney
         }
 
         /**
@@ -3747,12 +3758,14 @@ export namespace shipments {
             this.shipmentRemeasureAccept = this.shipmentRemeasureAccept.bind(this)
             this.shipmentRemeasureAcceptance = this.shipmentRemeasureAcceptance.bind(this)
             this.shipmentRemeasureCostsChecked = this.shipmentRemeasureCostsChecked.bind(this)
+            this.shipmentSendAgain = this.shipmentSendAgain.bind(this)
             this.shipmentTileCounts = this.shipmentTileCounts.bind(this)
             this.shipmentTracking = this.shipmentTracking.bind(this)
             this.shipmentTrackingAttention = this.shipmentTrackingAttention.bind(this)
             this.shipmentUnlinkMasterJob = this.shipmentUnlinkMasterJob.bind(this)
             this.shipmentUpdate = this.shipmentUpdate.bind(this)
             this.shipmentsNamingQuotes = this.shipmentsNamingQuotes.bind(this)
+            this.shipmentsUnsent = this.shipmentsUnsent.bind(this)
             this.taskList = this.taskList.bind(this)
             this.taskReopen = this.taskReopen.bind(this)
             this.taskUpsert = this.taskUpsert.bind(this)
@@ -5558,6 +5571,29 @@ export namespace shipments {
         }
 
         /**
+         * Managers: "Send again" for what one shipment, a deleted one too, could not pass on (logged in its history).
+         */
+        public async shipmentSendAgain(shipmentId: string): Promise<controllers.ShipmentSendAgainResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/send-again`)
+            return await resp.json() as controllers.ShipmentSendAgainResponse
+        }
+
+        /**
+         * Managers: what shipments could not pass on to Trucking, the warehouse and Invoicing for good ("Not sent").
+         */
+        public async shipmentsUnsent(params: controllers.ShipmentsUnsentRequest): Promise<controllers.ShipmentsUnsentResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                shipmentId: params.shipmentId,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/shipments/unsent`, undefined, {query})
+            return await resp.json() as controllers.ShipmentsUnsentResponse
+        }
+
+        /**
          * Cargo Details → Accept remeasurement (owner decision, 18 Nov 2026; since 22 Nov only recorded): the
          * warehouse's remeasured lines are recorded as accepted in the Remeasured by Warehouse tile - Cargo
          * Details' lines, the shipment's Colli, Total Weight and Total Volume and its container stay as they
@@ -5722,15 +5758,18 @@ export namespace shipments {
         }
 
         /**
-         * Takes back what somebody recorded by mistake, with a reason.
+         * Takes back what somebody recorded by mistake, with a reason. `customsKept`: a struck "Customs cleared" whose customs
+         * status stays cleared, as the event did not set it or somebody changed it since.
          */
         public async trackingEventStrike(shipmentId: string, eventId: string, params: controllers.TrackingEventStrikeRequest): Promise<{
     ok: boolean
+    customsKept: boolean
 }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/tracking/events/${encodeURIComponent(eventId)}/strike`, JSON.stringify(params))
             return await resp.json() as {
     ok: boolean
+    customsKept: boolean
 }
         }
 
@@ -10106,6 +10145,24 @@ export namespace controllers {
         claim: interfaces.WarehouseClaimItem
     }
 
+    export interface ShipmentsUnsentRequest {
+        /**
+         * Only this shipment; without it, the whole company.
+         */
+        shipmentId?: string
+    }
+
+    export interface ShipmentsUnsentResponse {
+        unsent: interfaces.ShipmentUnsent[]
+    }
+
+    export interface ShipmentSendAgainResponse {
+        /**
+         * What is still failed afterwards; null when nothing.
+         */
+        unsent: interfaces.ShipmentUnsent | null
+    }
+
     export interface ClaimTimeLimitsSaveRequest {
         /**
          * Switched on, all four modes' numbers are required: saving them so is the manager's confirmation (stamped).
@@ -10116,6 +10173,10 @@ export namespace controllers {
         air?: interfaces.ClaimModeLimits
         rail?: interfaces.ClaimModeLimits
         road?: interfaces.ClaimModeLimits
+        /**
+         * The settings' updatedAt as the page showed them ("" while never saved): settings saved since are not written over.
+         */
+        expectedUpdatedAt?: string
     }
 
     export interface ClaimUpdateRequest {
@@ -15096,6 +15157,12 @@ export namespace controllers {
         fromQuoteNumber?: string
 
         /**
+         * With fromQuoteNumber: the dataVersion of the quote the values sent were read from. When the quote
+         * was changed since, nothing is created and the request is refused (aborted, HTTP 409).
+         */
+        expectedQuoteDataVersion?: number
+
+        /**
          * With fromQuoteNumber: create the shipment although the quote already has one.
          */
         allowSecondShipment?: boolean
@@ -15206,6 +15273,13 @@ export namespace controllers {
          * Entries a page, 1-100; 50 when not given.
          */
         limit?: number
+    }
+
+    export interface ShipmentListMoneyRequest {
+        /**
+         * The shipments of the list, at most as many as it loads
+         */
+        shipmentIds: string[]
     }
 
     export interface ShipmentListRequest {
@@ -15398,6 +15472,11 @@ export namespace controllers {
 
         done?: boolean
         pinned?: boolean
+        /**
+         * The title, details and deadline as the person saw them, of those they changed ("" for none): another one by now
+         * refuses the change (aborted), with the values it has now in the answer's details ({ changed }).
+         */
+        expected?: { [key: string]: string }
     }
 
     export interface ShipmentNudgeRequest {
@@ -16169,6 +16248,11 @@ export namespace controllers {
          * The day the carrier stated; null: only counted.
          */
         lastFreeDay: string | null
+
+        /**
+         * The free time these boxes had, as the person was shown it: another one by now refuses the save.
+         */
+        replaces?: services.FreeTimeSeen[]
     }
 
     export interface LastFreeDayOfBoxes {
@@ -33015,6 +33099,33 @@ export namespace interfaces {
     }
 
     /**
+     * What a shipment could not pass on to the other modules for good, for the managers' "Send again".
+     */
+    export interface ShipmentUnsent {
+        shipmentId: string
+        jobNumber: string
+        /**
+         * The shipment is deleted, and it is the delete the others have not heard of.
+         */
+        deleted: boolean
+
+        /**
+         * In words: "Pick-Up Date to Trucking".
+         */
+        what: string[]
+
+        /**
+         * The latest error, in our own wording.
+         */
+        lastError: string
+
+        /**
+         * When the oldest of them was made (ISO).
+         */
+        since: string
+    }
+
+    /**
      * One claim of a shipment as the Claims tab shows it (ClaimItem with a cargo claim's life).
      */
     export interface ShipmentClaimView {
@@ -33050,6 +33161,11 @@ export namespace interfaces {
          * Of a claim on costs: the supplier invoice it is raised against; null when none.
          */
         supplierInvoiceId: string | null
+
+        /**
+         * On the list only, of an open claim raised against none: the unpaid supplier invoice of the job with its number, whose payment it holds.
+         */
+        heldInvoiceId?: string
 
         /**
          * The amount claimed as a decimal ("120.50"), of either kind; null when not given.
@@ -33288,6 +33404,44 @@ export namespace interfaces {
     }
 
     /**
+     * The money columns of the Shipments list.
+     */
+    export interface ShipmentListMoney {
+        /**
+         * Whose jobs the caller sees them of: every job, those they are the Sales Person of, or none (Job Profit's rule)
+         */
+        scope: "all" | "own" | "none"
+
+        /**
+         * The jobs asked for that the caller may see the money of; the others are left out
+         */
+        items: ShipmentListTotals[]
+    }
+
+    /**
+     * A job of the Shipments list with what its Quote card shows of its Costs Breakdown, in the job's own billing currency.
+     */
+    export interface ShipmentListTotals {
+        shipmentId: string
+        /**
+         * The billing currency the figures are in
+         */
+        currency: string
+
+        /**
+         * All three null when the job has no costs entered, or when a line has no rate (missingCurrencies)
+         */
+        selling: number | null
+
+        buying: number | null
+        profit: number | null
+        /**
+         * Currencies without a ČNB rate that leave the figures unknown; empty when none is missing
+         */
+        missingCurrencies: string[]
+    }
+
+    /**
      * A shipment's revenue, cost and profit as its Costs Breakdown works them out.
      */
     export interface ShipmentFinancials {
@@ -33337,7 +33491,7 @@ export namespace interfaces {
         oldValue: string | null
         newValue: string | null
         /**
-         * Whether a value was cut at 2,000 characters.
+         * Whether a value was too long and is cut.
          */
         cut: boolean
 
@@ -38223,6 +38377,16 @@ export namespace services {
     /**
      * A fact of a read document a person chose to keep.
      */
+    /**
+     * One box's free time as a person was shown it.
+     */
+    export interface FreeTimeSeen {
+        containerId: string
+        freeTimeDays: number | null
+        freeTimeFrom: string
+        lastFreeDay: string | null
+    }
+
     export interface KeptFact {
         kind: string
         occurredOn: string

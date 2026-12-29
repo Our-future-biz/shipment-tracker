@@ -7,7 +7,7 @@ import dayjs from "dayjs";
 import { AppModal } from "@/components/AppModal";
 import { CURRENCIES } from "@/lib/cargo";
 import { businessDateTime } from "@/lib/date";
-import { amountInBox } from "@/lib/money";
+import { ambiguousFigure, amountInBox } from "@/lib/money";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 import { UserPicker } from "@/components/UserPicker";
 import { useUsers } from "@/hooks/useUsers";
@@ -15,6 +15,7 @@ import {
   CLAIM_STATUSES,
   cargoClaimProblem,
   carrierLabel,
+  claimAmountProblem,
   claimChanges,
   claimFilled,
   claimSendable,
@@ -38,6 +39,8 @@ interface ClaimFormModalProps {
   claim?: Claim;
   /** The supplier invoices this shipment's buying lines are on: what a claim on costs can name (D15). */
   invoiceOptions?: SupplierInvoiceOption[];
+  /** They could not be read: said in place of "no invoice yet". */
+  invoiceOptionsUnread?: boolean;
   /**
    * What a new claim starts with (Council Outlay 9, D15: Accounts Payable raises one on the invoice it disputes, its
    * supplier, number and currency filled in). Left out, a new claim starts empty; a claim being changed ignores it.
@@ -68,7 +71,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** A claim's fields in a dialog: "+" opens it empty, ⋯ > Edit with the claim's values. */
-export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, decisionLocked = false, who = "carrier", jobNumber, saving, onClose, onSave }: ClaimFormModalProps) {
+export function ClaimFormModal({ kind, claim, invoiceOptions = [], invoiceOptionsUnread = false, initial, decisionLocked = false, who = "carrier", jobNumber, saving, onClose, onSave }: ClaimFormModalProps) {
   const [values, setValues] = useState<ClaimValues>(() => ({
     ...(kind === "cargo"
       ? {
@@ -112,7 +115,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, deci
   const filled = claimFilled(values);
   // A cargo claim's status asks for its day or its amount (the server refuses it without, in the same words).
   const problem = kind === "cargo" ? cargoClaimProblem(values, who) : null;
-  const blocked = (!claim && !filled) || !!problem;
+  const blocked = (!claim && !filled) || !!problem || !!claimAmountProblem(values);
   const save = () => {
     if (blocked) return;
     onSave(changed).catch(() => undefined);
@@ -142,7 +145,7 @@ export function ClaimFormModal({ kind, claim, invoiceOptions = [], initial, deci
         {kind === "cargo" ? (
           <CargoClaimFields who={who} claim={claim} values={values} set={set} problem={problem} firstSelect={firstSelect} />
         ) : (
-          <CostClaimFields claim={claim} values={values} set={set} invoiceOptions={invoiceOptions} firstInput={firstInput} decisionLocked={decisionLocked} />
+          <CostClaimFields claim={claim} values={values} set={set} invoiceOptions={invoiceOptions} invoiceOptionsUnread={invoiceOptionsUnread} firstInput={firstInput} decisionLocked={decisionLocked} />
         )}
       </div>
     </AppModal>
@@ -165,11 +168,13 @@ function AmountField({
   onChange: (amount: string, currency: string) => void;
   disabled?: boolean;
 }) {
+  const twoWays = ambiguousFigure(amount);
   return (
     <div className="flex gap-3">
       <div className="min-w-0 flex-1">
         <Field label={label}>
-          <Input value={amount} inputMode="decimal" placeholder="0.00" disabled={disabled} onChange={(e) => onChange(e.target.value, currency ?? "")} />
+          <Input value={amount} inputMode="decimal" placeholder="0.00" disabled={disabled} status={twoWays ? "error" : undefined} onChange={(e) => onChange(e.target.value, currency ?? "")} />
+          {twoWays && <span className="text-[12px] text-red-600">{twoWays}</span>}
         </Field>
       </div>
       <div className="w-[120px]">
@@ -228,6 +233,7 @@ interface CostClaimFieldsProps {
   values: ClaimValues;
   set: (patch: ClaimValues) => void;
   invoiceOptions: SupplierInvoiceOption[];
+  invoiceOptionsUnread: boolean;
   firstInput: React.RefObject<InputRef | null>;
   /** Raised in Trucking, and the user is no manager: the status, amount and currency are shown only (Test Council S7-02) */
   decisionLocked: boolean;
@@ -236,8 +242,10 @@ interface CostClaimFieldsProps {
 // A claim on costs (Council Outlay 9, D15): the supplier invoice it disputes, picked from the invoices this
 // shipment's buying lines are on, the claimed amount as a figure with its currency, and where it stands. An
 // open claim holds the invoice's payment on Accounts Payable; accepting, rejecting or withdrawing it closes it.
-function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decisionLocked }: CostClaimFieldsProps) {
+function CostClaimFields({ claim, values, set, invoiceOptions, invoiceOptionsUnread, firstInput, decisionLocked }: CostClaimFieldsProps) {
   const linked = values.supplierInvoiceId ?? "";
+  // Tied to none, but its number, as saved, is that of one: Accounts Payable holds that one all the same.
+  const held = linked || (values.invoiceNumber === claim?.invoiceNumber ? (claim?.heldInvoiceId ?? "") : "");
   // The invoice it names may no longer be on one of the lines here (its number was cleared): it stays named.
   const options = [
     { value: "", label: "None" },
@@ -268,16 +276,18 @@ function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decis
         />
         <span className={HINT}>
           {/* "None" is always on offer, so the list is never empty: with nothing else in it, say why here (SHP-1421). */}
-          {options.length === 1 ? (
-            "No buying line here has an invoice number yet."
-          ) : linked ? (
+          {invoiceOptionsUnread ? (
+            "This shipment's supplier invoices could not be loaded: close this and reload the page to pick one."
+          ) : held ? (
             <>
-              While the claim is open, this invoice&apos;s payment is held on{" "}
-              <Link href={apInvoiceHref(linked)} className={LINK} target="_blank">
+              While the claim is open, {linked ? "this invoice's payment" : "the payment of the invoice with its number"} is held on{" "}
+              <Link href={apInvoiceHref(held)} className={LINK} target="_blank">
                 Accounts Payable
               </Link>
               .
             </>
+          ) : options.length === 1 ? (
+            "No buying line here has an invoice number yet."
           ) : (
             "An open claim on one of this shipment's supplier invoices holds its payment on Accounts Payable."
           )}
@@ -311,7 +321,7 @@ function CostClaimFields({ claim, values, set, invoiceOptions, firstInput, decis
           options={CLAIM_STATUSES.map(({ value, label }) => ({ value, label }))}
           onChange={(v: string) => set({ status: v })}
         />
-        {decisionLocked ? <span className={HINT}>{TRUCKING_CLAIM_LOCKED}</span> : <StatusNote kind="cost" claim={claim} status={values.status || "open"} holdsPayment={!!linked} />}
+        {decisionLocked ? <span className={HINT}>{TRUCKING_CLAIM_LOCKED}</span> : <StatusNote kind="cost" claim={claim} status={values.status || "open"} holdsPayment={!!held} />}
       </Field>
     </>
   );

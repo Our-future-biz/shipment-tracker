@@ -7,7 +7,6 @@ import {
   documentTypeLabel,
   guessDocumentType,
   receivedDocumentsByType,
-  requiredDocumentTypes,
   SAFETY_PAPERWORK_TYPES,
   isReviewedDocumentType,
   supplierInvoiceType,
@@ -74,11 +73,6 @@ describe("the safety paperwork of dangerous goods", () => {
     expect(titles(true, [])).toContain("Safety Paperwork");
     expect(titles(false, [SAFETY_PAPERWORK_TYPES[0]!])).toContain("Safety Paperwork");
     expect(titles(true, [])).not.toContain("Suppliers Invoice(s)");
-  });
-
-  it("are required only for dangerous goods", () => {
-    expect(requiredDocumentTypes(false)).toHaveLength(6);
-    expect(requiredDocumentTypes(true)).toEqual([...requiredDocumentTypes(false), "MSDS", "Dangerous Goods Declaration"]);
   });
 
   it("are recognised from the file name", () => {

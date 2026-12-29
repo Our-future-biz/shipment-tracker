@@ -11,8 +11,8 @@
 //    needs no rate.
 // Pure, so it is unit-tested.
 
-import { qtyOrOne, toNumber } from "./invoiceCalc";
-import type { ShipmentCostTotals } from "../interfaces/interfaces";
+import { qtyOrOne, round2 as roundCents, toNumber } from "./invoiceCalc";
+import type { ShipmentCostTotals, ShipmentListTotals } from "../interfaces/interfaces";
 
 /** CZK per 1 unit of each currency; CZK itself is 1. */
 export type CzkRates = Record<string, number>;
@@ -114,4 +114,46 @@ export function jobCostTotals(
     profit: inShown(revenue - cost),
     missingCurrencies,
   };
+}
+
+/**
+ * The three figures of a job's Quote card, to the haléř: selling, buying and profit in its own billing currency, each
+ * row rounded before it is added up as the card's own calculation does (web costsCalc computeCosts) - jobCostTotals
+ * above rounds the sums only, and could differ by a haléř. Null when nothing is entered (the card's "—"), and when a
+ * line has no rate: a total that leaves a line out is not shown.
+ */
+export function quoteCardTotals(buying: CostBuyRow[], selling: CostSellRow[], billingCurrency: string, rates: CzkRates): Omit<ShipmentListTotals, "shipmentId"> {
+  const currency = billingCurrency || "CZK";
+  const billingRate = rateOf(currency, rates);
+  const missing = new Set<string>();
+  let leftOut = false;
+  const inBilling = (value: number, cur: string): number => {
+    const rate = rateOf(cur, rates);
+    if (rate === null) missing.add(cur);
+    if (billingRate === null) missing.add(currency);
+    if (rate === null || billingRate === null) {
+      leftOut = true;
+      return 0;
+    }
+    return roundCents((value * rate) / billingRate);
+  };
+
+  let filled = false;
+  let buyTotal = 0;
+  for (const r of buying) {
+    const { amount, currency: cur } = countedCost(r);
+    if (realCounts(r) || filledIn(r.estAmount)) filled = true;
+    if (amount) buyTotal += inBilling(amount, cur);
+  }
+  let sellTotal = 0;
+  for (const r of selling) {
+    // An unticked line needs its rate too: the card leaves the job's figures out then.
+    const value = inBilling(toNumber(r.amount) * qtyOrOne(r.qty), r.currency || "CZK");
+    if (!r.invoice) continue;
+    if (filledIn(r.amount)) filled = true;
+    sellTotal += value;
+  }
+  if (leftOut || !filled) return { currency, selling: null, buying: null, profit: null, missingCurrencies: leftOut ? [...missing].sort() : [] };
+  const [sold, bought] = [roundCents(sellTotal), roundCents(buyTotal)];
+  return { currency, selling: sold, buying: bought, profit: roundCents(sold - bought), missingCurrencies: [] };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import {
+  claimAmountProblem,
   carrierDayNeeded,
   INSURER_DAY_NEEDED,
   SETTLED_AMOUNT_NEEDED,
@@ -76,6 +77,15 @@ describe("a new claim", () => {
 });
 
 // Council Outlay 9, D15: a claim on costs names its supplier invoice, the amount as a figure and where it stands.
+describe("an amount that can be read both ways (fault 21)", () => {
+  it("stops the claim, claimed or settled; the app's own figures and a typed space pass", () => {
+    expect(claimAmountProblem({ claimAmount: "1,250" })).toMatch(/both ways/);
+    expect(claimAmountProblem({ claimAmount: "100", settledAmount: "10,555" })).toMatch(/both ways/);
+    expect(claimAmountProblem({ claimAmount: "1,250.00", settledAmount: "1 250" })).toBeNull();
+    expect(claimAmountProblem({})).toBeNull();
+  });
+});
+
 describe("a claim on costs", () => {
   const cost = { ...claim, kind: "cost", cargoState: "", note: "", supplier: "Maersk", invoiceNumber: "FA-1", claimAmount: "1200.50", claimCurrency: "EUR" } as interfaces.ShipmentClaimView;
 

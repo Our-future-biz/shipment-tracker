@@ -410,14 +410,14 @@ class WarehouseService {
    * Both in one transaction: a notice that could not be posted records nothing (an error), so the
    * time never says Operations were told when they were not. A stand-alone position has no
    * shipment and no chat: it is only recorded (tagged null). `seen`: when the caller's page says they
-   * were last informed (informedMeanwhile).
+   * were last informed (informedMeanwhile). `comparedWith`: what the page asking compared the lines with.
    */
-  async informOperations(taskId: string, note: string, companyId: string, userId: string, seen?: string): Promise<InformedOperations> {
+  async informOperations(taskId: string, note: string, companyId: string, userId: string, seen?: string, comparedWith: ComparedWith = "declared"): Promise<InformedOperations> {
     let tagged: string[] | null = null;
     const row = await this.recordSent(taskId, "inform_operations", note, companyId, userId, {
       check: refuseInformedMeanwhile(seen),
       after: async (_tx, saved) => {
-        if (saved.shipmentId) tagged = await tellAboutLines(saved.shipmentId, saved.data, "declared", (note ?? "").trim(), companyId);
+        if (saved.shipmentId) tagged = await tellAboutLines(saved.shipmentId, saved.data, comparedWith, (note ?? "").trim(), companyId);
       },
     });
     return { row, tagged };
@@ -425,15 +425,15 @@ class WarehouseService {
 
   /**
    * Inform Operations by shipment id (a shipment's warehouse part in Warehouse): its live
-   * position's when it has one; else the shipment's own section, with the shipment's notice compared
-   * with its cargo dimension lines, as that screen compares them. The same one transaction.
+   * position's when it has one; else the shipment's own section. Either way the notice is compared with
+   * the shipment's cargo dimension lines, as that screen compares them. The same one transaction.
    */
   async informOperationsByShipment(shipmentId: string, note: string, companyId: string, userId: string, seen?: string): Promise<InformedOperations> {
     if (!UUID.test(shipmentId)) throw APIError.invalidArgument("Not a shipment id");
     const text = (note ?? "").trim();
     if (text.length > MAX_SENT_NOTE) throw APIError.invalidArgument(`The note is too long (at most ${MAX_SENT_NOTE} characters)`);
     const task = await warehouseTaskRepository.findLiveForShipment(companyId, shipmentId);
-    if (task) return this.informOperations(task.id, text, companyId, userId, seen);
+    if (task) return this.informOperations(task.id, text, companyId, userId, seen, "dimensions");
     const by = await userName(userId);
     const at = new Date().toISOString();
     let tagged: string[] = [];

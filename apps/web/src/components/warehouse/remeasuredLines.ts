@@ -1,4 +1,5 @@
 import { cargoContainers, dimensionTotals, dimensionVolumePerPiece, num, roundFigure, shipmentDeclaredFigures, type CargoDimensionLine } from "@/lib/cargo";
+import { heldToHouseBl } from "@/lib/freightKind";
 import { figuresCompared, figuresDiffer, type CargoFigures } from "./RemeasureCompare";
 
 // The warehouse's saved remeasured lines (its job section's remeasure_rows: a JSON list of
@@ -140,7 +141,8 @@ export function remeasuredFigures(lines: RemeasuredLine[]): CargoFigures {
  * Weight and Total Volume, rounded as the remeasured figures are. Lacked by any line with pieces,
  * not only by all, the typed figure is the cargo's while one is typed: 1 × 600 kg and 1 piece
  * unweighed are not 600 kg of cargo when Total Weight says 1.2 t. With none typed, the containers'
- * Gross Weight or volume (SHP-0831).
+ * Gross Weight or volume (SHP-0831) - but not a sea consolidation's: that is the master's box, with
+ * other shipments' goods in it (heldToHouseBl).
  */
 export function shipmentCargoFigures(s: {
   cargoDimensions?: CargoDimensionLine[] | null;
@@ -149,13 +151,18 @@ export function shipmentCargoFigures(s: {
   totalVolumeCbm?: string | null;
   containers?: { id?: string | null; grossWeight: string; volume: string }[] | null;
   freightMode?: string | null;
+  loadType?: string | null;
+  tradeDirection?: string | null;
+  department?: string | null;
 }): CargoFigures {
   const lines = s.cargoDimensions ?? [];
   const t = dimensionTotals(lines);
   const typed = shipmentDeclaredFigures(s);
   // Together, and only while every container says it: the sum of some is not the whole cargo's.
+  const containers = cargoContainers(s);
+  const own = heldToHouseBl(s, containers.length) ? [] : containers;
   const ofContainers = (key: "grossWeight" | "volume") => {
-    const each = cargoContainers(s).map((c) => num(c[key]));
+    const each = own.map((c) => num(c[key]));
     return each.every((n) => n > 0) ? each.reduce((sum, n) => sum + n, 0) : 0;
   };
   const lacks = (perPiece: (l: CargoDimensionLine) => number) => lines.some((l) => num(l.pieces) > 0 && !(perPiece(l) > 0));

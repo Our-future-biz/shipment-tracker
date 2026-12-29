@@ -262,6 +262,28 @@ const newLine = (): ContainerLine => ({
 });
 
 /**
+ * The numbers each container of a shipment had before, by its row id, from its history's "containers" entries (their old
+ * values): what tells a number corrected on the shipment from another container (houseContainerLines).
+ */
+export function formerContainerNumbers(oldValues: readonly (string | null)[]): Map<string, Set<string>> {
+  const former = new Map<string, Set<string>>();
+  for (const value of oldValues) {
+    let rows: unknown;
+    try {
+      rows = JSON.parse(value ?? "[]");
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(rows)) continue;
+    for (const { id, containerNumber } of rows as Partial<ContainerLine>[]) {
+      const number = normalizeContainerNumber(containerNumber ?? "");
+      if (id && number) former.set(id, (former.get(id) ?? new Set()).add(number));
+    }
+  }
+  return former;
+}
+
+/**
  * A house's container list after applying the master job's containers, or null
  * when the master job has nothing to say about this house (no container
  * assigned to it and none it gave the house is taken back).
@@ -281,6 +303,10 @@ const newLine = (): ContainerLine => ({
  *
  * `renamed`: a corrected number to the one it was (both as stored): the same
  * container, so the house's row takes the new number with all it holds.
+ *
+ * `former`: the numbers the house's rows had before (formerContainerNumbers). A container given to the house whose number
+ * was corrected on the shipment is that row still: it takes the seal and type changed here and keeps the number typed
+ * there, unless this save corrects the number too (SH31-1822). A row with a number the master job lists is that container.
  */
 export function houseContainerLines(
   shipmentId: string,
@@ -288,6 +314,7 @@ export function houseContainerLines(
   masterContainers: MasterContainer[],
   given: MasterContainer[] = [],
   renamed: ReadonlyMap<string, string> = new Map(),
+  former: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
 ): ContainerLine[] | null {
   const numberOf = (l: { containerNumber: string }) => normalizeContainerNumber(l.containerNumber);
   const oldNumberOf = (c: MasterContainer) => renamed.get(numberOf(c)) ?? numberOf(c);
@@ -307,19 +334,23 @@ export function houseContainerLines(
     if (line) taken.add(line);
     return line ?? newLine();
   };
+  const listed = new Set([...masterContainers, ...given].map(numberOf));
+  const correctedOnHouse = (number: string) => house.find((l) => !listed.has(numberOf(l)) && !taken.has(l) && !!former.get(l.id ?? "")?.has(number));
   const lines = assigned.flatMap((c) => {
     const was = before.get(oldNumberOf(c));
     const stays = (key: "sealNumber" | "type") => !!was && had.includes(was) && was[key].trim() === c[key].trim();
     const rows = house.filter((l) => numberOf(l) === oldNumberOf(c));
     if (oldNumberOf(c) === numberOf(c) && stays("sealNumber") && stays("type")) return rows;
-    const match = rows.at(-1) ?? house.find((l) => numberOf(l) === numberOf(c));
+    const corrected = rows.length === 0 && was && had.includes(was) ? correctedOnHouse(oldNumberOf(c)) : undefined;
+    const match = rows.at(-1) ?? house.find((l) => numberOf(l) === numberOf(c)) ?? corrected;
     if (match) taken.add(match);
     const kept =(key: "sealNumber" | "type") => {
       if (match && stays(key)) return match[key];
       // Blank on the master job: cleared there (it had one before), else simply not known there.
       return c[key] || (was?.[key] ? "" : (match?.[key] ?? ""));
     };
-    const line = { ...(match ?? intoNew()), containerNumber: c.containerNumber, sealNumber: kept("sealNumber"), type: kept("type") };
+    const keepsNumber = !!match && match === corrected && !!numberOf(match) && oldNumberOf(c) === numberOf(c);
+    const line = { ...(match ?? intoNew()), containerNumber: keepsNumber ? match.containerNumber : c.containerNumber, sealNumber: kept("sealNumber"), type: kept("type") };
     const same = match && numberOf(match) === numberOf(line) && match.sealNumber === line.sealNumber && match.type === line.type;
     return [same ? match : line];
   });

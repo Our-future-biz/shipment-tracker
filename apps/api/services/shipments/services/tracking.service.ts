@@ -16,6 +16,8 @@ import {
   TICK_EVENTS,
   TRACKING_KINDS,
   TRUCKING_STAMP_KINDS,
+  customsAfterStrike,
+  customsSetFrom,
   czDay,
   effectChanges,
   effectOf,
@@ -102,6 +104,16 @@ export interface FreeTimeInput {
   freeTimeDays: number | null;
   freeTimeFrom: string;
   /** The day the carrier stated; null: only counted. */
+  lastFreeDay: string | null;
+  /** The free time these boxes had, as the person was shown it: another one by now refuses the save. */
+  replaces?: FreeTimeSeen[];
+}
+
+/** One box's free time as a person was shown it. */
+export interface FreeTimeSeen {
+  containerId: string;
+  freeTimeDays: number | null;
+  freeTimeFrom: string;
   lastFreeDay: string | null;
 }
 
@@ -218,9 +230,11 @@ class TrackingService {
     // A release is held against the status the shipment shows: with its paperwork fallen back the update refuses it
     // and says why, as it does on a shipment never released.
     const shownCustoms = effect.field === "customsStatus" ? await shipmentService.customsStatusOf(shipment, companyId) : undefined;
+    let setCustoms = false;
     if (effect.mode === "apply" && effectChanges(effect, shipment, shownCustoms)) {
       if (input.replaces !== undefined && input.replaces !== heldBy(shipment, effect.field)) throw APIError.aborted(changedRefusal(shipment.jobNumber));
       await this.applyField(shipment, effect.field, effect.value, actor, input.replaces);
+      setCustoms = shownCustoms !== undefined;
     }
 
     const details = {
@@ -233,6 +247,8 @@ class TrackingService {
       effect: effect.mode === "apply" ? ("applied" as const) : ("none" as const),
       effectField: effect.field,
       effectValue: effect.value,
+      // What a strike puts the customs status back to.
+      ...(setCustoms ? { payload: customsSetFrom(shownCustoms!) } : {}),
     };
     // The event is looked for and stored in the shipment's write turn, so of two requests recording
     // it at the same moment (a double submit) the second finds what the first stored. The write
@@ -325,6 +341,8 @@ class TrackingService {
       else await shipmentService.update(shipmentId, companyId, { vessel, voyage }, actor.userID, actor.role, undefined, undefined, { expected: { vessel: shipment.vessel, voyage: shipment.voyage } });
     }
     for (const l of freeTimeBoxes) await this.writeFreeTime(shipmentId, actor, l.boxes, { lastFreeDay: l.day });
+    // The exceptions this keeping adds, each once: a notice may tell the same of several boxes.
+    const reported = new Map<string, { label: string; day: string; note: string }>();
     for (const [i, fact] of facts.entries()) {
       const kind = fact.kind as TrackingKind;
       const note = (fact.note ?? "").trim();
@@ -345,10 +363,15 @@ class TrackingService {
       };
       const same = effect.mode === "apply" ? await shipmentTrackingEventRepository.findSameDay(shipmentId, companyId, kind, fact.occurredOn) : null;
       if (same && isBareFact(same)) await shipmentTrackingEventRepository.change(same.id, companyId, details);
-      else await shipmentTrackingEventRepository.addOnce({ ...details, companyId, shipmentId, kind, occurredOn: fact.occurredOn });
+      else {
+        const added = await shipmentTrackingEventRepository.addOnce({ ...details, companyId, shipmentId, kind, occurredOn: fact.occurredOn });
+        if (added && isExceptionKind(kind)) reported.set(`${kind}:${note}`, { label: TRACKING_KINDS[kind].label, day: fact.occurredOn, note });
+      }
       const closes = effect.mode === "propose" ? undefined : EXCEPTIONS_CLOSED_BY[kind];
       if (closes) await shipmentTrackingEventRepository.resolveOpen(shipmentId, companyId, closes, actor.userID);
     }
+    // Told in the chat as one recorded by hand is; the same notice kept again adds none, so it tells nothing more.
+    for (const exception of reported.values()) await this.tellChat(shipment, companyId, actor.userID, exception);
     if (file) {
       const sha = createHash("sha256").update(file.contentBase64).digest("hex");
       await attachmentService.addFromModule(shipmentId, companyId, { ...file, documentType: "Carrier notice", sourceRef: `tracking-reading:${sha}` }, actor.userID);
@@ -365,6 +388,11 @@ class TrackingService {
     if (!(FREE_TIME_FROM as readonly string[]).includes(freeTimeFrom)) throw APIError.invalidArgument("Free time counts from discharge or from leaving the terminal");
     if (lastFreeDay !== null && !isRealYmd(lastFreeDay)) throw APIError.invalidArgument("The last free day must be a day as YYYY-MM-DD");
     const boxes = await this.chosenBoxes(shipmentId, actor.companyID, input.containerIds);
+    const otherThan = (seen: FreeTimeSeen, box: ContainerRecord) =>
+      seen.freeTimeDays !== (box.freeTimeDays ?? null) || seen.freeTimeFrom !== box.freeTimeFrom || seen.lastFreeDay !== (box.lastFreeDay ?? null);
+    if (boxes.some((box) => input.replaces?.some((seen) => seen.containerId === box.id && otherThan(seen, box)))) {
+      throw APIError.aborted(changedRefusal(shipment.jobNumber));
+    }
     await this.writeFreeTime(shipmentId, actor, boxes, { freeTimeDays, freeTimeFrom, lastFreeDay });
   }
 
@@ -515,9 +543,11 @@ class TrackingService {
 
   /**
    * Takes back what somebody recorded by mistake, with a reason kept in the audit log. A date it
-   * set is cleared if it is still that date, under the same refusals as any other change of it.
+   * set is cleared if it is still that date, under the same refusals as any other change of it. A
+   * "Customs cleared" puts the customs status back when it set it and nobody changed it since;
+   * `customsKept`: the status still says cleared, for a person to look at.
    */
-  async strike(shipmentId: string, eventId: string, reason: string, actor: TrackingActor): Promise<void> {
+  async strike(shipmentId: string, eventId: string, reason: string, actor: TrackingActor): Promise<{ customsKept: boolean }> {
     const { shipment, event } = await this.event(shipmentId, eventId, actor.companyID);
     const why = reason.trim();
     if (!why) throw APIError.invalidArgument("Say why it is struck");
@@ -529,6 +559,7 @@ class TrackingService {
     if (setActual && shipment[event.effectField as keyof ShipmentRecord] === event.effectValue) {
       await this.applyField(shipment, event.effectField, "", actor);
     }
+    const customsKept = event.kind === "customs_released" && (await this.takeCustomsBack(shipment, event, actor));
     await shipmentTrackingEventRepository.softDeleteForCompany(event.id, actor.companyID);
     await shipmentAuditRepository.create({
       companyId: actor.companyID,
@@ -538,6 +569,24 @@ class TrackingService {
       oldValue: event.occurredOn,
       newValue: `struck: ${why}`,
     });
+    return { customsKept };
+  }
+
+  /** The customs status put back with a "Customs cleared" that is struck (lib/trackingEvents customsAfterStrike). Whether it was left cleared for a person to look at. */
+  private async takeCustomsBack(shipment: ShipmentRecord, event: ShipmentTrackingEventRecord, actor: TrackingActor): Promise<boolean> {
+    const companyId = actor.companyID;
+    if (shipment.customsStatus !== CUSTOMS_CLEARED) return false;
+    const [[lastSet], releases, shown] = await Promise.all([
+      shipmentAuditRepository.listByShipmentId(shipment.id, companyId, ["customsStatus"], 1),
+      shipmentTrackingEventRepository.ofKinds([shipment.id], companyId, ["customs_released"]),
+      shipmentService.customsStatusOf(shipment, companyId),
+    ]);
+    const after = customsAfterStrike(event, releases, lastSet?.changedAt);
+    if ("kept" in after) return after.kept;
+    // The paperwork fell back meanwhile: until it is approved again no step after it can be written.
+    if (shown !== CUSTOMS_CLEARED) return true;
+    await shipmentService.update(shipment.id, companyId, { customsStatus: after.back }, actor.userID, actor.role, undefined, undefined, { expected: { customsStatus: CUSTOMS_CLEARED } });
+    return false;
   }
 
   private async requireShipment(shipmentId: string, companyId: string): Promise<ShipmentRecord> {

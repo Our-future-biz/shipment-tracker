@@ -273,7 +273,7 @@ class AttachmentService {
 
   /**
    * Customs review. status "" clears the review back to pending; "declined"
-   * keeps the reason so operations can see what to fix. A regular user (`role` given) leaves an
+   * needs a reason and keeps it, so operations can see what to fix. A regular user (`role` given) leaves an
    * approved document as it is, and does not approve a document they uploaded themselves.
    * `expected`: the verdict the person saw - one somebody else gave meanwhile is not written over.
    */
@@ -289,6 +289,7 @@ class AttachmentService {
   ): Promise<AttachmentItem> {
     await shipmentService.requireLive(shipmentId, companyId);
     const reason = status === "declined" ? note.trim() : "";
+    if (status === "declined" && !reason) throw APIError.invalidArgument("Say why the document is declined, so operations can see what to fix");
     if (reason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is too long (at most ${MAX_REASON} characters)`);
     const seen = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
     if (!seen) throw APIError.notFound("Attachment not found");

@@ -3,6 +3,7 @@
 import { Modal } from "antd";
 import { COLUMNS } from "@/lib/columnConfig";
 import { getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
+import { isMoneyColumn } from "@/app/shipments/_lib/listMoney";
 import { HINT, LABEL_TEXT, MODAL_TITLE, REF } from "@/styles/ui";
 
 export function AllFieldsModal({
@@ -14,7 +15,8 @@ export function AllFieldsModal({
   open: boolean;
   onClose: () => void;
 }) {
-  const fields = COLUMNS.filter((col) => col.type !== "popup")
+  // Its money is on the Quote card, from the Costs Breakdown; the shipment's own stored figures follow no cost line.
+  const fields = COLUMNS.filter((col) => col.type !== "popup" && !isMoneyColumn(col.key))
     .map((col) => ({ label: col.title, value: getFieldValue(shipment, col.key) }))
     .filter((f) => f.value && f.value.trim() !== "");
 

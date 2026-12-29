@@ -9,7 +9,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { INPUT } from "@/styles/ui";
 import { formatDateTime } from "@/lib/date";
-import { normaliseAmount } from "@/lib/money";
+import { ambiguousFigure, normaliseAmount } from "@/lib/money";
 import type { SellingAmountRequest } from "@/hooks/useSellingAmountRequests";
 
 // The amount of a selling row a shipment sells on at cost (a master job's demurrage). The same as
@@ -69,6 +69,12 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
   const belowCost = (value: string) => cost !== null && Math.round(Number(value) * 100) < Math.round(cost * 100);
 
   const leave = () => {
+    const twoWays = ambiguousFigure(text);
+    if (twoWays) {
+      message.warning(twoWays);
+      setText(amount);
+      return;
+    }
     const value = normaliseAmount(text);
     if (value === null || value === "") {
       message.warning(`"${text}" is not a number`);
@@ -98,7 +104,7 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
     () => !busy && text !== amount && Number(normaliseAmount(text) || NaN) !== Number(amount),
     () => {
       const value = normaliseAmount(text);
-      if (value && belowCost(value) && !waiting) message.warning(`Selling amount ${text} ${currency} was not saved: less than the cost needs a reason and a manager's approval`);
+      if (value && !ambiguousFigure(text) && belowCost(value) && !waiting) message.warning(`Selling amount ${text} ${currency} was not saved: less than the cost needs a reason and a manager's approval`);
       else leave();
     },
   );

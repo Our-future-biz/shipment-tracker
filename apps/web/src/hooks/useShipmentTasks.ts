@@ -58,6 +58,9 @@ export function useShipmentTasks(shipmentId: string) {
     tasks,
     byKey,
     isLoading: query.isLoading,
+    /** Why the ticks could not be read, while none are known: not a job with nothing ticked. */
+    loadError: query.isLoadingError ? apiErrorMessage(query.error) : null,
+    reload: query.refetch,
     setCompleted: (taskKey: string, completed: boolean, completedById?: string) =>
       upsert.mutate({ taskKey, completed, completedById }),
   };

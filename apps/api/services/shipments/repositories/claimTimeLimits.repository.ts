@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { claimTimeLimitsTable as t, type ClaimTimeLimitsRecord, type NewClaimTimeLimitsRecord } from "../schemas/claimTimeLimits.schema";
 
@@ -17,15 +17,27 @@ class ClaimTimeLimitsRepository {
     return row ?? null;
   }
 
-  /** Writes the company's limits (its one row, written or replaced) and answers the row as saved. */
-  async save(companyId: string, values: ClaimTimeLimitsValues): Promise<ClaimTimeLimitsRecord> {
+  /**
+   * Writes the company's limits (its one row, written or replaced) and answers the row as saved. `expected`: when the
+   * limits the manager changed were last saved (null: never); saved since, nothing is written and the answer is null.
+   * Left out, they are replaced as they are.
+   */
+  async save(companyId: string, values: ClaimTimeLimitsValues, expected?: Date | null): Promise<ClaimTimeLimitsRecord | null> {
     const now = new Date();
+    if (expected) {
+      const [row] = await db
+        .update(t)
+        .set({ ...values, updatedAt: now })
+        .where(and(eq(t.companyId, companyId), isNull(t.deletedAt), sql`date_trunc('milliseconds', ${t.updatedAt}) = ${expected.toISOString()}::timestamptz`))
+        .returning();
+      return row ?? null;
+    }
     const [row] = await db
       .insert(t)
       .values({ companyId, ...values, updatedAt: now })
-      .onConflictDoUpdate({ target: t.companyId, set: { ...values, updatedAt: now, deletedAt: null } })
+      .onConflictDoUpdate({ target: t.companyId, set: { ...values, updatedAt: now, deletedAt: null }, setWhere: expected === null ? isNotNull(t.deletedAt) : undefined })
       .returning();
-    return row!;
+    return row ?? null;
   }
 }
 

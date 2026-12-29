@@ -180,7 +180,7 @@ describe("sections stored per position", () => {
     await expect(byTask(c, taskId, [{ key: "inform_operations_sent", value: "2026-11-05T10:00:00Z", expected: informed }])).rejects.toThrow(/Unknown field/);
   });
 
-  it("informs Operations by shipment id: the position's when it has one, else the shipment's own, compared with its dimension lines", async () => {
+  it("informs Operations by shipment id: the position's when it has one, else the shipment's own, compared with its dimension lines either way", async () => {
     const { c, shipmentId, taskId } = await linked();
     notices.posted = [];
     // No saved lines: nothing to tell, nothing posted or recorded (owner decision D12: it posted "— colli · — kg · — CBM").
@@ -191,7 +191,8 @@ describe("sections stored per position", () => {
     await byTask(c, taskId, [{ key: "remeasure_rows", value: line, expected: "" }]);
     const viaPosition = await warehouseService.informOperationsByShipment(shipmentId, "", c, user);
     expect(viaPosition.row.taskId).toBe(taskId);
-    expect(notices.posted.map((n) => n.comparedWith)).toEqual(["declared"]);
+    // That page holds the lines against Cargo Details, so the chat and the Alert do too (SH31-4927).
+    expect(notices.posted.map((n) => n.comparedWith)).toEqual(["dimensions"]);
     const alone = randomUUID();
     await expect(warehouseService.informOperationsByShipment(alone, "", c, user)).rejects.toThrow(/Save remeasured lines first/);
     await byShipment(c, alone, [{ key: "remeasure_rows", value: line, expected: "" }]);

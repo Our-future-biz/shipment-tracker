@@ -1,10 +1,11 @@
+import { dayEditWarning } from "@/lib/atdWarning";
 import { getFilteredStatusOptions } from "@/lib/columnConfig";
 import { formatDate } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
 import { isBillingStatus } from "@/app/shipments/_components/billingRelease";
 
-// The ATD check is shared with the master jobs.
-export { ATD_DAYS_BEFORE_ETD, atdEditWarning, atdWarning } from "@/lib/atdWarning";
+// The checks of the days are shared with the master jobs.
+export { ATD_DAYS_BEFORE_ETD, atdEditWarning, atdWarning, dayEditWarning } from "@/lib/atdWarning";
 
 // What the Record an event dialog says after a milestone (user council O3, owner's answer Q4 (a)):
 // Shipment Status stays a field set by hand - recording "Departed" writes the ATD, never the status -
@@ -117,6 +118,13 @@ export function actualDayHeld(kind: string, shipment: ActualDates): string | und
   if (!Object.hasOwn(ACTUAL_DATE_OF, kind)) return undefined;
   return (shipment[ACTUAL_DATE_OF[kind as keyof typeof ACTUAL_DATE_OF]] ?? "").slice(0, 10);
 }
+
+/** The date each kind of event sets that has a place in the journey's order: the actual ones, and a new ETD or ETA. */
+const DATE_OF: Record<string, string> = { ...ACTUAL_DATE_OF, etd_changed: "estimatedDeparture", eta_changed: "estimatedArrival" };
+
+/** What looks wrong about the day of an event, as the same day typed on Key Dates is warned about; "" for nothing. */
+export const eventDayWarning = (kind: string, day: string, shipment: Parameters<typeof dayEditWarning>[2]): string =>
+  Object.hasOwn(DATE_OF, kind) ? dayEditWarning(DATE_OF[kind]!, day, shipment) : "";
 
 /** What the dialog asks before a day already known is replaced by another (owner's decision of 25 Dec 2026). */
 export function replaceDayQuestion(kind: string, sets: string, held: string, day: string, onMasterJob: boolean): string {

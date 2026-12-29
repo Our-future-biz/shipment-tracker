@@ -1,6 +1,7 @@
-import { asc, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { shipmentPushOutboxTable, type NewShipmentPushOutboxRecord, type ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
+import { shipmentTable } from "../schemas/shipment.schema";
 import { OutboxRepository } from "../../../lib/outbox/outboxRepository";
 
 const o = shipmentPushOutboxTable;
@@ -17,6 +18,12 @@ class ShipmentPushOutboxRepository extends OutboxRepository<typeof shipmentPushO
   /** Writes the rows in the shipment write's transaction. */
   async enqueue(tx: Tx, rows: NewShipmentPushOutboxRecord[]): Promise<void> {
     if (rows.length) await tx.insert(o).values(rows);
+  }
+
+  /** The changes that failed for good, of the company or of one shipment, oldest first; a deleted shipment's are moot. */
+  async failedOf(companyId: string, shipmentId?: string): Promise<ShipmentPushOutboxRecord[]> {
+    const live = sql`EXISTS (SELECT 1 FROM ${shipmentTable} s WHERE s.id = ${o.shipmentId} AND s.company_id = ${companyId} AND s.deleted_at IS NULL)`;
+    return this.failedWhere(companyId, and(live, shipmentId ? eq(o.shipmentId, shipmentId) : undefined));
   }
 
   // Takes up to `limit` due rows; with `shipmentId`, only that shipment's (the send straight after its write).

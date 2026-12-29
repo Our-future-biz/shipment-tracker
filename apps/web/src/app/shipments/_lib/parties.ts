@@ -67,3 +67,24 @@ export function copiedLinks(source: interfaces.ShipmentItem, copiedFields: Itera
   }
   return out;
 }
+
+/** The parties as the server names them when it refuses a link ("Unknown agent"), each with the links that go with it. */
+const LINKS_OF_REFUSED = {
+  customer: ["customerId", "customerPicContactId"],
+  shipper: ["shipperId", "shipperContactId"],
+  consignee: ["consigneeId", "consigneeContactId"],
+  agent: ["agentId", "agentPicContactId"],
+  "principal party": ["principalPartyId"],
+} as const;
+
+/**
+ * The links without those of the party the server refused as unknown - deleted from the Customer Database since -
+ * and of its contact; every other party keeps its own. Null when the refusal is about something else.
+ */
+export function withoutUnknownParty(links: Partial<controllers.ShipmentCreateRequest>, refusal: string): Partial<controllers.ShipmentCreateRequest> | null {
+  const label = /^Unknown (customer|shipper|consignee|agent|principal party)$/.exec(refusal)?.[1] as keyof typeof LINKS_OF_REFUSED | undefined;
+  if (!label || !links[LINKS_OF_REFUSED[label][0]]) return null;
+  const rest = { ...links };
+  for (const key of LINKS_OF_REFUSED[label]) delete rest[key];
+  return rest;
+}

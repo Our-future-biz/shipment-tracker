@@ -36,6 +36,7 @@ import { useAuth, useCanDeleteShipments } from "@/lib/auth/AuthContext";
 import { canChangeShipmentDetails, isDetailsManager, isApprovedByLocked, isCreditCheckLocked, SALES_REFERENCE_LOCKED_HINT, salesReferenceLocked } from "@/lib/shipmentEditRule";
 import { useInvoiceDocList } from "@/hooks/useInvoiceDocs";
 import { isOpenInvoice } from "@/app/invoicing/_lib/openInvoices";
+import { notInvoicedReason } from "@/lib/invoicedLines";
 import { useShipmentMutations, getFieldValue, buildRowData, type ShipmentItem } from "@/hooks/useShipments";
 import { getCellConditionalStyle, getRowConditionalStyle, waitsForOriginalBl } from "@/lib/columnConfig";
 import { businessToday, formatDate } from "@/lib/date";
@@ -71,6 +72,7 @@ import { CustomsProcedureRow } from "./_components/CustomsProcedureRow";
 import { CustomsTab } from "./tabs/CustomsTab";
 import { APPROVED_BY_LOCKED_HINT, ApprovedByLockedContext, CancelOfferedContext, CreditCheckLockedContext, EditableCell, fillOnly, ShipmentDetailsEditableContext, FreightModeContext, ShipmentCustomerContext, ShipmentCustomerPicContext, ShipmentEmailSubjectContext, TradeDirectionContext } from "./_components/EditableCell";
 import { shipmentEmailSubject } from "../_lib/shipmentEmail";
+import { noRateText } from "../_lib/listMoney";
 import { FROM_LINES_HINT, FROM_LINES_TITLE, lockedByLines } from "../_lib/cargoFromLines";
 import { airChargeableWeight, carrierCardTitle, equipmentCardTitle, fieldsForMode, houseReleaseWords, showsChargeableWeight, showsContainerTab, workflowHeading } from "./freightModeFields";
 import { MasterJobHoverCard } from "@/components/MasterJobHoverCard";
@@ -103,6 +105,7 @@ import {
 import { MasterJobDialog } from "../_components/MasterJobDialog";
 import { CancelReasonDialog } from "../_components/CancelReasonDialog";
 import { OpenInvoicesNotice } from "../_components/OpenInvoicesNotice";
+import { ShipmentSendAgain } from "../_components/ShipmentSendAgain";
 import { CancelledNotice } from "@/components/CancelledNotice";
 import { asksCancelReason, cancelOffered, cancelUpdate, isCancelled } from "../_components/cancelReason";
 import { asksBillingRelease } from "../_components/billingRelease";
@@ -588,6 +591,15 @@ export function RoRow({ label, value, labelW = LABEL_W, wrap = false, mark, titl
 function PersonRoRow({ value, ...row }: Omit<RoRowProps, "value" | "title"> & { value?: string | null }) {
   const shown = personShown(value, usePeopleNames());
   return <RoRow {...row} value={shown.text} title={shown.email || undefined} />;
+}
+
+// Under Invoicing Status: how many of the selling lines are on an invoice, and that an unticked one counts too - what
+// keeps the job Not Invoiced when nothing else is to be billed (fault 22). No row when there is nothing to explain.
+function LinesInvoicedRow({ shipment }: { shipment: ShipmentItem }) {
+  const { data: costs } = useInvoicing(shipment.id);
+  const { data: docs } = useInvoiceDocList(shipment.id);
+  const why = costs && docs && !salesReferenceLocked(shipment.invoicingStatus) ? notInvoicedReason(costs.sellingCosts, docs.invoices) : null;
+  return why && <RoRow label="Lines Invoiced" value={why.text} title={why.title} wrap />;
 }
 
 // Container Number as a link: a click opens the job's Container Details tab, where each
@@ -1588,6 +1600,8 @@ export function ShipmentDetailContent() {
         )}
         {/* A cancelled job says why on every tab (D22); the reason is changed in the Shipment Overview card. */}
         <CancelledNotice shipment={shipment} />
+        {/* Whoever may delete a job is a manager: they alone send again. */}
+        <ShipmentSendAgain shipmentId={shipment.id} manager={canDelete} />
         {isCancelled(shipment.status) && <OpenInvoicesNotice shipmentId={shipment.id} className="mb-4" />}
         {activeTab === "details" && (
           <DetailsGuard editable={detailsEditable}>
@@ -1655,6 +1669,12 @@ export function ShipmentDetailContent() {
                   const custom: Record<string, React.ReactNode> = {
                     cancelReason: (
                       <CancelReasonRow status={shipment.status} reason={shipment.cancelReason} onChange={detailsEditable ? () => setCancelAsk("change") : undefined} />
+                    ),
+                    invoicingStatus: (
+                      <>
+                        <FieldRow label="Invoicing Status" fieldKey="invoicingStatus" value={getFieldValue(shipment, "invoicingStatus")} shipmentId={shipment.id} onCommit={handleCommit} styleFor={styleFor} />
+                        <LinesInvoicedRow shipment={shipment} />
+                      </>
                     ),
                     houseBolRelease: (
                       <HouseBolReleaseRow
@@ -1951,7 +1971,10 @@ export function ShipmentDetailContent() {
                   // Without costs the row shows its empty "—", in the light grey every empty value has.
                   // With rows that need a rate and no rates read, no figure is right: the row says so, not "—" (SHP-1323).
                   const noRates = !costs.ratesLoading && !costs.fx && costs.totals.unconvertibleRowCount > 0;
-                  const amount = (v: number) => (noRates ? "The ČNB rates could not be loaded" : costs.totals.hasAny ? `${money(v)} ${costs.billingCur}` : "");
+                  // Nor is a sum that leaves a line out: which currency has no rate is said, as in the list (fault 18).
+                  const leftOut = !!costs.fx && costs.totals.unconvertibleRowCount > 0;
+                  // Costs that could not be read are no "—" either: the Costs Breakdown tab says why, with Retry (fault 16).
+                  const amount = (v: number) => (costs.costsUnread ? "The costs could not be loaded" : noRates ? "The ČNB rates could not be loaded" : leftOut ? noRateText(costs.totals.missingCurrencies) : costs.totals.hasAny ? `${money(v)} ${costs.billingCur}` : "");
                   // The rest is the quote uploaded there; nothing else on this card is typed in. Ok while
                   // the quote is valid, Check once its date has passed (as Create shipment sets it).
                   const validUntil = costsQuote?.validUntil ?? null;

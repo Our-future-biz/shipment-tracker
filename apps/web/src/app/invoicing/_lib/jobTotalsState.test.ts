@@ -6,6 +6,8 @@ const base = { costsLoaded: true, ratesLoading: false, ratesError: false, missin
 describe("jobTotalsState", () => {
   it("waits for the job's rows", () => {
     expect(jobTotalsState({ ...base, costsLoaded: false })).toEqual({ kind: "wait" });
+    // A read that failed is not on its way (fault 16).
+    expect(jobTotalsState({ ...base, costsLoaded: false, costsFailed: true })).toEqual({ kind: "no-costs" });
   });
 
   it("waits for the rates rows in another currency need, instead of totals without those rows", () => {

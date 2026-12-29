@@ -24,6 +24,7 @@ vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: {
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOf: vi.fn(), sailingOfMasterJob: vi.fn() } }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: { get: vi.fn() } }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: {} }));
+vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { listByShipmentId: vi.fn(async () => []) } }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: vi.fn(), prepareUpdate: vi.fn(), setMasterJobInTurn: vi.fn(), openInvoicesAmong: vi.fn(), mayChangeDetails: vi.fn() } }));
 // The company's users and the signed-in one's e-mail, which the auth service answers.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
@@ -39,6 +40,7 @@ import { shipmentRepository } from "../../repositories/shipment.repository";
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../../repositories/coLoadingService.repository";
 import { containerRepository } from "../../repositories/container.repository";
+import { shipmentAuditRepository } from "../../repositories/shipmentAudit.repository";
 import { masterJobContainerRepository } from "../../repositories/masterJobContainer.repository";
 import { masterJobHouseKindsRepository } from "../../repositories/masterJobHouseKinds.repository";
 import { cargoItemRepository } from "../../repositories/cargoItem.repository";
@@ -1097,6 +1099,15 @@ describe("a master job's containers and its shipments' as one save", () => {
     expect(masterJobContainerRepository.replaceInTurn).not.toHaveBeenCalled();
     await save([box("MSKU1234565", { sealNumber: "WH2", shipmentIds: [S] })], [box("MSKU1234565", { sealNumber: "WH1", shipmentIds: [S, "gone"] })]);
     expect(stored()).toMatchObject([{ sealNumber: "WH2" }]);
+  });
+
+  it("gives a seal to the container whose number was corrected on the shipment, not beside it (SH31-1822)", async () => {
+    const history = vi.mocked(shipmentAuditRepository.listByShipmentId).mockResolvedValueOnce([{ oldValue: JSON.stringify([row("c1", "MSKU1234565")]) }] as never);
+    store([box("MSKU1234565", { shipmentIds: [S] })]);
+    houseHas(row("c1", "TGHU7654329", { packages: "12" }));
+    await save([box("MSKU1234565", { sealNumber: "S7", shipmentIds: [S] })]);
+    expect(history).toHaveBeenCalledWith(S, COMPANY, ["containers"], expect.any(Number));
+    expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", containerNumber: "TGHU7654329", sealNumber: "S7", packages: "12" })]);
   });
 
   it("lets an old page add, but not take a seal or a container off (MJ30-2624)", async () => {

@@ -1,0 +1,60 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// What a person changes on Costs Breakdown is told to the shipment's History (fault 25).
+const pub = vi.hoisted(() => ({ publish: vi.fn(), getAuthData: vi.fn() }));
+vi.mock("../topics", () => ({ shipmentCostsChanged: { publish: pub.publish } }));
+vi.mock("~encore/auth", () => ({ getAuthData: pub.getAuthData }));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
+
+import { buyingLineText, sellingLineText } from "../lib/costHistory";
+import { tellCostHistory } from "../services/costHistory.service";
+
+const selling = { category: "container_storage", description: "", customer: "", qty: "2.00", amount: "150.00", currency: "EUR", invoice: true, vatCode: null };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  pub.getAuthData.mockReturnValue({ userID: "u1" });
+  pub.publish.mockResolvedValue("m1");
+});
+
+describe("a cost line in words", () => {
+  it("names the charge, both amounts, the vendor and the invoice", () => {
+    expect(
+      buyingLineText({ category: "Typed charge", description: "port to port", estQty: "2.00", estAmount: "475.00", estCurrency: "EUR", realQty: null, realAmount: "900.00", realCurrency: "USD", vendor: "Hauler", invoiceNumber: "F-1" }),
+    ).toBe("Typed charge - port to port · estimate 2 × 475.00 EUR · real 900.00 USD · Hauler · invoice F-1");
+    expect(buyingLineText({ category: "" })).toBe("No category");
+  });
+
+  it("says how a selling line is billed only when it is not the usual way", () => {
+    expect(sellingLineText(selling)).toMatch(/ · 2 × 150\.00 EUR$/);
+    expect(sellingLineText({ ...selling, invoice: false, vatCode: "RC", customer: "Storage" })).toMatch(/ · invoice text "Storage" · VAT RC · not ticked for Invoice$/);
+  });
+});
+
+describe("telling the shipment's History", () => {
+  it("publishes one event with who, when and the line before and after", async () => {
+    await tellCostHistory("c1", "s1", [{ what: "buying", before: "a", after: "b" }]);
+    expect(pub.publish).toHaveBeenCalledExactlyOnceWith({
+      companyId: "c1",
+      shipmentId: "s1",
+      userId: "u1",
+      changedAt: expect.any(String),
+      changes: [{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), what: "buying", before: "a", after: "b" }],
+    });
+  });
+
+  it("keeps the id it is given, so a line added again after a lost answer is one entry", async () => {
+    await tellCostHistory("c1", "s1", [{ id: "line-1", what: "buying", before: "", after: "b" }]);
+    expect(pub.publish.mock.calls[0]![0].changes[0].id).toBe("line-1");
+  });
+
+  it("says nothing of a save that changed nothing shown (a line moved in the list)", async () => {
+    await tellCostHistory("c1", "s1", [{ what: "buying", before: "a", after: "a" }]);
+    expect(pub.publish).not.toHaveBeenCalled();
+  });
+
+  it("never fails the money write", async () => {
+    pub.publish.mockRejectedValue(new Error("down"));
+    await expect(tellCostHistory("c1", "s1", [{ what: "selling", before: "", after: "b" }])).resolves.toBeUndefined();
+  });
+});

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import { bellRead } from "@/lib/bellRead";
+import { changedMeanwhile } from "@/lib/changedMeanwhile";
 import { useBellBeat } from "@/hooks/useBellBeat";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
@@ -36,9 +37,11 @@ export function useShipmentNotes(shipmentId: string) {
     onError: failed("Could not add the note"),
   });
   const change = useMutation({
-    mutationFn: ({ id, ...input }: { id: string; text?: string; details?: string; dueDate?: string; done?: boolean; pinned?: boolean }) => api.shipments.noteUpdate(shipmentId, id, input),
-    onSuccess: refresh,
-    onError: failed("Could not save the note"),
+    mutationFn: ({ id, ...input }: { id: string; text?: string; details?: string; dueDate?: string; done?: boolean; pinned?: boolean; expected?: Record<string, string> }) => api.shipments.noteUpdate(shipmentId, id, input),
+    // After a refusal too: the list shows what the colleague made of it.
+    onSettled: refresh,
+    // What a colleague changed meanwhile is said in the dialog, beside what was typed.
+    onError: (e) => (changedMeanwhile(e).length > 0 ? undefined : failed("Could not save the note")(e)),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.shipments.noteDelete(shipmentId, id),

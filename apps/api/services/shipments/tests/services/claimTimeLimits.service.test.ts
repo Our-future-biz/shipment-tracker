@@ -50,6 +50,20 @@ describe("the claim time limits", () => {
     expect(saved()).toMatchObject({ enabled: false, airNoticeDays: 21, seaNoticeDays: 3, confirmedByUserId: null, confirmedBy: "", confirmedAt: null });
   });
 
+  it("changed by a colleague since the page was read are not written over: refused, naming who (two managers saving one after the other)", async () => {
+    repo.of.mockResolvedValue({ ...(await repo.save("c1", { updatedBy: "jan@firma.cz" })) });
+    repo.save.mockResolvedValue(null);
+    await expect(claimTimeLimitsService.save(MANAGER, { enabled: true, ...ALL, expectedUpdatedAt: "2026-11-18T09:00:00.000Z" })).rejects.toMatchObject({
+      code: "aborted",
+      message: "The claim time limits changed meanwhile (jan@firma.cz): look at them as they are now, then change them again",
+    });
+    expect(repo.save.mock.calls.at(-1)![2]).toEqual(new Date("2026-11-18T09:00:00.000Z"));
+    // Read while nobody had saved any: only a first save goes through.
+    await expect(claimTimeLimitsService.save(MANAGER, { enabled: true, ...ALL, expectedUpdatedAt: "" })).rejects.toMatchObject({ code: "aborted" });
+    expect(repo.save.mock.calls.at(-1)![2]).toBeNull();
+    await expect(claimTimeLimitsService.save(MANAGER, { enabled: true, ...ALL, expectedUpdatedAt: "now" })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("are not saved when who saves them can't be read", async () => {
     lookup.userEmailOf.mockRejectedValue(new Error("down"));
     await expect(claimTimeLimitsService.save(MANAGER, { enabled: true, ...ALL })).rejects.toThrow();

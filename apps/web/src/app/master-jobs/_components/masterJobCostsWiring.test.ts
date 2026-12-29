@@ -15,6 +15,10 @@ describe("the master job's filled-in amounts", () => {
     expect(tab).not.toMatch(/Number\(l(ine)?\.realAmount\)/);
   });
 
+  it("refuses a quantity or an amount that can be read both ways, 1,500 (fault 21)", () => {
+    expect(tab).toMatch(/const saveAmount = [^\n]+\n\s*const twoWays = ambiguousFigure\(text\);\s*if \(twoWays\) \{\s*message\.error\(twoWays\);\s*return undefined;/);
+  });
+
   it("shows an amount as the shipment's Costs tab does, 1,250.50 (SHP-2750)", () => {
     expect(tab).toMatch(/stored=\{amountInBox\(line\.estAmount\)\}/);
     expect(tab).toMatch(/stored=\{amountInBox\(line\.realAmount\)\}/);

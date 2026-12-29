@@ -4,17 +4,15 @@ import { dirname, resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   CUSTOMS_DOCUMENT_TYPES,
-  REQUIRED_DOCUMENT_TYPES,
   REVIEWED_DOCUMENT_TYPES,
   SAFETY_PAPERWORK_TYPES,
   documentTypeLabel,
   isReviewedDocumentType,
   missingDocumentTypes,
-  requiredDocumentTypes,
 } from "../lib/requiredDocuments";
 
 /**
- * The server's lists of required and reviewed documents have to match the web's
+ * The server's lists of safety paperwork and reviewed documents have to match the web's
  * (apps/web/src/lib/documentTypes.ts), which the Documents and Customs tabs judge by.
  * This test is the guard against the two drifting apart.
  */
@@ -45,19 +43,8 @@ function groupTypes(title: string): string[] {
 }
 
 describe("required documents parity with the web", () => {
-  it("the documents every shipment is expected to have match documentTypes.ts", () => {
-    expect(quoted(declaration("REQUIRED_DOCUMENT_TYPES", "] as const;").split("[")[1]!)).toEqual([...REQUIRED_DOCUMENT_TYPES]);
-  });
-
   it("the safety paperwork of dangerous goods matches documentTypes.ts", () => {
     expect(quoted(declaration("SAFETY_PAPERWORK_TYPES", "] as const;").split("[")[1]!)).toEqual([...SAFETY_PAPERWORK_TYPES]);
-  });
-
-  it("dangerous goods are asked for the safety paperwork on top, as the web asks", () => {
-    // The web's rule, read as text: the required types, and the safety paperwork when dangerous.
-    expect(declaration("requiredDocumentTypes", ";")).toContain("dangerous ? [...REQUIRED_DOCUMENT_TYPES, ...SAFETY_PAPERWORK_TYPES] : REQUIRED_DOCUMENT_TYPES");
-    expect(requiredDocumentTypes(false)).toEqual([...REQUIRED_DOCUMENT_TYPES]);
-    expect(requiredDocumentTypes(true)).toEqual([...REQUIRED_DOCUMENT_TYPES, "MSDS", "Dangerous Goods Declaration"]);
   });
 
   it("the commercial paperwork customs starts with matches documentTypes.ts", () => {
@@ -88,9 +75,9 @@ describe("required documents parity with the web", () => {
     for (const type of quoted(declaration("DOCUMENT_TYPES", "] as const;"))) if (!renamed.has(type)) expect(documentTypeLabel(type)).toBe(type);
   });
 
-  it("every required, safety and reviewed type is a type the web knows", () => {
+  it("every safety and reviewed type is a type the web knows", () => {
     const known = quoted(declaration("DOCUMENT_TYPES", "] as const;"));
-    for (const type of [...requiredDocumentTypes(true), ...REVIEWED_DOCUMENT_TYPES, ...CUSTOMS_DOCUMENT_TYPES]) expect(known).toContain(type);
+    for (const type of [...SAFETY_PAPERWORK_TYPES, ...REVIEWED_DOCUMENT_TYPES, ...CUSTOMS_DOCUMENT_TYPES]) expect(known).toContain(type);
   });
 });
 

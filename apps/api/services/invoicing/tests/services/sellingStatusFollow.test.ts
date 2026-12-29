@@ -13,6 +13,9 @@ const repos = vi.hoisted(() => ({
   enqueue: vi.fn(),
   claimDue: vi.fn(),
 }));
+// What is told to the shipment's History (services/costHistory.service, tested by itself).
+const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => history);
 vi.mock("../../repositories/invoice.repository", () => ({
   invoiceRepository: { latestOpenInvoiceId: repos.latestOpenInvoiceId, latestInvoiceId: repos.latestInvoiceId, listOpenInvoicesWithSources: repos.listOpenInvoicesWithSources },
 }));
@@ -287,5 +290,21 @@ describe("the rows when they are sent", () => {
   it("are rows like any other an issue writes: a charge in words beside the shipment", () => {
     const rows = followupsOfSellingChange({ companyId: COMPANY, shipmentId: SHIPMENT, invoiceId: "inv-2", change: "added", charge: "Storage 300.00 EUR" }, { userId: "u-ops", role: "user" });
     expect(rows.map((r) => [r.kind, r.invoiceId, r.payload])).toEqual([["status_after_credit", "inv-2", { shipmentId: SHIPMENT, charge: "Storage 300.00 EUR" }]]);
+  });
+});
+
+describe("the shipment's History (fault 25)", () => {
+  it("is told of a line a person wrote, once it is saved, and not of the sets the app writes itself", async () => {
+    const follow = statusesFollow(COMPANY, SHIPMENT);
+    await follow.after(TX, line({ category: "Typed" }), line({ category: "Typed", amount: "175" }));
+    expect(history.tellCostHistory).not.toHaveBeenCalled();
+    await follow.deliver();
+    expect(history.tellCostHistory).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT, [{ what: "selling", before: "Typed · 2 × 150.00 EUR", after: "Typed · 2 × 175.00 EUR" }]);
+
+    history.tellCostHistory.mockClear();
+    const pushed = statusesFollow(COMPANY, SHIPMENT);
+    await pushed.afterSet(TX, [{ before: null, now: line() }]);
+    await pushed.deliver();
+    expect(history.tellCostHistory).not.toHaveBeenCalled();
   });
 });

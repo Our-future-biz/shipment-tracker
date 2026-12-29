@@ -6,6 +6,17 @@ import { shipmentNoteTable, type NewShipmentNoteRecord, type ShipmentNoteRecord 
 /** What a change of a note may set: its text, and whether (and by whom) it is done. */
 export type NoteChange = Partial<Pick<NewShipmentNoteRecord, "text" | "details" | "dueDate" | "doneAt" | "doneById" | "pinned" | "pinnedAt">>;
 
+/** A to-do's words as a person saw them before changing them ("" for none). */
+export type NoteSeen = Partial<Record<"text" | "details" | "dueDate", string>>;
+
+const SEEN_COLUMN = { text: shipmentNoteTable.text, details: shipmentNoteTable.details, dueDate: shipmentNoteTable.dueDate } as const;
+
+/** Each changed word still as it was seen, or already what is being written (the same save sent twice). */
+const stillAsSeen = (seen: NoteSeen, change: NoteChange) =>
+  (Object.keys(SEEN_COLUMN) as (keyof typeof SEEN_COLUMN)[])
+    .filter((field) => field in change && seen[field] !== undefined)
+    .map((field) => sql`COALESCE(${SEEN_COLUMN[field]}::text, '') IN (${seen[field]}, ${change[field] ?? ""})`);
+
 const noteOf = (id: string, shipmentId: string, companyId: string) =>
   and(
     eq(shipmentNoteTable.id, id),
@@ -30,9 +41,10 @@ class ShipmentNoteRepository extends TenantRepository<typeof shipmentNoteTable> 
 
   /**
    * A to-do ticked off that already was (by somebody else at the same moment, or from a page not
-   * reloaded since) keeps who ticked it and when: the first tick stands.
+   * reloaded since) keeps who ticked it and when: the first tick stands. With `seen`, only while the
+   * words it changes are still those: null otherwise, as for a to-do that is not there.
    */
-  async updateNote(id: string, shipmentId: string, companyId: string, change: NoteChange): Promise<ShipmentNoteRecord | null> {
+  async updateNote(id: string, shipmentId: string, companyId: string, change: NoteChange, seen: NoteSeen = {}): Promise<ShipmentNoteRecord | null> {
     const { doneAt, doneById, ...rest } = change;
     const ticked =
       doneAt instanceof Date
@@ -44,8 +56,14 @@ class ShipmentNoteRepository extends TenantRepository<typeof shipmentNoteTable> 
     const [row] = await this.db
       .update(shipmentNoteTable)
       .set({ ...rest, ...ticked, updatedAt: new Date() })
-      .where(noteOf(id, shipmentId, companyId))
+      .where(and(noteOf(id, shipmentId, companyId), ...stillAsSeen(seen, change)))
       .returning();
+    return row ?? null;
+  }
+
+  /** A live to-do of the shipment; null when there is none. */
+  async getNote(id: string, shipmentId: string, companyId: string): Promise<ShipmentNoteRecord | null> {
+    const [row] = await this.db.select().from(shipmentNoteTable).where(noteOf(id, shipmentId, companyId)).limit(1);
     return row ?? null;
   }
 

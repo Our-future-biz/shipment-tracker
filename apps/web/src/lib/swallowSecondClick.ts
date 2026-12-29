@@ -4,11 +4,16 @@ const DOUBLE_CLICK_MS = 500;
 /**
  * Keeps the second click of a double-click from what lies under a dialog that the first one closed: it switched the
  * tab under the button (CU30, screen test). Called as the first click is handled; a separate click goes through.
+ * `everyClick`: any click made that soon is kept back, also one the browser counts as a click of its own - for a
+ * dialog whose next step puts something else under the pointer. A click from the keyboard always goes through.
  */
-export function swallowSecondClick(target: Pick<Window, "addEventListener" | "removeEventListener"> = window): void {
+export function swallowSecondClick(
+  target: Pick<Window, "addEventListener" | "removeEventListener"> = window,
+  { everyClick = false }: { everyClick?: boolean } = {},
+): void {
   const swallow = (e: Event) => {
     // `detail` counts the clicks of one double-click; a click of its own starts at 1 again, from the keyboard at 0.
-    if ((e as MouseEvent).detail < 2) return;
+    if ((e as MouseEvent).detail < (everyClick ? 1 : 2)) return;
     e.stopPropagation();
     e.preventDefault();
   };

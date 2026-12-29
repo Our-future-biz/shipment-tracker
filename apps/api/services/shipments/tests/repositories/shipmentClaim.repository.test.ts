@@ -82,18 +82,12 @@ describe("openCostClaimsByShipmentIds", () => {
     expect(fake.state.reads).toHaveLength(1);
     const [read] = fake.state.reads;
     expect(read!.joinOn).toBeNull();
-    // What the Money tab reads of a claim: when it was raised, what it claims, and the typed fields that tell it from a blank row.
+    // What the Money tab reads of a claim: when it was raised and what it claims.
     expect(read!.fields).toEqual({
       shipmentId: shipmentClaimTable.shipmentId,
       createdAt: shipmentClaimTable.createdAt,
       claimAmount: shipmentClaimTable.claimAmount,
       claimCurrency: shipmentClaimTable.claimCurrency,
-      supplierInvoiceId: shipmentClaimTable.supplierInvoiceId,
-      supplier: shipmentClaimTable.supplier,
-      invoiceNumber: shipmentClaimTable.invoiceNumber,
-      reason: shipmentClaimTable.reason,
-      amount: shipmentClaimTable.amount,
-      note: shipmentClaimTable.note,
     });
     expect(sent(read!.where)).toEqual({
       sql: '("shipment_claim"."company_id" = $1 and "shipment_claim"."kind" = $2 and "shipment_claim"."status" = $3 and "shipment_claim"."deleted_at" is null and "shipment_claim"."shipment_id" in ($4, $5))',

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// What is told to the shipment's History (services/costHistory.service, tested by itself).
+const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => history);
 // Buying costs posted by charge code (master jobs, document reading) and the split of one
 // invoice over shipments, run for real against an in-memory stand-in for the cost lines.
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
@@ -1023,5 +1026,38 @@ describe("a typed invoice number that is on other jobs too", () => {
     const saved = await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1" });
     expect(saved.invoiceNumber).toBe("FV-1");
     expect(saved).not.toHaveProperty("invoiceAlsoOn");
+  });
+});
+
+describe("what is told to the shipment's History (fault 25)", () => {
+  // The words of each change told, per call: one call an action and shipment.
+  const told = () => history.tellCostHistory.mock.calls.map(([, shipmentId, changes]) => [shipmentId, ...changes.map((c: { before: string; after: string }) => [c.before, c.after])]);
+  beforeEach(() => void history.tellCostHistory.mockClear());
+
+  it("is a buying line added, changed, deleted and brought back, as it read before and after", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "Typed", realAmount: "900", realCurrency: "EUR" });
+    await invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "950", realCurrency: "EUR", invoiceNumber: "F-1" });
+    await invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A);
+    await invoicingService.restoreBuyingCost(line.id, COMPANY, SHIP_A);
+    const now = "Typed · real 950.00 EUR · invoice F-1";
+    expect(told()).toEqual([
+      [SHIP_A, ["", "Typed · real 900.00 EUR"]],
+      [SHIP_A, ["Typed · real 900.00 EUR", now]],
+      [SHIP_A, [now, ""]],
+      [SHIP_A, ["", now]],
+    ]);
+    // Told under the line's own id when added, so a save sent again is one entry.
+    expect(history.tellCostHistory.mock.calls[0]![2][0].id).toBe(line.id);
+  });
+
+  it("is an invoice split over jobs, one entry on each, and nothing of a refused one", async () => {
+    const lines = [{ shipmentId: SHIP_A, weight: 1 }, { shipmentId: SHIP_B, weight: 1 }];
+    const input = { category: "ocean_freight", total: "100.00", currency: "EUR", invoiceNumber: "F-7", lines };
+    await invoicingService.splitCost(COMPANY, input);
+    expect(told()).toEqual([SHIP_A, SHIP_B].map((id) => [id, ["", expect.stringMatching(/ · real 50\.00 EUR · invoice F-7$/)]]));
+    history.tellCostHistory.mockClear();
+    trucking.kept.add(`${SHIP_B}|ocean_freight`);
+    await expect(invoicingService.splitCost(COMPANY, { ...input, invoiceNumber: "F-8" })).rejects.toMatchObject({ code: "failed_precondition" });
+    expect(told()).toEqual([]);
   });
 });

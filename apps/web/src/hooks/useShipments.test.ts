@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
+import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, invalidateShipmentDerivedViews, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
 
 /** The keys a write marked stale, as the query client was asked. */
 function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] {
@@ -51,6 +51,11 @@ describe("what a shipment write leaves stale", () => {
     expect(stale({ actualArrival: "2026-12-10" })).toContainEqual(["fx", "job"]);
     expect(stale({ department: "Road Department" })).toContainEqual(["fx", "job"]);
     expect(stale({ vessel: "MSC ANNA" })).not.toContainEqual(["fx", "job"]);
+  });
+
+  it("any edit, a tracking date too: the claims, whose time limits run from the delivery (system-31 fault 50)", () => {
+    expect(invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, { actualDeliveryDate: "2026-12-10" }))).toContainEqual(["shipment-claims"]);
+    expect(invalidatedBy((queryClient) => invalidateShipmentDerivedViews(queryClient))).toContainEqual(["shipment-claims"]);
   });
 
   it("a new customer: the costs with their billing currency, and the invoice preview (OR30-1488)", () => {

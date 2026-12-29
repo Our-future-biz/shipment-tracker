@@ -92,12 +92,13 @@ interface TrackingEventStrikeRequest extends TrackingEventRequest {
   reason: string & MinLen<1> & MaxLen<2000>;
 }
 
-// Takes back what somebody recorded by mistake, with a reason.
+// Takes back what somebody recorded by mistake, with a reason. `customsKept`: a struck "Customs cleared" whose customs
+// status stays cleared, as the event did not set it or somebody changed it since.
 export const trackingEventStrike = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/tracking/events/:eventId/strike" },
-  async ({ shipmentId, eventId, reason }: TrackingEventStrikeRequest): Promise<{ ok: boolean }> => {
-    await trackingService.strike(shipmentId, eventId, reason, actor());
-    return { ok: true };
+  async ({ shipmentId, eventId, reason }: TrackingEventStrikeRequest): Promise<{ ok: boolean; customsKept: boolean }> => {
+    const { customsKept } = await trackingService.strike(shipmentId, eventId, reason, actor());
+    return { ok: true, customsKept };
   },
 );
 

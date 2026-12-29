@@ -15,6 +15,7 @@ import { byId } from "../repositories/rowLocks";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { containerRepository } from "../repositories/container.repository";
+import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentService, type PreparedUpdate, type ReleaseExtras, type ShipmentUpdateData } from "./shipment.service";
 import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "../lib/cargoProjection";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
@@ -27,6 +28,7 @@ import {
   agreedHouseValues,
   boxFactsOf,
   containersFromHouses,
+  formerContainerNumbers,
   houseContainerLines,
   isLoadTypeChange,
   linkedHouseData,
@@ -113,6 +115,8 @@ const DATE_FIELDS: Record<string, string> = {
  * changed is refused by itself (saveOnce), whatever try it is.
  */
 const TURN_TRIES = 30;
+/** How many of a shipment's last container changes are looked through for a number corrected on it. */
+const CONTAINER_HISTORY_READ = 200;
 /** The longest wait before the next try: a random part of it, growing to this, so that saves at one moment don't meet again. */
 const TURN_WAIT_MS = 100;
 
@@ -811,6 +815,15 @@ class MasterJobService {
     await this.finishAll(masterJobId, updates);
   }
 
+  /** The numbers a shipment's containers had before (lib/masterJobSync); read only when one the master job gave it is not on it under its number. */
+  private async formerNumbersOf(shipmentId: string, companyId: string, own: readonly ContainerLine[], given: readonly MasterContainer[]): Promise<Map<string, Set<string>>> {
+    const numbers = new Set(own.map((l) => normalizeContainerNumber(l.containerNumber)));
+    const missing = given.some((c) => c.shipmentIds.includes(shipmentId) && !numbers.has(normalizeContainerNumber(c.containerNumber)));
+    if (!missing || own.length === 0) return new Map();
+    const history = await shipmentAuditRepository.listByShipmentId(shipmentId, companyId, ["containers"], CONTAINER_HISTORY_READ);
+    return formerContainerNumbers(history.map((h) => h.oldValue));
+  }
+
   /** One try of saveContainers; null when something changed while it was worked out, and nothing is written. */
   private async saveContainersOnce(
     masterJobId: string,
@@ -850,12 +863,13 @@ class MasterJobService {
       ).withDetails({ unassignedContainers: loose });
     }
 
-    const changed = houses.flatMap((house) => {
-      if (wanted.only && !wanted.only.has(house.id)) return [];
+    const changed: { house: (typeof houses)[number]; own: ContainerLine[]; next: ContainerLine[] }[] = [];
+    for (const house of houses) {
+      if (wanted.only && !wanted.only.has(house.id)) continue;
       const own = houseRows.filter((c) => c.shipmentId === house.id).map(toContainerLine);
-      const next = houseContainerLines(house.id, own, lines, wanted.given ?? previous, wanted.renamed);
-      return next ? [{ house, own, next }] : [];
-    });
+      const next = houseContainerLines(house.id, own, lines, wanted.given ?? previous, wanted.renamed, await this.formerNumbersOf(house.id, companyId, own, previous));
+      if (next) changed.push({ house, own, next });
+    }
     // A house whose containers this save changes is held to its rule, all of them before anything is stored.
     if (editor) await this.assertMayChangeHouses(changed.map((c) => c.house), editor, prepared);
     const updates: PreparedUpdate[] = [];

@@ -1,18 +1,11 @@
-// The documents a job is expected to have, and which of them customs reviews: the server's copy
+// The safety paperwork of dangerous goods, what customs starts with, and which documents it reviews: the server's copy
 // of apps/web/src/lib/documentTypes.ts, which the Documents and Customs tabs judge by. The
 // managers' cockpit (lib/managersCockpitExtra) reads it, so a manager is told about the same
 // missing paper the shipment's own tabs flag. tests/requiredDocuments.test.ts compares the two
 // files: change a list in one and the test names the other.
 
-/** Documents a shipment is expected to have - missing ones are flagged. */
-export const REQUIRED_DOCUMENT_TYPES = ["Invoice", "Packing list", "Bill of Lading", "Booking confirmation", "Customs document", "CMR / POD"] as const;
-
 /** The safety paperwork a shipment of dangerous goods has to have as well. */
 export const SAFETY_PAPERWORK_TYPES = ["MSDS", "Dangerous Goods Declaration"] as const;
-
-/** Every document a shipment is expected to have; missing ones are flagged. */
-export const requiredDocumentTypes = (dangerous: boolean): readonly string[] =>
-  dangerous ? [...REQUIRED_DOCUMENT_TYPES, ...SAFETY_PAPERWORK_TYPES] : REQUIRED_DOCUMENT_TYPES;
 
 /** The commercial paperwork customs needs before it can start: an invoice and a packing list. */
 export const CUSTOMS_DOCUMENT_TYPES: readonly string[] = ["Invoice", "Packing list"];

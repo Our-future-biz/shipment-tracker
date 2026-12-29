@@ -67,13 +67,10 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const tag = (urgent: boolean, rank: number, text: string): OpsSignal => ({ rank, text, urgent, kind: "claim", area: "details" });
 
-/** The rows of a read as the facts: a row nobody filled in (no cargo state, note or amount) is no claim, as for the job's Claim field. */
-export function claimFactsByJob(
-  rows: readonly (CargoClaimFact & { shipmentId: string; cargoState: string; note: string; claimAmount: string | null; claimCurrency: string })[],
-): Map<string, CargoClaimFact[]> {
+/** The rows of a read as the facts, by job: every open claim counts, whatever is filled in on it, as for the job's Claim field. */
+export function claimFactsByJob(rows: readonly (CargoClaimFact & { shipmentId: string })[]): Map<string, CargoClaimFact[]> {
   const map = new Map<string, CargoClaimFact[]>();
   for (const r of rows) {
-    if (!`${r.cargoState}${r.note}${r.claimCurrency}`.trim() && r.claimAmount === null) continue;
     const list = map.get(r.shipmentId) ?? [];
     list.push({ id: r.id, createdAt: r.createdAt, status: r.status, noticeDate: r.noticeDate, lateNoticeConfirmedAt: r.lateNoticeConfirmedAt });
     map.set(r.shipmentId, list);

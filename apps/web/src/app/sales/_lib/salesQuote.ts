@@ -21,6 +21,8 @@ export type SalesQuote = Pick<
 > & {
   /** When the quote first went to the customer; null for one never sent (or sent before the date was kept). Optional: older callers build quotes without it. */
   firstSentAt?: string | null;
+  /** The version of `data` as the server stores it. Optional: older callers build quotes without it. */
+  dataVersion?: number;
   data: SalesQuoteData;
   /** The status to show: "expired" for a Quoted or Feedback quote whose validity has passed. */
   status: QuoteStatus;
@@ -151,6 +153,7 @@ export function toSalesQuote(item: interfaces.SalesQuoteItem): SalesQuote {
     quoteNumber: item.quoteNumber,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    dataVersion: item.dataVersion,
     data: asData(item.data),
     status: item.effectiveStatus,
     storedStatus: item.status,

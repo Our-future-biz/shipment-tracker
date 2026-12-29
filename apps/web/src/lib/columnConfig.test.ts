@@ -135,16 +135,10 @@ describe("CLEARABLE_DROPDOWNS", () => {
   });
 });
 
-describe("Profit with nothing sold or bought (QA SHP-0098)", () => {
-  it("is empty (the list shows —), not 0.00, when both are 0 or blank", () => {
-    expect(getComputedValue("profit", { selling: "0", buying: "0" })).toBe("");
-    expect(getComputedValue("profit", { selling: "", buying: "" })).toBe("");
-    expect(getComputedValue("profit", {})).toBe("");
-  });
-
-  it("is worked out once either side has a figure", () => {
-    expect(getComputedValue("profit", { selling: "100", buying: "0" })).toBe("100.00");
-    expect(getComputedValue("profit", { selling: "0", buying: "40.5" })).toBe("-40.50");
+describe("the money columns (fault 18)", () => {
+  it("are not typed in the list, and Profit is not worked out from the shipment's stored figures", () => {
+    for (const key of ["selling", "buying", "profit"]) expect(COLUMN_MAP.get(key)?.readonly).toBe(true);
+    expect(getComputedValue("profit", { selling: "100", buying: "40.5" })).toBe("");
   });
 });
 

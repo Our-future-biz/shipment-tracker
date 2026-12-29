@@ -193,9 +193,10 @@ export function incompleteContainers(raw?: string): string[] {
 }
 
 // Build container rows from parsed numbers and their seals, when read (type/weight/etc. are filled
-// in later in the Container Details tab).
+// in later in the Container Details tab). A number the document names twice is one container: the
+// server refuses it listed twice.
 export function containerRowsFromNumbers(numbers: string[], seals: string[] = []): interfaces.ContainerLine[] {
-  return numbers.map((containerNumber, i) => ({
+  const rows = numbers.map((containerNumber, i) => ({
     containerNumber,
     sealNumber: seals[i] ?? "",
     type: "",
@@ -205,6 +206,7 @@ export function containerRowsFromNumbers(numbers: string[], seals: string[] = []
     grossWeight: "",
     volume: "",
   }));
+  return rows.filter((r, i) => numbers.indexOf(r.containerNumber) === i);
 }
 
 /** The detail holding what was read for each container's seal. */

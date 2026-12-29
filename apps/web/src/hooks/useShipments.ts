@@ -8,14 +8,14 @@ import { NEEDS_ATTENTION_KEY } from "./useShipmentsNeedingAttention";
 import { INVOICE_KEYS } from "./useInvoiceQueue";
 import { FX_KEYS } from "./useFx";
 import { invoicingKeys } from "./useInvoicing";
-import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
+import { customerShipmentFinancialsKeys, SHIPMENT_LIST_MONEY_KEY } from "./useCustomerShipmentFinancials";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { api } from "@/lib/api";
 import { saveProblem } from "@/lib/changedMeanwhile";
 import { namesCustomsOffice } from "@/lib/customsOffices";
 import { sendHeld } from "@/lib/heldSaves";
 import { dropFromPlaces } from "@/lib/listPlace";
-import { atdEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
+import { dayEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
 import type { interfaces, controllers } from "@/lib/api/client";
 
@@ -187,10 +187,12 @@ export function relinkCargo<T extends { containerId?: string | null }>(
 /** How many shipments one list holds: the newest this many (the list endpoint's maximum). */
 export const SHIPMENT_LIST_LIMIT = 200;
 
-/** Views computed from shipments (needs-attention list, tiles) — stale after any status change. */
+/** Views computed from shipments (needs-attention list, tiles, the claims' deadlines) — stale after any change of status or date. */
 export function invalidateShipmentDerivedViews(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: NEEDS_ATTENTION_KEY });
   queryClient.invalidateQueries({ queryKey: ["shipment-tile-counts"] });
+  // The Claim tab's deadlines count from the delivery, else the arrival.
+  queryClient.invalidateQueries({ queryKey: ["shipment-claims"] });
 }
 
 /** Customer pages that show a customer's shipments and their rollups. */
@@ -212,6 +214,9 @@ export function invalidateMasterJobViews(queryClient: QueryClient, refetchType: 
   queryClient.invalidateQueries({ queryKey: ["master-jobs"], refetchType });
   queryClient.invalidateQueries({ queryKey: ["master-job-tracking"], refetchType });
 }
+
+/** The fields a task ticks itself with, or loses its tick by when they are taken back (lib/trackingEvents on the server). */
+const TICK_FIELDS = ["actualDeparture", "customsStatus", "invoicingStatus"] as const;
 
 /** What a Co-Loading box reads of a shipment: its cargo, a cancelled status, and whether it belongs in the box. */
 const BOX_FIELDS = ["status", "pcs", "totalWeightTons", "totalVolumeCbm", "cargoDimensions", "cargoItems", "containers", "freightMode", "loadType"] as const;
@@ -249,8 +254,13 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
   // The page asks for the rates of the new day as soon as it is typed, before it is saved: that answer can still be
   // the old day's, and Costs kept it until a reload (SHP-1403).
   if (RATE_FIELDS.some((field) => data[field] !== undefined)) queryClient.invalidateQueries({ queryKey: FX_KEYS.jobs });
+  // The list's money columns stand beside the cell just changed: a new customer moves their currency, a new day the
+  // rates, a new sales quote the Sales Person, who sees them.
+  if (data.customerId !== undefined || data.salesNumber !== undefined || RATE_FIELDS.some((field) => data[field] !== undefined))
+    queryClient.invalidateQueries({ queryKey: SHIPMENT_LIST_MONEY_KEY });
   // A sales quote remembers the shipment that carries its number.
   if (data.salesNumber !== undefined) invalidateQuoteLists(queryClient);
+  if (TICK_FIELDS.some((field) => data[field] !== undefined)) queryClient.invalidateQueries({ queryKey: ["shipment-tasks"] });
   // Only an import has Import Instructions (hooks/useImportInstructions).
   if (data.tradeDirection !== undefined) queryClient.invalidateQueries({ queryKey: ["import-instructions"] });
   // A master job shows its houses: their customer, cargo and status, and their container numbers (a Full Load its
@@ -268,6 +278,8 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
 export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchType: "active" | "none" = "active") {
   invalidateMasterJobViews(queryClient, refetchType);
   queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "sailing"], refetchType });
+  // An ATD of the master job cleared takes its shipments' Cargo shipped tick back.
+  queryClient.invalidateQueries({ queryKey: ["shipment-tasks"], refetchType });
   return queryClient.invalidateQueries({ queryKey: ["shipments"], refetchType });
 }
 
@@ -411,11 +423,11 @@ export const useShipmentMutations = () => {
 
       const expected = shipment || saw !== undefined ? heldTo(fieldKey, value, saw ?? oldValue, shipment) : undefined;
       const edit = { ...dateTimeUpdate(col, value), ...links, ...(expected ? { expected } : {}) } as controllers.ShipmentUpdateRequest;
-      // An ATD typed in its column is checked as Record an event checks it, once saved (mock council S7-4).
-      const atdCheck = value !== oldValue ? atdEditWarning(fieldKey, value, shipment) : "";
+      // A day typed in its column is checked as Record an event checks it, once saved (mock council S7-4).
+      const dayCheck = value !== oldValue ? dayEditWarning(fieldKey, value, shipment) : "";
       // The automations of a watched field run on a change that was saved, never on one refused.
       const saved = () => {
-        if (atdCheck) message.warning(atdCheck);
+        if (dayCheck) message.warning(dayCheck);
         if (!AUTOMATION_FIELDS.has(fieldKey) || value === oldValue || !shipment) return;
         // Actor (triggeredById) is derived server-side from the token.
         api.automation

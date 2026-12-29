@@ -48,6 +48,8 @@ export interface ClaimTimeLimitsSave {
   air?: ClaimModeLimits;
   rail?: ClaimModeLimits;
   road?: ClaimModeLimits;
+  /** When the limits the manager changed were last saved ("" when never): saved since, refused */
+  expectedUpdatedAt?: string;
 }
 
 class ClaimTimeLimitsService {
@@ -64,13 +66,17 @@ class ClaimTimeLimitsService {
    * Saves the company's limits. Switched on, the four modes' numbers come in the same save - that is
    * the manager confirming them - and who and when are stamped; switched off, the stamps are cleared
    * and a mode not sent keeps its numbers. Who saves is stamped by e-mail: when that can't be read
-   * nothing is saved (a confirmation by nobody is no confirmation).
+   * nothing is saved (a confirmation by nobody is no confirmation). Refused when a colleague saved
+   * them since the page was read (`expectedUpdatedAt`): their numbers are not written over unseen.
    */
   async save(actor: Actor, input: ClaimTimeLimitsSave): Promise<ClaimTimeLimitsSettings> {
     const row = await claimTimeLimitsRepository.of(actor.companyID);
     const sent: Partial<Record<ClaimMode, ClaimModeLimits>> = { sea: input.sea, air: input.air, rail: input.rail, road: input.road };
     const result = savedLimits(input.enabled, sent, row ? limitsOfRow(row) : GENERAL_PRACTICE);
     if ("problem" in result) throw APIError.invalidArgument(result.problem);
+    const seen = input.expectedUpdatedAt?.trim();
+    const expected = seen === undefined ? undefined : seen ? new Date(seen) : null;
+    if (expected && Number.isNaN(expected.getTime())) throw APIError.invalidArgument("When the claim time limits were last saved must be a time");
     const by = await userEmailOf(actor.userID);
     const { sea, air, rail, road } = result.limits;
     const saved = await claimTimeLimitsRepository.save(actor.companyID, {
@@ -86,7 +92,11 @@ class ClaimTimeLimitsService {
       ...(input.enabled ? { confirmedByUserId: actor.userID, confirmedBy: by, confirmedAt: new Date() } : { confirmedByUserId: null, confirmedBy: "", confirmedAt: null }),
       updatedByUserId: actor.userID,
       updatedBy: by,
-    });
+    }, expected);
+    if (!saved) {
+      const now = await claimTimeLimitsRepository.of(actor.companyID);
+      throw APIError.aborted(`The claim time limits changed meanwhile${now?.updatedBy ? ` (${now.updatedBy})` : ""}: look at them as they are now, then change them again`);
+    }
     return settingsOfRow(saved);
   }
 }

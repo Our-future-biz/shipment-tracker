@@ -155,6 +155,12 @@ export function roundCents(amount: number): number {
 // A figure whose one comma may separate thousands: up to three digits, the comma, exactly three digits ("1,250").
 const THOUSANDS_FIGURE = /^-?[1-9]\d{0,2},\d{3}$/;
 
+/** Why "1,250" is not taken where money or a quantity is entered: commas in threes read as thousands, a Czech reader's as 1.25. */
+export const AMBIGUOUS_FIGURE = "Write 1234 or 1.23: 1,234 can be read both ways";
+/** The reason when a typed figure can be read two ways (one comma, exactly three digits after it); null when it is clear. */
+export const ambiguousFigure = (typed: string | null | undefined): string | null =>
+  THOUSANDS_FIGURE.test(withPlainMinus(String(typed ?? "")).trim()) ? AMBIGUOUS_FIGURE : null;
+
 // The digits and separators of a typed figure. A 0 in front of a whole figure is one the field held before the
 // typing ("0" and then "1,250"): it counts for nothing, and kept it hid the thousands ("01,250" read as 1.25).
 const figureTyped = (typed: string) => typed.replace(/[^\d.,-]+/g, "").replace(/^(-?)0+(?=[1-9]\d{0,2},\d{3}$)/, "$1");

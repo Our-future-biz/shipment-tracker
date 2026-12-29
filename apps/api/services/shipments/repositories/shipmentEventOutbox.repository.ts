@@ -1,4 +1,4 @@
-import { asc, inArray, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import { shipmentEventOutboxTable, type ShipmentEventOutboxRecord } from "../schemas/shipmentEventOutbox.schema";
 import { OutboxRepository } from "../../../lib/outbox/outboxRepository";
@@ -10,6 +10,11 @@ const o = shipmentEventOutboxTable;
 class ShipmentEventOutboxRepository extends OutboxRepository<typeof shipmentEventOutboxTable> {
   constructor() {
     super(db, shipmentEventOutboxTable, "shipment_event_outbox", { orderKey: "shipment_id", sentAfterCancelNote: "published just before it was cancelled" });
+  }
+
+  /** The deletes that could not be published for good, of the company or of one shipment, oldest first. */
+  async failedOf(companyId: string, shipmentId?: string): Promise<ShipmentEventOutboxRecord[]> {
+    return this.failedWhere(companyId, shipmentId ? eq(o.shipmentId, shipmentId) : undefined);
   }
 
   // Takes up to `limit` due rows; with `shipmentId`, only that shipment's (the publish straight after its delete).

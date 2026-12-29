@@ -11,6 +11,9 @@ export type CustomerListMoney = interfaces.CustomerListMoney;
 /** Every customer's shipment financials (the list's money too): what a change of a job's rows, rates or invoices marks out of date. */
 export const customerShipmentFinancialsKeys = { all: ["customer-shipment-financials"] as const };
 
+/** The money columns of the Shipments list (useShipmentListMoney): the same figures by another page, so the same writes mark them out of date. */
+export const SHIPMENT_LIST_MONEY_KEY = [...customerShipmentFinancialsKeys.all, "shipment-list"] as const;
+
 /** A customer's shipment financials for a set of shipments in a currency. */
 export const customerShipmentFinancialsKey = (customerId: string, shipmentIds: readonly string[], currency: string) =>
   [...customerShipmentFinancialsKeys.all, customerId, currency, ...shipmentIds] as const;

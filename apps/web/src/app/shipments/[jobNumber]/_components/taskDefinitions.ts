@@ -1,4 +1,4 @@
-import { isDeliveryDated } from "@/lib/deliveryDated";
+import { freightKindOf, type FreightKind } from "@/lib/freightKind";
 export interface TaskDef {
   key: string;
   label: string;
@@ -88,19 +88,7 @@ const RECORD_HINTS: Readonly<Record<string, string>> = {
 export const openTaskHint = (task: Pick<TaskDef, "key" | "description">, asksDate: boolean): string =>
   (asksDate && RECORD_HINTS[task.key]) || task.description;
 
-type FreightKind = "sea" | "air" | "rail" | "road";
-
-/**
- * How a job travels. The server decides the same way (lib/trackingEvents freightKindOf): a Trucking job
- * (Domestic, or of the Road Department) or one whose Freight Mode says road goes by road.
- */
-export function freightKindOf(tradeDirection?: string | null, freightMode?: string | null, department?: string | null): FreightKind {
-  const mode = (freightMode ?? "").trim();
-  if (isDeliveryDated({ tradeDirection, department }) || /road/i.test(mode)) return "road";
-  if (/^air/i.test(mode)) return "air";
-  if (/^rail/i.test(mode)) return "rail";
-  return "sea";
-}
+export { freightKindOf };
 
 /** What a truck's job needs of the checklist: its stamps are set in Trucking. */
 const ROAD_TASKS: ReadonlySet<string> = new Set([

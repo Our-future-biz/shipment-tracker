@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
-import { AMBIGUOUS_QTY, ambiguousQty, lineSaveQueue, replacesLines, shownParts, textAfterFailure, type LineParts } from "./lineSaves";
+import { lineSaveQueue, replacesLines, shownParts, textAfterFailure, type LineParts } from "./lineSaves";
 
 describe("shownParts", () => {
   it("tells what the page showed of the changed parts only: a box's own value before the row's", () => {
@@ -32,13 +32,6 @@ describe("lineSaveQueue (fault 292)", () => {
     await save("l1", { currency: "EUR" }, { currency: "USD" }, async (w) => expect(w).toEqual({ currency: "EUR" }));
     await Promise.resolve();
     await save("l1", { currency: "GBP" }, { currency: "USD" }, async (w) => expect(w).toEqual({ currency: "GBP" }));
-  });
-});
-
-describe("a quantity that can be read both ways (fault 47)", () => {
-  it("refuses 1,234 and takes what is clear", () => {
-    expect(ambiguousQty("1,234")).toBe(AMBIGUOUS_QTY);
-    for (const clear of ["1234", "1,23", "1,234.00", "0,500", "1 234"]) expect(ambiguousQty(clear)).toBeNull();
   });
 });
 

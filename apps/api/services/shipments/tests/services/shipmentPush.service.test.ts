@@ -12,12 +12,14 @@ vi.mock("~encore/clients", () => ({
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
   shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() },
 }));
+vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
 
 import { invoicing, trucking, warehouse } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { actingAuthNow } from "../../../../lib/outbox/shipmentUpdateAs";
+import { shipmentRepository } from "../../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../../repositories/shipmentPushOutbox.repository";
 import { deliverShipmentPushes } from "../../services/shipmentPush.service";
 
@@ -32,6 +34,7 @@ const owed = (target: "trucking" | "warehouse" | "invoicing", over: Record<strin
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(actingAuthNow).mockResolvedValue(JAN);
+  vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValue({ pickupDate: "2026-11-19" } as never);
   vi.mocked(trucking._internalShipmentChanged).mockResolvedValue({ kept: [] });
   vi.mocked(warehouse._internalShipmentChanged).mockResolvedValue({ kept: ["WCZ1 plate: the gate stamped the vehicle already"] });
 });
@@ -44,6 +47,16 @@ describe("passing a shipment's change on", () => {
     expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(warehouse._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(outbox.markSent).toHaveBeenCalledTimes(2);
+  });
+
+  // system-31 fault 60: sent again days later, the row's own value could be out of date.
+  it("carries the shipment's value of now, from the one the other side may still hold; of a deleted shipment the row's own", async () => {
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValueOnce({ pickupDate: "2027-01-04" } as never).mockResolvedValueOnce(null);
+    outbox.claimDue.mockResolvedValueOnce([owed("trucking"), owed("warehouse")]).mockResolvedValue([]);
+    await deliverShipmentPushes(SHIPMENT);
+    expect(shipmentRepository.getByIdForCompany).toHaveBeenCalledWith(SHIPMENT, COMPANY);
+    expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes: { pickupDate: { from: "2026-11-18", to: "2027-01-04" } } }, { authData: JAN });
+    expect(warehouse._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
   });
 
   it("sends a change of a user who has left since as the company's service identity", async () => {

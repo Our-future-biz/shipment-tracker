@@ -12,7 +12,7 @@ interface RealCostInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>,
   onShown: (drawn: string | null) => void;
   /** Saves what was typed; refused (or dropped), the box shows the line's stored value again. */
   onSave: (typed: string) => Promise<unknown>;
-  /** Text not saved as typed (a quantity to be read two ways): true once it was said why, and the box keeps it. */
+  /** Text not saved as typed (a figure to be read two ways): true once it was said why, and the box keeps it. */
   onHold?: (typed: string) => boolean;
 }
 

@@ -917,6 +917,27 @@ export interface ShipmentCostTotals {
   missingCurrencies: string[];
 }
 
+/** A job of the Shipments list with what its Quote card shows of its Costs Breakdown, in the job's own billing currency. */
+export interface ShipmentListTotals {
+  shipmentId: string;
+  /** The billing currency the figures are in */
+  currency: string;
+  /** All three null when the job has no costs entered, or when a line has no rate (missingCurrencies) */
+  selling: number | null;
+  buying: number | null;
+  profit: number | null;
+  /** Currencies without a ČNB rate that leave the figures unknown; empty when none is missing */
+  missingCurrencies: string[];
+}
+
+/** The money columns of the Shipments list. */
+export interface ShipmentListMoney {
+  /** Whose jobs the caller sees them of: every job, those they are the Sales Person of, or none (Job Profit's rule) */
+  scope: "all" | "own" | "none";
+  /** The jobs asked for that the caller may see the money of; the others are left out */
+  items: ShipmentListTotals[];
+}
+
 // ─── Master job costs ──────────────────────────────────────────────
 
 export type MasterJobSplitMethod = "wm" | "shipment";

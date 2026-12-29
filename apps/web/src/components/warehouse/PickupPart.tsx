@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Alert, Input, Button, Popconfirm, Select, Space, Spin } from "antd";
+import { Input, Button, Popconfirm, Select, Space, Spin } from "antd";
 import { DeleteOutlined } from "@ant-design/icons";
 import type { Messages } from "@/lib/toast";
 import { SectionConflictError, sectionSaveError, useGeneratePickupPin, useWarehouseSection } from "@/hooks/useWarehouseSection";
@@ -14,12 +14,14 @@ import { splitPickupRows, type PickupRowData } from "@/lib/tripSource";
 import { TripMarker } from "@/components/TripMarker";
 import { useListKeys } from "@/hooks/useListKeys";
 import { Badge } from "@/components/Badge";
+import { LoadFailed } from "@/components/LoadFailed";
 import { EMPTY, EMPTY_STATE, HINT, KPI_VALUE, LABEL_TEXT, REF, TH } from "@/styles/ui";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useWarehouseSettings } from "@/hooks/useWarehouseSettings";
 import { pickupAdvice } from "./pickupAdvice";
 import { draftAfterSave, draftConflict, rowsText, type PickupDraft } from "./pickupDraft";
 import { SavedMeanwhile } from "./SavedMeanwhile";
+import { SectionRead } from "./SectionRead";
 import { PIN_BY_OPERATIONS, mayMakePin, pinControl } from "./pickupPin";
 import { bringInOutcome, mayBringIn, NOT_BROUGHT_IN, PICKUP_NOT_SET_UP } from "./bringIn";
 
@@ -79,7 +81,7 @@ export function PickupPart({ shipmentId, messageApi, reference }: { shipmentId: 
     );
   }
   // Not read: nothing is said of the pick-up, never "not in the warehouse".
-  if (job.isError) return <Alert type="error" showIcon message="Could not check whether this job is in the warehouse — reload the page." />;
+  if (job.isError) return <LoadFailed what="whether this job is in the warehouse" error={apiErrorMessage(job.error)} onRetry={() => void job.reread()} />;
   if (!job.position) return <NotBroughtIn shipmentId={shipmentId} messageApi={messageApi} />;
   return (
     <div className="flex flex-col gap-5">
@@ -88,7 +90,9 @@ export function PickupPart({ shipmentId, messageApi, reference }: { shipmentId: 
         This job is warehouse position <span className={`${REF} text-slate-900`}>{job.position.taskId}</span>. When import cargo is collected, the gate
         checks the pick-up and PIN entered here before it releases the cargo. The server makes the PIN (six digits) and shows it once — give it to the haulier.
       </div>
-      <PickupSection ownerId={shipmentId} messageApi={messageApi} reference={reference} />
+      <SectionRead ownerId={shipmentId} section="pickup" what="the pick-up">
+        <PickupSection ownerId={shipmentId} messageApi={messageApi} reference={reference} />
+      </SectionRead>
     </div>
   );
 }

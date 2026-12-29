@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// What is told to the shipment's History (services/costHistory.service, tested by itself).
+const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../services/costHistory.service", () => history);
 // "Copy estimated costs" of the New Shipment wizard, run against an in-memory stand-in for the
 // cost lines: one row per estimate, all at once, and never a second time onto the same shipment.
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
@@ -101,4 +104,11 @@ describe("copyEstimates", () => {
     store.rows.push(sourceRow({ companyId: "d0000000-0000-4000-8000-000000000009" }));
     expect(await copyEstimates(COMPANY, SOURCE, TARGET)).toBe(0);
   });
+});
+
+it("tells the shipment's History how many lines were copied, and from which shipment (fault 25)", async () => {
+  history.tellCostHistory.mockClear();
+  store.rows.push(sourceRow({ description: "THC" }));
+  await copyEstimates(COMPANY, SOURCE, TARGET);
+  expect(history.tellCostHistory).toHaveBeenCalledExactlyOnceWith(COMPANY, TARGET, [{ what: "copied", before: "", after: "1 estimated buying line from CZ00000001" }]);
 });

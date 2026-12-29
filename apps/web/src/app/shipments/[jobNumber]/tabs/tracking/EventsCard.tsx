@@ -11,6 +11,7 @@ import { BTN_BAR, BTN_BAR_PRIMARY, EMPTY_STATE, HINT, REF, TD, TH } from "@/styl
 import { CELL_LINE, DATE_TEXT, MAIN_TEXT, TABLE, TABLE_BOX, TBODY, TROW } from "./trackingUi";
 import { personOrSystem } from "./RecordedBy";
 import { ReasonModal } from "./ReasonModal";
+import { strikeWords } from "./trackingText";
 
 interface EventsCardProps {
   shipmentId: string;
@@ -114,11 +115,7 @@ export function EventsCard({ shipmentId, events, mayChangeDetails, mayRecord, co
       {striking && (
         <ReasonModal
           title={`Strike: ${striking.label} ${formatDate(striking.occurredOn)}`}
-          description={
-            striking.effect === "applied" && striking.sets && striking.sets !== "ETA" && striking.sets !== "ETD" && striking.sets !== "customs status"
-              ? `This also clears the ${striking.sets}, if it is still this date.`
-              : "The event goes away. Your reason is kept in the shipment's log."
-          }
+          description={strikeWords(striking)}
           confirmLabel="Strike"
           onClose={() => setStriking(null)}
           onConfirm={async (reason) => {

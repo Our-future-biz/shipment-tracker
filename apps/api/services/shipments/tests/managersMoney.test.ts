@@ -756,9 +756,9 @@ describe("cost claims", () => {
     expect(words(costClaimSignals([claim("2026-10-01", { amount: null, currency: "" })], TODAY))).toEqual([["ATTENTION", "Cost claim open since 01.10."]]);
   });
 
-  it("reads the claims by job and leaves out a row nobody filled in", () => {
-    const row = (over: Partial<OpenCostClaimRow> = {}): OpenCostClaimRow => ({ shipmentId: "a", createdAt: at("2026-10-01"), claimAmount: null, claimCurrency: "", supplierInvoiceId: null, supplier: "", invoiceNumber: "", reason: "", amount: "", note: "", ...over });
-    const byJob = moneyClaimsOf([row(), row({ claimAmount: "120.50", claimCurrency: "eur" }), row({ shipmentId: "b", reason: "Overcharged" }), row({ shipmentId: "b", supplierInvoiceId: "si-1" }), row({ shipmentId: "c", note: " " })]);
+  it("reads the claims by job, every open one whatever is filled in on it", () => {
+    const row = (over: Partial<OpenCostClaimRow> = {}): OpenCostClaimRow => ({ shipmentId: "a", createdAt: at("2026-10-01"), claimAmount: null, claimCurrency: "", ...over });
+    const byJob = moneyClaimsOf([row({ claimAmount: "120.50", claimCurrency: "eur" }), row({ shipmentId: "b" }), row({ shipmentId: "b" })]);
     expect([...byJob.keys()]).toEqual(["a", "b"]);
     expect(byJob.get("a")).toEqual([{ createdAt: at("2026-10-01"), amount: 120.5, currency: "EUR" }]);
     expect(byJob.get("b")).toEqual([

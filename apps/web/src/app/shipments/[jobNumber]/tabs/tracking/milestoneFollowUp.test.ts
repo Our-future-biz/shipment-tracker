@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { ATD_DAYS_BEFORE_ETD, actualDayHeld, atdEditWarning, atdWarning, billingHintAfter, offerableStatuses, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { ATD_DAYS_BEFORE_ETD, actualDayHeld, atdEditWarning, atdWarning, billingHintAfter, dayEditWarning, eventDayWarning, offerableStatuses, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 
 const exportJob = (status: string) => ({ tradeDirection: "Export", status });
 const importJob = (status: string) => ({ tradeDirection: "Import", status });
@@ -117,5 +117,31 @@ describe("atdEditWarning", () => {
     expect(atdEditWarning("actualDeparture", "", job)).toBe("");
     expect(atdEditWarning("actualArrival", "2026-11-17", job)).toBe("");
     expect(atdEditWarning("actualDeparture", "2026-11-17", undefined)).toBe("");
+  });
+});
+
+describe("days out of order", () => {
+  const job = { estimatedDeparture: "2026-12-10", estimatedArrival: "2026-12-30", actualDeparture: "2026-12-12", actualArrival: "2026-12-28", actualDeliveryDate: null };
+
+  it("are warned about whichever of the two is typed", () => {
+    expect(dayEditWarning("estimatedArrival", "2026-12-09", job)).toBe("ETA Estimated (09.12.2026) is before ETD Estimated (10.12.2026). Check the dates.");
+    expect(dayEditWarning("estimatedDeparture", "2026-12-31", job)).toContain("ETA Estimated (30.12.2026) is before ETD Estimated (31.12.2026)");
+    expect(dayEditWarning("actualArrival", "2026-12-11", job)).toContain("ATA Actual (11.12.2026) is before ATD Actual (12.12.2026)");
+    expect(dayEditWarning("actualDeparture", "2026-12-29", job)).toContain("ATA Actual (28.12.2026) is before ATD Actual (29.12.2026)");
+  });
+
+  it("are warned about in Record an event and Read a notice too", () => {
+    expect(eventDayWarning("arrived", "2026-12-11", job)).toContain("is before ATD Actual");
+    expect(eventDayWarning("delivered", "2026-12-27", job)).toBe("Delivery (27.12.2026) is before ATA Actual (28.12.2026). Check the dates.");
+    expect(eventDayWarning("delivered", "2026-12-11", { ...job, actualArrival: null })).toContain("is before ATD Actual");
+    expect(eventDayWarning("eta_changed", "2026-12-09", job)).toContain("is before ETD Estimated");
+    expect(eventDayWarning("departed", "2026-12-01", job)).toContain("before the ETD");
+    expect(eventDayWarning("hold", "2026-01-01", job)).toBe("");
+  });
+
+  it("are not when the days are equal, in order, cleared or not known", () => {
+    for (const day of ["2026-12-12", "2026-12-20", "", null]) expect(dayEditWarning("actualArrival", day, job)).toBe("");
+    expect(dayEditWarning("actualArrival", "2026-01-01", { ...job, actualDeparture: null })).toBe("");
+    expect(dayEditWarning("vessel", "X", job)).toBe("");
   });
 });

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // The labelled keys come from libs that reach lib/personPick, which loads encore.dev/api.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { HISTORY_VALUE_MAX, absenceCoverSaves, historyEntry, historyLabel, historyLimit, historyValue } from "../lib/shipmentHistory";
+import { HISTORY_RECORD_MAX, HISTORY_VALUE_MAX, absenceCoverSaves, historyEntry, historyLabel, historyLimit, historyValue } from "../lib/shipmentHistory";
 import { TRACKING_KINDS } from "../lib/trackingEvents";
 
 // A job's history as a manager reads it: the app's own entries labelled, a field of the job by its key.
@@ -15,6 +15,7 @@ describe("a history entry's label", () => {
     expect(historyLabel("quoteLineReplacedByTrucking")).toBe("Quote line replaced by Trucking");
     expect(historyLabel("handOver")).toBe("Handed over by a manager");
     expect(historyLabel("deletedAt")).toBe("Shipment deleted");
+    expect(historyLabel("sentAgain")).toBe("Sent again to the other modules");
     expect(historyLabel("absenceCover")).toBe("Holiday Cover while away");
     expect(historyLabel("documentReview")).toBe("Customs' review of a document");
     expect(historyLabel("documentReplaced")).toBe("Approved document replaced");
@@ -74,6 +75,16 @@ describe("a history entry", () => {
 
   it("keeps a value up to the limit whole", () => {
     expect(historyValue("y".repeat(HISTORY_VALUE_MAX))).toEqual({ value: "y".repeat(HISTORY_VALUE_MAX), cut: false });
+  });
+
+  // SH31-1375: 12 cargo lines or 13 containers came as JSON cut in the middle, "Was" and "Became" alike.
+  it("sends a list of cargo lines or containers whole, so a change in its last line shows", () => {
+    const lines = (last: string) =>
+      JSON.stringify(Array.from({ length: 40 }, (_, i) => ({ containerId: null, pieces: "10", lengthCm: "120", widthCm: "80", heightCm: "100", weightPerPcKg: i === 39 ? last : "50", packageType: "Pallet(s)" })));
+    expect(lines("50").length).toBeGreaterThan(HISTORY_VALUE_MAX);
+    const row = { id: "a1", userId: "u1", field: "cargoDimensions", oldValue: lines("50"), newValue: lines("77"), changedAt: new Date("2026-12-28T10:00:00Z") };
+    expect(historyEntry(row, null)).toMatchObject({ oldValue: lines("50"), newValue: lines("77"), cut: false });
+    expect(historyValue(`[${"1".repeat(HISTORY_RECORD_MAX)}`).cut).toBe(true);
   });
 });
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("~encore/clients", () => ({ auth: {}, customers: {}, invoicing: {}, quotes: {}, trucking: {}, warehouse: {} }));
@@ -61,5 +62,20 @@ describe("the shipment push outbox's order", () => {
     const second = await owe(job, "invoicing", at(1));
     expect((await shipmentPushOutboxRepository.claimDue(10, job.id)).map((r) => r.id)).toEqual([first.id]);
     expect(second.status).toBe("pending");
+  });
+});
+
+describe("the changes that failed for good (system-31 fault 60)", () => {
+  it("are read of their own company only, not of a deleted shipment, and go back to pending", async () => {
+    const [job, other] = [await newJob(), await newJob()];
+    const [mine, theirs] = [await owe(job, "trucking", at(2)), await owe(other, "trucking", at(1))];
+    for (const row of [mine, theirs]) await db.update(shipmentPushOutboxTable).set({ status: "failed" }).where(eq(shipmentPushOutboxTable.id, row.id));
+    const failed = async (id?: string) => (await shipmentPushOutboxRepository.failedOf(job.companyId, id)).map((r) => r.id);
+    expect(await failed()).toEqual([mine.id]);
+    expect(await failed(job.id)).toEqual([mine.id]);
+    expect(await failed(other.id)).toEqual([]);
+    expect(await shipmentPushOutboxRepository.requeueFailed(job.companyId, [mine.id, theirs.id], null)).toMatchObject([{ id: mine.id, status: "pending", attempts: 0 }]);
+    await db.update(shipmentTable).set({ deletedAt: new Date() }).where(eq(shipmentTable.id, other.id));
+    expect(await shipmentPushOutboxRepository.failedOf(other.companyId)).toEqual([]);
   });
 });

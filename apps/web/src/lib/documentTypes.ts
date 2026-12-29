@@ -35,7 +35,7 @@ export const isKnownDocumentType = (documentType: string) =>
 const DOCUMENT_TYPE_LABELS: Record<string, string> = { Invoice: "Commercial Invoice" };
 export const documentTypeLabel = (documentType: string) => DOCUMENT_TYPE_LABELS[documentType] ?? documentType;
 
-/** Documents a shipment is expected to have — missing ones are flagged. */
+/** Documents a shipment is expected to have; which of them one needs: app/shipments/_lib/requiredDocuments. */
 export const REQUIRED_DOCUMENT_TYPES = [
   "Invoice",
   "Packing list",
@@ -47,10 +47,6 @@ export const REQUIRED_DOCUMENT_TYPES = [
 
 /** The safety paperwork a shipment of dangerous goods has to have as well. */
 export const SAFETY_PAPERWORK_TYPES = ["MSDS", "Dangerous Goods Declaration"] as const;
-
-/** Every document a shipment is expected to have; missing ones are flagged. */
-export const requiredDocumentTypes = (dangerous: boolean): readonly string[] =>
-  dangerous ? [...REQUIRED_DOCUMENT_TYPES, ...SAFETY_PAPERWORK_TYPES] : REQUIRED_DOCUMENT_TYPES;
 
 /**
  * Best-effort type guess from a file name, offered to the user as a

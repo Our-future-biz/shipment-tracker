@@ -65,8 +65,11 @@ const CHANGE_LABELS: Record<string, string> = { ...DATE_LABELS, ...ROUTING_LABEL
 // By air the page names them so (the web's freightModeFields AIR_LABELS).
 const AIR_CHANGE_LABELS: Record<string, string> = { ...CHANGE_LABELS, vessel: "Flight", pol: "Airport of Departure", pod: "Airport of Destination" };
 
+/** The log's line of a struck "Customs cleared" (services/tracking.service strike). */
+const CUSTOMS_STRUCK = "trackingEvent:customs_released";
+
 /** The fields the timeline reads from the audit log. */
-export const TRACKING_AUDIT_FIELDS: readonly string[] = [...Object.keys(CHANGE_LABELS), "customsStatus"];
+export const TRACKING_AUDIT_FIELDS: readonly string[] = [...Object.keys(CHANGE_LABELS), "customsStatus", CUSTOMS_STRUCK];
 
 // Fields only a module or a department keeps up. Who wrote one is shown with where it comes from.
 // Not the ETA warehouse: a person types it, on the shipment or its master job; the warehouse writes none.
@@ -244,7 +247,10 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
       plannedTime = deadline.slice(11, 16);
       done = status === CUSTOMS_CLEARED;
       const change = lastChange.get("customsStatus");
-      actual = !done ? null : (event?.occurredOn ?? (change?.newValue === CUSTOMS_CLEARED ? businessDay(change.changedAt) : null));
+      // With its event struck, the day the status was written is not a day anybody gave.
+      const struck = lastChange.get(CUSTOMS_STRUCK);
+      const writtenOn = change?.newValue === CUSTOMS_CLEARED && !(struck && struck.changedAt >= change.changedAt) ? businessDay(change.changedAt) : null;
+      actual = !done ? null : (event?.occurredOn ?? writtenOn);
       detail = [done && actual ? "" : status, mrn && `MRN ${mrn}`].filter(Boolean).join(" · ");
       // Only a status somebody set has an author; the paperwork's own steps have none.
       recorded = done && event ? eventRecorded(event) : change?.newValue === status ? recordedOf("customsStatus") : null;

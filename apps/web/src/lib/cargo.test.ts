@@ -29,6 +29,8 @@ import {
   containerType,
   NOT_STACKABLE,
   numberInput,
+  typeNumber,
+  wholeRead,
   readAsDecimal,
   figureRead,
   settledGrossWeight,
@@ -40,7 +42,7 @@ import {
   withoutTypedVolumeWhenSized,
   withThousands,
 } from "./cargo";
-import type { CargoDimensionLine, CargoItemLine, DeclaredFigures } from "./cargo";
+import type { NumberTyping, CargoDimensionLine, CargoItemLine, DeclaredFigures } from "./cargo";
 import { containerTypeFrom } from "@/app/documents/_lib/extraction";
 
 describe("CONTAINER_TYPES", () => {
@@ -137,13 +139,48 @@ describe("numberInput", () => {
     expect(["1.234", "1,234", "0.123.4", "1.2.3"].map((v) => numberInput(v))).toEqual(["1.234", "1.234", "0.1234", "1.23"]);
   });
   it("takes whole numbers only when decimals are off", () => {
-    expect(numberInput("12.5", false)).toBe("125");
+    // A decimal ends the number, it never makes it ten times more (SH31-1661); a thousands separator still does nothing.
+    expect(["12.5", "12,5", "2,5", "0.5", "12."].map((v) => numberInput(v, false))).toEqual(["12", "12", "2", "0", "12"]);
+    expect(["1,234", "1.234", "1 234", "1,234,567", "1.234,5", "1234"].map((v) => numberInput(v, false))).toEqual(["1234", "1234", "1234", "1234567", "1234", "1234"]);
     expect(numberInput("-4", false)).toBe("4");
   });
   it("keeps at most maxDigits digits in the whole-number part", () => {
     expect(numberInput("12345", false, 4)).toBe("1234");
     expect(numberInput("99999.5", true, 4)).toBe("9999.5");
     expect(numberInput("1234", true, 4)).toBe("1234");
+  });
+});
+
+describe("typeNumber: a number typed key by key", () => {
+  const typeKeys = (text: string, decimals = true, maxDigits = Infinity, from: NumberTyping | null = null) =>
+    [...text].reduce<NumberTyping | null>((t, key) => typeNumber(t, "f", t?.shown ?? "", (t?.shown ?? "") + key, decimals, maxDigits), from);
+  const back = (t: NumberTyping) => typeNumber(t, t.field, t.shown, t.shown.slice(0, -1), t.decimals);
+
+  it("reads the same as when it is pasted, thousands of any size too (SH31-1343)", () => {
+    const all = ["1,234,567", "1.234.567", "12,345,678", "1.234.567,50", "1 234 567", "1234567", "1,234.5", "1.234,567", "24,500", "0.125", "1234.567"];
+    for (const text of all) expect(typeKeys(text)?.shown).toBe(numberInput(text));
+    expect(typeKeys("1,234,567")?.shown).toBe("1234567");
+  });
+
+  it("the same for whole numbers: 12,5 is 12, never 125 (SH31-1661)", () => {
+    expect(["12,5", "2.5", "1,234", "1,234,567", "12"].map((v) => typeKeys(v, false)?.shown)).toEqual(["12", "2", "1234", "1234567", "12"]);
+    expect(typeKeys("12345", false, 4)?.shown).toBe("1234");
+  });
+
+  it("goes on right after a key taken back, and starts anew in another field or on another text", () => {
+    expect(typeKeys("67", true, Infinity, back(typeKeys("1,234,58")!))?.shown).toBe("1234567");
+    expect(back(typeKeys("1,234,567")!).shown).toBe("123456");
+    expect(typeKeys("3", false, Infinity, back(typeKeys("12,5", false)!))?.shown).toBe("13");
+    expect(typeNumber(typeKeys("1,234,5"), "g", "1234.5", "1234.56").shown).toBe("1234.56");
+    expect(typeNumber(typeKeys("1,234,5"), "f", "1234.5", "88").shown).toBe("88");
+  });
+
+  it("says what was cut of a decimal typed for a whole number", () => {
+    expect(wholeRead("Colli", typeKeys("12,5", false))).toBe("Colli takes whole numbers only: 12,5 was read as 12");
+    expect(wholeRead("Colli", typeKeys(".5", false))).toBe("Colli takes whole numbers only: .5 was read as nothing");
+    for (const text of ["12", "1,234", "12,0", "12."]) expect(wholeRead("Colli", typeKeys(text, false))).toBeNull();
+    expect(wholeRead("Colli", typeKeys("12,5"))).toBeNull();
+    expect(wholeRead("Colli", null)).toBeNull();
   });
 });
 

@@ -23,6 +23,9 @@ export interface StoredCargo {
   totalWeightTons?: string | null;
   totalVolumeCbm?: string | null;
   freightMode?: string | null;
+  loadType?: string | null;
+  tradeDirection?: string | null;
+  department?: string | null;
 }
 
 /** A shipment's detail rows, as stored or as the API serves them: what projectCargo reads, with the dimension lines' sizes. */
@@ -40,6 +43,9 @@ export interface ShownCargo {
   cargoDimensions: CargoRows["dimensions"];
   containers: readonly Pick<CargoRows["containers"][number], "grossWeight" | "volume">[];
   freightMode: string | null;
+  loadType?: string | null;
+  tradeDirection?: string | null;
+  department?: string | null;
 }
 
 /**
@@ -47,7 +53,7 @@ export interface ShownCargo {
  * detail rows when they give one, else the stored (typed) Pcs - as the job page has shown it since
  * user council O2 (owner's answer Q2): typed Colli 22 beside a cargo line without pieces shows 22,
  * so Accept remeasurement's "before" and the managers' cockpit compare 22 too. Total Weight and
- * Total Volume as stored, its dimension lines, and its containers with the mode that says whether they count.
+ * Total Volume as stored, its dimension lines, and its containers with the job's mode and load type that say whether they count.
  */
 export function shownCargo(stored: StoredCargo, rows: CargoRows): ShownCargo {
   return {
@@ -57,6 +63,9 @@ export function shownCargo(stored: StoredCargo, rows: CargoRows): ShownCargo {
     cargoDimensions: rows.dimensions,
     containers: rows.containers,
     freightMode: stored.freightMode ?? null,
+    loadType: stored.loadType,
+    tradeDirection: stored.tradeDirection,
+    department: stored.department,
   };
 }
 

@@ -148,6 +148,18 @@ export function invalidContainerNumber(
   return lines?.find((l) => !isValidContainerNumber(l.containerNumber) && !unchanged(l))?.containerNumber;
 }
 
+/**
+ * The first container number a write lists more than once, as a master job refuses it too (SH31-1636), or undefined. A
+ * number the shipment already has twice (saved before the check) is let through as many times, so the job stays editable.
+ */
+export function repeatedContainerNumber(
+  lines: readonly Pick<ContainerLine, "containerNumber">[] | undefined,
+  stored: readonly Pick<ContainerLine, "containerNumber">[],
+): string | undefined {
+  const times = (list: readonly Pick<ContainerLine, "containerNumber">[], n: string) => list.filter((l) => normalizeContainerNumber(l.containerNumber) === n).length;
+  return lines?.map((l) => normalizeContainerNumber(l.containerNumber)).find((n) => n && times(lines, n) > Math.max(1, times(stored, n)));
+}
+
 /** What a sync of a shipment's containers does with one line of the list it is given. */
 export interface ContainerRowMatch {
   line: ContainerLine;

@@ -3,6 +3,7 @@ import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { assertNotBilled } from "../lib/billedLock";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { estimateCopies } from "../utils/estimateCopy.utils";
+import { tellCostHistory } from "./costHistory.service";
 import { withLiveSuppliers } from "./invoicing.service";
 
 // "Copy estimated costs" of the New Shipment wizard: the estimates of the shipment it copies from,
@@ -21,9 +22,10 @@ export const ALREADY_HAS_COSTS = "This shipment has buying costs already: anothe
 export async function copyEstimates(companyId: string, fromShipmentId: string, shipmentId: string): Promise<number> {
   if (fromShipmentId === shipmentId) throw APIError.invalidArgument("A shipment's estimates are copied onto another shipment");
   await assertShipmentExists(shipmentId);
-  await assertShipmentExists(fromShipmentId);
+  const from = await assertShipmentExists(fromShipmentId);
   await assertNotBilled(shipmentId, companyId);
   const rows = await withLiveSuppliers(estimateCopies(await invoiceCostRepository.listByShipmentId(fromShipmentId, companyId)));
   if (!(await invoiceCostRepository.addCopiedEstimates(companyId, shipmentId, rows))) throw APIError.failedPrecondition(ALREADY_HAS_COSTS);
+  if (rows.length) await tellCostHistory(companyId, shipmentId, [{ what: "copied", before: "", after: `${rows.length} estimated buying ${rows.length === 1 ? "line" : "lines"} from ${from.jobNumber}` }]);
   return rows.length;
 }

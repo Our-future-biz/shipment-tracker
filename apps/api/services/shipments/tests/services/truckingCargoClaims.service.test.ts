@@ -47,8 +47,8 @@ it("say only how long the claim is open while the time limits are off", async ()
   expect((await of([{ id: "A", shipmentId: ROAD, deliveredAt: "2026-11-16T10:00:00Z" }])).every((t) => /open since 10\.11\./.test(t.text) && !t.urgent)).toBe(true);
 });
 
-it("read no job and no limits when there is no claim; a claim nobody filled in is none", async () => {
-  repo.claims.mockResolvedValue([claim("k1", ROAD, { cargoState: "" })]);
+it("read no job and no limits when there is no claim", async () => {
+  repo.claims.mockResolvedValue([]);
   expect(await of([{ id: "A", shipmentId: ROAD, deliveredAt: null }, { id: "X", shipmentId: "not-a-uuid", deliveredAt: null }])).toEqual([]);
   expect(repo.claims).toHaveBeenCalledWith("c1", [ROAD]);
   expect(repo.jobs).not.toHaveBeenCalled();

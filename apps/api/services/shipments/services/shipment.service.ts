@@ -27,7 +27,7 @@ import { linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/mas
 import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingKind, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
-import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
+import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo, repeatedContainerNumber } from "../lib/cargoProjection";
 import { CANCELLED_RELEASE, CANCELLED_STATUS, actionStamp, actualDayRefusal, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, cfsFollowingHub, exportBolDefaults, exportHouseBolDefault, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
@@ -61,12 +61,13 @@ import type {
   SearchShipmentsResponse,
   SearchContainersResponse,
   CustomerJob,
+  JobDates,
 } from "../interfaces/interfaces";
 import { mainSearchNumber } from "../../../lib/mainSearch";
 import { iso } from "../../../lib/db/serialize";
 import { billOfLadingKey } from "../../../lib/billOfLading";
 import { deliverShipmentPushes, oweBillingFollow, oweJobNumberPush, owePushes } from "./shipmentPush.service";
-import { assertNoTruckingHold } from "./truckingHold.service";
+import { assertDeletableInTrucking, assertNoTruckingHold } from "./truckingHold.service";
 import { isUuid } from "../../../lib/uuid";
 import { checkHouseBlFigures } from "../lib/houseBlFigures";
 import { publicFields } from "../lib/rows";
@@ -188,6 +189,8 @@ export interface DetailRows {
 interface FromQuote {
   /** The reference of the quote the shipment is created from. */
   fromQuoteNumber?: string;
+  /** The version of the quote the values sent were read from: a quote changed since is refused. */
+  expectedQuoteDataVersion?: number;
   /** Create it although a live shipment was already created from that quote. */
   allowSecondShipment?: boolean;
   /** The House B/L a document reading creates the shipment for: each House B/L once (createForHouseBol). */
@@ -560,6 +563,8 @@ function assertValidContainerNumbers(containers: ContainerLine[] | undefined, st
   if (bad !== undefined) {
     throw APIError.invalidArgument(`Container number "${bad}" must be 4 letters followed by 7 digits (e.g. MSKU1234565)`);
   }
+  const repeated = repeatedContainerNumber(containers, stored);
+  if (repeated !== undefined) throw APIError.invalidArgument(`Container ${repeated} is listed twice`);
 }
 
 // Cargo lines may only point at containers of their own shipment. With exactly one
@@ -1239,7 +1244,7 @@ class ShipmentService {
   // What a change of the shipment is worth on the Tracking tab, in its write turn, whoever wrote it:
   // an actual date set, corrected or cleared sets aside the facts of the old day and confirms what
   // a source proposed of the new one; the fact as an event (once: one standing for that day is it);
-  // the exceptions it closes; the ticks it makes true. An MRN corrected on the day it was issued, or cleared
+  // the exceptions it closes; the ticks it makes true or untrue. An MRN corrected on the day it was issued, or cleared
   // and typed anew, is a fact of its own: the event of the first one names a number that no longer holds.
   // The turn's lock on the shipment keeps two writes of it from both finding no event and both adding one.
   private async writeTrackingFacts(tx: Tx, existing: ShipmentRecord, changes: Partial<NewShipmentRecord>, userId: string, byPerson: boolean, origin?: TrackingSource): Promise<void> {
@@ -1479,8 +1484,12 @@ class ShipmentService {
     }
   }
 
-  /** The quote a shipment is created from, read once: refused when none may be created from it. */
-  private async quoteForShipment(quoteNumber: string): Promise<SourceQuote> {
+  /**
+   * The quote a shipment is created from, read once: refused when none may be created from it, or when
+   * it is no longer the version the request's values were read from (`expectedDataVersion`) - its cost
+   * lines are copied as stored, and would not fit the containers and totals of an older version.
+   */
+  private async quoteForShipment(quoteNumber: string, expectedDataVersion?: number): Promise<SourceQuote> {
     let quote: SourceQuote;
     try {
       ({ quote } = await quotes.salesQuoteGet({ quoteNumber }));
@@ -1503,6 +1512,9 @@ class ShipmentService {
     const wonRevision = typeof quote.data === "object" && quote.data !== null && "wonRevisionOf" in quote.data;
     if (wonRevision && quote.roadMargin?.needsApproval) {
       throw APIError.failedPrecondition(`${quote.quoteNumber} - ${shipmentFromQuoteBlocked(quote.sendBlocked ?? "its margin is below the floor and not approved")}`);
+    }
+    if (expectedDataVersion !== undefined && expectedDataVersion !== quote.dataVersion) {
+      throw APIError.aborted(`${quote.quoteNumber} was changed since you picked it`);
     }
     return quote;
   }
@@ -1600,7 +1612,7 @@ class ShipmentService {
     creatorUserId?: string,
     { allowUnfinishedQuote = false, creatorRole }: { allowUnfinishedQuote?: boolean; creatorRole?: string } = {},
   ): Promise<CreatedShipment> {
-    const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, fromQuoteNumber, allowSecondShipment, fromHouseBol, fromReading = false, masterJobId, ...sent } = data;
+    const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, fromQuoteNumber, expectedQuoteDataVersion, allowSecondShipment, fromHouseBol, fromReading = false, masterJobId, ...sent } = data;
     const rest = tidyText(sent, {}, fromReading);
     const houseBol = (fromHouseBol ?? "").trim();
     if (houseBol && fromQuoteNumber?.trim()) throw APIError.invalidArgument("A shipment is created from a quote or from a House B/L, not from both");
@@ -1661,7 +1673,7 @@ class ShipmentService {
     // customer, and the app's own (a Trucking road job) the customer it was asked for.
     // The quote is asked first: its refusal says why its customer can't be used (declined by a manager), which
     // the customer's own look-up can't.
-    const sourceQuote = fromQuote ? await this.quoteForShipment(fromQuote) : null;
+    const sourceQuote = fromQuote ? await this.quoteForShipment(fromQuote, expectedQuoteDataVersion) : null;
     const linked = await this.resolveCustomerLinks(shipmentData, creatorRole !== undefined && !fromQuote);
     const contactsOf = contactsOnce();
     await this.fillPartyStops(shipmentData, linked, contactsOf);
@@ -1868,8 +1880,8 @@ class ShipmentService {
 
     const { containers, cargoItems, cargoDimensions: sentDimensions, commercialInvoices, ...rest } = data;
     // A number a container already has is not asked again (n19): the containers are read only for a
-    // write that sends a number which is no container number.
-    const oddNumber = !!containers?.some((c) => !isValidContainerNumber(c.containerNumber));
+    // write that sends a number which is no container number, or one listed twice.
+    const oddNumber = !!containers?.some((c) => !isValidContainerNumber(c.containerNumber)) || repeatedContainerNumber(containers, []) !== undefined;
     assertValidContainerNumbers(containers, oddNumber ? (await containerRepository.listByShipmentId(id, companyId)).map(toContainerLine) : []);
     const cargoDimensions = normalizeCargoDimensions(sentDimensions);
     const shipmentData: Partial<NewShipmentRecord> = sanitizeTypedFields({ ...rest, ...legacyInvoiceFields(commercialInvoices) });
@@ -2452,6 +2464,7 @@ class ShipmentService {
   async softDelete(id: string, companyId: string, userId?: string, role?: string): Promise<void> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
+    await assertDeletableInTrucking(companyId, id);
     // A supplier invoice marked paid keeps its lines as paid (Finance → Accounts Payable): the job's costs can't go.
     const { invoiceNumbers: paid, approvedNumbers: approved } = await invoicing._internalPaidSupplierInvoices({ shipmentId: id });
     if (paid.length) {
@@ -2563,8 +2576,7 @@ class ShipmentService {
     // and Costs Breakdown read.
     const read = await this.cargoDetailsOf(id, actor.companyID);
     const items = (await cargoItemRepository.listByShipmentId(id, actor.companyID)).map(toCargoItemLine);
-    const { pcs } = shownCargo(existing, { containers: read.containers, items, dimensions: [...read.lines] });
-    const before = dimensionFiguresFilled({ pcs, totalWeightTons: existing.totalWeightTons, totalVolumeCbm: existing.totalVolumeCbm, cargoDimensions: [...read.lines], containers: read.containers, freightMode: existing.freightMode });
+    const before = dimensionFiguresFilled(shownCargo(existing, { containers: read.containers, items, dimensions: [...read.lines] }));
     const after = roundedFigures(exactFiguresOf(remeasured));
     await shipmentRepository.writeTurn(id, actor.companyID, async (tx) => {
       // A delete that had the turn first: no acceptance is recorded on a deleted job (review of system-23).
@@ -2797,6 +2809,11 @@ class ShipmentService {
   /** The company's live jobs linked to a customer, not Cancelled, with the dates that choose their rates. */
   async customerJobs(companyId: string): Promise<CustomerJob[]> {
     return shipmentRepository.customerJobs(companyId);
+  }
+
+  /** Of these ids, the company's live jobs with the dates that choose their rates; what is no id is kept from SQL. */
+  async jobDates(companyId: string, ids: string[]): Promise<JobDates[]> {
+    return shipmentRepository.jobDates(companyId, [...new Set(ids.filter(isUuid))]);
   }
 
   /** The customer's open jobs - live, not Cancelled - newest first, at most MAX_OPEN_JOBS (`capped` when there are more). */

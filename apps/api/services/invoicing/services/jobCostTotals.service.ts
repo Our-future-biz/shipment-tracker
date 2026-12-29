@@ -5,8 +5,8 @@ import { billingSettingsRepository } from "../repositories/billingSettings.repos
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
-import { jobCostTotals, type CzkRates } from "../lib/jobCostTotals";
-import type { CustomerJobInput, JobCostInput, ShipmentCostTotals } from "../interfaces/interfaces";
+import { jobCostTotals, quoteCardTotals, type CzkRates } from "../lib/jobCostTotals";
+import type { CustomerJobInput, JobCostInput, OperationsMoneyJobDates, ShipmentCostTotals, ShipmentListTotals } from "../interfaces/interfaces";
 
 /** The rows of each shipment. */
 function byShipment<T extends { shipmentId: string }>(rows: T[]): Map<string, T[]> {
@@ -27,27 +27,7 @@ class JobCostTotalsService {
    * fails the call, so the list says the figures could not be loaded rather than that a rate is missing.
    */
   async forCustomerJobs(companyId: string, jobs: CustomerJobInput[]): Promise<ShipmentCostTotals[]> {
-    const ids = [...new Set(jobs.map((j) => j.shipmentId))];
-    const [buys, sells, billing] = await Promise.all([
-      invoiceCostRepository.listByShipmentIds(companyId, ids),
-      sellingCostRepository.listByShipmentIds(companyId, ids),
-      billingSettingsRepository.currenciesOf(companyId, ids),
-    ]);
-    const buysOf = byShipment(buys);
-    const sellsOf = byShipment(sells);
-    const billingOf = new Map(billing.map((b) => [b.shipmentId, b.billingCurrency]));
-    const currencies = new Set<string>();
-    const foreign = jobs.filter((job) => {
-      const used = [
-        job.currency,
-        billingOf.get(job.shipmentId),
-        ...(buysOf.get(job.shipmentId) ?? []).flatMap((r) => [r.estCurrency, r.realCurrency]),
-        ...(sellsOf.get(job.shipmentId) ?? []).map((r) => r.currency),
-      ].filter((c): c is string => !!c && c !== "CZK");
-      for (const c of used) currencies.add(c);
-      return used.length > 0;
-    });
-    const rates = await this.readRates(companyId, foreign, [...currencies]);
+    const { buysOf, sellsOf, billingOf, rates } = await this.linesAndRates(companyId, jobs, (job) => job.currency);
     return jobs.map((job) => ({
       shipmentId: job.shipmentId,
       ...jobCostTotals(
@@ -60,8 +40,42 @@ class JobCostTotalsService {
     }));
   }
 
+  /** What each job's Quote card shows of its costs (lib/jobCostTotals quoteCardTotals), for the Shipments list. Read only, as forCustomerJobs. */
+  async forShipmentList(companyId: string, jobs: OperationsMoneyJobDates[]): Promise<ShipmentListTotals[]> {
+    const { buysOf, sellsOf, billingOf, rates } = await this.linesAndRates(companyId, jobs);
+    return jobs.map(({ shipmentId }) => ({
+      shipmentId,
+      ...quoteCardTotals(buysOf.get(shipmentId) ?? [], sellsOf.get(shipmentId) ?? [], billingOf.get(shipmentId) || "CZK", rates.get(shipmentId) ?? {}),
+    }));
+  }
+
+  /** The jobs' lines and billing currencies, three queries for all of them, and the rates of those that need one (`shownIn`: the currency a job is shown in besides). */
+  private async linesAndRates<J extends OperationsMoneyJobDates>(companyId: string, jobs: J[], shownIn?: (job: J) => string) {
+    const ids = [...new Set(jobs.map((j) => j.shipmentId))];
+    const [buys, sells, billing] = await Promise.all([
+      invoiceCostRepository.listByShipmentIds(companyId, ids),
+      sellingCostRepository.listByShipmentIds(companyId, ids),
+      billingSettingsRepository.currenciesOf(companyId, ids),
+    ]);
+    const buysOf = byShipment(buys);
+    const sellsOf = byShipment(sells);
+    const billingOf = new Map(billing.map((b) => [b.shipmentId, b.billingCurrency]));
+    const currencies = new Set<string>();
+    const foreign = jobs.filter((job) => {
+      const used = [
+        shownIn?.(job),
+        billingOf.get(job.shipmentId),
+        ...(buysOf.get(job.shipmentId) ?? []).flatMap((r) => [r.estCurrency, r.realCurrency]),
+        ...(sellsOf.get(job.shipmentId) ?? []).map((r) => r.currency),
+      ].filter((c): c is string => !!c && c !== "CZK");
+      for (const c of used) currencies.add(c);
+      return used.length > 0;
+    });
+    return { buysOf, sellsOf, billingOf, rates: await this.readRates(companyId, foreign, [...currencies]) };
+  }
+
   /** The rates of these jobs as their Costs Breakdown shows them, fixing none; a job that could not be read is left out, fx not answering throws. */
-  private async readRates(companyId: string, jobs: CustomerJobInput[], currencies: string[]): Promise<Map<string, CzkRates>> {
+  private async readRates(companyId: string, jobs: OperationsMoneyJobDates[], currencies: string[]): Promise<Map<string, CzkRates>> {
     if (!jobs.length) return new Map();
     // An open invoice holds the job's fixed rates where they are.
     const billed = await invoiceRepository.billedShipmentIds(jobs.map((j) => j.shipmentId), companyId);
@@ -84,11 +98,11 @@ class JobCostTotalsService {
         })),
         currencies,
       });
-      if (read.unreadable.length) log.warn("customer list money: job rates not readable", { count: read.unreadable.length });
+      if (read.unreadable.length) log.warn("list money: job rates not readable", { count: read.unreadable.length });
       return new Map(read.jobs.map((j) => [j.shipmentId, Object.fromEntries(j.rates.map((r) => [r.currency, r.rate]))]));
     } catch (err) {
       // Not as a job with no rate: an outage would read as "no ČNB rate for EUR" on every foreign-currency job.
-      log.warn(err, "customer list money: job rates not readable", { count: jobs.length });
+      log.warn(err, "list money: job rates not readable", { count: jobs.length });
       throw APIError.unavailable("The ČNB rates of the jobs could not be read just now: try again in a moment");
     }
   }

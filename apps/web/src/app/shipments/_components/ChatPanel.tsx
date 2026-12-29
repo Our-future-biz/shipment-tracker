@@ -23,6 +23,7 @@ import { mentionMatchesOf, rankByUse } from "../_lib/mentionOptions";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, HINT, ICON_BTN_GHOST, REF } from "@/styles/ui";
 import { leftAfterSending } from "../_lib/chatDraft";
+import { chatFileIds } from "../_lib/chatFiles";
 
 // An internal conversation, laid out like a messaging app: colleagues on the left with avatar,
 // name and time, own messages on the right in indigo with a read tick, files as cards under the
@@ -156,24 +157,32 @@ export const ChatPanel = ({ shipmentId }: { shipmentId: string }) => {
   const queryClient = useQueryClient();
   // Only then the server deletes a message's files with it: they are the shipment's documents, customs' approval and all.
   const filesGo = useCanManageDocuments();
-  const source = useMemo<ChatSource>(
-    () => ({
+  const source = useMemo<ChatSource>(() => {
+    // The files of a message that could not be sent, already in Documents: sent again, it takes those.
+    const uploaded = new Map<File, string>();
+    return {
       key: shipmentChatQuery(shipmentId).queryKey,
       list: shipmentChatQuery(shipmentId).queryFn,
       // Files are stored as ordinary shipment documents first, then tied to the message.
       // authorId is derived server-side from the authenticated user.
       send: async ({ message, files, mentionedUserIds }) => {
-        const attachmentIds: string[] = [];
-        for (const file of files) {
-          const { attachment } = await api.shipments.attachmentCreate(shipmentId, {
-            fileName: file.name,
-            fileSize: file.size,
-            fileType: file.type,
-            contentBase64: await fileToBase64(file),
-          });
-          attachmentIds.push(attachment.id);
-        }
-        return api.shipments.commentCreate(shipmentId, { message, attachmentIds, mentionedUserIds });
+        const attachmentIds = await chatFileIds(
+          files,
+          uploaded,
+          async (file) => {
+            const { attachment } = await api.shipments.attachmentCreate(shipmentId, {
+              fileName: file.name,
+              fileSize: file.size,
+              fileType: file.type,
+              contentBase64: await fileToBase64(file),
+            });
+            return attachment.id;
+          },
+          async () => (await api.shipments.attachmentList(shipmentId)).attachments.map((a) => a.id),
+        );
+        const sent = await api.shipments.commentCreate(shipmentId, { message, attachmentIds, mentionedUserIds });
+        files.forEach((file) => uploaded.delete(file));
+        return sent;
       },
       remove: (id) => api.shipments.commentDelete(shipmentId, id),
       filesQuestion: filesGo ? (sent) => messageFilesQuestion(queryClient, shipmentId, sent) : undefined,
@@ -190,9 +199,8 @@ export const ChatPanel = ({ shipmentId }: { shipmentId: string }) => {
         }
       },
       emptyText: "No messages yet — write the first update for this shipment.",
-    }),
-    [shipmentId, queryClient, filesGo],
-  );
+    };
+  }, [shipmentId, queryClient, filesGo]);
   return <ChatThread source={source} />;
 };
 

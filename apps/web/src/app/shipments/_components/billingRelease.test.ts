@@ -125,6 +125,12 @@ describe("what the job still lacks", () => {
     expect(bl("Road Freight")).toBe(false);
   });
 
+  it("names only the documents the job needs: no B/L or CMR of an air job, no customs document of Community goods", () => {
+    const docs = (shipment: Partial<BillingReleaseFacts["shipment"]>) => billingGaps({ ...bare, shipment: { ...bare.shipment, ...shipment } }).find((g) => g.startsWith("Documents missing"));
+    expect(docs({ freightMode: "Air Freight" })).toBe("Documents missing: Commercial Invoice, Packing list, Customs document");
+    expect(docs({ tradeDirection: "Domestic", customsProcedure: "C-Goods" })).toBe("Documents missing: Commercial Invoice, Packing list, CMR / POD");
+  });
+
   it("says nothing of a part not read, and names a job with no buying line at all", () => {
     const gaps = billingGaps({ ...bare, selling: null, buying: [], ticked: null });
     expect(gaps).toContain("No buying cost on the Costs tab");

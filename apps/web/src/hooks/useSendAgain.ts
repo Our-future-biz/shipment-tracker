@@ -12,6 +12,7 @@ import { refreshQuoteCopies } from "./useSalesQuotes";
 // "Not sent — Send again" (managers): updates to other services that failed for good, and the
 // action that sends them again. Trucking: a consignment's job updates, or those of the
 // consignments on a trip. Warehouse: a gate record's shipment updates and events for Trucking.
+// Shipments: a job's changes, or its deletion, the other modules missed.
 // Customer Database: the changes of a company and its contacts the services copying names missed.
 
 /** A consignment's (or a trip's) failed job updates; only fetched for managers. */
@@ -32,6 +33,23 @@ export function useTruckingUnsent(about: { consignmentId?: string; tripId?: stri
     },
   });
   return { updates: query.data?.updates ?? [], sendAgain };
+}
+
+/** What shipments could not pass on to Trucking, the warehouse and Invoicing: one shipment's, or the company's. */
+export function useShipmentsUnsent(shipmentId: string | undefined, manager: boolean) {
+  const queryClient = useQueryClient();
+  const all = ["shipments-unsent"] as const;
+  const query = useQuery({
+    queryKey: [...all, shipmentId ?? ""],
+    queryFn: () => api.shipments.shipmentsUnsent({ shipmentId }),
+    enabled: manager,
+  });
+  const sendAgain = useMutation({
+    mutationFn: (id: string) => api.shipments.shipmentSendAgain(id),
+    // Refused as nothing failed (another manager was first): read again too.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: all }),
+  });
+  return { unsent: query.data?.unsent ?? [], sendAgain };
 }
 
 /** A gate record's failed shipment updates and gate events; only fetched for managers. */

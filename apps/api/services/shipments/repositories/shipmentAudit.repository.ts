@@ -37,6 +37,24 @@ class ShipmentAuditRepository {
     await tx.insert(shipmentAuditTable).values(data);
   }
 
+  /**
+   * Lines another service tells at least once, each under an id of its own: one written already is left. Nothing is
+   * written on a shipment the company does not have.
+   */
+  async createWithIds(companyId: string, shipmentId: string, lines: readonly (Omit<NewShipmentAuditRecord, "id" | "companyId" | "shipmentId"> & { id: string })[]): Promise<void> {
+    if (lines.length === 0) return;
+    const [shipment] = await db
+      .select({ id: shipmentTable.id })
+      .from(shipmentTable)
+      .where(and(eq(shipmentTable.id, shipmentId), eq(shipmentTable.companyId, companyId)))
+      .limit(1);
+    if (!shipment) return;
+    await db
+      .insert(shipmentAuditTable)
+      .values(lines.map((line) => ({ ...line, companyId, shipmentId })))
+      .onConflictDoNothing({ target: shipmentAuditTable.id });
+  }
+
   /** A shipment's changes of the given fields, newest first. */
   async listByShipmentId(shipmentId: string, companyId: string, fields: readonly string[], limit: number): Promise<ShipmentAuditRecord[]> {
     return db

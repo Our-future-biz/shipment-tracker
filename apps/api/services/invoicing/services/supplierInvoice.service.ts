@@ -1165,6 +1165,25 @@ class SupplierInvoiceService {
   }
 
   /**
+   * Of these open claims on costs of a job, tied to no invoice: those whose number is that of an unpaid supplier invoice
+   * of the job or of its Master Job, with that invoice - they hold its payment (claimsOf, as markPaid reads it).
+   */
+  async claimedByNumber(companyId: string, shipmentId: string, masterJobId: string | null, claims: { id: string; invoiceNumber: string; createdAt: string }[]): Promise<{ claimId: string; supplierInvoiceId: string }[]> {
+    if (!isUuid(shipmentId) || !claims.length) return [];
+    const [own, onMaster] = await Promise.all([this.invoicesOfShipment(companyId, shipmentId), masterJobId && isUuid(masterJobId) ? repo.idsOnMasterJob(companyId, masterJobId) : []]);
+    const shared = await Promise.all(onMaster.filter((id) => !own.some((h) => h.id === id)).map((id) => repo.byId(companyId, id)));
+    const unpaid = [...own, ...shared].filter((h): h is SupplierInvoiceRecord => !!h && h.status !== "refused" && !h.paidOn);
+    if (!unpaid.length) return [];
+    const earlier = await repo.earlierNumbers(companyId, unpaid.map((h) => h.id));
+    const asked = claims.map((c) => ({ ...c, shipmentId, supplierInvoiceId: null, status: "open" }));
+    const held = new Map<string, string>();
+    for (const h of unpaid) {
+      for (const c of claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds: [shipmentId], earlierNumbers: earlier.get(h.id) }, asked)) if (!held.has(c.id)) held.set(c.id, h.id);
+    }
+    return [...held].map(([claimId, supplierInvoiceId]) => ({ claimId, supplierInvoiceId }));
+  }
+
+  /**
    * The numbers of the supplier invoices marked paid, and of those approved and not paid yet, that bill a line of this
    * job. The job can't be deleted while one does (shipments asks before a delete): a paid invoice's lines stay as
    * paid, and an approved one is about to be paid as it was approved (owner's decision, 24 Dec 2026).

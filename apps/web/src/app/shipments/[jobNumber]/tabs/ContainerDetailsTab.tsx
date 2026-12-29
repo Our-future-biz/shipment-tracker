@@ -8,6 +8,7 @@ import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
 import { SHIPMENT_WRITE_KEY, type ShipmentItem } from "@/hooks/useShipments";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
+import { useNumberTyping } from "@/hooks/useNumberTyping";
 import { useIsMutating } from "@tanstack/react-query";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { SearchSelect } from "@/components/SearchSelect";
@@ -24,7 +25,6 @@ import {
   fmtNum,
   type ContainerLine,
   PACK_TYPE_OPTIONS,
-  numberInput,
   settledGrossWeight,
   figureRead,
   figureReadKey,
@@ -96,16 +96,39 @@ export function containersTyped(rows: ContainerLine[], base: ContainerLine[]): b
 }
 
 /**
- * The list a save sends. A container number not finished yet holds back only itself: its row goes with the
- * number it had in the containers the page knows (`base`), and a new row waits until its number is finished.
+ * What is wrong with each row's container number, by the row: it is not finished, or another row has it too (a master
+ * job refuses that as well, SH31-1636). Of two alike the row that had it in the containers the page knows (`base`) is
+ * right, else the first; a job saved with one twice keeps both.
+ */
+export function numberProblems(rows: ContainerLine[], base: ContainerLine[]): Map<ContainerLine, string> {
+  const known = new Map(base.map((c) => [c.id, normalizeContainerNumber(c.containerNumber)]));
+  const hadIt = (r: ContainerLine) => known.get(r.id) === normalizeContainerNumber(r.containerNumber);
+  const taken = new Set(rows.filter(hadIt).map((r) => normalizeContainerNumber(r.containerNumber)));
+  const problems = new Map<ContainerLine, string>();
+  for (const r of rows) {
+    const number = normalizeContainerNumber(r.containerNumber);
+    if (!isValidContainerNumber(number)) {
+      problems.set(r, `Container number "${number}" is not valid — it must be 4 letters and 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`);
+    } else if (number && !hadIt(r)) {
+      if (taken.has(number)) problems.set(r, `Container ${number} is listed twice`);
+      taken.add(number);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The list a save sends. A container number not finished yet, or one another row has, holds back only itself: its row
+ * goes with the number it had in the containers the page knows (`base`), and a new row waits until its number is right.
  * It used to hold back the whole list, so a seal typed in another row looked saved and was lost.
  * A saved row stays in the list even when emptied, so clearing a number never deletes the container (and its
  * cargo); only a row never saved and never typed into is left out.
  */
 export function containersToSave(rows: ContainerLine[], base: ContainerLine[], savedIds: ReadonlySet<string | undefined>): ContainerLine[] {
   const known = new Map(base.map((c) => [c.id, c]));
+  const problems = numberProblems(rows, base);
   return rows.flatMap((r) => {
-    if (isValidContainerNumber(r.containerNumber)) return !isBlankContainer(r) || savedIds.has(r.id) ? [r] : [];
+    if (!problems.has(r)) return !isBlankContainer(r) || savedIds.has(r.id) ? [r] : [];
     const was = known.get(r.id);
     return was ? [{ ...r, containerNumber: was.containerNumber }] : [];
   });
@@ -195,7 +218,7 @@ export function ContainerDetailsTab({
   // here that was not part of that save keeps what was typed into it and stays open.
   const resync = (force: boolean, refusedIds?: Set<string | undefined>) => {
     const local = rowsRef.current;
-    const typing = editingRef.current.size > 0 || local.some((r) => !isValidContainerNumber(r.containerNumber));
+    const typing = editingRef.current.size > 0 || numberProblems(local, baseContainers.current).size > 0;
     const saved = shipmentRef.current.containers ?? [];
     const redraw = force || !typing;
     baseContainers.current = heldContainers(baseContainers.current, saved, { redraw });
@@ -272,20 +295,20 @@ export function ContainerDetailsTab({
     }
     typedVolumes.current.clear();
   };
+  const typing = useNumberTyping();
   const persist = () => {
+    typing.left();
     settleWeights();
     sayVolumes();
     save(rowsRef.current);
   };
-  const sayInvalid = (typed: string) =>
-    messageApi.error(`Container number "${typed}" is not valid — it must be 4 letters and 7 digits, e.g. ${CONTAINER_NUMBER_EXAMPLE}`);
   // The browser's Back with a number not finished: the rest is saved and the number is said, as leaving its field would.
   useKeepTyped(
     () => containersTyped(rowsRef.current, baseContainers.current),
     () => {
-      const unfinished = rowsRef.current.find((r) => !isValidContainerNumber(r.containerNumber));
+      const [problem] = numberProblems(rowsRef.current, baseContainers.current).values();
       persist();
-      if (unfinished) sayInvalid(unfinished.containerNumber);
+      if (problem) messageApi.error(problem);
     },
   );
   const patch = (i: number, p: Partial<ContainerLine>) => {
@@ -295,15 +318,15 @@ export function ContainerDetailsTab({
     setRows((r) => r.map((c, j) => (j === i ? { ...c, ...p } : c)));
   };
   // On blur, collapse the container number to its canonical form (no spaces/hyphens, uppercase).
-  // A number that is not 4 letters + 7 digits is kept in the row but never saved.
+  // A number that is not 4 letters + 7 digits, or is another row's too, is kept in the row but never saved.
   const normalizeContainerAt = (i: number) => {
     const next = rowsRef.current.map((r, j) =>
       j === i ? { ...r, containerNumber: normalizeContainerNumber(r.containerNumber) } : r,
     );
     setRows(next);
-    const typed = next[i]?.containerNumber ?? "";
-    if (!isValidContainerNumber(typed)) {
-      sayInvalid(typed);
+    const problem = numberProblems(next, baseContainers.current).get(next[i]!);
+    if (problem) {
+      messageApi.error(problem);
       return;
     }
     save(next);
@@ -330,12 +353,16 @@ export function ContainerDetailsTab({
   };
   // Deleting the last remaining row just clears it (reference-UI behavior); the
   // backend cascades the removed container's cargo lines.
-  // While another row holds an unfinished number the delete waits until it is finished or cleared.
+  // While another row holds an unfinished number, or one listed twice, the delete waits until it is put right or cleared.
   const remove = (i: number) => {
     const filtered = rowsRef.current.filter((_, j) => j !== i);
-    const bad = filtered.find((r) => !isValidContainerNumber(r.containerNumber));
+    const [bad] = numberProblems(filtered, baseContainers.current).keys();
     if (bad) {
-      messageApi.error(`Finish or clear container number "${bad.containerNumber}" first — it must be 4 letters and 7 digits`);
+      messageApi.error(
+        isValidContainerNumber(bad.containerNumber)
+          ? `Container ${normalizeContainerNumber(bad.containerNumber)} is listed twice — change or clear it first`
+          : `Finish or clear container number "${bad.containerNumber}" first — it must be 4 letters and 7 digits`,
+      );
       return;
     }
     const next = filtered.length > 0 ? filtered : [emptyContainer()];
@@ -344,8 +371,9 @@ export function ContainerDetailsTab({
     save(filtered);
   };
 
+  const wrongNumbers = numberProblems(rows, baseContainers.current);
   const isEditing = (i: number) =>
-    !readOnly && (editing.has(i) || !(rows[i]?.containerNumber ?? "").trim() || !isValidContainerNumber(rows[i]?.containerNumber));
+    !readOnly && (editing.has(i) || !(rows[i]?.containerNumber ?? "").trim() || wrongNumbers.has(rows[i]!));
   const closeRow = (i: number) =>
     setEditing((e) => {
       if (!e.has(i)) return e;
@@ -496,13 +524,13 @@ export function ContainerDetailsTab({
                   onKeyDown={onRowKeyDown(i)}
                 >
                   <Tooltip
-                    title={!isValidContainerNumber(c.containerNumber) ? CONTAINER_NUMBER_HINT : !containerCheckDigitOk(c.containerNumber) ? CHECK_DIGIT_HINT : ""}
-                    open={isValidContainerNumber(c.containerNumber) && containerCheckDigitOk(c.containerNumber) ? false : undefined}
+                    title={!isValidContainerNumber(c.containerNumber) ? CONTAINER_NUMBER_HINT : (wrongNumbers.get(c) ?? (!containerCheckDigitOk(c.containerNumber) ? CHECK_DIGIT_HINT : ""))}
+                    open={!wrongNumbers.has(c) && containerCheckDigitOk(c.containerNumber) ? false : undefined}
                   >
                     <Input
                       ref={setInputRef(`${i}:containerNumber`)}
                       size="small"
-                      status={!isValidContainerNumber(c.containerNumber) ? "error" : !containerCheckDigitOk(c.containerNumber) ? "warning" : undefined}
+                      status={wrongNumbers.has(c) ? "error" : !containerCheckDigitOk(c.containerNumber) ? "warning" : undefined}
                       value={c.containerNumber}
                       placeholder={CONTAINER_NUMBER_EXAMPLE}
                       onChange={(e) => setContainerNumber(i, e.target.value)}
@@ -545,7 +573,7 @@ export function ContainerDetailsTab({
                     className="text-center"
                     value={c.packages}
                     inputMode="numeric"
-                    onChange={(e) => patch(i, { packages: numberInput(e.target.value, false) })}
+                    onChange={(e) => patch(i, { packages: typing.read(`${rowKey(c)}|packages`, c.packages, e.target.value, false) })}
                     onBlur={persist}
                   />
                   {/* Picked from the list only (typing filters it); free text is not taken. Its empty box says "Select...": a grey "Pallet(s)" looked picked but saved nothing (user council O22). */}
@@ -572,7 +600,7 @@ export function ContainerDetailsTab({
                     inputMode="decimal"
                     onChange={(e) => {
                       if (!typedWeights.current.has(c.id)) typedWeights.current.set(c.id, c.grossWeight);
-                      patch(i, { grossWeight: numberInput(e.target.value) });
+                      patch(i, { grossWeight: typing.read(`${rowKey(c)}|grossWeight`, c.grossWeight, e.target.value) });
                     }}
                     onBlur={persist}
                   />
@@ -584,7 +612,7 @@ export function ContainerDetailsTab({
                     inputMode="decimal"
                     onChange={(e) => {
                       if (!typedVolumes.current.has(c.id)) typedVolumes.current.set(c.id, c.volume);
-                      patch(i, { volume: numberInput(e.target.value) });
+                      patch(i, { volume: typing.read(`${rowKey(c)}|volume`, c.volume, e.target.value) });
                     }}
                     onBlur={persist}
                   />

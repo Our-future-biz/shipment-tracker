@@ -67,6 +67,9 @@ import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { CustomerCell } from "./CustomerCell";
 import { PersonCell } from "./PersonCell";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
+import { useShipmentListMoney } from "@/hooks/useShipmentListMoney";
+import { LoadFailed } from "@/components/LoadFailed";
+import { isMoneyColumn, moneyText, NOT_SHOWN_WHY } from "@/app/shipments/_lib/listMoney";
 import { CancelReasonDialog } from "./CancelReasonDialog";
 import { asksCancelReason, cancelOffered, cancelUpdate } from "./cancelReason";
 import { asksBillingRelease } from "./billingRelease";
@@ -541,6 +544,11 @@ export const ShipmentsTable = ({
 
   // The company's users' names: Handled By and Holiday Cover are filtered and exported by them (S21-061).
   const peopleNames = usePeopleNames();
+  // The money columns are the Costs Breakdown's, read in one batch for the list, only while one is shown or filtered on.
+  const listedIds = useMemo(() => shipments.map((s) => s.id), [shipments]);
+  const filtersMoney = activeFilters.some((f) => isMoneyColumn(f.key));
+  const showsMoney = visible.some(isMoneyColumn);
+  const { moneyOf, moneyFor, isLoading: moneyLoading, loadError: moneyError, reload: reloadMoney } = useShipmentListMoney(listedIds, showsMoney || filtersMoney);
   // Search and the status bucket are applied server-side (see ShipmentsView), so only the
   // per-column filters are refined here, over the rows the server returned.
   const filtered = useMemo(() => {
@@ -552,8 +560,8 @@ export const ShipmentsTable = ({
         ? shipments.filter((s) => (getFieldValue(s, quickColumn) || quickDefault) === quick)
         : shipments;
     if (activeFilters.length === 0) return quickRows;
-    return quickRows.filter((s) => activeFilters.every((f) => passesFilter(s, f, peopleNames)));
-  }, [shipments, activeFilters, quickColumn, quick, peopleNames]);
+    return quickRows.filter((s) => activeFilters.every((f) => passesFilter(s, f, peopleNames, moneyOf)));
+  }, [shipments, activeFilters, quickColumn, quick, peopleNames, moneyOf]);
 
   // Precompute per-row data + whole-row conditional tint once (used by every cell).
   const rowInfo = useMemo(() => {
@@ -602,6 +610,20 @@ export const ShipmentsTable = ({
       render: (_: unknown, record: ShipmentItem) => {
         const info = rowInfo.get(record.id);
         const val = getFieldValue(record, col.key);
+        // The Costs Breakdown's figures, as the shipment's Quote card has them; they are changed there.
+        if (isMoneyColumn(col.key)) {
+          const m = moneyOf(record.id);
+          const text = moneyText(m, col.key);
+          if (!text) {
+            const why = m.state === "loading" ? "Loading the costs…" : m.state === "failed" ? "The costs could not be loaded" : "No costs entered on Costs Breakdown";
+            return <span className={EMPTY} title={why}>{m.state === "loading" ? "…" : "\u2014"}</span>;
+          }
+          return (
+            <FadeText className={m.state === "known" ? "text-slate-700 tabular-nums" : EMPTY} title={m.state === "hidden" ? NOT_SHOWN_WHY : undefined}>
+              {text}
+            </FadeText>
+          );
+        }
         const cellStyle = getCellConditionalStyle(col.key, colourValue(record, col.key), info?.rowData ?? {});
         const textStyle: React.CSSProperties | undefined = cellStyle
           ? { color: cellStyle.color, fontWeight: cellStyle.fontWeight }
@@ -917,7 +939,7 @@ export const ShipmentsTable = ({
     // Each titled column's width can be dragged (not the icon columns). The table is drawn fixed-layout: a dragged
     // column's title still wraps and its cells keep their own look (review of system-22).
     return resizableColumns(cols, { widthOf, resizeProps }, { fixedLayout: true });
-  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, updateField, updateShipment, message, unreadBy, detailHref, listQuery, widthOf, resizeProps, keepPlaceOnOpen, narrow]);
+  }, [user, canChangeOffice, visible, leadColumn, viewReadonly, rowInfo, updateField, updateShipment, message, unreadBy, detailHref, listQuery, widthOf, resizeProps, keepPlaceOnOpen, narrow, moneyOf]);
 
   // The table as wide as its columns' widths together (the dragged ones included), drawn with a fixed
   // layout: each column keeps its width instead of growing with a long customer or port, so the default
@@ -950,7 +972,7 @@ export const ShipmentsTable = ({
     setExporting(true);
     try {
       const { rows, gone, missing } = await rowsToExport(selectedKeys, shipments, readShipment);
-      if (rows.length) exportCsv(rows);
+      if (rows.length && !(await exportCsv(rows))) return;
       // Say so rather than leave a ticked shipment out without a word (SHP-0138).
       if (gone.length > 0) {
         setSelectedKeys((keys) => keys.filter((key) => !gone.includes(String(key))));
@@ -965,7 +987,27 @@ export const ShipmentsTable = ({
 
   const capped = !!cap && cap.total > cap.shown;
   // The shared writer: same encoding, and cells that would run as a spreadsheet formula are escaped.
-  const exportCsv = (rows: ShipmentItem[]) => downloadCsv(csvFileName(viewKey, businessToday()), csvRows(rows, visible, peopleNames));
+  // Its money columns are read first where the list does not have them; a file without them would pass for "no costs", so
+  // then there is none. Answers whether there is a file.
+  const exportCsv = async (rows: ShipmentItem[]): Promise<boolean> => {
+    try {
+      const money = showsMoney ? await moneyFor(rows.map((s) => s.id)) : moneyOf;
+      downloadCsv(csvFileName(viewKey, businessToday()), csvRows(rows, visible, peopleNames, money));
+      return true;
+    } catch (e) {
+      toast.error(`Could not export: the costs of the shipments could not be loaded - ${apiErrorMessage(e)}`);
+      return false;
+    }
+  };
+  const exportListed = async () => {
+    // Filtered by a figure not read yet, the list is empty and so would the file be.
+    if (filtersMoney && (moneyLoading || moneyError)) {
+      toast.warning(`Nothing exported: ${moneyLoading ? "the costs the list is filtered by are still loading" : "the costs the list is filtered by could not be loaded"}`);
+      return;
+    }
+    if (!(await exportCsv(filtered))) return;
+    if (capped) toast.info(`The file holds ${filtered.length.toLocaleString("en-US")} of the newest ${cap.shown.toLocaleString("en-US")} shipments. Older ones are not in it.`);
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -1152,7 +1194,7 @@ export const ShipmentsTable = ({
                                 onChange={(val) => updateFilter(i, { value: val ?? "" })}
                                 // Load Type also offers Single Shipment (an air Full Load, as its cell reads); Service
                                 // Name also the values typed before it was a list, as the cells show them.
-                                options={gridFilterOptions(f.key, () => shipments.map((s) => cellText(s, f.key, peopleNames))).map((o) => ({ value: o, label: o }))}
+                                options={gridFilterOptions(f.key, () => shipments.map((s) => cellText(s, f.key, peopleNames, moneyOf))).map((o) => ({ value: o, label: o }))}
                                 optionFilterProp="label"
                                 size="small"
                                 className="w-full"
@@ -1213,10 +1255,7 @@ export const ShipmentsTable = ({
             onResetColumns={resetColumns}
           />
           <button
-            onClick={() => {
-              exportCsv(filtered);
-              if (capped) toast.info(`The file holds ${filtered.length.toLocaleString("en-US")} of the newest ${cap.shown.toLocaleString("en-US")} shipments. Older ones are not in it.`);
-            }}
+            onClick={() => void exportListed()}
             title={capped ? "Export the shipments listed here (visible columns) to CSV; older ones, not listed, are left out" : "Export the filtered shipments (visible columns) to CSV"}
             className={BTN}
           >
@@ -1259,6 +1298,7 @@ export const ShipmentsTable = ({
         </NewDefaultColumnsNotice>
       )}
       {notice}
+      {moneyError && <LoadFailed what="the costs of the shipments" error={moneyError} onRetry={reloadMoney} />}
       {cap && (
         <ListCapNotice
           shown={cap.shown}
@@ -1281,7 +1321,7 @@ export const ShipmentsTable = ({
               dataSource={paged}
               columns={columns}
               rowKey="id"
-              loading={isLoading}
+              loading={isLoading || (filtersMoney && moneyLoading)}
               size="small"
               components={{ header: { cell: DraggableHeaderCell } }}
               pagination={false}

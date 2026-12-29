@@ -45,6 +45,41 @@ describe("the Costs tab's filled-in amounts", () => {
   });
 });
 
+// A failed read said "No buying costs yet - add the first one" with totals of 0.00 (fault 16).
+describe("costs that could not be read", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+
+  it("are said so with Retry in both tables, and offer no first row", () => {
+    const tab = read("CostsTab.tsx");
+    expect(tab.match(/<LoadFailed what="the costs" error=\{costsUnread\.error\} onRetry=\{costsUnread\.retry\}/g)).toHaveLength(2);
+    expect(tab).toMatch(/!buyRows\.length && !costsLoading && !costsUnread &&/);
+    expect(tab).toMatch(/!sellRows\.length && !costsLoading && !costsUnread &&/);
+  });
+
+  it("take no new lines and show no 0.00 totals", () => {
+    const tab = read("CostsTab.tsx");
+    expect(tab.match(/disabled=\{[^}\n]*!!costsUnread\}/g)).toHaveLength(4);
+    expect(tab).toMatch(/costsUnread \? [^\n]+ : money\(t\.estTotal\)/);
+    expect(tab).toMatch(/costsUnread \? [^\n]+ : money\(t\.sellTotal\)/);
+  });
+
+  it("read before stay on screen, and the Quote card says it too", () => {
+    expect(read("useCostsData.ts")).toMatch(/isError && !data \?/);
+    expect(read("../ShipmentDetailContent.tsx")).toContain('costs.costsUnread ? "The costs could not be loaded"');
+  });
+});
+
+// "1,250" was saved as 1250 in the amount boxes, unasked, while the quantity boxes refused it (fault 21).
+describe("the Costs tab's figures that can be read both ways", () => {
+  it("are held in every quantity and amount box", () => {
+    const tab = readFileSync(join(__dirname, "CostsTab.tsx"), "utf8");
+    const boxes = tab.match(/<(RealCostInput|AmountInput)\b[^]*?onSave=/g) ?? [];
+    expect(boxes).toHaveLength(6);
+    for (const box of boxes) expect(box).toContain("onHold={holdFigure}");
+    expect(readFileSync(join(__dirname, "SoldAtCostAmount.tsx"), "utf8")).toMatch(/const leave = \(\) => \{\s*const twoWays = ambiguousFigure\(text\);/);
+  });
+});
+
 // SH30-1668: a reference typed and left with Cancel was still in the field the next time.
 describe("the Copy from quote dialog", () => {
   it("opens with the shipment's own quote, or empty", () => {

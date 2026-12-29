@@ -1,12 +1,13 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing, trucking, warehouse } from "~encore/clients";
+import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
 import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
 import { actingAuthNow } from "../../../lib/outbox/shipmentUpdateAs";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
-import { customerChanges, jobNumberChanges, parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
+import { changesToNow, customerChanges, jobNumberChanges, parseShipmentChanges, pushesOwed } from "../../../lib/shipmentPush";
 import type { Tx } from "../db/db";
 
 // A person's change of a shipment, sent to Trucking's jobs and the gate records of the shipment
@@ -101,7 +102,10 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
       if (customer) await invoicing._internalShipmentBillingStart({ shipmentId: row.shipmentId, previousCustomerId: customer.from || null }, { authData });
       return;
     }
-    const req = { shipmentId: row.shipmentId, changes: parseShipmentChanges(row.changes) };
+    // The shipment's values of now, not of when the row was written; one deleted since is told as it was.
+    const shipment = await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId);
+    const owed = parseShipmentChanges(row.changes);
+    const req = { shipmentId: row.shipmentId, changes: shipment ? changesToNow(owed, { ...shipment }) : owed };
     const { kept } = row.target === "trucking" ? await trucking._internalShipmentChanged(req, { authData }) : await warehouse._internalShipmentChanged(req, { authData });
     if (kept.length) log.info("shipments: a change was kept out where the other side holds its own", { outboxId: row.id, shipmentId: row.shipmentId, target: row.target, kept });
   },

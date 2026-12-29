@@ -36,4 +36,18 @@ describe("the second click of a double-click on a dialog's button", () => {
     under(sent(2));
     expect(under.mock.calls.map(([kept]) => kept)).toEqual([true, false, false]);
   });
+
+  it("is kept back also as a click of its own where the dialog moves to its next step; a key is not", () => {
+    vi.useFakeTimers();
+    const target = new EventTarget();
+    swallowSecondClick(target as unknown as Window, { everyClick: true });
+    const kept = (detail: number) => {
+      const e = click(detail);
+      target.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect([kept(1), kept(2), kept(0)]).toEqual([true, true, false]);
+    vi.advanceTimersByTime(501);
+    expect(kept(1)).toBe(false);
+  });
 });

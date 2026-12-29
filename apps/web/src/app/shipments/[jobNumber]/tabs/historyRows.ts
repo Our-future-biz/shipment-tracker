@@ -209,6 +209,18 @@ function listText(rows: readonly unknown[], note: (i: number) => string = () => 
   return lines.length > 1 ? lines.map((l, i) => `${i + 1}. ${l}`).join("\n") : (lines[0] ?? "none");
 }
 
+/**
+ * What the cell shows of a list: the lines `other` (the other side of the change) does not have, by their numbers - the
+ * cell has room for two, and the changed line of twelve was not among them (SH31-1375). Any other text, or a list with
+ * nothing of its own, as it is.
+ */
+export function changedLines(value: string, other: string): string {
+  const lines = value.split("\n");
+  if (lines.length < 2 || !lines.every((l, i) => l.startsWith(`${i + 1}. `))) return value;
+  const others = new Set(other.split("\n"));
+  return lines.filter((l) => !others.has(l)).join("\n") || value;
+}
+
 /** A list or record the history kept as JSON, a line per row; null when it is not one. */
 function recordValue(v: string): string | null {
   const parsed = parsedRecord(v);
@@ -289,7 +301,7 @@ export interface HistoryRow {
   label: string;
   from: string;
   to: string;
-  /** A value was cut at 2,000 characters. */
+  /** A value was too long and is cut. */
   cut: boolean;
   who: string;
   whoHint: string;

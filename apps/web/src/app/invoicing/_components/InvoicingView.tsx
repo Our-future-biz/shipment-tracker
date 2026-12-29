@@ -225,9 +225,10 @@ function QuoteDifference({ cmp, jobProfit, quoteRef, currency, estimatesLeftOut 
  * Report compares the same quote).
  */
 function QuoteProfitFacts({ shipment }: ShipmentProps) {
-  const { data, billingCur, rates, ratesLoading, ratesError, totals: t } = useCostsData(shipment);
+  const { data, costsUnread, billingCur, rates, ratesLoading, ratesError, totals: t } = useCostsData(shipment);
   const jobTotals = jobTotalsState({
     costsLoaded: !!data,
+    costsFailed: !!costsUnread,
     ratesLoading,
     ratesError,
     missingCurrencies: t.missingCurrencies,
@@ -292,18 +293,19 @@ function QuoteProfitFacts({ shipment }: ShipmentProps) {
 
 /** The job's Buying / Selling / Profit (the Costs Breakdown totals), shown on every tab. */
 function CostsTotals({ shipment }: ShipmentProps) {
-  const { data, billingCur, ratesLoading, ratesError, totals: t } = useCostsData(shipment);
+  const { data, costsUnread, billingCur, ratesLoading, ratesError, totals: t } = useCostsData(shipment);
   // "…" while the rows or the rates they need are on the way, or when those rates could not be loaded:
   // never 0.00 or a part of the totals as if it were all of them.
   const state = jobTotalsState({
     costsLoaded: !!data,
+    costsFailed: !!costsUnread,
     ratesLoading,
     ratesError,
     missingCurrencies: t.missingCurrencies,
     unconvertibleRowCount: t.unconvertibleRowCount,
   });
   const shown = state.kind === "ready";
-  const figure = (v: number) => (shown ? money(v) : "…");
+  const figure = (v: number) => (shown ? money(v) : state.kind === "no-costs" ? "—" : "…");
   const profit = t.sellTotal - t.buyTotal;
   return (
     // one block that does not squeeze; its parts wrap only if it is wider than the whole row
@@ -317,6 +319,11 @@ function CostsTotals({ shipment }: ShipmentProps) {
         </strong>
       </span>
       <span className="text-slate-500">{billingCur}</span>
+      {state.kind === "no-costs" && costsUnread && (
+        <button type="button" onClick={costsUnread.retry} title={costsUnread.error} className="inline-flex items-center gap-1 bg-transparent border-0 p-0 cursor-pointer text-danger underline">
+          <WarningOutlined aria-hidden /> costs not loaded: retry
+        </button>
+      )}
       {state.kind === "no-rates" && (
         <Tooltip title="The job's exchange rates could not be loaded, so its rows in other currencies cannot be added up. Reload the page to try again.">
           <span className="inline-flex items-center gap-1 text-danger">

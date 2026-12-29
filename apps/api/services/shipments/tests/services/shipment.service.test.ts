@@ -594,6 +594,17 @@ describe("create from a quote", () => {
     expect(repository.createFromQuote).not.toHaveBeenCalled();
   });
 
+  it("refuses values read from an older version of the quote before anything is written, and takes those of the stored one", async () => {
+    salesQuoteGet.mockResolvedValue(quote({ dataVersion: 4 }));
+    await expect(fromQuote({ expectedQuoteDataVersion: 3 })).rejects.toMatchObject({ code: "aborted", message: `${REF} was changed since you picked it` });
+    expect(repository.createFromQuote).not.toHaveBeenCalled();
+    expect(links.syncReference).not.toHaveBeenCalled();
+    expect(importQuote).not.toHaveBeenCalled();
+    await fromQuote({ expectedQuoteDataVersion: 4 });
+    expect(repository.createFromQuote).toHaveBeenCalledTimes(1);
+    expect(repository.createFromQuote.mock.calls[0]![2]).not.toHaveProperty("expectedQuoteDataVersion");
+  });
+
   it("creates the shipment from an open or expired quote, and tells the quote it was created from it, which makes it Won", async () => {
     for (const over of [{ status: "draft" }, { status: "quoted" }, { status: "revised" }, { status: "quoted", effectiveStatus: "expired" }]) {
       salesQuoteGet.mockResolvedValueOnce(quote(over));
@@ -1377,6 +1388,12 @@ describe("what a change is worth on the Tracking tab", () => {
     expect(vi.mocked(shipmentTaskRepository.upsert)).toHaveBeenCalledWith(SHIPMENT, COMPANY, "imp_billed", true, USER, TX);
   });
 
+  it("takes the Cargo shipped tick back when the ATD is cleared", async () => {
+    stored.set(SHIPMENT, row({ tradeDirection: "Import", freightMode: "Sea Freight", invoicingStatus: "Not Invoiced", actualDeparture: "2026-11-07" }));
+    await update({ actualDeparture: null }, "admin");
+    expect(vi.mocked(shipmentTaskRepository.reopen)).toHaveBeenCalledWith(SHIPMENT, COMPANY, "imp_cargo_shipped", TX);
+  });
+
   it("takes the Billed tick back when the job no longer reads Invoiced", async () => {
     stored.set(SHIPMENT, row({ invoicingStatus: "Invoiced" }));
     await update({ invoicingStatus: "Not Invoiced" });
@@ -2029,6 +2046,23 @@ describe("softDelete", () => {
     expect(vi.mocked(invoicing._internalPaidSupplierInvoices)).toHaveBeenCalledWith({ shipmentId: SHIPMENT });
     expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
     expect(deliverShipmentEvents).not.toHaveBeenCalled();
+  });
+
+  // Like the cancel (system-31 fault 59): a loaded consignment was left with no job to bill.
+  it("refuses while Trucking has a consignment of the job in work, and deletes when none is or Trucking can't be asked", async () => {
+    const consignment = { ref: "TCZ2026000048", customerId: "c-alfa", customerName: "Alfa" };
+    const asked = vi.mocked(trucking._internalTruckingJobConsignments);
+    stored.set(SHIPMENT, row());
+    asked.mockResolvedValue({ consignments: [{ ...consignment, delivered: false }] });
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Cancel consignment TCZ2026000048 in Trucking first: it is still in work on this job",
+    });
+    expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
+    asked.mockResolvedValue({ consignments: [{ ...consignment, delivered: true }] });
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).resolves.toBeUndefined();
+    asked.mockRejectedValue(new Error("down"));
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).resolves.toBeUndefined();
   });
 
   it("refuses a shipment whose costs are on an approved supplier invoice (owner's decision, 24 Dec 2026)", async () => {
@@ -2968,8 +3002,8 @@ describe("the detail rows of one write", () => {
   it("give a cargo line the id its new container got when the id the client made for it was taken", async () => {
     const CLIENT = "0b8e1d2c-0000-4000-8000-0000000000cc";
     vi.mocked(containerRepository.syncForShipment).mockResolvedValue(new Map([[CLIENT, A]]));
-    vi.mocked(containerRepository.listByShipmentId).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([one, { ...one, id: B }] as never);
-    await update({ containers: [{ ...one, id: CLIENT }, { ...one, id: B }], cargoDimensions: [dim(CLIENT), dim(B)] });
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValue([one, { ...one, id: B, containerNumber: "TGHU2205539" }] as never);
+    await update({ containers: [{ ...one, id: CLIENT }, { ...one, id: B, containerNumber: "TGHU2205539" }], cargoDimensions: [dim(CLIENT), dim(B)] });
     expect(vi.mocked(cargoDimensionRepository.replaceForShipment).mock.calls[0]![2]).toMatchObject([dim(A), dim(B)]);
   });
 });
@@ -4416,6 +4450,28 @@ describe("a container number the container already has", () => {
     await expect(shipmentService.update(SHIPMENT, COMPANY, { containers: [box("TBA"), box("XYZ", "0b8e1d2c-0000-4000-8000-00000000000d")] } as never, USER, "manager")).rejects.toMatchObject({
       message: expect.stringContaining('"XYZ"'),
     });
+  });
+});
+
+// SH31-1636: the same container could be on a job twice, its TEU counted twice; a master job refuses it.
+describe("a container number listed twice", () => {
+  const box = (id: string, sealNumber = "") => ({ id: `0b8e1d2c-0000-4000-8000-00000000000${id}`, containerNumber: "MSKU1234565", sealNumber, type: "40' HC", teu: "2", packages: "", packageType: "", grossWeight: "", volume: "" });
+  const save = (...containers: ReturnType<typeof box>[]) => shipmentService.update(SHIPMENT, COMPANY, { containers } as never, USER, "manager");
+  const twice = { code: "invalid_argument", message: "Container MSKU1234565 is listed twice" };
+
+  beforeEach(() => stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "" })));
+
+  it("is refused on a save and on a new shipment", async () => {
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([box("a")] as never);
+    await expect(save(box("a"), box("b"))).rejects.toMatchObject(twice);
+    expect(containerRepository.syncForShipment).not.toHaveBeenCalled();
+    await expect(shipmentService.create(COMPANY, { containers: [box("a"), box("b")] } as never, USER)).rejects.toMatchObject(twice);
+  });
+
+  it("does not stop a job that has had it twice from being changed otherwise", async () => {
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([box("a"), box("b")] as never);
+    await save(box("a", "S-1"), box("b"));
+    expect(containerRepository.syncForShipment).toHaveBeenCalled();
   });
 });
 

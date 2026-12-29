@@ -43,6 +43,14 @@ describe("the containers' figures (SHP-0831)", () => {
     const shown = shownCargo({ freightMode: "Sea Freight" }, { containers: [box({ packages: "2", grossWeight: "1200", volume: "" })], items: [], dimensions: dims });
     expect(matchesNow(shown, JSON.stringify({ colli: 2, weightKg: 1200, volumeCbm: 2, comparedWith: "dimensions" }))).toBe(true);
   });
+
+  it("are left out on a sea consolidation, whose container is the master's box (SH31-1498)", () => {
+    const dims = [line({ pieces: "10", weightPerPcKg: "", heightCm: "100" })];
+    const rows = { containers: [box({ packages: "", grossWeight: "18000", volume: "60" })], items: [], dimensions: dims };
+    const told = JSON.stringify({ colli: 10, weightKg: 18000, volumeCbm: 0, comparedWith: "dimensions", charge: "wm" });
+    expect(matchesNow(shownCargo({ freightMode: "Sea Freight", tradeDirection: "Import", loadType: "Consolidation" }, rows), told)).toBe(false);
+    expect(matchesNow(shownCargo({ freightMode: "Sea Freight", tradeDirection: "Import", loadType: "Full Load" }, rows), told)).toBe(true);
+  });
 });
 
 describe("informedComparedWith", () => {

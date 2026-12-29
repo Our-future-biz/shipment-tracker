@@ -57,10 +57,6 @@ export type TextAfterSave = "again" | "stored" | null;
 export const textAfterFailure = (e: unknown): TextAfterSave =>
   isAPIError(e) && e.code !== ErrCode.Unknown && e.code !== ErrCode.Unavailable && e.code !== ErrCode.Internal ? "stored" : "again";
 
-/** A quantity typed "1,234": the box reads commas in threes as thousands, a Czech reader as 1.234 (fault 47). */
-export const AMBIGUOUS_QTY = "Write 1234 or 1.23: 1,234 can be read both ways";
-export const ambiguousQty = (typed: string): string | null => (/^\s*-?[1-9]\d{0,2},\d{3}\s*$/.test(typed) ? AMBIGUOUS_QTY : null);
-
 /** What a copy from a quote replaces, as the server counted it. */
 export interface CopyReplaces {
   quoteNumbers: string[];
