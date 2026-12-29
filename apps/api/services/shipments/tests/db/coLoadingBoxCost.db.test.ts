@@ -45,6 +45,19 @@ describe("a container's box costs, saved", () => {
     ]);
   });
 
+  it("keep why they changed with each changed line, and write nothing when the judge refuses on the sailing's stage (owner's decision, 29 Dec 2026)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    await repo.save(s.id, companyId, 1, three(1000), [], JANA);
+    await db.update(sailings).set({ stage: "departed" }).where(eq(sailings.id, s.id));
+    const seen: [string, number][] = [];
+    await repo.save(s.id, companyId, 1, three(1500), three(1000), EVA, false, "Final invoice", (stage, changed) => void seen.push([stage, changed.length]));
+    expect(seen).toEqual([["departed", 1]]);
+    expect((await recordOf(s.id, companyId)).map((c) => c.reason)).toEqual(["", "Final invoice"]);
+    await expect(repo.save(s.id, companyId, 1, three(1600), three(1500), EVA, false, "", () => { throw new Error("say why"); })).rejects.toThrow("say why");
+    expect(await stored(s.id, companyId)).toEqual([[1, "ocean", "1500.00", "USD", "Eva Malá"]]);
+  });
+
   it("write nothing, and no record, when nothing changed", async () => {
     const companyId = randomUUID();
     const s = await newSailing(companyId);

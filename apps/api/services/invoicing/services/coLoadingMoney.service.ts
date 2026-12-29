@@ -13,17 +13,19 @@ const MASTER_JOBS_AT_ONCE = 5;
 
 class CoLoadingMoneyService {
   /**
-   * Each shipment's money for a sailing's Earnings (lib/coLoadingMoney): three reads for all of
+   * Each shipment's money for a sailing's Earnings (lib/coLoadingMoney): four reads for all of
    * them and one question to fx, which fixes no rate. A shipment fx could not value keeps its CZK
    * amounts; its other currencies are named as missing.
    */
   async forJobs(companyId: string, jobs: CoLoadingMoneyJob[]): Promise<CoLoadingMoneyItem[]> {
     const ids = [...new Set(jobs.map((j) => j.shipmentId))];
     if (!ids.length) return [];
-    const [buys, sells, open] = await Promise.all([
+    const [buys, sells, open, documented] = await Promise.all([
       invoiceCostRepository.listByShipmentIds(companyId, ids),
       sellingCostRepository.listByShipmentIds(companyId, ids),
       invoiceRepository.listOpenInvoicesWithSources(ids, companyId),
+      // The rows credited in full and not invoiced again are no revenue, by the rule Job Profit reads.
+      invoiceRepository.documentedSellingRows(ids, companyId),
     ]);
     const invoiced = new Set(open.flatMap((i) => i.sourceSellingCostIds).filter((id): id is string => !!id));
     const invoicedJobs = new Set(open.map((i) => i.shipmentId));
@@ -58,6 +60,7 @@ class CoLoadingMoneyService {
           // Job's lines are sorted - a house with a blank or wrong direction no longer puts its local lines on the
           // other end (Review money minor 15). Its own trade direction only where the service's is not given.
           job?.boxDirection ?? job?.tradeDirection ?? "",
+          documented.credited,
         ),
       };
     });

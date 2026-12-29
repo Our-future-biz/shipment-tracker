@@ -4,6 +4,7 @@
 // made from the one model.
 
 import type { BoxRow } from "./boxUtilization";
+import { csvNumber } from "@/lib/csv";
 
 /** A linked shipment as the load list reads it (a shipments-list row). */
 export interface LoadListShipment {
@@ -194,7 +195,7 @@ export const LOAD_LIST_COLUMNS = ["No.", "Shipment", "House B/L", "Shipper", "Co
 
 /** The list as rows of cells for a spreadsheet: the sailing's facts, a blank row, the headings, the shipments, the totals. Numbers plain, so they add up. */
 export function loadListCells(list: LoadList): string[][] {
-  const n = (v: number) => (v > 0 ? String(v) : "");
+  const n = (v: number) => (v > 0 ? csvNumber(v) : "");
   return [
     [list.title],
     ...list.facts.map(([label, value]) => [label, value]),
@@ -202,7 +203,7 @@ export function loadListCells(list: LoadList): string[][] {
     [],
     [...LOAD_LIST_COLUMNS],
     ...list.rows.map((r) => [String(r.no), r.jobNumber, r.houseBol, r.shipper, r.consignee, n(r.colli), r.packages, n(r.weightKg), n(r.volumeCbm), r.cargo, r.hsCode, r.freight, r.marks.join("; "), r.delivery]),
-    ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", String(list.totals.weightKg), String(list.totals.volumeCbm), "", "", ""],
+    ["", `Total: ${list.totals.shipments} ${list.totals.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", String(list.totals.colli), "", csvNumber(list.totals.weightKg), csvNumber(list.totals.volumeCbm), "", "", ""],
     ...(list.cancelled > 0 ? [["", `${list.cancelled} cancelled, not on the list`]] : []),
     ...(list.shortShipped.length > 0 ? [["", `Short-shipped, not on the list: ${list.shortShipped.join(", ")}`]] : []),
     ...(list.notLinked.length > 0 ? [["", notLinkedWords(list.notLinked)]] : []),

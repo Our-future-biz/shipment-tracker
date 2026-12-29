@@ -208,9 +208,9 @@ describe("the month-end accrual list", () => {
     // Review money M3 put the box's month after Date: one column on.
     expect(cells.map((c) => [c[9], c[13], c[14]])).toEqual([
       ["Currency", "To accrue", "Master Job extras, on AP's Expected"],
-      ["CZK", "9000.00", "0.00"],
-      ["EUR", "0.00", "300.00"],
-      ["USD", "0.00", "0.00"],
+      ["CZK", "9000,00", "0,00"],
+      ["EUR", "0,00", "300,00"],
+      ["USD", "0,00", "0,00"],
     ]);
   });
 
@@ -240,8 +240,8 @@ describe("the month-end accrual list", () => {
       "Sailing difference CZK",
       "Remarks",
     ]);
-    expect(cells[1]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000.00", "0.00", "0.00", "9000.00", "0.00", "9000.00", "-1000.00", "invoiced: Ocean Freight"]);
-    expect(cells[2]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850.00", "1850.00", "0.00", "0.00", "0.00", "", "", ""]);
+    expect(cells[1]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000,00", "0,00", "0,00", "9000,00", "0,00", "9000,00", "-1000,00", "invoiced: Ocean Freight"]);
+    expect(cells[2]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850,00", "1850,00", "0,00", "0,00", "0,00", "", "", ""]);
     // A sailing with no amount: one line, no currency, nothing to accrue worked out.
     expect(cells[3]!.slice(1, 17)).toEqual(["No box costs", "Import from Shanghai", "WEEK 47", "import", "arrival", "2026-11-21", "2026-11", "1", "", "", "", "", "", "", "", ""]);
     expect(cells).toHaveLength(4);

@@ -2,6 +2,7 @@
 
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { formatDate } from "@/lib/date";
+import { csvNumber } from "@/lib/csv";
 import {
   businessDay,
   businessToday,
@@ -218,7 +219,7 @@ const CSV_TEXT: Record<string, (q: SalesQuote, pricing: QuotePricing) => string>
   // exported at all: in a file it would carry no mark and be summed as if it were the price.
   selling: (q, pricing) => {
     const totals = computeTotals(q.data, pricing.rates, pricing);
-    return totals.missingSellingRates.length ? "" : totals.selling.toFixed(2);
+    return totals.missingSellingRates.length ? "" : csvNumber(totals.selling.toFixed(2));
   },
   shipment: (q) => q.shipmentJobNumber ?? "",
   service: (q) => serviceTypeLabel(q.data.serviceType ?? ""),
@@ -229,8 +230,8 @@ const CSV_TEXT: Record<string, (q: SalesQuote, pricing: QuotePricing) => string>
   direction: (q) => q.data.direction ?? "",
   commodity: (q) => q.data.commodity ?? "",
   packages: (q) => String(q.data.packages?.length ? computeCargo(q.data).totalPackages : ""),
-  weight: (q) => String(computeCargo(q.data).grossWeight || ""),
-  cbm: (q) => String(computeCargo(q.data).cbm || ""),
+  weight: (q) => csvNumber(computeCargo(q.data).grossWeight || ""),
+  cbm: (q) => csvNumber(computeCargo(q.data).cbm || ""),
   method: (q) => q.data.method ?? "",
   shippingTerms: (q) => q.data.shippingTerms ?? "",
   sent: (q) => isoDayOf(q.sentAt),

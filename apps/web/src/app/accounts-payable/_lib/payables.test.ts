@@ -455,10 +455,10 @@ describe("CSV (D20)", () => {
     const rows = invoicesCsv([apRow(invoice({ amounts: [{ currency: "EUR", amount: 100 }, { currency: "USD", amount: -5 }] })), haulierRow(haulier())]);
     expect(rows[0]![0]).toBe("Source");
     expect(rows).toHaveLength(4);
-    expect(rows[1]!.slice(10, 13)).toEqual(["100.00", "EUR", "without VAT"]);
-    expect(rows[2]!.slice(10, 12)).toEqual(["-5.00", "USD"]);
+    expect(rows[1]!.slice(10, 13)).toEqual(["100,00", "EUR", "without VAT"]);
+    expect(rows[2]!.slice(10, 12)).toEqual(["-5,00", "USD"]);
     expect(rows[3]![0]).toBe("Trucking");
-    expect(rows[3]!.slice(10, 13)).toEqual(["31000.00", "CZK", "with VAT"]);
+    expect(rows[3]!.slice(10, 13)).toEqual(["31000,00", "CZK", "with VAT"]);
   });
 
   it("writes a haulier invoice's kind and marks as the table shows them", () => {
@@ -471,13 +471,13 @@ describe("CSV (D20)", () => {
 
   it("writes the full amount to pay, marked with VAT, once the invoice's total is known", () => {
     const rows = invoicesCsv([apRow(invoice({ payable: [{ currency: "EUR", amount: 15125, withVat: true }] }))]);
-    expect(rows[1]!.slice(10, 13)).toEqual(["15125.00", "EUR", "with VAT"]);
+    expect(rows[1]!.slice(10, 13)).toEqual(["15125,00", "EUR", "with VAT"]);
   });
 
   it("writes the expected costs one line each, the charge by its name", () => {
     expect(expectedCsv([expected()])).toEqual([
       ["Job", "Customer", "Charge", "Description", "Vendor", "Estimate", "Currency", "Job status", "Created on", "Accrued in", "Marks"],
-      ["CZFCL00000047", "Škoda Auto", "Ocean freight (OF / BAS)", "40HC Hamburg", "Hapag-Lloyd", "1800.00", "USD", "In transit", "2026-11-01", "Accounts Payable", ""],
+      ["CZFCL00000047", "Škoda Auto", "Ocean freight (OF / BAS)", "40HC Hamburg", "Hapag-Lloyd", "1800,00", "USD", "In transit", "2026-11-01", "Accounts Payable", ""],
     ]);
     // Trucking's are accrued there: said, so a total of the file does not count them twice.
     expect(expectedCsv([expected({ fromTrucking: true, jobStatus: "Billed [IMP]", jobBilled: true, realCostIn: true })])[1]!.slice(7)).toEqual(["Billed", "2026-11-01", "Trucking (Month-end)", "Job billed; Number missing"]);

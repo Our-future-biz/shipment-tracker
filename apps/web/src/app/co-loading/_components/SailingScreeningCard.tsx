@@ -125,7 +125,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
         </div>
       )}
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
-        One listed party holds the whole box. A company is screened on its page in the Customer Database; a party typed by hand on a shipment is screened here. A match counts wherever that name is typed by hand; a clear after a match only for the shipments it was recorded for. A clear screening counts for a year. The app checks no list itself.
+        One listed party holds the whole box. A Short-shipped shipment is not in it, so its parties are not listed. A company is screened on its page in the Customer Database; a party typed by hand on a shipment is screened here. A match counts wherever that name is typed by hand; a clear after a match only for the shipments it was recorded for. A clear screening counts for a year. The app checks no list itself.
         {clear.length > 0 && open.length > 0 && (
           <>
             {" "}

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
-import { adrClassesOf, adrOf, boxFillOf, boxUtilization, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
+import { adrClassesOf, adrOf, boxFillOf, boxUtilization, dangerousAboard, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
 import { NOT_STACKABLE } from "../lib/cargoProjection";
 
 // A 40' HC: 64.9 cbm planning of 76.4 inside; 26,200 kg standard, 28,400 at most.
@@ -252,5 +252,14 @@ describe("the dangerous goods a box holds (Council Outlay 14, A11)", () => {
     const capacity = capacityOf(1, containerCapacity("40' HC", 0.85)!);
     const box = boxUtilization("40' HC", capacity, [shipment({ dangerous: "Yes" }), shipment({ cargoDimensions: [line({ adrUn: "1263", adrClass: "3" })] }), shipment()], { planningPct: 85, inlandWeightKg: null, containers: 1 });
     expect(box.rows.map((r) => [r.dangerous, r.adr]).sort()).toEqual([[false, []], [true, []], [true, ["UN 1263 · class 3"]]].sort());
+  });
+});
+
+describe("dangerous cargo aboard", () => {
+  it("is a counted dangerous shipment not Short-shipped (owner's decision, 29 Dec 2026)", () => {
+    expect(dangerousAboard({ counted: true, dangerous: true, loadState: "booked" })).toBe(true);
+    expect(dangerousAboard({ counted: true, dangerous: true, loadState: "short_shipped" })).toBe(false);
+    expect(dangerousAboard({ counted: false, dangerous: true, loadState: "loaded" })).toBe(false);
+    expect(dangerousAboard({ counted: true, dangerous: false, loadState: "loaded" })).toBe(false);
   });
 });

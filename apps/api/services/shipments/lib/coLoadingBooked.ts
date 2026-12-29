@@ -50,6 +50,8 @@ export interface InvoicesInTick {
   invoiced: MoneyIn[];
   byName: string;
   at: string;
+  /** Its invoices were read as others before: it does not hold again when they come back to the same amounts. */
+  lapsed?: boolean;
 }
 
 /** CZK for one unit of a currency at these rates; null where there is none. */
@@ -273,9 +275,9 @@ export function boxBooked(
     // While its invoices come to exactly what they came to then, it counts as invoiced in full: nothing of it is
     // accrued here - no shortfall - and its difference from the estimate shows as a difference only. An estimate still
     // typed on its Master Job or a shipment stays on Accounts Payable's Expected list (`onExpected`), and is said so.
-    // An invoice added, taken off or changed since lapses it: it is judged as above, and said so.
+    // An invoice added, taken off or changed since lapses it for good: it is judged as above, and said so.
     const tick = ticks.find((t) => t.kind === kind) ?? null;
-    const holds = !!tick && booked.length > 0 && sameAmounts(tick.invoiced, booked);
+    const holds = !!tick && !tick.lapsed && booked.length > 0 && sameAmounts(tick.invoiced, booked);
     if (holds) {
       state = "invoiced";
       gross = [];

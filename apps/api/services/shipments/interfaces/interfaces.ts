@@ -3113,6 +3113,8 @@ export interface EarningsRow {
   belowFloor?: boolean;
   noSelling: boolean;
   untickedLines: number;
+  /** Selling lines whose invoice was credited in full: no revenue until they are invoiced again, as in Job Profit. Left out by an older answer. */
+  creditedLines?: number;
   unrecognisedLines: number;
   missingCurrencies: string[];
   inMasterJob: boolean;
@@ -3199,6 +3201,8 @@ export interface SailingEarnings {
   notes: {
     noSelling: number;
     unticked: number;
+    /** Left out by an older answer. */
+    credited?: number;
     ownBox: number;
     inMasterJob: number;
     unrecognised: number;
@@ -3406,6 +3410,8 @@ export interface BoxCostChange {
   newAmount: number | null;
   newCurrency: string;
   newNote: string;
+  /** Why a box cost was changed after the sailing left; left out for every other change. */
+  reason?: string;
   changedByName: string;
   changedAt: string;
 }

@@ -36,6 +36,14 @@ const typed = (name: string, result: string, at = "2026-11-20T09:00:00Z", more: 
 const acme = (result = "clear", screenedAt: string | null = "2026-06-01T08:00:00Z"): Map<string, LastScreening> => new Map([[ACME, { id: ACME, companyName: "Acme s.r.o.", result, screenedAt }]]);
 const shipper = (s: ReturnType<typeof sailingScreening>) => s.parties.find((p) => p.customerId === null)!;
 
+describe("a Short-shipped shipment (owner's decision, 29 Dec 2026)", () => {
+  it("is out of the box, so its parties are not counted in the sailing's screening; every other mark is", () => {
+    const hit = { typed: [typed("Ningbo Tools Co., Ltd.", "match")] };
+    expect(sailingScreening([shipment("CZLCL1", { ...hit, loadState: "short_shipped" })], acme(), TODAY, CANCELLED)).toMatchObject({ hits: 0, unscreened: 0, parties: [] });
+    for (const loadState of ["booked", "in_hub", "loaded"]) expect(sailingScreening([shipment("CZLCL1", { ...hit, loadState })], acme(), TODAY, CANCELLED).hits).toBe(1);
+  });
+});
+
 describe("a party typed by hand, screened on the sailing's card (S2-Q3)", () => {
   it("is not screened until the desk records a screening for it", () => {
     const screening = sailingScreening([shipment("CZLCL1")], acme(), TODAY, CANCELLED);

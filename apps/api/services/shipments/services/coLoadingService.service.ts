@@ -244,7 +244,7 @@ class CoLoadingServiceService {
   async create(input: CoLoadingServiceInput, actor: { userID: string; companyID: string }): Promise<CoLoadingServiceItem> {
     const checked = checkServiceInput(input);
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
-    // One open service per Service Name and kind of freight (Owl Council 2, M2).
+    // One open service per Service Name, direction and kind of freight (Owl Council 2, M2).
     const lane = await this.sameLane(checked.values, actor.companyID);
     if (lane) throw APIError.alreadyExists(sameLaneError(lane));
     const row = await repo.create({

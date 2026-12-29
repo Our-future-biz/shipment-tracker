@@ -105,6 +105,22 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
   return !!own && (shipmentServiceName ?? "").trim().toLowerCase() === own;
 }
 
+/** A service as its shipments' list tells it from another of its Service Name. */
+type NamedService = { id: string; serviceName: string; direction: string; closedAt?: string | null };
+
+/**
+ * Whether another open service has this one's Service Name and goes the other way (owner's decision, 29 Dec 2026: an
+ * import and an export service may share one). Each then lists only the shipments going its own way.
+ */
+export const hasOppositeService = (service: NamedService, all: readonly NamedService[]): boolean =>
+  all.some((s) => s.id !== service.id && !s.closedAt && s.direction !== service.direction && isServiceShipment(s.serviceName, service.serviceName));
+
+/** Whether a shipment says it goes the other way than `direction` ("import" | "export"); one with no direction does not. */
+export function goesOtherWay(tradeDirection: string | null | undefined, direction: string): boolean {
+  const way = (tradeDirection ?? "").trim().toLowerCase();
+  return (way === "import" || way === "export") && way !== direction.trim().toLowerCase();
+}
+
 /**
  * A second open service of one lane, in words for its tile (Test Council S1-13): both count the
  * same waiting shipments and offer them to link. "" when it shares its lane with none.

@@ -29,6 +29,8 @@ export interface ShipmentMoney {
   ownBoxLines?: BoxBookingLine[];
   sellingLines: number;
   untickedLines: number;
+  /** Selling lines whose invoice was credited in full. Left out by an older answer. */
+  creditedLines?: number;
   unrecognisedLines: number;
   handRoadLines?: number;
   missingCurrencies: string[];
@@ -110,6 +112,7 @@ export function sailingEarnings(
       handRoadLines: m?.handRoadLines ?? 0,
       noSelling: m !== null && m.sellingLines === 0,
       untickedLines: m?.untickedLines ?? 0,
+      creditedLines: m?.creditedLines ?? 0,
       unrecognisedLines: m?.unrecognisedLines ?? 0,
       missingCurrencies: m?.missingCurrencies ?? [],
       inMasterJob: inMasterJob.has(s.shipmentId) || (m?.masterJobCzk ?? 0) !== 0,
@@ -199,6 +202,7 @@ export function sailingEarnings(
     notes: {
       noSelling: counted.filter((r) => r.noSelling).length,
       unticked: counted.filter((r) => r.untickedLines > 0).length,
+      credited: counted.filter((r) => (r.creditedLines ?? 0) > 0).length,
       ownBox: counted.filter((r) => r.ownBox.czk !== 0).length,
       inMasterJob: counted.filter((r) => r.inMasterJob).length,
       unrecognised: counted.filter((r) => r.unrecognisedLines > 0).length,

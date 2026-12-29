@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import type { PillTone } from "@/components/Pill";
 import { chargeLabel } from "@/lib/chargeCodes";
+import { csvNumber } from "@/lib/csv";
 import { fold } from "@/lib/fold";
 import { formatAmount, round2 } from "@/lib/money";
 import type { Amounts } from "@/lib/amounts";
@@ -587,7 +588,7 @@ export const SOURCE_LABELS: Record<PayableInvoice["source"], string> = {
 
 // ── CSV (D20) ──
 
-const plain = (n: number) => round2(n).toFixed(2);
+const plain = (n: number) => csvNumber(round2(n).toFixed(2));
 
 /**
  * The rows of the tab as a CSV, the list finance takes to the bank (D20). One line per invoice and currency, so a

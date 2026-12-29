@@ -11,6 +11,7 @@ import {
   departurePlan,
   departureTakenBack,
   listWords,
+  keepsOwnDays,
   notSailedWords,
   rolledNotice,
   rollWrite,
@@ -606,7 +607,8 @@ export interface DepartureInput {
   /**
    * The houses of the Master Job that did not sail which the person agreed to take off it first, as
    * the dialog showed them (S1-01, Review R1-M2): only those still not-sailed houses of it are taken
-   * off; any other stays, and while one does the Master Job's ATD is left unwritten.
+   * off; any other stays, and while one does - but for a Short-shipped one, which keeps its own dates -
+   * the Master Job's ATD is left unwritten.
    */
   leaveMasterJobIds?: string[];
   /** The houses of the Master Job on no sailing that the person says sailed in this box: counted as sailed, they get the ATD through the Master Job (Review R1-M2). */
@@ -695,12 +697,13 @@ class CoLoadingDepartureService {
     const onThis = new Set(links.map((l) => l.id));
     const away = houses.filter((h) => !onThis.has(h.id)).map((h) => h.id);
     const elsewhere = new Map((away.length > 0 ? await repo.sailingsOf(away, companyId) : []).map((l) => [l.shipmentId, nameOf(l)]));
-    return { links, masterJob, houses, elsewhere };
+    const leftBehind = masterJob && away.length > 0 ? await repo.leftBehindOf(masterJob.id, companyId) : new Set<string>();
+    return { links, masterJob, houses, elsewhere, leftBehind };
   }
 
   private planFrom(box: Awaited<ReturnType<CoLoadingDepartureService["boxOf"]>>, day: string, markLoaded: boolean, options: DepartureOptions): DeparturePlan & { mczNumber: string; masterJobAtd: string | null } {
-    const { links, masterJob, houses, elsewhere } = box;
-    const plan = departurePlan({ day, masterJob: masterJob && { id: masterJob.id, mczNumber: masterJob.mczNumber, actualDeparture: masterJob.actualDeparture }, houses, links, elsewhere, markLoaded, ...options, cancelledStatus: CANCELLED_STATUS });
+    const { links, masterJob, houses, elsewhere, leftBehind } = box;
+    const plan = departurePlan({ day, masterJob: masterJob && { id: masterJob.id, mczNumber: masterJob.mczNumber, actualDeparture: masterJob.actualDeparture }, houses, links, elsewhere, leftBehind, markLoaded, ...options, cancelledStatus: CANCELLED_STATUS });
     return { ...plan, mczNumber: masterJob?.mczNumber ?? "", masterJobAtd: masterJob?.actualDeparture ?? null };
   }
 
@@ -801,9 +804,9 @@ class CoLoadingDepartureService {
         for (const h of plan.leaving.filter((x) => refused.has(x.id))) atd.notes.push(`${RULE} can take ${h.jobNumber} off the Master Job ${plan.mczNumber}: it stays on it.`);
         const allowed = plan.leaving.filter((h) => !refused.has(h.id));
         const left = await takeBack(row, allowed, allowed, false, actor, { leftMasterJob: 0, notes: atd.notes });
-        stillOn = [...plan.staying, ...plan.leaving.filter((h) => !left.has(h.id))];
+        stillOn = [...plan.staying, ...plan.leaving.filter((h) => !left.has(h.id) && !keepsOwnDays(h))];
       }
-      // 2. The Master Job, which carries it to its houses: only once no house that did not sail is on it.
+      // 2. The Master Job, which carries it to its houses: only once no house that did not sail and would get it is on it.
       const step = plan.masterJob === "write" && stillOn.length > 0 ? "blocked" : plan.masterJob;
       if (step === "write") {
         // Its save writes every house on it: each is held to its rule, cancelled ones too (Review R1-M2).

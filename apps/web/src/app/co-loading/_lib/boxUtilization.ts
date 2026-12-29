@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import { CANCELLED_STATUS } from "@/lib/enums";
+import { plannerLimitKg } from "@/lib/plannerLimits";
 import { shipmentCargoFigures } from "@/components/warehouse/remeasuredLines";
 
 // The words and figures of a sailing's Box utilization tab (Council Outlay 12). The server works
@@ -101,6 +102,17 @@ export function missingNote(box: BoxUtilization): string | null {
 }
 
 /**
+ * The warning for a 40' flat rack loaded above what the Loading Planner loads one to, though the box takes it by the
+ * book (owner's decision, 29 Dec 2026: both limits stay); null when the planner takes the cargo too.
+ */
+export function plannerLimitNote(box: BoxUtilization): string | null {
+  const limit = plannerLimitKg(box.containerType);
+  const count = box.capacity?.containers ?? 1;
+  if (limit === null || box.totals.weightKg <= limit * count) return null;
+  return `${kg(box.totals.weightKg)} is more than the Loading Planner loads on ${count > 1 ? `${count} × ${box.containerType}` : `a ${box.containerType}`} (${kg(limit * count)}): "Plan this box" will not fit it all. The meter counts by the rack's own limit; check with the carrier before you book.`;
+}
+
+/**
  * A percentage as a whole one, as the server gives the box's meters (lib/boxUtilization wholePct):
  * never rounded up to 100 - 99.6% is 99, not the whole box - and anything over 100 at least 101.
  */
@@ -147,9 +159,12 @@ export interface SpecialCargo {
   unnamed: number;
 }
 
-/** A box's dangerous and special cargo, from its counted rows; null when it holds none of it. */
+/** Whether a row's cargo is in the box or meant to be: counted, and not Short-shipped (owner's decision, 29 Dec 2026). */
+export const isAboard = (r: Pick<BoxRow, "counted" | "loadState">): boolean => r.counted && r.loadState !== "short_shipped";
+
+/** A box's dangerous and special cargo, from the rows aboard; null when it holds none of it. */
 export function specialCargoOf(box: BoxUtilization): SpecialCargo | null {
-  const counted = box.rows.filter((r) => r.counted);
+  const counted = box.rows.filter(isAboard);
   const dangerous = counted.filter((r) => r.dangerous).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber, customer: r.customer, adr: r.adr ?? [] }));
   const count = (pick: (r: BoxRow) => boolean) => counted.filter(pick).length;
   const [notStackable, outOfGauge, temperatureControlled] = [count((r) => r.notStackable), count((r) => r.outOfGauge), count((r) => r.temperatureControlled)];

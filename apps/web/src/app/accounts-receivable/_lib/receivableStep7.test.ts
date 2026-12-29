@@ -161,8 +161,8 @@ describe("write-offs and bank charges", () => {
   it("exports what was written off and kept as bank charges", () => {
     const csv = receivablesCsv([row({ writtenOff: 68, bankCharges: 12 })]);
     const col = (name: string) => csv[0]!.indexOf(name);
-    expect(csv[1]![col("Written off")]).toBe("68.00");
-    expect(csv[1]![col("Bank charges")]).toBe("12.00");
+    expect(csv[1]![col("Written off")]).toBe("68,00");
+    expect(csv[1]![col("Bank charges")]).toBe("12,00");
     expect(csv.every((l) => l.length === csv[0]!.length)).toBe(true);
   });
 });

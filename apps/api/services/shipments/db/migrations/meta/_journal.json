@@ -64,6 +64,13 @@
       "when": 1798202978194,
       "tag": "0008_steep_fallen_one",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798540167603,
+      "tag": "0009_narrow_avengers",
+      "breakpoints": true
     }
   ]
 }

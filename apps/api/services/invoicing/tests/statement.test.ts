@@ -91,7 +91,7 @@ describe("statementOf", () => {
     const csv = statementCsv(s, "cs");
     expect(csv[0]!.slice(-3)).toEqual(["Zaplaceno", "Odepsáno", "Zbývá uhradit"]);
     expect(statementCsv(s, "en")[0]!.slice(-3)).toEqual(["Paid", "Written off", "Left to pay"]);
-    expect(csv[1]!.slice(-4)).toEqual(["420.00", "1000.00", "315.50", "684.50"]);
+    expect(csv[1]!.slice(-4)).toEqual(["420,00", "1000,00", "315,50", "684,50"]);
   });
 
   it("rounds sums to cents", () => {
@@ -113,15 +113,15 @@ describe("statementCsv", () => {
     const en = statementCsv(s, "en");
     expect(en[0]![0]).toBe("Invoice");
     expect(en).toHaveLength(4);
-    expect(en[1]).toEqual(["INV2026CZ00000028-001", "CZ00000028", "00000028", "2026-10-01", "2026-10-31", "18", "EUR", "1210.00", "0.00", "0.00", "0.00", "1210.00"]);
-    expect(en[3]).toEqual(["Total", "", "", "", "", "", "EUR", "3630.00", "420.00", "1000.00", "0.00", "2210.00"]);
+    expect(en[1]).toEqual(["INV2026CZ00000028-001", "CZ00000028", "00000028", "2026-10-01", "2026-10-31", "18", "EUR", "1210,00", "0,00", "0,00", "0,00", "1210,00"]);
+    expect(en[3]).toEqual(["Total", "", "", "", "", "", "EUR", "3630,00", "420,00", "1000,00", "0,00", "2210,00"]);
     expect(statementCsv(s, "cs")[0]![0]).toBe("Faktura");
     expect(statementCsv(s, "cs")[3]![0]).toBe("Celkem");
   });
 
   it("quotes every cell and keeps a spreadsheet from running a formula", () => {
-    const text = csvText([["=HYPERLINK(1)", "-5.00", 'a "b"']]);
-    expect(text).toBe('﻿"\'=HYPERLINK(1)","-5.00","a ""b"""');
+    const text = csvText([["=HYPERLINK(1)", "-5,00", 'a "b"']]);
+    expect(text).toBe('﻿"\'=HYPERLINK(1)";"-5,00";"a ""b"""');
   });
 });
 

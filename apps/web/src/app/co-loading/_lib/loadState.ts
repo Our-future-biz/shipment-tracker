@@ -149,6 +149,27 @@ export function departureAsks<T extends { place: string }>(notSailing: readonly 
 }
 
 /**
+ * The tick about the houses to take off, in words: what they are and what unticked does. A Short-shipped one keeps its
+ * own dates on the Master Job and holds nothing back (owner's decision, 29 Dec 2026); one on another sailing would get
+ * the Master Job's ATD, so the ATD is not written while it stays.
+ */
+export function takeOffWords(houses: readonly { jobNumber: string; place: string; sailing?: string }[], mczNumber: string): { line: string; tick: string } {
+  const others = houses.filter((h) => h.place !== "short_shipped");
+  const behind = houses.filter((h) => h.place === "short_shipped");
+  const list = (some: readonly { jobNumber: string }[]) => some.map((h) => h.jobNumber).join(", ");
+  const them = houses.length === 1 ? "it" : "them";
+  const kept = behind.length === 1 ? "it keeps its own dates" : "they keep their own dates";
+  const why =
+    others.length === 0
+      ? `Short-shipped, ${kept} on the Master Job too.`
+      : `Through the Master Job ${behind.length > 0 ? list(others) : houses.length === 1 ? "it" : "they"} would get its ATD.${behind.length > 0 ? ` Short-shipped, ${list(behind)} ${behind.length === 1 ? "keeps its" : "keep their"} own dates.` : ""}`;
+  return {
+    line: `On Master Job ${mczNumber}, not sailing in this box: ${houses.map((h) => `${h.jobNumber} (${notSailedWords(h)})`).join(", ")}. ${why}`,
+    tick: `Take ${them} off the Master Job first - ${others.length === 0 ? `unticked, ${them === "it" ? "it stays" : "they stay"} on it` : "unticked, the Master Job's ATD is not written"}`,
+  };
+}
+
+/**
  * The answer about the houses on no sailing: they sailed in this box, they are taken off the Master Job first, or they
  * are left on it - then the Master Job's ATD is not written, and the loaded shipments in no Master Job still get theirs:
  * the way out when such a house is someone else's (second review, Minor 2).
@@ -268,6 +289,8 @@ export function departurePlan(
     unanswered: choices.writeAtd && asks.offSailing.length > 0 && !!read.departure?.masterJob && offSailing === null,
     // The houses Set would take off the Master Job, by job number: the red warning offers to leave them on instead (second review, Minor 2).
     takenOff: [...asks.toTakeOff, ...asks.offSailing].filter((h) => ids.leaveMasterJobIds.includes(h.shipmentId)).map((h) => h.jobNumber),
+    // Of them, the Short-shipped ones: left on, they keep their own dates and the Master Job's ATD is still written.
+    keepOwnDays: asks.toTakeOff.filter((h) => h.place === "short_shipped").map((h) => h.jobNumber),
   };
 }
 export type DeparturePlan = ReturnType<typeof departurePlan>;
@@ -285,7 +308,7 @@ export function departureChecks(
   const cancelled = read.weighed?.cancelledOnMasterJob ?? read.departure?.cancelledOnMasterJob ?? [];
   return {
     differing: read.weighed?.differing ?? differingAtds(read.departure, plan.day),
-    notYoursLine: read.isManager ? null : notYoursWords(read.weighed?.notYours ?? [], { cancelled, takenOff: plan.takenOff }),
+    notYoursLine: read.isManager ? null : notYoursWords(read.weighed?.notYours ?? [], { cancelled, takenOff: plan.takenOff, keepOwnDays: plan.keepOwnDays }),
     setWaits: read.marksReading || (plan.send.writeAtd && (read.reading || plan.unanswered)),
   };
 }
@@ -325,7 +348,7 @@ export function shortShippedWords(o: { several: boolean; masterJob: string | nul
         ? `The sailing's Master Job ${o.failed ? "could not be read" : "is still being read"}: ${they} may be on it.`
         : `${o.several ? "They are" : "It is"} on the sailing's Master Job ${o.masterJob}.`,
     tick: `Take ${it} off this sailing's Master Job`,
-    hint: `Left behind, ${they} did not sail in this box. Taking ${it} off the Master Job takes back what the box gave ${it} - ${its} departure (ATD) too, and the box's vessel, dates, container and Master B/L where they are still the box's - and ${its} share of its costs. Unticked, the Master Job's actual departure is not written while ${isOn} on it.`,
+    hint: `Left behind, ${they} did not sail in this box. Taking ${it} off the Master Job takes back what the box gave ${it} - ${its} departure (ATD) too, and the box's vessel, dates, container and Master B/L where they are still the box's - and ${its} share of its costs. Unticked, ${isOn} left on the Master Job with ${its} own vessel and dates.`,
   };
 }
 
@@ -335,15 +358,18 @@ export function shortShippedWords(o: { several: boolean; masterJob: string | nul
  * it comes off (second review, Minor 4); one the dialog would take off can be left on instead, the Master Job's ATD then
  * unwritten and the rest written (Minor 2). Null when there is none.
  */
-export function notYoursWords(notYours: readonly string[], context: { cancelled: readonly string[]; takenOff: readonly string[] }): string | null {
+export function notYoursWords(notYours: readonly string[], context: { cancelled: readonly string[]; takenOff: readonly string[]; keepOwnDays?: readonly string[] }): string | null {
   if (notYours.length === 0) return null;
   const cancelled = notYours.filter((j) => context.cancelled.includes(j));
-  const takenOff = notYours.filter((j) => context.takenOff.includes(j) && !cancelled.includes(j));
+  const wouldLeave = notYours.filter((j) => context.takenOff.includes(j) && !cancelled.includes(j));
+  const behind = wouldLeave.filter((j) => context.keepOwnDays?.includes(j));
+  const takenOff = wouldLeave.filter((j) => !behind.includes(j));
   const listed = notYours.map((j) => (cancelled.includes(j) ? `${j} (cancelled, still on the Master Job)` : j)).join(", ");
   const list = (jobs: readonly string[]) => (jobs.length <= 1 ? (jobs[0] ?? "") : `${jobs.slice(0, -1).join(", ")} and ${jobs.at(-1)}`);
   return [
     `Only their Handled By or Holiday Cover, or a manager, can change ${listed}: writing the ATD would be refused.`,
     ...(cancelled.length > 0 ? [`${cancelled.length === 1 ? "A cancelled one comes" : "Cancelled ones come"} off on the Master Job's page, or by ${cancelled.length === 1 ? "its" : "their"} Person in Charge.`] : []),
+    ...(behind.length > 0 ? [`Leave ${list(behind)} on the Master Job instead: short-shipped, ${behind.length === 1 ? "it keeps its" : "they keep their"} own dates there.`] : []),
     ...(takenOff.length > 0 ? [`Leave ${list(takenOff)} on the Master Job instead: its ATD is then not written, the shipments in no Master Job still get it.`] : []),
     "Or untick writing the ATD to set the stage alone, or ask them.",
   ].join(" ");

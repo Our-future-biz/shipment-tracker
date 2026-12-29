@@ -1,4 +1,5 @@
 import { addDays, formatDate } from "@/lib/date";
+import { csvNumber } from "@/lib/csv";
 import { round2 } from "@/lib/money";
 
 // Finance → Accounts Receivable → Month-end (step 7): what customers owed at the end of a day, per invoice in its own
@@ -75,7 +76,7 @@ export interface MonthEndRefund {
 export const refundsText = (day: string, refunds: readonly MonthEndRefund[]): string =>
   `To refund to customers at the end of ${formatDate(day)}, on ${refunds.length} ${refunds.length === 1 ? "invoice" : "invoices"} paid too much. The totals above do not take it off`;
 
-const fixed2 = (n: number) => round2(n).toFixed(2);
+const fixed2 = (n: number) => csvNumber(round2(n).toFixed(2));
 
 /**
  * The month-end as a CSV: one line per invoice, then one line per currency and the one CZK total, each saying what it
@@ -118,7 +119,7 @@ export function monthEndCsv(
     fixed2(r.paid),
     fixed2(r.writtenOff),
     fixed2(r.leftToPay),
-    String(r.fxRate),
+    csvNumber(r.fxRate),
     fixed2(r.leftToPayCzk),
     r.carriedOver ? "Includes a payment made before Accounts Receivable, day not known" : "",
   ]);

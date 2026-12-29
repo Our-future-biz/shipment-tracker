@@ -88,13 +88,15 @@ interface BoxCostsRequest {
   expected?: { kind: string; amount: number | null; currency: string; note: string }[] & MaxLen<3>;
   /** "Confirm as they are" (Test Council S2-05): a service's default sent unchanged is written with the person's name too. */
   confirm?: boolean;
+  /** Why a figure changes once the sailing has left: refused without it then (owner's decision, 29 Dec 2026). */
+  reason?: string & MaxLen<1200>;
 }
 
 // Sets one container's box costs: estimates, for managers and admins, also on a closed service (D14, D17).
 export const coLoadingSailingBoxCostsSave = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/box-costs" },
-  async ({ id, containerNo, lines, expected, confirm }: BoxCostsRequest): Promise<void> => {
-    await service.saveBoxCosts(id, containerNo, lines, expected ?? null, requireRole("superadmin", "admin", "manager"), confirm === true);
+  async ({ id, containerNo, lines, expected, confirm, reason }: BoxCostsRequest): Promise<void> => {
+    await service.saveBoxCosts(id, containerNo, lines, expected ?? null, requireRole("superadmin", "admin", "manager"), confirm === true, reason ?? "");
   },
 );
 
@@ -166,7 +168,7 @@ interface CoLoadingSailingStageRequest {
   writeAtd?: boolean;
   /** With actualDeparture: write it over an ATD already recorded that differs; left out, theirs stays and is named (Test Council S1-02) */
   replaceAtd?: boolean;
-  /** With actualDeparture: the houses of the Master Job that did not sail in the box to take off it first, as the dialog showed them; any other stays, and while one does the Master Job's ATD is not written (Test Council S1-01, Review R1-M2) */
+  /** With actualDeparture: the houses of the Master Job that did not sail in the box to take off it first, as the dialog showed them; any other stays, and while one does (but for a Short-shipped one, which keeps its own dates) the Master Job's ATD is not written (Test Council S1-01, Review R1-M2) */
   leaveMasterJobIds?: string[] & MaxLen<200>;
   /** With actualDeparture: the houses of the Master Job on no sailing that sailed in this box, as the caller says: they get the ATD through the Master Job (Review R1-M2) */
   sailedInBoxIds?: string[] & MaxLen<200>;

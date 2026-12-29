@@ -20,6 +20,7 @@ import {
   meterTone,
   meterWords,
   missingNote,
+  plannerLimitNote,
   noVolumeWords,
   rowNotes,
   shareWords,
@@ -132,6 +133,7 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
 
   const { capacity, totals } = box;
   const missing = missingNote(box);
+  const overPlanner = plannerLimitNote(box);
   const linked = box.rows.length;
   const special = specialCargoOf(box);
 
@@ -141,6 +143,13 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
         <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
           <WarningOutlined className="mt-0.5" aria-hidden />
           <span>{missing} The shipments are marked in the list below.</span>
+        </p>
+      )}
+
+      {overPlanner && (
+        <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
+          <WarningOutlined className="mt-0.5" aria-hidden />
+          <span>{overPlanner}</span>
         </p>
       )}
 

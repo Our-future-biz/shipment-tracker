@@ -8,7 +8,8 @@ import { defaultTableColumns, tenantColumns, tenantIndex } from "../../../lib/db
 // Master Job; once a manager confirms that every invoice of the cost is in, nothing more of it is accrued
 // and the difference from its estimate is shown as a difference only. The tick holds only while the
 // cost's invoices come to exactly what they came to when it was ticked (`invoiced`): an invoice added,
-// taken off or changed afterwards lapses it, and the cost is judged again (lib/coLoadingBooked). One live
+// taken off or changed afterwards lapses it for good, and the cost is judged again (lib/coLoadingBooked):
+// invoices that come back to the same amounts do not bring it back, someone ticks it again. One live
 // tick per sailing and cost; "Undo" soft-deletes it. Each tick and Undo is also kept in the sailing's
 // record of changes (co_loading_box_cost_change, kind "invoices_in").
 export const coLoadingInvoicesInTable = pgTable(
@@ -25,6 +26,8 @@ export const coLoadingInvoicesInTable = pgTable(
     confirmedById: uuid("confirmed_by_id"),
     confirmedByName: text("confirmed_by_name").notNull().default(""),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }).notNull().defaultNow(),
+    // When its invoices were first read as others than it was ticked with; null while it holds.
+    lapsedAt: timestamp("lapsed_at", { withTimezone: true }),
   },
   (table) => [
     tenantIndex("co_loading_invoices_in", table),

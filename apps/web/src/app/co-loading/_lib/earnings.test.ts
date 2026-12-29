@@ -204,6 +204,7 @@ describe("box costs in words", () => {
       ...more,
     });
     expect(changeWords(change({}), true)).toBe("Ocean Freight of container 2: 2,100.00 USD → 2,250.00 USD");
+    expect(changeWords(change({ reason: "Final invoice" }), false)).toBe("Ocean Freight: 2,100.00 USD → 2,250.00 USD - after departure: Final invoice");
     expect(changeWords(change({ oldAmount: null, oldCurrency: "" }), false)).toBe("Ocean Freight: Not set → 2,250.00 USD");
     expect(changeWords(change({ newAmount: 2100, newNote: "MSC" }), false)).toBe('Ocean Freight: note "MSC"');
     expect(changeWords(change({ newAmount: 2100, newCurrency: "EUR" }), false)).toBe("Ocean Freight: 2,100.00 USD → 2,100.00 EUR");
@@ -607,6 +608,9 @@ describe("fix step 5 of Council Review 7", () => {
   });
   it("sums up one kind alone, and nothing when nothing is off", () => {
     expect(checksSummary(earningsChecks(earnings({}, { unticked: 1 })))).toBe("1 note on how they were counted");
+    // Credited in full: said, as a note - the total is right without them (owner's decision, 29 Dec 2026).
+    expect(earningsChecks(earnings({}, { credited: 1 }))).toEqual([{ text: "1 shipment has selling lines whose invoice was credited: those lines are not counted until they are invoiced again.", wrong: false }]);
+    expect(earningsNotes(row({ creditedLines: 2 }))[0]).toMatchObject({ text: "2 lines credited" });
     expect(checksSummary(earningsChecks(earnings({}, { noSelling: 1 })))).toBe("1 thing to fix before trusting these figures");
     expect(checksSummary(earningsChecks(earnings()))).toBeNull();
     expect(earningsChecks(earnings({ moneyKnown: false }))).toEqual([{ text: "The shipments' selling and costs could not be read just now, so no earnings are shown. Try again in a moment.", wrong: true }]);

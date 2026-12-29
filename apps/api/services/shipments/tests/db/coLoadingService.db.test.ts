@@ -93,3 +93,13 @@ describe("a service's edit that changes its Service Name, direction or mode", ()
     expect(await repo.update(s.id, companyId, values(s, { serviceName: "ISHA" }), { withoutSailings: true })).toMatchObject({ serviceName: "ISHA" });
   });
 });
+
+describe("one open service per Service Name, direction and kind of freight", () => {
+  it("lets an import and an export service stand open together, and stops a second one of either (owner's decision, 29 Dec 2026)", async () => {
+    const companyId = randomUUID();
+    await newService(companyId);
+    await newService(companyId, { direction: "export" });
+    for (const direction of ["import", "export"] as const) await expect(newService(companyId, { direction, mode: "sea_fcl", serviceName: " isha " })).rejects.toThrow();
+    await newService(companyId, { closedAt: new Date() });
+  });
+});

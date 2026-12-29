@@ -899,6 +899,7 @@ class CoLoadingSailingRepository {
         shipper: shipmentTable.shipper,
         consigneeId: shipmentTable.consigneeId,
         consignee: shipmentTable.consignee,
+        loadState: links.loadState,
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))

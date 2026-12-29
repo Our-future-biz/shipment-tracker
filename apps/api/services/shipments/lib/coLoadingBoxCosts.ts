@@ -70,6 +70,20 @@ export function boxCostChanges<T extends BoxCostLineInput>(stored: readonly BoxC
   return out;
 }
 
+/** The most a reason for changing box costs after the sailing left may hold. */
+export const BOX_COST_REASON_MAX = 300;
+
+/**
+ * Why box costs cannot be saved with this reason, or null (owner's decision, 29 Dec 2026): they do not lock once the
+ * sailing has left, but a figure changed then - an amount or its currency, not its note - says why. `changed`: the lines
+ * that differ from what is stored (boxCostChanges).
+ */
+export function boxCostReasonRefusal(hasLeft: boolean, changed: readonly { old: BoxCostLineInput | null; next: BoxCostLineInput }[], reason: string): string | null {
+  if (reason.length > BOX_COST_REASON_MAX) return `Keep the reason to ${BOX_COST_REASON_MAX} characters.`;
+  const figures = changed.some(({ old, next }) => (old?.amount ?? null) !== next.amount || (next.amount !== null && old?.currency !== next.currency));
+  return hasLeft && figures && !reason ? "This sailing has left: say why its box costs change." : null;
+}
+
 /**
  * The lines "Confirm as they are" writes the person's name on (Test Council S2-05): those sent as
  * they are stored - nothing to record as a change - that have an amount nobody set yet: a service's

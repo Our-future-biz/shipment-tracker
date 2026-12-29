@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilizationRow } from "../interfaces/interfaces";
-import { boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
+import { boxCostReasonRefusal, boxCostChanges, boxCostsChangedBy, boxCostsOf, boxCostsToConfirm, checkBoxCosts, sailingDetailChanges, shareCents, type BoxCostStored } from "../lib/coLoadingBoxCosts";
 import { profitProvisional, sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 
 const cost = (containerNo: number, kind: string, amount: number | null, currency = "EUR", note = ""): BoxCostStored => ({ containerNo, kind, amount, currency, note });
@@ -490,5 +490,21 @@ describe("changes of the sailing that move its box costs", () => {
     expect(sailingDetailChanges({ containerCount: 1, departureDate: null }, { containerCount: 1, departureDate: "2026-12-01" })).toEqual([
       { kind: "departure", oldAmount: null, newAmount: null, oldNote: "", newNote: "2026-12-01" },
     ]);
+  });
+});
+
+describe("why box costs change after the sailing left (owner's decision, 29 Dec 2026)", () => {
+  const line = (amount: number | null, currency = "USD", note = "") => ({ kind: "ocean", amount, currency, note });
+  it("is asked for a changed amount or currency, not for a note alone, and never before it leaves", () => {
+    const said = "This sailing has left: say why its box costs change.";
+    expect(boxCostReasonRefusal(true, [{ old: line(900), next: line(1000) }], "")).toBe(said);
+    expect(boxCostReasonRefusal(true, [{ old: line(900), next: line(900, "EUR") }], "")).toBe(said);
+    expect(boxCostReasonRefusal(true, [{ old: null, next: line(900) }], "")).toBe(said);
+    expect(boxCostReasonRefusal(true, [{ old: line(900), next: line(null) }], "")).toBe(said);
+    expect(boxCostReasonRefusal(true, [{ old: line(900), next: line(900, "USD", "MSC") }], "")).toBeNull();
+    expect(boxCostReasonRefusal(true, [], "")).toBeNull();
+    expect(boxCostReasonRefusal(true, [{ old: line(900), next: line(1000) }], "Final invoice")).toBeNull();
+    expect(boxCostReasonRefusal(false, [{ old: line(900), next: line(1000) }], "")).toBeNull();
+    expect(boxCostReasonRefusal(true, [], "x".repeat(301))).toBe("Keep the reason to 300 characters.");
   });
 });

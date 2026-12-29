@@ -6,14 +6,14 @@ import { useParams } from "next/navigation";
 import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit, useCoLoadingServices } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
-import { canManageServices, closedLine, tileLine } from "../_lib/services";
+import { canManageServices, closedLine, hasOppositeService, tileLine } from "../_lib/services";
 import { InlandWeightModal } from "./InlandWeightModal";
 import { NewServiceModal } from "./NewServiceModal";
 import { TransitDaysModal } from "./TransitDaysModal";
@@ -44,6 +44,7 @@ export function CoLoadingServicePage() {
   const [moneyOpen, setMoneyOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const edit = useCoLoadingServiceEdit();
+  const { services } = useCoLoadingServices();
   const { modal } = App.useApp();
   const message = useMessages();
 
@@ -192,7 +193,7 @@ export function CoLoadingServicePage() {
               <ServiceFillersCard serviceId={service.id} serviceName={service.name} />
               {service.serviceName && <WaitingShipments serviceId={service.id} serviceName={service.serviceName} serviceMode={service.mode} serviceDirection={service.direction} closed={!!service.closedAt} />}
               {service.serviceName ? (
-                <CoLoadingServiceShipments serviceName={service.serviceName} closed={!!service.closedAt} />
+                <CoLoadingServiceShipments serviceName={service.serviceName} closed={!!service.closedAt} onlyDirection={hasOppositeService(service, services) ? service.direction : undefined} />
               ) : (
                 <p className={`${HINT} m-0`}>This service has no Service Name, so it has no shipments to show.</p>
               )}

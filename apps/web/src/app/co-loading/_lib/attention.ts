@@ -2,7 +2,7 @@
 // the app already knows and used to show only on the right tab. Pure, so it is tested without React.
 // Every mark is a few words with a tone; none of them stops anything.
 
-import { fillOfBox, type BoxFill, type BoxUtilization } from "./boxUtilization";
+import { fillOfBox, isAboard, type BoxFill, type BoxUtilization } from "./boxUtilization";
 import { cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
 export interface AttentionFlag {
@@ -201,7 +201,7 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
  */
 export function sailingPageAttention(sailing: AttentionSailing, box: BoxUtilization, screening: AttentionSailing["screening"], today: string, boxCostsSet?: boolean): AttentionFlag[] {
   return sailingAttention(
-    { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => r.counted && r.dangerous).length, screening: screening ?? null },
+    { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => isAboard(r) && r.dangerous).length, screening: screening ?? null },
     today,
     boxCostsSet,
   );

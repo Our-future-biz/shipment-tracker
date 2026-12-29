@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), leftBehindOf: vi.fn(async (..._args: unknown[]): Promise<Set<string>> => new Set()), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn() }));
@@ -619,14 +619,26 @@ describe("Departed with the actual departure (Owl Council 2, L13; Test Council S
     expect(answer).toMatchObject({ stage: "departed", atd: { written: 3, notes: ["CZLCL00000005 is in another Master Job: its actual departure comes from there."] } });
   });
 
-  it("never writes it through the Master Job onto a house that did not sail, unless that house is taken off it first (S1-01)", async () => {
-    // The short-shipped one is on the Master Job too.
+  it("writes it to the Master Job past a Short-shipped house that stays on it: that one keeps its own dates (owner's decision, 29 Dec 2026)", async () => {
     stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(C, "CZLCL00000003")]);
     const kept = await departure.setStage(FROM, "departed", input(), USER);
-    expect(masterJobs.update).not.toHaveBeenCalled();
-    expect(kept.atd!.notes).toContain("The actual departure was not written to the Master Job MCZCONSOL00000030: CZLCL00000003 (short-shipped) is on it and did not sail in this box. Write the ATD on the Master Job's page once it is taken off it.");
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+    expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", { userID: "u-user", role: "user" });
+    expect(kept.atd!.notes.join(" ")).not.toContain("was not written to the Master Job");
+    // Marked Short-shipped on a sailing it is no longer linked to, it was left behind of this Master Job: the same.
+    const away = "00000000-0000-4000-8000-000000000320";
     vi.clearAllMocks();
     sailings.setStage.mockResolvedValue({ id: FROM, stage: "departed" });
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(away, "CZLCL00000320")]);
+    repo.leftBehindOf.mockResolvedValue(new Set([away]));
+    await departure.setStage(FROM, "departed", input(), USER);
+    expect(repo.leftBehindOf).toHaveBeenCalledWith(MCZ, COMPANY);
+    expect(masterJobs.update).toHaveBeenCalled();
+    repo.leftBehindOf.mockResolvedValue(new Set());
+  });
+
+  it("takes a Short-shipped house off the Master Job first when asked to (S1-01)", async () => {
+    stored.houses.mockResolvedValue([house(A, "CZLCL00000001"), house(C, "CZLCL00000003")]);
     await departure.setStage(FROM, "departed", input({ leaveMasterJobIds: [C] }), USER);
     expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, C, "u-user");
     expect(masterJobs.update).toHaveBeenCalledWith(MCZ, COMPANY, { actualDeparture: "2026-11-25" }, "u-user", { userID: "u-user", role: "user" });
@@ -855,6 +867,13 @@ describe("what Departed writes, worked out before it writes", () => {
     expect(answered.throughMasterJob.map((h) => h.id)).toEqual(["a", "n"]);
     // Only one on no sailing can be said to have sailed in the box: a short-shipped one stays short-shipped.
     expect(departurePlan({ ...asked, sailedInBoxIds: ["s"] }).saidSailed).toEqual([]);
+    // Left on the Master Job, a short-shipped one holds nothing back and is not written to: it keeps its own dates.
+    const kept = departurePlan({ ...asked, houses: [house("a"), house("s", { actualDeparture: "2026-11-01" })], leaveMasterJobIds: [] });
+    expect(kept.notSailed.map((h) => h.id)).toEqual(["s"]);
+    expect(kept.staying).toEqual([]);
+    expect(kept.otherDays).toEqual([]);
+    expect(kept.masterJob).toBe("write");
+    expect(kept.touched.map((h) => h.id)).toEqual(["a"]);
     expect(notSailedWords({ place: "other_sailing", sailing: "WEEK 52" })).toBe("on WEEK 52");
     expect(notSailedWords({ place: "off_sailing" })).toBe("on no sailing");
   });

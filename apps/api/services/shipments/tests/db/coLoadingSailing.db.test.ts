@@ -720,6 +720,7 @@ describe("the reads of the month view, the accrual list and the screening mark (
       ["x", "CZLCLA1", customerId, "Acme s.r.o.", shipperId, "Ningbo Tools", null, "Typed Ltd"],
       ["y", "CZLCLB1", null, "Beta", null, "", null, ""],
     ]);
+    expect(parties.every((p) => p.loadState === "booked")).toBe(true);
     expect(await repo.partiesOf([x.id], randomUUID())).toEqual([]);
     expect(await repo.partiesOf([], companyId)).toEqual([]);
   });

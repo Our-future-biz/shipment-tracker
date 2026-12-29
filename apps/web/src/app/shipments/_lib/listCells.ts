@@ -1,5 +1,6 @@
 import { getFieldValue, type ShipmentItem } from "@/hooks/useShipments";
 import { COLUMN_MAP, cellMatchesFilter, shownDate } from "@/lib/columnConfig";
+import { csvNumber } from "@/lib/csv";
 import { isReceivedTick, receivedValue } from "@/lib/customsReceived";
 import { loadTypeLabel } from "@/lib/enums";
 import { matchesMczSearch } from "@/lib/mcz";
@@ -11,6 +12,9 @@ import { statusLabel } from "@/lib/shipmentStatus";
 // A date column: its cells show 22.12.2026, the stored date is 2026-12-22. Customs Deadline is kept as a text, a
 // date and its time.
 export const isDateColumn = (key: string): boolean => COLUMN_MAP.get(key)?.type === "date" || key === "customsDeadline";
+
+// The columns that hold a figure: a CSV file has them with a decimal comma. An HS code or a reference stays the text it is.
+const FIGURE_COLUMNS: ReadonlySet<string> = new Set(["totalWeightTons", "totalVolumeCbm", "freightTon", "surface", "selling", "buying", "profit"]);
 
 // A cell as text, for filtering and export: the Customs "received" ticks read Yes / No
 // (what the tick shows), an air Full Load Single Shipment, Handled By and Holiday Cover the person's
@@ -40,7 +44,7 @@ export function csvRows(rows: ShipmentItem[], visibleKeys: string[], names: Peop
   const cols = visibleKeys
     .map((k) => COLUMN_MAP.get(k))
     .filter((c): c is NonNullable<typeof c> => !!c && c.type !== "popup");
-  return [cols.map((c) => c.title), ...rows.map((s) => cols.map((c) => cellText(s, c.key, names)))];
+  return [cols.map((c) => c.title), ...rows.map((s) => cols.map((c) => (FIGURE_COLUMNS.has(c.key) ? csvNumber(cellText(s, c.key, names)) : cellText(s, c.key, names))))];
 }
 
 /** The file's name: the list it comes from (a view on another page by its own key: "customs") and the day. */

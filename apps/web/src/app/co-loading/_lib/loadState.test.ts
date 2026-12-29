@@ -25,6 +25,7 @@ import {
   marksLine,
   moveWords,
   notSailedWords,
+  takeOffWords,
   notSailingWith,
   notYoursWords,
   offSailingAnswerFor,
@@ -177,6 +178,20 @@ describe("Departed's dialog and a set-back (Test Council S1-01, S1-02, S1-08, S1
     expect(notSailedWords({ place: "off_sailing" })).toBe("on no sailing");
     expect(notSailedWords({ place: "other_sailing", sailing: "WEEK 52" })).toBe("on WEEK 52");
     expect(notSailedWords({ place: "short_shipped" })).toBe("short-shipped");
+  });
+
+  it("says of the houses to take off that a Short-shipped one keeps its own dates and holds nothing back (owner's decision, 29 Dec 2026)", () => {
+    const short = { jobNumber: "CZLCL3", place: "short_shipped" };
+    const other = { jobNumber: "CZLCL5", place: "other_sailing", sailing: "WEEK 52" };
+    expect(takeOffWords([short], "MCZ30")).toEqual({
+      line: "On Master Job MCZ30, not sailing in this box: CZLCL3 (short-shipped). Short-shipped, it keeps its own dates on the Master Job too.",
+      tick: "Take it off the Master Job first - unticked, it stays on it",
+    });
+    expect(takeOffWords([short, other], "MCZ30")).toEqual({
+      line: "On Master Job MCZ30, not sailing in this box: CZLCL3 (short-shipped), CZLCL5 (on WEEK 52). Through the Master Job CZLCL5 would get its ATD. Short-shipped, CZLCL3 keeps its own dates.",
+      tick: "Take them off the Master Job first - unticked, the Master Job's ATD is not written",
+    });
+    expect(takeOffWords([other], "MCZ30").line).toContain("Through the Master Job it would get its ATD.");
   });
 
   it("ticks off the short-shipped houses and those on another sailing, and asks about those on no sailing, sending exactly those shown (Review R1-M2)", () => {

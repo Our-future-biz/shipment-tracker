@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { boxCargoOf, breakEvenMark, moveFillWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
+import { boxCargoOf, breakEvenMark, moveFillWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
 
 const HC = { containerType: "40' HC", insideCbm: 76.4, planningCbm: 64.9, standardKg: 26200, heavyTestedKg: 28400, maxKg: 28400, inlandKg: null as number | null, planningPct: 85, containers: 1 };
 const OT = { containerType: "40' OT", insideCbm: 67.3, planningCbm: 57.2, standardKg: 26600, heavyTestedKg: null, maxKg: 28550, inlandKg: null, planningPct: 85, containers: 1 };
@@ -324,6 +324,28 @@ describe("the dangerous and special cargo of a box (Council Outlay 14, A11)", ()
   it("says when two or more classes share the box", () => {
     const special = specialCargoOf(box({ rows: [row({ dangerous: true, adr: ["UN 1263 · class 3"] }), row({ shipmentId: "s2", dangerous: true, adr: ["UN 1789 · class 8", "UN 1993 · class 3"] })] }));
     expect(special).toMatchObject({ classes: ["3", "8"], mixedClasses: true, unnamed: 0 });
+  });
+});
+
+describe("a box's special cargo and a Short-shipped shipment (owner's decision, 29 Dec 2026)", () => {
+  it("leaves it out: it is not in the box", () => {
+    expect(specialCargoOf(box({ rows: [row({ dangerous: true, loadState: "short_shipped" }), row({ shipmentId: "s2", outOfGauge: true, loadState: "short_shipped" })] }))).toBeNull();
+  });
+});
+
+describe("a 40' flat rack above what the Loading Planner loads (owner's decision, 29 Dec 2026)", () => {
+  const rack = (weightKg: number, containerType = "40' FR", containers = 1) => {
+    const base = box();
+    return box({ containerType, capacity: { ...base.capacity!, containerType, containers }, totals: { ...base.totals, weightKg } });
+  };
+  it("is warned about over the planner's limit, times the containers, and at it not", () => {
+    expect(plannerLimitNote(rack(33500))).toBeNull();
+    expect(plannerLimitNote(rack(33501))).toBe(`33,501 kg is more than the Loading Planner loads on a 40' FR (33,500 kg): "Plan this box" will not fit it all. The meter counts by the rack's own limit; check with the carrier before you book.`);
+    expect(plannerLimitNote(rack(60000, "40' HFR", 2))).toBeNull();
+    expect(plannerLimitNote(rack(70000, "40' HFR", 2))).toContain("on 2 × 40' HFR (67,000 kg)");
+  });
+  it("is not said of a 20' rack nor of any other box: there both go by the same limit", () => {
+    for (const type of ["20' FR", "40' HC"]) expect(plannerLimitNote(rack(99999, type))).toBeNull();
   });
 });
 

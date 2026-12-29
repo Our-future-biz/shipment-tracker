@@ -317,9 +317,9 @@ describe("the CSV", () => {
     expect(csv).toHaveLength(5);
     expect(csv.map((l) => l[col("Document")])).toEqual(["Document", "Invoice", "Credit note", "Credit note", "Invoice"]);
     const invoice = csv[1]!;
-    expect(invoice[col("Amount with VAT")]).toBe("2380.00");
-    expect(invoice[col("Credited")]).toBe("476.00");
-    expect(invoice[col("Left to pay")]).toBe("1904.00");
+    expect(invoice[col("Amount with VAT")]).toBe("2380,00");
+    expect(invoice[col("Credited")]).toBe("476,00");
+    expect(invoice[col("Left to pay")]).toBe("1904,00");
     expect(invoice[col("Status")]).toBe("Unpaid");
     expect(invoice[col("Marks")]).toBe("Part credited");
     const note = csv[2]!;
@@ -328,7 +328,7 @@ describe("the CSV", () => {
     expect(note[col("Currency")]).toBe("EUR");
     // The credit note's own day and amount (negative, with VAT); the invoice's Credited holds them all.
     expect(note[col("Issued")]).toBe("2026-11-14");
-    expect(note[col("Amount with VAT")]).toBe("-276.00");
+    expect(note[col("Amount with VAT")]).toBe("-276,00");
     expect(note[col("Credited")]).toBe("");
     // Who issued each document: the name when it is known, else the e-mail; blank when not known.
     expect(invoice[col("Issued by")]).toBe("libor@example.com");
@@ -345,7 +345,7 @@ describe("the CSV", () => {
   it("writes By customer with its aging and the Over limit mark", () => {
     const c = customer({ creditLimit: 150000, creditCurrency: "CZK" });
     const csv = customersCsv([c], limitStates([c], { CZK: 1 }));
-    expect(csv[1]).toEqual(["Zeta Logistik s.r.o.", "eva@example.com", "CZK", "184200.00", "0.00", "60500.00", "91200.00", "32500.00", "0.00", "2026-09-08", "4", "150000.00 CZK", "Over limit"]);
+    expect(csv[1]).toEqual(["Zeta Logistik s.r.o.", "eva@example.com", "CZK", "184200,00", "0,00", "60500,00", "91200,00", "32500,00", "0,00", "2026-09-08", "4", "150000,00 CZK", "Over limit"]);
   });
 });
 

@@ -265,7 +265,8 @@ function rateOf(currency: string, rates: CzkRates): number | null {
 /**
  * One shipment's money for Earnings, in CZK at the rates given (its own, as Costs Breakdown shows
  * it). `invoicedSellIds` are its selling rows an open invoice was made from. `direction` is its trade
- * direction, which says at which end of the route a local line of the box is (boxKindOf).
+ * direction, which says at which end of the route a local line of the box is (boxKindOf). `creditedSellIds` are the
+ * selling rows whose invoice was credited in full and not made again: no revenue.
  */
 export function coLoadingMoney(
   buying: readonly MoneyBuyRow[],
@@ -273,6 +274,7 @@ export function coLoadingMoney(
   rates: CzkRates,
   invoicedSellIds: ReadonlySet<string>,
   direction = "",
+  creditedSellIds: ReadonlySet<string> = new Set(),
 ): Omit<CoLoadingMoneyItem, "shipmentId"> {
   const missing = new Set<string>();
   const czk = (value: number, currency: string): number | null => {
@@ -334,11 +336,18 @@ export function coLoadingMoney(
   let passedOnCostCzk = 0;
   let sellingLines = 0;
   let untickedLines = 0;
+  let creditedLines = 0;
   for (const r of selling) {
     const amount = toNumber(r.amount) * qtyOrOne(r.qty);
     if (!amount) continue;
     if (!r.invoice) {
       untickedLines++;
+      continue;
+    }
+    // Credited in full and not invoiced again: what it earned was given back (owner's decision, 29 Dec 2026, as Job Profit counts it).
+    if (creditedSellIds.has(r.id)) {
+      sellingLines++;
+      creditedLines++;
       continue;
     }
     const passed = passedOn(r);
@@ -372,6 +381,7 @@ export function coLoadingMoney(
     ownBoxLines: sumBoxLines(ownBox),
     sellingLines,
     untickedLines,
+    creditedLines,
     unrecognisedLines,
     handRoadLines,
     missingCurrencies: [...missing].sort(),

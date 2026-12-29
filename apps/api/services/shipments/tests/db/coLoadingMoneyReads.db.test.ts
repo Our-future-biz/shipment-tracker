@@ -184,5 +184,18 @@ describe("the reads of the money of Co-Loading boxes (Review money minors 1, 6, 
     expect((await boxCosts.invoicesInOf([week48.id], companyId)).map((t) => t.costKind).sort()).toEqual(["destination", "ocean"]);
     expect(await boxCosts.setInvoicesIn(week48.id, other, "ocean", [{ currency: "USD", amount: 1 }], jana, allowed)).toBe(false);
     expect(await boxCosts.invoicesInOf([week48.id], other)).toEqual([]);
+    // Lapsed for good, by its company only and once; ticked again, a new one that holds (owner's decision, 29 Dec 2026).
+    const ocean = async () => (await boxCosts.invoicesInOf([week48.id], companyId)).find((t) => t.costKind === "ocean")!;
+    const before = await ocean();
+    await boxCosts.lapseInvoicesIn([before.id], other);
+    await boxCosts.lapseInvoicesIn([], companyId);
+    expect((await ocean()).lapsedAt).toBeNull();
+    await boxCosts.lapseInvoicesIn([before.id], companyId);
+    const lapsedAt = (await ocean()).lapsedAt;
+    expect(lapsedAt).toBeInstanceOf(Date);
+    await boxCosts.lapseInvoicesIn([before.id], companyId);
+    expect((await ocean()).lapsedAt).toEqual(lapsedAt);
+    await boxCosts.setInvoicesIn(week48.id, companyId, "ocean", [{ currency: "USD", amount: 3700 }], jana, allowed);
+    expect(await ocean()).toMatchObject({ lapsedAt: null });
   });
 });

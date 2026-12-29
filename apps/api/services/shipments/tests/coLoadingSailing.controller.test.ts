@@ -74,7 +74,10 @@ describe("a sailing's money, asked for over the API", () => {
   it("saves box costs as the caller, with what the dialog showed", async () => {
     who.role = "manager";
     await call("coLoadingSailingBoxCostsSave", { containerNo: 1, lines, expected: lines });
-    expect(service.saveBoxCosts).toHaveBeenCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "manager" }), false);
+    expect(service.saveBoxCosts).toHaveBeenCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1", companyID: COMPANY, role: "manager" }), false, "");
+    // Why they change after the sailing left goes on as written (owner's decision, 29 Dec 2026).
+    await call("coLoadingSailingBoxCostsSave", { containerNo: 1, lines, expected: lines, reason: "Carrier's final invoice" });
+    expect(service.saveBoxCosts).toHaveBeenLastCalledWith("s1", 1, lines, lines, expect.anything(), false, "Carrier's final invoice");
   });
 
   it("ticks \"All invoices are in\" as the caller, with the cost and the invoices the person saw (Review 2 money M2)", async () => {
@@ -86,7 +89,7 @@ describe("a sailing's money, asked for over the API", () => {
   it("hands \"Confirm as they are\" on only when asked for (Test Council S2-05)", async () => {
     who.role = "manager";
     await call("coLoadingSailingBoxCostsSave", { containerNo: 1, lines, expected: lines, confirm: true });
-    expect(service.saveBoxCosts).toHaveBeenLastCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1" }), true);
+    expect(service.saveBoxCosts).toHaveBeenLastCalledWith("s1", 1, lines, lines, expect.objectContaining({ userID: "u1" }), true, "");
   });
 
   it("lets everyone read what carries no money: the sailing, its list and its box utilization", async () => {

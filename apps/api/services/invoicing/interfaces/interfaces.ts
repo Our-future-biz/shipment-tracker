@@ -2420,7 +2420,7 @@ export interface CoLoadingMasterJobLines {
 /** One shipment's money as a Co-Loading sailing's Earnings tab reads it (lib/coLoadingMoney), in CZK at its own rates. */
 export interface CoLoadingMoneyItem {
   shipmentId: string;
-  /** Its selling rows ticked "Invoice"; a row that passes a Master Job's extra on counts by what it earns over the extra's cost (Test Council S2-02). */
+  /** Its selling rows ticked "Invoice", but for those credited in full and not invoiced again; a row that passes a Master Job's extra on counts by what it earns over the extra's cost (Test Council S2-02). */
   sellingCzk: number;
   /** Of that, the rows an open invoice was made from. */
   invoicedCzk: number;
@@ -2441,6 +2441,8 @@ export interface CoLoadingMoneyItem {
   /** How many selling rows with a value are ticked "Invoice", and how many are not ticked. */
   sellingLines: number;
   untickedLines: number;
+  /** Ticked selling rows left out of sellingCzk because their invoice was credited in full: no revenue until invoiced again, as in Job Profit. */
+  creditedLines: number;
   /** Buying lines with a value (on the side that counts) whose category the catalogue does not know (counted as other costs). */
   unrecognisedLines: number;
   /** Road freight lines with a value (on the side that counts) typed by hand (not written by Trucking): the trunk haul belongs to the box's Origin Costs. */

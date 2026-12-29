@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import { AGING_LABEL, markChips, REMINDER_LEVEL_LABEL, statusLabel } from "@/lib/accountsReceivable";
+import { csvNumber } from "@/lib/csv";
 import { apiErrorMessage } from "@/lib/api";
 import { isAboveLimit, limitUsedPercent } from "@/lib/creditLimit";
 import { addDays, businessDayOf, formatDate } from "@/lib/date";
@@ -1093,7 +1094,7 @@ export const NOTE_LABELS: Record<interfaces.ReceivableNoteItem["kind"], string> 
 
 // ── CSV (D1, D26) ──
 
-const plain = (n: number) => round2(n).toFixed(2);
+const plain = (n: number) => csvNumber(round2(n).toFixed(2));
 
 /** The marks as words, for the CSV and the Filter panel. */
 export const marksText = (r: ReceivableRow): string =>

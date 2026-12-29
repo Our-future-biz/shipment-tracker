@@ -31,11 +31,12 @@ describe("Cargo Description in the Quotes list", () => {
 });
 
 describe("weight and volume in the Quotes list", () => {
-  it("group their thousands as the quote's page does, and stay plain in the CSV (DR30-2222)", () => {
+  it("group their thousands as the quote's page does, and stay plain in the CSV, with a decimal comma (DR30-2222)", () => {
     const heavy = quote({ weight: "12275.5", cbm: "1234.567" } as never);
     expect(cell("weight", heavy)).toBe("12,275.5 kg");
     expect(cell("cbm", heavy)).toBe("1,234.567 m³");
-    expect(String(csv("weight", heavy))).not.toContain(",");
+    expect(csv("weight", heavy)).toBe("12275,5");
+    expect(csv("cbm", heavy)).toBe("1234,567");
     expect(cell("weight", quote({}))).not.toContain("kg");
   });
 });

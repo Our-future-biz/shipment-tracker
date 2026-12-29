@@ -21,6 +21,11 @@ describe("the CSV file of a list (CU30 #63)", () => {
     expect(rows[1]).toEqual(["CZ00000001", "24.12.2026 10:00", "22.12.2026"]);
     expect(rows[2]).toEqual(["CZ00000001", "", ""]);
   });
+
+  it("writes a figure with a decimal comma, and an HS code as the text it is (owner's decision, 29 Dec 2026)", () => {
+    const rows = csvRows([job({ totalVolumeCbm: "12.5000", selling: "1210.50", hsCode: "8471.30" })], ["totalVolumeCbm", "selling", "hsCode"], NO_NAMES);
+    expect(rows[1]).toEqual(["12,5", "1210,50", "8471.30"]);
+  });
 });
 
 describe("a column filter", () => {

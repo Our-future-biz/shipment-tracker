@@ -324,6 +324,11 @@ describe("the shortfall beside the houses' invoices and the rates (Review 2 mone
       expect(kindOf(ticked, "destination")).toMatchObject({ state: "invoiced", onExpected: [{ currency: "CZK", amount: 6500 }], toAccrue: [], variance: { czk: -6000, eur: -240 }, invoicesIn: { lapsed: false } });
     });
 
+    it("does not hold again once it lapsed, the same invoices or not (owner's decision, 29 Dec 2026)", () => {
+      const lapsed = [{ ...tick("ocean", [{ currency: "USD", amount: 1850 }]), lapsed: true }];
+      expect(kindOf(boxBooked(box(TWO, 2), ONE_IN, [], RATES, lapsed), "ocean")).toMatchObject({ state: "part", toAccrue: [{ currency: "USD", amount: 1850 }], invoicesIn: { lapsed: true } });
+    });
+
     it("lapses when an invoice is added, taken off or changed since, and the cost is judged again", () => {
       const ticked = [tick("ocean", [{ currency: "USD", amount: 1850 }])];
       // A second invoice of 500 USD came: 1,350 USD is still short.

@@ -96,11 +96,13 @@ export const servicesSeenBy = <T extends { closedAt: Date | null }>(services: T[
 export const closedServiceError = (s: { name: string; closedAt: Date | null }): string | null =>
   s.closedAt === null ? null : `"${s.name}" is closed. Nothing new can be put in it until a manager reopens it.`;
 
-// ─── One open service per Service Name and kind of freight ───
+// ─── One open service per Service Name, direction and kind of freight ───
 
-/** A service as its lane is judged: the Service Name it finds its shipments by, and its mode of transport. */
+/** A service as its lane is judged: the Service Name it finds its shipments by, its direction and its mode of transport. */
 export interface ServiceLane {
   serviceName: string;
+  /** "import" | "export" */
+  direction: string;
   mode: string;
 }
 
@@ -114,13 +116,14 @@ const FREIGHT_OF: Record<string, { key: string; words: string }> = {
   road: { key: "road", words: "road freight" },
 };
 
-const laneKey = (s: ServiceLane) => `${s.serviceName.trim().toLowerCase()} ${FREIGHT_OF[s.mode]?.key ?? s.mode}`;
+const laneKey = (s: ServiceLane) => `${s.serviceName.trim().toLowerCase()} ${s.direction} ${FREIGHT_OF[s.mode]?.key ?? s.mode}`;
 
 /**
- * The open service that already takes this Service Name's shipments of the same kind of freight, or
- * null (Owl Council 2, M2). A service finds its shipments by Service Name (read trimmed, in any case),
- * and its box takes its own kind of freight only: two open services of one Service Name and freight
- * would both count the same shipments as waiting and both offer to link them. A closed service takes
+ * The open service that already takes this Service Name's shipments going the same way by the same kind
+ * of freight, or null (Owl Council 2, M2). A service finds its shipments by Service Name (read trimmed,
+ * in any case), and its box takes its own direction and kind of freight only: two open services alike in
+ * all three would both count the same shipments as waiting and both offer to link them. An import and an
+ * export service may share a Service Name (owner's decision, 29 Dec 2026). A closed service takes
  * nothing new, so it is no clash. `exceptId`: the service itself, when it is the one being reopened.
  */
 export function sameLaneService<T extends ServiceLane & { id: string; closedAt: Date | null }>(services: readonly T[], lane: ServiceLane, exceptId?: string): T | null {
@@ -150,7 +153,7 @@ export function serviceEditProblem(before: ServiceRun, after: ServiceRun, sailin
 
 /** What a manager is told when a second open service of a lane is refused, naming the one that has it. */
 export const sameLaneError = (taken: ServiceLane & { name: string }): string =>
-  `"${taken.name}" is open and already takes the ${taken.serviceName.trim()} shipments by ${FREIGHT_OF[taken.mode]?.words ?? taken.mode}. A second open service would claim the same shipments: use that one, or close it first.`;
+  `"${taken.name}" is open and already takes the ${taken.serviceName.trim()} ${taken.direction} shipments by ${FREIGHT_OF[taken.mode]?.words ?? taken.mode}. A second open service would claim the same shipments: use that one, or close it first.`;
 
 /**
  * The Co-Loading service a quote names, as a booking made from it is put on that service's waiting list (Owl Council 2,

@@ -3,16 +3,17 @@
 
 import { saveBlob } from "./files";
 
-// What stands between the cells of a row.
-export const CSV_SEPARATOR = ",";
+// What stands between the cells of a row: a Czech Excel parts the columns of a file it opens by a semicolon, and reads
+// a comma as the decimal sign (owner's decision, 29 Dec 2026).
+export const CSV_SEPARATOR = ";";
 
 // A spreadsheet runs a cell that starts with one of these as a formula, and a formula can open a
 // link or start a program: a customer's name of "=HYPERLINK(…)" would be run, not read.
 const RUN_AS_FORMULA = /^[=+\-@\t\r]/;
 
-// A number below zero starts like a formula and is none: "-5.00" has to stay a number the
+// A number below zero starts like a formula and is none: "-5,00" has to stay a number the
 // spreadsheet can add up. Only a minus counts as a sign, so "+420777123456" stays the text it is.
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+const PLAIN_NUMBER = /^-?\d+([.,]\d+)?$/;
 
 // One cell as the file holds it: text that would run as a formula gets an apostrophe in front,
 // which makes the spreadsheet read it as text; every cell is quoted, its own quotes doubled.
@@ -22,6 +23,16 @@ function csvCell(value: string): string {
   const raw = String(value ?? "");
   const text = RUN_AS_FORMULA.test(raw) && !PLAIN_NUMBER.test(raw) ? `'${raw}` : raw;
   return `"${text.replace(/"/g, '""')}"`;
+}
+
+/**
+ * A number as a CSV cell holds it, with a decimal comma: 1210.5 -> "1210,5", "-5.00" -> "-5,00". Said by whoever writes
+ * the cell, as only it knows a number from a text that looks like one: an HS code "8471.30" keeps its point. A text
+ * that is no plain number stays as it is.
+ */
+export function csvNumber(value: number | string): string {
+  const text = String(value);
+  return PLAIN_NUMBER.test(text) ? text.replace(".", ",") : text;
 }
 
 /** The text of a CSV file: one line per row, the headings being the first. */

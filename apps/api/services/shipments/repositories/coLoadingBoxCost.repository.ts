@@ -42,7 +42,9 @@ export const coLoadingBoxCostRepository = {
    * costs changed meanwhile throws BoxCostsChangedMeanwhile and writes nothing. `by.id` null: the
    * service's default costs a new sailing starts with, set by nobody (see costedContainers). With
    * `confirm` ("Confirm as they are", Test Council S2-05), a default sent as it is stored is written
-   * with the person's name too, and the record says it was confirmed (its old and new figure the same).
+   * with the person's name too, and the record says it was confirmed (its old and new figure the same). `reason`:
+   * why they change after the sailing left, kept with each changed line; `judge` sees the sailing's stage and what changes
+   * under the lock and throws to refuse: nothing is written then.
    */
   async save(
     sailingId: string,
@@ -52,9 +54,11 @@ export const coLoadingBoxCostRepository = {
     expected: BoxCostLineInput[] | null,
     by: { id: string | null; name: string },
     confirm = false,
+    reason = "",
+    judge?: (stage: string, changed: ReturnType<typeof boxCostChanges>) => void,
   ): Promise<void> {
     await db.transaction(async (tx) => {
-      await tx.select({ id: sailings.id }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
+      const [sailing] = await tx.select({ stage: sailings.stage }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
       const stored = (
         await tx
           .select()
@@ -64,6 +68,7 @@ export const coLoadingBoxCostRepository = {
       const changedBy = expected ? boxCostsChangedBy(stored, expected) : null;
       if (changedBy !== null) throw new BoxCostsChangedMeanwhile(changedBy);
       const changed = boxCostChanges(stored, next);
+      if (sailing) judge?.(sailing.stage, changed);
       // Judged before anything is written: what is confirmed is a default as it stands now, under the lock.
       const confirmed = confirm && by.id ? boxCostsToConfirm(stored, next) : [];
       for (const line of confirmed) {
@@ -105,6 +110,7 @@ export const coLoadingBoxCostRepository = {
           newAmount: text(next.amount),
           newCurrency: next.currency,
           newNote: next.note,
+          reason,
           changedById: by.id,
           changedByName: by.name,
         });
@@ -152,6 +158,18 @@ export const coLoadingBoxCostRepository = {
       .from(ticks)
       .where(and(eq(ticks.companyId, companyId), inArray(ticks.sailingId, sailingIds), isNull(ticks.deletedAt)))
       .orderBy(asc(ticks.confirmedAt), asc(ticks.id));
+  },
+
+  /**
+   * Marks these ticks as lapsed for good: their invoices are no longer what they were ticked with (owner's decision,
+   * 29 Dec 2026). One lapsed, taken back or replaced meanwhile stays as it is.
+   */
+  async lapseInvoicesIn(ids: string[], companyId: string): Promise<void> {
+    if (ids.length === 0) return;
+    await db
+      .update(ticks)
+      .set({ lapsedAt: sql`now()`, updatedAt: sql`now()` })
+      .where(and(eq(ticks.companyId, companyId), inArray(ticks.id, ids), isNull(ticks.lapsedAt), isNull(ticks.deletedAt)));
   },
 
   /**

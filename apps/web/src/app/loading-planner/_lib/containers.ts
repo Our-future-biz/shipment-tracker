@@ -1,3 +1,5 @@
+import { PLANNER_FLAT_RACK_KG } from "@/lib/plannerLimits";
+
 // The equipment the Loading Planner can load. Sizes in mm, weights in kg.
 //
 // Names follow the app's container dictionary (lib/cargo.ts) where it has the type; the 20' high
@@ -142,9 +144,10 @@ export const CONTAINERS: ContainerSpec[] = [
   { id: "20ht", name: "20' Hard-Top", group: "open-top", feet: 20, internalL: 5560, internalW: 2342, internalH: 2408, doorW: 2338, doorH: 2258, payloadKg: 28080, tareKg: 2400, floor: STEEL_20, hardTop: true, onRequest: true },
   { id: "40ht", name: "40' Hard-Top", group: "open-top", feet: 40, internalL: 12020, internalW: 2342, internalH: 2693, doorW: 2338, doorH: 2258, payloadKg: 28300, tareKg: 4200, floor: STEEL_40, hardTop: true, onRequest: true },
   { id: "20fr", name: "20' FR", group: "flat-rack", feet: 20, internalL: 5612, internalW: 2210, internalH: 2233, doorW: null, doorH: null, payloadKg: 31250, tareKg: 2750, floor: RACK_20 },
-  // The 40' flat racks carry 39,800 and 49,100 kg by the book; the planner loads them to 33,500 kg.
-  { id: "40fr", name: "40' FR", group: "flat-rack", feet: 40, internalL: 11652, internalW: 2374, internalH: 1959, doorW: null, doorH: null, payloadKg: 33500, tareKg: 5200, floor: RACK_40 },
-  { id: "40hfr", name: "40' HFR", group: "flat-rack", feet: 40, internalL: 11652, internalW: 2347, internalH: 2265, doorW: null, doorH: null, payloadKg: 33500, tareKg: 5900, floor: RACK_40_HIGH },
+  // The 40' flat racks carry 39,800 and 49,100 kg by the book; the planner loads them to 33,500 kg
+  // (lib/plannerLimits: Co-Loading's Box utilization warns by the same limit).
+  { id: "40fr", name: "40' FR", group: "flat-rack", feet: 40, internalL: 11652, internalW: 2374, internalH: 1959, doorW: null, doorH: null, payloadKg: PLANNER_FLAT_RACK_KG, tareKg: 5200, floor: RACK_40 },
+  { id: "40hfr", name: "40' HFR", group: "flat-rack", feet: 40, internalL: 11652, internalW: 2347, internalH: 2265, doorW: null, doorH: null, payloadKg: PLANNER_FLAT_RACK_KG, tareKg: 5900, floor: RACK_40_HIGH },
 ];
 
 /** The most weight the container carries on this length of its floor, in kg; never more than its payload. */

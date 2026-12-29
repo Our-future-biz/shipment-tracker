@@ -51,6 +51,8 @@ export const coLoadingBoxCostChangeTable = pgTable(
     newAmount: numeric("new_amount", { precision: 14, scale: 2 }),
     newCurrency: text("new_currency").notNull().default(""),
     newNote: text("new_note").notNull().default(""),
+    // Why a box cost was changed after the sailing left (owner's decision, 29 Dec 2026); "" for every other change.
+    reason: text("reason").notNull().default(""),
     changedById: uuid("changed_by_id"),
     changedByName: text("changed_by_name").notNull().default(""),
     changedAt: timestamp("changed_at", { withTimezone: true }).notNull().defaultNow(),

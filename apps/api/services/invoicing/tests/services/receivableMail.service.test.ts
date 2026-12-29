@@ -583,7 +583,7 @@ describe("statement file", () => {
     expect(file.fileName).toBe("vypis-Gama-s-r-o-EUR-2026-11-18.csv");
     const text = Buffer.from(file.contentBase64, "base64").toString("utf8");
     expect(text).toContain('"Faktura"');
-    expect(text).toContain('"INV2026CZ00000028-001","CZ00000028","00000028","2026-10-12","2026-11-11","7","EUR","1210.00","0.00","210.00","0.00","1000.00"');
+    expect(text).toContain('"INV2026CZ00000028-001";"CZ00000028";"00000028";"2026-10-12";"2026-11-11";"7";"EUR";"1210,00";"0,00";"210,00";"0,00";"1000,00"');
     expect(text).not.toContain("CZK");
   });
 

@@ -56,20 +56,20 @@ describe("monthEndCsv", () => {
       "16.10.2026",
       "15",
       "EUR",
-      "1210.00",
-      "10.00",
-      "200.00",
-      "0.00",
-      "1000.00",
-      "24.335",
-      "24335.00",
+      "1210,00",
+      "10,00",
+      "200,00",
+      "0,00",
+      "1000,00",
+      "24,335",
+      "24335,00",
       "Includes a payment made before Accounts Receivable, day not known",
     ]);
     expect(lines[2]![0]).toBe("Total EUR");
     expect(lines[2]![6]).toBe("EUR");
-    expect(lines[2]![11]).toBe("1000.00");
+    expect(lines[2]![11]).toBe("1000,00");
     expect(lines[3]![0]).toBe(`Total in CZK, ${CZK_TOTAL_LABEL}`);
-    expect(lines[3]![13]).toBe("24335.00");
+    expect(lines[3]![13]).toBe("24335,00");
   });
   it("names the file after the day", () => {
     expect(monthEndFileName("2026-10-31")).toBe("accounts-receivable-month-end-2026-10-31.csv");
@@ -81,8 +81,8 @@ describe("to refund at the month-end", () => {
   it("follows the totals in the CSV as money the company owes, the same width", () => {
     const lines = monthEndCsv("2026-11-30", [], [], 0, [refund]);
     expect(lines.at(-1)).toHaveLength(lines[0]!.length);
-    expect(lines.at(-1)).toEqual(expect.arrayContaining(["INV-9", "EUR", "-10.00", "-250.00", "To refund (paid too much): not in the totals"]));
-    expect(lines.at(-1)![lines[0]!.indexOf("Left to pay in CZK")]).toBe("-250.00");
+    expect(lines.at(-1)).toEqual(expect.arrayContaining(["INV-9", "EUR", "-10,00", "-250,00", "To refund (paid too much): not in the totals"]));
+    expect(lines.at(-1)![lines[0]!.indexOf("Left to pay in CZK")]).toBe("-250,00");
   });
   it("is said beside the totals", () => {
     expect(refundsText("2026-11-30", [refund])).toBe("To refund to customers at the end of 30.11.2026, on 1 invoice paid too much. The totals above do not take it off");

@@ -1,23 +1,34 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { csvText, downloadCsv } from "./csv";
+import { csvNumber, csvText, downloadCsv } from "./csv";
 
 describe("csvText", () => {
   it("quotes every cell and doubles its quotes", () => {
-    expect(csvText([["a", 'say "hi"']])).toBe('"a","say ""hi"""');
+    expect(csvText([["a", 'say "hi"']])).toBe('"a";"say ""hi"""');
   });
 
   it("escapes text a spreadsheet would run as a formula", () => {
     expect(csvText([["=HYPERLINK(\"x\")", "+cmd", "@SUM(A1)", "\tx", "-x"]])).toBe(
-      '"\'=HYPERLINK(""x"")","\'+cmd","\'@SUM(A1)","\'\tx","\'-x"',
+      '"\'=HYPERLINK(""x"")";"\'+cmd";"\'@SUM(A1)";"\'\tx";"\'-x"',
     );
   });
 
   it("leaves numbers, negative ones included, and phone numbers readable", () => {
-    expect(csvText([["-5.00", "12", "+420777123456"]])).toBe('"-5.00","12","\'+420777123456"');
+    expect(csvText([["-5,00", "-5.00", "12", "+420777123456"]])).toBe('"-5,00";"-5.00";"12";"\'+420777123456"');
   });
 
   it("writes one line per row", () => {
-    expect(csvText([["h1", "h2"], ["a", "b"]])).toBe('"h1","h2"\n"a","b"');
+    expect(csvText([["h1", "h2"], ["a", "b"]])).toBe('"h1";"h2"\n"a";"b"');
+  });
+});
+
+describe("csvNumber", () => {
+  it("writes a number with a decimal comma and leaves any other text as it is", () => {
+    expect([1210.5, 12, -5, "-5.00", "1000.00", ""].map(csvNumber)).toEqual(["1210,5", "12", "-5", "-5,00", "1000,00", ""]);
+    for (const text of ["1,234.50 CZK", "1.2.2026", "Not known", "8471.30.00"]) expect(csvNumber(text)).toBe(text);
+  });
+
+  it("is said by whoever writes the cell: a text like an HS code keeps its point", () => {
+    expect(csvText([["8471.30", csvNumber("400.50")]])).toBe('"8471.30";"400,50"');
   });
 });
 

@@ -66,7 +66,7 @@ const boxCosts = vi.hoisted(() => {
   return {
     BoxCostsChangedMeanwhile,
     // invoicesInOf / setInvoicesIn: a manager's "All invoices are in" of a box cost (Review 2 money M2).
-    repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn(), invoicesInOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), setInvoicesIn: vi.fn() },
+    repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn(), lapseInvoicesIn: vi.fn(async (..._args: unknown[]): Promise<void> => {}), invoicesInOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), setInvoicesIn: vi.fn() },
   };
 });
 const told = vi.hoisted(() => ({ log: { noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
@@ -457,6 +457,17 @@ describe("setting a container's box costs", () => {
     expect(boxCosts.repo.save.mock.calls[0]![6]).toBe(true);
   });
 
+  it("asks why a figure changes once the sailing has left, judged on its stage under the lock, and hands the reason on (owner's decision, 29 Dec 2026)", async () => {
+    let stage = "closed";
+    const changed = [{ old: { kind: "ocean", amount: 900, currency: "USD", note: "" }, next: { kind: "ocean", amount: 1000, currency: "USD", note: "" } }];
+    boxCosts.repo.save.mockImplementation(async (...args: unknown[]) => (args[8] as (stage: string, changed: object[]) => void)(stage, changed));
+    await service.saveBoxCosts(SAILING, 1, lines, shown, MANAGER);
+    stage = "departed";
+    await expect(service.saveBoxCosts(SAILING, 1, lines, shown, MANAGER, false, "  ")).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has left: say why its box costs change." });
+    await service.saveBoxCosts(SAILING, 1, lines, shown, MANAGER, false, " Carrier's final invoice ");
+    expect(boxCosts.repo.save.mock.calls.at(-1)![7]).toBe("Carrier's final invoice");
+  });
+
   it("is refused for a container the sailing does not have, and for a wrong amount: nothing is written", async () => {
     await expect(service.saveBoxCosts(SAILING, 2, lines, shown, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.saveBoxCosts(SAILING, 1, [{ kind: "ocean", amount: -1, currency: "EUR", note: "" }], shown, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
@@ -481,7 +492,7 @@ describe("setting a container's box costs", () => {
 // Review 2 money M2 (the owner's answer "Yes, add the tick"): a manager's "All invoices are in" of a box cost.
 describe("a manager's \"All invoices are in\" of a box cost (Review 2 money M2)", () => {
   // One container: Ocean Freight estimated at 1,850 USD, its carrier's only invoice 1,300 USD - 550 USD short.
-  const record = (more = {}) => ({ id: "t1", sailingId: SAILING, costKind: "ocean", invoiced: [{ currency: "USD", amount: 1300 }], confirmedById: "u-manager", confirmedByName: "Jana Nová", confirmedAt: new Date("2026-11-27T09:00:00Z"), ...more });
+  const record = (more = {}) => ({ id: "t1", sailingId: SAILING, costKind: "ocean", lapsedAt: null, invoiced: [{ currency: "USD", amount: 1300 }], confirmedById: "u-manager", confirmedByName: "Jana Nová", confirmedAt: new Date("2026-11-27T09:00:00Z"), ...more });
   const SEEN = [{ currency: "USD", amount: 1300 }];
   beforeEach(() => {
     repo.get.mockResolvedValue(sailing({ masterJobId: "mj-1" }));
@@ -539,6 +550,39 @@ describe("a manager's \"All invoices are in\" of a box cost (Review 2 money M2)"
     expect(boxCosts.repo.setInvoicesIn).toHaveBeenCalledWith(SAILING, COMPANY, "ocean", null, { id: "u-manager", name: "Jana Nová" }, expect.any(Function));
     expect(cost).toMatchObject({ state: "part", shortBy: [{ currency: "USD", amount: 550 }], toAccrue: [{ currency: "USD", amount: 550 }] });
     expect(cost.invoicesIn).toBeUndefined();
+  });
+
+  it("remembers a tick whose invoices changed, so invoices back at the same amounts do not bring it back; a manager ticks it again (owner's decision, 29 Dec 2026)", async () => {
+    const lines = (amount: number) => invoicing._internalCoLoadingMasterJobLines.mockResolvedValue({ masterJobs: [{ masterJobId: "mj-1", lines: [{ kind: "ocean", booked: true, currency: "USD", amount }] }] });
+    const ocean = async () => (await service.earnings(SAILING, COMPANY)).booked!.costs.find((c) => c.kind === "ocean")!;
+    boxCosts.repo.invoicesInOf.mockResolvedValue([record()]);
+    expect((await ocean()).invoicesIn).toMatchObject({ lapsed: false });
+    expect(boxCosts.repo.lapseInvoicesIn).not.toHaveBeenCalled();
+    lines(1400);
+    expect((await ocean()).invoicesIn).toMatchObject({ lapsed: true });
+    expect(boxCosts.repo.lapseInvoicesIn.mock.calls).toEqual([[["t1"], COMPANY]]);
+    // Back at 1,300 USD: it was remembered, so the cost is still judged as short, and nothing is written twice.
+    lines(1300);
+    boxCosts.repo.lapseInvoicesIn.mockClear();
+    boxCosts.repo.invoicesInOf.mockResolvedValue([record({ lapsedAt: new Date("2026-11-28T09:00:00Z") })]);
+    expect(await ocean()).toMatchObject({ state: "part", invoicesIn: { lapsed: true } });
+    expect(boxCosts.repo.lapseInvoicesIn).not.toHaveBeenCalled();
+    // Ticked again over the lapsed one: not refused as "ticked meanwhile".
+    boxCosts.repo.setInvoicesIn.mockImplementationOnce(async (...args: unknown[]) => {
+      (args[5] as (live: unknown) => void)(record({ lapsedAt: new Date("2026-11-28T09:00:00Z") }));
+      return true;
+    });
+    await expect(service.setInvoicesIn(SAILING, "ocean", true, SEEN, MANAGER)).resolves.toBeDefined();
+  });
+
+  it("lapses no tick over a box that could not be read, and shows the tab when the lapse could not be remembered", async () => {
+    boxCosts.repo.invoicesInOf.mockResolvedValue([record()]);
+    invoicing._internalCoLoadingMasterJobLines.mockRejectedValueOnce(new Error("down"));
+    await service.earnings(SAILING, COMPANY);
+    expect(boxCosts.repo.lapseInvoicesIn).not.toHaveBeenCalled();
+    invoicing._internalCoLoadingMasterJobLines.mockResolvedValue({ masterJobs: [{ masterJobId: "mj-1", lines: [] }] });
+    boxCosts.repo.lapseInvoicesIn.mockRejectedValueOnce(new Error("down"));
+    expect((await service.earnings(SAILING, COMPANY)).booked!.costs.find((c) => c.kind === "ocean")!.invoicesIn).toMatchObject({ lapsed: true });
   });
 
   it("is not found when the sailing is gone by the time it is locked", async () => {
@@ -1870,7 +1914,7 @@ describe("the month view, the accrual list and the screening mark: what is read 
     boxCosts.repo.listOf.mockResolvedValue([cost("ocean", "1850", "USD"), cost("ocean", "1850", "USD", { sailingId: OTHER })]);
     const invoiced = [{ kind: "ocean", booked: true, currency: "USD", amount: 1300 }];
     invoicing._internalCoLoadingMasterJobLines.mockResolvedValueOnce({ masterJobs: [{ masterJobId: "mj-1", lines: invoiced }, { masterJobId: "mj-2", lines: invoiced }] });
-    boxCosts.repo.invoicesInOf.mockResolvedValueOnce([{ id: "t1", sailingId: SAILING, costKind: "ocean", invoiced: [{ currency: "USD", amount: 1300 }], confirmedByName: "Jana Nová", confirmedAt: new Date("2026-11-27T09:00:00Z") }]);
+    boxCosts.repo.invoicesInOf.mockResolvedValueOnce([{ id: "t1", lapsedAt: null, sailingId: SAILING, costKind: "ocean", invoiced: [{ currency: "USD", amount: 1300 }], confirmedByName: "Jana Nová", confirmedAt: new Date("2026-11-27T09:00:00Z") }]);
     const list = await service.accruals("2026-10", COMPANY);
     expect(boxCosts.repo.invoicesInOf).toHaveBeenCalledWith([SAILING, OTHER], COMPANY);
     const ocean = (sailingId: string) => list.rows.find((r) => r.sailingId === sailingId)!.costs.find((c) => c.kind === "ocean")!;

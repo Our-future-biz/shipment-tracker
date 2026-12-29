@@ -262,6 +262,24 @@ describe("marking and linking once the sailing has left (Test Council S1-06, S1-
     expect(marked).toEqual(["short_shipped", "booked"]);
   });
 
+  it("leaves it to a manager to mark Loaded a Short-shipped shipment with a match once the sailing has left: it was not aboard when the stage was judged (owner's decision, 29 Dec 2026)", async () => {
+    const id = "00000000-0000-4000-8000-0000000000a1";
+    const ACME = "a0000000-0000-4000-8000-0000000000ac";
+    repo.partiesOf.mockResolvedValue([{ sailingId: SAILING, shipmentId: id, jobNumber: "CZLCL1", status: "Booked [IMP]", loadState: "short_shipped", customerId: null, customer: "", shipperId: null, shipper: "", consigneeId: ACME, consignee: "Acme" }]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [{ id: ACME, companyName: "Acme", result: "match", screenedAt: "2026-11-20T08:00:00Z" }] });
+    repo.setLoadStates.mockImplementation(async (_s: string, _ids: string[], _c: string, _state: string, _by: unknown, judge: (now: object) => void) => (judge(await repo.get()), true));
+    repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+    await expect(service.setLoadStates(SAILING, [id], "loaded", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("matched in sanctions screening") });
+    expect(await service.setLoadStates(SAILING, [id], "loaded", MANAGER)).toEqual({ marked: 1 });
+    // Before it leaves, anyone: the match is judged when the stage moves on.
+    repo.get.mockResolvedValue(sailing({ stage: "closed" }));
+    expect(await service.setLoadStates(SAILING, [id], "loaded", USER)).toEqual({ marked: 1 });
+    // The Customer Database does not answer: a manager's word too.
+    repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+    customers._internalScreeningOf.mockRejectedValueOnce(new Error("down"));
+    await expect(service.setLoadStates(SAILING, [id], "loaded", USER)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("could not be read") });
+  });
+
   it("refuses a link to a sailing that has left without the word whether they sailed on it, also when it left while the link waited (Review R1-m5)", async () => {
     const id = "00000000-0000-4000-8000-0000000000a1";
     repo.shipmentsToLink.mockResolvedValue([{ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);

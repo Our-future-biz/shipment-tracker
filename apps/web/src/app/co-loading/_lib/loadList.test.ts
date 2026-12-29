@@ -75,8 +75,8 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     expect(cells[0]).toEqual(["Load list MSC Anna 445W"]);
     expect(cells[9]).toEqual(["Made on", "24.11.2026"]);
     expect(cells[11]).toEqual(["No.", "Shipment", "House B/L", "Shipper", "Consignee", "Colli", "Packages", "Weight (kg)", "Volume (cbm)", "Cargo", "HS code", "Freight", "Marks", "Delivery"]);
-    expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400.5", "1.25", "Hand tools", "", "", "DG UN 1263 · class 3; Not stackable", ""]);
-    expect(cells[14]!.slice(0, 9)).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350.5", "10.33"]);
+    expect(cells[13]).toEqual(["2", "CZLCL00000009", "", "Shanghai Tools Co.", "Alfa s.r.o.", "3", "Pallets", "400,5", "1,25", "Hand tools", "", "", "DG UN 1263 · class 3; Not stackable", ""]);
+    expect(cells[14]!.slice(0, 9)).toEqual(["", "Total: 2 shipments", "", "", "", "15", "", "2350,5", "10,33"]);
     expect(cells[15]).toEqual(["", "1 cancelled, not on the list"]);
     expect(cells).toHaveLength(16);
   });

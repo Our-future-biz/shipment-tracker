@@ -11,7 +11,7 @@ import { confirmLeave } from "@/lib/confirmLeave";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
-import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle, stageHasLeft } from "../_lib/sailings";
 import { canManageServices, closedLine } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingPageAttention } from "../_lib/attention";
@@ -273,7 +273,7 @@ export function CoLoadingSailingPage() {
           // Until the service is read the ticks and the note stay read-only: a closed service changes nothing.
           <SailingLogTab sailingId={sailing.id} closed={!service || !!service.closedAt} />
         ) : sailing ? (
-          <EarningsTab sailingId={sailing.id} containerType={sailing.containerType} closed={!!service?.closedAt} onOpenShipments={() => openTab("shipments")} />
+          <EarningsTab sailingId={sailing.id} containerType={sailing.containerType} closed={!!service?.closedAt} hasLeft={stageHasLeft(sailing)} onOpenShipments={() => openTab("shipments")} />
         ) : isLoading ? (
           <div className="flex justify-center p-20">
             <Spin size="large" />

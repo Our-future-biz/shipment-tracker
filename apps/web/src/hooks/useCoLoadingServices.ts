@@ -287,7 +287,7 @@ type BoxCostInput = { kind: string; amount: number | null; currency: string; not
 export function useSailingBoxCosts(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (costs: { containerNo: number; lines: BoxCostInput[]; expected: BoxCostInput[]; confirm?: boolean }) => api.shipments.coLoadingSailingBoxCostsSave(id, costs),
+    mutationFn: (costs: { containerNo: number; lines: BoxCostInput[]; expected: BoxCostInput[]; confirm?: boolean; reason?: string }) => api.shipments.coLoadingSailingBoxCostsSave(id, costs),
     onSettled: () => qc.invalidateQueries({ queryKey: sailingKey(id) }),
   });
 }

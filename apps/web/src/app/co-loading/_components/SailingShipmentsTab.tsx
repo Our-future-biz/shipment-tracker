@@ -29,7 +29,7 @@ import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestNotReady, manifestsOf, type LoadListKind } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
@@ -452,7 +452,7 @@ export function SailingShipmentsTab({
                       </Tooltip>
                     )}
                     {/* Dangerous goods now, and not on the day it was linked (Owl Council 2, C10): the box was planned without it. */}
-                    {part?.dangerousSinceLinked && (
+                    {part?.dangerousSinceLinked && isAboard(part) && (
                       <Tooltip title="Dangerous goods now, but not on the day it was linked. Check that the box and the service take it.">
                         <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-semibold text-red-700" role="note" aria-label="Dangerous goods declared after it was linked">
                           DG since linked

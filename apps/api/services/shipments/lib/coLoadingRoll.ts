@@ -349,10 +349,13 @@ export interface DepartureLink extends DepartureHouse {
  */
 export type NotSailedPlace = "short_shipped" | "unmarked" | "other_sailing" | "off_sailing";
 
+/** Whether a house that did not sail keeps its own dates on the Master Job: one marked Short-shipped (lib/masterJobSync withoutBoxFacts). */
+export const keepsOwnDays = (h: { place: NotSailedPlace }): boolean => h.place === "short_shipped";
+
 /** A house of the sailing's Master Job that did not sail on it, with its place; on another sailing, that sailing's name. */
 export type NotSailedHouse = DepartureHouse & { place: NotSailedPlace; sailing?: string };
 
-/** What becomes of the Master Job's ATD: written; it carries that day already; it, or a house on it, carries another (left unless replaced); not written while houses that did not sail stay on it; no Master Job with a loaded house. */
+/** What becomes of the Master Job's ATD: written; it carries that day already; it, or a house on it, carries another (left unless replaced); not written while houses that did not sail and would get it stay on it; no Master Job with a loaded house. */
 export type MasterJobStep = "write" | "same" | "differs" | "blocked" | "none";
 
 /** An ATD already recorded that differs from the day, in words for the dialog: `onMasterJob`, replacing it is the Master Job's own write. */
@@ -370,12 +373,15 @@ export interface DeparturePlan {
   saidSailed: NotSailedHouse[];
   /** Of them, those the person agreed to take off the Master Job first, as the dialog showed them (Review R1-M2). */
   leaving: NotSailedHouse[];
-  /** Of them, those that stay on it: while one does, the Master Job's ATD is not written. */
+  /**
+   * Of them, those that stay on it and would get its ATD: while one does, it is not written. A Short-shipped one is not
+   * among them: on the Master Job it keeps its own vessel and dates (owner's decision, 29 Dec 2026).
+   */
   staying: NotSailedHouse[];
   masterJob: MasterJobStep;
   /** The houses of the Master Job that carry the day once it is written (the ones that sailed). */
   throughMasterJob: DepartureHouse[];
-  /** The houses that stay on the Master Job once those leaving are off: its save writes every one of them, cancelled ones too. */
+  /** The houses that stay on the Master Job once those leaving are off and take its dates: its save writes every one of them, cancelled ones too, a Short-shipped one never. */
   staysOn: DepartureHouse[];
   /** With the Master Job's own ATD empty: the houses that stay on it carrying another ATD, written over only with `replace` (Review R1-m1). */
   otherDays: DepartureHouse[];
@@ -397,7 +403,8 @@ export interface DeparturePlan {
  * What "Departed" on `day` writes, and to whom. What sailed are the counted shipments marked Loaded
  * - with `markLoaded`, the unmarked ones too, as the one who sets the stage says - and the houses of
  * the Master Job on no sailing that the person says sailed in this box (`sailedInBoxIds`). The
- * Master Job is written only once no house that did not sail is on it (S1-01): only those the person
+ * Master Job is written only once no house that did not sail and would get its ATD is on it (S1-01; a
+ * Short-shipped one keeps its own dates, so it holds nothing back): only those the person
  * agreed to take off (`leaveMasterJobIds`, as the dialog showed them) are taken off it first - one
  * added since, or never asked about, stays, and its ATD is left with the answer saying why (Review
  * R1-M2). A cancelled house is counted nowhere: it neither holds the Master Job back nor is taken off
@@ -413,6 +420,8 @@ export function departurePlan(input: {
   links: readonly DepartureLink[];
   /** The Master Job's houses linked to another live sailing, by id: that sailing's name. */
   elsewhere?: ReadonlyMap<string, string>;
+  /** The Master Job's houses that were not in its box, by id - Short-shipped on this sailing, or left behind there before they left it: they keep their own dates (repository leftBehindOf). */
+  leftBehind?: ReadonlySet<string>;
   markLoaded: boolean;
   leaveMasterJobIds?: readonly string[];
   sailedInBoxIds?: readonly string[];
@@ -429,6 +438,7 @@ export function departurePlan(input: {
         .filter((h) => counted(h) && !sailedIds.has(h.id))
         .map((h): NotSailedHouse => {
           const link = linkOf.get(h.id);
+          if (!link && input.leftBehind?.has(h.id)) return { ...h, place: "short_shipped" };
           if (link) return { ...h, place: link.loadState === "short_shipped" ? "short_shipped" : "unmarked" };
           const other = input.elsewhere?.get(h.id);
           return other !== undefined ? { ...h, place: "other_sailing", sailing: other } : { ...h, place: "off_sailing" };
@@ -440,11 +450,12 @@ export function departurePlan(input: {
   const saidIds = new Set(saidSailed.map((h) => h.id));
   const leave = new Set(input.leaveMasterJobIds ?? []);
   const leaving = notSailed.filter((h) => !saidIds.has(h.id) && leave.has(h.id));
-  const staying = notSailed.filter((h) => !saidIds.has(h.id) && !leave.has(h.id));
+  const staying = notSailed.filter((h) => !saidIds.has(h.id) && !leave.has(h.id) && !keepsOwnDays(h));
   const leavingIds = new Set(leaving.map((h) => h.id));
   const throughMasterJob = mj ? input.houses.filter((h) => sailedIds.has(h.id) || saidIds.has(h.id)) : [];
-  // What a Master Job save writes once those are off: every house that stays on it.
-  const staysOn = mj ? input.houses.filter((h) => !leavingIds.has(h.id)) : [];
+  // What a Master Job save writes once those are off: every house that stays on it, but for those left behind.
+  const behindIds = new Set(notSailed.filter(keepsOwnDays).map((h) => h.id));
+  const staysOn = mj ? input.houses.filter((h) => !leavingIds.has(h.id) && !behindIds.has(h.id)) : [];
   const otherDays = mj && !filled(mj.actualDeparture) ? staysOn.filter((h) => filled(h.actualDeparture) && h.actualDeparture !== input.day) : [];
   let step: MasterJobStep = "none";
   if (mj && throughMasterJob.length > 0) {

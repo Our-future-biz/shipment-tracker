@@ -111,12 +111,14 @@ function BoxCosts({
   containerType,
   box,
   closed,
+  hasLeft,
   unconfirmed,
 }: {
   sailingId: string;
   containerType: string;
   box: SailingBoxCosts;
   closed: boolean;
+  hasLeft: boolean;
   /** The costs that are still the service's defaults, nobody has confirmed (Test Council S2-05). */
   unconfirmed: { containerNo: number; kind: BoxCostKind }[];
 }) {
@@ -237,6 +239,7 @@ function BoxCosts({
           containerType={containerType}
           several={several}
           unconfirmed={unconfirmed.filter((u) => u.containerNo === edited.containerNo).map((u) => u.kind)}
+          hasLeft={hasLeft}
         />
       )}
     </SectionCard>
@@ -305,6 +308,8 @@ interface EarningsTabProps {
   containerType: string;
   /** The service is closed: box costs may still be corrected, the departure date not until it is reopened. */
   closed: boolean;
+  /** The sailing has left: a box cost changed now says why. */
+  hasLeft: boolean;
   /** Opens the Linked shipments tab, where shipments are put in the box and taken out. */
   onOpenShipments: () => void;
 }
@@ -317,7 +322,7 @@ interface EarningsTabProps {
 // The answer stands first (Council Review 7, K17): the tiles in the order of the sum, with what is
 // earned before the box costs and the profit as two fixed figures; then one line of things to
 // check, break-even, the box costs, and the shipments, the one that earns least first.
-export function EarningsTab({ sailingId, containerType, closed, onOpenShipments }: EarningsTabProps) {
+export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenShipments }: EarningsTabProps) {
   const { earnings, isLoading, isError, isFetching, refetch } = useSailingEarnings(sailingId);
   // The box's room, for what the free space must earn (Council Outlay 14, B1) and "What if I add this" (B3).
   const { box } = useSailingUtilization(sailingId);
@@ -448,7 +453,7 @@ export function EarningsTab({ sailingId, containerType, closed, onOpenShipments 
       )}
 
       <div ref={boxCard}>
-        <BoxCosts sailingId={sailingId} containerType={containerType} box={earnings.boxCosts} closed={closed} unconfirmed={earnings.unconfirmedLines ?? []} />
+        <BoxCosts sailingId={sailingId} containerType={containerType} box={earnings.boxCosts} closed={closed} hasLeft={hasLeft} unconfirmed={earnings.unconfirmedLines ?? []} />
       </div>
 
       <SectionCard title="Earnings by shipment" bodyClassName="p-0" extra={linked > 0 ? <CountChip count={linked} /> : undefined}>

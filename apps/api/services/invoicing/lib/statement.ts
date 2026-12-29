@@ -133,7 +133,8 @@ const CSV_HEAD: Record<StatementLanguage, string[]> = {
 };
 const CSV_TOTAL: Record<StatementLanguage, string> = { en: "Total", cs: "Celkem" };
 
-const plain = (n: number) => money(n).toFixed(2);
+// With a decimal comma, as a Czech Excel reads a number (owner's decision, 29 Dec 2026).
+const plain = (n: number) => money(n).toFixed(2).replace(".", ",");
 
 /** The statement as CSV rows: the headings, one line per invoice, then the total (amounts with VAT, 2 decimals). */
 export function statementCsv(s: Statement, language: StatementLanguage): string[][] {
@@ -160,16 +161,16 @@ export function statementCsv(s: Statement, language: StatementLanguage): string[
 // The same escaping as the web's CSV writer (web/src/lib/csv): every cell quoted, its quotes doubled, and text that a
 // spreadsheet would run as a formula (=, +, -, @ first) given an apostrophe in front, a plain negative number kept.
 const RUN_AS_FORMULA = /^[=+\-@\t\r]/;
-const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+const PLAIN_NUMBER = /^-?\d+([.,]\d+)?$/;
 const csvCell = (value: string) => {
   const raw = String(value ?? "");
   const text = RUN_AS_FORMULA.test(raw) && !PLAIN_NUMBER.test(raw) ? `'${raw}` : raw;
   return `"${text.replace(/"/g, '""')}"`;
 };
 
-/** The text of a CSV file, with the UTF-8 mark in front so Excel reads the diacritics. */
+/** The text of a CSV file, its cells parted by semicolons, with the UTF-8 mark in front so Excel reads the diacritics. */
 export function csvText(rows: readonly string[][]): string {
-  return "﻿" + rows.map((row) => row.map(csvCell).join(",")).join("\n");
+  return "﻿" + rows.map((row) => row.map(csvCell).join(";")).join("\n");
 }
 
 // Letters no decomposition takes apart into a plain letter and a mark: written as they are usually written without them.

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Tooltip } from "antd";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { businessDayOf, formatDate } from "@/lib/date";
+import { csvNumber } from "@/lib/csv";
 import { CustomerAccountTypeBadge } from "../_components/CustomerAccountTypeBadge";
 import { CustomerStatusDot } from "../_components/CustomerStatusDot";
 import { CustomerRoleBadges } from "../_components/CustomerRoleBadges";
@@ -314,6 +315,6 @@ export function customerCsvRows(customers: readonly CustomerListRow[], keys: rea
   const columns = keys.flatMap((key) => CUSTOMER_COLUMN_MAP.get(key) ?? []);
   return [
     columns.map((c) => (c.key === NAME_COLUMN_KEY ? nameTitle : c.title)),
-    ...customers.map((customer) => columns.map((c) => c.text(customer))),
+    ...customers.map((customer) => columns.map((c) => (c.align === "right" ? csvNumber(c.text(customer)) : c.text(customer)))),
   ];
 }

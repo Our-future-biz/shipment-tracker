@@ -11,6 +11,7 @@
 // shipment's party is "a different company of the same name" says nothing of the next one (Review 2,
 // R2-M1; typedNameScreening). Pure.
 
+import { loadStateOf } from "./coLoadingLoadState";
 import { isScreeningHit, isUnscreened, SCREENING_STATE_ORDER, screeningChangedSince, screeningNameKey, screeningState, type ScreeningResult, type ScreeningState } from "../../../lib/screening";
 
 export type PartyRole = "Customer" | "Shipper" | "Consignee";
@@ -44,6 +45,8 @@ export interface ShipmentParties {
   shipmentId: string;
   jobNumber: string;
   status: string;
+  /** Its mark in the box: a Short-shipped one is not aboard. Left out where the shipment is read outside a sailing. */
+  loadState?: string;
   customerId: string | null;
   customer: string;
   shipperId: string | null;
@@ -205,7 +208,8 @@ const typedState = (recorded: TypedScreening | null, today: string): ScreeningSt
 
 /**
  * The sailing's parties with their screening, the most pressing first. `cancelledStatus` leaves a
- * cancelled shipment out: its cargo is not in the box. `last` is each company's last screening by
+ * cancelled shipment out, and a Short-shipped one is left out too (owner's decision, 29 Dec 2026):
+ * their cargo is not in the box. `last` is each company's last screening by
  * id, null when it could not be read. `today` is YYYY-MM-DD. `matchedByName`: the Customer Database's
  * companies that matched, by the name key a typed name reads as (Review money M2); left out when it
  * could not be read, a typed name's own screenings still known. A name typed by hand stands on each
@@ -247,7 +251,7 @@ export function sailingScreening(
     }
   };
   for (const s of shipments) {
-    if (s.status === cancelledStatus) continue;
+    if (s.status === cancelledStatus || loadStateOf(s.loadState) === "short_shipped") continue;
     add(s, s.customerId, s.customer, "Customer");
     add(s, s.shipperId, s.shipper, "Shipper");
     add(s, s.consigneeId, s.consignee, "Consignee");

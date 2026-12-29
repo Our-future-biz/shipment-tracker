@@ -5,6 +5,7 @@
 
 import type { interfaces } from "@/lib/api/client";
 import { formatDate } from "@/lib/date";
+import { csvNumber } from "@/lib/csv";
 import { fmtMoney } from "@/lib/money";
 
 export type AccrualRow = interfaces.MonthAccruals["rows"][number];
@@ -332,8 +333,8 @@ export function accrualRemarks(row: AccrualRow): string[] {
   ].filter(Boolean);
 }
 
-const fixed = (v: number) => v.toFixed(2);
-const czk = (a: { czk: number } | null) => (a === null ? "" : a.czk.toFixed(2));
+const fixed = (v: number) => csvNumber(v.toFixed(2));
+const czk = (a: { czk: number } | null) => (a === null ? "" : fixed(a.czk));
 
 /**
  * The list as CSV cells: a header, then a line for each sailing and currency (Test Council S2-Q4), so
@@ -341,7 +342,7 @@ const czk = (a: { czk: number } | null) => (a === null ? "" : a.czk.toFixed(2));
  * The Master Job's extras with no invoice yet have a column of their own, outside the box's figures
  * (Review money minor 3), with a line for their currency where the box has none in it. The sailing's
  * own figures in CZK, its difference from the estimate and its remarks stand on its first line only,
- * so a column adds up. Amounts with two decimals, a point for the decimals.
+ * so a column adds up. Amounts with two decimals, a comma for the decimals, as a Czech Excel reads them.
  */
 export function accrualCells(list: interfaces.MonthAccruals): string[][] {
   const head = [

@@ -8,7 +8,7 @@ const selling = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: selling }));
 const costs = vi.hoisted(() => ({ listByShipmentIds: vi.fn() }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: costs }));
-const invoices = vi.hoisted(() => ({ listOpenInvoicesWithSources: vi.fn() }));
+const invoices = vi.hoisted(() => ({ listOpenInvoicesWithSources: vi.fn(), documentedSellingRows: vi.fn() }));
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: invoices }));
 const masterJobCosts = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: masterJobCosts }));
@@ -41,7 +41,19 @@ beforeEach(() => {
   ]);
   costs.listByShipmentIds.mockResolvedValue([buy({ estAmount: "600" }), buy({ id: "b2", shipmentId: B, category: "delivery", estAmount: "50", estCurrency: "EUR" })]);
   invoices.listOpenInvoicesWithSources.mockResolvedValue([{ id: "i1", shipmentId: A, sourceSellingCostIds: ["s1"] }]);
+  invoices.documentedSellingRows.mockResolvedValue({ billed: new Set(["s1"]), credited: new Set() });
   fx._internalFxJobRatesRead.mockResolvedValue({ jobs: [rated(A, 25), rated(B, 24)], notFixed: [], unreadable: [] });
+});
+
+describe("a selling line whose invoice was credited in full (owner's decision, 29 Dec 2026)", () => {
+  it("is no revenue until it is invoiced again, as in Job Profit, and is counted apart", async () => {
+    invoices.documentedSellingRows.mockResolvedValue({ billed: new Set(["s1"]), credited: new Set(["s2"]) });
+    const [a, b] = await service.forJobs(COMPANY, [job(A), job(B)]);
+    expect(invoices.documentedSellingRows).toHaveBeenCalledWith([A, B], COMPANY);
+    // 60 EUR at 25; the 40 EUR credited are left out. The job still has two selling lines: not "no selling".
+    expect(a).toMatchObject({ sellingCzk: 1500, invoicedCzk: 1500, sellingLines: 2, creditedLines: 1, untickedLines: 0 });
+    expect(b).toMatchObject({ sellingCzk: 2000, creditedLines: 0 });
+  });
 });
 
 describe("a sailing's shipments' money", () => {

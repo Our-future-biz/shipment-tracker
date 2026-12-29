@@ -4001,7 +4001,7 @@ export namespace shipments {
         /**
          * Sets one container's box costs: estimates, for managers and admins, also on a closed service.
          */
-        public async coLoadingSailingBoxCostsSave(id: string, params: { containerNo: number; lines: { kind: string; amount: number | null; currency: string; note: string }[]; expected?: { kind: string; amount: number | null; currency: string; note: string }[]; confirm?: boolean }): Promise<void> {
+        public async coLoadingSailingBoxCostsSave(id: string, params: { containerNo: number; lines: { kind: string; amount: number | null; currency: string; note: string }[]; expected?: { kind: string; amount: number | null; currency: string; note: string }[]; confirm?: boolean; reason?: string }): Promise<void> {
             await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/box-costs`, JSON.stringify(params))
         }
 
@@ -19160,6 +19160,10 @@ export namespace interfaces {
         newAmount: number | null
         newCurrency: string
         newNote: string
+        /**
+         * Why a box cost was changed after the sailing left; left out for every other change.
+         */
+        reason?: string
         changedByName: string
         changedAt: string
     }
@@ -19243,6 +19247,10 @@ export namespace interfaces {
         belowFloor?: boolean
         noSelling: boolean
         untickedLines: number
+        /**
+         * Selling lines whose invoice was credited in full: no revenue until they are invoiced again. Left out by an older API.
+         */
+        creditedLines?: number
         unrecognisedLines: number
         missingCurrencies: string[]
         inMasterJob: boolean
@@ -19322,7 +19330,7 @@ export namespace interfaces {
         /**
          * How many counted shipments each remark is about.
          */
-        notes: { noSelling: number; unticked: number; ownBox: number; inMasterJob: number; unrecognised: number; noShare: number; cargoGap: number; cargoImplausible: number; odd: number; handRoad: number; missingCurrencies: string[] }
+        notes: { noSelling: number; unticked: number; credited?: number; ownBox: number; inMasterJob: number; unrecognised: number; noShare: number; cargoGap: number; cargoImplausible: number; odd: number; handRoad: number; missingCurrencies: string[] }
         notCounted: number
         notCountedSelling: EarningsAmount
         /**

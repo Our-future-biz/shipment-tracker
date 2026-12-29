@@ -94,6 +94,9 @@ export interface BoxPlanning {
   containers: number;
 }
 
+/** Whether a row is dangerous cargo in the box or meant for it: counted, and not Short-shipped (owner's decision, 29 Dec 2026). */
+export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState">): boolean => r.counted && r.dangerous && r.loadState !== "short_shipped";
+
 /**
  * The fill of a box. `capacity` is null for a container type the capacity table does not have. An
  * inland weight below the box's own limit becomes the limit of the weight meter: the box is full

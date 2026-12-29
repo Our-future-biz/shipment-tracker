@@ -20,6 +20,8 @@ interface Line {
   note: string;
 }
 const lineOf = (l: interfaces.BoxCostLine): Line => ({ kind: l.kind, amount: l.amount, currency: l.currency, note: l.note });
+/** Whether an amount or its currency differs: a note alone needs no reason. */
+const figuresDiffer = (a: Line[], b: Line[]) => a.some((l, i) => l.amount !== b[i]!.amount || (l.amount !== null && l.currency !== b[i]!.currency));
 const same = (a: Line[], b: Line[]) => a.every((l, i) => l.amount === b[i]!.amount && l.currency === b[i]!.currency && l.note.trim() === b[i]!.note);
 
 interface BoxCostsModalProps {
@@ -33,6 +35,8 @@ interface BoxCostsModalProps {
   several: boolean;
   /** The costs of this container that are still the service's defaults: nobody has confirmed them (Test Council S2-05). */
   unconfirmed?: BoxCostKind[];
+  /** The sailing has left: a changed figure says why (owner's decision, 29 Dec 2026). */
+  hasLeft?: boolean;
 }
 
 // "Set costs": one container's Origin Costs, Ocean Freight and Destination Costs (Council Outlay 13).
@@ -40,7 +44,7 @@ interface BoxCostsModalProps {
 // "known to cost nothing". Managers and admins set them, also on a closed service, and every change
 // is kept in the record of changes. The service's defaults a new sailing starts with are confirmed as
 // they are, unchanged, with "Confirm as they are" (Test Council S2-05): a save confirms only what it changes.
-export function BoxCostsModal({ open, onClose, sailingId, container, containerType, several, unconfirmed = [] }: BoxCostsModalProps) {
+export function BoxCostsModal({ open, onClose, sailingId, container, containerType, several, unconfirmed = [], hasLeft = false }: BoxCostsModalProps) {
   const save = useSailingBoxCosts(sailingId);
   const message = useMessages();
   const stored = container.lines.map(lineOf);
@@ -51,6 +55,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
     if (!open) return;
     setLines(container.lines.map(lineOf));
     setOpened(container.lines.map(lineOf));
+    setReason("");
     read.reset();
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -62,6 +67,8 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
   // Closing with figures typed and not saved asks once: the second try closes.
   const [leaving, setLeaving] = useState(false);
   const dirty = !same(lines, opened);
+  const [reason, setReason] = useState("");
+  const needsReason = hasLeft && figuresDiffer(lines, opened);
   // A fresh read arriving while the dialog is open and nothing is typed (the one after a refused save, LP-280) is taken.
   const storedKey = JSON.stringify(stored);
   useEffect(() => {
@@ -85,10 +92,11 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
 
   const handleSave = async () => {
     setLeaving(false);
+    if (needsReason && !reason.trim()) return void message.error("This sailing has left: say why its box costs change.");
     if (read.hold(lines.map(amountOf))) return;
     try {
       // With what the dialog showed when it opened: a save over costs somebody changed meanwhile is refused.
-      await save.mutateAsync({ containerNo: container.containerNo, lines: lines.map((l) => ({ ...l, note: l.note.trim() })), expected: opened });
+      await save.mutateAsync({ containerNo: container.containerNo, lines: lines.map((l) => ({ ...l, note: l.note.trim() })), expected: opened, ...(needsReason ? { reason: reason.trim() } : {}) });
       message.success(`Costs of ${name} saved`);
       onClose();
     } catch (err) {
@@ -183,6 +191,21 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
             {unconfirmed.map((k) => BOX_COST_LABEL[k]).join(", ")} {unconfirmed.length === 1 ? "is the service's default" : "are the service's defaults"}: nobody has confirmed{" "}
             {unconfirmed.length === 1 ? "it" : "them"} for this sailing. Change what is wrong, or confirm {unconfirmed.length === 1 ? "it" : "them"} as {unconfirmed.length === 1 ? "it is" : "they are"}.
           </p>
+        )}
+        {needsReason && (
+          <label className="flex flex-col gap-1">
+            <span className={LABEL_TEXT}>Why the costs change after the sailing left</span>
+            <Input.TextArea
+              aria-label="Why the costs change after the sailing left"
+              rows={2}
+              maxLength={300}
+              value={reason}
+              onChange={(e) => {
+                setLeaving(false);
+                setReason(e.target.value);
+              }}
+            />
+          </label>
         )}
         <p className={`${HINT} m-0`}>
           Leave empty what you do not know yet. Type 0 if there is no cost. Every change is recorded with your name. The trunk haul to the hub belongs under Origin Costs, not on

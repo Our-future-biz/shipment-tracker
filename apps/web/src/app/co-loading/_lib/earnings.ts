@@ -51,6 +51,7 @@ export function earningsChecks(e: SailingEarnings): EarningsCheck[] {
     out.push(wrong(`No exchange rate for ${notes.missingCurrencies.join(", ")}: amounts in ${notes.missingCurrencies.length === 1 ? "that currency" : "those currencies"} are left out, so the totals are incomplete.`));
   if (notes.noSelling > 0) out.push(wrong(`${shipments(notes.noSelling)} ${has(notes.noSelling)} no selling lines yet: the revenue is not complete.`));
   if (notes.unticked > 0) out.push(note(`${shipments(notes.unticked)} ${has(notes.unticked)} selling lines not ticked "Invoice": those lines are not counted.`));
+  if ((notes.credited ?? 0) > 0) out.push(note(`${shipments(notes.credited!)} ${has(notes.credited!)} selling lines whose invoice was credited: those lines are not counted until they are invoiced again.`));
   if (notes.ownBox > 0)
     out.push(note(`${shipments(notes.ownBox)} ${has(notes.ownBox)} freight, fuel or terminal handling as buying costs of ${notes.ownBox === 1 ? "its" : "their"} own. They are not counted here: the box costs cover them.`));
   // Selling that passes a Master Job's extra on counts by what it earns over the extra's cost (Owl Council 2, F2; Test
@@ -227,7 +228,8 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (amountChanged) parts.push(`${boxCostWords(c.oldAmount, c.oldCurrency)} → ${boxCostWords(c.newAmount, c.newCurrency)}`);
   if (c.oldNote !== c.newNote) parts.push(c.newNote ? `note "${c.newNote}"` : "note removed");
   // Old and new the same: a service's default confirmed as it was ("Confirm as they are", Test Council S2-05).
-  return `${what}: ${parts.join(", ") || `${boxCostWords(c.newAmount, c.newCurrency)} confirmed as it was`}`;
+  const why = c.reason ? ` - after departure: ${c.reason}` : "";
+  return `${what}: ${parts.join(", ") || `${boxCostWords(c.newAmount, c.newCurrency)} confirmed as it was`}${why}`;
 }
 
 /** A mark on a shipment's row: a few words, with the whole sentence to hover. */
@@ -248,6 +250,8 @@ export function earningsNotes(row: EarningsRow): EarningsNote[] {
   }
   if (row.counted && row.noSelling) add("No selling lines", "amber", "No selling lines yet: it carries its share of the box costs with no revenue against it.");
   if (row.untickedLines > 0) add(`${row.untickedLines} ${row.untickedLines === 1 ? "line" : "lines"} not ticked`, "amber", `${row.untickedLines} selling ${row.untickedLines === 1 ? "line is" : "lines are"} not ticked "Invoice": not counted as revenue.`);
+  const credited = row.creditedLines ?? 0;
+  if (credited > 0) add(`${credited} ${credited === 1 ? "line" : "lines"} credited`, "amber", `The invoice of ${credited} selling ${credited === 1 ? "line" : "lines"} was credited: not counted as revenue until invoiced again.`);
   if (row.missingCurrencies.length > 0) add(`No rate: ${row.missingCurrencies.join(", ")}`, "red", "Amounts in a currency with no exchange rate are left out.");
   if (row.odd) add(row.odd, "amber", `${row.odd}: not what this box is for. Take it off the sailing.`);
   if (row.noShare) add("No W/M", "amber", "No weight and no volume: it carries no share of the box costs.");

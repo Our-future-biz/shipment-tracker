@@ -17,7 +17,7 @@ import {
   isLeaving,
   isSetBack,
   knownScreeningHits,
-  notSailedWords,
+  takeOffWords,
   offSailingGiven,
   offSailingWords,
   replaceWords,
@@ -221,7 +221,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
           {leaving && (
             <>
               <p className="m-0">
-                The customers of the shipments marked <b>Loaded</b> are the ones to tell that their cargo sailed. Was anything left behind? Then choose <b>Not yet</b>, mark it <b>Short-shipped</b> on Linked shipments - with it off the Master Job - and set the stage again.
+                The customers of the shipments marked <b>Loaded</b> are the ones to tell that their cargo sailed. Was anything left behind? Then choose <b>Not yet</b>, mark it <b>Short-shipped</b> on Linked shipments and set the stage again.
               </p>
               {marks.now && <p className="m-0 text-slate-500">{marks.now}</p>}
               <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2">
@@ -252,10 +252,10 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                     {asks.toTakeOff.length > 0 && departure.masterJob && (
                       <div className="flex flex-col gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1.5" role="status">
                         <span className="text-[12px] text-amber-800">
-                          On Master Job {departure.masterJob.mczNumber}, not sailing in this box: {asks.toTakeOff.map((h) => `${h.jobNumber} (${notSailedWords(h)})`).join(", ")}. Through the Master Job they would get its ATD.
+                          {takeOffWords(asks.toTakeOff, departure.masterJob.mczNumber).line}
                         </span>
                         <Checkbox checked={leaveMasterJob} onChange={(e) => setLeaveMasterJob(e.target.checked)}>
-                          Take {asks.toTakeOff.length === 1 ? "it" : "them"} off the Master Job first - unticked, the Master Job&apos;s ATD is not written
+                          {takeOffWords(asks.toTakeOff, departure.masterJob.mczNumber).tick}
                         </Checkbox>
                       </div>
                     )}

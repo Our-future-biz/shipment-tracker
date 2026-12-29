@@ -17,7 +17,7 @@ import { activeGridFilters, keptGridFilters, matchesGridFilters, type GridFilter
 import { cellRender } from "@/components/gridColumns";
 import { inOrder, rowSearch, type RowOrder } from "@/components/gridRows";
 import { columnsFromLayout, knownColumns, parseColumnLayout, parseKeyList } from "@/components/gridLayout";
-import { downloadCsv } from "@/lib/csv";
+import { csvNumber, downloadCsv } from "@/lib/csv";
 import { businessToday } from "@/lib/date";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { resizableColumns, useColumnWidths } from "@/hooks/useColumnWidths";
@@ -66,8 +66,9 @@ const NOTHING_MATCHES = "Nothing matches the search or the filters.";
 
 // The rows as a CSV file (lib/csv guards cells a spreadsheet would run as formulas), named
 // with today's date on the company's calendar.
+// A column set to the right holds figures: they are written with the decimal comma, every other one as the text it is.
 function exportCsv<T>(rows: T[], cols: AppGridColumn<T>[], filePrefix: string) {
-  downloadCsv(`${filePrefix}-${businessToday()}.csv`, [cols.map((c) => c.title), ...rows.map((r) => cols.map((c) => String(c.text(r))))]);
+  downloadCsv(`${filePrefix}-${businessToday()}.csv`, [cols.map((c) => c.title), ...rows.map((r) => cols.map((c) => (c.align === "right" ? csvNumber(c.text(r)) : String(c.text(r)))))]);
 }
 
 interface AppGridProps<T> {

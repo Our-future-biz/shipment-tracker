@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, serviceNowWords, tileLine, tilesInOrder } from "./services";
+import { canManageServices, closedLine, goesOtherWay, hasOppositeService, isServiceShipment, routeOf, sameLaneWords, searchServices, serviceNowWords, tileLine, tilesInOrder } from "./services";
 import * as services from "./services";
 
 const shanghai = { name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl", origin: "Shanghai (CNSHA)", destination: "", note: "" };
@@ -78,6 +78,22 @@ describe("a Co-Loading service's shipments", () => {
 describe("the trial notice is gone", () => {
   it("exports no trialNotice", () => {
     expect("trialNotice" in services).toBe(false);
+  });
+});
+
+describe("an import and an export service of one Service Name (owner's decision, 29 Dec 2026)", () => {
+  const named = (id: string, direction: string, more: object = {}) => ({ id, serviceName: "ISHA", direction, closedAt: null, ...more });
+  it("keeps the shipments of the other way out of a service's list only while the other one is open", () => {
+    const own = named("a", "import");
+    expect(hasOppositeService(own, [own, named("b", "export", { serviceName: " isha " })])).toBe(true);
+    expect(hasOppositeService(own, [own, named("b", "export", { closedAt: "2026-12-01" })])).toBe(false);
+    expect(hasOppositeService(own, [own, named("b", "import"), named("c", "export", { serviceName: "Domestic" })])).toBe(false);
+  });
+  it("knows a shipment of the other way, and none by a direction not given", () => {
+    expect(goesOtherWay("Export", "import")).toBe(true);
+    expect(goesOtherWay(" import ", "import")).toBe(false);
+    expect(goesOtherWay("", "import")).toBe(false);
+    expect(goesOtherWay(null, "export")).toBe(false);
   });
 });
 
