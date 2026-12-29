@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tansta
 import { api, apiErrorMessage } from "@/lib/api";
 import { APIError, ErrCode, type controllers, type interfaces } from "@/lib/api/client";
 import { useFilePreview } from "./useFilePreview";
-import { gateKeys, handoversForMeKey, invalidateAfterGateEvent, invalidateGateRow, warehouseRecordKeys, sectionKeys, waiverKeys } from "./warehouseKeys";
+import { chargesToBillKeys, gateKeys, handoversForMeKey, invalidateAfterGateEvent, invalidateGateRow, warehouseRecordKeys, sectionKeys, waiverKeys } from "./warehouseKeys";
 
 export { gateKeys, invalidateAfterGateEvent } from "./warehouseKeys";
 
@@ -178,6 +178,8 @@ export const useGateMovement = (id: string | undefined) => {
       onRow(res);
       // A waiver goes on the month's waiver list, and one taken back (the line set back to Pending) leaves its count.
       void queryClient.invalidateQueries({ queryKey: waiverKeys.all });
+      // Storage waived, or a waiver taken back, changes what is left to bill for the job.
+      void queryClient.invalidateQueries({ queryKey: chargesToBillKeys.all });
     },
   });
   const verifyPin = useMutation({

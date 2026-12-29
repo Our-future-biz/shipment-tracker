@@ -15,10 +15,13 @@ import {
   dismissRefusal,
   daysSinceInvoice,
   isChargeKey,
+  leftAfterWaiver,
   linesTogether,
   proposalToAdd,
   proposedAgainEvent,
   storageDaysSetAside,
+  waivedCharge,
+  waivedRefusal,
   withAccepted,
   withdrawnCharge,
   type ChargeToBill,
@@ -66,10 +69,10 @@ class ChargesToBillService {
       log.warn(err, "charges to bill: the job's selling lines could not be read", { shipmentId });
       invoicingRead = false;
     }
-    const ofRef = (ref: string) => linesTogether(lines.filter((l) => l.ref === ref));
+    const ofRef = (ref: string) => lines.filter((l) => l.ref === ref);
     const positions = items
       .map((m) => {
-        const proposed = chargesToBill({ id: m.id, ref: m.positionRef || m.gateRef, storage: m.storage, events: m.events }).map((p) => withAccepted(p, ofRef(p.ref), { events: m.events, others }));
+        const proposed = chargesToBill({ id: m.id, ref: m.positionRef || m.gateRef, storage: m.storage, events: m.events }).map((p) => withAccepted(p, linesTogether(ofRef(p.ref)), { events: m.events, others, lines: ofRef(p.ref) }));
         // A line accepted for this record that nothing proposes now (its work voided since) still bills: it stays on the card, withdrawn.
         const current = new Set(proposed.map((p) => p.ref));
         const withdrawn = lines.flatMap((l) => {
@@ -161,16 +164,23 @@ class ChargesToBillService {
     if (!whole) throw APIError.failedPrecondition("Nothing of this kind is to bill on the gate record any more — reload");
     // Storage with days set aside before: only the days since are added, unless every day is asked for (review B-M3).
     let proposal = proposalToAdd(whole, m!.events, opts.allDays === true);
+    // Storage a manager waived at the gate is not billed, whatever was asked for: only what the waiver left is added.
+    const waived = waivedCharge(whole, m!.events, []);
+    if (waived && !opts.moreDays) {
+      if (!waived.leftDays) throw APIError.failedPrecondition(waivedRefusal(waived));
+      proposal = leftAfterWaiver(whole, waived);
+    }
     let beyondQty: number | undefined;
     if (opts.moreDays) {
       const { lines } = await invoicing._internalWarehouseChargeList({ shipmentId }).catch((err) => {
         log.warn(err, "charges to bill: the job's selling lines could not be read for the days since an invoice", { shipmentId });
         throw APIError.unavailable("Invoicing could not be asked what is on the job already — try again in a moment");
       });
-      const now = withAccepted(whole, linesTogether(lines.filter((l) => l.ref === whole.ref)), { events: m!.events });
+      const own = lines.filter((l) => l.ref === whole.ref);
+      const now = withAccepted(whole, linesTogether(own), { events: m!.events, lines: own });
       // Added by someone else meanwhile, or the invoice credited: the card shows how it stands.
       if (!now.accepted || now.moreDaysToAdd === null) return { ...(await this.forShipment(companyId, shipmentId)), created: false };
-      proposal = daysSinceInvoice(whole, now.moreDaysToAdd);
+      proposal = now.waived ? leftAfterWaiver(whole, now.waived) : daysSinceInvoice(whole, now.moreDaysToAdd);
       beyondQty = now.accepted.qty;
     }
     const price = acceptedPrice(proposal, unitPriceCzk);
@@ -191,7 +201,7 @@ class ChargesToBillService {
       // Every day added: the days set aside before are on this line now, so the set-aside is taken back. Left
       // standing, the Storage settled tick counted them again on top of the line (5 set aside + "add all 6"
       // settled 11 days) and the days after never opened the line again (review of fix step 4).
-      const takenBack = opts.allDays === true && key === "storage" && storageDaysSetAside(m!.events) > 0 ? [{ ...proposedAgainEvent(proposal, at, by), detail: "every chargeable day was added to the job's Selling" }] : [];
+      const takenBack = opts.allDays === true && !waived && key === "storage" && storageDaysSetAside(m!.events) > 0 ? [{ ...proposedAgainEvent(proposal, at, by), detail: "every chargeable day was added to the job's Selling" }] : [];
       await gateMovementRepository.appendEvents(movementId, companyId, [
         ...takenBack,
         { kind: CHARGE_ACCEPTED_EVENT, label: `Charge to bill accepted: ${proposal.label} — CZK ${line.amount.toLocaleString("en-GB")} on the job's Selling`, at, by },

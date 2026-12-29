@@ -120,7 +120,7 @@ import {
   type SettlementInput,
 } from "./lineSettlement";
 import { jobSellingLineCount, pickedSellingLine } from "./settledLine";
-import { chargeRef, storageDaysSetAside } from "./chargesToBill";
+import { chargeRef, storageDaysCovered } from "./chargesToBill";
 
 /** A waiver stands on this line of the record: made since a person last set the line back to Pending (an amount of 0 counts). */
 const waivedOnLine = (events: readonly GateEvent[], gate: string): boolean => {
@@ -2401,7 +2401,8 @@ class GateMovementService {
     let settledDaysOverride: number | null = null;
     // The chargeable days the storage clock shows now: "nothing due" is true only at none (S4-06), and
     // the tick of "Storage settled" remembers them, so the line opens again when they grow (S4-Q2).
-    const chargeableDays = gate === STORAGE_SETTLED_GATE ? movementStorage(m, now).chargeableDays : null;
+    const storage = gate === STORAGE_SETTLED_GATE ? movementStorage(m, now) : null;
+    const chargeableDays = storage ? storage.chargeableDays : null;
     if (ok && isSettledGate(gate)) {
       // "Invoiced" on a selling line picked from the job's list: the server reads the line and writes its reference (S4-Q2).
       const picked = settle?.how === "invoiced" && settle.sellingId ? await pickedSellingLine(m.shipmentId, settle.sellingId) : null;
@@ -2414,9 +2415,9 @@ class GateMovementService {
       const elsewhere = picked ? otherRecordLineRefusal(gate, picked.ref, m.id) : null;
       if (elsewhere) throw APIError.failedPrecondition(elsewhere);
       // The record's own storage charge settles the days it bills (with what was set aside as billed
-      // elsewhere), not whatever the clock shows today: more days than that are put on the line or waived first.
-      if (picked && chargeableDays !== null && picked.ref === chargeRef(m.id, "storage")) {
-        settledDaysOverride = Math.round(picked.qty) + storageDaysSetAside(m.events);
+      // elsewhere, or waived), not whatever the clock shows today: more days than that are put on the line or waived first.
+      if (picked && storage && chargeableDays !== null && picked.ref === chargeRef(m.id, "storage")) {
+        settledDaysOverride = storageDaysCovered({ days: chargeableDays, dailyCzk: storage.dailyCzk }, m.events, picked.lines);
         const short = storageLineShortRefusal(settledDaysOverride, chargeableDays);
         if (short) throw APIError.failedPrecondition(short);
       }

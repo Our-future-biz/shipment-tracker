@@ -11872,11 +11872,27 @@ export namespace controllers {
             moreAmountCzk: number | null
         } | null
         /**
-         * Set aside by a person as billed already or not chargeable; null when it is still proposed.
+         * Storage only: a manager waived it, or part of it, on the release gates; null when no waiver stands. "Add" bills only what is left.
+         */
+        waived: {
+            amountCzk: number
+            reason: string
+            by: string
+            at: string
+            /** the chargeable days it was waived at */
+            days: number
+            /** the days still to bill, and what they come to */
+            leftDays: number
+            leftCzk: number
+            /** what a line added before the waiver bills of the waived money */
+            onSellingCzk: number
+        } | null
+        /**
+         * Set aside by a person as billed already or not chargeable, or waived at the gate; null when it is still proposed.
          */
         dismissed: {
             /**
-             * billed | not_chargeable
+             * billed | not_chargeable | waived
              */
             how: string
             reason: string

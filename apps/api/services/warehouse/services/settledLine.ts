@@ -1,7 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing } from "~encore/clients";
-import { linesTogether } from "./chargesToBill";
+import type { AcceptedLine } from "./chargesToBill";
 import { sellingLineReference } from "./lineSettlement";
 
 // "Invoiced" on a money line of the release gates, naming a selling line of the job (Test Council
@@ -22,8 +22,8 @@ export interface PickedSellingLine {
   reference: string;
   /** The warehouse charge the line was accepted from ("warehouse:<gate record id>:<charge>"); "" for the job's other lines. */
   ref: string;
-  /** What the job's lines of that charge bill together (the storage charge: its days, those added after an invoice too). */
-  qty: number;
+  /** The job's lines of that charge (the storage charge: those added after an invoice too); none for the job's other lines. */
+  lines: AcceptedLine[];
 }
 
 /** The job's selling line `sellingId`; refused when it is not a line of the job, or Invoicing can't be asked (in our words, review minor 9). */
@@ -38,10 +38,10 @@ export async function pickedSellingLine(shipmentId: string | null | undefined, s
     throw APIError.unavailable(CANNOT_ASK);
   }
   const own = read.lines.find((l) => l.sellingId === sellingId);
-  if (own) return { reference: sellingLineReference(own), ref: own.ref, qty: linesTogether(read.lines.filter((l) => l.ref === own.ref))?.qty ?? own.qty };
+  if (own) return { reference: sellingLineReference(own), ref: own.ref, lines: read.lines.filter((l) => l.ref === own.ref) };
   const other = (read.others ?? []).find((l) => l.sellingId === sellingId);
   if (!other) throw APIError.failedPrecondition("That selling line is not on the job any more — reload and pick again");
-  return { reference: sellingLineReference(other), ref: "", qty: 0 };
+  return { reference: sellingLineReference(other), ref: "", lines: [] };
 }
 
 /**

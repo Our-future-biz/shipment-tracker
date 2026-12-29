@@ -38,9 +38,11 @@ import { HINT } from "@/styles/ui";
 // now shows the job's lines of the same charge code beside it and is then not counted as "to add";
 // and it can be set aside - "already billed" or "not chargeable", with who and why in the gate
 // record's History - and proposed again.
+//
+// Storage a manager waived on the release gates is not offered: only what the waiver left is.
 
 const DISMISS_REASON_MIN = 5;
-const DISMISS_WORDS: Record<string, string> = { billed: "Already billed", not_chargeable: "Not chargeable" };
+const DISMISS_WORDS: Record<string, string> = { billed: "Already billed", not_chargeable: "Not chargeable", waived: "Waived at the gate" };
 
 const czk = (n: number) => fmtMoney(n, "CZK");
 
@@ -147,6 +149,8 @@ function ChargeRow({
   const before = c.setAsideBefore ?? null;
   // On an invoice, and the cargo stayed on (fault 95): that line can't be changed, the days since get their own.
   const moreDays = c.moreDaysToAdd ?? 0;
+  // Waived at the gate: what is left is all "Add" bills; nothing left = the row reads "Waived at the gate".
+  const waived = c.waived ?? null;
   const onAdd = async (days: { allDays?: true; moreDays?: true } = {}) => {
     try {
       const { created } = await accept({ movementId: position.movementId, key: c.key, ...(untariffed ? { unitPriceCzk: price ?? undefined } : {}), ...days });
@@ -171,11 +175,22 @@ function ChargeRow({
           {row === "withdrawn" ? "" : c.unitPriceCzk !== null && c.amountCzk !== null ? ` × ${czk(c.unitPriceCzk)} = ${czk(c.amountCzk)}` : " — no tariff in the app: give the price"}
         </div>
         <div className={`${HINT} break-words`}>{c.basis}</div>
-        {c.running && !c.accepted && <div className="text-[12px] font-medium text-amber-700">The cargo is still in the warehouse: the days still grow. Added now, the line holds today’s figure.</div>}
+        {c.running && !c.accepted && c.dismissed?.how !== "waived" && <div className="text-[12px] font-medium text-amber-700">The cargo is still in the warehouse: the days still grow. Added now, the line holds today’s figure.</div>}
         {!c.accepted && before && (
           <div className="text-[12px] font-medium text-amber-700 break-words">
             {before.days} day{before.days === 1 ? "" : "s"} set aside on {formatDateTime(before.at)} by {before.by || "—"} ({DISMISS_WORDS[before.how] ?? "set aside"}: {before.reason}) — {before.moreDays} day
             {before.moreDays === 1 ? "" : "s"} more since{before.moreAmountCzk !== null ? `, ${czk(before.moreAmountCzk)}` : ""}.
+          </div>
+        )}
+        {waived && row === "open" && (
+          <div className="text-[12px] font-medium text-amber-700 break-words">
+            {czk(waived.amountCzk)} waived at the gate on {formatDateTime(waived.at)} by {waived.by || "—"} ({waived.reason}) — {waived.leftDays} day{waived.leftDays === 1 ? "" : "s"} left to bill, {czk(waived.leftCzk)}.
+          </div>
+        )}
+        {waived && row === "accepted" && waived.onSellingCzk > 0 && (
+          <div className="text-[12px] font-medium text-amber-700 break-words">
+            {czk(waived.amountCzk)} waived at the gate on {formatDateTime(waived.at)} by {waived.by || "—"} ({waived.reason}), but the job’s Selling still bills {czk(waived.onSellingCzk)} of it —{" "}
+            {c.accepted?.invoiced ? "credit it, or take the waiver back" : "change or delete the line on Costs Breakdown, or take the waiver back"}.
           </div>
         )}
         {!c.accepted &&
@@ -198,7 +213,9 @@ function ChargeRow({
           <div className={`${HINT} break-words`}>
             {c.dismissed.reason} · {c.dismissed.by} · {formatDateTime(c.dismissed.at)}
           </div>
-          {canAdd && (
+          {/* A waiver is a manager's, and is taken back where it was given. */}
+          {c.dismissed.how === "waived" && <div className={HINT}>A manager can take the waiver back on the gate record.</div>}
+          {canAdd && c.dismissed.how !== "waived" && (
             <Button size="small" type="link" className="!px-0" onClick={onProposeAgain} disabled={busy}>
               Propose again
             </Button>
@@ -242,7 +259,7 @@ function ChargeRow({
             />
           )}
           <Button size="small" type="primary" onClick={() => onAdd()} loading={adding} disabled={!canAdd || (busy && !adding) || (untariffed && price === null)}>
-            {before ? `Add ${before.moreDays} day${before.moreDays === 1 ? "" : "s"} more` : "Add to Selling"}
+            {waived ? `Add ${waived.leftDays} day${waived.leftDays === 1 ? "" : "s"}, ${czk(waived.leftCzk)}` : before ? `Add ${before.moreDays} day${before.moreDays === 1 ? "" : "s"} more` : "Add to Selling"}
           </Button>
           {before && (
             <Button size="small" onClick={() => onAdd({ allDays: true })} disabled={!canAdd || busy}>

@@ -247,6 +247,57 @@ describe("charges to bill of a job (database)", () => {
     expect(await reopenChargeableStorage(c, new Date(Date.now() + 86_400_000))).toBe(1);
   });
 
+  // Mock test of system-31: storage a manager waived at the gate was still offered, and one click billed it.
+  const waive = (id: string, c: string, amountCzk: number) => gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "waived", reason: "our own delay", amountCzk }, "manager");
+  const stay = (id: string, c: string, days: number) => gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -6 - days) });
+  const pending = async (id: string, c: string) => {
+    const m = await gateMovementService.get(id, c);
+    await gateMovementRepository.update(id, c, { releaseGates: m.releaseGates.map((g) => (g.g === "Storage settled" ? { ...g, s: "Pending" as const, note: "" } : g)) });
+  };
+
+  it("storage waived at the gate is not offered and not added, until the waiver is taken back", async () => {
+    const { c, shipmentId, id } = await stored();
+    await pending(id, c);
+    await waive(id, c, 1100);
+    const card = await chargesToBillService.forShipment(c, shipmentId);
+    expect(card.positions[0]!.charges[0]).toMatchObject({ key: "storage", dismissed: { how: "waived", reason: "our own delay" }, waived: { amountCzk: 1100, days: 5, leftDays: 0, leftCzk: 0 } });
+    for (const opts of [{}, { allDays: true }]) {
+      await expect(chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, opts)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/CZK 1,100 was waived at the gate/) });
+    }
+    expect(lines.accept).not.toHaveBeenCalled();
+
+    await gateMovementService.setReleaseGate(id, c, user, "Storage settled", false, undefined, "manager");
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage");
+    expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ qty: 5, unitPrice: 220 }));
+  });
+
+  it("only the days after the waiver are added, and the storage line then settles the whole storage", async () => {
+    const { c, shipmentId, id } = await stored();
+    await pending(id, c);
+    await waive(id, c, 1100);
+    await stay(id, c, 7);
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { allDays: true });
+    expect(lines.accept).toHaveBeenLastCalledWith(expect.objectContaining({ qty: 2, unitPrice: 220, description: expect.stringMatching(/the 2 days not waived$/) }));
+    const card = await chargesToBillService.forShipment(c, shipmentId);
+    expect(card.positions[0]!.charges[0]).toMatchObject({ accepted: { qty: 2, amount: 440 }, differsByCzk: null, waived: { leftDays: 0, onSellingCzk: 0 } });
+    // Two billed days and five waived ones are all seven: the tick on that line is taken.
+    await pending(id, c);
+    const ticked = await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "invoiced", sellingId: lines.list.at(-1)!.sellingId });
+    expect(ticked.events.at(-1)).toMatchObject({ kind: "releaseGate", days: 7 });
+  });
+
+  it("days waived after the invoice are not added as days since it", async () => {
+    const { c, shipmentId, id } = await stored();
+    await chargesToBillService.accept(c, user, shipmentId, id, "storage");
+    Object.assign(lines.list[0]!, { invoiced: true, addedAt: new Date(Date.now() - 60_000).toISOString() });
+    await stay(id, c, 7);
+    await pending(id, c);
+    await waive(id, c, 440);
+    const card = await chargesToBillService.accept(c, user, shipmentId, id, "storage", undefined, { moreDays: true });
+    expect(card).toMatchObject({ created: false, positions: [{ charges: [{ accepted: { qty: 5 }, moreDaysToAdd: null, differsByCzk: null, waived: { onSellingCzk: 0 } }] }] });
+    expect(lines.accept).toHaveBeenCalledTimes(1);
+  });
+
   // Review of fix step 4: a charge added to Selling dropped off the card once its work was voided, and went on billing.
   it("keeps a line on Selling whose work was voided since on the card, withdrawn, never to add", async () => {
     const { c, shipmentId, id } = await stored();

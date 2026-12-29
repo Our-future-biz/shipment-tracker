@@ -1,5 +1,6 @@
 import type { GateEvent } from "../schemas/gateMovement.schema";
 import { STORAGE_CZK_PER_WM, STORAGE_MIN_CZK } from "./storage";
+import { standingStorageWaiver, storageAfterWaiver } from "./storageWaiver";
 import { toChargeCode } from "../../../lib/chargeCodes";
 
 // "Charges to bill" (Owl Council 2, F5): no chargeable warehouse work reached an invoice line -
@@ -133,9 +134,9 @@ export interface ChargeSameCode {
   currency: string;
 }
 
-/** A proposal taken off the "to add" count by a person: billed another way, or not chargeable. */
+/** A proposal taken off the "to add" count by a person: billed another way, not chargeable, or waived at the gate. */
 export interface ChargeDismissal {
-  /** billed | not_chargeable */
+  /** billed | not_chargeable | waived (storage: a manager waived it on the release gates, and takes it back there) */
   how: string;
   reason: string;
   by: string;
@@ -168,6 +169,8 @@ export interface ChargeToBill extends ChargeProposal {
    * keeps who set them aside and why, and "Add" bills only the days since - never the same days twice.
    */
   setAsideBefore: ChargeSetAsideBefore | null;
+  /** Storage only: a manager waived it, or part of it, on the release gates; null when no waiver stands. */
+  waived: ChargeWaived | null;
   /**
    * On the job's Selling, but the work behind it was taken back since (a tally or a gate-out voided):
    * nothing proposes it any more, and the line still bills - change or delete it on Costs Breakdown.
@@ -189,6 +192,21 @@ export interface ChargeSetAsideBefore {
   moreDays: number;
   /** moreDays × the tariff, in CZK; null without a tariff. */
   moreAmountCzk: number | null;
+}
+
+/** Storage waived at the gate ("Storage settled: waived CZK 480"), and what that leaves to bill. */
+export interface ChargeWaived {
+  amountCzk: number;
+  reason: string;
+  by: string;
+  at: string;
+  /** The chargeable days it was waived at. */
+  days: number;
+  /** The days still to bill - those since, or what a waiver of a part left - and what they come to. "Add" bills only these. */
+  leftDays: number;
+  leftCzk: number;
+  /** What a line added before the waiver bills of the waived money: to change or credit. 0 when nothing. */
+  onSellingCzk: number;
 }
 
 /** A selling line accepted from a warehouse charge, as Invoicing tells it. */
@@ -221,20 +239,61 @@ export function linesTogether<T extends AcceptedLine>(lines: readonly T[]): T | 
 export function withAccepted(
   p: ChargeProposal,
   line: AcceptedLine | undefined,
-  job: { events?: readonly GateEvent[]; others?: readonly JobSellingLine[] } = {},
+  /** `lines`: the lines `line` stands for, each with its own day (linesTogether); left out, `line` itself. */
+  job: { events?: readonly GateEvent[]; others?: readonly JobSellingLine[]; lines?: readonly AcceptedLine[] } = {},
 ): ChargeToBill {
   const events = job.events ?? [];
-  const seen = { sameCode: sameCodeLines(p, job.others ?? []), dismissed: line ? null : dismissalOf(events, p), setAsideBefore: line ? null : setAsideBefore(events, p), withdrawn: false };
+  const waived = waivedCharge(p, events, job.lines ?? (line ? [line] : []));
+  const waivedAway = waived && !waived.leftDays ? { how: "waived", reason: waived.reason, by: waived.by, at: waived.at } : null;
+  const seen = {
+    sameCode: sameCodeLines(p, job.others ?? []),
+    dismissed: line ? null : (dismissalOf(events, p) ?? waivedAway),
+    // With a waiver standing, `waived` says what is left, the set-aside days taken off too.
+    setAsideBefore: line || waived ? null : setAsideBefore(events, p),
+    waived,
+    withdrawn: false,
+  };
   if (!line) return { ...p, accepted: null, differsByCzk: null, moreDaysToAdd: null, ...seen };
+  const { sellingId, qty, unitPrice, amount, currency, addedAt } = line;
+  const accepted = { sellingId, qty, unitPrice, amount, currency, addedAt, invoiced: line.invoiced === true };
+  if (waived) return { ...p, accepted, differsByCzk: waived.leftCzk > 0 && currency === "CZK" ? waived.leftCzk : null, moreDaysToAdd: line.invoiced === true && waived.leftDays > 0 ? waived.leftDays : null, ...seen };
   // A line added for the days beyond a set-aside is measured against those days, not the whole storage.
   const aside = p.key === "storage" ? storageDaysSetAside(events) : 0;
   const beyondAside = aside > 0 && p.unitPriceCzk !== null && line.qty <= p.qty - aside;
   const expected = p.amountCzk === null ? null : beyondAside && p.unitPriceCzk !== null ? round2((p.qty - aside) * p.unitPriceCzk) : p.amountCzk;
   const diff = expected !== null && line.currency === "CZK" ? round2(expected - line.amount) : null;
   const more = p.key === "storage" && line.invoiced === true ? (beyondAside ? p.qty - aside : p.qty) - line.qty : 0;
-  const { sellingId, qty, unitPrice, amount, currency, addedAt } = line;
-  const accepted = { sellingId, qty, unitPrice, amount, currency, addedAt, invoiced: line.invoiced === true };
   return { ...p, accepted, differsByCzk: diff !== null && Math.abs(diff) >= 0.01 ? diff : null, moreDaysToAdd: more > 0 ? more : null, ...seen };
+}
+
+/** The storage waiver standing on the record, with what it leaves to bill; null for other work, and without one. */
+export function waivedCharge(p: Pick<ChargeProposal, "key" | "qty" | "unitPriceCzk">, events: readonly GateEvent[], lines: readonly AcceptedLine[]): ChargeWaived | null {
+  const waiver = p.key === "storage" && p.unitPriceCzk ? standingStorageWaiver(events) : null;
+  if (!waiver) return null;
+  const { amountCzk, reason, by, at } = waiver;
+  return { amountCzk, reason, by, at, ...storageAfterWaiver(waiver, { days: p.qty, dailyCzk: p.unitPriceCzk! }, storageDaysSetAside(events), lines) };
+}
+
+/** Why waived storage is not added to Selling. */
+export const waivedRefusal = (w: Pick<ChargeWaived, "amountCzk" | "by">): string =>
+  `Storage: CZK ${w.amountCzk.toLocaleString("en-GB")} was waived at the gate${w.by ? ` by ${w.by}` : ""}, so nothing is left to bill — a manager takes the waiver back on the gate record first`;
+
+/** Storage as it is added to Selling with a waiver standing: only what the waiver left (said in the line's text). */
+export function leftAfterWaiver(p: ChargeProposal, waived: ChargeWaived): ChargeProposal {
+  const { leftDays, leftCzk } = waived;
+  const unitPriceCzk = round2(leftCzk / leftDays);
+  // Every day left at the tariff: whole days. Below it, a part of the days up to the waiver was given away.
+  const text = `${p.description} — the ${leftDays} day${leftDays === 1 ? "" : "s"} ${unitPriceCzk === p.unitPriceCzk ? "not waived" : "to bill, less what was waived"}`;
+  return { ...p, qty: leftDays, unitPriceCzk, amountCzk: round2(leftDays * unitPriceCzk), description: text.length > 500 ? text.slice(0, 500) : text };
+}
+
+/**
+ * The chargeable days that are settled once "Storage settled" is ticked on the record's own storage
+ * charge: what its lines bill, with the days set aside and the days waived.
+ */
+export function storageDaysCovered(storage: { days: number; dailyCzk: number }, events: readonly GateEvent[], lines: readonly AcceptedLine[]): number {
+  const waived = waivedCharge({ key: "storage", qty: storage.days, unitPriceCzk: storage.dailyCzk }, events, lines);
+  return waived ? Math.max(0, storage.days - waived.leftDays) : Math.round(lines.reduce((sum, l) => sum + l.qty, 0)) + storageDaysSetAside(events);
 }
 
 /**
@@ -259,6 +318,7 @@ export function withdrawnCharge(key: ChargeKey, line: AcceptedLine & { ref: stri
     sameCode: [],
     dismissed: null,
     setAsideBefore: null,
+    waived: null,
     withdrawn: true,
   };
 }
