@@ -39,6 +39,23 @@ export type Meter = { used: number; limit: number; state: string } | null;
 /** The box is over its limit by volume or by weight. */
 export const boxIsOver = (box: { volume: Meter; weight: Meter }): boolean => [box.volume, box.weight].some((m) => m !== null && (m.state === "over" || m.state === "beyond"));
 
+/**
+ * The box was over its limit by hand, not by this change: the shipment counts what it did on the day it was linked, and
+ * by the figures of the days of linking the box is over too. A roll leaves such a box without the "told" mark, as nobody
+ * was told in a chat: a change that leaves the shipment's cargo as it was - its status, its containers - says nothing,
+ * one that changes it is told about.
+ */
+export function overByHand(
+  box: { volume: Meter; weight: Meter; rows: readonly { shipmentId: string; counted: boolean; sinceLinked?: CargoNow | null }[] },
+  shipmentId: string,
+): boolean {
+  const row = box.rows.find((r) => r.shipmentId === shipmentId);
+  if (!row || row.sinceLinked) return false;
+  const since = (key: keyof CargoNow) => box.rows.reduce((sum, r) => sum + (r.counted ? (r.sinceLinked?.[key] ?? 0) : 0), 0);
+  const wasOver = (m: Meter, change: number) => m !== null && m.used - change > m.limit;
+  return wasOver(box.volume, since("volumeCbm")) || wasOver(box.weight, since("weightKg"));
+}
+
 /** What the box is over by, in words: "volume 66.2 of 64.9 cbm, weight 27,100 of 26,200 kg". */
 export function overWords(box: { volume: Meter; weight: Meter }): string {
   const over = (m: Meter) => m !== null && (m.state === "over" || m.state === "beyond");

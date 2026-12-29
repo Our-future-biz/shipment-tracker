@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTypedParty, typedRecordWords, typedScreeningDialog, typedScreeningRequest, typedScreeningSubtitle, unreadMatchesWords, type ScreenedParty } from "./screening";
+import { isTypedParty, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, typedScreeningSubtitle, unreadMatchesWords, type ScreenedParty } from "./screening";
 
 // The sailing's Sanctions screening card: a party typed by hand, screened on the card (Test Council S2-Q3, S2-15; Review money M2).
 
@@ -67,5 +67,23 @@ describe("a party typed by hand on the sailing's screening card", () => {
       "Matched all the same, screened as a name typed by hand: Shenzhen Star Ltd (J1, J2); Red Sea Co (J3).",
     );
     expect(unreadMatchesWords([])).toBeNull();
+  });
+});
+
+describe("what the card shows when a read fails (Co-Loading fault 42)", () => {
+  const read = { read: true, parties: [typed({ state: "clear" })] };
+
+  it("keeps the last table when a refresh fails, and says so", () => {
+    expect(screeningView(read, false)).toBe("read");
+    expect(screeningView(read, true)).toBe("stale");
+  });
+
+  it("is unread, never all clear, when nothing was read yet or the Customer Database did not answer", () => {
+    expect(screeningView(null, true)).toBe("unread");
+    expect(screeningView(null, false)).toBe("unread");
+    expect(screeningView({ read: false, parties: [typed()] }, false)).toBe("unread");
+    expect(screeningView({ read: false, parties: [typed()] }, true)).toBe("unread");
+    // No table to keep.
+    expect(screeningView({ read: true, parties: [] }, true)).toBe("unread");
   });
 });

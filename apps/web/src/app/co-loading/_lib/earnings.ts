@@ -98,6 +98,9 @@ const containerOf = (e: SailingEarnings, containerNo: number) => (e.boxCosts.con
 export const profitProvisional = (e: SailingEarnings): boolean =>
   e.boxCosts.set && e.boxCosts.rateProvisional && e.boxCosts.containers.some((c) => c.lines.some((l) => l.amount !== null && l.currency !== "CZK"));
 
+/** The box costs not set yet, by name: "Ocean Freight of container 2, Destination Costs of container 2". */
+const notSetNames = (e: SailingEarnings): string => e.boxCosts.notSet.map((n) => `${BOX_COST_LABEL[n.kind]}${containerOf(e, n.containerNo)}`).join(", ");
+
 /** What is off about the box costs, in words. */
 function boxWarnings(e: SailingEarnings): string[] {
   const box = e.boxCosts;
@@ -109,7 +112,7 @@ function boxWarnings(e: SailingEarnings): string[] {
   else if (box.missingCurrencies.length > 0)
     out.push(`No exchange rate for the box costs in ${box.missingCurrencies.join(", ")}: those amounts are left out, so the profit is too high.`);
   if (box.notSet.length > 0)
-    out.push(`Not set yet: ${box.notSet.map((n) => `${BOX_COST_LABEL[n.kind]}${containerOf(e, n.containerNo)}`).join(", ")}. The profit does not carry ${box.notSet.length === 1 ? "it" : "them"}.`);
+    out.push(`Not set yet: ${notSetNames(e)}. The profit does not carry ${box.notSet.length === 1 ? "it" : "them"}.`);
   if (e.boxUnshared) out.push("No shipment has a weight or a volume, so the box costs cannot be shared: the total carries them, no shipment does.");
   else if (e.notes.noShare > 0) out.push(`${shipments(e.notes.noShare)} ${has(e.notes.noShare)} no weight and no volume, so ${e.notes.noShare === 1 ? "it carries" : "they carry"} no share of the box costs.`);
   if (box.ignoredContainers.length > 0)
@@ -126,6 +129,8 @@ export function breakEvenWords(e: SailingEarnings): string | null {
   // The server works none out from box costs with amounts left out: it would read too low.
   if (!b && e.boxCosts.set && e.boxCosts.missingCurrencies.length > 0)
     return e.boxCosts.ratesNotRead ? "No break-even until the exchange rates can be read." : "No break-even until every box cost has an exchange rate.";
+  // Nor from costs not all set (CO31-2130): the box would read as paid for by those typed so far.
+  if (!b && e.boxCosts.set && e.boxCosts.notSet.length > 0) return `Box costs not complete: no break-even, unused space or rate for the rest until every one is set. Not set yet: ${notSetNames(e)}.`;
   if (!b) return null;
   if (b.wm === null) return `No break-even: the ${b.loadedWm === 1 ? "loaded W/M earns" : `${wm(b.loadedWm)} W/M loaded earn`} nothing before the box costs.`;
   if (b.reached) return `Break-even at ${wm(b.wm)} W/M: reached, ${wm(b.loadedWm)} W/M are loaded.`;

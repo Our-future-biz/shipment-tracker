@@ -153,7 +153,8 @@ export function sailingEarnings(
   const breakEvenWaitsFor = box.set ? counted.filter((r) => r.noSelling || !r.moneyKnown).length : 0;
   // Nor while a box cost could not be valued: it is left out of the total, and a break-even or an
   // unused space worked out from what is left would be too low - "reached at 0 W/M" when no rate was read.
-  const boxValued = box.missingCurrencies.length === 0;
+  // The same while a box cost is not set (CO31-2130): the box is not paid for by the costs typed so far.
+  const boxValued = box.missingCurrencies.length === 0 && box.notSet.length === 0;
   const ofLoaded = covers ? boxCost / earned : null;
   const breakEven: SailingEarnings["breakEven"] =
     box.set && boxValued && loadedWm > 0 && breakEvenWaitsFor === 0

@@ -25,10 +25,11 @@ import { Pill } from "@/components/Pill";
 import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
+import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, oddInBox, oddWarning, overfillWarning, removedReasonWords, tableCbm, tableKg, type BoxUtilization } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestNotReady, manifestsOf, type LoadListKind } from "../_lib/loadList";
 import { downloadLoadListPdf } from "../_lib/loadListPdf";
@@ -37,11 +38,14 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
-import { linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink } from "../_lib/sailings";
+import { lateWords, linkNeedsReason, nextSailingAfter, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink } from "../_lib/sailings";
 import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { MoveShipmentModal } from "./MoveShipmentModal";
 import { RemoveFromSailingModal } from "./RemoveFromSailingModal";
+
+/** The sailing's Master Job as last read; null while it has not been. */
+type SailingMasterJobRead = ReturnType<typeof useSailingMasterJob>["data"];
 
 // The picker's head stays put while its rows scroll, as the master job's picker does.
 const PICK_TH = `${TH} sticky top-0 z-10 bg-white`;
@@ -90,9 +94,12 @@ export function SailingShipmentsTab({
   const [toMove, setToMove] = useState<ShipmentItem | null>(null);
   // The figures are the box's own (Box utilization): each shipment's cargo lines, else its typed
   // totals, in kg. While they are read, the same rule is applied to the shipment here (boxCargoOf).
-  const { box } = useSailingUtilization(sailing.id);
+  const { box, isError: boxFailed, refetch: refetchBox } = useSailingUtilization(sailing.id);
   const partOf = new Map((box?.rows ?? []).map((row) => [row.shipmentId, row]));
   const figuresOf = (s: ShipmentItem) => partOf.get(s.id) ?? boxCargoOf(s);
+  // What a move of these brings to the other sailing's box, and what stands against cargo on the next one.
+  const cargoOf = (moved: readonly ShipmentItem[]) => movedCargo(moved.map((s) => partOf.get(s.id) ?? { counted: s.status !== CANCELLED_STATUS, ...boxCargoOf(s) }));
+  const nextLate = next ? lateWords(next, businessToday()) : "";
   const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
   // Where each one's cargo stands in our own warehouse, on the box's own rows: shown only for a company that works in
   // Warehouse (or to whoever sees the preview pages), and while the warehouse answers.
@@ -138,13 +145,17 @@ export function SailingShipmentsTab({
   const markNow = async (shipmentIds: string[], state: LoadState, what: string, leaveMasterJob?: boolean) => {
     say(markWords(await mark.mutateAsync({ shipmentIds, state, leaveMasterJob }), state, what));
   };
-  const setMark = async (shipmentIds: string[], state: LoadState, what: string) => {
+  const asksFirst = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => {
     const onMasterJob = new Set((masterJobData?.shipments ?? []).filter((r) => r.place === "on").map((r) => r.shipmentId));
-    const asks = shortShippedAsks({ answered: !!masterJobData, onMasterJob: !!masterJobData?.masterJob && shipmentIds.some((id) => onMasterJob.has(id)) });
-    if (state === "short_shipped" && asks) return setShortShipping({ ids: shipmentIds, what });
+    return shortShippedAsks({ answered: !!masterJobData, onMasterJob: !!masterJobData?.masterJob && shipmentIds.some((id) => onMasterJob.has(id)) });
+  };
+  const setMark = async (shipmentIds: string[], state: LoadState, what: string) => {
+    if (state === "short_shipped" && asksFirst(masterJobData, shipmentIds)) return setShortShipping({ ids: shipmentIds, what });
     try {
       await markNow(shipmentIds, state, what);
     } catch (err) {
+      // Refused because one is on a Master Job this page did not know of: it is read again, and asked about as usual.
+      if (state === "short_shipped" && asksFirst((await refetchMasterJob()).data ?? null, shipmentIds)) return setShortShipping({ ids: shipmentIds, what });
       message.error(apiErrorMessage(err));
     }
   };
@@ -196,7 +207,7 @@ export function SailingShipmentsTab({
   const [copying, setCopying] = useState(false);
   const [listBusy, setListBusy] = useState(false);
   // The sailing's Master Job: the manifest is one list per container of it (Owl Council 2, L12 / C8).
-  const { data: masterJobData, isError: masterJobFailed } = useSailingMasterJob(sailing.id);
+  const { data: masterJobData, isError: masterJobFailed, refetch: refetchMasterJob } = useSailingMasterJob(sailing.id);
   // Made only once the Master Job's read has answered (Test Council S2-13): why not yet, or null.
   const manifestUnready = manifestNotReady({ answered: !!masterJobData, failed: masterJobFailed });
   // A house's manifest line: ready, or what it still lacks - read from the same model the lists are made from.
@@ -315,6 +326,15 @@ export function SailingShipmentsTab({
           {factsUnread} Which shipments differ from the sailing is not shown until it can be.
         </div>
       )}
+      {/* The box was not read: a dash stands for each mark then, never "Booked". */}
+      {!box && boxFailed && linked.length > 0 && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[13px] text-amber-800" role="alert">
+          The box could not be read: where each shipment stands in it and how full it is are not shown until it can be.{" "}
+          <Button size="small" onClick={() => void refetchBox()}>
+            Try again
+          </Button>
+        </div>
+      )}
       {/* What is ticked, and what can be done with it together. */}
       {ticked.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-indigo-100 bg-indigo-50/60 px-4 py-2" role="status">
@@ -324,6 +344,7 @@ export function SailingShipmentsTab({
               {next ? `Roll to ${sailingTitle(next)}` : "Roll to next sailing"}
             </Button>
           </Tooltip>
+          {nextLate && <span className="text-[12px] font-medium text-amber-700">{nextLate}</span>}
           <Button size="small" disabled={closed} onClick={() => setBulk("move")}>
             Move to another sailing
           </Button>
@@ -387,6 +408,7 @@ export function SailingShipmentsTab({
               // How the shipment differs from its sailing: a port (never copied), or what a copy would change.
               const fact = factsOf.get(s.id);
               const differs = fact ? differsWords(fact) : "";
+              const otherService = notThisServiceWords(s, { serviceName, mode: serviceMode, direction: serviceDirection });
               return (
               <tr key={s.id} className={`${part && !part.counted ? "[&>td]:!text-slate-400" : ""} ${isTicked ? "bg-indigo-50/60" : ""}`}>
                 <td className={TD}>
@@ -421,6 +443,14 @@ export function SailingShipmentsTab({
                         </span>
                       </Tooltip>
                     )}
+                    {/* Its Service Name or kind was changed after it was linked: linking would refuse it now. A mark only, it stays. */}
+                    {otherService && (
+                      <Tooltip title={otherService}>
+                        <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-700" role="note" aria-label={otherService}>
+                          not this service
+                        </span>
+                      </Tooltip>
+                    )}
                     {/* Dangerous goods now, and not on the day it was linked (Owl Council 2, C10): the box was planned without it. */}
                     {part?.dangerousSinceLinked && (
                       <Tooltip title="Dangerous goods now, but not on the day it was linked. Check that the box and the service take it.">
@@ -450,8 +480,8 @@ export function SailingShipmentsTab({
                 <td className={`${TD} truncate`}>{cell(s.consignee)}</td>
                 <td className={`${TD} truncate ${behind.some((b) => b.id === s.id) ? "font-medium !text-amber-700" : ""}`}>{cell(s.status)}</td>
                 <td className={TD}>
-                  {/* A cancelled shipment is in no box: it carries no mark. */}
-                  {part && !part.counted ? (
+                  {/* A cancelled shipment is in no box: it carries no mark. Nor is one shown while the box is not read: it is not known. */}
+                  {!part || !part.counted ? (
                     EMPTY_CELL
                   ) : (
                     <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, selectedKeys: [loadStateOf(part)], onClick: ({ key }) => void setMark([s.id], key as LoadState, s.jobNumber) }}>
@@ -580,6 +610,7 @@ export function SailingShipmentsTab({
         open={!!toRemove}
         onClose={() => setToRemove(null)}
         sailing={sailing}
+        shipmentIds={toRemove ? [toRemove.id] : []}
         what={toRemove?.jobNumber ?? ""}
         removing={unlink.isPending}
         onRemove={async (reason, leaveMasterJob) => {
@@ -609,6 +640,7 @@ export function SailingShipmentsTab({
         onClose={() => setToMove(null)}
         sailing={sailing}
         shipment={toMove}
+        cargo={cargoOf(toMove ? [toMove] : [])}
         moving={move.isPending}
         onMove={async (toSailingId, reason, options) => {
           if (!toMove) return;
@@ -622,6 +654,7 @@ export function SailingShipmentsTab({
         sailing={sailing}
         shipment={null}
         several={ticked.length}
+        cargo={cargoOf(linked.filter((s) => ticked.includes(s.id)))}
         initialTo={bulk === "roll" ? (next?.id ?? null) : null}
         moving={moveMany.isPending}
         onMove={async (toSailingId, reason, options) => {
@@ -633,6 +666,7 @@ export function SailingShipmentsTab({
         open={bulk === "remove"}
         onClose={() => setBulk(null)}
         sailing={sailing}
+        shipmentIds={ticked}
         what={ticked.length === 1 ? "1 shipment" : `${ticked.length} shipments`}
         several={ticked.length > 1}
         removing={unlinkMany.isPending}
@@ -663,6 +697,7 @@ export function SailingShipmentsTab({
         serviceMode={serviceMode}
         serviceDirection={serviceDirection}
         box={box}
+        boxFailed={boxFailed}
         onClose={() => setPicking(false)}
         lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
         hasLeft={stageHasLeft(sailing)}
@@ -683,6 +718,7 @@ function LinkSailingShipmentsModal({
   serviceMode,
   serviceDirection,
   box,
+  boxFailed,
   cutoff,
   lateStage,
   hasLeft,
@@ -702,6 +738,8 @@ function LinkSailingShipmentsModal({
   serviceDirection: string;
   /** The box as it stands, to warn before a link would overfill it; null while it is read. */
   box: BoxUtilization | null;
+  /** That read failed: whether the shipments fit is then said not to be known. */
+  boxFailed: boolean;
   onClose: () => void;
   onLink: (shipmentIds: string[], reason?: string, loadState?: "loaded" | "short_shipped") => Promise<void>;
 }) {
@@ -832,7 +870,7 @@ function LinkSailingShipmentsModal({
             <span>{screeningWarning.text}</span>
           </p>
         )}
-        {[cutoff, warning, odd].map(
+        {[cutoff, roomUnknownWords(box, boxFailed), warning, odd].map(
           (text) =>
             text && (
               <p key={text} className="m-0 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">

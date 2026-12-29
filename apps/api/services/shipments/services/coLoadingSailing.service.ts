@@ -13,18 +13,18 @@ import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } f
 import { sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
 // What of a box is invoiced, and which month it is accrued in (Test Council S2-01, S2-03, S2-05, S2-Q1): the money methods' own imports.
 import { boxBooked, masterJobOfSailing, ownLinesOf, sameAmounts, type InvoicesInTick, type MasterJobLeftOut } from "../lib/coLoadingBooked";
-import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, type AccrualSailing } from "../lib/coLoadingAccruals";
+import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, notDepartedDayIn, type AccrualSailing } from "../lib/coLoadingAccruals";
 // A manager's "All invoices are in" of a box cost (Review 2 money M2): the money methods' own imports too.
 import { invoicedSent, invoicesInRefusal, isBoxCostKind } from "../lib/coLoadingInvoicesIn";
 import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
-import { BOX_COST_KINDS } from "../lib/coLoadingBoxCosts";
+import { unconfirmedCosts } from "../lib/coLoadingBoxCosts";
 import type { BoxBookingLine, BoxCostBooking, BoxCostKind } from "../interfaces/interfaces";
 import { boxFillOf, boxUtilization } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
 import { goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
-import { boxIsOver, overStep } from "../lib/coLoadingCargoChange";
+import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { checkSailingInput, isSailingStage, LINK_AT_ONCE_MAX, SAILING_STAGE_LABEL, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
@@ -333,8 +333,6 @@ class CoLoadingSailingService {
     const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), linked);
     const records = await boxCostRepo.list(sailing.id, companyId);
     const stored = records.map(storedCost);
-    // The rates are asked for only once a cost is set.
-    const day = stored.some((s) => s.amount !== null) ? await ratesOn(sailing.departureDate) : null;
     const counted = linked.filter((s) => s.status !== CANCELLED_STATUS);
     // The Master Job its box is read from: never another sailing's, nor one some of its shipments are not on (Review money minor 1).
     const boxMasterJob = masterJobOfSailing(sailing, counted, await masterJobsOfSailingsFor([{ masterJobId: sailing.masterJobId, counted }], companyId));
@@ -345,16 +343,18 @@ class CoLoadingSailingService {
       // A manager's "All invoices are in" of its box costs (Review 2 money M2).
       boxCostRepo.invoicesInOf([sailing.id], companyId),
     ]);
+    const own = ownLinesOf(counted, money);
+    const masterJob = masterJobs ? (masterJobs.get(sailing.id) ?? null) : null;
+    // The rates are asked for only once a cost is set, or a line of the box is in another currency: that is then valued
+    // and judged here as on the month-end list (CO31-2510).
+    const foreign = [...(masterJob?.lines ?? []), ...(own ?? [])].some((l) => l.currency !== "CZK");
+    const day = foreign || stored.some((s) => s.amount !== null) ? await ratesOn(sailing.departureDate) : null;
     const boxCosts = boxCostsOf(sailing.containerCount, stored, day, sailing.departureDate);
     const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
     // What of the box is invoiced beside its estimate, by the rule of the month-end list (Test Council S2-03).
-    const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(sailing.id) ?? null) : null, ownLinesOf(counted, money), day, ticksOf(ticks, sailing.id));
-    // The costs that are the service's defaults still (Owl Council 2, F9), each by itself (Test Council S2-05): an amount
-    // nobody set, on a container the sailing has. A person's change of one of a container's costs confirms that one only.
-    const unconfirmedLines = records
-      .filter((r) => r.amount !== null && !r.updatedById && r.containerNo <= sailing.containerCount)
-      .map((r) => ({ containerNo: r.containerNo, kind: r.kind as BoxCostKind }))
-      .sort((a, b) => a.containerNo - b.containerNo || BOX_COST_KINDS.indexOf(a.kind) - BOX_COST_KINDS.indexOf(b.kind));
+    const booked = boxBooked(boxCosts, masterJob, own, day, ticksOf(ticks, sailing.id));
+    // The costs that are the service's defaults still (Owl Council 2, F9), each by itself (Test Council S2-05).
+    const unconfirmedLines = unconfirmedCosts(records, sailing.containerCount);
     const unconfirmedContainers = [...new Set(unconfirmedLines.map((l) => l.containerNo))];
     // The service's minimum earning per W/M marks the rows below it (Council Outlay 14, B4).
     return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers, unconfirmedLines, booked };
@@ -494,6 +494,8 @@ class CoLoadingSailingService {
    * today. Besides (Review money M3, the owner's "yes"): the boxes of earlier months still open, as
    * they stand today, looked back LOOK_BACK_MONTHS - their departures read newest first, at most
    * EARLIER_READ_LIMIT, the older ones counted - and their money read with the month's in one batch.
+   * And, only to be looked at in the month asked for (CO31-2322): the sailings with box costs that have
+   * no departure date and were never set to Departed, whose shipments carry a date in it.
    * For managers: the controller lets only them ask.
    */
   async accruals(month: string, companyId: string): Promise<MonthAccruals> {
@@ -506,9 +508,10 @@ class CoLoadingSailingService {
     // (their record of changes) or their cut-off (Review 2 money M3), and only with none of these in the running month.
     // Review money M3: the earlier departures a box still open may be among, back to the look-back day, the newest first.
     const back = lookBackFrom(month);
-    const [dated, undated, services, before] = await Promise.all([
+    const [dated, undated, notDeparted, services, before] = await Promise.all([
       repo.departedBetween(companyId, window.from, window.to),
       repo.leftWithoutDate(companyId),
+      repo.notDepartedWithDates(companyId, days.from, days.to, CANCELLED_STATUS),
       coLoadingServiceService.list(companyId, "manager"),
       window.from > back ? repo.departedBefore(companyId, back, window.from, EARLIER_READ_LIMIT) : Promise.resolve([]),
     ]);
@@ -517,7 +520,7 @@ class CoLoadingSailingService {
     const cut = before.length >= EARLIER_READ_LIMIT ? before[before.length - 1]!.departureDate! : null;
     const earlierRead = cut ? before.filter((r) => r.departureDate !== cut) : before;
     const lookedBackTo = cut ? dayAfter(cut) : back;
-    const candidates = [...dated, ...earlierRead, ...undated];
+    const candidates = [...dated, ...earlierRead, ...undated, ...notDeparted];
     const [cargo, stageChanges] = await Promise.all([repo.boxShipmentsOf(candidates.map((r) => r.id), companyId), repo.stageChangesOf(undated.map((r) => r.id), companyId)]);
     const setToLeave = (sailingId: string) => daySetToLeave(stageChanges.filter((c) => c.sailingId === sailingId));
     // Each box dated once: in the month, or before it and on or after the day looked back to (Review money M3). One read
@@ -529,6 +532,11 @@ class CoLoadingSailingService {
         const service = services.find((s) => s.id === row.serviceId);
         if (!service) return [];
         const counted = (cargo.get(row.id) ?? []).filter((s) => s.status !== CANCELLED_STATUS);
+        // Not said to have left: on the list of the month its shipments' dates give only, never carried to a later one.
+        if (!row.departureDate && !stageHasLeft(row.stage)) {
+          const look = notDepartedDayIn(days, service.direction, counted, day);
+          return look ? [[row.id, { row, on: look, service, earlier: false }] as const] : [];
+        }
         const on = accrualDayIn(month, { from: "0000-01-01", to: days.to }, service.direction, row, counted, arrivalOf(row.departureDate, service).etaPort, day, row.departureDate ? null : setToLeave(row.id));
         if (!on) return [];
         if (on.date < lookedBackTo) {
@@ -658,7 +666,9 @@ class CoLoadingSailingService {
       const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
       if (!more.booked) return [{ row: r, fullPct: box.fullPct, earnings }];
       const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(countedOf(r), money), day, ticksOf(ticks, r.id));
-      return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, booked } }];
+      // Its costs nobody confirmed on the sailing, which the month-end list says as Earnings does (CO31-0458).
+      const unconfirmedLines = unconfirmedCosts(costs.filter((c) => c.sailingId === r.id), r.containerCount);
+      return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, unconfirmedLines, booked } }];
     });
   }
 
@@ -906,16 +916,16 @@ class CoLoadingSailingService {
 
   /**
    * Removes a sailing made by mistake (Council Outlay 14, D4): a manager or admin, while it holds no
-   * shipment and no box cost a person set - the service's untouched defaults do not keep it (B4) -
-   * and not while the service is closed. Judged under the sailing's lock, which a link, a move and a
-   * save of its box costs wait for, so nothing is linked or costed in between.
+   * shipment, no Master Job and no box cost a person set - the service's untouched defaults do not
+   * keep it (B4) - and not while the service is closed. Judged under the sailing's lock, which a link,
+   * a move, setting its Master Job and a save of its box costs wait for, so nothing comes in between.
    */
   async remove(id: string, actor: { companyID: string; role: string }): Promise<void> {
     const sailing = await this.get(id, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const mayRemove = canManageServices(actor.role);
-    const gone = await repo.removeJudged(sailing.id, actor.companyID, (linkedShipments, costedContainers) => {
-      const refusal = sailingRemovalRefusal({ linkedShipments, costedContainers }, mayRemove);
+    const gone = await repo.removeJudged(sailing.id, actor.companyID, (linkedShipments, costedContainers, masterJob) => {
+      const refusal = sailingRemovalRefusal({ linkedShipments, costedContainers, masterJob }, mayRemove);
       if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
       if (refusal) throw APIError.failedPrecondition(refusal.refused);
     });
@@ -1086,9 +1096,11 @@ class CoLoadingSailingService {
     ]);
     const own = shipment.serviceName.trim().toLowerCase();
     const services = own ? open.filter((s) => s.serviceName.trim().toLowerCase() === own && !oddInBox(s.mode, shipment, s.direction)) : [];
-    const coming = await repo.comingOfServices(services.map((s) => s.id), companyId, today());
     // A closed service's sailing still shows on its shipment: it stays in the app.
     const onService = on ? (services.find((s) => s.id === on.serviceId) ?? (await coLoadingServiceService.get(on.serviceId, companyId))) : null;
+    // It moves within the service it is on, also once its Service Name says another: that one's sailings are offered too.
+    const offered = onService && onService.closedAt === null && !services.some((s) => s.id === onService.id) ? [...services, onService] : services;
+    const coming = await repo.comingOfServices(offered.map((s) => s.id), companyId, today());
     const cargo = await repo.boxShipmentsOf([...new Set([...(on ? [on.id] : []), ...coming.map((c) => c.id)])], companyId);
     const withFill = (r: CoLoadingSailingRecord, service: { name: string; mode: string; direction: string; inlandWeightKg: number | null; transitDays: number | null; hubDays: number | null }) => ({
       ...toItem(r, service),
@@ -1102,7 +1114,7 @@ class CoLoadingSailingService {
       on: on && onService ? { ...withFill(on, onService), serviceClosed: onService.closedAt !== null } : null,
       services: services.map((s) => ({ id: s.id, name: s.name })),
       coming: coming.flatMap((c) => {
-        const service = services.find((s) => s.id === c.serviceId);
+        const service = offered.find((s) => s.id === c.serviceId);
         return service ? [withFill(c, service)] : [];
       }),
       ...(screening ? { screening: mine ?? { read: screening.read, parties: [], unscreened: 0, hits: 0 } } : {}),
@@ -1138,7 +1150,7 @@ class CoLoadingSailingService {
     const outcome = isUuid(shipmentId) ? await repo.move(from.id, toSailingId, shipmentId, actor.companyID, by, reason.trim(), this.moveJudged(reason, day)) : "not_on_it";
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "not_on_it") throw APIError.notFound("The shipment is not on this sailing.");
-    await Promise.all([this.boxTouched(toSailingId, actor.companyID, [shipmentId]), this.boxTouched(from.id, actor.companyID)]);
+    await Promise.all([this.boxTouched(toSailingId, actor.companyID, [shipmentId], false), this.boxTouched(from.id, actor.companyID, [], false)]);
   }
 
   /**
@@ -1159,8 +1171,8 @@ class CoLoadingSailingService {
    * sailings still to come are weighed against the new limit: their "told that it is over" marks
    * follow (marksUpToDate).
    */
-  async setInlandWeight(serviceId: string, inlandWeightKg: number | null, companyId: string): Promise<CoLoadingServiceItem> {
-    const service = await coLoadingServiceService.setInlandWeight(serviceId, inlandWeightKg, companyId);
+  async setInlandWeight(serviceId: string, inlandWeightKg: number | null, companyId: string, expected?: number | null): Promise<CoLoadingServiceItem> {
+    const service = await coLoadingServiceService.setInlandWeight(serviceId, inlandWeightKg, companyId, expected);
     await this.marksUpToDate(await repo.comingOfServices([service.id], companyId, today()), [service], companyId);
     return service;
   }
@@ -1169,8 +1181,8 @@ class CoLoadingSailingService {
    * A manager sets the company's planning share (50 to 100 percent). Every box still to come of an
    * open service is measured by it: their "told that it is over" marks follow (marksUpToDate).
    */
-  async savePlanningPct(planningVolumePct: number, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
-    const settings = await coLoadingServiceService.saveSettings(planningVolumePct, actor);
+  async savePlanningPct(planningVolumePct: number, actor: { userID: string; companyID: string; role: string }, expected?: number): Promise<CoLoadingSettings> {
+    const settings = await coLoadingServiceService.saveSettings(planningVolumePct, actor, expected);
     const open = await coLoadingServiceService.list(actor.companyID, "user");
     await this.marksUpToDate(await repo.comingOfServices(open.map((s) => s.id), actor.companyID, today()), open, actor.companyID);
     return settings;
@@ -1203,9 +1215,11 @@ class CoLoadingSailingService {
    * deleted, the sailing edited: remembers what each of `linked` counts now as its figures of the day
    * of linking, and sets the sailing's "told that it is over" mark to how the box stands - quietly:
    * whoever links over the limit was warned on the screen, and the sailing's page marks a box over
-   * its limit under its header (Council Outlay 14, C4). Best effort: the change itself is made either way.
+   * its limit under its header (Council Outlay 14, C4). `marksOver` false - a move, a removal - only
+   * clears the mark: nobody was told in a chat, so cargo that makes the box worse later is still told
+   * about (cargoChanged). Best effort: the change itself is made either way.
    */
-  private async boxTouched(sailingId: string, companyId: string, linked: readonly string[] = []): Promise<void> {
+  private async boxTouched(sailingId: string, companyId: string, linked: readonly string[] = [], marksOver = true): Promise<void> {
     try {
       const sailing = await repo.get(sailingId, companyId);
       if (!sailing) return;
@@ -1213,7 +1227,7 @@ class CoLoadingSailingService {
       const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
       if (linked.length > 0) await repo.rememberLinked(sailing.id, companyId, box.rows.filter((r) => linked.includes(r.shipmentId)));
       const over = boxIsOver(box);
-      if (over !== sailing.overNotified) await repo.setOverNotified(sailing.id, companyId, over);
+      if (over !== sailing.overNotified && (marksOver || !over)) await repo.setOverNotified(sailing.id, companyId, over);
     } catch (err) {
       log.warn(err, "Co-Loading: a box's remembered figures could not be brought up to date", { sailingId });
     }
@@ -1226,21 +1240,27 @@ class CoLoadingSailingService {
    * back within its limits. The telling is claimed before the line is written, so of two saves at one
    * moment one tells, and a line that cannot be written gives the claim back for the next change to
    * tell. A change no person made (an internal call for the company, `authorId` "") is written as the
-   * company's service identity. Best effort, after the shipment is saved: it never fails the save.
+   * company's service identity. A box a roll left over its limit is told about once cargo in it changes,
+   * not for a save that leaves the cargo as it was (overByHand) - unless it brings a cancelled shipment
+   * back into the box (`countsAgain`). Best effort, after the shipment is saved: it never fails the save.
    */
-  async cargoChanged(shipmentId: string, companyId: string, authorId: string): Promise<void> {
+  async cargoChanged(shipmentId: string, companyId: string, authorId: string, countsAgain = false): Promise<void> {
     try {
       const [link] = await repo.sailingsOf([shipmentId], companyId);
       if (!link) return;
       const sailing = await repo.get(link.sailingId, companyId);
       if (!sailing) return;
       const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
-      const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
+      const linked = await repo.boxShipments(sailing.id, companyId);
+      const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), linked);
       // Its own try: a failure here must not keep an over box from being told about, nor the other way round.
       await this.tellDangerous(sailing, box, shipmentId, companyId, authorId);
       const step = overStep(boxIsOver(box), sailing.overNotified);
       if (step === "clear") await repo.setOverNotified(sailing.id, companyId, false);
       if (step !== "tell") return;
+      // Only where its figures of the day of linking are remembered: else "unchanged" is not known.
+      const own = linked.find((s) => s.id === shipmentId);
+      if (!countsAgain && own?.linkedWeightKg != null && own.linkedVolumeCbm != null && overByHand(box, shipmentId)) return;
       const row = box.rows.find((r) => r.shipmentId === shipmentId);
       const shipment = row ? await repo.peopleOf(shipmentId, companyId) : null;
       // Off the box, or deleted, meanwhile: nobody is told now, and the mark stays unset for the next change to tell.
@@ -1319,7 +1339,7 @@ class CoLoadingSailingService {
     const outcome = await repo.moveMany(from.id, toSailingId, ids, actor.companyID, by, reason.trim(), this.moveJudged(reason, day));
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "not_on_it") throw APIError.notFound("A shipment is no longer on this sailing: nothing was moved. Read the list again.");
-    await Promise.all([this.boxTouched(toSailingId, actor.companyID, ids), this.boxTouched(from.id, actor.companyID)]);
+    await Promise.all([this.boxTouched(toSailingId, actor.companyID, ids, false), this.boxTouched(from.id, actor.companyID, [], false)]);
     return { moved: ids.length };
   }
 
@@ -1343,7 +1363,7 @@ class CoLoadingSailingService {
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     if (!(await repo.unlinkMany(sailing.id, ids, actor.companyID, by, this.removalJudged(reason)))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was removed. Read the list again.");
-    await this.boxTouched(sailing.id, actor.companyID);
+    await this.boxTouched(sailing.id, actor.companyID, [], false);
     return { removed: ids.length };
   }
 
@@ -1403,7 +1423,7 @@ class CoLoadingSailingService {
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     if (!isUuid(shipmentId) || !(await repo.unlink(sailingId, shipmentId, actor.companyID, by, this.removalJudged(reason)))) throw APIError.notFound("The shipment is not on this sailing.");
-    await this.boxTouched(sailingId, actor.companyID);
+    await this.boxTouched(sailingId, actor.companyID, [], false);
   }
 
   /**
@@ -1413,7 +1433,7 @@ class CoLoadingSailingService {
    */
   async shipmentDeleted(shipmentId: string, companyId: string, userId?: string): Promise<void> {
     const left = await repo.dropDeletedShipment(shipmentId, companyId, { id: userId ?? null, name: userId ? await userNameOf(userId) : "" });
-    if (left) await this.boxTouched(left, companyId);
+    if (left) await this.boxTouched(left, companyId, [], false);
   }
 
   async create(serviceId: string, input: SailingInput, actor: { userID: string; companyID: string }): Promise<CoLoadingSailingItem> {

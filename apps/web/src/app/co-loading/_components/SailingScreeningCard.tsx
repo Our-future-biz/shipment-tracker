@@ -9,10 +9,10 @@ import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
+import { BTN, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { RecordScreeningModal } from "../../customers/_components/RecordScreeningModal";
 import { SCREENING_STATE_LABEL, SCREENING_STATE_TONE } from "../../customers/_lib/screening";
-import { isTypedParty, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
+import { isTypedParty, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
 import { canManageServices } from "../_lib/services";
 
 type Party = interfaces.ScreenedParty;
@@ -28,7 +28,7 @@ type Party = interfaces.ScreenedParty;
 // match is for this sailing's shipments only: the next shipment of the name keeps the match until a
 // manager clears it there too (Review 2, R2-M1).
 export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
-  const { screening, isLoading, isError } = useSailingScreening(sailingId);
+  const { screening, isLoading, isError, isFetching, refetch } = useSailingScreening(sailingId);
   const record = useSailingScreeningRecord(sailingId);
   const { user } = useAuth();
   // The same managers the server lets set a party that matched back to clear (lib/salesPolicy canManageSales).
@@ -37,7 +37,8 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   const [showClear, setShowClear] = useState(false);
   const [screeningOf, setScreeningOf] = useState<Party | null>(null);
   if (isLoading) return null;
-  if (isError || !screening || !screening.read) {
+  const view = screeningView(screening, isError);
+  if (!screening || view === "unread") {
     // Not read: nothing is known of the Customer Database's companies, which is not "all clear" (Test
     // Council S2-15). A match recorded here for a typed name is known all the same, and is named.
     const known = screening?.parties ?? [];
@@ -71,6 +72,15 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
       }
       bodyClassName="p-0"
     >
+      {/* A refresh that failed: the table below is the last one read, and that is said. */}
+      {view === "stale" && !isFetching && (
+        <p className="m-0 flex flex-wrap items-center gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700" role="alert">
+          <span>The screening could not be refreshed: what is shown below may be out of date.</span>
+          <button type="button" className={BTN} onClick={() => void refetch()}>
+            Try again
+          </button>
+        </p>
+      )}
       {open.length === 0 && !showClear ? (
         <p className="m-0 px-4 py-3 text-[13px] text-slate-700">
           All {clear.length === 1 ? "1 party" : `${clear.length} parties`} of this box are screened and clear.

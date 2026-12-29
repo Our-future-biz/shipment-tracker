@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Button, type GetRef, type InputNumber } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
@@ -10,6 +9,8 @@ import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { inlandWeightProblem } from "../_lib/figures";
+import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { useMeanwhileForm } from "./useMeanwhileForm";
 
 interface InlandWeightModalProps {
   open: boolean;
@@ -24,23 +25,22 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
   const save = useCoLoadingInlandWeight(service.id);
   const message = useMessages();
   const focus = useFocusOnOpen<GetRef<typeof InputNumber>>();
-  const [kg, setKg] = useState<number | null>(service.inlandWeightKg);
-  useEffect(() => {
-    if (open) setKg(service.inlandWeightKg);
-    // Only opening sets this off.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  const edited = useMeanwhileForm<{ kg: number | null }>(open, { kg: service.inlandWeightKg });
+  const { kg } = edited.form;
+  const shown = edited.shown.kg;
 
   // Not clamped by the box itself: a figure out of range is said to be, never quietly changed to another (group run 9 Dec, LP-216).
   const problem = inlandWeightProblem(kg);
 
   const handleSave = async () => {
     try {
-      await save.mutateAsync(kg);
+      // With what the dialog showed: a save over a weight a colleague changed meanwhile is refused.
+      await save.mutateAsync({ inlandWeightKg: kg, expected: shown });
       message.success(kg === null ? `No inland weight on "${service.name}" any more` : `Inland weight of "${service.name}" set to ${kg.toLocaleString("en-US")} kg`);
       onClose();
     } catch (err) {
       message.error(apiErrorMessage(err));
+      edited.refused(apiErrorMessage(err));
     }
   };
 
@@ -56,7 +56,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
           <Button onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="primary" loading={save.isPending} disabled={kg === service.inlandWeightKg || problem !== null} onClick={handleSave}>
+          <Button type="primary" loading={save.isPending} disabled={kg === shown || problem !== null} onClick={handleSave}>
             Save
           </Button>
         </div>
@@ -72,7 +72,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
             controls={false}
             placeholder="none"
             value={kg}
-            onChange={setKg}
+            onChange={(weight) => edited.set({ kg: weight })}
             className="!w-full"
           />
           {problem ? (
@@ -83,6 +83,7 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
             <span className={HINT}>From 1,000 to 50,000 kg. Leave it empty for no inland limit.</span>
           )}
         </label>
+        <ChangedMeanwhile now={edited.changed.map(() => `Inland weight is now ${shown === null ? "none" : `${shown.toLocaleString("en-US")} kg`}`)} />
         <p className={`${HINT} m-0`}>
           Where it is below a box&apos;s own weight limit, Box utilization is full at this weight on every sailing of the service. Where it is above, nothing changes.
         </p>

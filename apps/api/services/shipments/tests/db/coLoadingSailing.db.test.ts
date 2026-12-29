@@ -10,6 +10,7 @@ import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { coLoadingSettingRepository } from "../../repositories/coLoadingSetting.repository";
 import { coLoadingLogRepository } from "../../repositories/coLoadingLog.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
@@ -357,6 +358,21 @@ describe("removing a sailing, and the sailings still to come (Council Outlay 14)
     expect(await repo.removeJudged(s.id, companyId, () => undefined)).toBe(false);
   });
 
+  it("tells the judge of the sailing's live Master Job by its number, and of none once that one is deleted", async () => {
+    const companyId = randomUUID();
+    const [masterJob] = await db.insert(masterJobTable).values({ companyId, mczNumber: "MCZLCL00000021" }).returning();
+    const s = await newSailing(companyId, { masterJobId: masterJob!.id });
+    const seen: (string | null)[] = [];
+    const refuse = (_linked: number, _costed: number[], mcz: string | null) => {
+      seen.push(mcz);
+      throw new Error("refused");
+    };
+    await expect(repo.removeJudged(s.id, companyId, refuse)).rejects.toThrow("refused");
+    await db.update(masterJobTable).set({ deletedAt: new Date() }).where(eq(masterJobTable.id, masterJob!.id));
+    await expect(repo.removeJudged(s.id, companyId, refuse)).rejects.toThrow("refused");
+    expect(seen).toEqual(["MCZLCL00000021", null]);
+  });
+
   it("lists a service's sailings still to come, the soonest first and the undated last, and names the sailing a shipment is on", async () => {
     const companyId = randomUUID();
     const serviceId = randomUUID();
@@ -397,6 +413,18 @@ describe("the shipments waiting for a box (Council Outlay 14, A6)", () => {
       ["isha", "Consolidation", 2],
       ["isha", "Full Load", 1],
     ]);
+  });
+
+  it("lists the newest of the kind the box takes, however many newer ones of another kind wait", async () => {
+    const companyId = randomUUID();
+    const takes = await newShipment(companyId, { serviceName: "ISHA", freightMode: " sea freight ", loadType: "Consolidation", createdAt: new Date("2026-11-01T10:00:00Z") });
+    const untyped = await newShipment(companyId, { serviceName: "ISHA", tradeDirection: "", createdAt: new Date("2026-11-02T10:00:00Z") });
+    await newShipment(companyId, { serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Full Load" });
+    await newShipment(companyId, { serviceName: "ISHA", freightMode: "Air Freight" });
+    await newShipment(companyId, { serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Export" });
+    const page = await shipmentRepository.listFiltered(companyId, { serviceName: "ISHA", sailing: "waiting", boxMode: "sea_lcl", boxDirection: "import", limit: 2, offset: 0, sortDirection: "desc" });
+    expect(page.data.map((r) => r.id).sort()).toEqual([takes.id, untyped.id].sort());
+    expect(page.total).toBe(2);
   });
 
   it("holds only live work (Owl Council 2, L3): not a shipment that has departed, nor one made before the day the company's waiting lists count from", async () => {
@@ -776,6 +804,12 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     const shipment = randomUUID();
     expect(await repo.link(s.id, [shipment], companyId, JANA, () => ({ note: "Forgot to link", loadState: "loaded" }))).toBe("linked");
     expect((await linksOf(companyId))[0]).toMatchObject({ linkedNote: "Forgot to link", loadState: "loaded", loadStateByName: "Jana Nová" });
+    // And in the sailing's changes, as a mark set by hand; a link with no mark records none, nor does a refused one.
+    const marked = { kind: "load_state", newAmount: "1.00", newNote: "loaded", changedByName: "Jana Nová" };
+    expect(await recordOf(s.id, companyId)).toEqual([expect.objectContaining(marked)]);
+    expect(await repo.link(s.id, [shipment], companyId, JANA, () => ({ note: "", loadState: "loaded" }))).toBe("taken");
+    await repo.link(s.id, [randomUUID()], companyId, JANA, open);
+    expect(await recordOf(s.id, companyId)).toHaveLength(1);
   });
 
   it("names, when Edit sailing is refused, what differs and who changed that - not who last ticked a step (S1-10)", async () => {

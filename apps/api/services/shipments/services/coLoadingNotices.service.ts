@@ -82,7 +82,7 @@ class CoLoadingNoticesService {
     const refusal = recordRefusal(asked, rows, input.kind);
     if (refusal) throw APIError.invalidArgument(refusal);
     const ids = input.kind === "rolled" ? asked.filter((id) => !rows.find((r) => r.shipmentId === id)?.told) : asked;
-    if (ids.length === 0) return now;
+    if (ids.length === 0) return { ...now, recorded: 0 };
     const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");
     const kind = input.kind;
     const channel = input.channel;
@@ -110,7 +110,8 @@ class CoLoadingNoticesService {
         }
       }
     }
-    const answer = await this.list(sailing.id, actor.companyID);
+    // How many were really written: the screen says that many, not how many were ticked.
+    const answer = { ...(await this.list(sailing.id, actor.companyID)), recorded: written.length };
     return notLogged.length > 0 ? { ...answer, notLogged } : answer;
   }
 }

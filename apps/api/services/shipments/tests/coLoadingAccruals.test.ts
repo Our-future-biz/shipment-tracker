@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoxBookingLine, SailingEarnings } from "../interfaces/interfaces";
 import { boxCostsOf, type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
 import { boxBooked } from "../lib/coLoadingBooked";
-import { accrualDayIn, accrualDayOf, accrualRow, accrualWindow, dayAfter, daySetToLeave, lookBackFrom, monthAccruals, type AccrualSailing } from "../lib/coLoadingAccruals";
+import { accrualDayIn, accrualDayOf, accrualRow, accrualWindow, dayAfter, daySetToLeave, lookBackFrom, monthAccruals, notDepartedDayIn, type AccrualSailing } from "../lib/coLoadingAccruals";
 import { boxNeverSailed, serviceMonths, type MonthSailing } from "../lib/coLoadingMonths";
 import { invoicesInRefusal } from "../lib/coLoadingInvoicesIn";
 
@@ -536,6 +536,78 @@ describe("a house's invoice of a cost the Master Job holds an estimate of (Revie
     const row = accrualRow(sailing("WEEK 47", { stored: BOX, masterJob: [line("ocean", 2000, "EUR"), DESTINATION_IN], own: [line("ocean", 2000, "EUR", true)] }))!;
     expect(row).toMatchObject({ group: "to_check", toAccrue: { czk: 0, eur: 0 } });
     expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "invoiced", booked: [{ currency: "EUR", amount: 2000 }], ownInvoiced: [{ currency: "EUR", amount: 2000 }] });
+  });
+});
+
+// CO31-2383, CO31-2384: a cost typed on a shipment beside a Master Job invoiced in full dropped the box off the list.
+describe("a box cost on a shipment beside a Master Job invoiced in full", () => {
+  const IN_FULL = [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)];
+  const box = boxCostsOf(1, PILOT, RATES, "2026-11-03");
+  const withTick = (own: BoxBookingLine[]) =>
+    ({ moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked: boxBooked(box, { id: "mj-1", lines: IN_FULL }, own, RATES, [{ kind: "ocean", invoiced: [{ currency: "USD", amount: 1850 }], byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z" }]) }) as unknown as SailingEarnings;
+
+  it.each([
+    ["an invoice", true, 0],
+    ["an estimate, which Accounts Payable's Expected list accrues", false, 1700],
+  ])("keeps the box on the list to be checked for %s, nothing accrued here", (_what, invoiced, onExpected) => {
+    const week = sailing("WEEK 45", { masterJob: IN_FULL, own: [line("ocean", 1700, "EUR", invoiced)] });
+    const row = accrualRow(week)!;
+    expect(row).toMatchObject({ group: "to_check", toAccrue: { czk: 0, eur: 0 }, onExpected: { eur: onExpected }, booked: { czk: 46000 }, alsoOwn: [{ currency: "EUR", amount: 1700 }] });
+    expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "invoiced", alsoOwn: [{ currency: "EUR", amount: 1700 }] });
+    expect(monthAccruals("2026-11", MONTH, [week])).toMatchObject({ bookedInFull: 0, toAccrueCzk: 0, toAccrueByCurrency: [] });
+  });
+
+  it("is settled by \"All invoices are in\" on that cost, and is no matter for a line of 0", () => {
+    const own = [line("ocean", 1700, "EUR", true)];
+    expect(invoicesInRefusal(sailing("W", { masterJob: IN_FULL, own }).earnings.booked!.costs.find((c) => c.kind === "ocean")!, true)).toBeNull();
+    expect(accrualRow(sailing("W", {}, { earnings: withTick(own) }))).toMatchObject({ group: "differs", toAccrue: { czk: 0, eur: 0 } });
+    expect(accrualRow(sailing("W", { masterJob: IN_FULL, own: [line("ocean", 0)] }))).toBeNull();
+  });
+});
+
+describe("what the month-end list says of the estimate itself", () => {
+  it("names every cost of a box with none set, whose Master Job is invoiced in full (CO31-2363)", () => {
+    const masterJob = [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)];
+    expect(accrualRow(sailing("W", { stored: [], masterJob }))).toMatchObject({ group: "incomplete", costsNotSet: 3, costsNotSetKinds: ["origin", "ocean", "destination"], estimate: null });
+    // A box partly costed names those left; one costed whole, or with nothing known of it, names none.
+    expect(accrualRow(sailing("W", { stored: [cost("ocean", 1850, "USD")], masterJob }))).toMatchObject({ costsNotSet: 2, costsNotSetKinds: ["origin", "destination"] });
+    expect(accrualRow(sailing("W"))!.costsNotSetKinds).toBeUndefined();
+    expect(accrualRow(sailing("W", { stored: [] }))).toMatchObject({ group: "no_costs", costsNotSet: 0 });
+  });
+
+  it("names the service's defaults nobody confirmed, the amounts as they are (CO31-0458)", () => {
+    const confirmed = accrualRow(sailing("W"))!;
+    const unconfirmed = [{ containerNo: 1, kind: "ocean" as const }];
+    const row = accrualRow(sailing("W", {}, { earnings: { ...earnings(), unconfirmedLines: unconfirmed } }))!;
+    expect(row).toEqual({ ...confirmed, unconfirmed });
+    expect(confirmed.unconfirmed).toBeUndefined();
+  });
+});
+
+// CO31-2322: such a sailing was in no month at all, and nothing said so.
+describe("a sailing with no departure date, never set to Departed", () => {
+  const dates = (more = {}) => ({ actualArrival: null, estimatedArrival: null, actualDeparture: null, ...more });
+  const TODAY = "2026-12-29";
+
+  it("is told in the month its shipments' dates give: an export with an arrival only as well", () => {
+    expect(notDepartedDayIn(MONTH, "import", [dates({ actualArrival: "2026-11-21", estimatedArrival: "2026-12-02" })], TODAY)).toEqual({ date: "2026-11-21", basis: "arrival" });
+    expect(notDepartedDayIn(MONTH, "import", [dates({ estimatedArrival: "2026-11-20" })], TODAY)).toEqual({ date: "2026-11-20", basis: "eta" });
+    expect(notDepartedDayIn(MONTH, "export", [dates({ actualDeparture: "2026-11-05", estimatedArrival: "2026-12-20" })], TODAY)).toEqual({ date: "2026-11-05", basis: "atd" });
+    expect(notDepartedDayIn(MONTH, "export", [dates({ estimatedArrival: "2026-11-20" })], TODAY)).toEqual({ date: "2026-11-20", basis: "eta" });
+    // Another month's, or with no date at all: not on this list.
+    expect(notDepartedDayIn(MONTH, "import", [dates({ estimatedArrival: "2026-12-02" })], TODAY)).toBeNull();
+    expect(notDepartedDayIn(MONTH, "import", [dates()], TODAY)).toBeNull();
+  });
+
+  it("is listed apart to be looked at, with nothing accrued, until it is set to Departed or has its date", () => {
+    const more = { departureDate: null, stage: "open" };
+    const row = accrualRow(sailing("W", {}, more))!;
+    expect(row).toMatchObject({ group: "not_departed", toAccrue: null, estimate: { czk: 46000 }, stageBehind: true });
+    expect(row.amounts.every((a) => a.toAccrue === 0)).toBe(true);
+    expect(monthAccruals("2026-11", MONTH, [sailing("W", {}, more)])).toMatchObject({ sailings: 1, bookedInFull: 0, toAccrueCzk: 0, toAccrueByCurrency: [] });
+    expect(accrualRow(sailing("W", {}, { ...more, stage: "departed" }))).toMatchObject({ group: "nothing_booked", toAccrue: { czk: 46000 } });
+    // Invoiced in full there is nothing to miss.
+    expect(accrualRow(sailing("W", { masterJob: [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)] }, more))).toBeNull();
   });
 });
 

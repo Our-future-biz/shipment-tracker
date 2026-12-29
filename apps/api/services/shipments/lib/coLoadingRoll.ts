@@ -9,7 +9,7 @@ import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 import type { ContainerLine } from "../interfaces/interfaces";
 import { notMarked } from "./coLoadingLoadState";
 import { sailingWeek, stageHasLeft } from "./coLoadingSailing";
-import { houseContainerLines, type MasterContainer } from "./masterJobSync";
+import { FULL_LOAD, houseContainerLines, type MasterContainer } from "./masterJobSync";
 
 /** What a move may take with it; each is asked for, never done unasked. */
 export interface RollOptions {
@@ -88,6 +88,8 @@ export interface RolledShipment {
   bookingNumber: string;
   /** The Master Job it is in after the move: still the old box's when it was not taken off, or another one. */
   masterJobId: string | null;
+  /** A Full Load shipment's container is its own: it goes with it. */
+  loadType?: string;
   containers: ContainerLine[];
 }
 
@@ -135,7 +137,7 @@ const OLD_SAILING_FIELDS = [
 const TEXT_FIELDS = new Set<string>(["masterBolNumber", "bookingNumber", "vessel", "voyage", "shippingLine"]);
 
 /** The old box's Master Job as it stood: its values (its sailing and its ATD and ATA too) and its container list. */
-export type OldMasterJob = { [K in (typeof OLD_BOX_FIELDS)[number][0] | (typeof OLD_SAILING_FIELDS)[number][0] | "actualDeparture" | "actualArrival"]?: string | null } & { containers: readonly MasterContainer[] };
+export type OldMasterJob = { [K in (typeof OLD_BOX_FIELDS)[number][0] | (typeof OLD_SAILING_FIELDS)[number][0] | "actualDeparture" | "actualArrival"]?: string | null } & { loadType?: string | null; containers: readonly MasterContainer[] };
 
 /** What a roll writes onto one shipment, and what it says of it. */
 export interface RollWrite {
@@ -147,6 +149,8 @@ export interface RollWrite {
   cleared: string[];
   /** What it may still show of the old sailing, in words, to check before the customer is told. */
   stale: string[];
+  /** The ETA Warehouse/HUB it had before and keeps: a roll writes none. Null for none, and when the new sailing's facts were not written. */
+  keptEtaWarehouse: string | null;
   /** Why the new sailing's facts were not written to it; null when they were (or not asked). */
   skipped: string | null;
   /** The shipment's update was refused (by its own rules): nothing of it was written. */
@@ -159,8 +163,8 @@ const filled = (v: string | null | undefined): v is string => typeof v === "stri
  * What a roll writes onto a shipment (Test Council S1-03).
  * - `oldMasterJob` (given when the shipment was taken off the old sailing's Master Job in this
  *   roll): each reference and date the shipment still holds as that Master Job's own value is
- *   cleared - its shipping line too - and the old box's container lines are taken off - a value of
- *   its own stays. Without `next`, its vessel, voyage and ETD go the same way (Review R1-m7). Its
+ *   cleared - its shipping line too - and the containers that Master Job gave it are taken off - a value
+ *   or a container of its own stays. Without `next`, its vessel, voyage and ETD go the same way (Review R1-m7). Its
  *   departure (ATD, ATA) is taken back before this, in an update of its own (departureTakenBack).
  * - `next` (given when the new sailing's facts are asked for): its vessel and voyage as they are -
  *   none while it is only a week ("WEEK 52" names no vessel) - its departure as ETD, its cut-off as
@@ -171,7 +175,7 @@ const filled = (v: string | null | undefined): v is string => typeof v === "stri
  * Only what changes is written, so the shipment's History holds no empty step.
  */
 export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing; masterJob: OldMasterJob | null }, next: RollSailing | null, cancelledStatus: string): RollWrite {
-  if (shipment.status === cancelledStatus) return { data: {}, written: [], cleared: [], stale: [], skipped: "Cancelled." };
+  if (shipment.status === cancelledStatus) return { data: {}, written: [], cleared: [], stale: [], keptEtaWarehouse: null, skipped: "Cancelled." };
   const original = new Map<string, string | null>(Object.entries(shipment).filter(([, v]) => v === null || typeof v === "string") as [string, string | null][]);
   // The shipment as this write leaves it, field by field; and what is said of each field changed.
   const now = new Map(original);
@@ -196,8 +200,11 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
       const theirs = old.masterJob[field];
       if (filled(mine) && filled(theirs) && mine.trim() === theirs.trim()) set(field, blank(field), label, "cleared");
     }
-    // The old box's containers (number and seal) leave the shipment; a line of its own stays.
-    const lines = houseContainerLines(shipment.id, shipment.containers, [], old.masterJob.containers.map((c) => ({ ...c, shipmentIds: [shipment.id] })));
+    // The containers the Master Job gave it leave the shipment; one of its own stays, also when its number is on the
+    // Master Job. A Full Load's containers are the houses' own, on either side: the Master Job's own leave has the same
+    // rule (masterJob.service containersGivenTo).
+    const given = shipment.loadType === FULL_LOAD || old.masterJob.loadType === FULL_LOAD ? [] : old.masterJob.containers.filter((c) => c.shipmentIds.includes(shipment.id));
+    const lines = houseContainerLines(shipment.id, shipment.containers, [], [...given]);
     const off = lines ? shipment.containers.filter((c) => !lines.includes(c)) : [];
     if (lines && off.length > 0) {
       data.containers = lines;
@@ -238,6 +245,10 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
       if (unread) stale.push("no ETA of the new sailing was written: its service's transit days could not be read");
     }
   }
+  // Never written by a roll: one still on it is from before it, and is said as a kept Closing Date is.
+  const warehouseDay = now.get("etaWarehouse");
+  const keptEtaWarehouse = next && !skipped && filled(warehouseDay) ? warehouseDay : null;
+  if (keptEtaWarehouse) stale.push(`its ETA Warehouse/HUB ${dayWords(keptEtaWarehouse)} was kept: a move writes none`);
 
   // Only what ends up other than it was is written and said - a field cleared and written back to its own value is no change.
   const written: string[] = [];
@@ -249,7 +260,7 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
     const list = kind === "written" ? written : cleared;
     if (!list.includes(said)) list.push(said);
   }
-  return { data, written, cleared, stale, skipped };
+  return { data, written, cleared, stale, keptEtaWarehouse, skipped };
 }
 
 /** The day a sailing that has left went, as its shipments may carry it: its departure date, and its Master Job's ATD (Review R1-M1). */

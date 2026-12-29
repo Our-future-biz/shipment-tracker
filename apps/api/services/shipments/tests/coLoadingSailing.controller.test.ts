@@ -125,6 +125,9 @@ describe("a sailing's money, asked for over the API", () => {
     expect(roll.remove).toHaveBeenLastCalledWith("s1", ["a", "b"], "Shipper cancelled", false, expect.anything());
     await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped", leaveMasterJob: true });
     expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", true, expect.objectContaining({ role: "user" }));
+    // Left out, it stays left out: the page did not ask, which the mark refuses for one on the Master Job.
+    await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped" });
+    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", undefined, expect.anything());
     await call("coLoadingSailingDeparture");
     expect(departure.preview).toHaveBeenCalledWith("s1", expect.objectContaining({ companyID: COMPANY }), { actualDeparture: undefined, markLoaded: undefined, replaceAtd: undefined, leaveMasterJobIds: undefined, sailedInBoxIds: undefined });
     // What Departed would write for the day, ticks and answers the dialog holds (Review R1-m10).

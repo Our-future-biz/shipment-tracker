@@ -3,6 +3,8 @@
 // lib/coLoadingSailing.ts), with its words. A figure out of range is said to be and Save waits; it is
 // never quietly changed to the nearest limit (COL-2480, COL-2595, COL-2599). Pure.
 
+import { readAsDecimal, twoWayWeight, withThousands } from "@/lib/cargo";
+
 export const CONTAINERS_MAX = 20;
 export const PLANNING_PCT_MIN = 50;
 export const PLANNING_PCT_MAX = 100;
@@ -10,6 +12,20 @@ export const INLAND_KG_MIN = 1000;
 export const INLAND_KG_MAX = 50000;
 export const SEA_DAYS_MAX = 120;
 export const HUB_DAYS_MAX = 60;
+
+/**
+ * How a box cost or a minimum earning that reads two ways ("12,500", "2.100") was read, and how to type the other one,
+ * as the shipments' weights say it (lib/cargo twoWayWeight); null for a figure that reads one way only. `value` is the
+ * field's own reading of the text; amounts keep two decimals.
+ */
+export function amountRead(what: string, typed: string, value: number | null, currency: string): string | null {
+  const w = twoWayWeight(typed.replace(/[^\d.,]/g, "").replace(",", "."));
+  if (!w || value === null) return null;
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const decimal = cents(Number(w.decimal));
+  if (value === Number(w.thousands)) return `${what} read as ${withThousands(w.thousands)} ${currency}. If you meant ${decimal} ${currency}, type ${decimal}`;
+  return cents(value) === decimal ? readAsDecimal(what, { ...w, decimal: String(decimal) }, currency) : null;
+}
 
 const whole = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;
 

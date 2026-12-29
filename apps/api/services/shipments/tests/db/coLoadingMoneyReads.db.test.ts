@@ -9,7 +9,7 @@ import { coLoadingSailingRepository as repo } from "../../repositories/coLoading
 import { coLoadingInvoicesInTable as ticks } from "../../schemas/coLoadingInvoicesIn.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
-import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
+import { coLoadingBoxCostChangeTable as changes, coLoadingBoxCostTable as boxCostTable } from "../../schemas/coLoadingBoxCost.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { daySetToLeave } from "../../lib/coLoadingAccruals";
@@ -79,6 +79,32 @@ describe("the reads of the money of Co-Loading boxes (Review money minors 1, 6, 
     const removed = await newSailing(companyId, { stage: "departed", departureDate: null });
     await db.update(sailings).set({ deletedAt: new Date() }).where(eq(sailings.id, removed.id));
     expect((await repo.leftWithoutDate(companyId)).map((r) => r.id).sort()).toEqual([departed.id, arrived.id, devanned.id].sort());
+  });
+
+  it("finds the sailings with box costs, no departure date and never set to leave, whose live shipments carry a date in the month, the company's own only (CO31-2322)", async () => {
+    const [companyId, other] = [randomUUID(), randomUUID()];
+    // A sailing with an ocean freight cost and one shipment linked to it.
+    const box = async (company: string, dates: Partial<typeof shipmentTable.$inferInsert>, more: Partial<typeof sailings.$inferInsert> = {}, cost: { amount: string | null; containerNo?: number } = { amount: "2000.00" }) => {
+      const s = await newSailing(company, { departureDate: null, ...more });
+      await link(company, s.id, [(await newShipment(company, dates)).id]);
+      await db.insert(boxCostTable).values({ companyId: company, sailingId: s.id, containerNo: 1, kind: "ocean", ...cost });
+      return s;
+    };
+    const ata = await box(companyId, { actualArrival: "2026-11-01" });
+    const atd = await box(companyId, { actualDeparture: "2026-11-30" }, { stage: "closed" });
+    const eta = await box(companyId, { estimatedArrival: "2026-11-15" });
+    // Another month's date, a stage that has left, a departure date, a cost not set or of a container it has not, a cancelled shipment, another company's.
+    await box(companyId, { actualArrival: "2026-12-01", estimatedArrival: "2026-10-31" });
+    await box(companyId, { actualArrival: "2026-11-05" }, { stage: "departed" });
+    await box(companyId, { actualArrival: "2026-11-05" }, { departureDate: "2026-10-05" });
+    await box(companyId, { actualArrival: "2026-11-05" }, {}, { amount: null });
+    await box(companyId, { actualArrival: "2026-11-05" }, {}, { amount: "2000.00", containerNo: 2 });
+    await box(companyId, { actualArrival: "2026-11-05", status: CANCELLED_STATUS });
+    await box(other, { actualArrival: "2026-11-05" });
+    // Its only shipment taken off again.
+    const emptied = await box(companyId, { actualArrival: "2026-11-05" });
+    await db.update(links).set({ deletedAt: new Date() }).where(eq(links.sailingId, emptied.id));
+    expect((await repo.notDepartedWithDates(companyId, "2026-11-01", "2026-11-30", CANCELLED_STATUS)).map((r) => r.id).sort()).toEqual([ata.id, atd.id, eta.id].sort());
   });
 
   it("reads the earlier departures a month's list looks back into, the newest first and at most as many as asked, and counts the older ones (Review money M3)", async () => {

@@ -20,6 +20,13 @@ export const factShown = (field: string, value: string): string => (!value ? "â€
 export const changeWords = (changes: ShipmentFactsWords["changes"]): string[] =>
   changes.map((c) => `${c.label}: ${c.old ? factShown(c.field, c.old) : "empty"}, the sailing's is ${factShown(c.field, c.next)}`);
 
+/** The hour of the cargo closing goes with its day: what "Change them" clears besides on the Master Job, in words; null when there is no hour, or its day stays. */
+export function closingHourCleared(changes: ShipmentFactsWords["changes"], closingTime: string | null | undefined): string | null {
+  const day = changes.find((c) => c.field === "closingDate");
+  if (!day || !closingTime?.trim()) return null;
+  return `The cargo closing hour, ${closingTime.trim()}, will be cleared on the Master Job and its shipments: it belonged to the old day${day.old ? `, ${factShown("closingDate", day.old)}` : ""}. Type the new hour on the Master Job once you know it.`;
+}
+
 /** How a sailing's Master Job differs from it, for its card: the ports, the HUB and the ATD (only shown), then what may be written onto it. */
 export const masterJobDiffers = (masterJob: { changes?: ShipmentFactsWords["changes"]; mismatches?: { label: string; masterJob: string; sailing: string }[] }): string[] => [
   ...(masterJob.mismatches ?? []).map((m) => `${m.label}: ${m.masterJob}, the sailing's is ${m.sailing}`),

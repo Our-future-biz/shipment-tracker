@@ -7,7 +7,7 @@ import type { useSailingMasterJob } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, TD, TH } from "@/styles/ui";
-import { factShown } from "../_lib/shipmentFacts";
+import { closingHourCleared, factShown } from "../_lib/shipmentFacts";
 
 /**
  * "Change the Master Job too?": asked after the sailing was edited, and from its Master Job card while the two differ. Shows
@@ -21,6 +21,7 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
   useEffect(() => setError(null), [open]);
   const masterJob = data?.masterJob;
   const changes = masterJob?.changes ?? [];
+  const hourCleared = closingHourCleared(changes, masterJob?.closingTime);
 
   const handleCopy = async () => {
     if (!masterJob) return;
@@ -76,6 +77,11 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
               ))}
             </tbody>
           </table>
+        )}
+        {hourCleared && (
+          <p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            {hourCleared}
+          </p>
         )}
         <p className={`${HINT} m-0`}>
           The Master Job writes these onto all its shipments. The ports and the HUB are never changed from here.

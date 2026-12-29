@@ -155,7 +155,7 @@ async function writeOnto(
   const unread = (err: unknown): TakenBack => {
     notes.push(`${jobNumber}: it could not be read, so ${next ? "the new sailing's vessel and dates were not written to it and " : ""}what the old box gave it was not taken off - check it yourself.`);
     log.warn(err, "Co-Loading: a shipment could not be read for what follows a saved action", { shipmentId });
-    return { data: {}, written: [], cleared: departure, stale: [], skipped: null, failed: true, departure, departureKept, toCheck };
+    return { data: {}, written: [], cleared: departure, stale: [], keptEtaWarehouse: null, skipped: null, failed: true, departure, departureKept, toCheck };
   };
   let s;
   try {
@@ -413,6 +413,7 @@ class CoLoadingRollService {
     const next = options.copyFacts ? factsOf(to, transit === "unread" ? null : transit, transit === "unread") : null;
     const departed: SailingDeparted | null = hasLeft ? { departureDate: old.departureDate, masterJobAtd: oldMj?.actualDeparture ?? null } : null;
     const done = new Map<string, { written: string[]; cleared: string[]; stale: string[] }>();
+    const keptEtaWarehouse: string[] = [];
     for (const s of before) {
       const off = left.has(s.id);
       // In no Master Job now - never on one, or just taken off it: rolled off a sailing that has left, it gives back the day it left.
@@ -422,6 +423,7 @@ class CoLoadingRollService {
       if (write && write.written.length > 0) outcome.copied += 1;
       if (write && write.departure.length > 0) outcome.notes.push(`${s.jobNumber}: its ${listWords(write.departure)} ${write.departure.length === 1 ? "was" : "were"} taken off - it did not sail in ${nameOf(from)}.`);
       if (next && write?.skipped && !write.failed) outcome.notes.push(`${s.jobNumber}: its vessel and dates were left as they are - ${write.skipped}`);
+      if (write?.keptEtaWarehouse && !write.failed) keptEtaWarehouse.push(`${s.jobNumber} (${dayWords(write.keptEtaWarehouse)})`);
       const kept = write?.departureKept ?? [];
       const stale = [
         // The old box's vessel may have been taken off (Review R1-m7): what was not done is that the new one was written.
@@ -434,6 +436,9 @@ class CoLoadingRollService {
       ];
       done.set(s.id, { written: write?.written ?? [], cleared: [...(left.get(s.id) ?? []), ...(write?.cleared ?? [])], stale });
     }
+
+    // The ETA Warehouse/HUB is not written by a move: the old one is said, for all in one line.
+    if (keptEtaWarehouse.length > 0) outcome.notes.push(`The old ETA Warehouse/HUB was kept on ${listWords(keptEtaWarehouse)}: a move writes none. Check it yourself.`);
 
     // The ETA is the service's transit days: not read, the person who rolled is told too, not only the chat (COL-2744).
     if (next && transit === "unread") {
@@ -509,8 +514,11 @@ class CoLoadingRollService {
    * has left, one in no Master Job then gives back the day it left as its ATD (Review R1-M1). A
    * shipment marked Loaded on a sailing that has left takes the day it left (S1-07). One whose Short-shipped mark is
    * taken back while it is on its Master Job takes that one's vessel and actual days (backInBox).
+   *
+   * `leaveMasterJob` left out: the page did not ask. A shipment to be marked Short-shipped that is on
+   * the Master Job is then refused, never silently left on it: the page reads the Master Job again and asks.
    */
-  async mark(sailingId: string, shipmentIds: string[], state: string, leaveMasterJob: boolean, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+  async mark(sailingId: string, shipmentIds: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     const asked = from && (state === "short_shipped" || state === "loaded") ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
     const onMj = state === "short_shipped" && leaveMasterJob && from?.masterJobId ? asked.filter((s) => s.masterJobId === from.masterJobId) : [];
@@ -525,6 +533,16 @@ class CoLoadingRollService {
     if (state === "loaded" && asked.length > 0) {
       const behind = keptBehindRefusal(asked, await warehouseFactsOf(asked.map((s) => s.id)), "marked");
       if (behind) throw APIError.failedPrecondition(behind);
+    }
+    // As a roll and a removal: a house stuffed in a box at the hub leaves in it all the same, so it is not left behind.
+    if (state === "short_shipped" && asked.length > 0) {
+      const stuffed = stuffedRefusal(asked, await warehouseFactsOf(asked.map((s) => s.id)), "marked");
+      if (stuffed) throw APIError.failedPrecondition(stuffed);
+    }
+    const unasked = state === "short_shipped" && leaveMasterJob === undefined && from?.masterJobId ? asked.filter((s) => s.masterJobId === from.masterJobId && s.status !== CANCELLED_STATUS) : [];
+    if (unasked.length > 0) {
+      const one = unasked.length === 1;
+      throw APIError.failedPrecondition(`${jobsOf(unasked)} ${one ? "is" : "are"} on the Master Job of ${nameOf(from!)}. Nothing was marked: read the page again, then say whether to take ${one ? "it" : "them"} off the Master Job too.`);
     }
     const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);

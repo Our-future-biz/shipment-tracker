@@ -2590,6 +2590,8 @@ export interface SailingCustomerNotices {
   sailed: SailingNoticeRow[];
   /** The shipments moved on from this sailing to another, the last moved first. */
   rolled: SailingNoticeRow[];
+  /** On a recording's answer: on how many shipments a notice was written; one told already gets no second one. */
+  recorded?: number;
   /** On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did. */
   notLogged?: string[];
 }
@@ -2683,7 +2685,7 @@ export interface ShipmentSailing {
   on: ShipmentSailingItem | null;
   /** The open services that stand for its Service Name and take its kind of shipment; empty when Co-Loading is not for it. */
   services: { id: string; name: string }[];
-  /** Those services' sailings still to come (no departure date, or one of today or later), the soonest first. */
+  /** Those services' sailings still to come (no departure date, or one of today or later), the soonest first - and those of the open service it is on, where it moves, also when its Service Name says another. */
   coming: ShipmentSailingItem[];
   /**
    * Its parties' sanctions screening, for the mark beside its sailing (Test Council S2-Q2): given where Co-Loading is
@@ -3173,7 +3175,8 @@ export interface SailingEarnings {
   /**
    * How many W/M must be sold to cover the box costs, at what the loaded shipments earn per W/M
    * before the box; null while no box cost is set, nothing is loaded, a loaded shipment is not
-   * priced (`breakEvenWaitsFor`) or a box cost could not be valued (`boxCosts.missingCurrencies`).
+   * priced (`breakEvenWaitsFor`), a box cost could not be valued (`boxCosts.missingCurrencies`) or
+   * is not set yet (`boxCosts.notSet`).
    */
   breakEven: {
     /** null when the loaded shipments earn nothing before the box: no load would cover it. */
@@ -3190,7 +3193,7 @@ export interface SailingEarnings {
   /** The service's minimum earning per W/M before the box, in EUR, and how many rows are below it; null and 0 while the service has none. Left out where the sailing's earnings are worked out without the service. */
   minEarningPerWm?: number | null;
   belowFloor?: number;
-  /** The space of the box not sold, in % of the box, and its share of the box costs; null without box costs or a capacity, or while a box cost could not be valued. */
+  /** The space of the box not sold, in % of the box, and its share of the box costs; null without box costs or a capacity, or while a box cost could not be valued or is not set. */
   unsold: { pct: number; cost: EarningsAmount } | null;
   /** How many counted shipments each remark is about. */
   notes: {

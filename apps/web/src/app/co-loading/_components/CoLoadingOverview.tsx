@@ -13,7 +13,7 @@ import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { canManageServices, closedLine, sameLaneWords, searchServices, tileLine, tilesInOrder } from "../_lib/services";
-import { byCutoff, sailingAttention, serviceAttention } from "../_lib/attention";
+import { byCutoff, lateSailingsFlag, sailingAttention, sailingsAhead, serviceAttention } from "../_lib/attention";
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
@@ -106,7 +106,7 @@ export function CoLoadingOverview() {
           {(
             [
               ["services", "Services"],
-              ["sailings", `Sailings to come${board ? ` (${board.sailings.length})` : ""}`],
+              ["sailings", `Sailings to come${board ? ` (${sailingsAhead(board.sailings, today).length})` : ""}`],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -153,7 +153,9 @@ export function CoLoadingOverview() {
                   {!s.closedAt &&
                     board &&
                     (() => {
-                      const mine = byCutoff(board.sailings.filter((x) => x.serviceId === s.id));
+                      // A late sailing is none of those to come: it is only marked.
+                      const all = board.sailings.filter((x) => x.serviceId === s.id);
+                      const mine = byCutoff(sailingsAhead(all, today));
                       const next = mine[0];
                       const service = board.services.find((x) => x.id === s.id);
                       const near = next ? cutoffWords(next.cutoffDate, today) : "";
@@ -167,7 +169,7 @@ export function CoLoadingOverview() {
                               {mine.length > 1 ? ` · ${mine.length} sailings to come` : ""}
                             </span>
                           )}
-                          <AttentionChips flags={[...(next ? sailingAttention(next, today) : []), ...(service ? serviceAttention(service, mine.length) : [])]} />
+                          <AttentionChips flags={[...lateSailingsFlag(all, today), ...(next ? sailingAttention(next, today) : []), ...(service ? serviceAttention(service, mine.length) : [])]} />
                         </span>
                       );
                     })()}

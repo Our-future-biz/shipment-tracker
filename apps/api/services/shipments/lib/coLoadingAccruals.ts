@@ -21,6 +21,7 @@
 import type { BoxCostBooking, BoxCostKind, EarningsAmount, InvoicesInTick, MoneyIn, SailingEarnings } from "../interfaces/interfaces";
 import { businessDay } from "../../../lib/businessDate";
 import { byCurrency } from "./coLoadingBooked";
+import { BOX_COST_KINDS } from "./coLoadingBoxCosts";
 import { boxNeverSailed } from "./coLoadingMonths";
 import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
 
@@ -33,15 +34,17 @@ import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
  * - to_check: nothing of the box costs to accrue by the list's rule, but a person must look (Review 2 money): its Master
  *   Job carries extras with no invoice yet, which Accounts Payable's Expected list accrues (minor 3); a cost's invoices could not be set
  *   against its estimate for want of a rate, so it may be short (minor 2); or a cost is invoiced in full only with a line
- *   on a shipment's own Costs, which may be entered twice (minor 1). Never counted as invoiced in full.
+ *   on a shipment's own Costs, or beside one, which may be entered twice (minor 1). Never counted as invoiced in full.
  * - no_costs: no box cost estimated, and nothing on its Master Job or its shipments: somebody must say what the box costs.
  * - not_read: what is invoiced could not be read (Invoicing did not answer, or whose Master Job it is): not judged.
  * - not_sailed: nothing is on it and its stage was never set to Departed: most likely it never sailed; nothing is accrued (S2-07).
+ * - not_departed: no departure date and never set to Departed, yet its shipments carry a date in the month and its box
+ *   costs are not invoiced in full: a person must say whether it left; nothing is accrued until then.
  * - differs: invoiced in full at another figure than estimated, or a cost a manager ticked "All invoices are in" (Review 2
  *   money M2): nothing to accrue, the difference is shown for the record (S2-04).
  */
-export type AccrualGroup = "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "differs";
-export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "differs"];
+export type AccrualGroup = "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs";
+export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "not_departed", "differs"];
 
 /**
  * What a box's accrual day is: its actual arrival, its estimated one, the one from the transit days, its actual
@@ -121,8 +124,14 @@ export interface AccrualRow {
   group: AccrualGroup;
   /** The box costs estimated on it, at its departure day's ČNB rates; null while none is set. */
   estimate: EarningsAmount | null;
-  /** Costs of it still without an amount (a container's ocean freight, …), once any is set: the estimate is short by them. */
+  /**
+   * Costs of it still without an amount (a container's ocean freight, …): the estimate is short by them. 0 where nothing
+   * is judged while none at all is set; `costsNotSetKinds`: which they are.
+   */
   costsNotSet: number;
+  costsNotSetKinds?: BoxCostKind[];
+  /** The costs estimated at the service's defaults, nobody has confirmed for this sailing (as Earnings marks them). Left out for none. */
+  unconfirmed?: { containerNo: number; kind: BoxCostKind }[];
   /** Currencies with no rate: their amounts are left out of the CZK figures (the currency figures still say them). */
   missingCurrencies: string[];
   /** The ČNB rates could not be read at all just then (not a currency with no rate): every amount not in CZK is unvalued (Review 2 money minor 2). */
@@ -147,6 +156,7 @@ export interface AccrualRow {
    * house's invoiced own lines that count toward its invoices (Review 2 money minor 1); `unvalued`: its invoices could not
    * be set against its estimate for want of a rate (Review 2 money minor 2). `booked`: what its invoices come to, in each
    * currency - what a manager's "All invoices are in" is ticked with, and `invoicesIn` that tick (Review 2 money M2).
+   * `alsoOwn`: the shipments' own lines of it beside its invoices on the Master Job, maybe entered twice; left out for none.
    */
   costs: {
     kind: BoxCostKind;
@@ -157,6 +167,7 @@ export interface AccrualRow {
     ownInvoiced: MoneyIn[];
     unvalued: boolean;
     booked: MoneyIn[];
+    alsoOwn?: MoneyIn[];
     invoicesIn?: InvoicesInTick;
   }[];
   /** The shipments' own Costs carry lines of a cost the Master Job is invoiced for: maybe entered twice. */
@@ -328,6 +339,21 @@ export function accrualDayIn(
   return on && on.date >= days.from && on.date <= days.to ? on : null;
 }
 
+/**
+ * The day in the month that puts a sailing with no departure date, never set to Departed, on its list to be looked at
+ * (CO31-2322), or null: its box's tax date by its shipments' dates (accrualDayOf); an export whose shipments carry no
+ * departure either by their arrival, which says it left all the same. Nothing is accrued for it.
+ */
+export function notDepartedDayIn(
+  days: { from: string; to: string },
+  direction: string,
+  shipments: readonly { actualArrival: string | null; estimatedArrival: string | null; actualDeparture: string | null }[],
+  today: string,
+): AccrualDay | null {
+  const on = accrualDayOf(direction, { departureDate: null }, shipments, null, today) ?? accrualDayOf("import", { departureDate: null }, shipments, null, today);
+  return on && on.date >= days.from && on.date <= days.to ? on : null;
+}
+
 /** Each currency's figures of a row, the currencies in order. */
 function amountsOf(costs: readonly BoxCostBooking[]): AccrualAmount[] {
   const out = new Map<string, AccrualAmount>();
@@ -369,11 +395,12 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   const notSet = costs.some((c) => c.notSet.length > 0 || c.state === "not_set");
   // Review 2 money: nothing of the box costs is to accrue by the rule, yet a person must look - the Master Job's extras
   // still wait for their invoices (minor 3); a cost that could not be valued may be short (minor 2); a
-  // cost invoiced in full only with a house's own line may be entered twice (minor 1) - until a manager, having looked,
+  // cost invoiced in full only with a house's own line, or beside one, may be entered twice (minor 1) - until a manager, having looked,
   // ticks "All invoices are in" with those invoices: the tick, while it holds, settles that look. Such a box is never
   // dropped otherwise.
   const holds = (c: BoxCostBooking) => !!c.invoicesIn && !c.invoicesIn.lapsed;
-  const toCheck = (read && b.extras.estimated.length > 0) || costs.some((c) => c.unvalued || (c.ownInvoiced.length > 0 && !holds(c)));
+  const twice = (c: BoxCostBooking) => c.ownInvoiced.length > 0 || c.alsoOwn.some((m) => m.amount !== 0);
+  const toCheck = (read && b.extras.estimated.length > 0) || costs.some((c) => c.unvalued || (twice(c) && !holds(c)));
   // Review 2 money M2: a cost a manager ticked "All invoices are in" counts as invoiced in full (lib/coLoadingBooked). With
   // nothing else of the box open it is listed for the record, its difference shown, so the tick is seen and can be undone.
   const ticked = costs.some(holds);
@@ -390,8 +417,12 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   else if (toCheck) group = "to_check";
   else if ((variance && Math.abs(variance.czk) >= DIFFERS_CZK) || ticked) group = "differs";
   else return null;
-  // A box that did not sail, or that nobody costed, has nothing worked out to accrue: not 0, nothing.
-  const judged = read && group !== "not_sailed" && group !== "no_costs";
+  // Not said to have left - no departure date, never set to Departed: what is open of it is told, not accrued (CO31-2322).
+  if (s.departureDate === null && !stageHasLeft(s.stage) && (group === "nothing_booked" || group === "part_booked")) group = "not_departed";
+  // A box that did not sail, or not known to have, or that nobody costed, has nothing worked out to accrue: not 0, nothing.
+  const judged = read && group !== "not_sailed" && group !== "not_departed" && group !== "no_costs";
+  // With no box cost set at all the box's own count of them is empty (boxCostsOf): then every cost is not set (CO31-2363).
+  const missing = e.boxCosts.set ? e.boxCosts.notSet.map((n) => n.kind) : judged ? costs.flatMap((c) => c.notSet.map(() => c.kind)) : [];
   return {
     sailingId: s.sailingId,
     serviceId: s.serviceId,
@@ -405,7 +436,9 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
     accrualBasis: s.day.basis,
     group,
     estimate: e.boxCosts.set ? e.boxCosts.total : null,
-    costsNotSet: e.boxCosts.notSet.length,
+    costsNotSet: missing.length,
+    ...(missing.length > 0 ? { costsNotSetKinds: BOX_COST_KINDS.filter((k) => missing.includes(k)) } : {}),
+    ...(e.unconfirmedLines?.length ? { unconfirmed: e.unconfirmedLines } : {}),
     missingCurrencies: [...new Set([...e.boxCosts.missingCurrencies, ...(read ? b.missingCurrencies : [])])].sort(),
     ratesNotRead: e.boxCosts.ratesNotRead,
     ratesProvisional: e.boxCosts.set && e.boxCosts.rateProvisional,
@@ -423,6 +456,7 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
       ownInvoiced: c.ownInvoiced,
       unvalued: c.unvalued,
       booked: c.booked,
+      ...(c.alsoOwn.length > 0 ? { alsoOwn: c.alsoOwn } : {}),
       ...(c.invoicesIn ? { invoicesIn: c.invoicesIn } : {}),
     })),
     alsoOwn: read ? byCurrency(costs.flatMap((c) => c.alsoOwn)) : [],

@@ -468,7 +468,7 @@ function toItem(
     pickup: pick,
     armed,
     // With the money as the release would judge it, where it was asked (S5-01).
-    pickupWaitingFor: withPayment(pickupWaitingFor(m), extras.payment ?? null),
+    pickupWaitingFor: withPayment(pickupWaitingFor({ ...m, tallyDue: tallyRequired(house) }), extras.payment ?? null),
     // Who collects (S5-02): said on the shipment's Pick-up section, or by a Trucking trip; null with no shipment to say it on.
     pickupCollection: m.shipmentId ? pickupCollection(pickup?.collection, takenByTrip(m, pickup)) : null,
     // The trucks announced for the pick-up, as the WH release will compare them (S5-Q2 (b)): the screens ask the
@@ -988,7 +988,7 @@ class GateMovementService {
     const house = (await houseContexts([m.id], companyId)).get(m.id);
     const reweighs = await reweighRepository.listForMovements([m.id], companyId);
     // Cargo the lines call ready is ready only when the release's prepayment stop would let it go (Test Council S5-01).
-    const payment = m.shipmentId && pickupWaitingFor(m)?.length === 0 ? await pickupPayment({ id: m.id, shipmentId: m.shipmentId, companyId }) : null;
+    const payment = m.shipmentId && pickupWaitingFor({ ...m, tallyDue: tallyRequired(house) })?.length === 0 ? await pickupPayment({ id: m.id, shipmentId: m.shipmentId, companyId }) : null;
     return toItem(m, containers, pickup, outbox, exceptions, new Date(), dockSlotsOf(slots, m.id), { house, reweighs, payment });
   }
 

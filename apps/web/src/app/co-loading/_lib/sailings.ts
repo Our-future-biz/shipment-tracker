@@ -179,6 +179,12 @@ export function cutoffState(cutoffDate: string | null, today: string): "passed" 
   return days < 0 ? "passed" : days <= CUTOFF_NEAR_DAYS ? "near" : "far";
 }
 
+/** What stands against cargo still going on a sailing: "closed for cargo, cut-off passed 3 days ago"; "" when nothing does. */
+export function lateWords(sailing: { stage?: string; cutoffDate: string | null }, today: string): string {
+  const passed = cutoffState(sailing.cutoffDate, today) === "passed";
+  return [linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : "", passed ? `cut-off passed ${cutoffWords(sailing.cutoffDate, today)}` : ""].filter(Boolean).join(", ");
+}
+
 /** The colour of a cut-off's remark. */
 export const CUTOFF_TONE = { passed: "text-red-600", near: "text-amber-700", far: "text-slate-500", "": "" } as const;
 
@@ -230,6 +236,30 @@ export function rebaseEdit<F extends EditValues, S extends EditValues>(form: F, 
  * it (Test Council S1-Q2 (b)); before that anyone does, as the vessel slips. The server judges the same.
  */
 export const mayMoveDeparture = (s: { stage?: string | null }, isManager: boolean): boolean => isManager || !stageHasLeft(s);
+
+/**
+ * "Edit sailing" when fields became locked while it was open - box costs were entered (`box`: the container type and the
+ * number of containers), or the sailing left (`departure`: its departure date) - and something else was typed in them: they
+ * go back to the value stored `now`, in the form and in what the next save is judged against, or nothing else could be
+ * saved. A field not typed in is left to rebaseEdit. `back`: the fields put back, with their value, to say so.
+ */
+export function putBackLocked<F extends EditValues, S extends EditValues>(form: F, shown: S, now: S, locks: { box: boolean; departure: boolean }): { form: F; shown: S; back: { field: EditField; label: string; now: string | null }[] } {
+  const [nextForm, nextShown] = [{ ...form }, { ...shown }];
+  const back: { field: EditField; label: string; now: string | null }[] = [];
+  const same = (a: unknown, b: unknown) => (a ?? "") === (b ?? "");
+  for (const [field, label] of EDIT_FIELDS) {
+    const isLocked = field === "departureDate" ? locks.departure : (field === "containerType" || field === "containerCount") && locks.box;
+    if (!isLocked || same(form[field], shown[field]) || same(form[field], now[field])) continue;
+    back.push({ field, label, now: now[field] === null || now[field] === "" ? null : String(now[field]) });
+    (nextForm as EditValues)[field] = now[field] ?? (typeof form[field] === "string" ? "" : null);
+    (nextShown as EditValues)[field] = now[field];
+  }
+  return { form: nextForm, shown: nextShown, back };
+}
+
+/** Why a sailing cannot be removed while it has its Master Job, by its MCZ number; null when none is known. In the server's words (lib/coLoadingSailing). */
+export const masterJobKeepsSailing = (mczNumber: string | null | undefined): string | null =>
+  mczNumber ? `This sailing has the Master Job ${mczNumber}: unlink it on Linked shipments first.` : null;
 
 /** The board's count of the sailings that slipped longer ago than it lists (Test Council S1-09), in words; "" for none. */
 export const slippedBeforeWords = (n: number): string =>

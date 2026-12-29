@@ -157,12 +157,25 @@ export function datesBeforeSailing(dates: NoticeDates, milestones: readonly Trac
   return NOTICE_DATE_KEYS.filter((key) => !!dates[key] && dates[key]! < leaves);
 }
 
+/**
+ * The dates of a rolled shipment at or after the new departure but before its ETA: the cargo cannot be at the warehouse
+ * or delivered before it arrives, so they are the old sailing's too and are left out. None while its ETA is not known,
+ * or is itself left out.
+ */
+export function datesBeforeEta(dates: NoticeDates, milestones: readonly TrackingMilestone[], sailing: DraftSailing | null): NoticeDateKey[] {
+  const leaves = sailing?.departureDate;
+  if (!leaves || milestones.some((m) => m.key === "departed" && m.actual)) return [];
+  const { eta } = dates;
+  if (!eta || eta < leaves) return [];
+  return NOTICE_DATE_KEYS.filter((key) => key !== "eta" && !!dates[key] && dates[key]! >= leaves && dates[key]! < eta);
+}
+
 const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: "odjezd" };
 
 /**
  * What each placeholder stands for on this shipment. `sailing` is the Co-Loading sailing it is on
  * now, given for a roll notice: a move writes none of the new sailing's dates onto the shipment, so
- * its ETD is taken from the sailing, and the dates before that departure - the old sailing's - are left out.
+ * its ETD is taken from the sailing, and the dates before that departure or before the ETA - the old sailing's - are left out.
  * `dates`: the dates the message is written with, when they are not the job's own now.
  */
 export function draftValues(
@@ -181,7 +194,7 @@ export function draftValues(
   const containers = (shipment.containers ?? []).map((c) => c.containerNumber).filter(Boolean).join(", ");
   const fromSailing = sailing !== null && !departed?.actual;
   const etd = fromSailing ? (sailing.departureDate ?? "") : (departed?.planned ?? "");
-  const leftOut = datesBeforeSailing(dates, milestones, sailing);
+  const leftOut = [...datesBeforeSailing(dates, milestones, sailing), ...datesBeforeEta(dates, milestones, sailing)];
   const day = (key: NoticeDateKey) => (leftOut.includes(key) ? "" : formatDate(dates[key]));
   const facts: [string, string][] = [
     [labels.mode, [shipment.freightMode, shipment.tradeDirection].filter(Boolean).join(" ")],

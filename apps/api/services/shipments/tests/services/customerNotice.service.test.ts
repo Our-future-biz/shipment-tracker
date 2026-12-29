@@ -83,6 +83,15 @@ describe("telling the customer", () => {
 
   it("keeps the notice when the Customer Database can't be reached", async () => {
     customersClient._internalNoteFromShipment.mockRejectedValue(new Error("away"));
-    await expect(record({ kind: "eta_change" })).resolves.toMatchObject({ id: "n1" });
+    // ... and names the job, so the dialog can say it is missing from the Communication log (Co-Loading fault 39).
+    await expect(record({ kind: "eta_change" })).resolves.toMatchObject({ id: "n1", notLogged: "CZ42" });
+  });
+
+  it("names no job when the log got it, or when the notice does not belong there", async () => {
+    expect(await record({ kind: "eta_change" })).not.toHaveProperty("notLogged");
+    customersClient._internalNoteFromShipment.mockRejectedValue(new Error("away"));
+    expect(await record({ kind: "status" })).not.toHaveProperty("notLogged");
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, customerId: null });
+    expect(await record({ kind: "eta_change" })).not.toHaveProperty("notLogged");
   });
 });

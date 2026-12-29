@@ -1,4 +1,4 @@
-import { pickupWaitingFor, withPayment, type PickupCollection, type PickupPayment, type PickupReadyInput } from "./pickupReady";
+import { pickupWaitingFor, receivedWhen, withPayment, type PickupCollection, type PickupPayment, type PickupReadyInput } from "./pickupReady";
 
 // Where a shipment's cargo stands in the warehouse, in one word (Owl Council 2, T14: the smallest
 // sound seam between Co-Loading and the warehouse is read-only, through the shipment). A sailing's
@@ -101,7 +101,7 @@ const waitingOf = (m: StateRecord): string[] | null =>
 const stateOf = (m: StateRecord, shortOpen: boolean): { state: WarehouseState; at: Date | null; waitingFor: string[] } => {
   const left = m.impRelease ?? m.leftAt;
   if (left) return { state: "released", at: left, waitingFor: [] };
-  const received = m.receivedAt ?? m.expReceipt;
+  const received = receivedWhen(m);
   // Short is cargo that came in part: said while the Short exception is open, once anything of it is in.
   if (shortOpen && (received || m.gateIn)) return { state: "short", at: received ?? m.gateIn, waitingFor: [] };
   if (received) {

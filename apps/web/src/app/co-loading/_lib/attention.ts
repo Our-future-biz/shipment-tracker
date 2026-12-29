@@ -3,7 +3,7 @@
 // Every mark is a few words with a tone; none of them stops anything.
 
 import { fillOfBox, type BoxFill, type BoxUtilization } from "./boxUtilization";
-import { cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, stageBehind, stageOf } from "./sailings";
+import { cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
 export interface AttentionFlag {
   key: string;
@@ -216,6 +216,35 @@ export function serviceAttention(service: { frequency: string; waiting: number }
   if (comingSailings === 0 && (sailingStepDays(service.frequency) !== null || service.waiting > 0)) flags.push({ key: "none-ahead", tone: "amber", text: "No sailing ahead" });
   if (service.waiting > 0) flags.push({ key: "waiting", tone: comingSailings === 0 ? "amber" : "slate", text: `${service.waiting} waiting for a sailing` });
   return flags;
+}
+
+/**
+ * The sailings that are really still ahead: not the late ones, whose departure date has passed while they still stand at
+ * Open or Closed for cargo (stageBehind). Those stay on the board with their red mark, but nothing goes on them any more.
+ */
+export const sailingsAhead = <T extends { stage?: string | null; departureDate: string | null }>(sailings: readonly T[], today: string): T[] => sailings.filter((s) => !stageBehind(s, today));
+
+/** A service's late sailings as one mark on its tile, where only the ones ahead are named. */
+export function lateSailingsFlag(sailings: readonly { stage?: string | null; departureDate: string | null; vessel: string; voyage: string }[], today: string): AttentionFlag[] {
+  const late = sailings.filter((s) => stageBehind(s, today));
+  if (late.length === 0) return [];
+  return [{ key: "late", tone: "red", text: late.length === 1 ? `${sailingTitle(late[0]!)}: departure date passed` : `${late.length} sailings past their departure date` }];
+}
+
+/** At most this many sailings are named in one line of a question. */
+const NAMED = 10;
+
+/**
+ * What closing a service warns of: its sailings still Open or Closed for cargo and those on the water, by name - they are
+ * gone from "Sailings to come" for everyone while it is closed. "" when it has none. A warning only.
+ */
+export function closingWarning(sailings: readonly { stage?: string | null; vessel: string; voyage: string }[], direction: string): string {
+  const names = (list: typeof sailings) => `${list.slice(0, NAMED).map(sailingTitle).join(", ")}${list.length > NAMED ? ` and ${list.length - NAMED} more` : ""}`;
+  const ahead = sailings.filter((s) => !stageHasLeft(s));
+  const water = sailings.filter((s) => onTheWater({ stage: s.stage, direction }));
+  const parts = [ahead.length > 0 && `still Open or Closed for cargo: ${names(ahead)}`, water.length > 0 && `on the water: ${names(water)}`].filter(Boolean);
+  if (parts.length === 0) return "";
+  return `It has sailings ${parts.join("; ")}. While the service is closed, ${ahead.length + water.length === 1 ? "it disappears" : "they disappear"} from "Sailings to come" for everyone, managers too.`;
 }
 
 /** The board's order: by cut-off, the soonest first; a sailing with no cut-off by its departure; the ones with neither last. */

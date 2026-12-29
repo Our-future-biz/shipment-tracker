@@ -12,7 +12,7 @@ import { useMessages } from "@/lib/toast";
 import { formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
-import { mayMoveDeparture, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded } from "../_lib/sailings";
+import { masterJobKeepsSailing, mayMoveDeparture, putBackLocked, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded } from "../_lib/sailings";
 
 // The container types grouped by size, as Create new sailing offers them.
 const CONTAINER_TYPE_GROUPS = containerTypeOptions("");
@@ -63,7 +63,8 @@ const formOf = (s: CoLoadingSailing): Form => ({
 // closed. A manager or admin may remove a sailing made by mistake, while it holds nothing. A save
 // refused because a colleague changed the sailing meanwhile reads it again: the form takes their
 // values where nothing was typed, keeps what was, and says what they changed (Test Council S1-10).
-export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved, onFactsSaved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; onRemoved?: () => void; /** Saved with another vessel, voyage, cut-off or departure date: what its Master Job holds too. */ onFactsSaved?: () => void }) {
+// A field that became locked meanwhile goes back to its stored value, and that is said, so the rest can be saved.
+export function EditSailingModal({ open, onClose, sailing, isManager, masterJob, onRemoved, onFactsSaved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; /** The MCZ number of its Master Job, where the page knows it: the sailing is not removed while it has one. */ masterJob?: string | null; onRemoved?: () => void; /** Saved with another vessel, voyage, cut-off or departure date: what its Master Job holds too. */ onFactsSaved?: () => void }) {
   // Once a container has box costs, these move the managers' figures: only they change them (Council Review 7, K13).
   const costed = sailing.costedContainers ?? [];
   const locked = costed.length > 0 && !isManager;
@@ -78,6 +79,8 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
   // A save was refused over a colleague's change: the sailing read again is taken in, and what they changed is said.
   const [meanwhile, setMeanwhile] = useState(false);
   const [changedMeanwhile, setChangedMeanwhile] = useState<{ label: string; now: string }[]>([]);
+  // The fields put back to their stored value because they were locked while the dialog was open.
+  const [putBack, setPutBack] = useState<{ label: string; now: string; why: string }[]>([]);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setError(null);
@@ -89,6 +92,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
     setError(null);
     setMeanwhile(false);
     setChangedMeanwhile([]);
+    setPutBack([]);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -103,6 +107,27 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
     // The sailing read again after the refusal sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sailing, meanwhile]);
+  useEffect(() => {
+    if (!open || (!locked && !dateLocked)) return;
+    const [now, locks] = [shownOf(sailing), { box: locked, departure: dateLocked }];
+    const { back } = putBackLocked(form, shown, now, locks);
+    if (back.length === 0) return;
+    // Over what the effect above has just set, not over the form as it was before it.
+    const fields = back.map((b) => b.field);
+    const stored = formOf(sailing);
+    setForm((f) => ({ ...f, ...Object.fromEntries(fields.map((k) => [k, stored[k]])) }));
+    setShown((s) => ({ ...s, ...Object.fromEntries(fields.map((k) => [k, now[k]])) }));
+    setPutBack((before) => [
+      ...before.filter((b) => !back.some((x) => x.label === b.label)),
+      ...back.map((b) => ({
+        label: b.label,
+        now: b.now === null ? "none" : b.field === "departureDate" ? formatDate(b.now) : b.now,
+        why: b.field === "departureDate" ? "the sailing has left, and only managers and admins move the day it left" : "the sailing has box costs now, and only managers and admins change it",
+      })),
+    ]);
+    // The sailing read again with a new lock sets this off.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sailing, locked, dateLocked]);
 
   const start = formOf(sailing);
   const same = (Object.keys(start) as (keyof Form)[]).every((k) => (typeof form[k] === "string" ? (form[k] as string).trim() : form[k]) === start[k]);
@@ -141,7 +166,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
       onClose();
       onRemoved?.();
     } catch (err) {
-      // Said in the server's words: it holds shipments, or box costs.
+      // Said in the server's words: it holds shipments, a Master Job, or box costs.
       setError(apiErrorMessage(err));
     }
   };
@@ -168,13 +193,14 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
       maskClosable={same}
       footer={
         <div className="flex items-center justify-between gap-2">
-          {/* A sailing made by mistake: managers and admins, while it holds no shipment and no box cost. */}
+          {/* A sailing made by mistake: managers and admins, while it holds no shipment, no Master Job and no box cost. */}
           {isManager ? (
             <Popconfirm
               title="Remove this sailing?"
-              description="Only a sailing with no shipments and no box costs can be removed."
+              // Its Master Job keeps it, said before trying where the page knows of one; the server judges it again.
+              description={masterJobKeepsSailing(masterJob) ?? "Only a sailing with no shipments, no Master Job and no box costs can be removed."}
               okText="Remove"
-              okButtonProps={{ danger: true }}
+              okButtonProps={{ danger: true, disabled: !!masterJob }}
               cancelText="Keep it"
               onConfirm={handleRemove}
             >
@@ -244,6 +270,11 @@ export function EditSailingModal({ open, onClose, sailing, isManager, onRemoved,
         {changedMeanwhile.length > 0 && (
           <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
             Changed meanwhile: {changedMeanwhile.map((c) => `${c.label} is now ${c.now}`).join(" · ")}. The form shows it as it is now, with what you typed kept: check it and save again.
+          </p>
+        )}
+        {putBack.length > 0 && (
+          <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            {putBack.map((b) => `${b.label} was put back to ${b.now}: ${b.why}.`).join(" ")} The rest you typed is kept: check it and save.
           </p>
         )}
         {locked && (

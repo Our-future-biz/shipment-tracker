@@ -41,6 +41,15 @@ const line = (pieces: string, l: string, w: string, h: string, kg: string, more:
 const PLAN = { planningPct: 85, inlandWeightKg: null, containers: 1 };
 const fill = (shipments: BoxShipment[], type = "40' HC") => boxUtilization(type, containerCapacity(type), shipments, PLAN);
 
+describe("a cargo line without its weight", () => {
+  it("is named as a missing weight, and the other lines still count", () => {
+    const box = fill([shipment({ cargoDimensions: [line("2", "100", "100", "100", "500"), line("1", "100", "100", "100", "")] })]);
+    expect(box.rows[0]).toMatchObject({ weightKg: 1000, volumeCbm: 3, weightMissing: true, volumeMissing: false });
+    expect(box.missing).toEqual({ weight: 1, volume: 0 });
+    expect(box.totals.weightKg).toBe(1000);
+  });
+});
+
 describe("wholePct", () => {
   it("never claims more than is true", () => {
     expect(wholePct(99.6, 100)).toBe(99);

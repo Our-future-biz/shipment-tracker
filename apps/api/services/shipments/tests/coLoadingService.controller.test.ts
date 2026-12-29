@@ -61,9 +61,20 @@ describe("a service's money and trend, asked for over the API", () => {
     await call("coLoadingServiceTrend");
     await call("coLoadingServiceInlandWeight", { inlandWeightKg: null });
     expect(services.money).toHaveBeenCalledWith("s1", COMPANY);
-    expect(services.saveMoney).toHaveBeenCalledWith("s1", money, COMPANY, expect.any(String));
+    expect(services.saveMoney).toHaveBeenCalledWith("s1", money, COMPANY, expect.any(String), undefined);
     expect(sailings.trend).toHaveBeenCalledWith("s1", COMPANY);
-    expect(sailings.setInlandWeight).toHaveBeenCalledWith("s1", null, COMPANY);
+    expect(sailings.setInlandWeight).toHaveBeenCalledWith("s1", null, COMPANY, undefined);
+  });
+
+  it("hands on what the dialog showed, apart from what is saved", async () => {
+    who.role = "manager";
+    const shown = { name: "Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl" };
+    await call("coLoadingServiceUpdate", { ...shown, name: "Ningbo", expected: shown });
+    expect(services.update).toHaveBeenCalledWith("s1", { ...shown, name: "Ningbo" }, COMPANY, shown);
+    await call("coLoadingServiceInlandWeight", { inlandWeightKg: 18000, expected: null });
+    expect(sailings.setInlandWeight).toHaveBeenCalledWith("s1", 18000, COMPANY, null);
+    await call("coLoadingServiceTransit", { transitDays: 20, hubDays: 3, expected: { transitDays: 18, hubDays: 3 } });
+    expect(services.setTransit).toHaveBeenCalledWith("s1", 20, 3, COMPANY, { transitDays: 18, hubDays: 3 });
   });
 
   it("lets everyone read the settings, which carry no money", async () => {

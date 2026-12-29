@@ -49,8 +49,11 @@ async function readyRecord(c: string, typedAtGate = false) {
 describe("ready for pick-up on the gate record (S9)", () => {
   it("says what the pick-up waits for, and nothing once every line is clear", async () => {
     const c = company();
-    const m = await gateMovementService.create(c, eva, { gateRef: "WCZ2026112601-1", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ00000000000001", loadInDate: pragueDate(new Date()) });
+    const m = await gateMovementService.create(c, eva, { gateRef: "WCZ2026112601-1", visit: "výdej", handling: "Import", customsMode: "T1", mrn: "26CZ00000000000001" });
     expect(m.pickupWaitingFor).toBeNull();
+    // The day typed by hand receives loose import cargo, as a receipt does (Co-Loading fault 40).
+    await gateMovementRepository.update(m.id, c, { loadInDate: pragueDate(new Date()) });
+    expect((await gateMovementService.get(m.id, c)).pickupWaitingFor).toEqual(expect.arrayContaining(["B/L / release order", "Customs"]));
     await gateMovementRepository.update(m.id, c, { receivedAt: new Date() });
     expect((await gateMovementService.get(m.id, c)).pickupWaitingFor).toEqual(expect.arrayContaining(["B/L / release order", "Customs"]));
     expect((await readyRecord(c)).pickupWaitingFor).toEqual([]);

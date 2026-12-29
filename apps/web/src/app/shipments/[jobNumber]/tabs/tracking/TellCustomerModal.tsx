@@ -15,6 +15,7 @@ import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 import {
   NOTICE_KIND_OPTIONS,
+  datesBeforeEta,
   datesBeforeSailing,
   datesTold,
   draftValues,
@@ -112,6 +113,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const told = writtenWith && channel === "email" ? datesTold(writtenWith, datesNow, `${subject}\n${message}`) : datesNow;
   const movedSince = movedDatesText(told, datesNow);
   const leftOut = datesBeforeSailing(told, tracking.milestones, rolledTo);
+  const leftOutByEta = datesBeforeEta(told, tracking.milestones, rolledTo);
   const draftKey = `${kind}:${language}`;
   // An arrival notice with no ETA (a delivery advice with no delivery date) tells the customer no date: it is
   // said above the message, and it is not marked as told until the date is there (SHP-1802).
@@ -186,7 +188,12 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const toOptions = contacts.filter((c) => c.email.trim()).map((c) => ({ value: c.email.trim(), label: `${[c.firstName, c.lastName].filter(Boolean).join(" ") || c.name} <${c.email.trim()}>` }));
   // A left-out date stays on record as the last one known, so putting it right brings "Customer not told".
   const toldText = noticeDatesText(told);
-  const leftOutText = noticeDatesText(told, leftOut);
+  const leftOutText = [
+    leftOut.length > 0 && `before the new departure: ${noticeDatesText(told, leftOut)}`,
+    leftOutByEta.length > 0 && `before the new ETA: ${noticeDatesText(told, leftOutByEta)}`,
+  ]
+    .filter(Boolean)
+    .join("; ");
   const fixed = texts[draftKey] ? fixedDates(texts[draftKey]) : [];
 
   return (
@@ -231,7 +238,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
             }
           />
         )}
-        {leftOutText && <Alert type="info" showIcon message={`Not in the message, as before the new departure: ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
+        {leftOutText && <Alert type="info" showIcon message={`Not in the message, as ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="notice-kind" className={LABEL_TEXT}>What</label>

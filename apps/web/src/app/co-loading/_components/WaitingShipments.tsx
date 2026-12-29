@@ -31,7 +31,7 @@ export function WaitingShipments({
   serviceDirection: string;
   closed: boolean;
 }) {
-  const { waiting: all, total, isLoading, isError, error } = useWaitingShipments(serviceName);
+  const { waiting: all, total, isLoading, isError, error } = useWaitingShipments(serviceName, serviceMode, serviceDirection);
   const waiting = useMemo(() => waitingForBox(all, serviceMode, serviceDirection), [all, serviceMode, serviceDirection]);
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed, error: sailingsError } = useCoLoadingSailings(serviceId);
   const today = businessToday();

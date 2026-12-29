@@ -218,7 +218,7 @@ interface CoLoadingSailingLoadStatesRequest {
   shipmentIds: string[] & MaxLen<200>;
   /** "booked", "in_hub", "loaded" or "short_shipped" */
   state: string & MaxLen<20>;
-  /** With "short_shipped": also take them off the sailing's Master Job, where they are on it (Test Council S1-01) */
+  /** With "short_shipped": also take them off the sailing's Master Job, where they are on it (Test Council S1-01). Left out while one is on it, the mark is refused: the page did not ask */
   leaveMasterJob?: boolean;
 }
 
@@ -227,7 +227,7 @@ interface CoLoadingSailingLoadStatesRequest {
 export const coLoadingSailingLoadStates = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/load-states" },
   async ({ id, shipmentIds, state, leaveMasterJob }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
-    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob === true, getAuthData()!);
+    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob, getAuthData()!);
   },
 );
 

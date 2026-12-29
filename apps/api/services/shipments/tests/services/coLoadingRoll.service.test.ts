@@ -152,6 +152,13 @@ describe("a roll with everything asked", () => {
     expect(log.warn).toHaveBeenCalledWith(expect.any(Error), "Co-Loading roll: the service's transit days could not be read", expect.objectContaining({ serviceId: SERVICE }));
   });
 
+  it("names a kept ETA Warehouse/HUB to the one who moves and in the shipment's chat", async () => {
+    stored.shipment.mockImplementation(async (id: string) => record(id, { etaWarehouse: "2027-01-01" }));
+    const outcome = await service.move(FROM, [A, B], TO, "Box full", both, USER);
+    expect(outcome.notes).toContain("The old ETA Warehouse/HUB was kept on CZLCL00000001 (01.01.2027) and CZLCL00000002 (01.01.2027): a move writes none. Check it yourself.");
+    expect((chat.post.mock.calls[0] as unknown as [string, { message: string }])[1].message).toContain("its ETA Warehouse/HUB 01.01.2027 was kept: a move writes none");
+  });
+
   it("moves one shipment through the single move, with its own wording of a refusal", async () => {
     await service.move(FROM, [A], TO, "Late cargo", both, USER, true);
     expect(sailings.moveShipment).toHaveBeenCalledWith(FROM, A, TO, "Late cargo", USER);
@@ -300,6 +307,32 @@ describe("what a roll writes onto one shipment (S1-03)", () => {
     const write = rollWrite(shipment({ masterBolNumber: "OWN-BL", bookingNumber: "BK-1" }), { ...oldBox, masterJob: { masterBolNumber: "MEDU1234567", bookingNumber: "BK-1", containers: [] } }, null, "Cancelled Shipment");
     expect(write.data).toEqual({ bookingNumber: "" });
     expect(write.cleared).toEqual(["booking number"]);
+  });
+
+  it("takes off only the containers the old Master Job gave it, never the shipment's own", () => {
+    const containers = [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")];
+    const mj = (shipmentIds: string[], more = {}) => ({ ...oldBox, masterJob: { containers: [{ ...line("m1", "MSKU1234567"), shipmentIds }], ...more } }) as never;
+    const given = rollWrite(shipment({ containers }), mj([A]), null, "Cancelled Shipment");
+    expect(given.data.containers).toEqual([line("c2", "OWNU7654320")]);
+    expect(given.cleared).toEqual(["container MSKU1234567"]);
+    // The same number, but not given to it by the Master Job; and a Full Load on either side.
+    for (const write of [
+      rollWrite(shipment({ containers }), mj([B]), null, "Cancelled Shipment"),
+      rollWrite(shipment({ containers, loadType: "Full Load" }), mj([A]), null, "Cancelled Shipment"),
+      rollWrite(shipment({ containers }), mj([A], { loadType: "Full Load" }), null, "Cancelled Shipment"),
+    ]) {
+      expect(write.data).not.toHaveProperty("containers");
+      expect(write.cleared).toEqual([]);
+    }
+  });
+
+  it("says the ETA Warehouse/HUB it keeps, and writes none", () => {
+    const next = { vessel: "WEEK 52", voyage: "", departureDate: "2026-12-08", cutoffDate: null, etaPort: null };
+    const write = rollWrite(shipment({ etaWarehouse: "2027-01-01" } as never), oldBox, next, "Cancelled Shipment");
+    expect(write.data).not.toHaveProperty("etaWarehouse");
+    expect(write.keptEtaWarehouse).toBe("2027-01-01");
+    expect(write.stale).toContain("its ETA Warehouse/HUB 01.01.2027 was kept: a move writes none");
+    expect(rollWrite(shipment(), oldBox, next, "Cancelled Shipment").keptEtaWarehouse).toBeNull();
   });
 });
 
@@ -450,11 +483,43 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     await expect(service.mark(FROM, [A, B], "loaded", false, MANAGER)).rejects.toThrow(/CZLCL00000001 \(WCZ2026112601\) is still in the warehouse: it was not loaded in the box\. Nothing was marked: mark it Short-shipped or roll it to the next sailing - or, if it did leave in the box, have the warehouse stamp the box's gate-out - then mark it again\./);
     expect(hub.facts).toHaveBeenCalledWith([A, B]);
     expect(sailings.setLoadStates).not.toHaveBeenCalled();
-    // Short-shipped is what the refusal asks for: never held, the warehouse not asked.
-    hub.facts.mockClear();
+    // Short-shipped is what the refusal asks for: cargo still at the hub, in no box, is not held.
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect(await service.mark(FROM, [A], "short_shipped", false, MANAGER)).toMatchObject({ marked: 1 });
+  });
+
+  it("refuses Short-shipped for a house stuffed in a box at the hub, as a roll and a removal; one only planned, and no answer from the warehouse, go through", async () => {
+    hub.facts.mockResolvedValue(new Map([inBox(A, true)]));
+    await expect(service.mark(FROM, [A, B], "short_shipped", false, MANAGER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message:
+        "CZLCL00000001 is stuffed in container MSCU6119027 at the warehouse: it would leave in that box all the same. Nothing was marked: ask the warehouse to take it out of the container first (a manager voids its close), then do it again.",
+    });
+    expect(hub.facts).toHaveBeenCalledWith([A, B]);
+    expect(sailings.setLoadStates).not.toHaveBeenCalled();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    hub.facts.mockResolvedValue(new Map([inBox(A, false)]));
     await service.mark(FROM, [A], "short_shipped", false, MANAGER);
-    expect(hub.facts).not.toHaveBeenCalled();
+    hub.facts.mockResolvedValue(new Map());
+    await service.mark(FROM, [A], "short_shipped", false, MANAGER);
+    expect(sailings.setLoadStates).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses Short-shipped where the page did not say what to do with the Master Job a shipment is on, and marks one that is on none", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { masterJobId: MCZ }));
+    repo.shipmentFacts.mockResolvedValue([fact(A, "CZLCL00000001", { masterJobId: MCZ }), fact(B, "CZLCL00000002")]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await expect(service.mark(FROM, [A, B], "short_shipped", undefined, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZLCL00000001 is on the Master Job of WEEK 51. Nothing was marked: read the page again, then say whether to take it off the Master Job too.",
+    });
+    expect(sailings.setLoadStates).not.toHaveBeenCalled();
+    // On none: nothing to ask. Answered No: marked, and left on it as the person said. Another mark is never asked about.
+    await service.mark(FROM, [B], "short_shipped", undefined, USER);
+    await service.mark(FROM, [A], "short_shipped", false, USER);
+    await service.mark(FROM, [A], "booked", undefined, USER);
+    expect(sailings.setLoadStates).toHaveBeenCalledTimes(3);
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
   });
 
   // Fix step 4 promised it: a Loaded link to a sailing that has left gives the house the box's departure all the same.

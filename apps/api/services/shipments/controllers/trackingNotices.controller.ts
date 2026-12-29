@@ -41,11 +41,12 @@ interface CustomerNoticeRecordRequest {
 // Somebody says the customer was told, with a copy of the dates told. Open to any user:
 // none of the shipment's details change. An arrival notice, a draft sent or a B/L provided ticks
 // its task on the job's checklist: the one taskKey names, else the one of the job's Trade Direction.
+// `notLogged`: the job number, when the notice did not reach the customer's Communication log; left out otherwise.
 export const customerNoticeRecord = api(
   { expose: true, auth: true, method: "POST", path: "/shipments/:shipmentId/customer-notices" },
-  async ({ shipmentId, ...input }: CustomerNoticeRecordRequest): Promise<{ id: string }> => {
+  async ({ shipmentId, ...input }: CustomerNoticeRecordRequest): Promise<{ id: string; notLogged?: string }> => {
     const { companyID, userID } = getAuthData()!;
     const row = await customerNoticeService.record(shipmentId, companyID, userID, input);
-    return { id: row.id };
+    return row.notLogged ? { id: row.id, notLogged: row.notLogged } : { id: row.id };
   },
 );

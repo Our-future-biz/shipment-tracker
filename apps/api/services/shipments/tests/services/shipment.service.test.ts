@@ -342,6 +342,12 @@ describe("a Co-Loading box hears of a change of what its shipment counts (Counci
     expect(coLoadingSailingService.cargoChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("is told that a cancelled shipment counts again", async () => {
+    stored.set(SHIPMENT, row({ personInCharge: "", holidayCover: "", status: "Cancelled Shipment" }));
+    await shipmentService.update(SHIPMENT, COMPANY, { status: "Booking Confirmation Pending [IMP]" } as never, USER, "manager");
+    expect(coLoadingSailingService.cargoChanged).toHaveBeenLastCalledWith(SHIPMENT, COMPANY, USER, true);
+  });
+
   it("is not asked about a change that leaves the box as it is", async () => {
     await shipmentService.update(SHIPMENT, COMPANY, { plannedDeliveryDate: "2026-11-21", vessel: "MSC Anna" } as never, USER, "manager");
     expect(coLoadingSailingService.cargoChanged).not.toHaveBeenCalled();

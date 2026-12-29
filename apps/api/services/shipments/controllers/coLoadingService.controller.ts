@@ -53,14 +53,16 @@ export const coLoadingServiceCreate = api(
 
 interface CoLoadingServiceUpdateRequest extends CoLoadingServiceCreateRequest {
   id: string;
+  /** The service as the form showed it when it opened: a save over a colleague's change since then is refused, nothing written */
+  expected?: CoLoadingServiceCreateRequest;
 }
 
 // A manager edits a service after it was made: its name, frequency, origin, destination and note, and,
 // while it has no sailings, its Service Name, direction and mode. Checked as a new one is.
 export const coLoadingServiceUpdate = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id" },
-  async ({ id, ...req }: CoLoadingServiceUpdateRequest): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await service.update(id, req, managers().companyID) };
+  async ({ id, expected, ...req }: CoLoadingServiceUpdateRequest): Promise<{ service: CoLoadingServiceItem }> => {
+    return { service: await service.update(id, req, managers().companyID, expected) };
   },
 );
 
@@ -74,26 +76,27 @@ export const coLoadingSettingsGet = api(
 );
 
 // A manager sets the planning share (50 to 100 percent); the boxes still to come are measured by it.
+// `expected`, here and on every save below: what the dialog showed when it opened; a save over a colleague's change since then is refused.
 export const coLoadingSettingsSet = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/settings" },
-  async ({ planningVolumePct }: { planningVolumePct: number }): Promise<CoLoadingSettings> => {
-    return coLoadingSailingService.savePlanningPct(planningVolumePct, managers());
+  async ({ planningVolumePct, expected }: { planningVolumePct: number; expected?: number }): Promise<CoLoadingSettings> => {
+    return coLoadingSailingService.savePlanningPct(planningVolumePct, managers(), expected);
   },
 );
 
 // A manager sets the steps of the sailings' checklist, for "import" or for "export" services (at most 15 steps of 60 characters).
 export const coLoadingSettingsChecklist = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/settings/checklist" },
-  async ({ direction, steps }: { direction: string & MaxLen<10>; steps: (string & MaxLen<200>)[] & MaxLen<50> }): Promise<CoLoadingSettings> => {
-    return service.saveChecklist(direction, steps, managers());
+  async ({ direction, steps, expected }: { direction: string & MaxLen<10>; steps: (string & MaxLen<200>)[] & MaxLen<50>; expected?: (string & MaxLen<200>)[] & MaxLen<50> }): Promise<CoLoadingSettings> => {
+    return service.saveChecklist(direction, steps, managers(), expected);
   },
 );
 
 // A manager sets the day the waiting lists count from, YYYY-MM-DD, or clears it with null (Owl Council 2, L3).
 export const coLoadingSettingsWaitingFrom = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/settings/waiting-from" },
-  async ({ waitingFrom }: { waitingFrom: (string & MaxLen<10>) | null }): Promise<CoLoadingSettings> => {
-    return service.saveWaitingFrom(waitingFrom, managers());
+  async ({ waitingFrom, expected }: { waitingFrom: (string & MaxLen<10>) | null; expected?: (string & MaxLen<10>) | null }): Promise<CoLoadingSettings> => {
+    return service.saveWaitingFrom(waitingFrom, managers(), expected);
   },
 );
 
@@ -105,20 +108,24 @@ export const coLoadingServiceMoney = api(
   },
 );
 
+type BoxCostLines = { kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<20>; note: string & MaxLen<800> }[] & MaxLen<3>;
+
 interface ServiceMoneyRequest {
   id: string;
   /** One container's Origin Costs, Ocean Freight and Destination Costs; null for none. A currency that is no three letters is refused in words (checkBoxCosts), not by its length here */
-  defaultBoxCosts: ({ kind: string & MaxLen<20>; amount: number | null; currency: string & MaxLen<20>; note: string & MaxLen<800> }[] & MaxLen<3>) | null;
+  defaultBoxCosts: BoxCostLines | null;
   /** In EUR per W/M; null for none */
   minEarningPerWm: number | null;
+  /** The settings as the dialog showed them */
+  expected?: { defaultBoxCosts: BoxCostLines | null; minEarningPerWm: number | null };
 }
 
 // A manager sets them. Sailings that exist keep their own box costs.
 export const coLoadingServiceMoneySet = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/money" },
-  async ({ id, defaultBoxCosts, minEarningPerWm }: ServiceMoneyRequest): Promise<ServiceMoney> => {
+  async ({ id, defaultBoxCosts, minEarningPerWm, expected }: ServiceMoneyRequest): Promise<ServiceMoney> => {
     const actor = managers();
-    return service.saveMoney(id, { defaultBoxCosts, minEarningPerWm }, actor.companyID, actor.userID);
+    return service.saveMoney(id, { defaultBoxCosts, minEarningPerWm }, actor.companyID, actor.userID, expected);
   },
 );
 
@@ -152,16 +159,16 @@ export const coLoadingServiceFillers = api(
 // shows its ETA at the port and the day its cargo is available at the hub. Null takes one off.
 export const coLoadingServiceTransit = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/transit" },
-  async ({ id, transitDays, hubDays }: { id: string; transitDays: number | null; hubDays: number | null }): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await service.setTransit(id, transitDays, hubDays, managers().companyID) };
+  async ({ id, transitDays, hubDays, expected }: { id: string; transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: CoLoadingServiceItem }> => {
+    return { service: await service.setTransit(id, transitDays, hubDays, managers().companyID, expected) };
   },
 );
 
 // A manager sets a lower cargo weight for the service's inland leg, or takes it off (null).
 export const coLoadingServiceInlandWeight = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/inland-weight" },
-  async ({ id, inlandWeightKg }: { id: string; inlandWeightKg: number | null }): Promise<{ service: CoLoadingServiceItem }> => {
-    return { service: await coLoadingSailingService.setInlandWeight(id, inlandWeightKg, managers().companyID) };
+  async ({ id, inlandWeightKg, expected }: { id: string; inlandWeightKg: number | null; expected?: number | null }): Promise<{ service: CoLoadingServiceItem }> => {
+    return { service: await coLoadingSailingService.setInlandWeight(id, inlandWeightKg, managers().companyID, expected) };
   },
 );
 

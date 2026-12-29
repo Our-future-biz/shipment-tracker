@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, between, count, desc, eq, exists, gte, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import {
@@ -7,7 +7,7 @@ import {
   type NewCoLoadingSailingRecord,
 } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
-import { coLoadingBoxCostChangeTable as costChanges } from "../schemas/coLoadingBoxCost.schema";
+import { coLoadingBoxCostChangeTable as costChanges, coLoadingBoxCostTable as boxCosts } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingServiceTable } from "../schemas/coLoadingService.schema";
 import { cargoDimensionTable as dimensions } from "../schemas/cargoDimension.schema";
 import { masterJobTable } from "../schemas/masterJob.schema";
@@ -228,6 +228,8 @@ class CoLoadingSailingRepository {
         if (rows.length !== shipmentIds.length) throw new LinkedMeanwhile();
         // Linked Short-shipped, it is left behind as before.
         if (loadState !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
+        // And recorded in the sailing's changes as a mark set by hand is (setLoadStates): who said that they sailed, or did not.
+        if (loadState) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(rows.length), oldNote: "", newNote: loadState, changedById: by.id, changedByName: by.name });
         return "linked";
       });
     } catch (err) {
@@ -567,20 +569,24 @@ class CoLoadingSailingRepository {
   /**
    * Removes a sailing made by mistake, under the lock a save of its box costs takes, and that a link
    * or a move waits for (heldLive): nothing goes on it between the judging and the removal. `judge`
-   * sees how many live shipments it holds and which containers have a cost a person set, and throws
-   * to refuse: nothing is removed then. False when the sailing is not found.
+   * sees how many live shipments it holds, which containers have a cost a person set and the MCZ
+   * number of its Master Job (null for none, or for one deleted since), and throws to refuse:
+   * nothing is removed then. False when the sailing is not found.
    */
-  async removeJudged(id: string, companyId: string, judge: (linkedShipments: number, costedContainers: number[]) => void): Promise<boolean> {
+  async removeJudged(id: string, companyId: string, judge: (linkedShipments: number, costedContainers: number[], masterJob: string | null) => void): Promise<boolean> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
-      const [now] = await tx.select({ id: sailings.id }).from(sailings).where(live).for("update");
+      const [now] = await tx.select({ id: sailings.id, masterJobId: sailings.masterJobId }).from(sailings).where(live).for("update");
       if (!now) return false;
       const [linked] = await tx
         .select({ n: count() })
         .from(links)
         .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
         .where(and(eq(links.companyId, companyId), eq(links.sailingId, id), isNull(links.deletedAt), isNull(shipmentTable.deletedAt)));
-      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx));
+      const [masterJob] = now.masterJobId
+        ? await tx.select({ mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(and(eq(masterJobTable.id, now.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+        : [];
+      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null);
       const at = new Date();
       await tx.update(sailings).set({ deletedAt: at, updatedAt: at }).where(live);
       return true;
@@ -952,6 +958,52 @@ class CoLoadingSailingRepository {
       .select()
       .from(sailings)
       .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), isNull(sailings.departureDate), inArray(sailings.stage, left)))
+      .orderBy(asc(sailings.createdAt), asc(sailings.id))
+      .limit(2000);
+  }
+
+  /**
+   * The company's sailings, of every service, with no departure date and never set to leave, whose box
+   * has a cost set and a live shipment, not cancelled, with an ATA, ATD or ETA between `from` and `to`
+   * (YYYY-MM-DD, both counted): the accrual list tells them to be looked at (CO31-2322). One read.
+   */
+  async notDepartedWithDates(companyId: string, from: string, to: string, cancelledStatus: string): Promise<CoLoadingSailingRecord[]> {
+    // The stages that have left (lib/coLoadingSailing stageHasLeft): those are leftWithoutDate's.
+    const left = ["departed", "arrived", "devanned"];
+    return db
+      .select()
+      .from(sailings)
+      .where(
+        and(
+          eq(sailings.companyId, companyId),
+          isNull(sailings.deletedAt),
+          isNull(sailings.departureDate),
+          notInArray(sailings.stage, left),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(boxCosts)
+              .where(and(eq(boxCosts.companyId, companyId), eq(boxCosts.sailingId, sailings.id), isNotNull(boxCosts.amount), lte(boxCosts.containerNo, sailings.containerCount))),
+          ),
+          exists(
+            db
+              .select({ one: sql`1` })
+              .from(links)
+              .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+              .where(
+                and(
+                  eq(links.companyId, companyId),
+                  eq(links.sailingId, sailings.id),
+                  isNull(links.deletedAt),
+                  eq(shipmentTable.companyId, companyId),
+                  isNull(shipmentTable.deletedAt),
+                  sql`${shipmentTable.status} <> ${cancelledStatus}`,
+                  or(between(shipmentTable.actualArrival, from, to), between(shipmentTable.actualDeparture, from, to), between(shipmentTable.estimatedArrival, from, to)),
+                ),
+              ),
+          ),
+        ),
+      )
       .orderBy(asc(sailings.createdAt), asc(sailings.id))
       .limit(2000);
   }

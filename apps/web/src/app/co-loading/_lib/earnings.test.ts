@@ -478,6 +478,11 @@ describe("break-even and unsold space in words", () => {
     expect(breakEvenWords(earnings({ boxCosts: box({ set: true, ratesNotRead: true, missingCurrencies: ["EUR"] }) }))).toBe("No break-even until the exchange rates can be read.");
     expect(breakEvenWords(earnings({ boxCosts: box({ set: true, missingCurrencies: ["CNY"] }) }))).toBe("No break-even until every box cost has an exchange rate.");
   });
+  it("say which box costs are not set while they are not complete, never that the box is paid for (CO31-2130)", () => {
+    expect(breakEvenWords(earnings({ boxCosts: box({ set: true, notSet: [{ containerNo: 1, kind: "origin" }, { containerNo: 1, kind: "destination" }] }) }))).toBe(
+      "Box costs not complete: no break-even, unused space or rate for the rest until every one is set. Not set yet: Origin Costs, Destination Costs.",
+    );
+  });
   it("say what the unsold space costs", () => {
     expect(unsoldWords(earnings({ unsold: { pct: 26, cost: amt(6500) } }))).toBe(
       "Unused space: 26% of the box against its planning limit, which is 260.00 EUR of the box costs. It is already inside the profit: the loaded shipments carry it.",

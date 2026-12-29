@@ -34,6 +34,8 @@ const repo = vi.hoisted(() => ({
   // Review money: the sailings that left with no departure date (minor 8), the Master Jobs that are other sailings' own
   // (minor 1), and the boxes' counted shipments the trend reads before any money (minor 6).
   leftWithoutDate: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
+  // The sailings with no departure date never set to Departed, whose shipments carry a date in the month (CO31-2322).
+  notDepartedWithDates: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   // Their record's stage changes: the day such a sailing was set to Departed (Review 2 money M3).
   stageChangesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []),
   // The earlier months' departures a month's list looks back into, and how many are older (Review money M3).
@@ -324,6 +326,20 @@ describe("a sailing's earnings, read", () => {
     const e = await service.earnings(SAILING, COMPANY);
     expect(fx.fxRatesOn).not.toHaveBeenCalled();
     expect(e.boxCosts.set).toBe(false);
+  });
+
+  it("read the rates for an invoice in another currency too, so the box is judged as on the month-end list; for CZK alone they are not asked (CO31-2510)", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-1", departureDate: "2026-11-20" }));
+    const lines = (currency: string) => ({ masterJobs: [{ masterJobId: "mj-1", lines: [{ kind: "ocean", booked: true, currency, amount: 1000 }] }] });
+    invoicing._internalCoLoadingMasterJobLines.mockResolvedValue(lines("USD"));
+    const e = await service.earnings(SAILING, COMPANY);
+    expect(fx.fxRatesOn).toHaveBeenCalledWith({ date: "2026-11-20" });
+    expect(e.boxCosts.set).toBe(false);
+    expect(e.booked).toMatchObject({ missingCurrencies: [], totals: { booked: { czk: 20000, eur: 800 } } });
+    fx.fxRatesOn.mockClear();
+    invoicing._internalCoLoadingMasterJobLines.mockResolvedValue(lines("CZK"));
+    expect((await service.earnings(SAILING, COMPANY)).booked!.totals.booked.czk).toBe(1000);
+    expect(fx.fxRatesOn).not.toHaveBeenCalled();
   });
 
   it("value the box costs at the latest rates, provisional, while the sailing has no departure date", async () => {
@@ -984,9 +1000,9 @@ describe("the rates of the service's sailings", () => {
 
 describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
   // The repository hands the judge what the sailing holds under its lock.
-  const holding = (linkedShipments: number, costed: number[]) =>
-    repo.removeJudged.mockImplementation(async (_id: string, _c: string, judge: (linked: number, costed: number[]) => void) => {
-      judge(linkedShipments, costed);
+  const holding = (linkedShipments: number, costed: number[], masterJob: string | null = null) =>
+    repo.removeJudged.mockImplementation(async (_id: string, _c: string, judge: (linked: number, costed: number[], masterJob: string | null) => void) => {
+      judge(linkedShipments, costed, masterJob);
       return true;
     });
 
@@ -1006,6 +1022,11 @@ describe("removing a sailing made by mistake (Council Outlay 14, D4)", () => {
     await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has 2 shipments linked: move or remove them first." });
     holding(0, [1]);
     await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has box costs: clear them first." });
+  });
+
+  it("refuses while it has a Master Job", async () => {
+    holding(0, [], "MCZCONSOL00000030");
+    await expect(service.remove(SAILING, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has the Master Job MCZCONSOL00000030: unlink it on Linked shipments first." });
   });
 
   it("is refused on a closed service, and not found when the sailing is gone", async () => {
@@ -1076,6 +1097,17 @@ describe("a shipment's place in Co-Loading (Council Outlay 14, A1)", () => {
     repo.shipmentsToLink.mockResolvedValue([{ ...lcl, serviceName: "Domestic" }]);
     expect(await service.ofShipment(JOB, COMPANY)).not.toHaveProperty("screening");
     expect(coLoadingPartyScreeningService.ofShipments).not.toHaveBeenCalled();
+  });
+
+  it("offers the other sailings of the service it is on, also once its Service Name says another", async () => {
+    repo.shipmentsToLink.mockResolvedValue([{ ...lcl, serviceName: "Domestic" }]);
+    services.get.mockResolvedValue(open());
+    repo.sailingOfShipment.mockResolvedValue(sailing());
+    repo.comingOfServices.mockResolvedValue([sailing({ id: OTHER, vessel: "WEEK 52" })]);
+    const place = await service.ofShipment(JOB, COMPANY);
+    expect(repo.comingOfServices).toHaveBeenLastCalledWith([SERVICE], COMPANY, expect.any(String));
+    expect(place.services).toEqual([]);
+    expect(place.coming).toMatchObject([{ id: OTHER, serviceId: SERVICE, serviceLabel: "Import from Shanghai" }]);
   });
 
   it("still shows the sailing of a closed service, and says it is closed", async () => {
@@ -1354,6 +1386,26 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
     expect(repo.setOverNotified).not.toHaveBeenCalled();
   });
 
+  it("a move into a box it overfills sets no mark, so the next change of its cargo is told", async () => {
+    const at70 = (more = {}) => shipment({ id: A, jobNumber: "CZLCL1", totalWeightTons: "1", totalVolumeCbm: "70", linkedWeightKg: "1000.0", linkedVolumeCbm: "70.000", ...more });
+    repo.get.mockImplementation(async (id: string) => sailing({ id }));
+    repo.shipmentsToLink.mockResolvedValue([{ id: A, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);
+    repo.moveMany.mockResolvedValue("moved");
+    repo.boxShipments.mockResolvedValue([at70()]);
+    repo.claimOverNotice.mockResolvedValue(true);
+    await service.moveShipments(SAILING, [A], OTHER, "Box full", USER);
+    expect(repo.setOverNotified).not.toHaveBeenCalled();
+    // Saved with the same cargo - its status, say: nothing is said.
+    await service.cargoChanged(A, COMPANY, OTHER_USER);
+    expect(chat.post).not.toHaveBeenCalled();
+    // Brought back from cancelled, or its cargo grew: told.
+    await service.cargoChanged(A, COMPANY, OTHER_USER, true);
+    expect(chat.post).toHaveBeenCalledTimes(1);
+    repo.boxShipments.mockResolvedValue([at70({ totalVolumeCbm: "72" })]);
+    await service.cargoChanged(A, COMPANY, OTHER_USER);
+    expect(chat.post).toHaveBeenCalledTimes(2);
+  });
+
   it("tells once of two saves at one moment: the one that does not claim the telling posts nothing", async () => {
     repo.boxShipments.mockResolvedValue([big()]);
     repo.claimOverNotice.mockResolvedValue(false);
@@ -1501,7 +1553,7 @@ describe("the box's \"told that it is over\" mark follows every change of the bo
     repo.comingOfServices.mockResolvedValue([sailing()]);
     repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment({ totalWeightTons: "1.5" })]]]));
     expect(await service.setInlandWeight(SERVICE, 1000, COMPANY)).toMatchObject({ inlandWeightKg: 1000 });
-    expect(services.setInlandWeight).toHaveBeenCalledWith(SERVICE, 1000, COMPANY);
+    expect(services.setInlandWeight).toHaveBeenCalledWith(SERVICE, 1000, COMPANY, undefined);
     expect(repo.comingOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
     expect(repo.setOverNotified).toHaveBeenCalledWith(SAILING, COMPANY, true);
     expect(chat.post).not.toHaveBeenCalled();
@@ -1512,8 +1564,9 @@ describe("the box's \"told that it is over\" mark follows every change of the bo
     services.list.mockResolvedValue([svc]);
     services.planningVolumePct.mockResolvedValue(100);
     repo.comingOfServices.mockResolvedValue([sailing({ overNotified: true })]);
-    expect(await service.savePlanningPct(100, MANAGER)).toMatchObject({ planningVolumePct: 100 });
-    expect(services.saveSettings).toHaveBeenCalledWith(100, MANAGER);
+    // With the share the dialog showed.
+    expect(await service.savePlanningPct(100, MANAGER, 85)).toMatchObject({ planningVolumePct: 100 });
+    expect(services.saveSettings).toHaveBeenCalledWith(100, MANAGER, 85);
     expect(services.list).toHaveBeenCalledWith(COMPANY, "user");
     // At 100% a 40' HC takes about 76 cbm: 70 is within.
     expect(repo.setOverNotified).toHaveBeenCalledWith(SAILING, COMPANY, false);
@@ -1791,6 +1844,21 @@ describe("the month view, the accrual list and the screening mark: what is read 
     expect(november).toMatchObject({ sailings: 1, toAccrueCzk: 50000, earlier: { boxes: 1, toAccrueCzk: 25000 }, totalToAccrueCzk: 75000 });
     const october = await service.accruals("2026-10", COMPANY);
     expect(october.rows.map((r) => [r.sailingId, r.accrualBasis, r.accrualDate])).toEqual([[OTHER, "eta", "2026-10-20"]]);
+  });
+
+  it("tells a sailing with no departure date, never set to Departed, in the month its shipments' dates give, nothing accrued, its unconfirmed defaults named (CO31-2322, CO31-0458)", async () => {
+    repo.departedBetween.mockResolvedValue([]);
+    const forgotten = sailing({ departureDate: null, stage: "open" });
+    const elsewhere = sailing({ id: OTHER, departureDate: null, stage: "closed" });
+    repo.notDepartedWithDates.mockResolvedValueOnce([forgotten, elsewhere]);
+    // The other's shipments mostly arrive in November: it is November's.
+    const november = () => shipment({ estimatedArrival: "2026-11-05" });
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment({ actualArrival: "2026-10-20" })]], [OTHER, [shipment({ estimatedArrival: "2026-10-30" }), november(), november()]]]));
+    boxCosts.repo.listOf.mockResolvedValue([cost("ocean", "2000.00", "EUR", { updatedById: null }), cost("origin", "0.00", "EUR", { updatedById: "u-1" })]);
+    const october = await service.accruals("2026-10", COMPANY);
+    expect(repo.notDepartedWithDates).toHaveBeenCalledWith(COMPANY, "2026-10-01", "2026-10-31", "Cancelled Shipment");
+    expect(october.rows).toMatchObject([{ sailingId: SAILING, group: "not_departed", accrualBasis: "arrival", accrualDate: "2026-10-20", toAccrue: null, unconfirmed: [{ containerNo: 1, kind: "ocean" }] }]);
+    expect(october).toMatchObject({ sailings: 1, toAccrueCzk: 0, totalToAccrueCzk: 0 });
   });
 
   it("reads each box's \"All invoices are in\" in one go and holds it to its own sailing only (Review 2 money M2)", async () => {

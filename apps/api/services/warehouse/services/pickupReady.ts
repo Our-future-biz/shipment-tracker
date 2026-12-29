@@ -8,6 +8,8 @@
 import { isDomestic } from "./direction";
 import { customsHolds, CUSTOMS_GATE, releaseGatesFor, type TransitInputs } from "./overrideCustoms";
 import { PICKUP_PIN_GATE } from "./pickupPin";
+import { pragueDayStart } from "./storage";
+import { typedReceivedDay } from "./voidTakeBack";
 
 export const REFUSED_AT_GATE = "A release was refused at the gate";
 
@@ -19,14 +21,28 @@ export interface PickupReadyInput extends TransitInputs {
   gateIn: Date | null;
   receivedAt: Date | null;
   expReceipt: Date | null;
+  /** The "Received in warehouse" day (YYYY-MM-DD), as typed on the record or set by its receipt. */
+  loadInDate?: string | null;
+  /** Its receipt is the tick at the stripping tally of its container (houses.ts tallyRequired): a typed day is none then. */
+  tallyDue?: boolean;
   impRelease: Date | null;
   leftAt: Date | null;
   gateOut: Date | null;
 }
 
-/** The cargo is in: received (the receipt or the tally), or, for domestic cargo, its gate-in (its receipt). */
-export const cargoIsIn = (m: Pick<PickupReadyInput, "handling" | "gateIn" | "receivedAt" | "expReceipt">): boolean =>
-  !!(m.receivedAt ?? m.expReceipt ?? (isDomestic(m.handling) ? m.gateIn : null));
+/**
+ * When the cargo was received: its receipt or tally, else - import cargo in no container to tally - the
+ * start of the "Received in warehouse" day typed on its record, which the WH release takes for its
+ * receipt too (houses.ts looseReceivedOkSql, houseBlocksRelease). Null while it is not received.
+ */
+export function receivedWhen(m: Pick<PickupReadyInput, "visit" | "receivedAt" | "expReceipt" | "loadInDate" | "tallyDue">): Date | null {
+  const typed = m.tallyDue ? "" : typedReceivedDay(m);
+  return m.receivedAt ?? m.expReceipt ?? (typed ? pragueDayStart(typed) : null);
+}
+
+/** The cargo is in: received (the receipt, the tally or the typed day), or, for domestic cargo, its gate-in (its receipt). */
+export const cargoIsIn = (m: Pick<PickupReadyInput, "visit" | "handling" | "gateIn" | "receivedAt" | "expReceipt" | "loadInDate" | "tallyDue">): boolean =>
+  !!(receivedWhen(m) ?? (isDomestic(m.handling) ? m.gateIn : null));
 
 /**
  * What the pick-up still waits for, by the release lines' names; [] when the cargo is ready for

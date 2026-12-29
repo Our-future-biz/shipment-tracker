@@ -9,6 +9,7 @@ import {
   differenceText,
   dimensionFigures,
   dimensionFiguresFilled,
+  dimensionFiguresPartial,
   informedCharge,
   informedTolerance,
   remeasureNotice,
@@ -25,6 +26,20 @@ const users = [
 ];
 const shipment = { colli: 20, weightKg: 3000, volumeCbm: 10 };
 const remeasured = { colli: 11, weightKg: 2750, volumeCbm: 31.68 };
+
+describe("dimensionFiguresPartial", () => {
+  const line = (weightPerPcKg: string, heightCm = "100", pieces = "2") => ({ pieces, lengthCm: "100", widthCm: "100", heightCm, weightPerPcKg, volumePerPcM3: "" });
+  const cargo = (cargoDimensions: ReturnType<typeof line>[], more = {}) => ({ pcs: "", totalWeightTons: null, totalVolumeCbm: null, cargoDimensions, ...more });
+
+  it("names the figure a line lacks, unless a typed total says the whole", () => {
+    expect(dimensionFiguresPartial(cargo([line("500"), line("")]))).toEqual({ weight: true, volume: false });
+    expect(dimensionFiguresPartial(cargo([line("500"), line("500", "")]))).toEqual({ weight: false, volume: true });
+    expect(dimensionFiguresPartial(cargo([line("500"), line("")], { totalWeightTons: "1.5" }))).toEqual({ weight: false, volume: false });
+    expect(dimensionFiguresPartial(cargo([line("500"), line("500")]))).toEqual({ weight: false, volume: false });
+    // An empty line has no cargo to miss.
+    expect(dimensionFiguresPartial(cargo([line("500"), line("", "", "")]))).toEqual({ weight: false, volume: false });
+  });
+});
 
 describe("remeasureNotice", () => {
   it("says the cargo was remeasured, both sets of figures, and tags Person in Charge and Holiday Cover", () => {

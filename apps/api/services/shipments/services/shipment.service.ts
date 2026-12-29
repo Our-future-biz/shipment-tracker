@@ -2183,9 +2183,10 @@ class ShipmentService {
         await this.tellQuote(companyId, previousSalesNumber);
       }
 
+      const countsAgain = isCancelledStatus(existing.status) && !!updated && !isCancelledStatus(updated.status);
       // Its cargo, or whether it counts, was changed: a Co-Loading box that this takes over its limit is told about (Council Outlay 14, C4),
       // and so is a shipment that turned dangerous goods after it was linked (Owl Council 2, C10). Never throws.
-      if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId);
+      if (BOX_FIGURE_FIELDS.some((field) => field in data)) await coLoadingSailingService.cargoChanged(id, companyId, userId, ...(countsAgain ? [true] : []));
     };
     return {
       write: async (tx) => {

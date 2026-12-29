@@ -27,9 +27,10 @@ class CustomerNoticeService {
    * a quote: the message itself goes out from their own mail program or by phone. The notice keeps
    * a copy of the dates told, which is what later moves are measured against: the ones the message was
    * written with, not the job's own at this moment - a colleague may have moved one since, and the
-   * customer does not know that one (Shipments faults of 28 Dec 2026, no. 31).
+   * customer does not know that one (Shipments faults of 28 Dec 2026, no. 31). `notLogged`: the job
+   * whose notice did not reach the customer's Communication log, so the screen can say it.
    */
-  async record(shipmentId: string, companyId: string, userId: string, input: CustomerNoticeInput): Promise<ShipmentCustomerNoticeRecord> {
+  async record(shipmentId: string, companyId: string, userId: string, input: CustomerNoticeInput): Promise<ShipmentCustomerNoticeRecord & { notLogged?: string }> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment) throw APIError.notFound("Shipment not found");
     if (!isNoticeKind(input.kind)) throw APIError.invalidArgument(`"${input.kind}" is no kind of notice`);
@@ -58,22 +59,24 @@ class CustomerNoticeService {
     });
     const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
     if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
-    await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, dates);
-    return row;
+    const logged = await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, dates);
+    return logged ? row : { ...row, notLogged: shipment.jobNumber || "A shipment with no number yet" };
   }
 
   // Sales' "Last contact" becomes true for what matters to them (D13). The notice stands either way:
-  // a Customer Database that can't be reached must not make the user tell the customer twice.
-  private async logWithCustomer(shipment: ShipmentRecord, kind: NoticeKind, channel: NoticeChannel, toldTo: string, dates: NoticeDates): Promise<void> {
-    if (!shipment.customerId || !LOGGED_NOTICE_KINDS.has(kind)) return;
+  // a Customer Database that can't be reached must not make the user tell the customer twice. False: it should be in the log and is not.
+  private async logWithCustomer(shipment: ShipmentRecord, kind: NoticeKind, channel: NoticeChannel, toldTo: string, dates: NoticeDates): Promise<boolean> {
+    if (!shipment.customerId || !LOGGED_NOTICE_KINDS.has(kind)) return true;
     try {
       await customers._internalNoteFromShipment({
         customerId: shipment.customerId,
         type: noteTypeOf(channel),
         content: communicationLogText(kind, shipment.jobNumber, toldTo, dates),
       });
+      return true;
     } catch (err) {
       log.warn(err, `tracking: "${NOTICE_KINDS[kind]}" did not reach the Communication log`, { shipmentId: shipment.id });
+      return false;
     }
   }
 }

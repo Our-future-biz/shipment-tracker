@@ -6,10 +6,11 @@ import { Button, Dropdown, Input, Tooltip } from "antd";
 import { DisconnectOutlined, DownOutlined, PlusOutlined, SwapOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
+import { MoveFillNote } from "@/components/coLoading/MoveFillNote";
 import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromSailingModal";
-import { containersWords, fillWords } from "@/app/co-loading/_lib/boxUtilization";
+import { containersWords, fillWords, movedCargo, moveFillWords } from "@/app/co-loading/_lib/boxUtilization";
 import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
-import { shipmentSailingKind, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
+import { shipmentSailingKind, useSailingUtilization, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
 import { ShipmentScreeningMark } from "./ShipmentScreeningMark";
 import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
@@ -92,6 +93,9 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const [picked, setPicked] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // What it counts in the box it is on: that is what a move brings to the other one.
+  const { box: boxNow } = useSailingUtilization(dialog === "move" ? (place?.on?.id ?? "") : "");
+  const { box: boxThere } = useSailingUtilization(dialog === "move" ? (picked ?? "") : "");
   useEffect(() => {
     setPicked(null);
     setReason("");
@@ -118,6 +122,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const choices = dialog === "move" && on ? coming.filter((c) => c.serviceId === on.serviceId && c.id !== on.id) : coming;
   const close = () => !busy && setDialog(null);
   // Putting it on a sailing closed for cargo asks why (Council Outlay 14, C3).
+  const moveTo = dialog === "move" ? choices.find((c) => c.id === picked) : undefined;
   const pickedNeedsReason = choices.some((c) => c.id === picked && linkNeedsReason(c));
 
   const confirm = async () => {
@@ -234,6 +239,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
               ))}
             </div>
           )}
+          <MoveFillNote {...moveFillWords(boxThere, moveTo, movedCargo((boxNow?.rows ?? []).filter((r) => r.shipmentId === shipment.id)))} />
           {(dialog === "move" || (dialog === "put" && pickedNeedsReason)) && choices.length > 0 && (
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>
@@ -264,6 +270,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         open={dialog === "remove"}
         onClose={close}
         sailing={on}
+        shipmentIds={[shipment.id]}
         what={shipment.jobNumber}
         removing={unlink.isPending}
         onRemove={async (why, leaveMasterJob) => {

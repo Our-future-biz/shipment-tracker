@@ -68,6 +68,24 @@ describe("ready for pick-up (S9)", () => {
     const [bare] = warehouseStates([{ ...base, receivedAt: IN }], new Map());
     expect(bare).toMatchObject({ state: "received", waitingFor: [] });
   });
+
+  it("takes a Received in warehouse day typed by hand for the receipt, as the release does (Co-Loading fault 40)", () => {
+    const base = { id: "m1", ref: "WCZ1", createdAt: IN, shipmentId: "s1" };
+    const typed = record({ receivedAt: null, loadInDate: "2026-11-20" });
+    expect(pickupWaitingFor(typed)).toEqual([]);
+    // From the start of that day in Prague.
+    expect(warehouseStates([{ ...base, ...typed }], new Map())[0]).toMatchObject({ state: "ready", at: "2026-11-19T23:00:00.000Z" });
+    // The truck at the gate is the pick-up: the cargo stays received, and what is not clear still holds it.
+    const held = record({ receivedAt: null, loadInDate: "2026-11-20", gateIn: IN, releaseGates: [pending("B/L / release order"), ok("Customs")] });
+    expect(warehouseStates([{ ...base, ...held }], new Map())[0]).toMatchObject({ state: "received", waitingFor: ["B/L / release order"] });
+    expect(readyForPickup(record({ ...typed, status: "Refused" }))).toBe(false);
+    // Not received: no day typed, a house its container's tally receives, or a delivery to us, which the receipt receives.
+    for (const more of [{ loadInDate: "" }, { tallyDue: true }, { visit: "příjem" }]) {
+      const m = { ...typed, ...more };
+      expect(pickupWaitingFor(m)).toBeNull();
+      expect(warehouseStates([{ ...base, ...m }], new Map())[0]).toMatchObject({ state: "expected", at: null });
+    }
+  });
 });
 
 const SIGNATURE = `data:image/png;base64,${"A".repeat(400)}`;

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { boxIsOver, overStep, overWords, sinceLinked, sinceLinkedWords } from "../lib/coLoadingCargoChange";
+import { boxIsOver, overByHand, overStep, overWords, sinceLinked, sinceLinkedWords } from "../lib/coLoadingCargoChange";
 
 describe("cargo changed since linked (Council Outlay 14, C4)", () => {
   it("says what a shipment's cargo changed by since it was linked", () => {
@@ -36,6 +36,17 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
     expect(overStep(true, true)).toBe("keep");
     expect(overStep(false, true)).toBe("clear");
     expect(overStep(false, false)).toBe("keep");
+  });
+
+  it("knows a box over its limit by hand from one a change of cargo took over", () => {
+    const row = (shipmentId: string, volumeCbm = 0) => ({ shipmentId, counted: true, sinceLinked: volumeCbm ? { weightKg: 0, volumeCbm } : null });
+    // Over on the day of the roll already, and this shipment counts what it did then.
+    expect(overByHand({ ...over, rows: [row("a"), row("b")] }, "a")).toBe(true);
+    // Its cargo changed: told about, also when the box was over before.
+    expect(overByHand({ ...over, rows: [row("a", 0.5), row("b")] }, "a")).toBe(false);
+    // Another one's cargo took the box over since, and nobody was told yet.
+    expect(overByHand({ ...over, rows: [row("a"), row("b", 5)] }, "a")).toBe(false);
+    expect(overByHand({ ...over, rows: [row("b")] }, "a")).toBe(false);
   });
 
   it("writes the chat line, tagging the Person in Charge, the Holiday Cover and the sailing's maker, never the one who changed it", () => {

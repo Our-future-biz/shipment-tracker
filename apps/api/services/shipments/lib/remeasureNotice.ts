@@ -106,6 +106,19 @@ export function dimensionFiguresFilled(s: ShipmentCargo): CargoFigures {
   };
 }
 
+/**
+ * The figures that lack a part of the cargo: a cargo dimension line with pieces has no weight (or no volume), and no
+ * typed total - nor the containers' - says the whole. dimensionFiguresFilled then gives the other lines' sum.
+ */
+export function dimensionFiguresPartial(s: ShipmentCargo): { weight: boolean; volume: boolean } {
+  const lines = (s.cargoDimensions ?? []).filter((l) => cargoNum(l.pieces) > 0);
+  const typed = declaredFigures({ totalWeightTons: s.totalWeightTons, totalVolumeCbm: s.totalVolumeCbm });
+  return {
+    weight: !(typed.weightKg > 0 || containersFigure(s, "grossWeight") > 0) && lines.some((l) => !(cargoNum(l.weightPerPcKg) > 0)),
+    volume: !(typed.volumeCbm > 0 || containersFigure(s, "volume") > 0) && lines.some((l) => !(dimensionVolumePerPiece(l) > 0)),
+  };
+}
+
 /** The shipment's figures a remeasurement is compared with, by what the warehouse's screen compared it with. */
 export const shipmentFiguresFor = (s: ShipmentCargo, comparedWith: ComparedWith): CargoFigures =>
   comparedWith === "declared" ? declaredFigures(s) : dimensionFiguresFilled(s);

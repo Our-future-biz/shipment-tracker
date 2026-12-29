@@ -7,6 +7,7 @@ import { BackLink } from "@/components/BackLink";
 import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { confirmLeave } from "@/lib/confirmLeave";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
@@ -100,6 +101,8 @@ export function CoLoadingSailingPage() {
       ? sailingPageAttention(sailing, box, screening, businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
       : [];
   const openTab = (key: string) => {
+    // A hand-over note not saved yet is not dropped without asking.
+    if (key === tab || !confirmLeave()) return;
     const params = new URLSearchParams(searchParams.toString());
     if (key === SAILING_TABS[0].key) params.delete("tab");
     else params.set("tab", key);
@@ -138,7 +141,7 @@ export function CoLoadingSailingPage() {
             )}
           </span>
           {/* A removed sailing has no page: back to its service's list. */}
-          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMasterJob()} />}
+          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} masterJob={masterJob?.masterJob?.mczNumber} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMasterJob()} />}
           {sailing && <SailingMasterJobFactsModal open={askingMasterJob} onClose={() => setAskingMasterJob(false)} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
         </div>
 

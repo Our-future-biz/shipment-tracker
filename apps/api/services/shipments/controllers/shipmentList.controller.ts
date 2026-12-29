@@ -31,6 +31,10 @@ interface ShipmentListRequest {
   serviceName?: string & MaxLen<50>;
   /** A Co-Loading sailing's id: the shipments linked to it; "none": the shipments on no sailing */
   sailing?: string & MaxLen<40>;
+  /** A Co-Loading service's mode (sea_lcl, sea_fcl, air, rail, road): only the shipments its box takes */
+  boxMode?: string & MaxLen<16>;
+  /** The service's direction (import, export): not the shipments going the other way */
+  boxDirection?: string & MaxLen<16>;
   /** Customs page filter: urgent */
   customs?: string;
   /** Invoicing page filter: all | billing | not-invoiced | invoiced */
@@ -72,6 +76,8 @@ export const shipmentList = api(
       direction: req.direction,
       serviceName: req.serviceName?.trim() || undefined,
       sailing: req.sailing?.trim() || undefined,
+      boxMode: req.boxMode?.trim() || undefined,
+      boxDirection: req.boxDirection?.trim() || undefined,
       customs: req.customs,
       invoicing: req.invoicing,
       search: req.search,

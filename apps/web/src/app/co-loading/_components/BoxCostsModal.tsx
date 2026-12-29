@@ -10,6 +10,8 @@ import type { interfaces } from "@/lib/api/client";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOX_COST_CURRENCIES, BOX_COST_LABEL, type BoxCostKind } from "../_lib/earnings";
+import { AmountRead, AmountsHeld } from "./AmountRead";
+import { useAmountsRead, type AmountField } from "./useAmountsRead";
 
 interface Line {
   kind: BoxCostKind;
@@ -49,6 +51,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
     if (!open) return;
     setLines(container.lines.map(lineOf));
     setOpened(container.lines.map(lineOf));
+    read.reset();
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, container.containerNo]);
@@ -76,7 +79,13 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
   };
   const name = several ? `container ${container.containerNo}` : "the container";
 
+  // An amount that reads two ways says how it was read before it is saved (useAmountsRead).
+  const read = useAmountsRead();
+  const amountOf = (l: Line): AmountField => ({ field: l.kind, what: BOX_COST_LABEL[l.kind], value: l.amount, currency: l.currency });
+
   const handleSave = async () => {
+    setLeaving(false);
+    if (read.hold(lines.map(amountOf))) return;
     try {
       // With what the dialog showed when it opened: a save over costs somebody changed meanwhile is refused.
       await save.mutateAsync({ containerNo: container.containerNo, lines: lines.map((l) => ({ ...l, note: l.note.trim() })), expected: opened });
@@ -111,6 +120,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
               The figures are not saved. Close again to discard them.
             </span>
           )}
+          {read.held && !leaving && <AmountsHeld />}
           <Button onClick={close} disabled={save.isPending}>
             {leaving ? "Discard" : "Cancel"}
           </Button>
@@ -126,7 +136,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
         </div>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4" onFocusCapture={read.sayAll}>
         {/* What the three boxes of each row are: said once, above them. */}
         <div className={`${LABEL_TEXT} grid grid-cols-[minmax(0,1fr)_96px] gap-x-2 max-sm:hidden sm:grid-cols-[150px_96px_minmax(0,1fr)]`} aria-hidden>
           <span>Amount</span>
@@ -146,6 +156,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
               placeholder="e.g. 2,100.00"
               value={line.amount}
               onChange={(amount) => set(line.kind, { amount })}
+              onInput={read.typing(line.kind)}
               onPressEnter={() => dirty && !save.isPending && void handleSave()}
               className="!w-full"
             />
@@ -164,6 +175,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
               onChange={(e) => set(line.kind, { note: e.target.value })}
               onPressEnter={() => dirty && !save.isPending && void handleSave()}
             />
+            <AmountRead said={read.notice(amountOf(line))} />
           </fieldset>
         ))}
         {unconfirmed.length > 0 && (

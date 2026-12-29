@@ -6,12 +6,13 @@ import { useParams } from "next/navigation";
 import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
+import { closingWarning } from "../_lib/attention";
 import { canManageServices, closedLine, tileLine } from "../_lib/services";
 import { InlandWeightModal } from "./InlandWeightModal";
 import { NewServiceModal } from "./NewServiceModal";
@@ -33,6 +34,7 @@ import { WaitingShipments } from "./WaitingShipments";
 export function CoLoadingServicePage() {
   const { serviceId } = useParams<{ serviceId: string }>();
   const { service, isLoading, notFound, isError, error, refetch } = useCoLoadingService(serviceId);
+  const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
@@ -47,10 +49,19 @@ export function CoLoadingServicePage() {
 
   const onClose = () => {
     if (!service) return;
+    // The work under way that closing hides: said, not refused.
+    const warning =
+      sailingsLoading || sailingsFailed
+        ? 'Its sailings are not read, so check them first: while the service is closed, those still to come or on the water disappear from "Sailings to come" for everyone, managers too.'
+        : closingWarning(sailings, service.direction);
     modal.confirm({
       title: `Close "${service.name}"?`,
-      content:
-        "Users will no longer see its tile, and nothing new can be put in it until it is reopened. It stays in the app, and managers can reopen it here at any time.",
+      content: (
+        <div className="flex flex-col gap-2">
+          <p className="m-0">Users will no longer see its tile, and nothing new can be put in it until it is reopened. It stays in the app, and managers can reopen it here at any time.</p>
+          {warning && <p className="m-0 text-amber-700">{warning}</p>}
+        </div>
+      ),
       okText: "Close service",
       okButtonProps: { danger: true },
       cancelText: "Keep it open",
@@ -158,8 +169,8 @@ export function CoLoadingServicePage() {
                 onClose={() => setEditOpen(false)}
                 service={service}
                 saving={edit.isPending}
-                onCreate={async (input) => {
-                  const { service: saved } = await edit.mutateAsync({ id: service.id, ...input });
+                onCreate={async (input, shown) => {
+                  const { service: saved } = await edit.mutateAsync({ id: service.id, ...input, expected: shown });
                   message.success(`Service "${saved.name}" saved`);
                   return saved;
                 }}

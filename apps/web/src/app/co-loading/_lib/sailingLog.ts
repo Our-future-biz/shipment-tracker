@@ -22,6 +22,29 @@ export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed"
 export const notLoggedWords = (jobNumbers: readonly string[] | undefined): string | null =>
   jobNumbers?.length ? `${jobNumbers.join(", ")}: recorded as told, but not written to the customer's Communication log. Write it there yourself.` : null;
 
+/**
+ * What a recording says of the ticked shipments: how many customers it recorded as told (`done`), and how many were told
+ * already, where nothing new is recorded (`already`); each null when there is none. `recorded` is the server's count.
+ */
+export function recordedWords(ticked: number, recorded: number): { done: string | null; already: string | null } {
+  const rest = ticked - recorded;
+  return {
+    done: recorded > 0 ? (recorded === 1 ? "Recorded: 1 customer told" : `Recorded: ${recorded} customers told`) : null,
+    already: rest > 0 ? `${rest === 1 ? "1 customer was" : `${rest} customers were`} told already: nothing new was recorded for ${rest === 1 ? "that shipment" : "those shipments"}.` : null,
+  };
+}
+
+/**
+ * What taking these shipments off a sailing that has left warns of: the ones whose customer is recorded as told that the
+ * cargo sailed (Customers to tell). Null when none was, or while the notices are not read. A warning only.
+ */
+export function sailedToldWords(notices: Pick<interfaces.SailingCustomerNotices, "sailed"> | null, shipmentIds: readonly string[]): string | null {
+  const told = (notices?.sailed ?? []).filter((r) => r.told !== null && shipmentIds.includes(r.shipmentId));
+  if (told.length === 0) return null;
+  const one = told.length === 1;
+  return `${told.map((r) => r.jobNumber).join(", ")}: the ${one ? "customer was" : "customers were"} already told that ${one ? "it" : "they"} sailed on this sailing. Tell them if ${one ? "it" : "they"} did not.`;
+}
+
 export type ChecklistDirection = "import" | "export";
 
 /** The two lists of checklist steps as their boxes hold them: one step per line. */
@@ -31,15 +54,6 @@ export type ChecklistTexts = Record<ChecklistDirection, string>;
 export const checklistTexts = (s: { checklistImport: string[]; checklistExport: string[] } | null | undefined): ChecklistTexts => ({
   import: (s?.checklistImport ?? []).join("\n"),
   export: (s?.checklistExport ?? []).join("\n"),
-});
-
-/**
- * The boxes once one list is saved: that one as the server keeps it (steps trimmed, empty lines
- * dropped), the other as it is being typed - an edit not saved yet is never thrown away.
- */
-export const afterChecklistSave = (now: ChecklistTexts, direction: ChecklistDirection, saved: { checklistImport: string[]; checklistExport: string[] }): ChecklistTexts => ({
-  ...now,
-  [direction]: checklistTexts(saved)[direction],
 });
 
 /** The hand-over note's box: what is typed in it, and the stored note it started from. */
@@ -62,6 +76,9 @@ export function noteEditorOnRead(now: NoteEditor, stored: string): NoteEditor {
  * changed meanwhile is refused by the server (naming who) instead of written over unseen.
  */
 export const noteRequest = (e: NoteEditor): { note: string; expected: string } => ({ note: e.text.trim(), expected: e.startedFrom });
+
+/** Something typed in the box is not saved yet: leaving the tab or the page asks first. */
+export const noteUnsaved = (e: NoteEditor, stored: string): boolean => e.text !== e.startedFrom && e.text.trim() !== stored;
 
 /** A colleague's note was stored since the box started from another, and the box says something else: theirs is shown beside it. */
 export const noteChangedMeanwhile = (e: NoteEditor, stored: string): boolean => e.startedFrom !== stored && e.text.trim() !== stored;

@@ -92,8 +92,11 @@ export function missingNote(box: BoxUtilization): string | null {
   const { weight, volume } = box.missing;
   const total = box.totals.shipments;
   if (weight === 0 && volume === 0) return null;
-  const of = (count: number, what: string) => `${count} of ${total} ${total === 1 ? "shipment" : "shipments"} ${count === 1 ? "has" : "have"} no ${what}`;
-  if (weight > 0 && volume > 0) return `${of(weight, "weight")} and ${volume} ${volume === 1 ? "has" : "have"} no volume: the box is fuller than shown.`;
+  // A figure only some of a shipment's cargo lines have is there in part: "no full weight".
+  const partial = { weight: box.rows.some((r) => r.counted && r.weightMissing && r.weightKg > 0), volume: box.rows.some((r) => r.counted && r.volumeMissing && r.volumeCbm > 0) };
+  const no = (what: "weight" | "volume") => `no ${partial[what] ? "full " : ""}${what}`;
+  const of = (count: number, what: "weight" | "volume") => `${count} of ${total} ${total === 1 ? "shipment" : "shipments"} ${count === 1 ? "has" : "have"} ${no(what)}`;
+  if (weight > 0 && volume > 0) return `${of(weight, "weight")} and ${volume} ${volume === 1 ? "has" : "have"} ${no("volume")}: the box is fuller than shown.`;
   return weight > 0 ? `${of(weight, "weight")}: the box is heavier than shown.` : `${of(volume, "volume")}: the box is fuller than shown.`;
 }
 
@@ -207,18 +210,36 @@ export interface AddedCargo {
 }
 
 /**
- * The warning before shipments are linked to a box they would overfill: which limit they would
- * pass and by how much. null when the box still takes them, or has no capacity to judge by.
- * A warning only: the overflow is the user's decision, and linking is never refused for it.
+ * The warning before shipments are linked or moved to a box they would overfill: which limit they
+ * would pass and by how much. null when the box still takes them, or has no capacity to judge by.
+ * A warning only: the overflow is the user's decision, and neither is ever refused for it.
  */
-export function overfillWarning(box: BoxUtilization, added: AddedCargo): string | null {
+export function overfillWarning(box: BoxUtilization, added: AddedCargo, doing: "link" | "move" = "link"): string | null {
   if (added.shipments === 0) return null;
   const after = (meter: BoxMeter | null, more: number) => (meter ? { used: meter.used + more, over: meter.used + more - meter.limit, pct: Math.max(101, Math.round(((meter.used + more) / meter.limit) * 100)) } : null);
   const [volume, weight] = [after(box.volume, added.volumeCbm), after(box.weight, added.weightKg)];
   const overs = [volume && volume.over > 0 && `volume to ${volume.pct}% (over by ${cbm(volume.over)})`, weight && weight.over > 0 && `weight to ${weight.pct}% (over by ${kg(weight.over)})`].filter(Boolean);
   if (overs.length === 0) return null;
-  return `Linking ${added.shipments === 1 ? "this shipment" : `these ${added.shipments} shipments`} would bring the box's ${overs.join(" and its ")}. You can still link ${added.shipments === 1 ? "it" : "them"}.`;
+  return `${doing === "move" ? "Moving" : "Linking"} ${added.shipments === 1 ? "this shipment" : `these ${added.shipments} shipments`} would bring the box's ${overs.join(" and its ")}. You can still ${doing} ${added.shipments === 1 ? "it" : "them"}.`;
 }
+
+/** How full the box is once shipments are moved to it: "After the move: volume 82%, weight 60%". null with nothing counted to move, or no capacity known. */
+export function fillAfterWords(box: BoxUtilization, added: AddedCargo): string | null {
+  if (added.shipments === 0) return null;
+  const pct = (meter: BoxMeter, more: number) => wholePct(((meter.used + more) / meter.limit) * 100);
+  const meters = [box.volume && `volume ${pct(box.volume, added.volumeCbm)}%`, box.weight && `weight ${pct(box.weight, added.weightKg)}%`].filter(Boolean);
+  return meters.length > 0 ? `After the move: ${meters.join(", ")}` : null;
+}
+
+/** What the move dialogs say of the sailing picked: the warning, else its fill after the move. Nothing while its box is not read, or was read before its container type was changed: its limits are the old ones. */
+export function moveFillWords(box: BoxUtilization | null, target: { containerType: string } | undefined, added: AddedCargo): { warning: string | null; after: string | null } {
+  if (!box || !target || box.containerType !== target.containerType) return { warning: null, after: null };
+  return { warning: overfillWarning(box, added, "move"), after: fillAfterWords(box, added) };
+}
+
+/** What the rows of a box would bring to another one when moved: a cancelled shipment counts in no box. */
+export const movedCargo = (rows: readonly Pick<BoxRow, "counted" | "weightKg" | "volumeCbm">[]): AddedCargo =>
+  rows.filter((r) => r.counted).reduce((sum, r) => ({ shipments: sum.shipments + 1, weightKg: sum.weightKg + r.weightKg, volumeCbm: sum.volumeCbm + r.volumeCbm }), { shipments: 0, weightKg: 0, volumeCbm: 0 });
 
 /**
  * Why a shipment is an odd one in a box of a service of this mode, or null when it belongs there:
@@ -259,6 +280,26 @@ export function oddWarning(kinds: string[]): string | null {
   const named = [...new Set(kinds)].join(", ");
   return kinds.length === 1 ? `This shipment is ${named}: not what this box is for. Untick it to link the others.` : `${kinds.length} of these shipments are not what this box is for (${named}). Untick them to link the others.`;
 }
+
+/**
+ * Why a shipment linked to a sailing no longer matches the sailing's service, or null while it does: its Service Name
+ * (trimmed and in any case, as linking reads it) or its kind (oddInBox) was changed after it was linked. A remark only:
+ * it stays linked and counted.
+ */
+export function notThisServiceWords(
+  shipment: { serviceName?: string | null; freightMode?: string | null; loadType?: string | null; tradeDirection?: string | null },
+  service: { serviceName: string; mode: string; direction?: string | null },
+): string | null {
+  const [mine, own] = [(shipment.serviceName ?? "").trim(), service.serviceName.trim()];
+  const kind = oddInBox(service.mode, shipment, service.direction);
+  const why = [own && mine.toLowerCase() !== own.toLowerCase() ? `its Service Name is ${mine ? `"${mine}"` : "empty"}, not "${own}"` : "", kind ? `it is ${kind}, which this box is not for` : ""].filter(Boolean);
+  if (why.length === 0) return null;
+  return `It no longer matches this sailing's service: ${why.join(", and ")}. It stays linked and counts in the box: correct the shipment, or take it off the sailing.`;
+}
+
+/** Why Link shipments cannot say whether the ticked shipments fit: the box is still being read, or could not be. Null once it is read. */
+export const roomUnknownWords = (box: BoxUtilization | null, failed: boolean): string | null =>
+  box ? null : failed ? "How full the box is could not be read, so whether these shipments fit cannot be checked." : "The box is still being read, so whether these shipments fit cannot be checked yet.";
 
 /** Why a shipment was taken off a sailing, in words. */
 export function removedReasonWords(r: { reason: string; note?: string; movedTo?: string }): string {

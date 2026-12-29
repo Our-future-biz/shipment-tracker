@@ -4,6 +4,7 @@ import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
+import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem } from "../lib/coLoadingSettings";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
@@ -31,6 +32,16 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   transitDays: r.transitDays,
   hubDays: r.hubDays,
 });
+
+/** What a save writes, or its refusal in words when somebody changed `what` since the dialog showed it (lib/coLoadingMeanwhile). */
+const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => {
+  try {
+    return await write;
+  } catch (err) {
+    if (err instanceof ChangedMeanwhile) throw APIError.failedPrecondition(changedMeanwhileWords(what, err.by));
+    throw err;
+  }
+};
 
 // Co-Loading's services: listed as the module's tiles, made with New Service, closed and
 // reopened by managers (the controller lets only them do it). A closed service's tile is hidden from
@@ -83,28 +94,28 @@ class CoLoadingServiceService {
   /**
    * A manager sets the day the waiting lists count from, or clears it (null) (Owl Council 2, L3): the
    * day Co-Loading started to be worked. Shipments made before it wait for no box; they can still
-   * be linked by hand.
+   * be linked by hand. `expected`: the day the dialog showed.
    */
-  async saveWaitingFrom(waitingFrom: string | null, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
+  async saveWaitingFrom(waitingFrom: string | null, actor: { userID: string; companyID: string; role: string }, expected?: string | null): Promise<CoLoadingSettings> {
     // A day that exists: 2026-02-31 would reach the database as an error, not this sentence.
     if (waitingFrom !== null && !isRealYmd(waitingFrom)) throw APIError.invalidArgument("The day the waiting lists count from is not a date.");
-    await coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID));
+    await unlessChanged("The day the waiting lists count from was", coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, actor.userID, await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 
-  /** A manager sets the steps of the sailings' checklist, for import or for export services (Council Outlay 14, C5, D12). */
-  async saveChecklist(direction: string, steps: string[], actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
+  /** A manager sets the steps of the sailings' checklist, for import or for export services (Council Outlay 14, C5, D12). `expected`: the steps the dialog showed. */
+  async saveChecklist(direction: string, steps: string[], actor: { userID: string; companyID: string; role: string }, expected?: string[]): Promise<CoLoadingSettings> {
     if (!isChecklistDirection(direction)) throw APIError.invalidArgument("Say whether the checklist is for import or for export.");
     const cleaned = cleanChecklist(steps);
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
-    await coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, actor.userID, await this.planningVolumePct(actor.companyID));
+    await unlessChanged(`The checklist for ${direction} sailings was`, coLoadingSettingRepository.saveChecklist(actor.companyID, direction, cleaned.steps, actor.userID, await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 
-  async saveSettings(planningVolumePct: number, actor: { userID: string; companyID: string; role: string }): Promise<CoLoadingSettings> {
+  async saveSettings(planningVolumePct: number, actor: { userID: string; companyID: string; role: string }, expected?: number): Promise<CoLoadingSettings> {
     const problem = planningPctProblem(planningVolumePct);
     if (problem) throw APIError.invalidArgument(problem);
-    await coLoadingSettingRepository.savePlanningPct(actor.companyID, planningVolumePct, actor.userID);
+    await unlessChanged("The planning share was", coLoadingSettingRepository.savePlanningPct(actor.companyID, planningVolumePct, actor.userID, expected));
     return this.settings(actor.companyID, actor.role);
   }
 
@@ -113,33 +124,33 @@ class CoLoadingServiceService {
     return moneyOfRow(await this.row(id, companyId));
   }
 
-  /** A manager sets the box costs a new sailing starts with and the minimum earning per W/M. Sailings that exist keep their own box costs. */
-  async saveMoney(id: string, input: ServiceMoneyInput, companyId: string, userId?: string): Promise<ServiceMoney> {
+  /** A manager sets the box costs a new sailing starts with and the minimum earning per W/M. Sailings that exist keep their own box costs. `expected`: the settings the dialog showed. */
+  async saveMoney(id: string, input: ServiceMoneyInput, companyId: string, userId?: string, expected?: MoneyShown): Promise<ServiceMoney> {
     const cleaned = cleanServiceMoney(input);
     if ("error" in cleaned) throw APIError.invalidArgument(cleaned.error);
     await this.row(id, companyId);
     // Who saved them is kept (Owl Council 2, F11): a minimum lowered and put back is somebody's.
-    const row = await repo.setMoney(id, companyId, cleaned.money, userId ? await userNameOf(userId) : "");
+    const row = await unlessChanged("The money settings of this service were", repo.setMoney(id, companyId, cleaned.money, userId ? await userNameOf(userId) : "", expected));
     if (!row) throw APIError.notFound("Service not found");
     return moneyOfRow(row);
   }
 
-  /** Sets a lower cargo weight for the service's inland leg, or takes it off (null). Not while the service is closed. */
-  async setInlandWeight(id: string, inlandWeightKg: number | null, companyId: string): Promise<CoLoadingServiceItem> {
+  /** Sets a lower cargo weight for the service's inland leg, or takes it off (null). Not while the service is closed. `expected`: the weight the dialog showed. */
+  async setInlandWeight(id: string, inlandWeightKg: number | null, companyId: string, expected?: number | null): Promise<CoLoadingServiceItem> {
     const problem = inlandWeightProblem(inlandWeightKg);
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
-    const row = await repo.setInlandWeight(id, companyId, inlandWeightKg);
+    const row = await unlessChanged("The inland weight of this service was", repo.setInlandWeight(id, companyId, inlandWeightKg, expected));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }
 
-  /** Sets the days at sea and the days to the hub (S7); null takes one off. Not while the service is closed. */
-  async setTransit(id: string, transitDays: number | null, hubDays: number | null, companyId: string): Promise<CoLoadingServiceItem> {
+  /** Sets the days at sea and the days to the hub (S7); null takes one off. Not while the service is closed. `expected`: the days the dialog showed. */
+  async setTransit(id: string, transitDays: number | null, hubDays: number | null, companyId: string, expected?: TransitShown): Promise<CoLoadingServiceItem> {
     const problem = transitProblem(transitDays, hubDays);
     if (problem) throw APIError.invalidArgument(problem);
     await this.requireOpen(id, companyId);
-    const row = await repo.setTransit(id, companyId, transitDays, hubDays);
+    const row = await unlessChanged("The transit days of this service were", repo.setTransit(id, companyId, transitDays, hubDays, expected));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }
@@ -194,9 +205,12 @@ class CoLoadingServiceService {
    * A manager edits a service after it was made: by the rules a new one is made by (checkServiceInput),
    * its name still the company's only one of that name and, while it is open, its lane no other open
    * service's. Its Service Name, direction and mode stay once it has sailings (serviceEditProblem).
+   * `expected`: the service as the form showed it.
    */
-  async update(id: string, input: CoLoadingServiceInput, companyId: string): Promise<CoLoadingServiceItem> {
+  async update(id: string, input: CoLoadingServiceInput, companyId: string, expected?: CoLoadingServiceInput): Promise<CoLoadingServiceItem> {
     const row = await this.row(id, companyId);
+    // Said before the other rules, which would judge the form's old values as the person's own; judged again under the lock.
+    if (expected && serviceDiffers(row, expected)) throw APIError.failedPrecondition(changedMeanwhileWords("This service was"));
     const checked = checkServiceInput(input);
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     const sailings = (await coLoadingSailingRepository.listByService(id, companyId)).length;
@@ -213,7 +227,7 @@ class CoLoadingServiceService {
     const runChanges = serviceRunChanges(row, checked.values);
     let saved: CoLoadingServiceRecord | null;
     try {
-      saved = await repo.update(id, companyId, checked.values, { withoutSailings: runChanges });
+      saved = await unlessChanged("This service was", repo.update(id, companyId, checked.values, { withoutSailings: runChanges, expected }));
     } catch (err) {
       // Another service took the name or the lane at the same moment.
       if (!isUniqueViolation(err)) throw err;

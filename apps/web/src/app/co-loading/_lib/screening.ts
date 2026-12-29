@@ -11,6 +11,17 @@ export type ScreenedParty = interfaces.ScreenedParty;
 export const isTypedParty = (party: Pick<ScreenedParty, "customerId">): boolean => party.customerId === null;
 
 /**
+ * How the card shows the last read: "read" as it stands; "stale" - a refresh failed, so the last table stays and that is
+ * said; "unread" - never read, or the Customer Database did not answer, which is not "all clear" (Test Council S2-15). A
+ * failed refresh of a sailing with no party last time is unread too: there is no table to keep.
+ */
+export function screeningView(screening: Pick<interfaces.SailingScreening, "read" | "parties"> | null, isError: boolean): "read" | "stale" | "unread" {
+  if (!screening?.read) return "unread";
+  if (!isError) return "read";
+  return screening.parties.length > 0 ? "stale" : "unread";
+}
+
+/**
  * The matches known while the Customer Database could not be read (Test Council S2-15): the names typed by hand that
  * matched in a screening recorded here, named with their shipments. Null when there is none.
  */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, tileLine, tilesInOrder } from "./services";
+import { canManageServices, closedLine, isServiceShipment, routeOf, sameLaneWords, searchServices, serviceNowWords, tileLine, tilesInOrder } from "./services";
 import * as services from "./services";
 
 const shanghai = { name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", direction: "import", mode: "sea_lcl", origin: "Shanghai (CNSHA)", destination: "", note: "" };
@@ -27,6 +27,15 @@ describe("Co-Loading's services", () => {
     expect(searchServices(all, "ad-hoc")).toEqual([air]);
     expect(searchServices(all, "weekly lcl")).toEqual([shanghai]);
     expect(searchServices(all, "import rotterdam")).toEqual([]);
+  });
+});
+
+describe("a service changed by a colleague while it is edited", () => {
+  it("says the changed field as it is now, in the form's words", () => {
+    expect(serviceNowWords(shanghai, "name")).toBe("Name is now Import from Shanghai");
+    expect(serviceNowWords(shanghai, "frequency")).toBe("Frequency is now Weekly");
+    expect(serviceNowWords(shanghai, "mode")).toBe("Mode is now Sea LCL");
+    expect(serviceNowWords(shanghai, "note")).toBe("Note is now empty");
   });
 });
 

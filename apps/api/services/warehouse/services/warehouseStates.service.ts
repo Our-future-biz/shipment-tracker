@@ -12,7 +12,7 @@ import { pickupCollection, readyForPickup } from "./pickupReady";
 import { pickupPayment } from "./pickupPayment.service";
 import { readPickup } from "./pickupPin";
 import { fromTrip } from "./tripSource";
-import { houseContexts, isExportContainer } from "./houses";
+import { houseContexts, isExportContainer, tallyRequired } from "./houses";
 
 /** Where each shipment's cargo stands in the warehouse, for Co-Loading and the job's Costs. */
 export interface WarehouseStatesAnswer {
@@ -83,12 +83,12 @@ class WarehouseStatesService {
       const newest = new Map<string, (typeof rows)[number]>();
       for (const r of rows) if (r.shipmentId && (!newest.has(r.shipmentId) || newest.get(r.shipmentId)!.createdAt < r.createdAt)) newest.set(r.shipmentId, r);
       for (const r of newest.values()) {
-        if (!readyForPickup({ ...r, gateOut: r.gateOut ?? null })) continue;
+        if (!readyForPickup({ ...r, gateOut: r.gateOut ?? null, tallyDue: tallyRequired(houses.get(r.id)) })) continue;
         const x = extras.get(r.id);
         if (x) x.payment = await pickupPayment({ id: r.id, shipmentId: r.shipmentId!, companyId });
       }
     }
-    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef })), short, extras), tolerancePct };
+    return { states: warehouseStates(rows.map((r) => ({ ...r, ref: r.positionRef || r.gateRef, tallyDue: tallyRequired(houses.get(r.id)) })), short, extras), tolerancePct };
   }
 }
 

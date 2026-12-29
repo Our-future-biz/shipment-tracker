@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { decimalInputText } from "@/lib/money";
-import { afterSeaDays, containersProblem, inlandWeightProblem, planningPctProblem, transitProblem } from "./figures";
+import { afterSeaDays, amountRead, containersProblem, inlandWeightProblem, planningPctProblem, transitProblem } from "./figures";
 
 describe("Co-Loading figures", () => {
   it("takes 1 to 20 containers, and says so for none, 0, 21 or a fraction - never turning them into a limit", () => {
@@ -40,9 +40,32 @@ describe("Co-Loading figures", () => {
     const modal = readFileSync(new URL("../_components/TransitDaysModal.tsx", import.meta.url), "utf8");
     // The field, the check and the save read the figure through afterSeaDays; nothing overwrites the one kept aside.
     expect(modal).toMatch(/const \{ hub \} = afterSeaDays\(sea, hubTyped\);/);
-    expect(modal.match(/setHubTyped\b/g)).toHaveLength(3);
+    expect(modal.match(/setHubTyped\b/g)).toHaveLength(2);
     expect(modal).toMatch(/aria-label="Days at sea"[^>]*onChange=\{setSea\}/);
-    expect(modal).toMatch(/hubDays: hub \}/);
+    expect(modal).toMatch(/hubDays: hub, expected: /);
+  });
+});
+
+describe("an amount that reads two ways says how it was read", () => {
+  // The field's own reading of the text, as Box costs and Money settings take it.
+  const read = (text: string, max = 99999999.99) => amountRead("Ocean Freight", text, typed(text, 0, max), "USD");
+
+  it("one separator before exactly three digits: read as thousands, or as decimals", () => {
+    expect(read("12,500")).toBe("Ocean Freight read as 12,500 USD. If you meant 12.5 USD, type 12.5");
+    expect(read("2.100")).toBe("Ocean Freight read as 2.1 USD. If you meant 2,100 USD, type 2100");
+    // Over the field's maximum as thousands, so the field reads the decimal.
+    expect(read("125,500", 99999.99)).toBe("Ocean Freight read as 125.5 USD. If you meant 125,500 USD, type 125500");
+  });
+
+  it("says the figure with the two decimals it is saved with, rounded by the field yet or not", () => {
+    const said = "Ocean Freight read as 1.23 USD. If you meant 1,234 USD, type 1234";
+    expect(amountRead("Ocean Freight", "1.234", 1.234, "USD")).toBe(said);
+    expect(amountRead("Ocean Freight", "1.234", 1.23, "USD")).toBe(said);
+  });
+
+  it("says nothing of a figure that reads one way, or an emptied field", () => {
+    for (const text of ["2100", "2 100,50", "2100,50", "12,5", "2,100.00", "0,125", "1,234,567"]) expect(read(text), text).toBeNull();
+    expect(amountRead("Ocean Freight", "", null, "USD")).toBeNull();
   });
 });
 

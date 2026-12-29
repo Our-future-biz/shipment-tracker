@@ -74,12 +74,19 @@ export function useCoLoadingServices() {
   return { services: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, create };
 }
 
+/**
+ * A save of a service refused, as when a colleague changed it since the dialog opened (every save sends what the dialog
+ * showed, `expected`): the service is read again, so the dialog shows it as it is now, not the same refusal until a reload.
+ */
+export const afterServiceRefused = (qc: QueryClient, id: string) => qc.invalidateQueries({ queryKey: [...LIST_KEY, "one", id] });
+
 /** A manager edits a service after it was made (its tile, its page and the lists that name it are read again). */
 export function useCoLoadingServiceEdit() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...input }: CoLoadingServiceNew & { id: string }) => api.shipments.coLoadingServiceUpdate(id, input),
+    mutationFn: ({ id, ...input }: CoLoadingServiceNew & { id: string; expected?: CoLoadingServiceNew }) => api.shipments.coLoadingServiceUpdate(id, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: (_err, { id }) => afterServiceRefused(qc, id),
   });
 }
 
@@ -92,28 +99,31 @@ export function useCoLoadingServiceClosing() {
   return { close, reopen };
 }
 
-/** The company's Co-Loading settings (the planning share of a box's volume): read by everyone, saved by managers. */
+/**
+ * The company's Co-Loading settings (the planning share of a box's volume): read by everyone, saved by managers. Each part
+ * is saved by itself, with that part as the dialog showed it (`expected`): refused when a colleague changed it since.
+ */
 export function useCoLoadingSettings() {
   const qc = useQueryClient();
   const key = [...LIST_KEY, "settings"];
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSettingsGet() });
   const save = useMutation({
-    mutationFn: (planningVolumePct: number) => api.shipments.coLoadingSettingsSet({ planningVolumePct }),
+    mutationFn: (input: { planningVolumePct: number; expected?: number }) => api.shipments.coLoadingSettingsSet(input),
     // Every box's fill is worked out with the share: all of Co-Loading is read again.
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
   // The steps of the sailings' checklist, for import or for export services: every sailing's checklist is read again.
   const saveChecklist = useMutation({
-    mutationFn: (input: { direction: "import" | "export"; steps: string[] }) => api.shipments.coLoadingSettingsChecklist(input),
+    mutationFn: (input: { direction: "import" | "export"; steps: string[]; expected?: string[] }) => api.shipments.coLoadingSettingsChecklist(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
   // The day the waiting lists count from (Owl Council 2, L3): the board's waiting counts and every waiting list are read again.
   const saveWaitingFrom = useMutation({
-    mutationFn: (waitingFrom: string | null) => api.shipments.coLoadingSettingsWaitingFrom({ waitingFrom }),
+    mutationFn: (input: { waitingFrom: string | null; expected?: string | null }) => api.shipments.coLoadingSettingsWaitingFrom(input),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments", "co-loading-waiting"] })]),
   });
-  // `refetch`: Settings reads them anew each time it opens, so a colleague's change since shows (COL-0209); `isFetching` while it does.
-  return { settings: query.data ?? null, isLoading: query.isLoading, isFetching: query.isFetching, isError: query.isError, refetch: query.refetch, save, saveChecklist, saveWaitingFrom };
+  // `refetch`: Settings reads them anew each time it opens, so a colleague's change since shows (COL-0209), and after a refused save.
+  return { settings: query.data ?? null, isError: query.isError, refetch: query.refetch, save, saveChecklist, saveWaitingFrom };
 }
 
 /**
@@ -140,8 +150,9 @@ export function useSailingLog(id: string) {
 export function useCoLoadingInlandWeight(serviceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (inlandWeightKg: number | null) => api.shipments.coLoadingServiceInlandWeight(serviceId, { inlandWeightKg }),
+    mutationFn: (v: { inlandWeightKg: number | null; expected?: number | null }) => api.shipments.coLoadingServiceInlandWeight(serviceId, v),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: () => afterServiceRefused(qc, serviceId),
   });
 }
 
@@ -149,18 +160,24 @@ export function useCoLoadingInlandWeight(serviceId: string) {
 export function useCoLoadingTransit(serviceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { transitDays: number | null; hubDays: number | null }) => api.shipments.coLoadingServiceTransit(serviceId, v),
+    mutationFn: (v: { transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }) => api.shipments.coLoadingServiceTransit(serviceId, v),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] })]),
+    onError: () => afterServiceRefused(qc, serviceId),
   });
 }
 
-/** One service, for its own page. */
+/**
+ * One service, for its own page. Read again on every showing and on coming back to the window, as its sailings below it
+ * are: a colleague's new transit days reach the header, and the dialogs open on them (CO31-0375).
+ */
 export function useCoLoadingService(id: string) {
   const isId = isUuid(id);
   const query = useQuery({
     queryKey: [...LIST_KEY, "one", id],
     queryFn: () => api.shipments.coLoadingServiceGet(id),
     enabled: isId,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
   const notFound = !isId || isNotFound(query.error);
@@ -169,7 +186,8 @@ export function useCoLoadingService(id: string) {
     isLoading: isId && query.isLoading,
     notFound,
     // A read that failed for any other reason than a missing service: said with the server's words, never as "not found".
-    isError: isId && query.isError && !notFound,
+    // A failed refresh keeps the page, and the dialog open on it, as last read.
+    isError: isId && query.isLoadingError && !notFound,
     error: query.error,
     refetch: query.refetch,
   };
@@ -539,13 +557,14 @@ export function useLinkToSailing() {
 /**
  * A service's shipments waiting for a sailing (Owl Council 2, L3): its Service Name's jobs on no
  * sailing that have not departed and are not cancelled, made since the day the company's waiting
- * lists count from - the newest 100, with how many there are in all. A shipments list, so a link
+ * lists count from - the newest 100 of the kind the service's box takes (its mode and direction),
+ * with how many there are in all. A shipments list, so a link
  * reads it again. (Link shipments still offers every job on no sailing: useSailingCandidates.)
  */
-export function useWaitingShipments(serviceName: string, enabled = true) {
+export function useWaitingShipments(serviceName: string, serviceMode: string, serviceDirection: string, enabled = true) {
   const query = useQuery({
-    queryKey: ["shipments", "co-loading-waiting", serviceName],
-    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "waiting", limit: 100 }),
+    queryKey: ["shipments", "co-loading-waiting", serviceName, serviceMode, serviceDirection],
+    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "waiting", boxMode: serviceMode, boxDirection: serviceDirection, limit: 100 }),
     enabled: enabled && !!serviceName,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -659,12 +678,13 @@ export type MasterJobChange = { field: string; label: string; old: string; next:
 /**
  * A sailing's Master Job (Council Outlay 14, C2): read, made from the sailing's shipments, linked by its MCZ number, more shipments put on it, the sailing's vessel and dates written onto it, unlinked.
  * A Master Job writes onto its shipments, so the shipments lists, the Master Jobs and every view of the sailing are read again.
- * Under the sailing's key: its list of the sailing's shipments is read again when one is linked, moved or taken off.
+ * Under the sailing's key: its list of the sailing's shipments is read again when one is linked, moved or taken off,
+ * and on coming back to the window: a colleague makes or links one meanwhile.
  */
 export function useSailingMasterJob(id: string) {
   const qc = useQueryClient();
   const key = sailingKey(id, "master-job");
-  const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingMasterJob(id), enabled: !!id });
+  const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingMasterJob(id), enabled: !!id, staleTime: 0, refetchOnWindowFocus: true });
   const settle = (now: interfaces.SailingMasterJob) => {
     qc.setQueryData(key, now);
     return Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
@@ -689,11 +709,14 @@ export function useServiceMoney(serviceId: string, enabled: boolean) {
   const qc = useQueryClient();
   const key = [...LIST_KEY, "service-money", serviceId];
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingServiceMoney(serviceId), enabled: enabled && isUuid(serviceId) });
+  type Money = { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null };
   const save = useMutation({
-    mutationFn: (money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }) => api.shipments.coLoadingServiceMoneySet(serviceId, money),
+    // `expected`: the settings the dialog showed. Refused when a colleague changed them since.
+    mutationFn: (money: Money & { expected?: Money }) => api.shipments.coLoadingServiceMoneySet(serviceId, money),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
   });
-  return { money: query.data ?? null, isLoading: query.isLoading, isError: query.isError, save };
+  // `refetch`: the dialog reads them anew each time it opens, and after a refused save.
+  return { money: query.data ?? null, isLoading: query.isLoading, isError: query.isError, refetch: query.refetch, save };
 }
 
 /** Who fills the service's box, and who is missing (Owl Council 2, S12). No money: for everyone. */
@@ -711,7 +734,7 @@ export function useServiceMonths(serviceId: string, enabled: boolean) {
 /** The parties a sailing carries and how each stands in sanctions screening (Owl Council 2, C9). */
 export function useSailingScreening(id: string) {
   const query = useQuery({ queryKey: sailingKey(id, "screening"), queryFn: () => api.shipments.coLoadingSailingScreening(id), enabled: isUuid(id), staleTime: 0, refetchOnWindowFocus: true });
-  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
+  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch };
 }
 
 /**

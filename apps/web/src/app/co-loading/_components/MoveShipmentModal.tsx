@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Select } from "antd";
+import { WarningOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
-import { useCoLoadingSailings, type CoLoadingSailing, type RollOptions } from "@/hooks/useCoLoadingServices";
+import { MoveFillNote } from "@/components/coLoading/MoveFillNote";
+import { useCoLoadingSailings, useSailingUtilization, type CoLoadingSailing, type RollOptions } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { containersWords, fillWords } from "../_lib/boxUtilization";
-import { sailingsInOrder, sailingTitle } from "../_lib/sailings";
+import { containersWords, fillWords, moveFillWords, type AddedCargo } from "../_lib/boxUtilization";
+import { lateWords, sailingsInOrder, sailingTitle } from "../_lib/sailings";
 
 interface MoveShipmentModalProps {
   open: boolean;
@@ -19,6 +21,8 @@ interface MoveShipmentModalProps {
   shipment: { id: string; jobNumber: string } | null;
   /** Several shipments moved together with the one reason: how many. Then `shipment` is not needed. */
   several?: number;
+  /** What they bring to the box they are moved to. */
+  cargo: AddedCargo;
   /** The sailing picked on opening: the next one, for "Roll to next sailing". */
   initialTo?: string | null;
   /** `options`: what the move takes with it (Owl Council 2, L4), ticked by default. */
@@ -37,11 +41,15 @@ interface MoveShipmentModalProps {
 // manager's to ask for (S1-04): the server refuses the move otherwise, naming the shipments. The new
 // sailing's facts are written through each shipment's own rules: one the person may not change is
 // moved and named (Review R1-m9). Its Person in Charge and Sales Person are told in its chat either way.
-export function MoveShipmentModal({ open, onClose, sailing, shipment, several, initialTo, onMove, moving }: MoveShipmentModalProps) {
+export function MoveShipmentModal({ open, onClose, sailing, shipment, several, cargo, initialTo, onMove, moving }: MoveShipmentModalProps) {
   const { sailings, isLoading } = useCoLoadingSailings(sailing.serviceId);
   // Cargo is rolled forward, never onto a sailing that has left: only those still to come are offered, the soonest first (Council Outlay 14, A2).
-  const others = sailingsInOrder(sailings, businessToday()).coming.filter((s) => s.id !== sailing.id);
+  const today = businessToday();
+  const others = sailingsInOrder(sailings, today).coming.filter((s) => s.id !== sailing.id);
   const [to, setTo] = useState<string | null>(null);
+  const target = open ? others.find((s) => s.id === to) : undefined;
+  const { box: targetBox } = useSailingUtilization(target?.id ?? "");
+  const late = target ? lateWords(target, today) : "";
   const [reason, setReason] = useState("");
   const [options, setOptions] = useState<RollOptions>({ copyFacts: true, leaveMasterJob: true });
   const [error, setError] = useState<string | null>(null);
@@ -101,10 +109,19 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, i
                   setTo(value);
                   setError(null);
                 }}
-                options={others.map((s) => ({ value: s.id, label: `${sailingTitle(s)}${s.departureDate ? ` · leaves ${formatDate(s.departureDate)}` : ""} · ${containersWords(s)}${s.fill ? ` · ${fillWords(s.fill)}` : ""}` }))}
+                options={others.map((s) => ({ value: s.id, label: `${sailingTitle(s)}${s.departureDate ? ` · leaves ${formatDate(s.departureDate)}` : ""}${lateWords(s, today) ? ` · ${lateWords(s, today)}` : ""} · ${containersWords(s)}${s.fill ? ` · ${fillWords(s.fill)}` : ""}` }))}
               />
               <span className={HINT}>The other sailings of this service still to come, the soonest first, each with how full it is.</span>
             </label>
+            {target && late && (
+              <p className="m-0 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+                <WarningOutlined className="mt-0.5" />
+                <span>
+                  {sailingTitle(target)}: {late}. You can still move {several && several > 1 ? "them" : "it"}.
+                </span>
+              </p>
+            )}
+            <MoveFillNote {...moveFillWords(targetBox, target, cargo)} />
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>
               <Input.TextArea

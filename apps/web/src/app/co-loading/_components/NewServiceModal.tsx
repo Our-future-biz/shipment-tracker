@@ -8,7 +8,9 @@ import { DROPDOWN_OPTIONS, SERVICE_NAME_HINTS } from "@/lib/columnConfig";
 import { useCoLoadingSailings, type CoLoadingService, type CoLoadingServiceNew } from "@/hooks/useCoLoadingServices";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
-import { DIRECTION_OPTIONS, FREQUENCY_OPTIONS, MODE_OPTIONS } from "../_lib/services";
+import { DIRECTION_OPTIONS, FREQUENCY_OPTIONS, MODE_OPTIONS, serviceNowWords } from "../_lib/services";
+import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { useMeanwhileForm } from "./useMeanwhileForm";
 
 const EMPTY: CoLoadingServiceNew = {
   name: "",
@@ -63,32 +65,32 @@ export function NewServiceModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreate: (input: CoLoadingServiceNew) => Promise<CoLoadingService>;
+  /** `shown`: the service as the form showed it, so a save over a colleague's change since is refused. */
+  onCreate: (input: CoLoadingServiceNew, shown: CoLoadingServiceNew) => Promise<CoLoadingService>;
   saving: boolean;
   service?: CoLoadingService;
 }) {
   const editing = !!service;
-  const [form, setForm] = useState<CoLoadingServiceNew>(service ? formOf(service) : EMPTY);
+  // Edit service starts from the service as it is now, only as it opens: one read again while it is open must not
+  // undo what is being typed.
+  const edited = useMeanwhileForm<CoLoadingServiceNew>(open, service ? formOf(service) : EMPTY);
+  const { form } = edited;
   const [laneLocked, setLaneLocked] = useState(false);
   const focus = useFocusOnOpen<InputRef>();
   const [error, setError] = useState<string | null>(null);
   // A change answers what the form last said was wrong, so that line goes until the next try.
   const set = <K extends keyof CoLoadingServiceNew>(key: K, value: CoLoadingServiceNew[K]) => {
-    setForm((f) => ({ ...f, [key]: value }));
+    edited.set({ [key]: value });
     setError(null);
   };
 
-  // Each opening starts without the last one's error line; Edit service with the service as it is now.
+  // Each opening starts without the last one's error line.
   useEffect(() => {
-    if (!open) return;
-    setError(null);
-    if (service) setForm(formOf(service));
-    // Only as it opens: a service read again while it is open must not undo what is being typed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (open) setError(null);
   }, [open]);
 
   const close = () => {
-    setForm(service ? formOf(service) : EMPTY);
+    edited.restart();
     setError(null);
     onClose();
   };
@@ -102,10 +104,11 @@ export function NewServiceModal({
     if (!form.frequency) return setError("Pick the frequency.");
     sending.current = true;
     try {
-      await onCreate(form);
+      await onCreate(form, edited.shown);
       close();
     } catch (err) {
       setError(apiErrorMessage(err));
+      edited.refused(apiErrorMessage(err));
     } finally {
       sending.current = false;
     }
@@ -242,6 +245,7 @@ export function NewServiceModal({
           />,
           "Shown on the service's tile.",
         )}
+        <ChangedMeanwhile now={edited.changed.map((key) => serviceNowWords(edited.shown, key))} />
         {error && (
           <div role="alert" className="text-[13px] text-red-600">
             {error}

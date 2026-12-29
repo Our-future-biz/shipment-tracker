@@ -261,9 +261,9 @@ export function BoxUtilizationTab({ sailingId, onOpenShipments }: BoxUtilization
                       </td>
                       <td className={`${TD} max-sm:hidden`}>{row.customer || EMPTY_CELL}</td>
                       <td className={`${TD} text-right tabular-nums max-sm:hidden`}>{row.colli > 0 ? row.colli.toLocaleString("en-US") : EMPTY_CELL}</td>
-                      {/* A missing figure is a dash; the note beside it says it is missing, not zero. */}
-                      <td className={`${TD} text-right tabular-nums`}>{row.weightMissing ? EMPTY_CELL : tableKg(row.weightKg)}</td>
-                      <td className={`${TD} text-right tabular-nums`}>{row.volumeMissing ? EMPTY_CELL : tableCbm(row.volumeCbm)}</td>
+                      {/* A missing figure is a dash - one missing in part, what is counted; the note beside it says it is missing, not zero. */}
+                      <td className={`${TD} text-right tabular-nums`}>{row.weightKg > 0 ? tableKg(row.weightKg) : EMPTY_CELL}</td>
+                      <td className={`${TD} text-right tabular-nums`}>{row.volumeCbm > 0 ? tableCbm(row.volumeCbm) : EMPTY_CELL}</td>
                       <td className={`${TD} text-right tabular-nums max-md:hidden`}>{row.freightTons > 0 ? tableFreightTons(row.freightTons) : EMPTY_CELL}</td>
                       <td className={TD}>{(row.counted && shareWords(row)) || EMPTY_CELL}</td>
                       <td className={`${TD} !pr-4 max-sm:hidden`}>

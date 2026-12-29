@@ -15,6 +15,18 @@ describe("the Co-Loading screens' wiring", () => {
     for (const [file, n] of fields) expect(source(file).match(/<DecimalInput\b/g), file).toHaveLength(n);
   });
 
+  it("sends what each service and settings dialog showed when it opened, not the values read since", () => {
+    expect(source("CoLoadingServicePage.tsx")).toMatch(/\.\.\.input, expected: shown \}/);
+    expect(source("TransitDaysModal.tsx")).toMatch(/expected: \{ transitDays: shown\.sea, hubDays: shown\.hubTyped \}/);
+    expect(source("InlandWeightModal.tsx")).toMatch(/expected: shown \}/);
+    expect(source("ServiceMoneyModal.tsx")).toMatch(/expected: moneyRequest\(shown\)/);
+    expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(3);
+  });
+
+  it("holds a save of box costs or money settings until an amount that reads two ways was said", () => {
+    for (const file of ["BoxCostsModal.tsx", "ServiceMoneyModal.tsx"]) expect(source(file), file).toMatch(/if \(read\.hold\([^\n]+\) return;\s*try \{/);
+  });
+
   it("asks What if I add this for its rate in the currency its sum is made in", () => {
     expect(source("WhatIfCard.tsx")).toMatch(/const currency = boxCurrency\(earnings\.totals\)/);
     expect(source("EarningsTab.tsx")).not.toMatch(/currency=\{mainCurrency\}/);
@@ -149,6 +161,48 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   it("a move refused on the shipment's page is said in that page's words (Review R1-m9)", () => {
     const chip = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentSailingChip.tsx"), "utf8");
     expect(chip).toMatch(/setError\(chipRefusalWords\(err, shipment\.jobNumber, dialog === "move" && on \? sailingTitle\(on\) : null\)\)/);
+  });
+});
+
+// The medium faults of the same run: each screen's call of the helper its fix lives in.
+describe("the medium faults of the system-31 run", () => {
+  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+
+  it("the shipments waiting for a box are asked by the service's kind, before the list is cut to 100", () => {
+    expect(source("WaitingShipments.tsx")).toMatch(/useWaitingShipments\(serviceName, serviceMode, serviceDirection\)/);
+    expect(hooks).toMatch(/sailing: "waiting", boxMode: serviceMode, boxDirection: serviceDirection, limit: 100/);
+  });
+
+  it("Edit sailing puts locked fields back, and says a Master Job keeps the sailing before removing it", () => {
+    const modal = source("EditSailingModal.tsx");
+    expect(modal).toMatch(/putBackLocked\(form, shown, now, locks\)/);
+    expect(modal).toMatch(/\[sailing, locked, dateLocked\]/);
+    expect(modal).toMatch(/description=\{masterJobKeepsSailing\(masterJob\) \?\?/);
+    expect(source("CoLoadingSailingPage.tsx")).toMatch(/masterJob=\{masterJob\?\.masterJob\?\.mczNumber\}/);
+  });
+
+  it("a hand-over note not saved yet is asked about on the way out, the sailing's own tabs too", () => {
+    expect(source("SailingLogTab.tsx")).toMatch(/useUnsavedGuard\(noteUnsaved\(editor, stored\), "sailing-note"\)/);
+    expect(source("CoLoadingSailingPage.tsx")).toMatch(/if \(key === tab \|\| !confirmLeave\(\)\) return;/);
+  });
+
+  it("a Short-shipped mark refused over a Master Job the page did not know of reads it again and asks", () => {
+    expect(source("SailingShipmentsTab.tsx")).toMatch(/state === "short_shipped" && asksFirst\(\(await refetchMasterJob\(\)\)\.data \?\? null, shipmentIds\)/);
+    const masterJob = hooks.slice(hooks.indexOf("export function useSailingMasterJob"));
+    expect(masterJob.slice(0, masterJob.indexOf("const settle"))).toMatch(/refetchOnWindowFocus: true/);
+  });
+
+  it("Linked shipments shows no mark while the box is not read, a way to try again, and that the room is not known", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/\{!part \|\| !part\.counted \? \(/);
+    expect(tab).toMatch(/\{!box && boxFailed && /);
+    expect(tab).toMatch(/onClick=\{\(\) => void refetchBox\(\)\}/);
+    expect(tab).toMatch(/\[cutoff, roomUnknownWords\(box, boxFailed\), warning, odd\]/);
+  });
+
+  it("marks a shipment that no longer matches the service, and warns of a customer told that it sailed", () => {
+    expect(source("SailingShipmentsTab.tsx")).toMatch(/notThisServiceWords\(s, \{ serviceName, mode: serviceMode, direction: serviceDirection \}\)/);
+    expect(source("RemoveFromSailingModal.tsx")).toMatch(/sailedToldWords\(notices, shipmentIds\)/);
   });
 });
 

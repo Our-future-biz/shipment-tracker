@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Spin } from "antd";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingLog } from "@/hooks/useCoLoadingServices";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, HINT } from "@/styles/ui";
-import { noteChangedMeanwhile, noteEditorOnRead, noteRequest, type NoteEditor } from "../_lib/sailingLog";
+import { noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, type NoteEditor } from "../_lib/sailingLog";
 import { CustomersToldCard } from "./CustomersToldCard";
 
 const NOTE_MAX = 2000;
@@ -37,6 +38,8 @@ export function SailingLogTab({ sailingId, closed }: { sailingId: string; closed
   // The stored note fills the box when it is read, and after a save; what is typed meanwhile is kept (noteEditorOnRead).
   useEffect(() => setEditor((now) => noteEditorOnRead(now, stored)), [stored]);
   const text = editor.text;
+  // A note not saved yet is not lost by a link, Back or a reload; the page's own tabs ask by confirmLeave.
+  useUnsavedGuard(noteUnsaved(editor, stored), "sailing-note");
 
   if (isLoading)
     return (

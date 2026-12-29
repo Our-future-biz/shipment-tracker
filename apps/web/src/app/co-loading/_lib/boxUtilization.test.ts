@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { boxCargoOf, breakEvenMark, fillOfBox, fillWords, fullWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, oddInBox, oddWarning, overfillWarning, removedReasonWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
+import { boxCargoOf, breakEvenMark, moveFillWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
 
 const HC = { containerType: "40' HC", insideCbm: 76.4, planningCbm: 64.9, standardKg: 26200, heavyTestedKg: 28400, maxKg: 28400, inlandKg: null as number | null, planningPct: 85, containers: 1 };
 const OT = { containerType: "40' OT", insideCbm: 67.3, planningCbm: 57.2, standardKg: 26600, heavyTestedKg: null, maxKg: 28550, inlandKg: null, planningPct: 85, containers: 1 };
@@ -102,6 +102,10 @@ describe("missing figures", () => {
     expect(missingNote(box({ missing: { weight: 3, volume: 1 } }))).toBe("3 of 14 shipments have no weight and 1 has no volume: the box is fuller than shown.");
     expect(missingNote(box({ totals: { shipments: 1, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 1, volume: 0 } }))).toBe("1 of 1 shipment has no weight: the box is heavier than shown.");
   });
+
+  it("say of a weight only some cargo lines have that it is not the full one", () => {
+    expect(missingNote(box({ rows: [row({ weightMissing: true, weightKg: 1000 })], missing: { weight: 1, volume: 0 } }))).toBe("1 of 14 shipments has no full weight: the box is heavier than shown.");
+  });
 });
 
 describe("a shipment's row", () => {
@@ -173,6 +177,21 @@ describe("a box's fill in short", () => {
       "Linking these 3 shipments would bring the box's volume to 111% (over by 7.4 cbm) and its weight to 108% (over by 2,100 kg). You can still link them.",
     );
     expect(overfillWarning(box(), { shipments: 2, weightKg: 99999, volumeCbm: 999 })).toBeNull();
+  });
+
+  it("says the same of a move, and how full the box is after one that fits", () => {
+    expect(overfillWarning(filled, { shipments: 1, weightKg: 4200, volumeCbm: 5 }, "move")).toBe("Moving this shipment would bring the box's weight to 108% (over by 2,100 kg). You can still move it.");
+    expect(fillAfterWords(filled, { shipments: 1, weightKg: 2100, volumeCbm: 0 })).toMatch(/^After the move: volume \d+%, weight 100%$/);
+    expect(fillAfterWords(filled, { shipments: 0, weightKg: 0, volumeCbm: 0 })).toBeNull();
+    // Nothing for a box not read, or read before its container type was changed.
+    const one = { shipments: 1, weightKg: 2100, volumeCbm: 0 };
+    expect(moveFillWords(filled, { containerType: filled.containerType }, one).after).toMatch(/^After the move: /);
+    expect(moveFillWords(filled, { containerType: "another" }, one)).toEqual({ warning: null, after: null });
+    expect(moveFillWords(null, { containerType: filled.containerType }, one)).toEqual({ warning: null, after: null });
+  });
+
+  it("moves what its rows count: a cancelled shipment brings nothing", () => {
+    expect(movedCargo([row({ weightKg: 1000, volumeCbm: 2 }), row({ weightKg: 500, volumeCbm: 1 }), row({ counted: false })])).toEqual({ shipments: 2, weightKg: 1500, volumeCbm: 3 });
   });
 
   it("counts a shipment to link as the box will: its Dimensions lines first, then its typed totals", () => {
@@ -305,6 +324,28 @@ describe("the dangerous and special cargo of a box (Council Outlay 14, A11)", ()
   it("says when two or more classes share the box", () => {
     const special = specialCargoOf(box({ rows: [row({ dangerous: true, adr: ["UN 1263 · class 3"] }), row({ shipmentId: "s2", dangerous: true, adr: ["UN 1789 · class 8", "UN 1993 · class 3"] })] }));
     expect(special).toMatchObject({ classes: ["3", "8"], mixedClasses: true, unnamed: 0 });
+  });
+});
+
+describe("a linked shipment that no longer matches the sailing's service", () => {
+  const service = { serviceName: "ISHA", mode: "sea_lcl", direction: "import" };
+  const fits = { serviceName: " isha ", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import" };
+
+  it("is remarked on when its Service Name or its kind is another, and not while it matches as linking reads it", () => {
+    expect(notThisServiceWords(fits, service)).toBeNull();
+    expect(notThisServiceWords({ ...fits, serviceName: "Domestic" }, service)).toBe(
+      'It no longer matches this sailing\'s service: its Service Name is "Domestic", not "ISHA". It stays linked and counts in the box: correct the shipment, or take it off the sailing.',
+    );
+    expect(notThisServiceWords({ ...fits, serviceName: "", loadType: "Full Load" }, service)).toContain('its Service Name is empty, not "ISHA", and it is Full Load, which this box is not for.');
+    expect(notThisServiceWords({ ...fits, tradeDirection: "Export" }, service)).toContain("it is Export, which this box is not for");
+  });
+});
+
+describe("the room of a box that is not read", () => {
+  it("is said not to be known while it is read and when it could not be", () => {
+    expect(roomUnknownWords(null, false)).toBe("The box is still being read, so whether these shipments fit cannot be checked yet.");
+    expect(roomUnknownWords(null, true)).toBe("How full the box is could not be read, so whether these shipments fit cannot be checked.");
+    expect(roomUnknownWords({} as BoxUtilization, true)).toBeNull();
   });
 });
 

@@ -52,6 +52,14 @@ export function routeOf(s: Pick<ServiceWords, "origin" | "destination">): string
 export const tileLine = (s: ServiceWords): string =>
   [s.serviceName, s.frequency && frequencyLabel(s.frequency), directionLabel(s.direction), modeLabel(s.mode), routeOf(s)].filter(Boolean).join(" · ");
 
+/** A field of Edit service a colleague changed meanwhile, as it is now: "Frequency is now Bi-weekly". */
+export function serviceNowWords(now: Partial<ServiceWords>, key: keyof ServiceWords): string {
+  const label: Record<keyof ServiceWords, string> = { name: "Name", serviceName: "Service Name", frequency: "Frequency", direction: "Direction", mode: "Mode", origin: "Origin", destination: "Destination", note: "Note" };
+  const value = now[key] ?? "";
+  const words = key === "frequency" ? frequencyLabel(value) : key === "direction" ? directionLabel(value) : key === "mode" ? modeLabel(value) : value;
+  return `${label[key]} is now ${words || "empty"}`;
+}
+
 /**
  * The services the search finds: every word typed is in the name, the Service Name, the frequency, the
  * direction, the mode, the route or the note, whatever the case ("shanghai lcl" finds Import from Shanghai, "isha" too).

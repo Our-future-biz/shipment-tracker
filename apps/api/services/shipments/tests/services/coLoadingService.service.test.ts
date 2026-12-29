@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
+const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
@@ -10,6 +10,7 @@ vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSett
 const sailingRepo = vi.hoisted(() => ({ listByService: vi.fn(async () => [] as unknown[]) }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailingRepo }));
 
+import { ChangedMeanwhile } from "../../lib/coLoadingMeanwhile";
 import { coLoadingServiceService as service } from "../../services/coLoadingService.service";
 
 // Co-Loading's services against a stand-in for the database: a name taken by a closed service
@@ -176,7 +177,7 @@ describe("a service's inland weight", () => {
     await expect(service.setInlandWeight(SERVICE, 500, COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
     repo.setInlandWeight.mockResolvedValue(row());
     await service.setInlandWeight(SERVICE, null, COMPANY);
-    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, null);
+    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, null, undefined);
   });
 });
 
@@ -187,7 +188,7 @@ describe("the company's planning share", () => {
     await expect(service.saveSettings(49, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     settings.get.mockResolvedValue({ companyId: COMPANY, planningVolumePct: 80 });
     expect(await service.saveSettings(80, MANAGER)).toMatchObject({ planningVolumePct: 80, changed: true, canEdit: true });
-    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, "u-manager");
+    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, "u-manager", undefined);
   });
 
   it("keeps the company's own checklist per direction, tidied, and the six steps where none is set (C5)", async () => {
@@ -197,7 +198,7 @@ describe("the company's planning share", () => {
     await expect(service.saveChecklist("import", ["A", "a"], MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
     settings.get.mockResolvedValue({ companyId: COMPANY, planningVolumePct: 85, checklistImport: ["Booking confirmed", "Devanned"], checklistExport: null });
     const saved = await service.saveChecklist("import", [" Booking confirmed ", "Devanned", ""], MANAGER);
-    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], "u-manager", 85);
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "import", ["Booking confirmed", "Devanned"], "u-manager", 85, undefined);
     // A row made for the checklist alone still plans with the starting figure.
     expect(saved).toMatchObject({ changed: false, checklistImport: ["Booking confirmed", "Devanned"] });
     expect(saved.checklistExport).toHaveLength(6);
@@ -210,9 +211,9 @@ describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
     expect((await service.settings(COMPANY, "user")).waitingFrom).toBeNull();
     settings.get.mockResolvedValue({ planningVolumePct: 85, checklistImport: null, checklistExport: null, waitingFrom: "2026-12-01" });
     expect((await service.saveWaitingFrom("2026-12-01", MANAGER)).waitingFrom).toBe("2026-12-01");
-    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, "2026-12-01", "u-manager", 85);
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, "2026-12-01", "u-manager", 85, undefined);
     await service.saveWaitingFrom(null, MANAGER);
-    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, null, "u-manager", 85);
+    expect(settings.saveWaitingFrom).toHaveBeenLastCalledWith(COMPANY, null, "u-manager", 85, undefined);
   });
 
   it("refuses what is not a day: nothing is written", async () => {
@@ -241,10 +242,10 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
         { kind: "destination", amount: null, currency: "EUR", note: "" },
       ],
       minEarningPerWm: 80,
-    }, "");
+    }, "", undefined);
     // With who saves them, kept by name (Owl Council 2, F11).
     await service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 60 }, COMPANY, "u-manager");
-    expect(repo.setMoney).toHaveBeenLastCalledWith(SERVICE, COMPANY, { defaultBoxCosts: null, minEarningPerWm: 60 }, "Jana Nová");
+    expect(repo.setMoney).toHaveBeenLastCalledWith(SERVICE, COMPANY, { defaultBoxCosts: null, minEarningPerWm: 60 }, "Jana Nová", undefined);
     expect(saved.minEarningPerWm).toBe(80);
   });
 
@@ -262,6 +263,51 @@ describe("a service's money settings (Council Outlay 14, B4)", () => {
     repo.get.mockResolvedValue(row());
     repo.setMoney.mockResolvedValue(null);
     await expect(service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 50 }, COMPANY)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("a save over a colleague's change since the dialog opened", () => {
+  const refusal = (what: string, by = "") => ({
+    code: "failed_precondition",
+    message: `${what} changed meanwhile${by}. Nothing was saved: the dialog now shows what is stored, with your changes kept - check them and save again.`,
+  });
+
+  it("hands what the dialog showed to the write, and says its refusal in words", async () => {
+    repo.setTransit.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.setTransit(SERVICE, 20, 3, COMPANY, { transitDays: 18, hubDays: 3 })).rejects.toMatchObject(refusal("The transit days of this service were"));
+    expect(repo.setTransit).toHaveBeenCalledWith(SERVICE, COMPANY, 20, 3, { transitDays: 18, hubDays: 3 });
+    // None is shown as null, which is not "not sent".
+    repo.setInlandWeight.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.setInlandWeight(SERVICE, 20000, COMPANY, null)).rejects.toMatchObject(refusal("The inland weight of this service was"));
+    expect(repo.setInlandWeight).toHaveBeenCalledWith(SERVICE, COMPANY, 20000, null);
+    // The money settings keep who saved them last: named.
+    repo.setMoney.mockRejectedValueOnce(new ChangedMeanwhile("Eva Malá"));
+    await expect(service.saveMoney(SERVICE, { defaultBoxCosts: null, minEarningPerWm: 60 }, COMPANY, "u-manager", { defaultBoxCosts: null, minEarningPerWm: 80 })).rejects.toMatchObject(refusal("The money settings of this service were", " by Eva Malá"));
+  });
+
+  it("refuses each part of the settings by itself, naming it", async () => {
+    settings.get.mockResolvedValue(null);
+    settings.savePlanningPct.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.saveSettings(80, MANAGER, 85)).rejects.toMatchObject(refusal("The planning share was"));
+    expect(settings.savePlanningPct).toHaveBeenCalledWith(COMPANY, 80, "u-manager", 85);
+    settings.saveChecklist.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.saveChecklist("export", ["A"], MANAGER, ["B"])).rejects.toMatchObject(refusal("The checklist for export sailings was"));
+    expect(settings.saveChecklist).toHaveBeenCalledWith(COMPANY, "export", ["A"], "u-manager", 85, ["B"]);
+    settings.saveWaitingFrom.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.saveWaitingFrom("2026-12-01", MANAGER, null)).rejects.toMatchObject(refusal("The day the waiting lists count from was"));
+    expect(settings.saveWaitingFrom).toHaveBeenCalledWith(COMPANY, "2026-12-01", "u-manager", 85, null);
+  });
+
+  it("refuses Edit service over another name, before the write and in it", async () => {
+    repo.byName.mockResolvedValue(null);
+    const shown = { ...input, origin: "", destination: "", note: "" };
+    repo.get.mockResolvedValueOnce(row({ name: "Shanghai weekly" }));
+    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown)).rejects.toMatchObject(refusal("This service was"));
+    expect(repo.update).not.toHaveBeenCalled();
+    // Changed between the check and the write: the row's lock tells.
+    repo.update.mockRejectedValueOnce(new ChangedMeanwhile());
+    await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown)).rejects.toMatchObject(refusal("This service was"));
+    expect(repo.update).toHaveBeenCalledWith(SERVICE, COMPANY, expect.objectContaining({ note: "x" }), { withoutSailings: false, expected: shown });
   });
 });
 

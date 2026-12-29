@@ -8,6 +8,7 @@ import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { DATE_MOVED_WINDOW_DAYS } from "../lib/trackingThresholds";
 import { ROAD_DEPARTMENT } from "../../../lib/deliveryDated";
 import { MANAGERS_DIRECTIONS } from "../lib/managersFilters";
+import { BOX_FREIGHT_MODE, NOT_CONSOLIDATED } from "../lib/coLoadingSailing";
 import { shipmentAuditTable } from "../schemas/shipmentAudit.schema";
 import { shipmentCustomerNoticeTable } from "../schemas/shipmentCustomerNotice.schema";
 import { shipmentTrackingEventTable } from "../schemas/shipmentTrackingEvent.schema";
@@ -464,6 +465,23 @@ export function sailingMatch(sailing: string | undefined): SQL | undefined {
 }
 
 /**
+ * The list's filter on what a Co-Loading box takes: the jobs that are not odd ones in a box of a
+ * service of this mode (sea_lcl, sea_fcl, air, rail, road) and direction (import, export) -
+ * lib/coLoadingSailing oddInBox, in SQL, so a list cut to its newest rows holds only those the box
+ * takes. A job with no mode of transport typed is not odd. Undefined when nothing is asked.
+ */
+export function boxKindMatch(boxMode: string | undefined, boxDirection: string | undefined): SQL | undefined {
+  const key = (column: PgColumn) => sql`lower(btrim(${column}, ${TRIMMED_WHITESPACE}))`;
+  const mode = (boxMode ?? "").trim();
+  const direction = (boxDirection ?? "").trim().toLowerCase();
+  const clauses: SQL[] = [];
+  if (Object.hasOwn(BOX_FREIGHT_MODE, mode)) clauses.push(sql`${key(shipmentTable.freightMode)} IN ('', ${BOX_FREIGHT_MODE[mode]!.toLowerCase()})`);
+  if (mode === "sea_lcl") clauses.push(notInArray(key(shipmentTable.loadType), NOT_CONSOLIDATED.map((load) => load.toLowerCase())));
+  if (direction === "import" || direction === "export") clauses.push(sql`${key(shipmentTable.tradeDirection)} <> ${direction === "import" ? "export" : "import"}`);
+  return clauses.length > 0 ? and(...clauses) : undefined;
+}
+
+/**
  * What the Due in list reads, by the two dates a shipment carries (written back by the
  * warehouse Gate Log). "in" holds the ones not yet received whose ETA Warehouse/HUB is less
  * than 7 days away (or passed), and not cancelled: no cargo comes on a cancelled job.
@@ -510,6 +528,9 @@ export interface ShipmentListFilters {
   serviceName?: string;
   /** A Co-Loading sailing's id: the jobs linked to it; "none": the jobs on no sailing (sailingMatch). */
   sailing?: string;
+  /** A Co-Loading service's mode and direction: only the jobs its box takes (boxKindMatch). */
+  boxMode?: string;
+  boxDirection?: string;
   customerId?: string;
   /** The houses of the master job with this MCZ number. */
   masterJobMcz?: string;
@@ -1288,6 +1309,8 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     if (serviceName) clauses.push(serviceName);
     const onSailing = sailingMatch(f.sailing);
     if (onSailing) clauses.push(onSailing);
+    const boxKind = boxKindMatch(f.boxMode, f.boxDirection);
+    if (boxKind) clauses.push(boxKind);
     if (f.customs) {
       const predicate = CUSTOMS_PREDICATES[f.customs as CustomsFilterId];
       if (predicate) clauses.push(predicate);

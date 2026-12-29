@@ -29,17 +29,17 @@ export function invoicedSent(list: readonly { currency: unknown; amount: unknown
  * Why "All invoices are in" cannot be ticked (`confirmed`) or taken back on this cost, or null. It is
  * offered only on a cost with an invoice and something still to accrue - invoiced far below its estimate,
  * or with estimates still on its Master Job (both "part") - or one invoiced partly through a house's own
- * line (`ownInvoiced`), which stays on the list to be checked until a manager says its invoices are all
- * in; and on a ticked cost, to take it back. A tick whose invoices changed since (lapsed) may be ticked
+ * line (`ownInvoiced`), or invoiced beside lines of it on the shipments' own Costs (`alsoOwn`), which
+ * stays on the list to be checked until a manager says its invoices are all in; and on a ticked cost, to take it back. A tick whose invoices changed since (lapsed) may be ticked
  * again, or taken back.
  */
-export function invoicesInRefusal(cost: Pick<BoxCostBooking, "kind" | "state" | "booked" | "invoicesIn" | "ownInvoiced">, confirmed: boolean): string | null {
+export function invoicesInRefusal(cost: Pick<BoxCostBooking, "kind" | "state" | "booked" | "invoicesIn" | "ownInvoiced"> & Partial<Pick<BoxCostBooking, "alsoOwn">>, confirmed: boolean): string | null {
   const label = BOX_COST_LABEL[cost.kind];
   if (!confirmed) return cost.invoicesIn ? null : `"All invoices are in" is not ticked for ${label}: there is nothing to take back.`;
   // Named: a colleague may have ticked it while this person's list was open (COL-2766).
   if (cost.invoicesIn && !cost.invoicesIn.lapsed) return `"All invoices are in" was ticked already for ${label} by ${cost.invoicesIn.byName || "someone else"}.`;
   if (cost.booked.length === 0) return `${label} has no invoice yet: tick "All invoices are in" once its invoices are in.`;
-  if (cost.state !== "part" && cost.ownInvoiced.length === 0) return `Nothing more of ${label} is accrued: there is nothing to tick.`;
+  if (cost.state !== "part" && cost.ownInvoiced.length === 0 && !(cost.alsoOwn ?? []).some((m) => m.amount !== 0)) return `Nothing more of ${label} is accrued: there is nothing to tick.`;
   return null;
 }
 

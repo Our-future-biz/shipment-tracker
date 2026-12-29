@@ -3,16 +3,20 @@
 import { useEffect, useState } from "react";
 import { Button, Checkbox, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
+import { useSailingNotices } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { REMOVAL_REASONS, removalNeedsReason } from "../_lib/loadState";
+import { sailedToldWords } from "../_lib/sailingLog";
 import { SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf } from "../_lib/sailings";
 
 interface RemoveFromSailingModalProps {
   open: boolean;
   onClose: () => void;
   /** The sailing the shipments are taken off: its stage decides whether the reason is asked. */
-  sailing: { vessel: string; voyage: string; stage?: string | null } | null;
+  sailing: { id: string; vessel: string; voyage: string; stage?: string | null } | null;
+  /** The shipments taken off: off a sailing that has left, the ones whose customer was told "sailed" are named. */
+  shipmentIds: readonly string[];
   /** What is taken off, in words: "CZLCL00000299", "3 shipments". */
   what: string;
   /** More than one shipment: the wording follows. */
@@ -32,7 +36,7 @@ interface RemoveFromSailingModalProps {
 // S2-06): on it, it would get the box's ATD, Master B/L and dates and keep its share of the box's costs.
 // Taken off, it gives back what the box gave it, its departure too; off a sailing that has left, one
 // in no Master Job gives back the day the sailing left (Review R1-M1, R1-m7).
-export function RemoveFromSailingModal({ open, onClose, sailing, what, several = false, removing, onRemove }: RemoveFromSailingModalProps) {
+export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, what, several = false, removing, onRemove }: RemoveFromSailingModalProps) {
   const [reason, setReason] = useState("");
   const [leaveMasterJob, setLeaveMasterJob] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +48,9 @@ export function RemoveFromSailingModal({ open, onClose, sailing, what, several =
   }, [open]);
   const asks = !!sailing && removalNeedsReason(sailing);
   const name = sailing ? sailingTitle(sailing) : "the sailing";
+  // Read only for a sailing that has left, while the dialog is open. A warning: it holds nothing up.
+  const { notices } = useSailingNotices(open && sailing && stageHasLeft(sailing) ? sailing.id : "");
+  const told = sailedToldWords(notices, shipmentIds);
 
   const handleRemove = async () => {
     if (asks && !reason.trim()) return setError(several ? "Say why the shipments are taken off." : "Say why the shipment is taken off.");
@@ -73,6 +80,11 @@ export function RemoveFromSailingModal({ open, onClose, sailing, what, several =
       }
     >
       <div className="flex flex-col gap-3">
+        {told && (
+          <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
+            {told}
+          </p>
+        )}
         {asks ? (
           <label className="flex flex-col gap-1.5">
             <span className={LABEL_TEXT}>Why</span>

@@ -8,9 +8,12 @@ import {
   stillToLink,
   arrivalWords,
   quoteBackOf,
+  masterJobKeepsSailing,
   mayMoveDeparture,
+  putBackLocked,
   rebaseEdit,
   slippedBeforeWords,
+  lateWords,
   linkNeedsReason,
   SAILING_STAGES,
   stageBehind,
@@ -147,6 +150,13 @@ describe("a cut-off beside today", () => {
     expect(cutoffWords("2026-12-03", TODAY)).toBe("in 9 days");
     expect(cutoffWords("2026-11-18", TODAY)).toBe("6 days ago");
     expect(cutoffWords(null, TODAY)).toBe("");
+  });
+
+  it("says what stands against cargo going on a sailing: closed for cargo, its cut-off passed", () => {
+    expect(lateWords({ stage: "closed", cutoffDate: "2026-11-18" }, TODAY)).toBe("closed for cargo, cut-off passed 6 days ago");
+    expect(lateWords({ stage: "open", cutoffDate: "2026-11-23" }, TODAY)).toBe("cut-off passed yesterday");
+    expect(lateWords({ stage: "open", cutoffDate: TODAY }, TODAY)).toBe("");
+    expect(lateWords({ stage: "open", cutoffDate: null }, TODAY)).toBe("");
   });
 
   it("turns amber from 3 days before and red once passed (D9)", () => {
@@ -359,6 +369,30 @@ describe("Test Council S1/S2 on a sailing's own words", () => {
     // A field both changed keeps what this person typed: the next save puts it over theirs, which they now see.
     expect(rebaseEdit({ ...form, cutoffDate: "2026-12-02" }, shown, now).form.cutoffDate).toBe("2026-12-02");
     expect(rebaseEdit(form, shown, shown).changed).toEqual([]);
+  });
+
+  it("puts a typed field back to its stored value once it is locked, and leaves the rest as typed", () => {
+    const shown = { vessel: "WEEK 51", voyage: "", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: null as string | null, departureDate: null as string | null };
+    const form = { ...shown, vessel: "MSC ANNA", containerCount: 2, cutoffDate: "", departureDate: "2026-12-10" };
+    const now = { ...shown, departureDate: "2026-12-08" };
+    // Box costs were entered: the number of containers goes back, the date typed stays.
+    const costed = putBackLocked(form, shown, now, { box: true, departure: false });
+    expect(costed.form).toEqual({ ...form, containerCount: 1 });
+    expect(costed.back).toEqual([{ field: "containerCount", label: "Containers", now: "1" }]);
+    // It left: its date goes back, and the next save is judged against it.
+    const left = putBackLocked(form, shown, now, { box: false, departure: true });
+    expect(left.form).toEqual({ ...form, departureDate: "2026-12-08" });
+    expect(left.shown.departureDate).toBe("2026-12-08");
+    expect(left.back).toEqual([{ field: "departureDate", label: "Departure date", now: "2026-12-08" }]);
+    // Nothing locked, or nothing typed in what is: nothing is put back.
+    expect(putBackLocked(form, shown, now, { box: false, departure: false }).back).toEqual([]);
+    expect(putBackLocked({ ...form, containerCount: 1, departureDate: "" }, shown, now, { box: true, departure: true }).back).toEqual([]);
+  });
+
+  it("says why a sailing with a Master Job is not removed, before trying", () => {
+    expect(masterJobKeepsSailing("MCZCONSOL00000030")).toBe("This sailing has the Master Job MCZCONSOL00000030: unlink it on Linked shipments first.");
+    expect(masterJobKeepsSailing(null)).toBeNull();
+    expect(masterJobKeepsSailing(undefined)).toBeNull();
   });
 });
 

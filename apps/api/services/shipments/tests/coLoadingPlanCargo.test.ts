@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The figures rule sits beside code that names API errors; the plan's cargo itself raises none.
+vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
+
 import { STACKABLE } from "../lib/cargoProjection";
 import { planCargoOf, planLinesOf, sailingReference } from "../lib/coLoadingPlanCargo";
 
@@ -41,6 +45,10 @@ describe("a sailing's box for the Loading Planner (Council Outlay 14, C1)", () =
     expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: null })).lines[0]).toMatchObject({ pieces: 0, weightPerPcKg: 0 });
     // No colli: neither they nor the weight of one are made up.
     expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "", totalWeightTons: "1.95" })).lines[0]).toMatchObject({ pieces: 0, weightPerPcKg: 0 });
+  });
+
+  it("reads the colli as the box does: 1,200 is one thousand two hundred", () => {
+    expect(planLinesOf(job(1, { cargoDimensions: [], pcs: "1,200", totalWeightTons: "6" })).lines[0]).toMatchObject({ pieces: 1200, weightPerPcKg: 5 });
   });
 
   it("gives a row with no pieces as none, not as one", () => {

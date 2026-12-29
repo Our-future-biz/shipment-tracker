@@ -275,12 +275,14 @@ export function sailingEdit(
 
 /**
  * Why a sailing cannot be removed, or null when it can (Council Outlay 14, D4): one made by mistake
- * goes, by a manager or admin, while it holds no shipment and no box cost. Anything it holds stays.
+ * goes, by a manager or admin, while it holds no shipment, no Master Job and no box cost. Anything it
+ * holds stays. `masterJob`: the MCZ number of its live Master Job; a deleted one holds nothing.
  */
-export function sailingRemovalRefusal(sailing: { linkedShipments: number; costedContainers: readonly number[] }, mayRemove: boolean): { denied: string } | { refused: string } | null {
+export function sailingRemovalRefusal(sailing: { linkedShipments: number; costedContainers: readonly number[]; masterJob?: string | null }, mayRemove: boolean): { denied: string } | { refused: string } | null {
   if (!mayRemove) return { denied: "Only managers and admins remove a sailing." };
   if (sailing.linkedShipments > 0)
     return { refused: `This sailing has ${sailing.linkedShipments === 1 ? "1 shipment" : `${sailing.linkedShipments} shipments`} linked: move or remove ${sailing.linkedShipments === 1 ? "it" : "them"} first.` };
+  if (sailing.masterJob) return { refused: `This sailing has the Master Job ${sailing.masterJob}: unlink it on Linked shipments first.` };
   if (sailing.costedContainers.length > 0) return { refused: "This sailing has box costs: clear them first." };
   return null;
 }
@@ -311,6 +313,11 @@ export function moveRefusal(
 
 // ─── What kind of shipment a box is for ───
 
+/** The mode of transport a box of a service of each mode takes. */
+export const BOX_FREIGHT_MODE: Readonly<Record<string, string>> = { sea_lcl: "Sea Freight", sea_fcl: "Sea Freight", air: "Air Freight", rail: "Rail Freight", road: "Road Freight" };
+/** The load types a consolidation box (sea_lcl) does not take. */
+export const NOT_CONSOLIDATED: readonly string[] = ["Full Load", "Project Shipment"];
+
 /** What a box of a service of each mode takes, for the refusal. */
 const BOX_IS_FOR: Record<string, string> = {
   sea_lcl: "only Sea LCL shipments go on this sailing",
@@ -340,17 +347,17 @@ export function otherDirection(serviceDirection: string | null | undefined, trad
  * K3); one that became odd after it was linked is remarked on.
  * Both are read trimmed and in any case, as a job number's letters (lib/jobNumber) and the list's mode
  * filter read them: a value typed before it was a list may differ in either.
- * The web holds the same rule (app/co-loading/_lib/boxUtilization.ts oddInBox).
+ * The web holds the same rule (app/co-loading/_lib/boxUtilization.ts oddInBox), and so does the
+ * list's filter in SQL (shipment.repository boxKindMatch).
  */
 export function oddInBox(serviceMode: string, shipment: { freightMode: string; loadType: string; tradeDirection?: string | null }, serviceDirection: string | null | undefined): string | null {
   const same = (value: string, name: string) => value.trim().toLowerCase() === name.toLowerCase();
   const mode = shipment.freightMode.trim();
-  const wanted: Record<string, string> = { sea_lcl: "Sea Freight", sea_fcl: "Sea Freight", air: "Air Freight", rail: "Rail Freight", road: "Road Freight" };
-  const want = wanted[serviceMode];
+  const want = BOX_FREIGHT_MODE[serviceMode];
   if (want && mode && !same(mode, want)) return mode;
   const direction = otherDirection(serviceDirection, shipment.tradeDirection);
   if (direction) return direction;
-  if (serviceMode === "sea_lcl") return ["Full Load", "Project Shipment"].find((load) => same(shipment.loadType, load)) ?? null;
+  if (serviceMode === "sea_lcl") return NOT_CONSOLIDATED.find((load) => same(shipment.loadType, load)) ?? null;
   return null;
 }
 

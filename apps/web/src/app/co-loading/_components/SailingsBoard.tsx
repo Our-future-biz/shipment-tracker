@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useBoardProfits, useCoLoadingBoard } from "@/hooks/useCoLoadingServices";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { byCutoff, freeWords, sailingAttention, serviceAttention, waterAttention } from "../_lib/attention";
+import { byCutoff, freeWords, sailingAttention, sailingsAhead, serviceAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle, slippedBeforeWords } from "../_lib/sailings";
@@ -39,8 +39,10 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
   const sailings = byCutoff(board.sailings);
   // Older slipped sailings are counted per service, not listed (Test Council S1-09); an older API sends none.
   const slippedBefore = new Map((board.slippedBefore ?? []).map((s) => [s.serviceId, s.sailings]));
+  // A late sailing stays in the table, marked, but it is none to put the waiting shipments on.
+  const ahead = sailingsAhead(board.sailings, today);
   const services = board.services
-    .map((s) => ({ ...s, flags: serviceAttention(s, board.sailings.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
+    .map((s) => ({ ...s, flags: serviceAttention(s, ahead.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
     .filter((s) => s.flags.length > 0 || s.clash || s.older);
 
   return (

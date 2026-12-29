@@ -4228,8 +4228,9 @@ export namespace shipments {
         /**
          * A manager edits a service after it was made: its name, frequency, origin, destination and note, and,
          * while it has no sailings, its Service Name, direction and mode. Checked as a new one is.
+         * `expected`: the service as the dialog showed it; refused when a colleague changed it since.
          */
-        public async coLoadingServiceUpdate(id: string, params: controllers.CoLoadingServiceCreateRequest): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+        public async coLoadingServiceUpdate(id: string, params: controllers.CoLoadingServiceCreateRequest & { expected?: controllers.CoLoadingServiceCreateRequest }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
@@ -4260,12 +4261,12 @@ export namespace shipments {
         /**
          * A manager sets the service's days at sea and days to the hub (Owl Council 2, S7).
          */
-        public async coLoadingServiceTransit(id: string, params: { transitDays: number | null; hubDays: number | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+        public async coLoadingServiceTransit(id: string, params: { transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/transit`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
         }
 
-        public async coLoadingServiceInlandWeight(id: string, params: { inlandWeightKg: number | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+        public async coLoadingServiceInlandWeight(id: string, params: { inlandWeightKg: number | null; expected?: number | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/inland-weight`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
@@ -4288,7 +4289,7 @@ export namespace shipments {
             return await resp.json() as interfaces.ServiceMoney
         }
 
-        public async coLoadingServiceMoneySet(id: string, params: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }): Promise<interfaces.ServiceMoney> {
+        public async coLoadingServiceMoneySet(id: string, params: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null; expected?: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null } }): Promise<interfaces.ServiceMoney> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/money`, JSON.stringify(params))
             return await resp.json() as interfaces.ServiceMoney
         }
@@ -4347,7 +4348,7 @@ export namespace shipments {
         /**
          * A manager sets the steps of the sailings' checklist, for "import" or for "export" services.
          */
-        public async coLoadingSettingsChecklist(params: { direction: string; steps: string[] }): Promise<interfaces.CoLoadingSettings> {
+        public async coLoadingSettingsChecklist(params: { direction: string; steps: string[]; expected?: string[] }): Promise<interfaces.CoLoadingSettings> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/checklist`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
         }
@@ -4355,7 +4356,7 @@ export namespace shipments {
         /**
          * A manager sets the day the waiting lists count from, YYYY-MM-DD, or clears it with null.
          */
-        public async coLoadingSettingsWaitingFrom(params: { waitingFrom: string | null }): Promise<interfaces.CoLoadingSettings> {
+        public async coLoadingSettingsWaitingFrom(params: { waitingFrom: string | null; expected?: string | null }): Promise<interfaces.CoLoadingSettings> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/waiting-from`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
         }
@@ -4454,7 +4455,7 @@ export namespace shipments {
         /**
          * A manager sets the planning share (50 to 100 percent); the boxes still to come are measured by it.
          */
-        public async coLoadingSettingsSet(params: { planningVolumePct: number }): Promise<interfaces.CoLoadingSettings> {
+        public async coLoadingSettingsSet(params: { planningVolumePct: number; expected?: number }): Promise<interfaces.CoLoadingSettings> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
@@ -4594,14 +4595,17 @@ export namespace shipments {
          * Somebody says the customer was told, with a copy of the dates as they stand. Open to any user:
          * none of the shipment's details change. An arrival notice, a draft sent or a B/L provided ticks
          * its task on the job's checklist: the one taskKey names, else the one of the job's Trade Direction.
+         * `notLogged`: the job number, when the notice did not reach the customer's Communication log; left out otherwise.
          */
         public async customerNoticeRecord(shipmentId: string, params: controllers.CustomerNoticeRecordRequest): Promise<{
     id: string
+    notLogged?: string
 }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/shipments/${encodeURIComponent(shipmentId)}/customer-notices`, JSON.stringify(params))
             return await resp.json() as {
     id: string
+    notLogged?: string
 }
         }
 
@@ -5335,12 +5339,14 @@ export namespace shipments {
         public async shipmentList(params: controllers.ShipmentListRequest): Promise<controllers.ShipmentListResponse> {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
+                boxDirection:  params.boxDirection,
+                boxMode:       params.boxMode,
                 customerId:    params.customerId,
                 customs:       params.customs,
                 direction:     params.direction,
                 handledBy:     params.handledBy,
                 invoicing:     params.invoicing,
-                jobsOf:        params.jobsOf,
+                jobsOf:       params.jobsOf,
                 limit:         params.limit === undefined ? undefined : String(params.limit),
                 masterJobMcz:  params.masterJobMcz,
                 notOnMasterJob: params.notOnMasterJob,
@@ -15210,6 +15216,16 @@ export namespace controllers {
         sailing?: string
 
         /**
+         * A Co-Loading service's mode (sea_lcl, sea_fcl, air, rail, road): only the shipments its box takes
+         */
+        boxMode?: string
+
+        /**
+         * The service's direction (import, export): not the shipments going the other way
+         */
+        boxDirection?: string
+
+        /**
          * Customs page filter: urgent
          */
         customs?: string
@@ -19286,7 +19302,7 @@ export namespace interfaces {
          */
         boxUnshared: boolean
         /**
-         * How many W/M must be sold to cover the box costs, at what the loaded shipments earn per W/M before the box; null while no box cost is set, nothing is loaded, a loaded shipment is not priced (`breakEvenWaitsFor`) or a box cost could not be valued (`boxCosts.missingCurrencies`).
+         * How many W/M must be sold to cover the box costs, at what the loaded shipments earn per W/M before the box; null while no box cost is set, nothing is loaded, a loaded shipment is not priced (`breakEvenWaitsFor`), a box cost could not be valued (`boxCosts.missingCurrencies`) or is not set yet (`boxCosts.notSet`).
          */
         breakEven: { wm: number | null; loadedWm: number; ofLoaded: number | null; reached: boolean; boxPct: number | null } | null
         /**
@@ -19300,7 +19316,7 @@ export namespace interfaces {
         minEarningPerWm?: number | null
         belowFloor?: number
         /**
-         * The space of the box not sold, in % of the box, and its share of the box costs; null without box costs or a capacity, or while a box cost could not be valued.
+         * The space of the box not sold, in % of the box, and its share of the box costs; null without box costs or a capacity, or while a box cost could not be valued or is not set.
          */
         unsold: { pct: number; cost: EarningsAmount } | null
         /**
@@ -19570,7 +19586,7 @@ export namespace interfaces {
         services: { id: string; name: string }[]
 
         /**
-         * Those services' sailings still to come (no departure date, or one of today or later), the soonest first.
+         * Those services' sailings still to come (no departure date, or one of today or later), the soonest first - and those of the open service it is on, where it moves, also when its Service Name says another.
          */
         coming: ShipmentSailingItem[]
 
@@ -20128,6 +20144,10 @@ export namespace interfaces {
         hasSailed: boolean
         sailed: SailingNoticeRow[]
         rolled: SailingNoticeRow[]
+        /**
+         * On a recording's answer: on how many shipments a notice was written; one told already gets no second one.
+         */
+        recorded?: number
         /**
          * On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did.
          */
@@ -34524,11 +34544,19 @@ export namespace interfaces {
             accrualDate: string
             accrualBasis: "arrival" | "eta" | "transit" | "atd" | "departure" | "stage" | "cutoff" | "none"
             /**
-             * "to_check": nothing to accrue by the list's rule, but a person must look - Master Job extras, a cost not valued, a cost invoiced only with a house's own line (Review 2 money).
+             * "to_check": nothing to accrue by the list's rule, but a person must look - Master Job extras, a cost not valued, a cost invoiced only with a house's own line or beside one (Review 2 money); "not_departed": no departure date and never set to Departed, yet its shipments carry a date in the month.
              */
-            group: "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "differs"
+            group: "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs"
             estimate: EarningsAmount | null
             costsNotSet: number
+            /**
+             * Which costs are not set; left out for none.
+             */
+            costsNotSetKinds?: BoxCostKind[]
+            /**
+             * The costs estimated at the service's defaults, nobody has confirmed for this sailing; left out for none.
+             */
+            unconfirmed?: { containerNo: number; kind: BoxCostKind }[]
             missingCurrencies: string[]
             /**
              * The ČNB rates could not be read just then (Review 2 money minor 2).
@@ -34558,6 +34586,10 @@ export namespace interfaces {
                  * What its invoices come to, in each currency: what "All invoices are in" is ticked with (Review 2 money M2).
                  */
                 booked: MoneyIn[]
+                /**
+                 * The shipments' own lines of it beside its invoices on the Master Job, maybe entered twice; left out for none.
+                 */
+                alsoOwn?: MoneyIn[]
                 /**
                  * A manager's "All invoices are in" of it; left out while not ticked (Review 2 money M2).
                  */

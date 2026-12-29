@@ -82,10 +82,23 @@ describe("recording that a sailing's customers were told", () => {
     expect(notices.createForShipments).not.toHaveBeenCalled();
     expect(customerLog._internalNoteFromShipment).not.toHaveBeenCalled();
     expect(now.rolled[0]).toMatchObject({ shipmentId: B, told: { channel: "email" } });
+    // ... and the answer says that nothing was written (Co-Loading fault 38).
+    expect(now.recorded).toBe(0);
     // "Sailed" told again stands as before: the latest word.
     notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "sailed" ? [{ shipmentId: A, createdAt: new Date("2026-11-23T09:00:00Z"), toldById: null, channel: "email" }] : []));
     await service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "phone" }, USER);
     expect(notices.createForShipments).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers how many it wrote, not how many were ticked: one told of the roll already is left out (Co-Loading fault 38)", async () => {
+    const rolled = { removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", movedToVessel: "WEEK 52", movedToVoyage: "" };
+    logRepo.noticeLinks.mockResolvedValue([link(A, "CZLCL1", rolled), link(B, "CZLCL2", rolled)]);
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "rolled" ? [{ id: "n-1", shipmentId: B, createdAt: new Date("2026-11-22T09:00:00Z"), toldById: null, channel: "email" }] : []));
+    expect((await service.record(SAILING, { kind: "rolled", shipmentIds: [A, B], channel: "email" }, USER)).recorded).toBe(1);
+    expect(notices.createForShipments).toHaveBeenCalledWith(COMPANY, [expect.objectContaining({ shipmentId: A })], expect.anything());
+    // Told by a colleague since the list was read: written by neither this recording nor its count.
+    notices.createForShipments.mockResolvedValue([]);
+    expect((await service.record(SAILING, { kind: "rolled", shipmentIds: [A, B], channel: "email" }, USER)).recorded).toBe(0);
   });
 
   it("hands on the latest notice of each shipment it judged on, and writes no log entry for one told meanwhile (two clicks at once)", async () => {

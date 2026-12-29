@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, datesBeforeSailing, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, datesBeforeEta, datesBeforeSailing, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -216,6 +216,20 @@ describe("a rolled shipment's old dates (28 Dec 2026, no. 33)", () => {
     expect(rolled.facts).not.toMatch(/ETA|Planned delivery|ETA warehouse/);
     expect([rolled.eta, rolled.warehouse, rolled.delivery]).toEqual(["", "", ""]);
     expect(datesBeforeSailing(noticeDates(job, old), old, later)).toEqual(["eta", "warehouse", "delivery"]);
+  });
+
+  it("leaves out a warehouse day and a delivery before the new ETA, in both languages", () => {
+    const dates = { eta: "2027-02-10", warehouse: "2027-01-20", delivery: "2027-01-25" };
+    expect(datesBeforeEta(dates, old, later)).toEqual(["warehouse", "delivery"]);
+    for (const language of ["en", "cs"] as const) {
+      const rolled = draftValues(job, old, language, "", "", later, dates);
+      expect([rolled.eta, rolled.warehouse, rolled.delivery]).toEqual(["10.02.2027", "", ""]);
+      expect(rolled.facts).not.toMatch(/20\.01\.2027|25\.01\.2027/);
+    }
+    // On the ETA's day or later they stay; an old ETA, itself left out, judges nothing.
+    expect(datesBeforeEta({ ...dates, warehouse: "2027-02-10", delivery: "2027-02-12" }, old, later)).toEqual([]);
+    expect(datesBeforeEta({ ...dates, eta: "2027-01-02" }, old, later)).toEqual([]);
+    expect(datesBeforeEta(dates, old, null)).toEqual([]);
   });
 
   it("keeps the ones on or after it, and all of them with no departure known or once it departed", () => {

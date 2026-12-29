@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { afterChecklistSave, checklistTexts, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, toTell } from "./sailingLog";
+import { checklistTexts, notLoggedWords, notToldOf, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, recordedWords, sailedToldWords, toTell } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -23,11 +23,44 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
   });
 });
 
+describe("taking a shipment off a sailing that has left", () => {
+  const told = { at: "2026-11-24T09:00:00Z", byName: "Eva", channel: "email" };
+  const row = (shipmentId: string, jobNumber: string, t: typeof told | null) => ({ shipmentId, jobNumber, customer: "Alfa", told: t });
+  const sailed = [row("a", "CZLCL1", told), row("b", "CZLCL2", null), row("c", "CZLCL3", told)];
+
+  it("names the ones whose customer was told that it sailed, and says nothing when none was or nothing is read", () => {
+    expect(sailedToldWords({ sailed }, ["a", "b"])).toBe("CZLCL1: the customer was already told that it sailed on this sailing. Tell them if it did not.");
+    expect(sailedToldWords({ sailed }, ["a", "c"])).toBe("CZLCL1, CZLCL3: the customers were already told that they sailed on this sailing. Tell them if they did not.");
+    expect(sailedToldWords({ sailed }, ["b"])).toBeNull();
+    expect(sailedToldWords(null, ["a"])).toBeNull();
+  });
+});
+
+describe("a hand-over note not saved yet", () => {
+  it("is asked about once something else than the stored note is typed", () => {
+    expect(noteUnsaved({ text: "", startedFrom: "" }, "Booked")).toBe(false);
+    expect(noteUnsaved({ text: "Booked", startedFrom: "Booked" }, "Booked")).toBe(false);
+    expect(noteUnsaved({ text: "Booked \n", startedFrom: "Booked" }, "Booked")).toBe(false);
+    expect(noteUnsaved({ text: "Booked, seal", startedFrom: "Booked" }, "Booked")).toBe(true);
+    // Emptied, and not saved.
+    expect(noteUnsaved({ text: "", startedFrom: "Booked" }, "Booked")).toBe(true);
+  });
+});
+
 describe("a recording that did not reach the Communication log (COL-2785)", () => {
   it("names the shipments, and says nothing when all did", () => {
     expect(notLoggedWords(["CZLCL1", "CZLCL2"])).toBe("CZLCL1, CZLCL2: recorded as told, but not written to the customer's Communication log. Write it there yourself.");
     expect(notLoggedWords([])).toBeNull();
     expect(notLoggedWords(undefined)).toBeNull();
+  });
+});
+
+describe("what a recording says (Co-Loading fault 38)", () => {
+  it("counts only the customers it recorded, and says which it left as they were", () => {
+    expect(recordedWords(1, 1)).toEqual({ done: "Recorded: 1 customer told", already: null });
+    expect(recordedWords(3, 3)).toEqual({ done: "Recorded: 3 customers told", already: null });
+    expect(recordedWords(2, 1)).toEqual({ done: "Recorded: 1 customer told", already: "1 customer was told already: nothing new was recorded for that shipment." });
+    expect(recordedWords(2, 0)).toEqual({ done: null, already: "2 customers were told already: nothing new was recorded for those shipments." });
   });
 });
 
@@ -37,13 +70,6 @@ describe("the checklists in Co-Loading settings (Council Outlay 14, C5)", () => 
   it("shows each stored list one step per line, and nothing before they are read", () => {
     expect(checklistTexts(stored)).toEqual({ import: "Booking confirmed\nSeal checked", export: "VGM sent" });
     expect(checklistTexts(null)).toEqual({ import: "", export: "" });
-  });
-
-  it("keeps an unsaved edit of the other list when one is saved", () => {
-    const typing = { import: "Booking confirmed\n\n  Seal checked  \nDocs out", export: "VGM sent\nHalf typed step" };
-    const saved = { checklistImport: ["Booking confirmed", "Seal checked", "Docs out"], checklistExport: ["VGM sent"] };
-    expect(afterChecklistSave(typing, "import", saved)).toEqual({ import: "Booking confirmed\nSeal checked\nDocs out", export: "VGM sent\nHalf typed step" });
-    expect(afterChecklistSave(typing, "export", saved)).toEqual({ import: typing.import, export: "VGM sent" });
   });
 });
 

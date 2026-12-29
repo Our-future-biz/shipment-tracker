@@ -1,5 +1,7 @@
-import { and, asc, eq, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
+import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
+import type { CoLoadingServiceInput } from "../lib/coLoadingService";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import {
   coLoadingServiceTable as services,
@@ -55,47 +57,60 @@ class CoLoadingServiceRepository {
     return row ?? null;
   }
 
+  /**
+   * Writes some of a service's fields; the service as it is now, null when not found (or `only` does not hold). The
+   * row is locked first: when `differs` says it is no longer what the dialog showed, ChangedMeanwhile is thrown and
+   * nothing is written, so of two saves at one moment the second sees the first.
+   */
+  private async write(
+    id: string,
+    companyId: string,
+    set: Partial<NewCoLoadingServiceRecord>,
+    differs: (now: CoLoadingServiceRecord) => boolean,
+    { byOf = () => "", only }: { byOf?: (now: CoLoadingServiceRecord) => string; only?: SQL } = {},
+  ): Promise<CoLoadingServiceRecord | null> {
+    return db.transaction(async (tx) => {
+      const live = and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt));
+      const [now] = await tx.select().from(services).where(live).for("update");
+      if (!now) return null;
+      if (differs(now)) throw new ChangedMeanwhile(byOf(now));
+      const [row] = await tx.update(services).set({ updatedAt: new Date(), ...set }).where(and(live, only)).returning();
+      return row ?? null;
+    });
+  }
+
   /** Sets the service's default box costs and its minimum earning per W/M (EUR); null clears each. The service as it is now, null when not found. */
-  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }, byName = ""): Promise<CoLoadingServiceRecord | null> {
+  async setMoney(id: string, companyId: string, money: { defaultBoxCosts: { kind: string; amount: number | null; currency: string; note: string }[] | null; minEarningPerWm: number | null }, byName = "", expected?: MoneyShown): Promise<CoLoadingServiceRecord | null> {
     const at = new Date();
-    const [row] = await db
-      .update(services)
-      .set({ defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), moneyUpdatedByName: byName, moneyUpdatedAt: at, updatedAt: at })
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .returning();
-    return row ?? null;
+    return this.write(
+      id,
+      companyId,
+      { defaultBoxCosts: money.defaultBoxCosts, minEarningPerWm: money.minEarningPerWm === null ? null : String(money.minEarningPerWm), moneyUpdatedByName: byName, moneyUpdatedAt: at, updatedAt: at },
+      (now) => !!expected && moneyDiffers(now, expected),
+      { byOf: (now) => now.moneyUpdatedByName },
+    );
   }
 
   /** Sets the service's inland weight (null for none); the service as it is now, null when not found. */
-  async setInlandWeight(id: string, companyId: string, inlandWeightKg: number | null): Promise<CoLoadingServiceRecord | null> {
-    const [row] = await db
-      .update(services)
-      .set({ inlandWeightKg, updatedAt: new Date() })
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .returning();
-    return row ?? null;
+  async setInlandWeight(id: string, companyId: string, inlandWeightKg: number | null, expected?: number | null): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { inlandWeightKg }, (now) => expected !== undefined && now.inlandWeightKg !== expected);
   }
 
   /** Sets the service's days at sea and days to the hub (Owl Council 2, S7). */
-  async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null): Promise<CoLoadingServiceRecord | null> {
-    const [row] = await db
-      .update(services)
-      .set({ transitDays, hubDays, updatedAt: new Date() })
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .returning();
-    return row ?? null;
+  async setTransit(id: string, companyId: string, transitDays: number | null, hubDays: number | null, expected?: TransitShown): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected));
   }
 
   /**
    * Changes what a service is called and runs (lib checkServiceInput); the service as it is now, null when not found.
    * `withoutSailings`: written only while the service has no live sailing, in the same statement - null when it has one
-   * (lib serviceEditProblem). A unique index may refuse it (name, open lane).
+   * (lib serviceEditProblem). `expected`: the service as the form showed it (write). A unique index may refuse it (name, open lane).
    */
   async update(
     id: string,
     companyId: string,
     values: Pick<NewCoLoadingServiceRecord, "name" | "serviceName" | "frequency" | "direction" | "mode" | "origin" | "destination" | "note">,
-    { withoutSailings = false }: { withoutSailings?: boolean } = {},
+    { withoutSailings = false, expected }: { withoutSailings?: boolean; expected?: CoLoadingServiceInput } = {},
   ): Promise<CoLoadingServiceRecord | null> {
     const noSailing = notExists(
       db
@@ -103,12 +118,7 @@ class CoLoadingServiceRepository {
         .from(sailings)
         .where(and(eq(sailings.companyId, companyId), eq(sailings.serviceId, id), isNull(sailings.deletedAt))),
     );
-    const [row] = await db
-      .update(services)
-      .set({ ...values, updatedAt: new Date() })
-      .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt), withoutSailings ? noSailing : undefined))
-      .returning();
-    return row ?? null;
+    return this.write(id, companyId, values, (now) => !!expected && serviceDiffers(now, expected), { only: withoutSailings ? noSailing : undefined });
   }
 
   /** The new service; null when the company has a live one of that name already (any case). */

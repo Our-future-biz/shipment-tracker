@@ -86,6 +86,10 @@ export function afterCustomerNotice(queryClient: QueryClient, kind: string, sett
   if (SAILING_NOTICE_KINDS.has(kind)) void invalidateSailingNotices(queryClient);
 }
 
+/** Said when a notice is recorded but did not reach the customer's Communication log (`notLogged`: the job number); null when it did. */
+export const noticeNotLoggedWords = (notLogged: string | undefined): string | null =>
+  notLogged ? `${notLogged}: recorded as told, but not written to the customer's Communication log. Write it there yourself.` : null;
+
 /** How long a screen that only peeks at the tracking (a lock note, a tick) takes it from the cache. */
 export const TRACKING_PEEK_STALE_MS = 60_000;
 
@@ -160,6 +164,11 @@ export function useTrackingActions(shipmentId: string) {
     /** Says nothing on failure: the dialog stays open and shows why. Arrival notice, ETA change and POD sent land in the customer's Communication log. */
     tellCustomer: useMutation({
       mutationFn: (input: CustomerNoticeInput) => api.shipments.customerNoticeRecord(shipmentId, input),
+      // Said here, not in the dialog: it is said also when the dialog was closed meanwhile.
+      onSuccess: ({ notLogged }) => {
+        const words = noticeNotLoggedWords(notLogged);
+        if (words) toast.warning(words);
+      },
       onSettled: (_data, _err, input) => afterCustomerNotice(queryClient, input.kind, onSettled),
     }),
     /** Says nothing on failure: the dialog that records stays open and shows why. */

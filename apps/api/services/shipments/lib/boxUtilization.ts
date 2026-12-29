@@ -4,15 +4,16 @@
 //
 // A shipment's figures are the ones its own page shows (dimensionFiguresFilled: its cargo dimension
 // lines, a figure they lack from its typed totals). A cancelled shipment stays listed and is not
-// counted. A shipment without a weight or a volume counts as zero and is named: a total with gaps
-// says so. Over the limit is a state to show, never an error.
+// counted. A shipment without a weight or a volume counts as zero and is named, and so is one with a
+// cargo line lacking it and no typed total (its other lines count): a total with gaps says so. Over
+// the limit is a state to show, never an error.
 
 import { sinceLinked } from "./coLoadingCargoChange";
 import { loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
 import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow } from "../interfaces/interfaces";
 import { NOT_STACKABLE } from "./cargoProjection";
-import { dimensionFiguresFilled } from "./remeasureNotice";
+import { dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
 
 /** A meter turns "nearly full" from this share of its limit (decision D9: as Warehouse and Trucking). */
 export const NEARLY_FULL_PCT = 90;
@@ -107,6 +108,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
 
   const rows: BoxUtilizationRow[] = shipments.map((s) => {
     const figures = dimensionFiguresFilled(s);
+    const partial = dimensionFiguresPartial(s);
     const counted = !s.cancelled;
     const weightKg = round(figures.weightKg, 1);
     const volumeCbm = round(figures.volumeCbm, 3);
@@ -123,8 +125,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       weightKg,
       volumeCbm,
       freightTons: round(Math.max(weightKg / 1000, volumeCbm), 3),
-      weightMissing: !(weightKg > 0),
-      volumeMissing: !(volumeCbm > 0),
+      weightMissing: !(weightKg > 0) || partial.weight,
+      volumeMissing: !(volumeCbm > 0) || partial.volume,
       weightSharePct: weightLimit ? round((weightKg / weightLimit) * 100, 1) : null,
       volumeSharePct: volumeLimit ? round((volumeCbm / volumeLimit) * 100, 1) : null,
       notStackable: s.cargoDimensions.some((d) => d.stackable === NOT_STACKABLE),

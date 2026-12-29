@@ -194,6 +194,9 @@ const money = (shipmentId: string, sellingCzk: number, inlandCzk = 0): ShipmentM
 const byId = (...items: ShipmentMoney[]) => new Map(items.map((m) => [m.shipmentId, m]));
 const NONE = new Set<string>();
 const box = (eur: number, containers = 1) => boxCostsOf(containers, [cost(1, "ocean", eur)], RATES);
+// The two other costs known to be nothing: a break-even needs every cost set (CO31-2130).
+const NOTHING_ELSE = [cost(1, "origin", 0), cost(1, "destination", 0)];
+const wholeBox = (eur: number) => boxCostsOf(1, [cost(1, "ocean", eur), ...NOTHING_ELSE], RATES);
 
 describe("a sailing's profit", () => {
   it("shows none while no box cost is set", () => {
@@ -288,25 +291,37 @@ describe("break-even and the unsold space", () => {
     // 4 W/M earn 75,000 before the box: 18,750 per W/M. A box of 25,000 is covered at 1.3 W/M.
     const a = row(3);
     const b = row(1);
-    const e = sailingEarnings([a, b], byId(money(a.shipmentId, 50000), money(b.shipmentId, 25000)), NONE, box(1000), 60);
+    const e = sailingEarnings([a, b], byId(money(a.shipmentId, 50000), money(b.shipmentId, 25000)), NONE, wholeBox(1000), 60);
     expect(e.breakEven).toEqual({ wm: 1.3, loadedWm: 4, ofLoaded: 0.333, reached: true, boxPct: 20 });
+  });
+  it("are not shown while a box cost is not set: the box is not paid for by those typed so far (CO31-2130)", () => {
+    const a = row(4);
+    const m = byId(money(a.shipmentId, 75000));
+    const part = sailingEarnings([a], m, NONE, box(1000), 60);
+    expect(part.breakEven).toBeNull();
+    expect(part.unsold).toBeNull();
+    // The profit stays, marked "box costs not complete" on the tab, the header and the list alike.
+    expect(sailingProfit("s", part)).toMatchObject({ profit: { czk: 50000, eur: 2000 }, boxCostsComplete: false });
+    // One container's costs set, the other's not: the same. A cost of 0 is set.
+    expect(sailingEarnings([a], m, NONE, boxCostsOf(2, [cost(1, "ocean", 1000), ...NOTHING_ELSE], RATES), 60).breakEven).toBeNull();
+    expect(sailingEarnings([a], m, NONE, wholeBox(1000), 60)).toMatchObject({ breakEven: { reached: true }, unsold: { pct: 40 } });
   });
   it("say it is not reached when the box costs more than the shipments earn", () => {
     const a = row(2);
-    const e = sailingEarnings([a], byId(money(a.shipmentId, 12500)), NONE, box(1000), 60);
+    const e = sailingEarnings([a], byId(money(a.shipmentId, 12500)), NONE, wholeBox(1000), 60);
     // Twice today's load in a box 60% full: 120% of the box, more than it takes.
     expect(e.breakEven).toEqual({ wm: 4, loadedWm: 2, ofLoaded: 2, reached: false, boxPct: 120 });
   });
   it("give no break-even when the shipments earn nothing before the box", () => {
     const a = row(2);
-    const e = sailingEarnings([a], byId(money(a.shipmentId, 10000, 10000)), NONE, box(1000), 60);
+    const e = sailingEarnings([a], byId(money(a.shipmentId, 10000, 10000)), NONE, wholeBox(1000), 60);
     expect(e.breakEven).toEqual({ wm: null, loadedWm: 2, ofLoaded: null, reached: false, boxPct: null });
   });
   it("wait until every loaded shipment is priced, and say how many are not", () => {
     const a = row(3);
     const unpriced = row(1);
     const cancelled = row(1, { counted: false });
-    const e = sailingEarnings([a, unpriced, cancelled], byId(money(a.shipmentId, 50000), money(unpriced.shipmentId, 0), money(cancelled.shipmentId, 0)), NONE, box(1000), 60);
+    const e = sailingEarnings([a, unpriced, cancelled], byId(money(a.shipmentId, 50000), money(unpriced.shipmentId, 0), money(cancelled.shipmentId, 0)), NONE, wholeBox(1000), 60);
     expect(e.breakEven).toBeNull();
     expect(e.breakEvenWaitsFor).toBe(1);
     // A shipment whose money could not be read is not priced either.
@@ -319,26 +334,26 @@ describe("break-even and the unsold space", () => {
     const b = row(5);
     const both = byId(money(a.shipmentId, 25000), money(b.shipmentId, 25000));
     // The rates service did not answer: the 3,000 EUR of the box count as nothing.
-    const unread = sailingEarnings([a, b], both, NONE, boxCostsOf(1, [cost(1, "ocean", 3000)], null, "2026-12-10"), 40);
+    const unread = sailingEarnings([a, b], both, NONE, boxCostsOf(1, [cost(1, "ocean", 3000), ...NOTHING_ELSE], null, "2026-12-10"), 40);
     expect(unread.boxCosts).toMatchObject({ total: { czk: 0, eur: null }, ratesNotRead: true, missingCurrencies: ["EUR"] });
     expect(unread.breakEven).toBeNull();
     expect(unread.unsold).toBeNull();
     expect(unread.complete).toBe(false);
     // A currency with no rate is the same: its amount is left out of the total.
-    const noRate = sailingEarnings([a, b], both, NONE, boxCostsOf(1, [cost(1, "ocean", 3000), cost(1, "origin", 500, "CNY")], RATES), 40);
+    const noRate = sailingEarnings([a, b], both, NONE, boxCostsOf(1, [cost(1, "ocean", 3000), cost(1, "origin", 500, "CNY"), cost(1, "destination", 0)], RATES), 40);
     expect(noRate.breakEven).toBeNull();
     expect(noRate.unsold).toBeNull();
   });
   it("cost the unsold space as its share of the box costs", () => {
     const a = row(2);
-    const e = sailingEarnings([a], byId(money(a.shipmentId, 50000)), NONE, box(1000), 74);
+    const e = sailingEarnings([a], byId(money(a.shipmentId, 50000)), NONE, wholeBox(1000), 74);
     expect(e.unsold).toEqual({ pct: 26, cost: { czk: 6500, eur: 260 } });
   });
   it("have no unsold space in a full or overfull box, and none known without a capacity", () => {
     const a = row(2);
     const m = byId(money(a.shipmentId, 50000));
-    expect(sailingEarnings([a], m, NONE, box(1000), 108).unsold).toEqual({ pct: 0, cost: { czk: 0, eur: 0 } });
-    expect(sailingEarnings([a], m, NONE, box(1000), null).unsold).toBeNull();
+    expect(sailingEarnings([a], m, NONE, wholeBox(1000), 108).unsold).toEqual({ pct: 0, cost: { czk: 0, eur: 0 } });
+    expect(sailingEarnings([a], m, NONE, wholeBox(1000), null).unsold).toBeNull();
   });
 });
 
@@ -371,7 +386,7 @@ describe("the figure that decides profit or loss", () => {
   // The shipment at its own rate 25.20, the box at the departure day's 24.90: EUR and CZK disagree.
   const a = row(2);
   const m = new Map([[a.shipmentId, { ...money(a.shipmentId, 50400), eurRate: 25.2 }]]);
-  const e = sailingEarnings([a], m, NONE, boxCostsOf(1, [cost(1, "ocean", 2010)], { rates: new Map([["EUR", 24.9]]), fixingDate: "2026-11-20", provisional: false }, "2026-11-20"));
+  const e = sailingEarnings([a], m, NONE, boxCostsOf(1, [cost(1, "ocean", 2010), ...NOTHING_ELSE], { rates: new Map([["EUR", 24.9]]), fixingDate: "2026-11-20", provisional: false }, "2026-11-20"));
   it("is the EUR one: a loss in EUR is a negative margin and a break-even not reached, though the CZK is above zero", () => {
     expect(e.totals.profit).toEqual({ czk: 351, eur: -10 });
     expect(e.totals.marginPct).toBe(-0.5);
@@ -380,7 +395,7 @@ describe("the figure that decides profit or loss", () => {
   });
   it("is the CZK one where no EUR rate is known", () => {
     const noEur = new Map([[a.shipmentId, { ...money(a.shipmentId, 50400), eurRate: null }]]);
-    const f = sailingEarnings([a], noEur, NONE, boxCostsOf(1, [cost(1, "ocean", 50049, "CZK")], null));
+    const f = sailingEarnings([a], noEur, NONE, boxCostsOf(1, [cost(1, "ocean", 50049, "CZK"), cost(1, "origin", 0, "CZK"), cost(1, "destination", 0, "CZK")], null));
     expect(f.totals.profit).toEqual({ czk: 351, eur: null });
     expect(f.totals.marginPct).toBe(0.7);
     expect(f.breakEven!.reached).toBe(true);

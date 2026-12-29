@@ -121,6 +121,7 @@ import {
   INVOICING_FILTERS_WITH_LATE_CHARGES,
   attentionMatch,
   closestFirst,
+  boxKindMatch,
   directionMatch,
   handledByMatch,
   invoicingPredicate,
@@ -738,6 +739,24 @@ describe("the list's Service Name filter", () => {
 
   it("asks nothing when no Service Name is given", () => {
     for (const name of [undefined, "", "   "]) expect(serviceNameMatch(name), name).toBeUndefined();
+  });
+});
+
+describe("the list's filter on what a Co-Loading box takes", () => {
+  const TRIMMED = " \t\n\r\u00a0";
+  const key = (column: string, n: number) => `lower(btrim("shipment"."${column}", $${n}))`;
+
+  it("keeps out another mode, a full load or a project shipment, and the other direction, as oddInBox does", () => {
+    expect(sent(boxKindMatch("sea_lcl", "import"))).toEqual({
+      sql: `(${key("freight_mode", 1)} IN ('', $2) and ${key("load_type", 3)} not in ($4, $5) and ${key("trade_direction", 6)} <> $7)`,
+      params: [TRIMMED, "sea freight", TRIMMED, "full load", "project shipment", TRIMMED, "export"],
+    });
+    expect(sent(boxKindMatch("air", " Export "))).toEqual({ sql: `(${key("freight_mode", 1)} IN ('', $2) and ${key("trade_direction", 3)} <> $4)`, params: [TRIMMED, "air freight", TRIMMED, "import"] });
+  });
+
+  it("asks nothing when no kind is given, or one it does not know", () => {
+    expect(boxKindMatch(undefined, undefined)).toBeUndefined();
+    expect(boxKindMatch("constructor", "domestic")).toBeUndefined();
   });
 });
 

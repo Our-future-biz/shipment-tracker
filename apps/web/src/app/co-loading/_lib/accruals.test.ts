@@ -278,6 +278,25 @@ describe("the month-end accrual list after Review 2", () => {
     expect(accrualRemarks(row({ group: "to_check", missingCurrencies: ["GBP"], costs: [unvalued] }))).toContain("Ocean Freight: not set against its estimate - no exchange rate: it may still be short");
   });
 
+  it("names the costs not set, and the service's defaults nobody confirmed, in the remarks and the CSV", () => {
+    // CO31-2363: a box with no box cost at all, its Master Job invoiced in full.
+    expect(accrualRemarks(row({ group: "incomplete", costs: [], costsNotSet: 3, costsNotSetKinds: ["origin", "ocean", "destination"] }))).toEqual(["3 costs not set: Origin Costs, Ocean Freight, Destination Costs"]);
+    // CO31-0458, in Earnings' words.
+    const one = row({ group: "nothing_booked", costs: [], unconfirmed: [{ containerNo: 1, kind: "ocean" }] });
+    expect(accrualRemarks(one)).toEqual(["Ocean Freight is the service's default: nobody has confirmed it for this sailing"]);
+    expect(accrualCells({ month: "2026-11", rows: [one] } as unknown as interfaces.MonthAccruals)[1]!.at(-1)).toBe("Ocean Freight is the service's default: nobody has confirmed it for this sailing");
+    expect(accrualRemarks(row({ costs: [], containers: 2, unconfirmed: [{ containerNo: 1, kind: "ocean" }, { containerNo: 2, kind: "ocean" }] }))).toEqual([
+      "Ocean Freight of container 1, Ocean Freight of container 2 are the service's defaults: nobody has confirmed them for this sailing",
+    ]);
+  });
+
+  it("lists a sailing with no departure date, never set to Departed, among those that need a look (CO31-2322)", () => {
+    const forgotten = row({ group: "not_departed", departureDate: null, stageBehind: true, toAccrue: null, costs: [] });
+    expect(accrualTables({ rows: [forgotten] })).toMatchObject([{ group: "not_departed", label: "No departure date, not set to Departed" }]);
+    expect(needLookCount({ rows: [forgotten] })).toBe(1);
+    expect(accrualRemarks(forgotten)).toEqual(["no departure date: set it on the sailing", "stage still not Departed"]);
+  });
+
   it("says a box whose Master Job could not be told is not read: the read of other sailings' Master Jobs failed", () => {
     expect(accrualRemarks(row({ group: "not_read", masterJobLeftOut: "not_read", costs: [] }))).toEqual(["its Master Job could not be read: open the list again in a moment"]);
   });
@@ -313,6 +332,8 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
     // Ticked already, it is only taken back; with no invoice at all there is nothing to tick.
     expect(invoicesInOffer(ocean({ ...own, invoicesIn: { ...TICK, lapsed: false } }))).toEqual({ tick: false, undo: true });
     expect(invoicesInOffer(ocean({ ...own, booked: [] }))).toEqual({ tick: false, undo: false });
+    // And on one invoiced in full beside a line of it on a house's own Costs (CO31-2383).
+    expect(invoicesInOffer(ocean({ ...own, ownInvoiced: [], alsoOwn: [{ currency: "EUR", amount: 1700 }] }))).toEqual({ tick: true, undo: false });
   });
 
   it("says who ticked it and when, or that its invoices changed since - in the remarks and the CSV", () => {

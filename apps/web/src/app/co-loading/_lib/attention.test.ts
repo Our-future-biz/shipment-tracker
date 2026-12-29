@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoxUtilization } from "./boxUtilization";
-import { byCutoff, freeWords, linkScreeningWarning, onTheWater, sailingAttention, sailingPageAttention, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
+import { byCutoff, closingWarning, freeWords, lateSailingsFlag, linkScreeningWarning, onTheWater, sailingAttention, sailingPageAttention, sailingsAhead, serviceAttention, shipmentScreeningMark, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, waterAttention } from "./attention";
 
 const TODAY = "2026-11-24";
 const meter = (pct: number, state: "room" | "nearly_full" | "over" | "beyond" = "room") => ({ pct, state });
@@ -50,6 +50,39 @@ describe("what needs a look on a service", () => {
   it("leaves a service that sails as needed alone until something waits", () => {
     expect(serviceAttention({ frequency: "ad_hoc", waiting: 0 }, 0)).toEqual([]);
     expect(texts(serviceAttention({ frequency: "ad_hoc", waiting: 1 }, 0))).toEqual(["No sailing ahead", "1 waiting for a sailing"]);
+  });
+});
+
+describe("a late sailing is not a sailing ahead (Co-Loading medium fault 9)", () => {
+  const week = (vessel: string, departureDate: string | null, stage = "open") => ({ vessel, voyage: "", departureDate, stage });
+
+  it("leaves out the ones past their departure date still Open or Closed for cargo, so 'No sailing ahead' shows", () => {
+    const sailings = [week("WEEK 46", "2026-11-20"), week("WEEK 47", "2026-11-23", "closed"), week("WEEK 48", TODAY), week("WEEK 49", null)];
+    expect(sailingsAhead(sailings, TODAY).map((s) => s.vessel)).toEqual(["WEEK 48", "WEEK 49"]);
+    expect(texts(serviceAttention({ frequency: "weekly", waiting: 2 }, sailingsAhead(sailings.slice(0, 2), TODAY).length))).toEqual(["No sailing ahead", "2 waiting for a sailing"]);
+  });
+
+  it("still marks them on the service's tile", () => {
+    expect(lateSailingsFlag([week("WEEK 47", "2026-11-23"), week("WEEK 48", "2026-12-01")], TODAY)).toEqual([{ key: "late", tone: "red", text: "WEEK 47: departure date passed" }]);
+    expect(texts(lateSailingsFlag([week("WEEK 46", "2026-11-20"), week("WEEK 47", "2026-11-23", "closed")], TODAY))).toEqual(["2 sailings past their departure date"]);
+    expect(lateSailingsFlag([week("WEEK 48", "2026-12-01")], TODAY)).toEqual([]);
+  });
+});
+
+describe("closing a service with work under way (Co-Loading medium fault 3)", () => {
+  const at = (vessel: string, stage: string) => ({ vessel, voyage: "", stage });
+
+  it("names the sailings still Open or Closed for cargo and those on the water", () => {
+    expect(closingWarning([at("WEEK 52", "open"), at("WEEK 51", "closed"), at("WEEK 48", "departed"), at("WEEK 47", "arrived"), at("WEEK 40", "devanned")], "import")).toBe(
+      'It has sailings still Open or Closed for cargo: WEEK 52, WEEK 51; on the water: WEEK 48, WEEK 47. While the service is closed, they disappear from "Sailings to come" for everyone, managers too.',
+    );
+    // An arrived export box is off the water.
+    expect(closingWarning([at("WEEK 48", "departed"), at("WEEK 47", "arrived")], "export")).toMatch(/on the water: WEEK 48\. .*it disappears/);
+  });
+
+  it("says nothing without any, and counts the rest of many", () => {
+    expect(closingWarning([at("WEEK 40", "devanned")], "import")).toBe("");
+    expect(closingWarning(Array.from({ length: 12 }, (_, i) => at(`W${i + 1}`, "open")), "import")).toMatch(/W9, W10 and 2 more\./);
   });
 });
 

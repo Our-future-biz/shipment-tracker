@@ -294,6 +294,11 @@ describe("removing a sailing made by mistake", () => {
     expect(sailingRemovalRefusal({ ...empty, linkedShipments: 3 }, true)).toEqual({ refused: "This sailing has 3 shipments linked: move or remove them first." });
     expect(sailingRemovalRefusal({ ...empty, costedContainers: [1] }, true)).toEqual({ refused: "This sailing has box costs: clear them first." });
   });
+
+  it("is refused while it has a live Master Job, saying where to unlink it; a deleted one holds nothing", () => {
+    expect(sailingRemovalRefusal({ ...empty, masterJob: "MCZCONSOL00000030" }, true)).toEqual({ refused: "This sailing has the Master Job MCZCONSOL00000030: unlink it on Linked shipments first." });
+    expect(sailingRemovalRefusal({ ...empty, masterJob: null }, true)).toBeNull();
+  });
 });
 
 describe("moving a shipment to another sailing", () => {

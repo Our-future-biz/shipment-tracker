@@ -85,6 +85,17 @@ export function boxCostsToConfirm<T extends BoxCostLineInput>(stored: readonly (
 }
 
 /**
+ * The costs that are the service's defaults still (Owl Council 2, F9), each by itself (Test Council S2-05): an amount
+ * nobody set, on a container the sailing has. A person's change of one of a container's costs confirms that one only.
+ */
+export function unconfirmedCosts(stored: readonly { containerNo: number; kind: string; amount: string | number | null; updatedById: string | null }[], containerCount: number): { containerNo: number; kind: BoxCostKind }[] {
+  return stored
+    .filter((r) => r.amount !== null && !r.updatedById && r.containerNo <= containerCount)
+    .map((r) => ({ containerNo: r.containerNo, kind: r.kind as BoxCostKind }))
+    .sort((a, b) => a.containerNo - b.containerNo || BOX_COST_KINDS.indexOf(a.kind) - BOX_COST_KINDS.indexOf(b.kind));
+}
+
+/**
  * Whether a container's costs changed since the dialog read them (Council Review 7, K12): `expected`
  * is what the dialog showed, `stored` what is there now. The name of who changed the first line that
  * differs, "" when not recorded; null when nothing changed, and the save may go on. A kind with no

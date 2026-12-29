@@ -11,9 +11,13 @@ import { useMessages } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { planningPctProblem } from "../_lib/figures";
-import { afterChecklistSave, checklistTexts, type ChecklistDirection } from "../_lib/sailingLog";
+import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
+import type { ChecklistDirection } from "../_lib/sailingLog";
+import { afterPartSave, partNowWords, partUnsaved, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
+import { ChangedMeanwhile } from "./ChangedMeanwhile";
 
-const START_PCT = 85;
+/** The dialog while its settings are read: empty, never the ones read last time as if they were the stored ones. */
+const NOT_READ: SettingsForm = { pct: null, from: "", import: "", export: "" };
 /** What the share means on three common boxes: their inside volumes in cbm. */
 const EXAMPLES: [string, number][] = [
   ["20' DC", 33.1],
@@ -25,40 +29,37 @@ const EXAMPLES: [string, number][] = [
 // cargo never fills the whole box, so Box utilization measures against this planning volume.
 // Everyone sees the figure; managers and admins change it.
 export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { settings, isLoading, isFetching, isError, refetch, save, saveChecklist, saveWaitingFrom } = useCoLoadingSettings();
+  const { settings, isError, refetch, save, saveChecklist, saveWaitingFrom } = useCoLoadingSettings();
   const message = useMessages();
-  const stored = settings?.planningVolumePct ?? START_PCT;
   const canEdit = settings?.canEdit ?? false;
-  const [pct, setPct] = useState<number | null>(stored);
+  // The share, the day the waiting lists count from (Owl Council 2, L3) and the sailings' checklists (Council
+  // Outlay 14, C5; one step per line), each saved by itself.
+  const [edited, setEdited] = useState<Edited<SettingsForm>>(startFrom(NOT_READ));
+  const { form, shown } = edited;
+  const { pct, from } = form;
   // Out of range, or with decimals, is said and Save waits - never changed to the limit (COL-2595).
   const pctProblem = planningPctProblem(pct);
+  // The parts a colleague changed meanwhile, once a save was refused over them.
+  const [changed, setChanged] = useState<SettingsPart[]>([]);
+  // Closing with a part typed and not saved asks once: the second try closes, as the box costs do.
+  const [leaving, setLeaving] = useState(false);
+  const unsaved = unsavedWords(edited);
 
-  // The sailings' checklist (Council Outlay 14, C5): one step per line, for import and for export services.
-  const storedLists = checklistTexts(settings);
-  const [lists, setLists] = useState(storedLists);
-  // The day the waiting lists count from (Owl Council 2, L3): saved by itself, like a checklist.
-  const storedFrom = settings?.waitingFrom ?? "";
-  const [from, setFrom] = useState(storedFrom);
-
-  // The stored settings fill the form each time it opens, and once they are first read. A save puts back only
-  // its own list (afterChecklistSave): a later refetch never wipes what is being typed in the other.
-  const fillFrom = (s: interfaces.CoLoadingSettings | null) => {
-    setPct(s?.planningVolumePct ?? START_PCT);
-    setLists(checklistTexts(s));
-    setFrom(s?.waitingFrom ?? "");
-  };
-  useEffect(() => {
-    if (open) fillFrom(settings);
-    // Only opening and the first read set this off.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, isLoading]);
-  // Each opening also reads the settings anew and fills the form from that answer: a colleague's change since the
-  // page was loaded shows, rather than being saved over (COL-0209). The fields wait for it (isFetching).
+  // Each opening reads the settings anew and fills the form from that answer, once: a colleague's change since the
+  // page was loaded shows, rather than being saved over (COL-0209). The fields wait for it (`reading`), and a later
+  // read in the background never undoes what is being typed.
+  const [reading, setReading] = useState(true);
   useEffect(() => {
     if (!open) return;
     let live = true;
-    void refetch().then(({ data }) => {
-      if (live && data) fillFrom(data);
+    setEdited(startFrom(NOT_READ));
+    setChanged([]);
+    setLeaving(false);
+    setReading(true);
+    void refetch().then(({ data, isError: failed }) => {
+      if (!live || failed || !data) return;
+      setEdited(startFrom(settingsForm(data)));
+      setReading(false);
     });
     return () => {
       live = false;
@@ -66,54 +67,87 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  const set = (more: Partial<SettingsForm>) => {
+    setEdited((now) => ({ ...now, form: { ...now.form, ...more } }));
+    setLeaving(false);
+  };
+  const close = () => {
+    if (save.isPending) return;
+    if (unsaved && !leaving) return setLeaving(true);
+    onClose();
+  };
+  // A part saved: it stands as the server keeps it, and the others as they are typed.
+  const took = (part: SettingsPart, saved: interfaces.CoLoadingSettings) => {
+    setEdited((now) => afterPartSave(now, part, saved));
+    setChanged([]);
+    setLeaving(false);
+  };
+  // A refusal over a colleague's change: the settings are read again and what they changed is said, with what is typed kept.
+  const failed = async (err: unknown) => {
+    message.error(apiErrorMessage(err));
+    if (!refusedMeanwhile(apiErrorMessage(err))) return;
+    const { data } = await refetch();
+    if (!data) return;
+    const now = settingsForm(data);
+    setChanged(rebase(edited, now).changed);
+    setEdited((e) => rebase(e, now).edited);
+  };
   const saveFrom = async () => {
     try {
-      await saveWaitingFrom.mutateAsync(from || null);
+      took("from", await saveWaitingFrom.mutateAsync({ waitingFrom: from || null, expected: shown.from || null }));
       message.success(from ? `Waiting lists count shipments made from ${formatDate(from)}` : "Waiting lists count every shipment not yet departed");
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      await failed(err);
     }
   };
   const saveList = async (direction: ChecklistDirection) => {
     try {
-      const saved = await saveChecklist.mutateAsync({ direction, steps: lists[direction].split("\n") });
-      setLists((now) => afterChecklistSave(now, direction, saved));
+      took(direction, await saveChecklist.mutateAsync({ direction, steps: form[direction].split("\n"), expected: shown[direction] ? shown[direction].split("\n") : [] }));
       message.success(`Checklist for ${direction} sailings saved`);
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      await failed(err);
     }
   };
 
   const handleSave = async () => {
     if (pct === null || pctProblem) return;
     try {
-      await save.mutateAsync(pct);
+      const saved = await save.mutateAsync({ planningVolumePct: pct, expected: shown.pct ?? undefined });
       message.success("Settings saved. Every box's fill is worked out again with them.");
-      onClose();
+      // Another part typed and not saved keeps the dialog open, and is said.
+      const rest = unsavedWords(afterPartSave(edited, "pct", saved));
+      took("pct", saved);
+      if (rest) setLeaving(true);
+      else onClose();
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      await failed(err);
     }
   };
 
   return (
     <AppModal
       open={open}
-      onClose={save.isPending ? () => undefined : onClose}
+      onClose={close}
       title="Co-Loading settings"
       size="large"
       subtitle="How full a box is planned to, and the checklist every sailing carries."
       footer={
         <div className="flex justify-end gap-2">
           {canEdit && (
-            <Button className="mr-auto" disabled={save.isPending} onClick={() => setPct(START_PCT)}>
+            <Button className="mr-auto" disabled={save.isPending || reading} onClick={() => set({ pct: START_PCT })}>
               Starting figure
             </Button>
           )}
-          <Button onClick={onClose} disabled={save.isPending}>
-            {canEdit ? "Cancel" : "Close"}
+          {leaving && (
+            <span className="self-center text-[13px] text-amber-700" role="alert">
+              Not saved: {unsaved}. Close again to discard.
+            </span>
+          )}
+          <Button onClick={close} disabled={save.isPending}>
+            {leaving ? "Discard" : canEdit ? "Cancel" : "Close"}
           </Button>
           {canEdit && (
-            <Button type="primary" loading={save.isPending} disabled={pct === null || pct === stored || pctProblem !== null || isFetching} onClick={handleSave}>
+            <Button type="primary" loading={save.isPending} disabled={pct === null || !partUnsaved(edited, "pct") || pctProblem !== null} onClick={handleSave}>
               Save
             </Button>
           )}
@@ -126,15 +160,17 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
             The settings could not be read. Boxes are planned to {START_PCT}% until they can.
           </p>
         )}
+        {reading && !isError && <p className={`${HINT} m-0`}>Reading the settings…</p>}
+        <ChangedMeanwhile now={changed.map((part) => partNowWords(shown, part))} />
         <label className="flex max-w-[260px] flex-col gap-1.5">
           <span className={LABEL_TEXT}>Planning share of the inside volume (%)</span>
           {/* "85,5" reads as 85.5 (COL-1284): said to be no whole number, never saved as another figure. */}
           <DecimalInput
             aria-label="Planning share of a box's inside volume in percent"
             controls={false}
-            disabled={!canEdit || isLoading || isFetching}
+            disabled={!canEdit || reading}
             value={pct}
-            onChange={setPct}
+            onChange={(share) => set({ pct: share })}
             className="!w-full"
           />
           {pctProblem ? (
@@ -157,9 +193,9 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
             A shipment waits for a sailing while it is on none, is not cancelled and has not departed (no ATD). Set the day Co-Loading started to be worked, and older jobs stop waiting; they can still be linked by hand. Empty: every shipment not yet departed waits.
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <Input type="date" aria-label="The day the waiting lists count from" className="!w-[170px]" disabled={!canEdit || isLoading || isFetching} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <Input type="date" aria-label="The day the waiting lists count from" className="!w-[170px]" disabled={!canEdit || reading} value={from} onChange={(e) => set({ from: e.target.value })} />
             {canEdit && (
-              <Button size="small" loading={saveWaitingFrom.isPending} disabled={from === storedFrom} onClick={() => void saveFrom()}>
+              <Button size="small" loading={saveWaitingFrom.isPending} disabled={!partUnsaved(edited, "from")} onClick={() => void saveFrom()}>
                 Save the day
               </Button>
             )}
@@ -177,12 +213,12 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
                 <Input.TextArea
                   aria-label={`Checklist steps for ${direction} sailings, one per line`}
                   rows={7}
-                  disabled={!canEdit || isLoading || isFetching}
-                  value={lists[direction]}
-                  onChange={(e) => setLists((now) => ({ ...now, [direction]: e.target.value }))}
+                  disabled={!canEdit || reading}
+                  value={form[direction]}
+                  onChange={(e) => set({ [direction]: e.target.value })}
                 />
                 {canEdit && (
-                  <Button className="self-start" size="small" loading={saveChecklist.isPending} disabled={lists[direction].trim() === storedLists[direction].trim()} onClick={() => void saveList(direction)}>
+                  <Button className="self-start" size="small" loading={saveChecklist.isPending} disabled={!partUnsaved(edited, direction)} onClick={() => void saveList(direction)}>
                     Save {direction} checklist
                   </Button>
                 )}

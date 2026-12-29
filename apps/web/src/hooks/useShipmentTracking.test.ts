@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { factToKeep } from "./useShipmentTracking";
+import { factToKeep, noticeNotLoggedWords } from "./useShipmentTracking";
+
+describe("a customer told whose Communication log did not answer (Co-Loading fault 39)", () => {
+  it("is said with the job, and nothing is said when the log got it", () => {
+    expect(noticeNotLoggedWords("CZ42")).toBe("CZ42: recorded as told, but not written to the customer's Communication log. Write it there yourself.");
+    expect(noticeNotLoggedWords(undefined)).toBeNull();
+  });
+});
 
 describe("factToKeep", () => {
   it("sends the day the person was shown a fact replaces, and nothing of the preview alone", () => {

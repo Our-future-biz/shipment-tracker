@@ -10,7 +10,7 @@ import type { interfaces } from "@/lib/api/client";
 import { formatDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { notLoggedWords, notToldOf, toTell } from "../_lib/sailingLog";
+import { notLoggedWords, notToldOf, recordedWords, toTell } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -38,12 +38,16 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
     sending.current = true;
     try {
       const answer = await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined });
-      message.success(ticked.length === 1 ? "Recorded: 1 customer told" : `Recorded: ${ticked.length} customers told`);
+      // What the server wrote, not what was ticked: a customer told of a roll already gets no second notice.
+      const { done, already } = recordedWords(ticked.length, answer.recorded ?? ticked.length);
+      if (done) message.success(done);
+      if (already) message.warning(already);
       // Recorded, but not in the customer's Communication log: said, never passed off as done (COL-2785).
       const notLogged = notLoggedWords(answer.notLogged);
       if (notLogged) message.warning(notLogged);
       setTicked([]);
-      setNote("");
+      // A note that was written nowhere stays in its box.
+      if (done) setNote("");
     } catch (err) {
       message.error(apiErrorMessage(err));
     } finally {
