@@ -124,7 +124,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
       </div>
       {/* relative: the box holds the sr-only heads of its table, which otherwise widen the page on a narrow screen. */}
       <div className="relative overflow-x-auto">
-        <table className={`w-full ${kind === "cost" ? "min-w-[720px]" : "min-w-[860px]"} table-fixed border-collapse`}>
+        <table className={`w-full ${kind === "cost" ? "min-w-[720px]" : "min-w-[960px]"} table-fixed border-collapse`}>
           <thead>
             <tr>
               {columns.map((c) => (
@@ -179,7 +179,7 @@ export function ClaimsTab({ shipment }: { shipment: ShipmentItem }) {
           if (toDelete) remove.mutate(toDelete.id, { onSettled: () => setToDelete(null) });
         }}
       />
-      <div className="grid grid-cols-1 2xl:grid-cols-2 gap-5 items-start">
+      <div className="grid grid-cols-1 min-[2300px]:grid-cols-2 gap-5 items-start">
         {card(
           "Claim on the shipment",
           <WarningOutlined />,

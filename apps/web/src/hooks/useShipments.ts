@@ -267,8 +267,10 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
     queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.previewAll });
   }
   // The page asks for the rates of the new day as soon as it is typed, before it is saved: that answer can still be
-  // the old day's, and Costs kept it until a reload (SHP-1403).
-  if (RATE_FIELDS.some((field) => data[field] !== undefined)) queryClient.invalidateQueries({ queryKey: FX_KEYS.jobs });
+  // the old day's, and Costs kept it until a reload (SHP-1403). A first read still under way is dropped before: making
+  // it stale alone leaves it running, and its answer then counts as fresh (SH31-2128).
+  if (RATE_FIELDS.some((field) => data[field] !== undefined))
+    void queryClient.cancelQueries({ queryKey: FX_KEYS.jobs }).then(() => queryClient.invalidateQueries({ queryKey: FX_KEYS.jobs }));
   // The list's money columns stand beside the cell just changed: a new customer moves their currency, a new day the
   // rates, a new sales quote the Sales Person, who sees them.
   if (data.customerId !== undefined || data.salesNumber !== undefined || RATE_FIELDS.some((field) => data[field] !== undefined))

@@ -8,7 +8,7 @@ const shipments = vi.hoisted(() => ({
   writeTurn: vi.fn(async (_shipmentId: string, _companyId: string, work: (tx: unknown) => Promise<unknown>) => work(TX)),
 }));
 const auditRows = vi.hoisted(() => ({ listByShipmentId: vi.fn(), create: vi.fn() }));
-const taskRows = vi.hoisted(() => ({ listByShipmentId: vi.fn(), upsert: vi.fn() }));
+const taskRows = vi.hoisted(() => ({ listByShipmentId: vi.fn(), upsert: vi.fn(), reopen: vi.fn() }));
 const service = vi.hoisted(() => ({ isInvoiced: vi.fn(), customsStatusOf: vi.fn(), customsStatusesOf: vi.fn(), mayChangeDetails: vi.fn(), update: vi.fn() }));
 const masterJobs = vi.hoisted(() => ({ update: vi.fn(), assertMayChangeEveryHouse: vi.fn() }));
 const comments = vi.hoisted(() => ({ postExceptionNotice: vi.fn() }));
@@ -490,6 +490,17 @@ describe("closing and striking", () => {
     expect(service.update).toHaveBeenCalledWith("s1", "c1", { actualArrival: "" }, "u1", "user");
     expect(events.softDeleteForCompany).toHaveBeenCalledWith("e1", "c1");
     expect(auditRows.create).toHaveBeenCalledWith(expect.objectContaining({ field: "trackingEvent:arrived", oldValue: "2026-11-05", newValue: "struck: Wrong job" }));
+  });
+
+  it("takes the tick back with the last event it stood for", async () => {
+    const ready = { id: "e1", kind: "cargo_ready", source: "user", effect: "none", effectField: "", effectValue: null, occurredOn: "2026-11-05" };
+    events.getLive.mockResolvedValue(ready);
+    events.ofKinds.mockResolvedValueOnce([{ ...ready, id: "e2" }]);
+    await trackingService.strike("s1", "e1", "Wrong job", ACTOR);
+    expect(taskRows.reopen).not.toHaveBeenCalled();
+    events.ofKinds.mockResolvedValueOnce([]);
+    await trackingService.strike("s1", "e1", "Wrong job", ACTOR);
+    expect(taskRows.reopen).toHaveBeenCalledWith("s1", "c1", "imp_cargo_readiness");
   });
 
   it("leaves a date somebody has changed since", async () => {

@@ -82,7 +82,7 @@ import { CANCELLED_STATUS, loadTypeLabel } from "@/lib/enums";
 import { downloadCsv } from "@/lib/csv";
 import { rowsToExport, selectedRows } from "./selectedRows";
 import { businessToday } from "@/lib/date";
-import { BTN, BTN_GHOST, BTN_PRIMARY, BTN_SM, BTN_WRAPS, CARD, EMPTY, HINT, ICON_BTN, ICON_BTN_GHOST, LINK, PAGE_TITLE } from "@/styles/ui";
+import { BTN, BTN_GHOST, BTN_PRIMARY, BTN_SM, BTN_WRAPS, CARD, EMPTY, HINT, ICON_BTN, ICON_BTN_GHOST, LINK, LINK_FOCUS, PAGE_TITLE } from "@/styles/ui";
 
 // --- Props ---
 
@@ -190,7 +190,7 @@ const TRIANGLE_TONES = {
 
 // A cell that leads somewhere is a link (LINK) - unless a conditional-format rule colours it: then
 // its own colour (an inline style) shows, which LINK's "!" colour would beat.
-const cellLinkClass = (color: string | undefined) => (color ? "hover:!underline" : LINK);
+const cellLinkClass = (color: string | undefined) => (color ? `hover:!underline ${LINK_FOCUS}` : LINK);
 
 export const ShipmentsTable = ({
   shipments,
@@ -807,8 +807,9 @@ export const ShipmentsTable = ({
         // An invoiced shipment keeps the offer it was invoiced from (the server refuses a change too).
         if (col.key === "salesNumber" && salesReferenceLocked(record.invoicingStatus)) {
           return (
-            <span className="text-slate-700" style={textStyle} title={SALES_REFERENCE_LOCKED_HINT}>
-              {val}
+            // An empty one too, across the cell: it says why nothing can be typed there.
+            <span className={`block ${val ? "text-slate-700" : EMPTY}`} style={val ? textStyle : undefined} title={SALES_REFERENCE_LOCKED_HINT}>
+              {val || "\u2014"}
             </span>
           );
         }
@@ -1473,7 +1474,6 @@ export const ShipmentsTable = ({
         <CancelReasonDialog
           shipmentId={cancelling.shipment.id}
           jobNumber={cancelling.shipment.jobNumber}
-          initial={cancelling.shipment.cancelReason}
           onClose={() => setCancelling(null)}
           onConfirm={(reason) => {
             // The status with its reason, in one write (the status's automations run as for any change).

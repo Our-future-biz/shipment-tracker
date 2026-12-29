@@ -194,9 +194,9 @@ describe("stamp confirmation (gate job and floor mode)", () => {
   });
   it("words the confirmation as the gate job always did", () => {
     expect(stampConfirmText(inbound, "gateIn", "Gate-in")).toBe(
-      "Stamp the Gate-in on WCZ2026000001? The stamp cannot be taken back and sets the linked shipment's received date (if any).",
+      "Stamp the Gate-in on WCZ2026000001? Only a manager can void the stamp afterwards. It sets the linked shipment's received date (if any).",
     );
-    expect(stampConfirmText({ ...inbound, gateIn: T }, "expReceipt", "Receipt")).toBe("Stamp the Receipt on WCZ2026000001? The stamp cannot be taken back.");
+    expect(stampConfirmText({ ...inbound, gateIn: T }, "expReceipt", "Receipt")).toBe("Stamp the Receipt on WCZ2026000001? Only a manager can void the stamp afterwards.");
     // The WH release says the same on the computer and the phone (WC-0582).
     expect(releaseConfirmText(inbound, "WH release")).toMatch(/ Who takes the cargo is kept on the record with the release\.$/);
   });
@@ -209,7 +209,7 @@ describe("stamp confirmation (gate job and floor mode)", () => {
     // Domestic cargo leaves on its OUT leg only — never the grid's plate of the truck that brought it.
     expect(releaseTruckWarning({ ...inbound, handling: "Domestic", transportLegs: [], plate: "1AB 2345", driver: "Jan" })).toMatch(/no plate and no driver/);
     expect(stampConfirmText({ ...outbound, transportLegs: leg("", "") }, "impRelease", "WH release")).toBe(
-      "Stamp the WH release on WCZ2026000001? The stamp cannot be taken back and sets the linked shipment's released date and plate (if any). The outgoing truck has no plate and no driver's name yet — check the truck before you release.",
+      "Stamp the WH release on WCZ2026000001? Only a manager can void the stamp afterwards. It sets the linked shipment's released date and plate (if any). The outgoing truck has no plate and no driver's name yet — check the truck before you release.",
     );
     expect(stampConfirmText({ ...outbound, transportLegs: leg("", "") }, "gateIn", TERMS.gateInTruck)).not.toMatch(/outgoing truck/);
   });

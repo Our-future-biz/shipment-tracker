@@ -69,7 +69,7 @@ export const TD = "px-2 py-2 align-middle text-[13px] text-slate-700 border-b bo
 export const TD_TOTAL = "px-2 py-2 text-[13px] font-semibold text-slate-900 border-t-2 border-slate-200";
 
 /** A link reached by the keyboard shows a ring, as buttons do (COL-2621): the page's own outline is off. */
-const LINK_FOCUS = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";
+export const LINK_FOCUS = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1";
 /** A text link: indigo, underlined on hover ("!" beats antd's own <a> colour). */
 export const LINK = `!text-indigo-600 hover:!text-indigo-700 hover:!underline ${LINK_FOCUS}`;
 /** A link whose colour may come from data (a conditional-format colour on its cell): LINK without the "!". */

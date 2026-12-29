@@ -14,6 +14,7 @@ import {
   recordableKinds,
   recordRefusal,
   ticksFromChanges,
+  ticksOfEvent,
   unticksFromChanges,
   TICK_EVENTS,
   TRACKING_KINDS,
@@ -184,6 +185,20 @@ describe("the ticks a change makes true", () => {
     expect(unticksFromChanges({ invoicingStatus: "Invoiced" }, { invoicingStatus: "Not Invoiced" })).toEqual(["imp_billed", "exp_billed"]);
     expect(unticksFromChanges({ invoicingStatus: "Invoiced" }, { status: "Billing [IMP]" })).toEqual([]);
     expect(unticksFromChanges({ invoicingStatus: "Not Invoiced" }, { invoicingStatus: "Not Invoiced" })).toEqual([]);
+  });
+
+  it("ticks Cargo shipped on a new departure of an import, not on a Trucking job", () => {
+    expect(ticksFromChanges({ tradeDirection: "Import" }, { actualDeparture: "2026-11-01" }, "Import")).toEqual(["imp_cargo_shipped"]);
+    expect(ticksFromChanges({ tradeDirection: "Export" }, { actualDeparture: "2026-11-01" }, "Export")).toEqual([]);
+    expect(ticksFromChanges({ tradeDirection: "Domestic", department: "Road Department" }, { actualDeparture: "2026-11-01" }, "Domestic")).toEqual([]);
+  });
+
+  it("ticks the task a recorded event stands for, on the job's own side, not for one container of it", () => {
+    expect(ticksOfEvent("cargo_ready", { tradeDirection: "Import" })).toEqual(["imp_cargo_readiness"]);
+    expect(ticksOfEvent("cargo_ready", { tradeDirection: "Export" })).toEqual(["exp_cargo_readiness"]);
+    expect(ticksOfEvent("departed", { tradeDirection: "Export" })).toEqual([]);
+    expect(ticksOfEvent("terminal_out", { tradeDirection: "Import" }, "MSCU1234566")).toEqual([]);
+    expect(ticksOfEvent("cargo_ready", { tradeDirection: "Domestic", department: "Road Department" })).toEqual([]);
   });
 
   it("ticks Delivered on a new delivery date; an export has no such task", () => {

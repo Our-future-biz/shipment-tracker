@@ -14,6 +14,7 @@ import {
   CUSTOMS_CLEARED,
   EXCEPTIONS_CLOSED_BY,
   TICK_EVENTS,
+  ticksOfEvent,
   TRACKING_KINDS,
   TRUCKING_STAMP_KINDS,
   customsAfterStrike,
@@ -270,7 +271,8 @@ class TrackingService {
       }
       const closes = EXCEPTIONS_CLOSED_BY[kind];
       if (closes) await shipmentTrackingEventRepository.resolveOpen(shipmentId, companyId, closes, actor.userID, tx);
-      if (input.taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, input.taskKey, true, actor.userID, tx);
+      const ticks = new Set([...(input.taskKey ? [input.taskKey] : []), ...ticksOfEvent(kind, shipment, details.containerNumber)]);
+      for (const taskKey of ticks) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, actor.userID, tx);
       return stored;
     });
     // Told once: the same exception sent again is the one already in the chat.
@@ -561,6 +563,11 @@ class TrackingService {
     }
     const customsKept = event.kind === "customs_released" && (await this.takeCustomsBack(shipment, event, actor));
     await shipmentTrackingEventRepository.softDeleteForCompany(event.id, actor.companyID);
+    // Its tick goes with it once no such event is left; one that sets a field is taken back with the field (unticksFromChanges).
+    const ticks = event.effectField ? [] : ticksOfEvent(event.kind, shipment);
+    if (ticks.length > 0 && (await shipmentTrackingEventRepository.ofKinds([shipmentId], actor.companyID, [event.kind])).length === 0) {
+      for (const taskKey of ticks) await shipmentTaskRepository.reopen(shipmentId, actor.companyID, taskKey);
+    }
     await shipmentAuditRepository.create({
       companyId: actor.companyID,
       shipmentId,

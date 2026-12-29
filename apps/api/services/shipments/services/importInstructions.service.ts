@@ -3,6 +3,7 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { appUrl } from "../../../lib/appUrl";
 import { userEmailOf } from "../../../lib/companyUsers";
+import { userRefs } from "../../../lib/userNames";
 import { businessDay, businessTime } from "../../../lib/businessDate";
 import { countryName } from "../../../lib/geo/format";
 import { isUuid } from "../../../lib/uuid";
@@ -164,7 +165,7 @@ class ImportInstructionsService {
     const pdf = await importInstructionsPdf(sent, {
       reference: shipment.jobNumber,
       confirmedAt: confirmedText(row.submittedAt ?? now),
-      approvedBy: by,
+      approvedBy: (await userRefs([actor.userID])).get(actor.userID)?.name || by,
       changes: changedAnswers(sent, answers),
     });
     // The decision, the fields and the PDF are one: whatever fails, the form waits on and the shipment is as it was.

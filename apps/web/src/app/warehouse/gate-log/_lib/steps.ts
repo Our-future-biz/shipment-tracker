@@ -398,11 +398,15 @@ export function releaseTruckWarning(m: StampFields): string {
   return `The outgoing truck has ${missing} yet — check the truck before you release.`;
 }
 
-/** The confirmation text of a stamp: stamps are final, and some set the linked shipment's dates. */
+/** What a stamp does besides, at the end of its confirmation: who can still take it back, and what it sets on the linked shipment. */
+export const stampAfterText = (sets?: string | null): string =>
+  `Only a manager can void the stamp afterwards.${sets ? ` It sets the linked shipment's ${sets} (if any).` : ""}`;
+
+/** The confirmation text of a stamp. */
 export function stampConfirmText(m: StampFields & { gateRef: string }, kind: StepKind, label: string): string {
   const back = writesBack(m, kind);
   const truck = kind === "impRelease" ? releaseTruckWarning(m) : "";
-  return `Stamp the ${label} on ${m.gateRef}? The stamp cannot be taken back${back ? ` and sets the linked shipment's ${back} (if any)` : ""}.${truck ? ` ${truck}` : ""}`;
+  return `Stamp the ${label} on ${m.gateRef}? ${stampAfterText(back)}${truck ? ` ${truck}` : ""}`;
 }
 
 /** The WH release's confirmation, the same on the computer and the phone (WC-0582): it asks who takes the cargo. */

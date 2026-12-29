@@ -19,8 +19,9 @@ describe("changesTaxDate", () => {
 
   it("is set off by a direction switch that changes which date is the tax date", () => {
     expect(changesTaxDate(imp, { tradeDirection: "Export" })).toBe(true);
-    // both dates blank: switching moves nothing
-    expect(changesTaxDate({ tradeDirection: "Import" }, { tradeDirection: "Export" })).toBe(false);
+    // Both dates blank too: the job was invoiced by its ETA, and would be taxed by its departure instead.
+    expect(changesTaxDate({ tradeDirection: "Import" }, { tradeDirection: "Export" })).toBe(true);
+    expect(changesTaxDate({ tradeDirection: "" }, { tradeDirection: "Import" })).toBe(false);
   });
 
   it("ignores writes that leave the dates as they are", () => {

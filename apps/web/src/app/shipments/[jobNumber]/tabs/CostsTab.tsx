@@ -24,6 +24,7 @@ import { basisWords, locksAt, noRateDate } from "./costsRows";
 import { masterJobTagOf } from "./masterJobTag";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { uuid } from "@/lib/uuid";
+import { doubleClickGuard } from "@/lib/swallowSecondClick";
 import { StoredTextInput } from "./StoredTextInput";
 import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
@@ -180,7 +181,7 @@ const ADD_FIRST_BTN = `${LINK} text-[13px] font-semibold border-0 bg-transparent
 const REPORT_NUM = `${TD} text-right tabular-nums whitespace-nowrap`;
 
 interface HeadBtnProps {
-  onClick: () => void;
+  onClick: (e: React.MouseEvent) => void;
   disabled?: boolean;
   title?: string;
   /** A fuller name than the words on the button, where two cards have the same words (Undo). */
@@ -603,10 +604,14 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   };
 
   /** Add buying cost / Add selling cost, one at a time; a refusal is said by the mutation's onError. */
-  const addBuyRow = () => {
+  const [secondBuyClick] = useState(doubleClickGuard);
+  const [secondSellClick] = useState(doubleClickGuard);
+  const addBuyRow = (e: React.MouseEvent) => {
+    if (secondBuyClick(e)) return;
     oneAtATime(() => addBuy.mutateAsync()).catch(() => undefined);
   };
-  const addSellRow = () => {
+  const addSellRow = (e: React.MouseEvent) => {
+    if (secondSellClick(e)) return;
     oneAtATime(() => addSell.mutateAsync({})).catch(() => undefined);
   };
 
@@ -881,7 +886,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
         <span className="text-amber-700 cursor-help">—</span>
       </Tooltip>
     ) : (
-      money(total)
+      <span className="block truncate" title={money(total)}>{money(total)}</span>
     );
   // Only the side the row counts needs its rate: its real cost once its amount is filled in, else its estimate.
   const buyRowTotal = (r: BuyingRow) => rowTotal(t.buyRowTotals[r.id], realCounts(r) ? r.realCurrency : r.estCurrency);
@@ -1147,6 +1152,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         }`}
                         title={
                           [
+                            // An amount longer than its box is read in full on hover.
+                            r.realAmount.length > 12 ? amountInBox(r.realAmount) : "",
                             t.buyRowOver[r.id] ? "Real Cost is higher than Estimated" : t.buyRowUnder[r.id] ? "Real Cost is lower than Estimated" : "",
                             realCostLocked ? rowTitle : "",
                           ].filter(Boolean).join(". ") || undefined
@@ -1287,7 +1294,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   curFirst={billed}
                   amount={
                     <td className={FOOT}>
-                      {t.hasReal ? money(t.realStrictTotal) : <span className={EMPTY}>—</span>}
+                      {t.hasReal ? <span className="block truncate" title={money(t.realStrictTotal)}>{money(t.realStrictTotal)}</span> : <span className={EMPTY}>—</span>}
                     </td>
                   }
                   cur={<td className={FOOT_UNIT}>{t.hasReal ? billingCur : ""}</td>}

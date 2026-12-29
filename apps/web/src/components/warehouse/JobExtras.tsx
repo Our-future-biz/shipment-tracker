@@ -129,7 +129,7 @@ export function SentMarks({ ownerId, messageApi }: { ownerId: string; messageApi
   };
 
   return (
-    <Card title="Sent to suppliers and customers" bodyClassName="px-4 py-1">
+    <Card title="Sent to suppliers and customers" wrapHeader bodyClassName="px-4 py-1">
       {/* One row per document: what it is, sent or not (with its note), and Mark as sent while it is not */}
       <ul className="m-0 p-0 list-none">
         {SENT_MARKS.map((mark, i) => {

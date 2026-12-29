@@ -28,7 +28,7 @@ import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChan
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo, repeatedContainerNumber } from "../lib/cargoProjection";
-import { CANCELLED_RELEASE, CANCELLED_STATUS, actionStamp, actualDayRefusal, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, cfsFollowingHub, exportBolDefaults, exportHouseBolDefault, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
+import { CANCELLED_RELEASE, CANCELLED_STATUS, CANCEL_REASON_EMPTIED, emptiesCancelReason, listedName, actionStamp, actualDayRefusal, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, cfsFollowingHub, exportBolDefaults, exportHouseBolDefault, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
@@ -691,9 +691,17 @@ function sanitizeTypedFields<T extends BlankablePriority>(
  * A status of another direction is refused, but not where this write sets the direction: it then moves to the new side (update, create).
  */
 function assertListedChoices(
-  data: { status?: string | null; freightMode?: string | null; invoicingStatus?: string | null; tradeDirection?: string | null },
-  existing?: Pick<ShipmentRecord, "status" | "freightMode" | "invoicingStatus" | "tradeDirection">,
+  data: { status?: string | null; freightMode?: string | null; invoicingStatus?: string | null; tradeDirection?: string | null; serviceName?: string | null },
+  existing?: Pick<ShipmentRecord, "status" | "freightMode" | "invoicingStatus" | "tradeDirection" | "serviceName">,
 ): void {
+  // The direction first: a status is judged by it below.
+  for (const field of ["tradeDirection", "serviceName"] as const) {
+    const sent = data[field];
+    if (typeof sent !== "string") continue;
+    const choice = listedName(field, sent, existing?.[field]);
+    if ("refusal" in choice) throw APIError.invalidArgument(choice.refusal);
+    data[field] = choice.value;
+  }
   const keptDirection = existing && (data.tradeDirection === undefined || data.tradeDirection === existing.tradeDirection) ? existing.tradeDirection : undefined;
   for (const field of ["status", "freightMode", "invoicingStatus"] as const) {
     const sent = data[field];
@@ -727,10 +735,11 @@ function assertBlDates(data: Record<string, unknown>, existing?: Partial<Record<
  * anything else is asked; the reason is stored trimmed. `existing`: the job as it is, none for a
  * job being created - which, created already Cancelled Shipment, needs a reason as well.
  */
-function assertCancelReason(data: Record<string, unknown>, existing?: Pick<ShipmentRecord, "status">): void {
+function assertCancelReason(data: Record<string, unknown>, existing?: Pick<ShipmentRecord, "status" | "cancelReason">): void {
   if (typeof data.cancelReason === "string") {
     data.cancelReason = data.cancelReason.trim();
     assertMaxChars(data.cancelReason as string, 1000, "The reason");
+    if (emptiesCancelReason(existing, data.status as string | null | undefined, data.cancelReason)) throw APIError.invalidArgument(CANCEL_REASON_EMPTIED);
   }
   if (!("status" in data)) return;
   const refusal = cancelReasonRefusal(existing?.status ?? "", data.status as string | null | undefined, data.cancelReason);

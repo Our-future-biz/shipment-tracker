@@ -276,7 +276,7 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
         <Select
           aria-label="Who collects the cargo"
           size="small"
-          className="!w-[280px]"
+          className="w-[280px] max-w-full"
           value={byTrip ? "us" : collection}
           options={COLLECTION_OPTIONS}
           disabled={byTrip || isSaving}
@@ -308,49 +308,51 @@ function PickupSection({ ownerId, messageApi, reference }: { ownerId: string; me
           onKeepMine={() => setDraft((d) => d && { ...d, base: stored.ownRows })}
         />
       )}
-      <table className="w-full border-collapse text-[13px]">
-        <thead>
-          <tr>
-            {["PIN", "Haulier", "License Plate", "Driver", ""].map((h) => (
-              <th key={h} className={TH}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {tripRows.map((row, idx) => (
-            <tr key={`trip-${idx}`} className="border-b border-slate-100 bg-indigo-50/40">
-              <td className={`p-0.5 px-1.5 ${REF} text-indigo-600`}>{pin ?? ""}</td>
-              {["haulier", "licensePlate", "driver"].map((f) => {
-                const v = typeof row[f] === "string" ? (row[f] as string) : "";
-                return (
-                  <td key={f} className="p-0.5">
-                    <span className={`block px-1.5 py-1 ${v ? "text-slate-900" : EMPTY}`}>{v || "—"}</span>
-                  </td>
-                );
-              })}
-              <td className="p-0.5 px-1.5">
-                <TripMarker x={row} />
-              </td>
-            </tr>
-          ))}
-          {rows.map((row, idx) => (
-            <tr key={rowKeys.keys[idx]} className="border-b border-slate-100">
-              {/* The PIN belongs to the pick-up, so every row carries it. */}
-              <td className={`p-0.5 px-1.5 ${REF} text-indigo-600`}>{pin ?? ""}</td>
-              {(["haulier", "licensePlate", "driver"] as const).map((f) => (
-                <td key={f} className="p-0.5">
-                  <Input size="small" value={row[f] || ""} onChange={(e) => update(idx, f, e.target.value)} aria-label={`${FIELD_NAMES[f]} of row ${idx + 1}`} />
-                </td>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[460px] border-collapse text-[13px]">
+          <thead>
+            <tr>
+              {["PIN", "Haulier", "License Plate", "Driver", ""].map((h) => (
+                <th key={h} className={TH}>{h}</th>
               ))}
-              <td className="p-0.5">
-                {(rows.length > 1 || tripRows.length > 0) && (
-                  <Button type="text" size="small" danger icon={<DeleteOutlined className="text-[11px]" />} aria-label={`Delete row ${idx + 1}`} onClick={() => deleteRow(idx)} />
-                )}
-              </td>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {tripRows.map((row, idx) => (
+              <tr key={`trip-${idx}`} className="border-b border-slate-100 bg-indigo-50/40">
+                <td className={`p-0.5 px-1.5 ${REF} text-indigo-600`}>{pin ?? ""}</td>
+                {["haulier", "licensePlate", "driver"].map((f) => {
+                  const v = typeof row[f] === "string" ? (row[f] as string) : "";
+                  return (
+                    <td key={f} className="p-0.5">
+                      <span className={`block px-1.5 py-1 ${v ? "text-slate-900" : EMPTY}`}>{v || "—"}</span>
+                    </td>
+                  );
+                })}
+                <td className="p-0.5 px-1.5">
+                  <TripMarker x={row} />
+                </td>
+              </tr>
+            ))}
+            {rows.map((row, idx) => (
+              <tr key={rowKeys.keys[idx]} className="border-b border-slate-100">
+                {/* The PIN belongs to the pick-up, so every row carries it. */}
+                <td className={`p-0.5 px-1.5 ${REF} text-indigo-600`}>{pin ?? ""}</td>
+                {(["haulier", "licensePlate", "driver"] as const).map((f) => (
+                  <td key={f} className="p-0.5">
+                    <Input size="small" value={row[f] || ""} onChange={(e) => update(idx, f, e.target.value)} aria-label={`${FIELD_NAMES[f]} of row ${idx + 1}`} />
+                  </td>
+                ))}
+                <td className="p-0.5">
+                  {(rows.length > 1 || tripRows.length > 0) && (
+                    <Button type="text" size="small" danger icon={<DeleteOutlined className="text-[11px]" />} aria-label={`Delete row ${idx + 1}`} onClick={() => deleteRow(idx)} />
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

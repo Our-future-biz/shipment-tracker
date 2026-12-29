@@ -8,7 +8,7 @@ import type { ShipmentAttachmentRecord } from "../schemas/shipmentAttachment.sch
 import { attachmentBucket } from "../storage/attachmentBucket";
 import { DOCUMENT_DELETED_FIELD, DOCUMENT_REVIEW_FIELD, documentName, reviewLine, verdictWords } from "../lib/documentHistory";
 import { APPROVED_DOCUMENT_REFUSAL, canManageDocuments, documentReviewRefusal, ownUploadApprovalRefusal } from "../lib/documentRules";
-import { documentTypeLabel, isReviewedDocumentType } from "../lib/requiredDocuments";
+import { documentTypeLabel, documentTypeRefusal, isReviewedDocumentType } from "../lib/requiredDocuments";
 import { selfClosedComment } from "../lib/selfClosed";
 import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
 import { userNames } from "../../../lib/userNames";
@@ -104,6 +104,8 @@ class AttachmentService {
     // Every document comes with its file: a row without one would list a document nobody can open.
     const bytes = Buffer.from(file.contentBase64, "base64");
     if (bytes.length === 0) throw APIError.invalidArgument("The file is empty");
+    const unknown = documentTypeRefusal(file.documentType);
+    if (unknown) throw APIError.invalidArgument(unknown);
     const storageKey = `${shipmentId}/${randomUUID()}`;
     await attachmentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     try {
@@ -255,6 +257,9 @@ class AttachmentService {
     const guarded = role !== undefined && !canManageDocuments(role);
     const seen = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId);
     if (!seen) throw APIError.notFound("Attachment not found");
+    // A type kept from before the list is no change when it is sent back.
+    const unknown = documentType === seen.documentType ? null : documentTypeRefusal(documentType);
+    if (unknown) throw APIError.invalidArgument(unknown);
     const names = await namesOf(seen);
     const outcome = await documentTurn(shipmentId, companyId, userId, async (tx, note) => {
       const current = await shipmentAttachmentRepository.getForShipment(id, shipmentId, companyId, tx);

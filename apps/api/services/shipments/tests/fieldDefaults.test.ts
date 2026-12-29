@@ -8,7 +8,9 @@ import {
   exportHouseBolDefault,
   freightModeOf,
   isCreditApproval,
+  emptiesCancelReason,
   listedChoice,
+  listedName,
   numberFieldsRefusal,
   startingStateDefaults,
 } from "../lib/fieldDefaults";
@@ -209,6 +211,33 @@ describe("cfsDefault", () => {
 });
 
 // Testers: a PATCH of a shipment or a master job took any Status or Freight Mode text; a POST with Total Weight "" answered 500.
+describe("listedName", () => {
+  it("holds a new Trade Direction and Service Name to the lists, in their spelling", () => {
+    expect(listedName("tradeDirection", "import", "Export")).toEqual({ value: "Import" });
+    expect(listedName("tradeDirection", "Sideways", "Export")).toEqual({ refusal: "Trade Direction must be one of Import, Export, Domestic" });
+    expect(listedName("serviceName", "isha", "")).toEqual({ value: "ISHA" });
+    expect(listedName("serviceName", "Anything", "ISHA")).toEqual({ refusal: "Service Name must be one of ISHA, Domestic" });
+  });
+
+  it("empties a Service Name, not a Trade Direction the job has; one kept from before stays", () => {
+    expect(listedName("serviceName", "", "ISHA")).toEqual({ value: "" });
+    expect(listedName("tradeDirection", " ", "Import")).toEqual({ refusal: "The Trade Direction can't be left empty" });
+    expect(listedName("tradeDirection", "", "")).toEqual({ value: "" });
+    expect(listedName("serviceName", "Old Express", "Old Express")).toEqual({ value: "Old Express" });
+  });
+});
+
+describe("emptiesCancelReason", () => {
+  const cancelled = { status: "Cancelled Shipment", cancelReason: "Order cancelled" };
+  it("is a cancelled job's reason emptied, unless the job is taken back in the same save", () => {
+    expect(emptiesCancelReason(cancelled, undefined, "")).toBe(true);
+    expect(emptiesCancelReason(cancelled, "Billing [IMP]", "")).toBe(false);
+    expect(emptiesCancelReason(cancelled, undefined, "Another")).toBe(false);
+    expect(emptiesCancelReason({ ...cancelled, cancelReason: "" }, undefined, "")).toBe(false);
+    expect(emptiesCancelReason({ ...cancelled, status: "Billing [IMP]" }, undefined, "")).toBe(false);
+  });
+});
+
 describe("listedChoice", () => {
   it("holds the Invoicing Status to its two values, stored in their spelling", () => {
     expect(listedChoice("invoicingStatus", "invoiced", "Not Invoiced")).toEqual({ value: "Invoiced" });

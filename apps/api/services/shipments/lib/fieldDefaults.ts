@@ -166,6 +166,12 @@ export const CANCEL_REASON_REFUSAL = "Say why the shipment is cancelled";
 export const isCancelling = (statusBefore: string | null | undefined, statusAfter: string | null | undefined): boolean =>
   (statusAfter ?? "").trim() === CANCELLED_STATUS && (statusBefore ?? "").trim() !== CANCELLED_STATUS;
 
+export const CANCEL_REASON_EMPTIED = "The reason can't be left empty while the shipment is cancelled";
+
+/** Whether this write empties the reason of a job that is cancelled and stays so. */
+export const emptiesCancelReason = (existing: { status: string; cancelReason: string | null } | undefined, statusAfter: string | null | undefined, reasonSent: unknown): boolean =>
+  !!existing?.cancelReason?.trim() && reasonSent === "" && existing.status.trim() === CANCELLED_STATUS && (statusAfter ?? existing.status).trim() === CANCELLED_STATUS;
+
 /** Why this write may not set the status, or null when it may: one that cancels a job that was not cancelled needs a reason in the same write. */
 export function cancelReasonRefusal(statusBefore: string | null | undefined, statusAfter: string | null | undefined, reasonSent: unknown): string | null {
   return isCancelling(statusBefore, statusAfter) && !(typeof reasonSent === "string" && reasonSent.trim()) ? CANCEL_REASON_REFUSAL : null;
@@ -244,6 +250,23 @@ export function freightModeOf(sent: string): string | null {
   const word = /^(sea|ocean|air|rail|road)\b/i.exec(t)?.[1]?.toLowerCase();
   if (!word) return null;
   return word === "ocean" || word === "sea" ? "Sea Freight" : `${word[0]!.toUpperCase()}${word.slice(1)} Freight`;
+}
+
+/** The Trade Directions and the Service Names (the web's lists). */
+export const TRADE_DIRECTIONS: readonly string[] = ["Import", "Export", "Domestic"];
+export const SERVICE_NAMES: readonly string[] = ["ISHA", "Domestic"];
+
+/**
+ * A person's write of a Trade Direction or a Service Name, held to the lists as listedChoice holds the others. A Service
+ * Name can be emptied; a Trade Direction can't, once the job has one: its statuses, tasks and tax date go by it.
+ */
+export function listedName(field: "tradeDirection" | "serviceName", sent: string, stored: string | null | undefined): { value: string } | { refusal: string } {
+  const [name, was] = [sent.trim(), (stored ?? "").trim()];
+  if (name === was) return { value: sent };
+  const [label, list] = field === "tradeDirection" ? ["Trade Direction", TRADE_DIRECTIONS] : ["Service Name", SERVICE_NAMES];
+  if (!name) return field === "tradeDirection" && was ? { refusal: "The Trade Direction can't be left empty" } : { value: "" };
+  const listed = list.find((v) => v.toLowerCase() === name.toLowerCase());
+  return listed ? { value: listed } : { refusal: `${label} must be one of ${list.join(", ")}` };
 }
 
 /**

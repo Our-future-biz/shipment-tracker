@@ -85,7 +85,8 @@ export function ShipmentFacts({ shipment }: { shipment: ShipmentItem }) {
       </Fact>
       <Fact label="Shipment Status">
         {status ? (
-          <StatusBadge status={status} className="max-w-full truncate" />
+          // A block, not the pill's own flex box, which cuts a long status without the "…".
+          <StatusBadge status={status} className="max-w-full truncate !inline-block" />
         ) : (
           dash
         )}

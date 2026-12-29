@@ -1,9 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isSecondClick, swallowSecondClick } from "./swallowSecondClick";
+import { doubleClickGuard, isSecondClick, swallowSecondClick } from "./swallowSecondClick";
 
 afterEach(() => vi.useRealTimers());
 
 const click = (detail: number) => Object.assign(new Event("click", { cancelable: true }), { detail });
+
+describe("a button that adds a line on every click (SH31-1911)", () => {
+  it("adds one line for a double-click and two for two clicks apart", () => {
+    const second = doubleClickGuard();
+    expect([second({ detail: 1, timeStamp: 1000 }), second({ detail: 1, timeStamp: 1100 }), second({ detail: 1, timeStamp: 1600 })]).toEqual([false, true, false]);
+  });
+
+  it("lets every press of a key through", () => {
+    const second = doubleClickGuard();
+    expect([second({ detail: 0, timeStamp: 1000 }), second({ detail: 0, timeStamp: 1050 })]).toEqual([false, false]);
+  });
+});
 
 describe("a click beside a dialog the first click of a double-click opened (C-nove 3)", () => {
   it("is the second one by the browser's count, or by coming right after the dialog opened", () => {

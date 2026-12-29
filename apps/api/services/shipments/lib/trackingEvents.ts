@@ -276,6 +276,16 @@ export const TICK_EVENTS: Readonly<Record<string, TrackingKind>> = {
   imp_delivered: "delivered",
 };
 
+/**
+ * The checklist ticks of the job's direction that a recorded event makes true. An event of one container says nothing of
+ * the others, and a Trucking job's ticks are plain ones (plainTickRefusal): neither ticks anything.
+ */
+export function ticksOfEvent(kind: TrackingKind, shipment: { tradeDirection: string; department?: string | null }, containerNumber = ""): string[] {
+  if (containerNumber || isTruckingJob(shipment)) return [];
+  const side = shipment.tradeDirection.trim().toLowerCase() === "export" ? "exp_" : "imp_";
+  return Object.keys(TICK_EVENTS).filter((key) => TICK_EVENTS[key] === kind && key.startsWith(side));
+}
+
 /** The ticks the app writes itself, with what writes them (ticksFromChanges). */
 export const SELF_TICKS: Readonly<Record<string, string>> = {
   imp_billed: "Billed ticks itself when the job is invoiced",
@@ -374,6 +384,8 @@ export function ticksFromChanges(before: Record<string, unknown>, changes: Recor
   const out: string[] = [];
   if (changes.invoicingStatus === "Invoiced" && before.invoicingStatus !== "Invoiced") out.push(isExport ? "exp_billed" : "imp_billed");
   if (filled(changes.actualDeliveryDate) && changes.actualDeliveryDate !== before.actualDeliveryDate && !isExport) out.push("imp_delivered");
+  const trucking = isTruckingJob({ ...before, ...changes } as unknown as JobMode);
+  if (filled(changes.actualDeparture) && changes.actualDeparture !== before.actualDeparture && !isExport && !trucking) out.push("imp_cargo_shipped");
   return out;
 }
 

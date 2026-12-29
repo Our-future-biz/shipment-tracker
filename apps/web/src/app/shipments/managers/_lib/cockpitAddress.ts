@@ -188,9 +188,10 @@ const MASTER_JOB_TAB = "shipments";
  * Where a row leads. A job: its shipment (the page is addressed by the shipment's id), on the tab
  * its first signal belongs to. A Master Job: its page, opened inside Master Jobs by its id.
  */
-export function rowHref(row: Pick<OpsCockpitRow, "id" | "area"> & { kind?: OpsCockpitRow["kind"] }): string {
+export function rowHref(row: Pick<OpsCockpitRow, "id" | "area"> & Partial<Pick<OpsCockpitRow, "kind" | "tags">>): string {
   if (row.kind === "masterJob") return `/master-jobs?${new URLSearchParams({ open: row.id, tab: MASTER_JOB_TAB })}`;
   // A value the page does not know (a newer server) opens the shipment where it always opens.
-  const tab = AREA_TAB[row.area] ?? null;
+  // A claim is worked on in a tab of its own, which the areas do not name.
+  const tab = row.tags?.[0]?.kind === "claim" ? "claim" : (AREA_TAB[row.area] ?? null);
   return `/shipments/${encodeURIComponent(row.id)}${tab ? `?tab=${tab}` : ""}`;
 }

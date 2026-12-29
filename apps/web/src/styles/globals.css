@@ -78,6 +78,12 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+  /* No grey on the rest of a printed page. */
+  @media print {
+    body {
+      background-color: #fff;
+    }
+  }
 }
 
 /* Ant Design Table fixed columns need opaque background. The colour only: a cell's own tint is a
@@ -95,15 +101,20 @@
 
 /* OBL rows: force the text color (red) across every cell and inner element, without
    touching cell backgrounds — so the per-column conditional coloring keeps working. */
-.ant-table-tbody > tr.cf-row-fg > td.ant-table-cell,
-.ant-table-tbody > tr.cf-row-fg > td.ant-table-cell * {
-  color: var(--cf-row-fg) !important;
+/* In the base layer: of two "!important" colours the earlier layer's wins, so a link's own (LINK) gives way too. */
+@layer base {
+  .ant-table-tbody > tr.cf-row-fg > td.ant-table-cell,
+  .ant-table-tbody > tr.cf-row-fg > td.ant-table-cell * {
+    color: var(--cf-row-fg) !important;
+  }
 }
 /* …except a value whose colour is its meaning (Invoicing's Lines Invoiced: green done, red not; the
    Shipments list's deadline triangle: grey, amber or red), with what is inside it (an icon's svg). */
-.ant-table-tbody > tr.cf-row-fg > td.ant-table-cell .cf-own-color.cf-own-color,
-.ant-table-tbody > tr.cf-row-fg > td.ant-table-cell .cf-own-color.cf-own-color * {
-  color: var(--cf-own-color) !important;
+@layer base {
+  .ant-table-tbody > tr.cf-row-fg > td.ant-table-cell .cf-own-color.cf-own-color,
+  .ant-table-tbody > tr.cf-row-fg > td.ant-table-cell .cf-own-color.cf-own-color * {
+    color: var(--cf-own-color) !important;
+  }
 }
 
 /* Every antd table's head as a plain table's (TH in styles/ui.ts): small bold caps in black on

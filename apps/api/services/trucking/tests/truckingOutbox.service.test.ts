@@ -19,7 +19,7 @@ vi.mock("~encore/clients", () => ({
     _internalTruckingQuoteLinesReplaced: vi.fn(async () => ({ written: 1 })),
   },
   invoicing: { _internalInvoicingTruckingLines: vi.fn() },
-  auth: { userLookup: vi.fn() },
+  auth: { userLookup: vi.fn(), _internalServiceUser: vi.fn() },
 }));
 vi.mock("../db/db", () => ({ db: {} }));
 vi.mock("../repositories/truckingOutbox.repository", () => ({ truckingOutboxRepository: {} }));
@@ -170,9 +170,14 @@ describe("outbox delivery", () => {
     );
   });
 
-  it("refuses for good when the acting user is gone", async () => {
-    vi.mocked(auth.userLookup).mockResolvedValue({ users: [] } as never);
-    await expect(sendRow(row("billing", {}))).rejects.toMatchObject({ code: "permission_denied" });
+  it("goes as the company's service identity when the acting user is gone", async () => {
+    vi.mocked(auth._internalServiceUser).mockResolvedValue({ userId: "sys" });
+    vi.mocked(auth.userLookup).mockImplementation((async ({ ids }: { ids: string[] }) => ({ users: ids.includes("sys") ? [{ id: "sys", name: "Trucking (system)", role: "user" }] : [] })) as never);
+    await sendRow(row("delivered", { actualDeliveryDate: "2026-10-16" }));
+    expect(shipments.shipmentUpdate).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: S, actualDeliveryDate: "2026-10-16" }), { authData: { userID: "sys", companyID: C, role: "user", appWrite: true } });
+  });
+
+  it("says why a refused update was not sent", () => {
     expect(outboxErrorText({ code: "permission_denied" })).toBe("The user who made the change may no longer change this job");
   });
 });

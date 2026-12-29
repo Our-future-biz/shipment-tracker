@@ -9,7 +9,7 @@ import { CustomerHoverCard } from "@/components/CustomerHoverCard";
 import { KeepTyped } from "@/components/KeepTyped";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { EMPTY, LINK } from "@/styles/ui";
+import { EMPTY, LINK, LINK_FOCUS } from "@/styles/ui";
 import { useToast } from "@/lib/toast";
 import { companyOptions, lookUpParty, partyChanged, refusedCustomerMessage, tabOut, unlinkedNameMessage, type PartySeen } from "./partyCommit";
 
@@ -162,7 +162,7 @@ export function CustomerCell({ name, customerId, textStyle, onChange, locked = f
   }
 
   // A conditional-format colour (textStyle) shows instead of the link's own, which "!" would beat.
-  const linkClass = `${textStyle?.color ? "hover:!underline" : LINK} font-medium`;
+  const linkClass = `${textStyle?.color ? `hover:!underline ${LINK_FOCUS}` : LINK} font-medium`;
   return (
     <span
       className={`rounded px-1 -mx-1 transition-colors block truncate ${locked ? "" : "cursor-pointer hover:bg-slate-100"}`}

@@ -48,7 +48,7 @@ export function RequiredMilestones({
     const body = (
       <>
         <span
-          className={`block truncate max-md:whitespace-normal max-md:min-h-8 text-center text-[13px] leading-4 mb-1.5 ${
+          className={`flex items-end justify-center min-h-8 2xl:min-h-4 text-center text-[13px] leading-4 mb-1.5 ${
             done ? "text-slate-700" : `text-slate-900 font-medium ${picks ? "group-hover:text-indigo-700" : ""}`
           }`}
         >

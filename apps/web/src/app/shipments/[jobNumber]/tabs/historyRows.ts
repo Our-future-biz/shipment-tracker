@@ -3,7 +3,8 @@ import { COLUMNS } from "@/lib/columnConfig";
 import { lineInUnit, NOT_STACKABLE, STACKABLE } from "@/lib/cargo";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
-import { nameOf, NO_NAMES, type PeopleNames } from "@/lib/personNames";
+import { isPersonField } from "@/lib/personFields";
+import { nameOf, NO_NAMES, personShown, type PeopleNames } from "@/lib/personNames";
 import { taskLabel } from "../_components/taskDefinitions";
 import { modeLabel, type JobMode } from "../freightModeFields";
 
@@ -346,7 +347,8 @@ function mergedRun(run: readonly HistoryRow[]): HistoryRow[] {
  * An id-only entry is left out; a run of saves of the same field by the same person, each within
  * ONE_EDIT_MS of the next, is one row: what it was before the first, what it became after the last. A run that
  * ends where it began (typed and taken out again) keeps its last save as a row of its own, so what was there shows.
- * `job` names its fields by its freight mode (historyLabel); `names` are the company's users by e-mail (handOverValue).
+ * `job` names its fields by its freight mode (historyLabel); `names` are the company's users by e-mail: a person field and a hand-over
+ * read by name.
  */
 export function historyRows(
   pages: readonly Pick<interfaces.ShipmentHistoryPage, "entries" | "namesKnown">[],
@@ -364,8 +366,10 @@ export function historyRows(
     for (const e of page.entries) {
       if (idOnly(e)) continue;
       const { who, hint } = historyWho(e, page.namesKnown);
-      const from = historyValue(e.oldValue, e.field, job);
-      const to = historyValue(e.newValue, e.field, job);
+      const shown = (value: string | null | undefined) =>
+        isPersonField(e.field) ? personShown(value, names).text : historyValue(value, e.field, job);
+      const from = shown(e.oldValue);
+      const to = shown(e.newValue);
       const became = () => {
         if (e.field === REMEASURE_CUSTOMER_TOLD) return customerToldValue(e.newValue, madeAt);
         if (e.field === HAND_OVER) return handOverValue(to, names);

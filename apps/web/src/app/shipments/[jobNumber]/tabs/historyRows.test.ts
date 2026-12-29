@@ -17,6 +17,14 @@ const entry = (over: Partial<interfaces.ShipmentHistoryEntry> = {}): interfaces.
   ...over,
 });
 
+describe("a person field in the history", () => {
+  it("reads by name, one no user has as stored", () => {
+    const names = new Map([["jan@cto.cz", "Jan Novák"]]);
+    const pages = [{ entries: [entry({ field: "personInCharge", oldValue: "gone@cto.cz", newValue: "jan@cto.cz" })], namesKnown: true }];
+    expect(historyRows(pages, undefined, names)[0]).toMatchObject({ from: "gone@cto.cz", to: "Jan Novák" });
+  });
+});
+
 describe("a job's history", () => {
   it("names a Full Load by air a Single Shipment, as the job's page does", () => {
     expect(historyValue("Full Load", "loadType", { freightMode: "Air Freight" })).toBe("Single Shipment");

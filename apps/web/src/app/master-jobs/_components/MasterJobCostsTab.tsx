@@ -33,6 +33,7 @@ import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
 import { formatDate } from "@/lib/date";
 import { apInvoiceHref, invoiceAlsoOnText } from "@/lib/accountsPayable";
+import { doubleClickGuard } from "@/lib/swallowSecondClick";
 import { ResizableTh } from "@/components/ResizableTh";
 
 type View = interfaces.MasterJobCostsView;
@@ -291,6 +292,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const table = useRef<HTMLDivElement>(null);
   const focusBack = useRef<HTMLElement | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const [secondAddClick] = useState(doubleClickGuard);
   // Delete was confirmed: once its question is closed, the focus goes to Add buying cost.
   const deleted = useRef(false);
   useEffect(() => {
@@ -458,7 +460,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
         title="Buying costs"
         bodyClassName="rounded-b-xl overflow-hidden"
         extra={
-          <button ref={addButton} type="button" onClick={() => add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
+          <button ref={addButton} type="button" onClick={(e) => !secondAddClick(e) && add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
             {add.isPending ? <LoadingOutlined /> : <PlusOutlined />}
             Add buying cost
           </button>
@@ -515,7 +517,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
               {lines.length === 0 && (
                 <tr>
                   <td colSpan={15} className="px-4 py-8 text-center">
-                    <button type="button" onClick={() => add.mutate()} disabled={add.isPending} className={ADD_FIRST_BTN}>
+                    <button type="button" onClick={(e) => !secondAddClick(e) && add.mutate()} disabled={add.isPending} className={ADD_FIRST_BTN}>
                       No buying costs yet — add the first one
                     </button>
                   </td>

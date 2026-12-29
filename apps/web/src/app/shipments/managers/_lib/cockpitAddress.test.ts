@@ -237,6 +237,12 @@ describe("Shipments → Managers: where a row leads", () => {
     expect(rowHref({ id, area: "details" })).toBe(`/shipments/${id}`);
   });
 
+  it("opens the Claim tab for a row whose first signal is a claim", () => {
+    const tag = (kind: string) => ({ kind }) as never;
+    expect(rowHref({ id: "abc", area: "details", tags: [tag("claim"), tag("cutoff")] })).toBe("/shipments/abc?tab=claim");
+    expect(rowHref({ id: "abc", area: "tracking", tags: [tag("cutoff"), tag("claim")] })).toBe("/shipments/abc?tab=tracking");
+  });
+
   it("opens the shipment where it always opens for an area it does not know", () => {
     expect(rowHref({ id: "abc", area: "warehouse" as never })).toBe("/shipments/abc");
   });

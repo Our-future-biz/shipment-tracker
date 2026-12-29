@@ -60,11 +60,27 @@ describe("what a shipment write leaves stale", () => {
     expect(masterJobs({ containers: [] })).toEqual({ queryKey: ["master-jobs"], refetchType: "active" });
   });
 
-  it("a date, direction or department that chooses the rates: the job's ČNB rates, asked for before the save (SHP-1403)", () => {
-    const stale = (data: Parameters<typeof invalidateAfterShipmentUpdate>[1]) => invalidatedBy((queryClient) => invalidateAfterShipmentUpdate(queryClient, data));
-    expect(stale({ actualArrival: "2026-12-10" })).toContainEqual(["fx", "job"]);
-    expect(stale({ department: "Road Department" })).toContainEqual(["fx", "job"]);
-    expect(stale({ vessel: "MSC ANNA" })).not.toContainEqual(["fx", "job"]);
+  it("a date, direction or department that chooses the rates: the job's ČNB rates, asked for before the save (SHP-1403), a first read still under way dropped (SH31-2128)", async () => {
+    const stale = async (data: Parameters<typeof invalidateAfterShipmentUpdate>[1]) => {
+      const queryClient = new QueryClient();
+      const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+      const underWay = queryClient.fetchQuery({ queryKey: ["fx", "job", "j1"], queryFn: () => new Promise<string>(() => undefined) }).then(
+        () => false,
+        () => true,
+      );
+      invalidateAfterShipmentUpdate(queryClient, data);
+      const dropped = await Promise.race([underWay, new Promise((done) => setTimeout(() => done(false), 20))]);
+      await new Promise((done) => setTimeout(done));
+      return { dropped, keys: invalidate.mock.calls.map(([filters]) => filters?.queryKey) };
+    };
+    for (const data of [{ actualArrival: "2026-12-10" }, { department: "Road Department" }]) {
+      const { dropped, keys } = await stale(data);
+      expect(dropped).toBe(true);
+      expect(keys).toContainEqual(["fx", "job"]);
+    }
+    const { dropped, keys } = await stale({ vessel: "MSC ANNA" });
+    expect(dropped).toBe(false);
+    expect(keys).not.toContainEqual(["fx", "job"]);
   });
 
   it("any edit, a tracking date too: the claims, whose time limits run from the delivery (system-31 fault 50)", () => {

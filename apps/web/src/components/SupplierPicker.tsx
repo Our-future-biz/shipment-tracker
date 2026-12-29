@@ -205,7 +205,9 @@ export function SupplierPicker({
   // the field, as a field that ignores the mouse is never hovered.
   const styledField = <div className={className}>{field}</div>;
   return (
-    <div>
+    // A click beside a text box puts the cursor into it, one that ignores the mouse too: nothing to select in a plain
+    // field, so one click on a locked row's supplier does not open it (SH31-2366).
+    <div className={plain ? "select-none" : undefined}>
       {readOnly ? (
         <Tooltip title={readOnlyReason}>
           <div>{styledField}</div>

@@ -99,7 +99,7 @@ export function ShipmentWarehouseTab({ shipment }: { shipment: ShipmentItem }) {
         <>
           {/* The rows of the shipment's own detail cards */}
           <Card title="Shipment details" extra={<ShipmentBadges shipment={shipment} />} bodyClassName="px-4 py-1.5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 2xl:gap-x-10">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-8 2xl:gap-x-10">
               <div>
                 <Row label="Container #" value={shipment.containerNumber} />
                 <Row label="Colli" value={shipment.pcs} />

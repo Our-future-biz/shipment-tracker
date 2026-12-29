@@ -9,6 +9,7 @@ import { parseOutboxRow, podFactId, stampFactId } from "../lib/outboxPayload";
 import { cancelExpected, expectArrival, expectDeparture } from "../lib/warehouseLink";
 import { outboxErrorCode } from "../../../lib/outbox/outboxRetry";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
+import { goneUsers, serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { actingAuthNow, sendShipmentUpdateAs } from "../../../lib/outbox/shipmentUpdateAs";
 import { db } from "../db/db";
 import { recordSellingDifferences } from "./sellingDifference.service";
@@ -65,8 +66,16 @@ export function outboxErrorText(err: unknown): string {
   }
 }
 
+/** The row as it is sent: one whose user is no longer there (or that names nobody) as the company's service identity, as Send again does. */
+async function sentAs(row: TruckingOutboxRecord): Promise<TruckingOutboxRecord> {
+  if (!(await goneUsers(row.companyId, [row.actingUserId])).length) return row;
+  const as = await serviceActor(row.companyId);
+  return { ...row, actingUserId: as.userID, actingRole: as.role };
+}
+
 /** Sends one row to where it goes, as its acting user. */
-export async function sendRow(row: TruckingOutboxRecord): Promise<void> {
+export async function sendRow(owed: TruckingOutboxRecord): Promise<void> {
+  const row = await sentAs(owed);
   const message = parseOutboxRow(row);
   if (message.kind === "planned" || message.kind === "plate" || message.kind === "delivered") {
     await sendShipmentUpdateAs({ ...row, payload: message.payload });
@@ -221,7 +230,7 @@ export function unsentReasonsOf(rows: Pick<TruckingOutboxRecord, "consignmentId"
     const failed = mine.filter((r) => r.status === "failed");
     const shown = failed.length ? failed : mine;
     const whats = [...new Set(shown.map(what))].join(", ");
-    out.set(id, failed.length ? `Not sent to the job: ${whats} — a manager can send it again` : `Not sent to the job yet: ${whats} (retrying)`);
+    out.set(id, failed.length ? `Not sent to the job: ${whats} — a manager can send it again on its History tab` : `Not sent to the job yet: ${whats} (retrying)`);
   }
   return out;
 }

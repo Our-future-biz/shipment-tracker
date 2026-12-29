@@ -19,7 +19,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { PrintLabelsModal } from "./PrintLabelsModal";
 import { ExpectedTodayPanel } from "./ExpectedTodayPanel";
 import { ScanBox } from "./ScanBox";
-import { gateSteps } from "../_lib/steps";
+import { gateSteps, stampAfterText } from "../_lib/steps";
 import { skippedText, skippingPaymentStops } from "../_lib/bulkStamps";
 import { api } from "@/lib/api";
 import { announcedOf, announcedPlatesOf, notedOf } from "../_lib/releaseProof";
@@ -441,7 +441,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
             selection.rows.length - eligible(stampAction).length > 0
               ? ` ${selection.rows.length - eligible(stampAction).length} selected movement(s) are skipped (${stampAction.skipHint}).`
               : ""
-          } The stamp cannot be taken back and sets the linked shipment's ${stampAction.shipment} (if any).`}
+          } ${stampAfterText(stampAction.shipment)}`}
           announced={announcedPlatesOf(eligible(stampAction))}
           // Record by record (Test Council S5-17): a truck announced for one of them is not announced for the others.
           announcedEach={eligible(stampAction).map(announcedOf)}
@@ -463,7 +463,7 @@ export function GateLogView({ embedded, header }: { embedded?: boolean; header?:
             selection.rows.length - eligible(stampAction).length > 0
               ? ` ${selection.rows.length - eligible(stampAction).length} selected movement(s) are skipped (${stampAction.skipHint}).`
               : ""
-          } The stamp cannot be taken back${stampAction.shipment ? ` and sets the linked shipment's ${stampAction.shipment} (if any)` : ""}.`}
+          } ${stampAfterText(stampAction.shipment)}`}
           confirmLabel={stampAction.label}
           loading={stamping}
         />

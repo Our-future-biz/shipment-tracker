@@ -907,9 +907,10 @@ export function CargoDetailsTab({
       )}
 
       <SectionCard title="Dimensions">
-        <div className="relative">
+        <div className="relative @container">
           {addButton("dims")}
-          <div className="overflow-x-auto">
+          {/* Where the table is wider than its card it ends before the "+", which would lie over a column's title. */}
+          <div className={`overflow-x-auto${readOnly ? "" : " @max-[1000px]:mr-10"}`}>
             <div className="min-w-[1000px]">
               {dimsHead}
 
@@ -1099,9 +1100,9 @@ export function CargoDetailsTab({
       {!air && <LoadingPlansCard kind="shipment" id={shipment.id} newPlanKey={shipment.id} startsEmpty={dims.every(dimIsEmpty) && booked.every(dimIsEmpty)} beforeNewPlan={dimsSavedForPlan} />}
 
       <SectionCard title="Description">
-        <div className="relative">
+        <div className="relative @container">
           {addButton("desc")}
-          <div className="overflow-x-auto">
+          <div className={`overflow-x-auto${readOnly ? "" : " @max-[860px]:mr-10"}`}>
             <div className="min-w-[860px]">
               {/* As tall as the Dimensions group labels, so both headers are built alike and
                   Add sits at the same place on both. */}

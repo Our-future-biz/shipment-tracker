@@ -4,6 +4,8 @@ import { dirname, resolve } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   CUSTOMS_DOCUMENT_TYPES,
+  DOCUMENT_TYPES,
+  documentTypeRefusal,
   REVIEWED_DOCUMENT_TYPES,
   SAFETY_PAPERWORK_TYPES,
   documentTypeLabel,
@@ -73,6 +75,13 @@ describe("required documents parity with the web", () => {
     // Nothing is renamed here that the web shows as stored.
     const renamed = new Set(web.map(([type]) => type));
     for (const type of quoted(declaration("DOCUMENT_TYPES", "] as const;"))) if (!renamed.has(type)) expect(documentTypeLabel(type)).toBe(type);
+  });
+
+  it("the types a document may be given match documentTypes.ts", () => {
+    expect(quoted(declaration("DOCUMENT_TYPES", "] as const;"))).toEqual([...DOCUMENT_TYPES]);
+    expect(documentTypeRefusal("CMR / POD")).toBeNull();
+    expect(documentTypeRefusal("")).toBeNull();
+    expect(documentTypeRefusal("Holiday photo")).toContain("not a document type");
   });
 
   it("every safety and reviewed type is a type the web knows", () => {

@@ -12,6 +12,7 @@ import dayjs from "dayjs";
 import { api, apiErrorMessage } from "@/lib/api";
 import {
   DownOutlined,
+  EllipsisOutlined,
   InfoCircleOutlined,
   CheckSquareOutlined,
   ClockCircleOutlined,
@@ -1598,6 +1599,14 @@ export function ShipmentDetailContent() {
             setActiveTab(key);
           }}
           tabBarGutter={22}
+          // On a narrow screen Alerts and Notes To-Do are under the "…" menu: it carries their count.
+          more={{
+            icon: (
+              <Badge count={newAlerts + openNotes} size="small" color="#ef4444" offset={[6, -2]} title={[newAlerts > 0 && `${newAlerts} new alerts`, openNotes > 0 && `${openNotes} open to-dos`].filter(Boolean).join(", ")}>
+                <EllipsisOutlined className="!text-inherit" />
+              </Badge>
+            ),
+          }}
           className="mt-3.5 -mb-px [&_.ant-tabs-nav::before]:!border-b-0 [&>.ant-tabs-nav]:!mb-0 [&_.ant-tabs-tab]:!text-[13px] [&_.ant-tabs-tab]:!py-2.5"
           items={visibleTabs.map((tab) => ({
             key: tab.key,
@@ -2038,8 +2047,9 @@ export function ShipmentDetailContent() {
                     profit: <RoRow key="profit" label="Profit" value={amount(costs.totals.sellTotal - costs.totals.buyTotal)} />,
                     quoteValidity: <RoRow key="quoteValidity" label="Quote Validity" value={validUntil && formatDate(validUntil)} />,
                     validityStatus: <RoRow key="validityStatus" label="Validity Status" value={validity} />,
-                    // The quote's owner is kept by e-mail: shown by name, as the Shipment Overview does (SHP-0644).
-                    salesPerson: <PersonRoRow key="salesPerson" label="Sales Person" value={quoteOwner} />,
+                    // The quote's owner is kept by e-mail: shown by name, as the Shipment Overview does (SHP-0644). With no
+                    // quote uploaded to the costs (one linked by hand), or its owner gone, the shipment's own.
+                    salesPerson: <PersonRoRow key="salesPerson" label="Sales Person" value={quoteOwner || shipment.salesPerson} />,
                   };
                   const allKeys = [...QUOTE_L, ...QUOTE_R].map((f) => f.key);
                   const shown = new Set(visibleCardKeys("quote", allKeys));
@@ -2335,7 +2345,7 @@ export function ShipmentDetailContent() {
           shipmentId={shipment.id}
           jobNumber={shipment.jobNumber}
           mode={cancelAsk.mode}
-          initial={cancelAsk.reason}
+          initial={cancelAsk.mode === "change" ? cancelAsk.reason : undefined}
           onClose={() => setCancelAsk(null)}
           onConfirm={confirmCancelReason}
         />

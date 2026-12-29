@@ -23,6 +23,9 @@ export function useShipmentHistory(shipmentId: string, enabled = true) {
     enabled: enabled && !!shipmentId,
     // Read again each time the tab opens: a change made a moment ago on another tab belongs in it.
     staleTime: 0,
+    // Load older with the network off fails and says so, instead of waiting for it unseen; read again once it is back.
+    networkMode: "always",
+    refetchOnReconnect: true,
   });
   return {
     // Each page says whether its people's names could be read (namesKnown): its entries then carry the user ids only.

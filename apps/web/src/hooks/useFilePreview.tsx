@@ -28,7 +28,7 @@ export type PreviewSource =
 /** A link that no longer leads to the file: expired (after an hour) or the file is gone. */
 class GoneError extends Error {}
 
-/** The list was read again for a fresh link, and the file is no longer in it: somebody deleted it. */
+/** The list was read again for a fresh link, and the file is no longer in it or in the storage: it was deleted. */
 class DeletedError extends Error {}
 
 const isDeleted = (err: unknown) => err instanceof DeletedError || isNotFound(err);
@@ -52,7 +52,11 @@ export async function loadPreviewSource(source: PreviewSource): Promise<Blob> {
     if (!(err instanceof GoneError) || !source.refreshUrl) throw err;
     const fresh = await source.refreshUrl();
     if (!fresh) throw new DeletedError();
-    return (await fetchLink(fresh)).blob();
+    // Not found by a link just made: the file itself is gone, and opening it again would not help.
+    const again = await fetchLink(fresh).catch((e: unknown) => {
+      throw e instanceof GoneError ? new DeletedError() : e;
+    });
+    return again.blob();
   }
 }
 

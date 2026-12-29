@@ -142,6 +142,8 @@ export function GeoSelect({
     if (!text && !typed.current) return;
     typed.current = true;
     setSearch(text);
+    // The same text typed again asks nothing by itself: a search that failed is tried again as the user types on.
+    for (const list of [places, airportList, terminalList]) if (list.isError && !list.isFetching) void list.refetch();
   };
   const debounced = useDebounced(search.trim(), 250);
   const places = usePlaceSearch(debounced, kind === "place", seaports);

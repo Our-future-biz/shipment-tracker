@@ -23,6 +23,7 @@ import {
 import type { MasterJobDocumentRecord } from "../schemas/masterJobDocument.schema";
 import { masterJobDocumentBucket } from "../storage/masterJobDocumentBucket";
 import { canManageDocuments } from "../lib/documentRules";
+import { documentTypeRefusal } from "../lib/requiredDocuments";
 import { uploadType } from "../lib/uploadType";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
@@ -95,6 +96,8 @@ class MasterJobDocumentService {
     if (bytes.length === 0) throw APIError.invalidArgument("The file is empty");
     const documentType = file.documentType.trim();
     if (!documentType) throw APIError.invalidArgument("Choose the document type");
+    const unknown = documentTypeRefusal(documentType);
+    if (unknown) throw APIError.invalidArgument(unknown);
     const storageKey = `${masterJobId}/${randomUUID()}`;
     await masterJobDocumentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
     try {

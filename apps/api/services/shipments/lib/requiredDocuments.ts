@@ -4,6 +4,33 @@
 // missing paper the shipment's own tabs flag. tests/requiredDocuments.test.ts compares the two
 // files: change a list in one and the test names the other.
 
+/** The types a document may be given. */
+export const DOCUMENT_TYPES: readonly string[] = [
+  "Invoice",
+  "Packing list",
+  "Bill of Lading",
+  "Booking confirmation",
+  "Customs document",
+  "Import Instructions",
+  "CMR / POD",
+  "Carrier notice",
+  "Insurance",
+  "Certificate of origin",
+  "MSDS",
+  "Dangerous Goods Declaration",
+  "Airfreight Charges",
+  "Railfreight Charges",
+  "Seafreight Charges",
+  "Pre-carriage Charges",
+  "On-carriage Charges",
+  "Insurance Charges",
+  "Other",
+];
+
+/** Why a document may not be given this type, or null; "" is a type not chosen yet. */
+export const documentTypeRefusal = (documentType: string): string | null =>
+  !documentType || DOCUMENT_TYPES.includes(documentType) ? null : `"${documentType}" is not a document type: pick one of the list`;
+
 /** The safety paperwork a shipment of dangerous goods has to have as well. */
 export const SAFETY_PAPERWORK_TYPES = ["MSDS", "Dangerous Goods Declaration"] as const;
 

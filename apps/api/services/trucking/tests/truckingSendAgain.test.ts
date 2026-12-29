@@ -97,7 +97,7 @@ describe("needs attention", () => {
       { consignmentId: C1, kind: "planned", status: "pending" },
       { consignmentId: C2, kind: "billing", status: "pending" },
     ]);
-    expect(reasons.get(C1)).toBe("Not sent to the job: Trucking lines in Costs Breakdown — a manager can send it again");
+    expect(reasons.get(C1)).toBe("Not sent to the job: Trucking lines in Costs Breakdown — a manager can send it again on its History tab");
     expect(reasons.get(C2)).toBe("Not sent to the job yet: Shipment Status Billing (retrying)");
   });
 
@@ -109,7 +109,7 @@ describe("needs attention", () => {
     ]);
     expect(outbox.unsentFor).toHaveBeenCalledWith(C, [C1, C2], 10);
     expect(items[0]!.needsAttention).toEqual([]);
-    expect(items[1]!.needsAttention).toEqual(["Negative margin", "Not sent to the job: Trucking lines in Costs Breakdown — a manager can send it again"]);
+    expect(items[1]!.needsAttention).toEqual(["Negative margin", "Not sent to the job: Trucking lines in Costs Breakdown — a manager can send it again on its History tab"]);
   });
 
   it("is warned about: failed rows and rows waiting too long", async () => {

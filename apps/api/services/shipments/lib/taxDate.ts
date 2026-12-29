@@ -21,9 +21,11 @@ const TAX_FIELDS = ["actualArrival", "actualDeparture", "tradeDirection", "depar
 
 /** The date the job is taxed by: ATD for an export, ATA otherwise (blank direction = import). */
 export function taxDateOf(s: TaxDateFields): string | null {
-  const exp = (s.tradeDirection ?? "").trim().toLowerCase() === "export";
-  return (exp ? s.actualDeparture : s.actualArrival) || null;
+  return (isExport(s) ? s.actualDeparture : s.actualArrival) || null;
 }
+
+/** Whether the job is taxed as an export (by its departure); any other direction is taxed by its arrival. */
+const isExport = (s: TaxDateFields): boolean => (s.tradeDirection ?? "").trim().toLowerCase() === "export";
 
 /** What a job dated by its delivery is taxed by: the delivery, the planned one until then. Null for any other job. */
 function deliveryBasisOf(s: TaxDateFields): string | null {
@@ -34,11 +36,12 @@ function deliveryBasisOf(s: TaxDateFields): string | null {
 /**
  * Whether writing `changes` onto `before` touches what an invoice fixed: ATA or ATD themselves, the
  * delivery date of a job dated by it (Council Outlay 8, D16), or the trade direction or department
- * when that switches which of them is the tax date.
+ * when that switches which of them is the tax date - also while neither is known yet: a job invoiced
+ * by its ETA had its direction, and so its taxing, changed behind the invoice.
  */
 export function changesTaxDate(before: TaxDateFields, changes: TaxDateFields): boolean {
   const after: TaxDateFields = { ...before };
   for (const key of TAX_FIELDS) if (key in changes) after[key] = changes[key] ?? null;
   const datesMoved = (["actualArrival", "actualDeparture"] as const).some((k) => (after[k] ?? null) !== (before[k] ?? null));
-  return datesMoved || taxDateOf(after) !== taxDateOf(before) || deliveryBasisOf(after) !== deliveryBasisOf(before);
+  return datesMoved || isExport(after) !== isExport(before) || taxDateOf(after) !== taxDateOf(before) || deliveryBasisOf(after) !== deliveryBasisOf(before);
 }

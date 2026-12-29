@@ -9,6 +9,7 @@ import { AppSidebar } from "@/components/AppSidebar";
 import { ServerUnreachable } from "@/components/ServerUnreachable";
 import { SessionChangedNotice } from "@/components/SessionChangedNotice";
 import { CameFromTracker } from "@/lib/cameFrom";
+import { rowsFollowFocusedTitle } from "@/lib/focusedTableHead";
 import { pinTableHeads } from "@/lib/pinnedTableHeads";
 import { Suspense, useEffect, useState } from "react";
 import { dropReturnPath, keepReturnPath, returnPathFor } from "@/lib/auth/returnTo";
@@ -45,6 +46,8 @@ export const AppShell = ({ children }: AppShellProps) => {
 
   // Every plain table keeps its column titles in view while its rows scroll (antd's tables do it themselves).
   useEffect(() => pinTableHeads(), []);
+  // And an antd table's rows scroll sideways with its titles as Tab goes through them.
+  useEffect(() => rowsFollowFocusedTitle(), []);
 
   // Closing or reloading the page while a shipment is being saved asks first.
   useAskWhileSaving();

@@ -27,6 +27,20 @@ export function swallowSecondClick(
 }
 
 /**
+ * For a button that adds a line on every click: tells the second click of a double-click, which a quick server lets
+ * through as one of its own, from a click meant to add another. A click from the keyboard is never one.
+ */
+export function doubleClickGuard(): (e: { detail: number; timeStamp: number }) => boolean {
+  let last = -Infinity;
+  return ({ detail, timeStamp }) => {
+    if (detail === 0) return false;
+    const second = timeStamp - last < DOUBLE_CLICK_MS;
+    if (!second) last = timeStamp;
+    return second;
+  };
+}
+
+/**
  * Whether a dialog's wish to close came from the second click of a double-click. The first one opened the dialog,
  * and the second lands on the grey beside it: not a wish to close it. `openFor`: how long the dialog has been open, in
  * milliseconds, where it is known: a click that soon is the second one too, also when the browser counts it as a click

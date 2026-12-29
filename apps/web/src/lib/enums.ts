@@ -101,7 +101,7 @@ export const CUSTOMS_STATUS_COLORS: Record<string, string> = {
 };
 
 export function isCompletedStatus(status: string): boolean {
-  return status === "Billed [IMP]" || status === "Billed [EXP]";
+  return ["Billed [IMP]", "Billed [EXP]", "Billed [DOM]"].includes(status);
 }
 
 // Neither finished nor cancelled.
