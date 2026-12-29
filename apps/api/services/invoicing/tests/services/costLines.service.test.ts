@@ -19,6 +19,7 @@ vi.mock("../../repositories/supplierInvoice.repository", () => ({
     sharesFollowPaid: vi.fn(async () => undefined),
     paidDays: vi.fn(async () => new Map<string, string>()),
     byId: vi.fn(async (_c: string, id: string) => apInvoices.get(id) ?? null),
+    withNumbers: vi.fn(async () => []),
     costLinesOf: vi.fn(async () => []),
     masterLinesOf: vi.fn(async () => []),
   },
@@ -995,6 +996,18 @@ describe("a typed invoice number that is on other jobs too", () => {
   it("names a master job, not the jobs that carry its shares", async () => {
     const id = await lineOnInvoice([{ shipmentId: SHIP_B, sourceMasterJobRef: "master:1:2" }], [{}]);
     expect(await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1" })).toMatchObject({ invoiceAlsoOn: ["a Master Job"] });
+  });
+
+  it("names a master job that has it under the supplier's typed name", async () => {
+    const id = await lineOnInvoice([]);
+    const linked = { id: "inv-1", supplierKey: "c:1", vendor: "MSC", numberKey: "FV-1" };
+    vi.mocked(supplierInvoiceRepository.byId).mockResolvedValueOnce(linked as never);
+    vi.mocked(supplierInvoiceRepository.withNumbers).mockResolvedValueOnce([linked, { id: "typed", supplierKey: "n:msc", vendor: "MSC", numberKey: "FV-1" }]);
+    vi.mocked(supplierInvoiceRepository.costLinesOf).mockResolvedValue([]);
+    vi.mocked(supplierInvoiceRepository.masterLinesOf).mockImplementation(async (_company, ids) => (ids.includes("typed") ? [{}] : []) as never);
+    const saved = await invoicingService.updateBuyingCost(id, COMPANY, SHIP_A, { invoiceNumber: "FV-1" });
+    expect(saved).toMatchObject({ invoiceTwiceOn: ["a Master Job"] });
+    expect(saved).not.toHaveProperty("invoiceAlsoOn");
   });
 
   it("says nothing when only this job is on it, or the save is of something else", async () => {

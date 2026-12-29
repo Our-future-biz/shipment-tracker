@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Accounts Payable's record is matched after each cost write (services/supplierInvoice): stood in for here.
 vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceService: { beforeLineChange: vi.fn(async () => undefined), afterLineWrite: vi.fn(async () => []) } }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({
-  supplierInvoiceRepository: { costLinesOf: vi.fn(async () => []), masterLinesOf: vi.fn(async () => []), linesOfNumber: vi.fn(async () => []), idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
+  supplierInvoiceRepository: { byId: vi.fn(async () => null), withNumbers: vi.fn(async () => []), costLinesOf: vi.fn(async () => []), masterLinesOf: vi.fn(async () => []), linesOfNumber: vi.fn(async () => []), idOf: vi.fn(async () => null), fillFromReading: vi.fn(async () => undefined), sharesFollowPaid: vi.fn(async () => undefined), paidDays: vi.fn(async () => new Map<string, string>()) },
 }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: {} }));
@@ -723,6 +723,26 @@ describe("a typed invoice number that is on other jobs too", () => {
     expect((await save({ invoiceNumber: "FV-1" }, [{ shipmentId: "s1", sourceMasterJobRef: `master:${MASTER}:${LINE}` }]))[0]).not.toHaveProperty("invoiceAlsoOn");
     expect((await save({ realAmount: "10.00" }, [{ shipmentId: "s8" }]))[0]).not.toHaveProperty("invoiceAlsoOn");
     expect((await save({ vendor: "Maersk" }, [{ shipmentId: "s8" }]))[0]).not.toHaveProperty("invoiceAlsoOn");
+  });
+
+  // The line names its supplier by text only, a job's line mostly links it: the two are two invoices in Accounts Payable.
+  it("is answered with the jobs on the same supplier's linked invoice of that number too, not with another supplier's", async () => {
+    const invoice = { id: "inv-1", supplierKey: "n:msc", vendor: "MSC", numberKey: "FV-1" };
+    vi.mocked(supplierInvoiceRepository.byId).mockResolvedValue(invoice as never);
+    vi.mocked(supplierInvoiceRepository.withNumbers).mockResolvedValue([
+      invoice,
+      { id: "linked", supplierKey: "c:1", vendor: "MSC s.r.o.", numberKey: "FV-1" },
+      { id: "foreign", supplierKey: "c:2", vendor: "Maersk", numberKey: "FV-1" },
+      { id: "other-form", supplierKey: "n:msc~as", vendor: "MSC a.s.", numberKey: "FV-1" },
+    ]);
+    const saving = save({ invoiceNumber: "FV-1" }, []);
+    vi.mocked(supplierInvoiceRepository.costLinesOf).mockImplementation(async (_company, ids) => ids.map((id) => ({ shipmentId: `on ${id}`, sourceMasterJobRef: null })).filter((l) => l.shipmentId !== "on inv-1") as never);
+    vi.mocked(supplierInvoiceRepository.masterLinesOf).mockImplementation(async (_company, ids) => (ids.includes("inv-1") ? [{ masterJobId: MASTER }] : []) as never);
+    const [saved] = await saving;
+    expect(saved).toMatchObject({ invoiceTwiceOn: ["JOB on linked"] });
+    expect(saved).not.toHaveProperty("invoiceAlsoOn");
+    expect(supplierInvoiceRepository.withNumbers).toHaveBeenCalledWith(COMPANY, ["FV-1"]);
+    vi.mocked(supplierInvoiceRepository.byId).mockResolvedValue(null);
   });
 
   it("is saved also when the other jobs cannot be read", async () => {

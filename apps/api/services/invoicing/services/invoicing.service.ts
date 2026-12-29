@@ -37,7 +37,7 @@ import { bookedWhere, lineAmount, onOtherInvoice, sameInvoiceLines } from "../li
 import { qtyOrOne } from "../lib/invoiceCalc";
 import { supplierInvoiceRepository, type NumberedLine } from "../repositories/supplierInvoice.repository";
 import { supplierInvoiceService } from "./supplierInvoice.service";
-import { invoiceAlsoOn, namesItsInvoice } from "./invoiceAlsoOn";
+import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
 import { invoiceCostRepository, type BeforeLineWrite, type RealCostAsRead } from "../repositories/invoiceCost.repository";
 import { additionalChargeRepository } from "../repositories/additionalCharge.repository";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
@@ -661,8 +661,7 @@ class InvoicingService {
     }
     if (!row) throw APIError.notFound("Buying cost not found");
     const cost = await this.matched(row, companyId, actorUserId, "typed");
-    const alsoOn = cost.supplierInvoiceId && namesInvoice ? await invoiceAlsoOn(companyId, cost.supplierInvoiceId, { shipmentId }) : [];
-    return alsoOn.length ? { ...cost, invoiceAlsoOn: alsoOn } : cost;
+    return cost.supplierInvoiceId && namesInvoice ? { ...cost, ...(await invoiceElsewhere(companyId, cost.supplierInvoiceId, { shipmentId })) } : cost;
   }
 
   // A row copied from a quote is not deleted: the estimate stays the quote's.

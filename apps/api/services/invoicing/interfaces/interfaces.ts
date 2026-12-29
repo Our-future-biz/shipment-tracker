@@ -1,6 +1,20 @@
 import type { MaxLen } from "encore.dev/validate";
 
-export interface InvoiceCostItem {
+/** Where else the supplier invoice is that a line's save put the line on, to warn of it. Set by a line's save only. */
+export interface InvoiceElsewhere {
+  /**
+   * The other jobs and master jobs on it: job numbers, and a master job's number, or "a Master Job" from a job. Two
+   * different invoices given one number by mistake would be approved and paid as one.
+   */
+  invoiceAlsoOn?: string[];
+  /**
+   * The same of the supplier's other invoice of this number, when one is linked to the supplier and the other is under a
+   * name typed by hand: one invoice may be booked twice.
+   */
+  invoiceTwiceOn?: string[];
+}
+
+export interface InvoiceCostItem extends InvoiceElsewhere {
   id: string;
   shipmentId: string;
   category: string;
@@ -34,11 +48,6 @@ export interface InvoiceCostItem {
    * paid, so it can still be put right on the job (mock council M1; lib/billedLock). Set by the job's costs read only.
    */
   lateRealCostOpen?: boolean;
-  /**
-   * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
-   * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
-   */
-  invoiceAlsoOn?: string[];
   sortOrder: number;
   /** The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then. */
   sourceTruckingRef: string | null;
@@ -913,7 +922,7 @@ export interface ShipmentCostTotals {
 export type MasterJobSplitMethod = "wm" | "shipment";
 
 /** A buying cost of a whole master job, shared out over its shipments. */
-export interface MasterJobCostItem {
+export interface MasterJobCostItem extends InvoiceElsewhere {
   id: string;
   masterJobId: string;
   category: string;
@@ -938,11 +947,6 @@ export interface MasterJobCostItem {
   supplierInvoiceId: string | null;
   /** The day that invoice was marked paid (yyyy-mm-dd): its real cost, number and vendor then stay as paid; null while unpaid */
   invoicePaidOn: string | null;
-  /**
-   * Where else the supplier invoice is that this save put the line on: numbers of jobs and of other master jobs. Two
-   * different invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
-   */
-  invoiceAlsoOn?: string[];
 }
 
 /** A shipment of the master job as the split sees it. */

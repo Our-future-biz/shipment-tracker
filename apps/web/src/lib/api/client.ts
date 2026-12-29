@@ -25813,6 +25813,12 @@ export namespace interfaces {
          */
         invoiceAlsoOn?: string[]
 
+        /**
+         * The same of the supplier's other invoice of this number, when one is linked to the supplier and the other is
+         * under a name typed by hand: one invoice may be booked twice. Set by a line's save only.
+         */
+        invoiceTwiceOn?: string[]
+
         sortOrder: number
         /**
          * The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then.
@@ -26967,6 +26973,12 @@ export namespace interfaces {
          * different invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
          */
         invoiceAlsoOn?: string[]
+
+        /**
+         * The same of the supplier's other invoice of this number, when one is linked to the supplier and the other is
+         * under a name typed by hand: one invoice may be booked twice. Set by a line's save only.
+         */
+        invoiceTwiceOn?: string[]
     }
 
     /**

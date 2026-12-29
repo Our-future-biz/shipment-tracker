@@ -8,7 +8,7 @@ import { truckingLinesRepository } from "../repositories/truckingLines.repositor
 import { sameCostCodes } from "../utils/truckingLines.utils";
 import { assertNotKeptByTrucking, buyingChanges } from "./invoicing.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
-import { invoiceAlsoOn, namesItsInvoice } from "./invoiceAlsoOn";
+import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import { carriedCost, carriedUncounted, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
@@ -450,8 +450,9 @@ class MasterJobCostService {
     if (!namesItsInvoice(changes, current)) return view;
     // Said once saved, as on a job's own line: the invoice the line is on now may be on other jobs too.
     const invoiceId = view.lines.find((l) => l.id === row.id)?.supplierInvoiceId;
-    const alsoOn = invoiceId ? await invoiceAlsoOn(companyId, invoiceId, { masterJobId }) : [];
-    return alsoOn.length ? { ...view, lines: view.lines.map((l) => (l.id === row.id ? { ...l, invoiceAlsoOn: alsoOn } : l)) } : view;
+    if (!invoiceId) return view;
+    const elsewhere = await invoiceElsewhere(companyId, invoiceId, { masterJobId });
+    return { ...view, lines: view.lines.map((l) => (l.id === row.id ? { ...l, ...elsewhere } : l)) };
   }
 
   async remove(companyId: string, masterJobId: string, id: string, actorUserId = ""): Promise<MasterJobCostsView> {
