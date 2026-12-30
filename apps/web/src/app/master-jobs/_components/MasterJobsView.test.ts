@@ -9,21 +9,21 @@ describe("a master job's tabs by its freight mode (mock test S21-044)", () => {
   const labels = (...args: Parameters<typeof tabs>) => tabs(...args).map((t) => t.label);
 
   it("are as before on a sea master job, or one with no mode, containers or not", () => {
-    const sea = ["MBL Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"];
+    const sea = ["MBL Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking", "History"];
     expect(labels("Sea Freight", 0)).toEqual(sea);
     expect(labels("Sea Freight", 2)).toEqual(sea);
     expect(labels("", 0)).toEqual(sea);
   });
 
   it("name MAWB Details on an air master job and leave out Container Details while it has none", () => {
-    expect(labels("Air Freight", 0)).toEqual(["MAWB Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
+    expect(labels("Air Freight", 0)).toEqual(["MAWB Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking", "History"]);
     // One entered before the mode changed can still be reached.
-    expect(labels("Air Freight", 1)).toEqual(["MAWB Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
+    expect(labels("Air Freight", 1)).toEqual(["MAWB Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking", "History"]);
     expect(tabs("Air Freight", 0)[0]!.key).toBe("mbl");
   });
 
   it("name MBL Details on a Domestic air master job, as its shipments do, with the same tabs (MJ31 fault 22)", () => {
-    expect(labels("Air Freight", 0, "Domestic")).toEqual(["MBL Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
+    expect(labels("Air Freight", 0, "Domestic")).toEqual(["MBL Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking", "History"]);
   });
 });
 
@@ -60,7 +60,7 @@ describe("the steps of the page", () => {
   });
 
   it("create one master job for a double click", () => {
-    expect(view).toMatch(/if \(creatingOne\.current\) return;\s*creatingOne\.current = true;/);
+    expect(read("NewMasterJobDialog.tsx")).toMatch(/if \(sending\.current\) return;\s*sending\.current = true;/);
   });
 
   it("save a typed company on Enter, unless an arrow key went into the offered ones", () => {

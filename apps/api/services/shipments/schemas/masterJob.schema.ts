@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { date, index, jsonb, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { date, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 /** The absence a master job's Holiday Cover was set for, and the cover set. */
@@ -93,6 +93,10 @@ export const masterJobTable = pgTable(
     // over; it stays when somebody changes the cover meanwhile, so it is not set again. Null: none was set.
     absenceCover: jsonb("absence_cover").$type<MasterJobAbsenceCover>(),
     createdBy: text("created_by").notNull().default(""),
+    // The hand-over note, with who wrote it last and when. A box on a Co-Loading sailing has the sailing's instead.
+    note: text("note").notNull().default(""),
+    noteByName: text("note_by_name").notNull().default(""),
+    noteAt: timestamp("note_at", { withTimezone: true }),
   },
   (table) => [
     ...defaultTableIndexes("master_job", table),

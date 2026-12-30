@@ -240,6 +240,17 @@ class MasterJobCostRepository {
     });
   }
 
+  /** Lines of a master job that has none, in this order; null, with nothing written, when it has one. */
+  async createFirst(companyId: string, masterJobId: string, lines: readonly Partial<NewMasterJobCostRecord>[]): Promise<MasterJobCostRecord[] | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(lockMasterJobCosts(masterJobId));
+      const [had] = await tx.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt))).limit(1);
+      if (had) return null;
+      if (lines.length === 0) return [];
+      return tx.insert(t).values(lines.map((line, sortOrder) => ({ ...line, sortOrder, companyId, masterJobId }))).returning();
+    });
+  }
+
   /** The master job's line with the id a page gave it when it added it (add), one deleted since too. */
   async addedLine(id: string, companyId: string, masterJobId: string): Promise<MasterJobCostRecord | null> {
     const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.companyId, companyId), eq(t.masterJobId, masterJobId))).limit(1);

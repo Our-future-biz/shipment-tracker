@@ -38,6 +38,8 @@ const repo = vi.hoisted(() => ({
   setDocument: vi.fn(async () => true),
 }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({ supplierInvoiceRepository: repo }));
+const told = vi.hoisted(() => vi.fn());
+vi.mock("../../services/costHistory.service", () => ({ tellMasterJobCostHistory: told }));
 // The day each job was first billed (arrived after billing): none billed unless a test says so.
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { firstBilledOn: vi.fn(async () => new Map()) } }));
 const costs = vi.hoisted(() => ({ listByShipmentId: vi.fn() }));
@@ -224,7 +226,7 @@ beforeEach(() => {
   repo.approvalUndone.mockResolvedValue(false);
   repo.earlierNumbers.mockResolvedValue(new Map());
   repo.approvedWithDocument.mockResolvedValue(null);
-  repo.takeLinesOff.mockResolvedValue([{ table: "invoice_cost", lineId: LINE, ownerId: SHIP_A, category: "ocean_freight", description: "", realQty: null, realAmount: "1000.00", realCurrency: "EUR" }]);
+  repo.takeLinesOff.mockResolvedValue({ masterLines: [], kept: [{ table: "invoice_cost", lineId: LINE, ownerId: SHIP_A, category: "ocean_freight", description: "", realQty: null, realAmount: "1000.00", realCurrency: "EUR" }] });
   repo.decide.mockImplementation(async (_company: string, current: Header, values: Record<string, unknown>, _event: unknown, work?: (tx: unknown) => Promise<void>) => {
     if (work) await work(TX);
     return { ...current, ...values, version: current.version + 1 };
@@ -386,6 +388,21 @@ describe("refuse", () => {
     expect(lastDecision().event).toMatchObject({ action: "refused", fromStatus: "booked", toStatus: "refused", reason: "Wrong rate applied" });
     expect(repo.takeLinesOff).toHaveBeenCalledWith(TX, COMPANY, INV);
     expect(repo.storeRefusedLines).toHaveBeenCalledWith(TX, COMPANY, INV, [expect.objectContaining({ lineId: LINE, realAmount: "1000.00" })]);
+  });
+
+  it("tells the history of each master job whose line it took off: back to its estimate, or gone (Council Outlay 17, S4)", async () => {
+    const line = { category: "ocean_freight", description: "", vendor: "Maersk", estQty: null, estAmount: "900.00", estCurrency: "EUR", realQty: null, realAmount: "1000.00", realCurrency: "EUR", invoiceNumber: "F-1", splitMethod: "wm", inSplit: true, excludedShipmentIds: ["s1"] };
+    repo.takeLinesOff.mockResolvedValue({ kept: [], masterLines: [{ ...line, masterJobId: "mj-1" }, { ...line, masterJobId: "mj-2", estAmount: null }] });
+    await service.refuse(manager, INV, 3, "Wrong rate");
+    expect(told.mock.calls).toEqual([
+      [COMPANY, "mj-1", [{ what: "line", before: expect.stringMatching(/estimate 900\.00 EUR · real 1000\.00 EUR · Maersk · invoice F-1/), after: expect.stringMatching(/estimate 900\.00 EUR · Maersk · split/) }]],
+      [COMPANY, "mj-2", [{ what: "line", before: expect.stringMatching(/real 1000\.00 EUR/), after: "" }]],
+    ]);
+    // Changed meanwhile: nothing was taken off, so nothing is told.
+    told.mockClear();
+    repo.decide.mockResolvedValueOnce(null);
+    await expect(service.refuse(manager, INV, 3, "Wrong rate")).rejects.toMatchObject({ code: "aborted" });
+    expect(told).not.toHaveBeenCalled();
   });
 
   it("refuses an approved invoice too, but not a paid or a refused one", async () => {

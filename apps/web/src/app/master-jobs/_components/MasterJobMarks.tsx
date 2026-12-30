@@ -44,11 +44,14 @@ export function MasterJobMarks({ marks, most, onOpen }: { marks: Mark[]; most?: 
 interface MasterJobStatusLineProps {
   masterJob: MasterJobItem;
   warehouseContainers: MasterJobDetail["warehouseContainers"];
+  /** The hand-over note; "" for none. */
+  note: string;
+  onOpenNote: () => void;
   onOpen: (mark: Mark) => void;
 }
 
 /** Under the header's facts, on every tab: where the master job stands, what needs a look, and its sailing and warehouse container. */
-export function MasterJobStatusLine({ masterJob: mj, warehouseContainers, onOpen }: MasterJobStatusLineProps) {
+export function MasterJobStatusLine({ masterJob: mj, warehouseContainers, note, onOpenNote, onOpen }: MasterJobStatusLineProps) {
   return (
     <div className="mt-2.5 pt-2 border-t border-indigo-100 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px]">
       <span className="flex items-center gap-2">
@@ -76,6 +79,14 @@ export function MasterJobStatusLine({ masterJob: mj, warehouseContainers, onOpen
               {c.number || "No number"}
             </Link>
           ))}
+        </span>
+      )}
+      {note && (
+        <span className="flex items-center gap-2 min-w-0 max-w-full">
+          <span className={`${LABEL_TEXT} shrink-0`}>Hand-over Note</span>
+          <button type="button" onClick={onOpenNote} title={note} className={`${LINK} block max-w-[420px] truncate border-0 bg-transparent p-0 text-left cursor-pointer`}>
+            {note}
+          </button>
         </span>
       )}
     </div>

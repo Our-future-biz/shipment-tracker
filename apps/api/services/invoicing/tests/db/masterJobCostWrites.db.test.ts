@@ -36,6 +36,16 @@ describe("a line of a master job's costs", () => {
     expect(await linesOf(companyId, mj)).toEqual([["freight", "250.00", 0], ["freight copy", "250.00", 1], ["last", null, 2]]);
   });
 
+  it("comes from another master job only while this one has none, its own company's alone", async () => {
+    const [companyId, mj] = [randomUUID(), randomUUID()];
+    await repo.create(randomUUID(), mj, { description: "theirs" });
+    const copy = () => repo.createFirst(companyId, mj, [{ description: "first" }, { description: "second" }]);
+    // Sent twice at once: the lines are there once.
+    expect((await Promise.all([copy(), copy()])).filter(Boolean)).toHaveLength(1);
+    expect(await linesOf(companyId, mj)).toEqual([["first", null, 0], ["second", null, 1]]);
+    expect(await repo.createFirst(companyId, randomUUID(), [])).toEqual([]);
+  });
+
   it("is deleted only as it was shown, its excluded shipments too, and what goes with the delete stays when it is not", async () => {
     const [companyId, mj, out] = [randomUUID(), randomUUID(), randomUUID()];
     const line = await repo.create(companyId, mj, { description: "freight", realAmount: "100.00", excludedShipmentIds: [out] });

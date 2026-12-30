@@ -110,7 +110,7 @@ describe("the supplier invoices on a set of jobs (listOfShipments)", () => {
     // The second is refused: its line goes back to an estimate, the record keeps it as it was.
     const refusedId = byNumber.get("REF-2")!.id;
     await db.transaction(async (tx) => {
-      const kept = await repo.takeLinesOff(tx, a, refusedId);
+      const { kept } = await repo.takeLinesOff(tx, a, refusedId);
       await repo.storeRefusedLines(tx, a, refusedId, kept);
       await tx.update(t).set({ status: "refused", decisionReason: "Wrong amount", decidedAt: new Date("2026-11-12T10:00:00Z") }).where(eq(t.id, refusedId));
     });

@@ -18,6 +18,8 @@ vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository:
 vi.mock("../../repositories/masterJob.repository", () => ({
   masterJobRepository: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), shipmentCounts: vi.fn(), basicsByIds: vi.fn(), findByMczNumber: vi.fn(), searchMain: vi.fn(), turn: vi.fn(), liveByMasterBol: vi.fn(), mczNumbersByIds: vi.fn(), heldBy: vi.fn(), liveShipmentsByIds: vi.fn() },
 }));
+vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: { add: vi.fn() } }));
+vi.mock("../../services/masterJobHistory.service", () => ({ masterJobHistoryService: { noteOf: vi.fn(async () => ({ note: "", byName: "", at: null, ofSailing: false, ownNote: "" })) } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofMasterJobs: vi.fn(async () => new Map()) } }));
 // Where it stands is worked out by itself (tests/services/masterJobState.service.test.ts).
@@ -32,7 +34,7 @@ vi.mock("../../repositories/container.repository", () => ({ containerRepository:
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { listByShipmentId: vi.fn(async () => []) } }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: { update: vi.fn(), prepareUpdate: vi.fn(), setMasterJobInTurn: vi.fn(), openInvoicesAmong: vi.fn(), mayChangeDetails: vi.fn() } }));
 // The company's users and the signed-in one's e-mail, which the auth service answers.
-vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn() }));
+vi.mock("../../../../lib/companyUsers", async () => ({ companyUsers: vi.fn(), userEmailOf: vi.fn(), storedEmail: (await import("../../../../lib/personPick")).storedEmail }));
 vi.mock("../../lib/userName", () => ({ userNameOf: vi.fn(async () => "Jan Novák") }));
 
 import { customers, invoicing, warehouse } from "~encore/clients";
@@ -98,6 +100,7 @@ beforeEach(() => {
     return rows.flatMap((row) => (row ? [row] : []));
   });
   vi.mocked(shipmentRepository.jobNumbersEvenDeleted).mockResolvedValue([]);
+  vi.mocked(companyUsers).mockResolvedValue([]);
   vi.mocked(shipmentService.openInvoicesAmong).mockResolvedValue(new Set());
   // On no sailing, so nobody was left behind.
   vi.mocked(coLoadingSailingRepository.leftBehindOf).mockResolvedValue(new Set());
@@ -583,7 +586,7 @@ describe("creating a master job for chosen shipments", () => {
       loadType: "Consolidation",
       pol: "CNNGB",
       pod: "DEHAM",
-    }, undefined);
+    }, undefined, USER);
     expect(reused).toBe(false);
     expect(masterJob.mczNumber).toBe("MCZCONSOL00000009");
     // Nothing is written onto the houses by the create: they are linked afterwards.
@@ -632,10 +635,27 @@ describe("creating a master job for chosen shipments", () => {
     delete houses[H2]!.jobNumber;
   });
 
+  it("is handled by whoever makes it, unless another user, or nobody, was said (Council Outlay 17, D9)", async () => {
+    vi.mocked(companyUsers).mockResolvedValue([
+      { id: USER, email: "Anna@cto.cz", displayName: "Anna" },
+      { id: "u-eva", email: "eva@cto.cz", displayName: "Eva" },
+    ]);
+    const handledBy = async (fields: Record<string, string>) => {
+      await masterJobService.createForMasterBol(COMPANY, "", USER, [], { fields });
+      return repo.createWithMczNumber!.mock.lastCall![2].personInCharge;
+    };
+    expect(await handledBy({})).toBe("anna@cto.cz");
+    expect(await handledBy({ personInCharge: "eva@cto.cz" })).toBe("eva@cto.cz");
+    expect(await handledBy({ personInCharge: "" })).toBeUndefined();
+    // A superadmin working as the company is no user of it.
+    vi.mocked(companyUsers).mockResolvedValue([]);
+    expect(await handledBy({})).toBeUndefined();
+  });
+
   it("is empty without shipments, as before", async () => {
     repo.liveShipmentsByIds = vi.fn(async () => []);
     await masterJobService.create(COMPANY, USER);
-    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, undefined);
+    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, undefined, USER);
   });
 
   it("keeps a Master B/L of signs alone on the new one, which finds none by it (MJ31-4110)", async () => {
@@ -660,7 +680,7 @@ describe("creating a master job for chosen shipments", () => {
     repo.liveShipmentsByIds = vi.fn(async () => []);
     const tx = { name: "the sailing's transaction" };
     await masterJobService.create(COMPANY, USER, [], {}, {}, tx as never);
-    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, tx);
+    expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, tx, USER);
   });
 });
 

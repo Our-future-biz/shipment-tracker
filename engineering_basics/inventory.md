@@ -8,13 +8,13 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 15 |
 | Databases | 13 |
-| Tables | 198 |
-| Migrations | 60 |
-| Endpoints the web can call (`expose: true`) | 863 |
+| Tables | 199 |
+| Migrations | 61 |
+| Endpoints the web can call (`expose: true`) | 866 |
 | …of which public (`auth` not `true`) | 31 |
 | Internal endpoints (`expose: false`) | 175 |
-| Pub/Sub topics | 7 |
-| Pub/Sub subscriptions | 19 |
+| Pub/Sub topics | 8 |
+| Pub/Sub subscriptions | 20 |
 | Cron jobs | 19 |
 | Outbox tables | 8 |
 | Buckets | 8 |
@@ -33,11 +33,11 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `extraction` | — | `warehouseRoleGuard` | 12 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 2 |
 | `holidays` | `holidays` | `warehouseRoleGuard`, `badIdGuard` | 6 / 2 | 2 | 2 |
-| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 115 / 33 | 32 | 4 |
+| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 116 / 33 | 32 | 4 |
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 209 / 57 | 44 | 15 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 211 / 57 | 45 | 16 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 11 | 2 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 23 | 38 | 20 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 15 | 23 | 3 |
@@ -72,6 +72,7 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 |---|---|---|---|
 | `contact-changed` | `customers` | at-least-once | `quotes` (`quotes-contact-changed`), `shipments` (`shipments-contact-changed`) |
 | `customer-changed` | `customers` | at-least-once | `quotes` (`quotes-customer-changed`), `sales` (`sales-customer-changed`), `shipments` (`shipments-customer-changed`), `trucking` (`trucking-customer-changed`) |
+| `master-job-costs-changed` | `invoicing` | at-least-once | `shipments` (`shipments-master-job-costs-changed`) |
 | `quote-renamed` | `quotes` | at-least-once | `customers` (`customers-quote-renamed`), `invoicing` (`invoicing-quote-renamed`), `loadingPlanner` (`loading-planner-quote-renamed`), `sales` (`sales-quote-renamed`), `shipments` (`shipments-quote-renamed`), `trucking` (`trucking-quote-renamed`) |
 | `shipment-costs-changed` | `invoicing` | at-least-once | `shipments` (`shipments-shipment-costs-changed`) |
 | `shipment-deleted` | `shipments` | at-least-once | `fx` (`fx-shipment-deleted`), `invoicing` (`invoicing-shipment-deleted`), `trucking` (`trucking-shipment-deleted`), `warehouse` (`warehouse-shipment-deleted`) |
@@ -93,6 +94,7 @@ One Postgres database per service, declared with `new SQLDatabase(...)`. "Local 
 | `sales-quote-renamed` | `sales` | `quote-renamed` | `services/sales/subscriptions/quoteRenamed.subscription.ts` |
 | `shipments-contact-changed` | `shipments` | `contact-changed` | `services/shipments/subscriptions/contactChanged.subscription.ts` |
 | `shipments-customer-changed` | `shipments` | `customer-changed` | `services/shipments/subscriptions/customerChanged.subscription.ts` |
+| `shipments-master-job-costs-changed` | `shipments` | `master-job-costs-changed` | `services/shipments/subscriptions/masterJobCostsChanged.subscription.ts` |
 | `shipments-quote-renamed` | `shipments` | `quote-renamed` | `services/shipments/subscriptions/quoteRenamed.subscription.ts` |
 | `shipments-shipment-costs-changed` | `shipments` | `shipment-costs-changed` | `services/shipments/subscriptions/shipmentCostsChanged.subscription.ts` |
 | `trucking-customer-changed` | `trucking` | `customer-changed` | `services/trucking/subscriptions/customerChanged.subscription.ts` |

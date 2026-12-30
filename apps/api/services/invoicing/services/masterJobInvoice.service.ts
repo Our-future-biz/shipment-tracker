@@ -13,6 +13,8 @@ import type { MasterJobCostRecord, NewMasterJobCostRecord } from "../schemas/mas
 import { sameCostCodes } from "../utils/truckingLines.utils";
 import { assertSupplierCompany, bookedAlready, companyIdOf, readDetails } from "./invoicing.service";
 import { assertLineTotals, assertNotKeptByTruckingFor, changesOf, excludedAmong, masterJobIdOf, splitHousesOf, splitOf } from "./masterJobCost.service";
+import { masterJobLineText } from "../lib/costHistory";
+import { tellMasterJobCostHistory } from "./costHistory.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import type { MasterJobInvoiceInput, MasterJobInvoiceLine, MasterJobInvoicePart, MasterJobInvoiceResult } from "../interfaces/interfaces";
 
@@ -171,6 +173,9 @@ class MasterJobInvoiceService {
     });
     if (!written) throw APIError.aborted("The master job's line was changed meanwhile by someone else, so nothing was posted: look at it again and post once more");
     if (!onto) await this.assertMasterJobLives(companyId, masterJobId, written.id);
+    const names = new Map(houses.map((h) => [h.shipmentId, h.jobNumber]));
+    const before = onto ? masterJobLineText(onto, names) : "";
+    await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before, after: masterJobLineText(written, names) }]);
 
     await supplierInvoiceService.afterLineWrite(actor, { masterJobIds: [masterJobId] }, "reading");
     const row = await masterJobCostRepository.get(written.id, companyId, masterJobId);

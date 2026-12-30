@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import log from "encore.dev/log";
 import { getAuthData } from "~encore/auth";
-import { shipmentCostsChanged, type ShipmentCostChange } from "../topics";
+import { masterJobCostsChanged, shipmentCostsChanged, type MasterJobCostChange, type ShipmentCostChange } from "../topics";
 
 /** A change to tell: `id` only where the same write may be sent twice (a line added again after a lost answer). */
 export type CostChange = Omit<ShipmentCostChange, "id"> & { id?: string };
@@ -23,5 +23,21 @@ export async function tellCostHistory(companyId: string, shipmentId: string, cha
     await shipmentCostsChanged.publish({ companyId, shipmentId, userId, changedAt: new Date().toISOString(), changes: told });
   } catch (err) {
     log.error(err, "a cost change could not be written to the shipment's history", { companyId, shipmentId });
+  }
+}
+
+/** The same for a master job's costs and its history: after the write has committed, and it never throws. */
+export async function tellMasterJobCostHistory(companyId: string, masterJobId: string, changes: readonly Omit<MasterJobCostChange, "id">[]): Promise<void> {
+  const told = changes.filter((c) => c.before !== c.after).map((c) => ({ ...c, id: randomUUID() }));
+  if (!told.length) return;
+  try {
+    const userId = getAuthData()?.userID;
+    if (!userId) {
+      log.warn("a cost change was not written to the master job's history: no user", { companyId, masterJobId });
+      return;
+    }
+    await masterJobCostsChanged.publish({ companyId, masterJobId, userId, changedAt: new Date().toISOString(), changes: told });
+  } catch (err) {
+    log.error(err, "a cost change could not be written to the master job's history", { companyId, masterJobId });
   }
 }

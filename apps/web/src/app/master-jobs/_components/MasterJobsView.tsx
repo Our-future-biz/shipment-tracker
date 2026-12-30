@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { useMessages } from "@/lib/toast";
-import { DeleteOutlined, InboxOutlined } from "@ant-design/icons";
+import { CopyOutlined, DeleteOutlined, InboxOutlined } from "@ant-design/icons";
 import { BTN, CARD } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -14,7 +14,7 @@ import { confirmLeave } from "@/lib/confirmLeave";
 import { answerLost } from "@/lib/masterJobLink";
 import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { pastMarker } from "@/hooks/useUnsavedGuard";
-import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
+import { useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
@@ -26,7 +26,9 @@ import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./Mast
 import { MasterJobCostsTab } from "./MasterJobCostsTab";
 import { MasterJobCountedTwice } from "./MasterJobCountedTwice";
 import { MasterJobDocumentsTab } from "./MasterJobDocumentsTab";
+import { DeletedMasterJob, MasterJobHistoryTab } from "./MasterJobHistoryTab";
 import { MasterJobTrackingTab } from "./MasterJobTrackingTab";
+import { NewMasterJobDialog } from "./NewMasterJobDialog";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
@@ -39,6 +41,7 @@ const DETAIL_TABS = [
   { key: "costs", label: "Costs Breakdown" },
   { key: "documents", label: "Documents" },
   { key: "tracking", label: "Tracking" },
+  { key: "history", label: "History" },
 ] as const;
 type DetailTab = (typeof DETAIL_TABS)[number]["key"];
 
@@ -77,7 +80,6 @@ export function MasterJobsView() {
   const list = useMasterJobs({ shown: !openId });
   // The list's page, sorting and ticks, while a master job is open in its place.
   const gridView = useRef<KeptGridView["current"]>(null);
-  const createMasterJob = useCreateMasterJob();
   const deleteMasterJob = useDeleteMasterJob();
   const updateMasterJob = useUpdateMasterJob();
   // The master job (its id) asked to be deleted, so the question never carries over to another one opened.
@@ -114,29 +116,21 @@ export function MasterJobsView() {
   }, []);
   const stillOn = (id: string | null) => onPage.current && new URLSearchParams(window.location.search).get("open") === id;
 
-  // One at a time, from the click until the new one is open: the button is free again for a moment in between, and a
-  // quick second click made another master job.
-  const creatingOne = useRef(false);
-  useEffect(() => {
-    if (openId) creatingOne.current = false;
-  }, [openId]);
-  const handleCreate = async () => {
-    if (creatingOne.current) return;
-    creatingOne.current = true;
-    try {
-      const { masterJob } = await createMasterJob.mutateAsync();
-      message.success(`${masterJob.mczNumber} created`);
-      if (stillOn(null)) goTo(openParams(window.location.search, masterJob.id));
-      else creatingOne.current = false;
-    } catch (err) {
-      creatingOne.current = false;
-      message.error(
-        answerLost(err)
-          ? `It is not known whether the master job was created: ${apiErrorMessage(err)}. Look for it in the list before you create another.`
-          : `The master job could not be created: ${apiErrorMessage(err)}`,
-      );
-    }
-  };
+  // The window of a new master job: an empty one, or a copy of the one open. Closed when another page of it opens.
+  const [creating, setCreating] = useState<{ on: string | null; from: MasterJobItem | null } | null>(null);
+  const newWindow = (
+    <NewMasterJobDialog
+      open={creating !== null && creating.on === openId}
+      from={creating?.from ?? null}
+      onClose={() => setCreating(null)}
+      onCreated={(made) => {
+        const here = stillOn(creating?.on ?? null);
+        setCreating(null);
+        // A note typed on this page and not saved: whoever stays with it finds the new one in the list.
+        if (here && confirmLeave()) pastMarker(() => goTo(openParams(window.location.search, made.id)));
+      }}
+    />
+  );
 
   const mj = detail.masterJob;
 
@@ -213,10 +207,21 @@ export function MasterJobsView() {
           <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8 print:hidden">
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
-              <button type="button" className={BTN} onClick={() => setDeleting({ id: mj.id, unchangedSince: mj.updatedAt })}>
-                <DeleteOutlined />
-                Delete
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  className={BTN}
+                  title="A new master job with this one's lane, line, depots and equipment"
+                  onClick={() => setCreating({ on: mj.id, from: mj })}
+                >
+                  <CopyOutlined />
+                  Copy
+                </button>
+                <button type="button" className={BTN} onClick={() => setDeleting({ id: mj.id, unchangedSince: mj.updatedAt })}>
+                  <DeleteOutlined />
+                  Delete
+                </button>
+              </div>
             )}
           </div>
 
@@ -244,7 +249,13 @@ export function MasterJobsView() {
               {/* The master job at a glance - its number first - above the tabs, on every tab */}
               <div className={`${CARD} mt-3 px-5 pt-3 pb-2.5`}>
                 <MasterJobFacts masterJob={mj} shipments={detail.shipments} onJump={jumpFromFacts} />
-                <MasterJobStatusLine masterJob={mj} warehouseContainers={detail.warehouseContainers} onOpen={openMark} />
+                <MasterJobStatusLine
+                  masterJob={mj}
+                  warehouseContainers={detail.warehouseContainers}
+                  note={detail.handoverNote?.note ?? ""}
+                  onOpenNote={() => setDetailTab("history")}
+                  onOpen={openMark}
+                />
               </div>
 
               {/* Tabs, in the shipment header's look */}
@@ -314,6 +325,15 @@ export function MasterJobsView() {
               <MasterJobDocumentsTab key={mj.id} masterJob={mj} />
             ) : shownTab === "tracking" ? (
               <MasterJobTrackingTab />
+            ) : shownTab === "history" ? (
+              // Keyed: a note typed here belongs to this master job.
+              <MasterJobHistoryTab
+                key={mj.id}
+                masterJob={mj}
+                note={detail.handoverNote}
+                savingNote={detail.setNote.isPending}
+                onSaveNote={(request) => detail.setNote.mutateAsync(request)}
+              />
             ) : (
               // Keyed, and saved by its own id: what is typed belongs to the master job it was typed in, also when
               // the browser's Back has opened another by the time it is sent (KeepTyped).
@@ -323,22 +343,19 @@ export function MasterJobsView() {
             <div className="flex justify-center p-20">
               <Spin size="large" />
             </div>
-          ) : (
+          ) : detail.isError ? (
+            // "Not found" is said only when the server said so; a request that failed is tried again.
             <div className="p-10 text-center text-slate-500">
-              {/* "Not found" is said only when the server said so; a request that failed is tried again. */}
-              {detail.isError ? (
-                <>
-                  Could not load the master job - {detail.error}.{" "}
-                  <Button size="small" onClick={() => detail.reload()}>
-                    Retry
-                  </Button>
-                </>
-              ) : (
-                "Master job not found."
-              )}
+              Could not load the master job - {detail.error}.{" "}
+              <Button size="small" onClick={() => detail.reload()}>
+                Retry
+              </Button>
             </div>
+          ) : (
+            <DeletedMasterJob id={openId} />
           )}
         </div>
+        {newWindow}
       </div>
     );
   }
@@ -355,11 +372,11 @@ export function MasterJobsView() {
           staleSince={list.staleSince}
           isFetching={list.isFetching}
           onReload={list.reload}
-          creating={createMasterJob.isPending}
-          onCreate={handleCreate}
+          onCreate={() => setCreating({ on: null, from: null })}
           gridView={gridView}
         />
       </div>
+      {newWindow}
     </div>
   );
 }

@@ -29,6 +29,7 @@ Each publishing service declares its topics in `services/<service>/topics.ts`, w
 | `shipments` | `shipment-deleted` | a shipment is soft-deleted (through the outbox) |
 | `shipments` | `shipment-parties-changed` | a shipment's Customer or Customer's PIC text changed |
 | `invoicing` | `shipment-costs-changed` | a person changed a cost line on a shipment's Costs Breakdown (published after the write, no outbox) |
+| `invoicing` | `master-job-costs-changed` | a person changed a cost line of a master job, or processed its split (published after the write, no outbox) |
 | `quotes` | `quote-renamed` | a sales quote's reference changed (through the outbox) |
 | `warehouse` | `warehouse-gate-stamped` | a gate stamp moved cargo in or out, or was voided (through the outbox) |
 

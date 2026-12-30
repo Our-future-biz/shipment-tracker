@@ -1013,9 +1013,9 @@ class SupplierInvoiceRepository {
   /**
    * Takes a refused invoice's lines off their jobs (D12): a line that was an estimate goes back to it, any other
    * line is deleted - a master job's line likewise; its shares follow at the next split.
-   * Answers the lines as they were, which the invoice keeps.
+   * Answers the lines as they were, which the invoice keeps, and the master jobs' among them whole, for their history.
    */
-  async takeLinesOff(tx: Tx, companyId: string, invoiceId: string): Promise<RefusedLine[]> {
+  async takeLinesOff(tx: Tx, companyId: string, invoiceId: string): Promise<{ kept: RefusedLine[]; masterLines: MasterJobCostRecord[] }> {
     const now = new Date();
     const lines = await tx.select().from(c).where(and(eq(c.companyId, companyId), isNull(c.deletedAt), eq(c.supplierInvoiceId, invoiceId)));
     const masters = await tx.select().from(m).where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, invoiceId)));
@@ -1032,7 +1032,7 @@ class SupplierInvoiceRepository {
       if (l.estAmount !== null) await tx.update(m).set({ realAmount: null, realQty: null, invoiceNumber: "", received: false, supplierInvoiceId: null, updatedAt: now }).where(eq(m.id, l.id));
       else await tx.update(m).set({ deletedAt: now, supplierInvoiceId: null, updatedAt: now }).where(eq(m.id, l.id));
     }
-    return kept;
+    return { kept, masterLines: masters };
   }
 
   /** Keeps a refused invoice's lines as they were (D12), in the refusal's transaction. */

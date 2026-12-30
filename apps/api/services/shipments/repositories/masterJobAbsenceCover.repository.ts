@@ -1,8 +1,9 @@
 import { and, asc, eq, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { INVOICED_STATUS } from "../lib/jobNumber";
+import { masterJobHistoryRepository } from "./masterJobHistory.repository";
 import { masterJobTable, type MasterJobAbsenceCover, type MasterJobRecord } from "../schemas/masterJob.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 
@@ -16,6 +17,10 @@ type Covered = Pick<MasterJobRecord, "id" | "personInCharge" | "holidayCover"> &
 
 /** The Holiday Cover the app sets on the master jobs of a user who is away (services/absenceCover.service). */
 class MasterJobAbsenceCoverRepository {
+  private record(tx: Tx, companyId: string, masterJobId: string, oldValue: string | null, newValue: string | null): Promise<void> {
+    return masterJobHistoryRepository.add(tx, { companyId, masterJobId, userId: null }, [{ field: "holidayCover", oldValue, newValue }]);
+  }
+
   /** The companies with a master job whose cover the app set: looked at even when auth tells of no absence of theirs. */
   async companiesWithCover(): Promise<string[]> {
     const rows = await db.selectDistinct({ companyId: m.companyId }).from(m).where(and(isNotNull(m.absenceCover), isNull(m.deletedAt)));
@@ -57,12 +62,16 @@ class MasterJobAbsenceCoverRepository {
     const uncovered = and(isNull(m.absenceCover), sql`${personEmailOf(m.personInCharge)} = ${cover.absentEmail}`, sql`${personEmailOf(m.holidayCover)} = ''`);
     let set = 0;
     for (const id of await this.activeIds(companyId, uncovered)) {
-      const rows = await db
-        .update(m)
-        .set({ holidayCover: cover.coverEmail, absenceCover: cover, updatedAt: new Date() })
-        .where(and(eq(m.companyId, companyId), eq(m.id, id), isNull(m.deletedAt), uncovered))
-        .returning({ id: m.id });
-      set += rows.length;
+      const done = await db.transaction(async (tx) => {
+        const rows = await tx
+          .update(m)
+          .set({ holidayCover: cover.coverEmail, absenceCover: cover, updatedAt: new Date() })
+          .where(and(eq(m.companyId, companyId), eq(m.id, id), isNull(m.deletedAt), uncovered))
+          .returning({ id: m.id });
+        if (rows.length > 0) await this.record(tx, companyId, id, null, cover.coverEmail);
+        return rows.length;
+      });
+      set += done;
     }
     return set;
   }
@@ -75,11 +84,15 @@ class MasterJobAbsenceCoverRepository {
   /** The absence is over: the cover comes off where the master job still holds it. True when it did. */
   async clear(companyId: string, id: string, coverEmail: string): Promise<boolean> {
     const one = and(eq(m.companyId, companyId), eq(m.id, id), isNotNull(m.absenceCover));
-    const cleared = await db
-      .update(m)
-      .set({ holidayCover: "", absenceCover: null, updatedAt: new Date() })
-      .where(and(one, sql`${personEmailOf(m.holidayCover)} = ${coverEmail}`))
-      .returning({ id: m.id });
+    const cleared = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(m)
+        .set({ holidayCover: "", absenceCover: null, updatedAt: new Date() })
+        .where(and(one, sql`${personEmailOf(m.holidayCover)} = ${coverEmail}`))
+        .returning({ id: m.id });
+      if (rows.length > 0) await this.record(tx, companyId, id, coverEmail, null);
+      return rows;
+    });
     if (cleared.length > 0) return true;
     await db.update(m).set({ absenceCover: null }).where(one);
     return false;

@@ -72,8 +72,9 @@ describe("the Co-Loading screens' wiring", () => {
   });
 
   it("saves the hand-over note with the note it started from, says a refusal in the server's words and keeps what was typed", () => {
-    const tab = source("SailingLogTab.tsx");
-    expect(tab).toMatch(/const request = noteRequest\(editor\);\s*try \{\s*await note\.mutateAsync\(request\);/);
+    expect(source("SailingLogTab.tsx")).toContain("onSave={(request) => note.mutateAsync(request)}");
+    const tab = readFileSync(join(__dirname, "../../../components/HandoverNoteCard.tsx"), "utf8");
+    expect(tab).toMatch(/const request = noteRequest\(editor\);\s*try \{\s*await onSave\(request\);/);
     expect(tab).toMatch(/message\.error\(apiErrorMessage\(err\)\)/);
     // A read of the log never simply overwrites the box.
     expect(tab).not.toMatch(/useEffect\(\(\) => setText\(stored\)/);
@@ -217,7 +218,7 @@ describe("the medium faults of the system-31 run", () => {
   });
 
   it("a hand-over note not saved yet is asked about on the way out, the sailing's own tabs too", () => {
-    expect(source("SailingLogTab.tsx")).toMatch(/useUnsavedGuard\(noteUnsaved\(editor, stored\), "sailing-note"\)/);
+    expect(readFileSync(join(__dirname, "../../../components/HandoverNoteCard.tsx"), "utf8")).toMatch(/useUnsavedGuard\(noteUnsaved\(editor, stored\), "handover-note"\)/);
     expect(source("CoLoadingSailingPage.tsx")).toMatch(/if \(key === tab \|\| !confirmLeave\(\)\) return;/);
   });
 

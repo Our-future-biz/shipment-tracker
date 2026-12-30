@@ -330,7 +330,9 @@ describe("a refusal taking the lines off (takeLinesOff)", () => {
     const ml = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, estAmount: "95.00", estCurrency: "EUR" });
     const mlTyped = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, category: "other", realAmount: "70.00" });
 
-    const kept = await db.transaction((tx) => repo.takeLinesOff(tx, a, id));
+    const { kept, masterLines } = await db.transaction((tx) => repo.takeLinesOff(tx, a, id));
+    // The master jobs' lines whole, as they were: their history tells them.
+    expect(masterLines.map((l) => [l.id, l.estAmount, l.realAmount]).sort()).toEqual([[ml.id, "95.00", "100.00"], [mlTyped.id, null, "70.00"]].sort());
 
     expect(kept).toHaveLength(4);
     expect(kept).toEqual(

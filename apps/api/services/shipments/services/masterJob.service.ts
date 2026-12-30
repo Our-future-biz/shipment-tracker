@@ -21,6 +21,9 @@ import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "..
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
 import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
+import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
+import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
+import { masterJobHistoryService } from "./masterJobHistory.service";
 import { masterJobStandings, standingOfNew } from "./masterJobState.service";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
@@ -74,7 +77,7 @@ import { chargeKindOf } from "../lib/remeasureNotice";
 import { compareJobNumbers, jobNumberDigits } from "../../../lib/jobNumber";
 import { referenceIsFinal } from "../lib/jobNumber";
 import { CANCELLED_STATUS, actualDayRefusal, freightModeOf, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
-import { companyUsers, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
+import { companyUsers, storedEmail, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 import { requireUserEmail } from "../../../lib/personPick";
 import { billOfLadingKey } from "../../../lib/billOfLading";
 import { changedRefusal, changedSince, tidyText } from "../lib/writtenValues";
@@ -89,7 +92,7 @@ export interface MasterJobEditor {
 
 /** Editable master-job fields (everything but the id, MCZ number, who created it and bookkeeping). */
 export type MasterJobUpdate = Partial<
-  Omit<NewMasterJobRecord, "id" | "companyId" | "mczNumber" | "createdBy" | "createdAt" | "updatedAt" | "deletedAt" | "absenceCover">
+  Omit<NewMasterJobRecord, "id" | "companyId" | "mczNumber" | "createdBy" | "createdAt" | "updatedAt" | "deletedAt" | "absenceCover" | "note" | "noteByName" | "noteAt">
 >;
 
 /** The master job's own people: a user of the company, kept by e-mail, or nobody. */
@@ -133,7 +136,7 @@ const TURN_WAIT_MS = 100;
 type HouseKind = { loadType: string | null; freightMode: string | null; tradeDirection?: string | null; status: string | null };
 
 function toItem(
-  { companyId: _companyId, deletedAt: _deletedAt, absenceCover: _absenceCover, ...fields }: MasterJobRecord,
+  { companyId: _companyId, deletedAt: _deletedAt, absenceCover: _absenceCover, note: _note, noteByName: _noteByName, noteAt: _noteAt, ...fields }: MasterJobRecord,
   shipmentCount: number,
   houses: readonly HouseKind[],
   standing: MasterJobStanding,
@@ -505,12 +508,13 @@ class MasterJobService {
 
   async get(id: string, companyId: string): Promise<MasterJobDetail> {
     const row = await this.require(id, companyId);
-    const [houses, containers, behind, standings, warehouseContainers] = await Promise.all([
+    const [houses, containers, behind, standings, warehouseContainers, handoverNote] = await Promise.all([
       shipmentRepository.findByMasterJobId(id, companyId),
       masterJobContainerRepository.listByMasterJobId(id, companyId),
       coLoadingSailingRepository.leftBehindOf(id, companyId),
       masterJobStandings([row], companyId),
       warehouseContainersOf(row),
+      masterJobHistoryService.noteOf(row),
     ]);
     const houseIds = houses.map((h) => h.id);
     const [houseContainers, houseItems, houseDimensions] = await Promise.all([
@@ -564,6 +568,7 @@ class MasterJobService {
       shipments,
       containerDifferences: differences.flat(),
       warehouseContainers,
+      handoverNote,
     };
   }
 
@@ -592,7 +597,7 @@ class MasterJobService {
     this.askAboutCancelled(houses, "the new master job", options);
     // A cancelled one has no say in it, unless there is no other.
     const going = houses.filter((h) => !isCancelledStatus(h.status));
-    return newItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(going.length ? going : houses), ...values }, tx));
+    return newItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...(await this.maker(start, userId)), ...agreedHouseValues(going.length ? going : houses), ...values }, tx, userId ?? null));
   }
 
   /**
@@ -619,8 +624,15 @@ class MasterJobService {
     }
     const values = await this.startingValues(start);
     const createdBy = userId ? await userEmailOf(userId) : "";
-    const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy, values);
+    const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy, { ...(await this.maker(start, userId)), ...values }, userId ?? null);
     return { masterJob: reused ? await this.itemOf(row, companyId) : newItem(row), reused };
+  }
+
+  /** Whoever makes a master job handles it (Council Outlay 17, D9), unless another user, or nobody (""), was said. A superadmin is no user of the company. */
+  private async maker({ fields }: NewMasterJobValues, userId?: string): Promise<MasterJobUpdate> {
+    if (!userId || fields?.personInCharge !== undefined) return {};
+    const user = (await companyUsers()).find((u) => u.id === userId);
+    return user ? { personInCharge: storedEmail(user.email) } : {};
   }
 
   // A new master job's fields, checked by a save's own rules before a number is used.
@@ -800,6 +812,7 @@ class MasterJobService {
         }
         const saved = await masterJobRepository.updateForCompany(id, companyId, clean as MasterJobUpdate, tx);
         if (!saved) throw APIError.notFound("Master job not found");
+        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, fieldChanges(now, saved));
         for (const update of updates) await update.write(tx);
         return saved;
       },
@@ -1028,6 +1041,8 @@ class MasterJobService {
       }
       // A Full Load has no list of its own (it is read from the houses), so nothing is stored.
       if (!fullLoad) await masterJobContainerRepository.replaceInTurn(tx, id, companyId, lines);
+      const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
+      await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, containerChanges(previous, lines, wanted.renamed, jobNumbers));
       for (const update of updates) await update.write(tx);
       return updates;
     });

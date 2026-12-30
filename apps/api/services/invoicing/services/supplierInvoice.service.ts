@@ -42,6 +42,8 @@ import {
 } from "../lib/supplierInvoices";
 import { supplierInvoiceRepository as repo, type SyncScope, type Tx } from "../repositories/supplierInvoice.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
+import { masterJobLineText } from "../lib/costHistory";
+import { tellMasterJobCostHistory } from "./costHistory.service";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import type { InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { MasterJobCostRecord } from "../schemas/masterJobCost.schema";
@@ -755,17 +757,25 @@ class SupplierInvoiceService {
     if (h.status === "refused") throw APIError.failedPrecondition("This invoice is refused already");
     if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): take the payment back first`);
     const by = await userEmailOf(actor.userID);
+    let masterLines: MasterJobCostRecord[] = [];
     const row = await repo.decide(
       actor.companyID,
       h,
       { status: "refused", decidedByUserId: actor.userID, decidedBy: by, decidedAt: new Date(), decisionReason: why, selfDecision: false },
       { action: "refused", fromStatus: h.status, toStatus: "refused", byUserId: actor.userID, by, reason: why },
       async (tx) => {
-        const lines = await repo.takeLinesOff(tx, actor.companyID, h.id);
-        await repo.storeRefusedLines(tx, actor.companyID, h.id, lines);
+        const taken = await repo.takeLinesOff(tx, actor.companyID, h.id);
+        masterLines = taken.masterLines;
+        await repo.storeRefusedLines(tx, actor.companyID, h.id, taken.kept);
       },
     );
     if (!row) throw changedMeanwhile();
+    for (const line of masterLines) {
+      // The shipments left out of its split stay as they were, so they are not named.
+      const was = { ...line, excludedShipmentIds: [] };
+      const after = line.estAmount === null ? "" : masterJobLineText({ ...was, realAmount: null, realQty: null, invoiceNumber: "" });
+      await tellMasterJobCostHistory(actor.companyID, line.masterJobId, [{ what: "line", before: masterJobLineText(was), after }]);
+    }
     return this.detail(actor, id);
   }
 

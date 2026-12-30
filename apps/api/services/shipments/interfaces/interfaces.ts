@@ -551,6 +551,45 @@ export interface MasterJobDetail {
   containerDifferences: MasterJobContainerDifference[];
   /** The warehouse's containers made from it (gateOutAt: ISO, null while there); null when the Warehouse could not be asked. */
   warehouseContainers: { id: string; number: string; gateOutAt: string | null }[] | null;
+  handoverNote: MasterJobNote;
+}
+
+/** A master job's hand-over note, with who wrote it last and when (ISO). */
+export interface MasterJobNote {
+  note: string;
+  byName: string;
+  at: string | null;
+  /** It is the note of the Co-Loading sailing the master job belongs to, written on either page. */
+  ofSailing: boolean;
+  /** What was written on the master job itself before it belonged to that sailing; "" for nothing. */
+  ownNote: string;
+}
+
+export interface MasterJobHistoryEntry {
+  id: string;
+  /** A field of the master job, or an event: created, deleted, shipmentOn, shipmentOff, shipmentDeleted, container, note, cost, split. */
+  field: string;
+  /** The shipment's or the container's number; "" for a field. */
+  subject: string;
+  oldValue: string | null;
+  newValue: string | null;
+  /** Whether a value was too long and is cut. */
+  cut: boolean;
+  changedAt: string;
+  /** "" when the names could not be read. */
+  userName: string;
+  userEmail: string;
+}
+
+export interface MasterJobHistoryPage {
+  mczNumber: string;
+  /** The master job was deleted: its history is what is left of it. */
+  deleted: boolean;
+  /** Whether the cost lines are among the entries: managers only. */
+  costsShown: boolean;
+  entries: MasterJobHistoryEntry[];
+  /** Pass as `before` for the next (older) page; null when there is none. */
+  nextBefore: string | null;
 }
 
 /** A house shipment as the invoicing service splits its master job's costs over it. */

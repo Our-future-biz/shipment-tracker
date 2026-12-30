@@ -1723,6 +1723,7 @@ export namespace invoicing {
             this.invoicingMasterJobCostDelete = this.invoicingMasterJobCostDelete.bind(this)
             this.invoicingMasterJobCostUpdate = this.invoicingMasterJobCostUpdate.bind(this)
             this.invoicingMasterJobCosts = this.invoicingMasterJobCosts.bind(this)
+            this.invoicingMasterJobCostsCopy = this.invoicingMasterJobCostsCopy.bind(this)
             this.invoicingMasterJobInvoicePost = this.invoicingMasterJobInvoicePost.bind(this)
             this.invoicingMasterJobProcessSplit = this.invoicingMasterJobProcessSplit.bind(this)
             this.invoicingMasterJobSplitStanding = this.invoicingMasterJobSplitStanding.bind(this)
@@ -2253,6 +2254,15 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/split-standing`)
             return await resp.json() as controllers.MasterJobSplitStandingResponse
+        }
+
+        /**
+         * Copies another master job's estimated costs onto one that has none yet; never a real cost or an invoice.
+         */
+        public async invoicingMasterJobCostsCopy(masterJobId: string, params: controllers.CopyMasterJobCostsRequest): Promise<interfaces.MasterJobCostsView> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/costs/copy`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobCostsView
         }
 
         /**
@@ -3760,8 +3770,10 @@ export namespace shipments {
             this.masterJobDocumentDelete = this.masterJobDocumentDelete.bind(this)
             this.masterJobDocumentList = this.masterJobDocumentList.bind(this)
             this.masterJobGet = this.masterJobGet.bind(this)
+            this.masterJobHistory = this.masterJobHistory.bind(this)
             this.masterJobHouseBols = this.masterJobHouseBols.bind(this)
             this.masterJobList = this.masterJobList.bind(this)
+            this.masterJobNoteSet = this.masterJobNoteSet.bind(this)
             this.masterJobShipmentUnlink = this.masterJobShipmentUnlink.bind(this)
             this.masterJobShipmentsLink = this.masterJobShipmentsLink.bind(this)
             this.masterJobTracking = this.masterJobTracking.bind(this)
@@ -5128,6 +5140,21 @@ export namespace shipments {
         }
 
         /**
+         * A master job's history, a deleted one's too, the newest first. Everyone reads it; its cost lines only managers.
+         */
+        public async masterJobHistory(masterJobId: string, params: controllers.MasterJobHistoryRequest): Promise<interfaces.MasterJobHistoryPage> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                before: params.before,
+                limit:  params.limit === undefined ? undefined : String(params.limit),
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/history`, undefined, {query})
+            return await resp.json() as interfaces.MasterJobHistoryPage
+        }
+
+        /**
          * The linked shipments' Bills of Lading in one ZIP, for the Documents tab's "Download House BLs".
          * Anyone who sees the master job may: each shipment's documents are open to the whole company.
          */
@@ -5144,6 +5171,15 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs`)
             return await resp.json() as controllers.MasterJobListResponse
+        }
+
+        /**
+         * Writes the hand-over note, on the Co-Loading sailing when the master job is one's.
+         */
+        public async masterJobNoteSet(masterJobId: string, params: controllers.MasterJobNoteRequest): Promise<interfaces.MasterJobNote> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/note`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobNote
         }
 
         /**
@@ -11023,6 +11059,13 @@ export namespace controllers {
         shipmentIds: string[]
     }
 
+    export interface CopyMasterJobCostsRequest {
+        /**
+         * The master job whose estimated costs are copied.
+         */
+        fromMasterJobId: string
+    }
+
     export interface CountedTwiceResponse {
         items: interfaces.CountedTwiceItem[]
     }
@@ -13472,8 +13515,32 @@ export namespace controllers {
         documents: interfaces.MasterJobDocumentItem[]
     }
 
+    export interface MasterJobHistoryRequest {
+        /**
+         * The `nextBefore` of the page before: the entries older than that one.
+         */
+        before?: string
+
+        /**
+         * Entries a page, 1-100; 50 when not given.
+         */
+        limit?: number
+    }
+
     export interface MasterJobListResponse {
         data: interfaces.MasterJobItem[]
+    }
+
+    export interface MasterJobNoteRequest {
+        /**
+         * "" clears it.
+         */
+        note: string
+
+        /**
+         * The note the page showed: one a colleague changed since is not written over (code aborted).
+         */
+        expected: string
     }
 
     export interface MasterJobShipmentsLinkRequest {
@@ -27739,6 +27806,8 @@ export namespace interfaces {
             number: string
             gateOutAt: string | null
         }[] | null
+
+        handoverNote: MasterJobNote
     }
 
     /**
@@ -27829,6 +27898,53 @@ export namespace interfaces {
          * Master B/L filed on a house ("CZ00000013 - MBL.pdf (Master B/L)").
          */
         leftOut: string[]
+    }
+
+    export interface MasterJobHistoryEntry {
+        id: string
+        /**
+         * A field of the master job, or an event: created, deleted, shipmentOn, shipmentOff, shipmentDeleted, container, note, cost, split.
+         */
+        field: string
+
+        /**
+         * The shipment's or the container's number; "" for a field.
+         */
+        subject: string
+
+        oldValue: string | null
+        newValue: string | null
+        /**
+         * Whether a value was too long and is cut.
+         */
+        cut: boolean
+
+        changedAt: string
+        /**
+         * "" when the names could not be read.
+         */
+        userName: string
+
+        userEmail: string
+    }
+
+    export interface MasterJobHistoryPage {
+        mczNumber: string
+        /**
+         * The master job was deleted: its history is what is left of it.
+         */
+        deleted: boolean
+
+        /**
+         * Whether the cost lines are among the entries: managers only.
+         */
+        costsShown: boolean
+
+        entries: MasterJobHistoryEntry[]
+        /**
+         * Pass as `before` for the next (older) page; null when there is none.
+         */
+        nextBefore: string | null
     }
 
     /**
@@ -28228,6 +28344,24 @@ export namespace interfaces {
          * In `over`: the line was taken out of the split, and this is all the billed shipments still carry of it
          */
         outOfSplit?: boolean
+    }
+
+    /**
+     * A master job's hand-over note, with who wrote it last and when (ISO).
+     */
+    export interface MasterJobNote {
+        note: string
+        byName: string
+        at: string | null
+        /**
+         * It is the note of the Co-Loading sailing the master job belongs to, written on either page.
+         */
+        ofSailing: boolean
+
+        /**
+         * What was written on the master job itself before it belonged to that sailing; "" for nothing.
+         */
+        ownNote: string
     }
 
     /**

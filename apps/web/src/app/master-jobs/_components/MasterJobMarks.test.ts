@@ -8,11 +8,13 @@ const marks: MasterJobItem["marks"] = [
   { key: "eta_passed", tone: "red", text: "ETA 20.12. passed, no ATA", tab: "mbl" },
   { key: "papers", tone: "amber", text: "2 of 3 without customs paperwork", tab: "shipments" },
 ];
-const line = (over: Partial<MasterJobItem>, warehouse: Parameters<typeof MasterJobStatusLine>[0]["warehouseContainers"]) =>
+const line = (over: Partial<MasterJobItem>, warehouse: Parameters<typeof MasterJobStatusLine>[0]["warehouseContainers"], note = "") =>
   renderToStaticMarkup(
     createElement(MasterJobStatusLine, {
       masterJob: { state: { stage: "in_warehouse", reached: 1, of: 3 }, freightMode: "Sea Freight", marks: [], sailing: null, ...over } as MasterJobItem,
       warehouseContainers: warehouse,
+      note,
+      onOpenNote: () => {},
       onOpen: () => {},
     }),
   );
@@ -34,6 +36,11 @@ describe("what needs a look on a master job", () => {
     for (const none of [line({}, []), line({}, null)]) {
       expect(none).not.toContain("<a ");
       expect(none).not.toContain("Needs a look");
+      expect(none).not.toContain("Hand-over Note");
     }
+  });
+
+  it("shows the hand-over note, on every tab", () => {
+    expect(line({}, [], "Seal still to check")).toMatch(/Hand-over Note[\s\S]*Seal still to check<\/button>/);
   });
 });

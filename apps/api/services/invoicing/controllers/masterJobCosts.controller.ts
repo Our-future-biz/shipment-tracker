@@ -46,6 +46,19 @@ export const invoicingMasterJobCostAdd = api(
     masterJobCostService.add(getAuthData()!.companyID, masterJobId, input, getAuthData()!.userID),
 );
 
+interface CopyMasterJobCostsRequest {
+  masterJobId: string;
+  /** The master job whose estimated costs are copied. */
+  fromMasterJobId: string;
+}
+
+/** Copies another master job's estimated costs onto one that has none yet; never a real cost or an invoice. */
+export const invoicingMasterJobCostsCopy = api(
+  { expose: true, auth: true, method: "POST", path: "/invoicing/master-jobs/:masterJobId/costs/copy" },
+  async ({ masterJobId, fromMasterJobId }: CopyMasterJobCostsRequest): Promise<MasterJobCostsView> =>
+    masterJobCostService.copyEstimates(getAuthData()!.companyID, masterJobId, fromMasterJobId),
+);
+
 interface UpdateMasterJobCostRequest extends MasterJobCostUpdate {
   masterJobId: string;
   costId: string;

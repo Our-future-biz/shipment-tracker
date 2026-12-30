@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { DatePicker, Tooltip } from "antd";
-import { ClearOutlined, LoadingOutlined, PlusOutlined } from "@ant-design/icons";
+import { ClearOutlined, PlusOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { AppGrid, type AppGridColumn, type KeptGridView } from "@/components/AppGrid";
 import { StaleNotice } from "@/components/finance/StaleNotice";
@@ -45,7 +45,6 @@ interface MasterJobsListProps {
   staleSince: number | null;
   isFetching: boolean;
   onReload: () => void;
-  creating: boolean;
   onCreate: () => void;
   /** Holds the list's page, sorting and ticks while a master job is open. */
   gridView: KeptGridView;
@@ -297,7 +296,7 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
   ];
 }
 
-export function MasterJobsList({ masterJobs, isLoading, isError, loadError, staleSince, isFetching, onReload, creating, onCreate, gridView }: MasterJobsListProps) {
+export function MasterJobsList({ masterJobs, isLoading, isError, loadError, staleSince, isFetching, onReload, onCreate, gridView }: MasterJobsListProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const get = (key: FilterKey) => searchParams.get(key) ?? "";
@@ -413,8 +412,8 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
         </div>
       }
       actions={
-        <button type="button" onClick={onCreate} disabled={creating} className={BTN_PRIMARY}>
-          {creating ? <LoadingOutlined /> : <PlusOutlined />}
+        <button type="button" onClick={onCreate} className={BTN_PRIMARY}>
+          <PlusOutlined />
           New Master Job
         </button>
       }

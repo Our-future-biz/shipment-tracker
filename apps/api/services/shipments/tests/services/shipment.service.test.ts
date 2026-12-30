@@ -61,6 +61,7 @@ vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepos
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
   shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn(), renumberContainers: vi.fn() },
 }));
+vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: { add: vi.fn() } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), carrierReleases: vi.fn(async () => new Map()), getByIdForCompany: vi.fn(), lockLive: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { forgetLeftBehind: vi.fn() } }));
 // The push service reads an accepted agent booking's charges from it.
@@ -101,6 +102,7 @@ import { cargoItemRepository } from "../../repositories/cargoItem.repository";
 import { commercialInvoiceRepository } from "../../repositories/commercialInvoice.repository";
 import { containerRepository } from "../../repositories/container.repository";
 import { masterJobRepository } from "../../repositories/masterJob.repository";
+import { masterJobHistoryRepository } from "../../repositories/masterJobHistory.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
 import { deliverShipmentEvents } from "../../services/shipmentEvents.service";
 import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
@@ -2318,7 +2320,7 @@ describe("shipmentsNamingQuotes", () => {
 
 describe("setMasterJobInTurn", () => {
   const audit = vi.mocked(shipmentAuditRepository.create);
-  const set = (from: string | null, to: { id: string; mczNumber: string } | null) => shipmentService.setMasterJobInTurn(TX as never, { id: SHIPMENT, companyId: COMPANY, masterJobId: from }, to, USER);
+  const set = (from: string | null, to: { id: string; mczNumber: string } | null) => shipmentService.setMasterJobInTurn(TX as never, { id: SHIPMENT, companyId: COMPANY, masterJobId: from, jobNumber: "CZLCL00000001" }, to, USER);
 
   it("puts, moves and takes off, each with its line in the shipment's History (MJ30-0787, MJ30-1300)", async () => {
     vi.mocked(masterJobRepository.mczNumbersByIds).mockResolvedValue(new Map([["mj-1", "MCZ00000001"]]));
@@ -2332,6 +2334,18 @@ describe("setMasterJobInTurn", () => {
       [SHIPMENT, COMPANY, { masterJobId: null }, TX],
     ]);
     expect(audit.mock.calls).toEqual([[line(null, "MCZ00000001"), TX], [line("MCZ00000001", "MCZ00000002"), TX], [line("MCZ00000001", null), TX]]);
+  });
+
+  it("tells the history of each master job it leaves or comes to (Council Outlay 17, S4)", async () => {
+    vi.mocked(masterJobRepository.mczNumbersByIds).mockResolvedValue(new Map([["mj-1", "MCZ00000001"]]));
+    vi.mocked(masterJobHistoryRepository.add).mockClear();
+    await set("mj-1", { id: "mj-2", mczNumber: "MCZ00000002" });
+    const of = (masterJobId: string) => ({ companyId: COMPANY, masterJobId, userId: USER });
+    const line = { subject: "CZLCL00000001", oldValue: null };
+    expect(vi.mocked(masterJobHistoryRepository.add).mock.calls).toEqual([
+      [TX, of("mj-1"), [{ ...line, field: "shipmentOff", newValue: "Moved to MCZ00000002" }]],
+      [TX, of("mj-2"), [{ ...line, field: "shipmentOn", newValue: "From MCZ00000001" }]],
+    ]);
   });
 
   it("forgets, in the same turn, that it was left behind of the master job it leaves", async () => {

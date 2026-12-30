@@ -491,7 +491,8 @@ return customers._internalCustomerRefs({ customerIds: [customerId] }, asCompany(
   subscription name is the subscriber plus the topic (`"customers-quote-renamed"`). Handlers must
   be **idempotent**, because a message can come twice.
 - The topics in use: `customer-changed` and `contact-changed` (customers), `quote-renamed`
-  (quotes), `shipment-deleted` and `shipment-parties-changed` (shipments), `shipment-costs-changed` (invoicing), and
+  (quotes), `shipment-deleted` and `shipment-parties-changed` (shipments), `shipment-costs-changed` and
+  `master-job-costs-changed` (invoicing), and
   `warehouse-gate-stamped` (warehouse). Services that keep copies of names or references (a shipment's customer, a
   copy of a quote reference) rewrite those copies when the event comes.
 

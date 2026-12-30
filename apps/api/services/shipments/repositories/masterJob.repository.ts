@@ -14,6 +14,8 @@ import { shipmentWriteLock } from "./shipmentWriteLock";
 import { masterJobContainerTable } from "../schemas/masterJobContainer.schema";
 import { containerTable } from "../schemas/container.schema";
 import { containsAllWords, foldedHolds, joinedText } from "../../../lib/db/textSearch";
+import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
+import { masterJobHistoryRepository } from "./masterJobHistory.repository";
 import { undashedContainerNumber } from "../../../lib/mainSearch";
 import { BILL_OF_LADING_KEY_PATTERN, billOfLadingKey } from "../../../lib/billOfLading";
 
@@ -122,13 +124,19 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     createdBy = "",
     values: StartingValues = {},
     tx?: Tx,
+    userId: string | null = null,
   ): Promise<MasterJobRecord> {
     const insert = async (within: Tx) => {
       const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(within, companyId, "MCZ"), values.loadType);
       const [created] = await within.insert(masterJobTable).values({ ...values, companyId, mczNumber, createdBy }).returning();
+      await this.recordCreated(within, created!, userId);
       return created!;
     };
     return tx ? insert(tx) : this.db.transaction(insert);
+  }
+
+  private recordCreated(tx: Tx, { id, companyId, mczNumber }: MasterJobRecord, userId: string | null): Promise<void> {
+    return masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, [{ field: MASTER_JOB_EVENTS.created, oldValue: null, newValue: mczNumber }]);
   }
 
   /**
@@ -156,6 +164,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     masterBol: string,
     createdBy = "",
     values: StartingValues = {},
+    userId: string | null = null,
   ): Promise<{ row: MasterJobRecord; reused: boolean }> {
     const key = billOfLadingKey(masterBol);
     return this.db.transaction(async (tx) => {
@@ -168,6 +177,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
       if (found) return { row: found, reused: true };
       const mczNumber = masterJobNumberFor(await shipmentRefCounterRepository.allocate(tx, companyId, "MCZ"), values.loadType);
       const [created] = await tx.insert(masterJobTable).values({ ...values, companyId, mczNumber, createdBy, masterBolNumber: masterBol.trim() }).returning();
+      await this.recordCreated(tx, created!, userId);
       return { row: created!, reused: false };
     });
   }
@@ -244,6 +254,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
       if (held.shipments > 0 || held.documents > 0) return { deleted: false, ...held };
       const deletedAt = new Date();
       await tx.update(masterJobTable).set({ deletedAt, updatedAt: deletedAt }).where(live);
+      await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId: by.id }, [{ field: MASTER_JOB_EVENTS.deleted, oldValue: found.mczNumber, newValue: null }], deletedAt);
       const sailings = await tx
         .update(coLoadingSailingTable)
         .set({ masterJobId: null, updatedAt: new Date() })
@@ -267,7 +278,9 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
         .set({ deletedAt: null, updatedAt: new Date() })
         .where(and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), eq(masterJobTable.deletedAt, undo.deletedAt)))
         .returning({ id: masterJobTable.id });
-      if (!back || undo.sailingIds.length === 0) return true;
+      if (!back) return true;
+      await masterJobHistoryRepository.takeBackDeleted(tx, id, companyId, undo.deletedAt);
+      if (undo.sailingIds.length === 0) return true;
       const sailings = await tx
         .update(coLoadingSailingTable)
         .set({ masterJobId: id, updatedAt: new Date() })

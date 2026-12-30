@@ -23,7 +23,6 @@ const shown = (over: { masterJobs?: MasterJobItem[]; isLoading?: boolean; isErro
       staleSince: null,
       isFetching: false,
       onReload: () => {},
-      creating: false,
       onCreate: () => {},
       gridView: { current: null },
       ...over,

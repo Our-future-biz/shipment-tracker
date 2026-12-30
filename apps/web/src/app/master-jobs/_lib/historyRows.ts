@@ -1,0 +1,76 @@
+import type { JobMode } from "@/lib/jobMode";
+import type { interfaces } from "@/lib/api/client";
+import { businessDateTime, formatDate } from "@/lib/date";
+import { loadTypeLabel } from "@/lib/enums";
+import { isPersonField } from "@/lib/personFields";
+import { personShown, type PeopleNames } from "@/lib/personNames";
+import { masterJobFieldLabel } from "./fieldLabels";
+import { kgFromTons } from "./mblWeight";
+
+// A master job's history as its tab shows it (Council Outlay 17, S4). Pure, so it is tested without React.
+
+type Entry = interfaces.MasterJobHistoryEntry;
+
+/** The lines that are no field, by the server's keys (shipments lib/masterJobHistory); the subject follows the words. */
+const EVENTS: Readonly<Record<string, string>> = {
+  created: "Master job created",
+  deleted: "Master job deleted",
+  shipmentOn: "Shipment linked:",
+  shipmentOff: "Shipment taken off:",
+  shipmentDeleted: "Shipment deleted:",
+  container: "Container",
+  note: "Hand-over note",
+  cost: "Cost line",
+  split: "Split processed",
+};
+
+/** A closing's or deadline's hour is kept beside its day. */
+const TIME_OF: Readonly<Record<string, string>> = {
+  closingTime: "closingDate",
+  vgmClosingTime: "vgmClosing",
+  siClosingTime: "siClosing",
+  amsDeadlineTime: "amsDeadline",
+  isfDeadlineTime: "isfDeadline",
+};
+
+export function historyLabel({ field, subject }: Pick<Entry, "field" | "subject">, names: JobMode): string {
+  const event = EVENTS[field];
+  if (event) return [event, subject].filter(Boolean).join(" ");
+  if (TIME_OF[field]) return `${masterJobFieldLabel(TIME_OF[field], names)}, time`;
+  // Kept in tons, shown in kg, as on the page.
+  return masterJobFieldLabel(field === "totalWeightTons" ? "totalWeightKg" : field, names);
+}
+
+export function historyValue(field: string, value: string | null, names: JobMode, people: PeopleNames): string {
+  const v = value ?? "";
+  if (isPersonField(field)) return personShown(v, people).text;
+  if (field === "loadType") return loadTypeLabel(v, names.freightMode);
+  if (field === "totalWeightTons") return kgFromTons(v);
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v) : v;
+}
+
+export interface HistoryRow {
+  id: string;
+  label: string;
+  from: string;
+  to: string;
+  cut: boolean;
+  who: string;
+  email: string;
+  /** Prague time. */
+  when: string;
+}
+
+export const historyRows = (pages: readonly Pick<interfaces.MasterJobHistoryPage, "entries">[], names: JobMode, people: PeopleNames): HistoryRow[] =>
+  pages.flatMap(({ entries }) =>
+    entries.map((e) => ({
+      id: e.id,
+      label: historyLabel(e, names),
+      from: historyValue(e.field, e.oldValue, names, people),
+      to: historyValue(e.field, e.newValue, names, people),
+      cut: e.cut,
+      who: e.userName || e.userEmail || "The name could not be read",
+      email: e.userName ? e.userEmail : "",
+      when: businessDateTime(e.changedAt),
+    })),
+  );

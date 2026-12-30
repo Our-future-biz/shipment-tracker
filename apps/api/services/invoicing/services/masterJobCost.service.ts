@@ -10,6 +10,8 @@ import { sameCostCodes } from "../utils/truckingLines.utils";
 import { assertNotKeptByTrucking, buyingChanges } from "./invoicing.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
+import { masterJobLineText } from "../lib/costHistory";
+import { tellMasterJobCostHistory } from "./costHistory.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import { carriedCost, carriedUncounted, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
@@ -132,7 +134,14 @@ export function assertLineTotals(line: Partial<NewMasterJobCostRecord>, changes:
 /** The master job's shipments with what each weighs in the split, from the shipments service (refuses a master job not of the company). */
 export const splitHousesOf = (masterJobId: string): Promise<{ houses: SplitHouse[]; byChargeableWeight: boolean }> => shipments._internalMasterJobHouses({ masterJobId });
 
+/** The numbers of these shipments by id, for the words of a line in the history. */
+const jobNumbersIn = (houses: readonly SplitHouse[]): Map<string, string> => new Map(houses.map((h) => [h.shipmentId, h.jobNumber]));
+
 const housesOf = async (masterJobId: string): Promise<SplitHouse[]> => (await splitHousesOf(masterJobId)).houses;
+
+/** The numbers of the shipments left out of a line, for the history alone: when they can't be read, the money write goes on without them. */
+const namesLeftOut = async (masterJobId: string, line: Pick<MasterJobCostRecord, "excludedShipmentIds">): Promise<Map<string, string>> =>
+  line.excludedShipmentIds.length > 0 ? housesOf(masterJobId).then(jobNumbersIn, () => new Map()) : new Map();
 
 /** Its shipments, none once it is deleted. */
 async function housesNow(masterJobId: string): Promise<SplitHouse[]> {
@@ -457,6 +466,7 @@ class MasterJobCostService {
         throw err;
       }
     }
+    await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: "", after: masterJobLineText(added, jobNumbersIn(houses)) }]);
     // A master job's invoice is one row of Accounts Payable, payable once (D16).
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
@@ -467,6 +477,32 @@ class MasterJobCostService {
     const line = await masterJobCostRepository.addedLine(id, companyId, masterJobId);
     if (line?.deletedAt) throw APIError.alreadyExists("this line was added and then deleted meanwhile, so nothing was added");
     return !!line;
+  }
+
+  /**
+   * The estimated lines of another master job, onto one that has no costs yet (Council Outlay 17, D22): what each cost
+   * was estimated at and how it is split, never a real cost, an invoice or the shipments left out of it. All or none.
+   */
+  async copyEstimates(companyId: string, masterJobId: string, fromMasterJobId: string): Promise<MasterJobCostsView> {
+    [masterJobId, fromMasterJobId] = [masterJobIdOf(masterJobId), masterJobIdOf(fromMasterJobId)];
+    // Both refused when they are not the company's.
+    const [houses] = await Promise.all([housesOf(masterJobId), housesOf(fromMasterJobId)]);
+    const lines = (await masterJobCostRepository.list(companyId, fromMasterJobId)).filter((l) => l.estAmount !== null);
+    const values = lines.map(({ category, description, vendor, estQty, estAmount, estCurrency, splitMethod, inSplit }) => ({ category, description, vendor, estQty, estAmount, estCurrency, splitMethod, inSplit }));
+    for (const line of values) await assertNotKeptByTruckingFor(companyId, houses, line);
+    const copied = await masterJobCostRepository.createFirst(companyId, masterJobId, values);
+    if (!copied) throw APIError.failedPrecondition("The master job has costs already, so none were copied");
+    try {
+      await housesOf(masterJobId);
+    } catch (err) {
+      // Deleted by somebody else while the costs were being added; when that can't be read, the costs stay (as add).
+      if (err instanceof APIError && err.code === ErrCode.NotFound) {
+        for (const { id } of copied) await masterJobCostRepository.softDelete(id, companyId, masterJobId);
+        throw err;
+      }
+    }
+    await tellMasterJobCostHistory(companyId, masterJobId, copied.map((l) => ({ what: "line", before: "", after: masterJobLineText(l) })));
+    return this.view(companyId, masterJobId);
   }
 
   async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = ""): Promise<MasterJobCostsView> {
@@ -498,6 +534,8 @@ class MasterJobCostService {
       if (await masterJobCostRepository.get(id, companyId, masterJobId)) throw APIError.aborted(LINE_CHANGED);
       throw APIError.notFound("Master job cost not found");
     }
+    const names = houses.length > 0 ? jobNumbersIn(houses) : await namesLeftOut(masterJobId, current);
+    await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: masterJobLineText(current, names), after: masterJobLineText(row, names) }]);
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
     const view = await this.view(companyId, masterJobId);
     if (!namesItsInvoice(changes, current)) return view;
@@ -524,6 +562,8 @@ class MasterJobCostService {
       const now = await masterJobCostRepository.get(id, companyId, masterJobId);
       throw now ? notDeleted(now, shown) : APIError.notFound("Master job cost not found");
     }
+    const names = await namesLeftOut(masterJobId, current);
+    await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: masterJobLineText(current, names), after: "" }]);
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
   }
@@ -554,7 +594,10 @@ class MasterJobCostService {
       // New shares of a line whose invoice is paid are paid too (D16).
       (tx) => supplierInvoiceRepository.sharesFollowPaid(tx, companyId, { masterJobId }),
     );
-    return this.view(companyId, masterJobId);
+    const view = await this.view(companyId, masterJobId);
+    const carrying = new Set(view.shares.map((s) => s.shipmentId)).size;
+    await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "split", before: "", after: `Carried by ${carrying} ${carrying === 1 ? "shipment" : "shipments"}` }]);
+    return view;
   }
 
   /**

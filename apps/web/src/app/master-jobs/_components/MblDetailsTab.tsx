@@ -27,7 +27,6 @@ import { EmptyHandledByDialog } from "@/components/EmptyHandledByDialog";
 import { emptiesHandledBy } from "@/lib/handledBy";
 import { FreightModeContext } from "@/app/shipments/[jobNumber]/_components/EditableCell";
 import {
-  COLUMN_MAP,
   getCellConditionalStyle,
   getComputedValue,
   getRowConditionalStyle,
@@ -35,6 +34,7 @@ import {
 } from "@/lib/columnConfig";
 import { loadTypeLabel } from "@/lib/enums";
 import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
+import { masterJobFieldLabel, RELEASE_ROWS } from "../_lib/fieldLabels";
 import { stageFromShipments } from "../_lib/masterJobState";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
@@ -159,28 +159,8 @@ export const MJ_ANCHORS = {
   dates: "mj-key-dates",
 } as const;
 
-/** The carrier's release of the Master B/L. The shipments keep their own release, under dates of the same names. */
-const RELEASE_ROWS = [
-  { key: "originalsReceivedDate", label: "Carrier's Originals Received" },
-  { key: "telexReleaseReceivedDate", label: "Carrier's Telex Release" },
-  { key: "deliveryOrderDate", label: "Carrier's Delivery Order" },
-] as const;
-
 /** What is asked for before a departure only: the closings, the filings and the empty container's release. */
 const BEFORE_DEPARTURE = ["closingDate", "vgmClosing", "siClosing", "amsDeadline", "isfDeadline", "releaseReference", "releaseDepot"] as const;
-
-/** Rows whose name here differs from the Shipments column's, for a message about them. */
-const FIELD_LABELS: Record<string, string> = {
-  estimatedDeparture: "ETD Estimated",
-  actualDeparture: "ATD Actual",
-  estimatedArrival: "ETA Estimated",
-  actualArrival: "ATA Actual",
-  closingDate: "Closing Date (Cargo Closing)",
-  masterBolNumber: "Master BoL Number",
-  masterBolType: "Master BoL Type",
-  totalWeightKg: "Total Weight In KG",
-  ...Object.fromEntries(RELEASE_ROWS.map(({ key, label }) => [key, label])),
-};
 
 /** The rows a date in the summary jumps to, by their names in Key Dates. */
 export const MJ_DATE_ROWS: Record<string, string> = {
@@ -281,7 +261,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // one has the same rows in its shipments' words (masterJobNamesOf).
   const names = masterJobNamesOf(mj);
   const named = (key: string, sea: string) => modeLabel(key, sea, names);
-  const labelOf = (fieldKey: string) => named(fieldKey, FIELD_LABELS[fieldKey] ?? COLUMN_MAP.get(fieldKey)?.title ?? fieldKey);
+  const labelOf = (fieldKey: string) => masterJobFieldLabel(fieldKey, names);
   // A closing / deadline comes as "YYYY-MM-DD HH:MM" and is saved as its date and its time.
   const handleCommit: MasterJobCommit = (fieldKey, v, _links, saw) => void save(fieldKey, fieldSave(mj, fieldKey, v, saw, labelOf(fieldKey)));
   // Emptying Handled By asks first, as on a shipment.

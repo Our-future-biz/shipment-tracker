@@ -14,6 +14,8 @@ import type { Tx } from "../db/db";
 import { shipmentRepository, ATTENTION_TILE, INVOICING_FILTERS_WITH_LATE_CHARGES, type NewShipmentData, type ShipmentReference } from "../repositories/shipment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
+import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRefCounterRepository } from "../repositories/shipmentRefCounter.repository";
 import { containerRepository } from "../repositories/container.repository";
@@ -1774,6 +1776,10 @@ class ShipmentService {
             if (hasDetailRows(rows)) await this.writeDetailRows(tx, created.id, companyId, rows);
             if (read && creatorUserId) await this.recordReading(tx, created, read, fromMasterJob, creatorUserId, hasDetailRows(rows));
             if (cancelLine) await this.recordCancelLine(companyId, created.id, cancelLine, tx);
+            if (masterJob) {
+              const line = { field: MASTER_JOB_EVENTS.shipmentOn, subject: created.jobNumber, oldValue: null, newValue: null };
+              await masterJobHistoryRepository.add(tx, { companyId, masterJobId: masterJob.id, userId: creatorUserId ?? null }, [line]);
+            }
             billingOwed = await oweBillingFollow(tx, { companyId, shipmentId: created.id, userId: creatorUserId ?? "", role: creatorRole }, null, created.customerId);
             await within?.after(tx, created);
           }
@@ -2557,6 +2563,9 @@ class ShipmentService {
           tx,
         );
       }
+      if (existing.masterJobId) {
+        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: existing.masterJobId, userId: userId ?? null }, [{ field: MASTER_JOB_EVENTS.shipmentDeleted, subject: existing.jobNumber, oldValue: null, newValue: null }]);
+      }
       return shipmentRepository.softDeleteWithEvent(id, companyId, { userId: userId ?? "", role: role ?? "" }, tx);
     });
     if (!deleted) throw APIError.notFound("Shipment not found");
@@ -2998,13 +3007,16 @@ class ShipmentService {
    * In the shipment's write turn, with the new master job held (masterJobRepository.turn): puts it on this master job,
    * or takes it off its own (null), with a line in its history by `userId` of the one it was on and the one it is on now.
    */
-  async setMasterJobInTurn(tx: Tx, shipment: Pick<ShipmentRecord, "id" | "companyId" | "masterJobId">, to: Pick<MasterJobRecord, "id" | "mczNumber"> | null, userId: string): Promise<void> {
+  async setMasterJobInTurn(tx: Tx, shipment: Pick<ShipmentRecord, "id" | "companyId" | "masterJobId" | "jobNumber">, to: Pick<MasterJobRecord, "id" | "mczNumber"> | null, userId: string): Promise<void> {
     if ((shipment.masterJobId ?? null) === (to?.id ?? null)) return;
     const { id, companyId } = shipment;
     const from = shipment.masterJobId ? ((await masterJobRepository.mczNumbersByIds([shipment.masterJobId], companyId, tx)).get(shipment.masterJobId) ?? null) : null;
     await shipmentRepository.updateForCompany(id, companyId, { masterJobId: to?.id ?? null }, tx);
     await coLoadingSailingRepository.forgetLeftBehind(tx, id, companyId);
     await shipmentAuditRepository.create({ companyId, shipmentId: id, userId, field: "masterJobMczNumber", oldValue: from, newValue: to?.mczNumber ?? null }, tx);
+    const line = { subject: shipment.jobNumber, oldValue: null, newValue: null };
+    if (shipment.masterJobId) await masterJobHistoryRepository.add(tx, { companyId, masterJobId: shipment.masterJobId, userId }, [{ ...line, field: MASTER_JOB_EVENTS.shipmentOff, newValue: to && `Moved to ${to.mczNumber}` }]);
+    if (to) await masterJobHistoryRepository.add(tx, { companyId, masterJobId: to.id, userId }, [{ ...line, field: MASTER_JOB_EVENTS.shipmentOn, newValue: from && `From ${from}` }]);
   }
 }
 

@@ -1,6 +1,7 @@
 import { chargeLabel } from "../../../lib/chargeCodes";
 import type { InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { InvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
+import type { MasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import { qtyOrOne } from "./invoiceCalc";
 
 // A cost line in words, as the shipment's History keeps it before and after a change (fault 25): what it is for, its
@@ -35,5 +36,17 @@ export function sellingLineText(line: SellingLine): string {
     !!line.customer?.trim() && `invoice text "${line.customer.trim()}"`,
     !!line.vatCode && `VAT ${line.vatCode}`,
     !line.invoice && "not ticked for Invoice",
+  ]);
+}
+
+type MasterJobLine = BuyingLine & Pick<MasterJobCostRecord, "splitMethod" | "inSplit" | "excludedShipmentIds">;
+
+/** A master job's line as its history keeps it: a buying line, and how it is shared out. `jobNumbers`: its shipments' numbers by id. */
+export function masterJobLineText(line: MasterJobLine, jobNumbers: ReadonlyMap<string, string> = new Map()): string {
+  const without = line.excludedShipmentIds.map((id) => jobNumbers.get(id) ?? "a shipment").sort().join(", ");
+  return join([
+    buyingLineText(line),
+    !line.inSplit ? "not in the split" : line.splitMethod === "shipment" ? "split equally" : "split by weight or volume",
+    line.inSplit && !!without && `without ${without}`,
   ]);
 }

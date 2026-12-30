@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ErrCode, api, apiErrorMessage, isAPIError, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { normalizeContainerNumber } from "@/lib/container";
@@ -159,6 +159,15 @@ export function useMasterJob(id: string | null) {
       ),
     onSettled: refresh,
   });
+  const setNote = useMutation({
+    mutationFn: (request: { note: string; expected: string }) => api.shipments.masterJobNoteSet(id as string, request),
+    onMutate: () => ({ savedId: id ?? "" }),
+    onSuccess: (handoverNote, _request, { savedId }) => {
+      qc.setQueryData<interfaces.MasterJobDetail>(detailKey(savedId), (old) => old && { ...old, handoverNote });
+    },
+    // Refused too: a colleague's note is then shown beside the typed one. The sailing's page shows its own note.
+    onSettled: refresh,
+  });
 
   return {
     masterJob,
@@ -167,6 +176,7 @@ export function useMasterJob(id: string | null) {
     containerDifferences: query.data?.containerDifferences ?? [],
     /** The warehouse's containers made from it; null when the Warehouse could not be asked. */
     warehouseContainers: query.data?.warehouseContainers ?? null,
+    handoverNote: query.data?.handoverNote ?? null,
     isLoading: isId && !masterJob && !notFound && query.isPending,
     notFound,
     isError: failed,
@@ -177,6 +187,33 @@ export function useMasterJob(id: string | null) {
     setContainers,
     linkShipments,
     unlinkShipment,
+    setNote,
+  };
+}
+
+/** A master job's history, newest first, a page at a time; a deleted one's too. Cost lines are among it for managers only. */
+export function useMasterJobHistory(id: string) {
+  const query = useInfiniteQuery({
+    queryKey: ["master-jobs", "history", id],
+    queryFn: ({ pageParam }) => api.shipments.masterJobHistory(id, pageParam ? { before: pageParam } : {}),
+    initialPageParam: "",
+    getNextPageParam: (last: interfaces.MasterJobHistoryPage) => last.nextBefore ?? undefined,
+    enabled: isUuid(id),
+    // Read again each time the tab opens: a change made a moment ago belongs in it.
+    staleTime: 0,
+    retry: (failures, err) => !isNotFound(err) && failures < 1,
+  });
+  return {
+    pages: query.data?.pages ?? [],
+    isLoading: query.isLoading,
+    /** No such master job, not even a deleted one. */
+    notFound: !isUuid(id) || isNotFound(query.error),
+    isError: query.isError,
+    error: query.error,
+    refetch: query.refetch,
+    hasOlder: query.hasNextPage,
+    loadOlder: query.fetchNextPage,
+    loadingOlder: query.isFetchingNextPage,
   };
 }
 
@@ -289,5 +326,14 @@ export function useDeleteMasterJob() {
     onError: () => {
       qc.invalidateQueries({ queryKey: LIST_KEY });
     },
+  });
+}
+
+/** Copies another master job's estimated costs onto one just made. */
+export function useCopyMasterJobCosts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ to, from }: { to: string; from: string }) => api.invoicing.invoicingMasterJobCostsCopy(to, { fromMasterJobId: from }),
+    onSettled: () => afterMasterJobWrite(qc),
   });
 }

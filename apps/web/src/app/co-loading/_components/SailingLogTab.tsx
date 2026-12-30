@@ -1,20 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, Checkbox, Input, Spin } from "antd";
+import { Button, Checkbox, Spin } from "antd";
+import { HandoverNoteCard } from "@/components/HandoverNoteCard";
 import { LoadFailed } from "@/components/LoadFailed";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useSailingLog } from "@/hooks/useCoLoadingServices";
-import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, HINT } from "@/styles/ui";
-import { checklistCount, logEditing, noteChangedMeanwhile, noteEditorOnRead, noteRequest, noteUnsaved, type NoteEditor } from "../_lib/sailingLog";
+import { checklistCount, logEditing } from "../_lib/sailingLog";
 import { CustomersToldCard } from "./CustomersToldCard";
 import { RefreshFailed } from "./ReadFailed";
 
-const NOTE_MAX = 2000;
 /** The dot before a history line, by what happened. */
 const KIND_DOT: Record<string, string> = {
   created: "bg-slate-400",
@@ -44,14 +42,6 @@ export function SailingLogTab({
 }) {
   const { log, isLoading, refreshFailed, error, refetch, tick, note } = useSailingLog(sailingId);
   const message = useMessages();
-  // The box and the stored note it started from: Save sends that one, so a colleague's change meanwhile is refused, not written over.
-  const [editor, setEditor] = useState<NoteEditor>({ text: "", startedFrom: "" });
-  const stored = log?.note ?? "";
-  // The stored note fills the box when it is read, and after a save; what is typed meanwhile is kept (noteEditorOnRead).
-  useEffect(() => setEditor((now) => noteEditorOnRead(now, stored)), [stored]);
-  const text = editor.text;
-  // A note not saved yet is not lost by a link, Back or a reload; the page's own tabs ask by confirmLeave.
-  useUnsavedGuard(noteUnsaved(editor, stored), "sailing-note");
 
   if (isLoading)
     return (
@@ -73,17 +63,6 @@ export function SailingLogTab({
       message.error(apiErrorMessage(err));
     }
   };
-  const saveNote = async () => {
-    const request = noteRequest(editor);
-    try {
-      await note.mutateAsync(request);
-      message.success(request.note ? "Note saved" : "Note cleared");
-    } catch (err) {
-      // In the server's words - a colleague changed the note meanwhile, naming who. The typed text stays in the box.
-      message.error(apiErrorMessage(err));
-    }
-  };
-  const changedMeanwhile = noteChangedMeanwhile(editor, stored);
   const { readOnly, hint: readOnlyHint } = logEditing(service, serviceLoading);
 
   return (
@@ -117,45 +96,14 @@ export function SailingLogTab({
           <p className={`${HINT} m-0 mt-3`}>{readOnlyHint || "A tick keeps who made it and when. Managers set the steps in Co-Loading, Settings."}</p>
         </SectionCard>
 
-        <SectionCard title="Hand-over note">
-          {/* The count stands under the box, outside its height: room for it, so it is not printed over the button. */}
-          <div className="pb-4">
-            <Input.TextArea
-              aria-label="Hand-over note"
-              rows={6}
-              maxLength={NOTE_MAX}
-              showCount
-              disabled={readOnly}
-              placeholder="What whoever takes this box over needs to know: who was promised what, what is still open."
-              value={text}
-              onChange={(e) => setEditor((now) => ({ ...now, text: e.target.value }))}
-            />
-          </div>
-          {/* A colleague's note stored since this box started: theirs beside what is typed, nothing lost. */}
-          {changedMeanwhile && (
-            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
-              <p className="m-0 font-medium">
-                {log.noteByName || "Somebody"} changed the note meanwhile{log.noteAt ? ` (${businessDateTime(log.noteAt)})` : ""}
-                {stored ? ". Their note:" : ", clearing it."}
-              </p>
-              {stored && <p className="m-0 mt-1 whitespace-pre-wrap text-slate-800">{stored}</p>}
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="small" disabled={readOnly} onClick={() => setEditor({ text: stored, startedFrom: stored })}>
-                  Use their note
-                </Button>
-                <Button size="small" disabled={readOnly} onClick={() => setEditor((now) => ({ ...now, startedFrom: stored }))}>
-                  Keep mine, to save over theirs
-                </Button>
-              </div>
-            </div>
-          )}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <span className={HINT}>{log.noteAt ? `Last written by ${log.noteByName || "somebody"} · ${businessDateTime(log.noteAt)}` : readOnlyHint || "Nobody has written a note yet."}</span>
-            <Button type="primary" disabled={readOnly || text.trim() === stored} loading={note.isPending} onClick={saveNote}>
-              Save note
-            </Button>
-          </div>
-        </SectionCard>
+        <HandoverNoteCard
+          note={{ note: log.note, byName: log.noteByName, at: log.noteAt }}
+          readOnly={readOnly}
+          readOnlyHint={readOnlyHint}
+          placeholder="What whoever takes this box over needs to know: who was promised what, what is still open."
+          onSave={(request) => note.mutateAsync(request)}
+          saving={note.isPending}
+        />
       </div>
 
       <CustomersToldCard sailingId={sailingId} />
