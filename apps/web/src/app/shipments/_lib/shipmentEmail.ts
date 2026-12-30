@@ -1,17 +1,9 @@
 import { findContact } from "@/hooks/useCustomerContacts";
 
+export { shipmentEmailSubject } from "@/lib/shipmentEmailSubject";
+
 // An email started from a shipment: its subject, who else at the customer can be copied in, and who
 // its invoice goes to.
-
-const SUBJECT_SEPARATOR = " // ";
-
-/** "Internal Reference // Customer Reference"; the Internal Reference alone while there is no Customer Reference. */
-export function shipmentEmailSubject(shipment: { jobNumber?: string | null; customerReference?: string | null }): string {
-  return [shipment.jobNumber, shipment.customerReference]
-    .map((part) => (part ?? "").trim())
-    .filter(Boolean)
-    .join(SUBJECT_SEPARATOR);
-}
 
 const sameAddress = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 

@@ -8,9 +8,9 @@
 import { chargeBasis, fmtChargeBasis, isAirFreight } from "@/lib/chargeBasis";
 import { CARRIER_BL_IN_HAND, waitsForOriginalBl } from "@/lib/columnConfig";
 import { isDeliveryDated } from "@/lib/deliveryDated";
-import { AIR_LABELS, isAirJob, isRoadJob, isTruckingJob, jobOf, modeLabel, type JobMode, type ModeArg } from "@/lib/jobMode";
+import { AIR_LABELS, goesThroughCustoms, isAirJob, isRoadJob, isTruckingJob, jobOf, modeLabel, type JobMode, type ModeArg } from "@/lib/jobMode";
 
-export { AIR_LABELS, isRoadJob, isTruckingJob, modeLabel, type JobMode };
+export { AIR_LABELS, goesThroughCustoms, isRoadJob, isTruckingJob, modeLabel, type JobMode };
 
 /** What the House BoL release row, its button and its dialog say: on an air job the house air waybill (mock council S4-3). */
 export function houseReleaseWords(mode: ModeArg): { label: string; button: string; document: string; short: string } {
@@ -110,16 +110,6 @@ const BOL_TYPES: ReadonlySet<string> = new Set(["houseBolType", "masterBolType"]
 
 /** The customs status of a job none of whose paperwork is in yet (the server's PAPERWORK_WAITING). */
 export const PAPERWORK_WAITING = "Waiting For Commercial Paperwork";
-
-/**
- * Whether a job goes through customs as far as anyone can tell: any job but a Trucking one, and a
- * Trucking job once it has an MRN or a customs deadline - the rule the managers' cockpit and the
- * Tracking tab hide its customs by (lib/managersCockpitExtra goesThroughCustoms).
- */
-export const goesThroughCustoms = (m: ModeArg): boolean => {
-  const job = jobOf(m);
-  return !isTruckingJob(job) || !!(job.mrn ?? "").trim() || !!(job.customsDeadline ?? "").trim();
-};
 
 /** Whether a left-out row holds a value of its own: not blank, not its untouched starting value. */
 const holdsValue = (untouched: Readonly<Record<string, string>>, key: string, value: string | null | undefined): boolean => {

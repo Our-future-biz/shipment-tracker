@@ -30,6 +30,8 @@ export type TrackingContainerClock = interfaces.TrackingContainerClock;
 export interface CustomerNoticeInput {
   kind: string;
   channel: string;
+  /** Who was told: the customer (left out), or the consignee when the customer is an overseas agent. */
+  party?: "customer" | "consignee";
   toldTo?: string;
   subject?: string;
   note?: string;
@@ -51,7 +53,7 @@ export function alreadyToldOf(err: unknown): string | null {
   return typeof told?.id === "string" ? told.id : null;
 }
 
-const BELL_KEY = ["tracking-bell"] as const;
+export const BELL_KEY = ["tracking-bell"] as const;
 
 /** The bell: moved dates, dates to confirm, and what the customer was told that no longer holds. */
 export function useTrackingBell() {
@@ -63,11 +65,11 @@ export function useTrackingBell() {
   return { notices: query.data ?? [], hasLoaded: query.data !== undefined };
 }
 
-/** What the bell says about one shipment is no longer new: from the bell's row or the opened tab. */
+/** What the bell's row says is no longer new: about one shipment, or several of a master job. */
 export function useTrackingMarkRead() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (shipmentId: string) => api.shipments.trackingMarkRead(shipmentId),
+    mutationFn: (shipmentIds: string[]) => api.shipments.trackingMarkManyRead({ shipmentIds }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: BELL_KEY }),
   });
 }

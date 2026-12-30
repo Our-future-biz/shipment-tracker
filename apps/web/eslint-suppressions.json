@@ -445,19 +445,9 @@
       "count": 1
     }
   },
-  "src/app/shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx": {
-    "no-restricted-imports": {
-      "count": 2
-    }
-  },
   "src/app/shipments/[jobNumber]/tabs/tracking/TimelineCard.tsx": {
     "import/no-restricted-paths": {
       "count": 2
-    }
-  },
-  "src/app/shipments/[jobNumber]/tabs/tracking/customerDraft.ts": {
-    "import/no-restricted-paths": {
-      "count": 1
     }
   },
   "src/app/shipments/[jobNumber]/useCardFields.ts": {

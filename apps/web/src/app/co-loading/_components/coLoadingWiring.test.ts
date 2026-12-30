@@ -249,7 +249,7 @@ describe("the low faults of the system-31 run: dialogs, board and cards", () => 
     const from = hooks.indexOf(`export function ${name}(`);
     return hooks.slice(from, hooks.indexOf("\n}\n", from));
   };
-  const tellCustomer = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+  const tellCustomer = readFileSync(join(__dirname, "../../../components/TellCustomerModal.tsx"), "utf8");
 
   it("a dialog with something typed asks before it closes, and does not close while it saves (CO31-0184, 0186, 0794, 0970, 0986, 2739)", () => {
     for (const file of ["NewServiceModal.tsx", "CreateSailingModal.tsx"]) {
@@ -362,7 +362,7 @@ describe("the small faults of the system-31 run", () => {
   });
 
   it("Tell the customer speaks of the message only by e-mail, when it names the dates of a roll not to be told", () => {
-    const modal = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+    const modal = readFileSync(join(__dirname, "../../../components/TellCustomerModal.tsx"), "utf8");
     expect(modal).toMatch(/\$\{channel === "email" \? "Not in the message" : "Not to be told"\}, as \$\{leftOutText\}/);
   });
 
@@ -413,7 +413,7 @@ describe("the small faults of the system-31 run", () => {
     const card = source("CustomersToldCard.tsx");
     expect(card).toMatch(/if \(toldAgain && !asked\) return setAsked\(true\);/);
     expect(card).toMatch(/seen: seenOf\(rows, ticked\)/);
-    const modal = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/tracking/TellCustomerModal.tsx"), "utf8");
+    const modal = readFileSync(join(__dirname, "../../../components/TellCustomerModal.tsx"), "utf8");
     expect(modal).toMatch(/seenTold: toldAlready\?\.id \?\? ""/);
     expect(modal).toMatch(/\{toldAlready \? "Record again" : "Mark as told"\}/);
     // Sailed on a sailing that has not left is explained, and cannot be marked (no. 188).

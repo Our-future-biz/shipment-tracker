@@ -124,8 +124,8 @@ describe("the bell's read mark", () => {
       db.insert(shipmentAuditTable).values({ companyId: s.companyId, shipmentId: s.id, userId: COLLEAGUE, field: "estimatedArrival", oldValue: "2026-12-09", newValue, changedAt: new Date() });
     await move("2026-12-16");
     expect((await trackingBellService.notices(s.companyId, USER))[0]).toMatchObject({ kind: "date_moved", unread: true });
-    await trackingBellRepository.markRead(s.companyId, USER, s.id);
-    await trackingBellRepository.markRead(s.companyId, USER, s.id);
+    await trackingBellRepository.markRead(s.companyId, USER, [s.id]);
+    await trackingBellRepository.markRead(s.companyId, USER, [s.id]);
     expect((await trackingBellService.notices(s.companyId, USER))[0]).toMatchObject({ kind: "date_moved", unread: false });
     await move("2026-12-20");
     expect((await trackingBellService.notices(s.companyId, USER))[0]).toMatchObject({ kind: "date_moved", unread: true, text: "09.12.2026 → 20.12.2026" });

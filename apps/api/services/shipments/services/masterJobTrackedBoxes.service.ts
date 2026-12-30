@@ -95,7 +95,7 @@ const refusalOf = (refused: readonly string[]): string =>
     : `Only the user in this master job's Handled By or Holiday Cover, or a manager, can record on a container with ${refused.join(", ")}: you can't change ${refused.length === 1 ? "that shipment" : "those shipments"}`;
 
 /** The shipments a container's milestones are kept on: not a cancelled one, one that did not sail in it (Short-shipped) or a Trucking job. */
-async function countedHouses(masterJobId: string, companyId: string, tx?: Tx): Promise<ShipmentRecord[]> {
+export async function countedHouses(masterJobId: string, companyId: string, tx?: Tx): Promise<ShipmentRecord[]> {
   const [houses, behind] = [await shipmentRepository.findByMasterJobId(masterJobId, companyId, tx), await coLoadingSailingRepository.leftBehindOf(masterJobId, companyId, tx)];
   return houses.filter((h) => !isCancelledStatus(h.status) && !behind.has(h.id) && !isTruckingJob(h)).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
 }

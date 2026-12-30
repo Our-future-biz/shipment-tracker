@@ -3767,6 +3767,8 @@ export namespace shipments {
             this.masterJobBoxes = this.masterJobBoxes.bind(this)
             this.masterJobContainersUpdate = this.masterJobContainersUpdate.bind(this)
             this.masterJobCreate = this.masterJobCreate.bind(this)
+            this.masterJobCustomersRecord = this.masterJobCustomersRecord.bind(this)
+            this.masterJobCustomersToTell = this.masterJobCustomersToTell.bind(this)
             this.masterJobDelete = this.masterJobDelete.bind(this)
             this.masterJobDocumentContent = this.masterJobDocumentContent.bind(this)
             this.masterJobDocumentCreate = this.masterJobDocumentCreate.bind(this)
@@ -3778,10 +3780,14 @@ export namespace shipments {
             this.masterJobHousePapers = this.masterJobHousePapers.bind(this)
             this.masterJobList = this.masterJobList.bind(this)
             this.masterJobNoteSet = this.masterJobNoteSet.bind(this)
+            this.masterJobReadingKeep = this.masterJobReadingKeep.bind(this)
+            this.masterJobReadingPreview = this.masterJobReadingPreview.bind(this)
+            this.masterJobScheduleSave = this.masterJobScheduleSave.bind(this)
             this.masterJobShipmentUnlink = this.masterJobShipmentUnlink.bind(this)
             this.masterJobShipmentsLink = this.masterJobShipmentsLink.bind(this)
             this.masterJobTracking = this.masterJobTracking.bind(this)
             this.masterJobUpdate = this.masterJobUpdate.bind(this)
+            this.masterJobsOnSameVessel = this.masterJobsOnSameVessel.bind(this)
             this.noteCreate = this.noteCreate.bind(this)
             this.noteDelete = this.noteDelete.bind(this)
             this.noteList = this.noteList.bind(this)
@@ -3845,6 +3851,7 @@ export namespace shipments {
             this.trackingEventResolve = this.trackingEventResolve.bind(this)
             this.trackingEventStrike = this.trackingEventStrike.bind(this)
             this.trackingFreeTimeSet = this.trackingFreeTimeSet.bind(this)
+            this.trackingMarkManyRead = this.trackingMarkManyRead.bind(this)
             this.trackingMarkRead = this.trackingMarkRead.bind(this)
             this.trackingReadingKeep = this.trackingReadingKeep.bind(this)
             this.trackingReadingPreview = this.trackingReadingPreview.bind(this)
@@ -5126,6 +5133,24 @@ export namespace shipments {
         }
 
         /**
+         * Somebody says these customers were told: a notice on each shipment. One refused is answered with why; the others are recorded.
+         */
+        public async masterJobCustomersRecord(masterJobId: string, params: controllers.MasterJobCustomersRecordRequest): Promise<interfaces.MasterJobCustomersRecorded> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/master-jobs/${encodeURIComponent(masterJobId)}/customer-notices`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobCustomersRecorded
+        }
+
+        /**
+         * The customers of a master job's shipments: whom to tell, what they were last told and what it is now.
+         */
+        public async masterJobCustomersToTell(masterJobId: string): Promise<interfaces.MasterJobCustomersToTell> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/customers-to-tell`)
+            return await resp.json() as interfaces.MasterJobCustomersToTell
+        }
+
+        /**
          * Deletes an empty master job only: with a shipment, a cost or a document it is refused.
          */
         public async masterJobDelete(masterJobId: string, params: controllers.MasterJobDeleteRequest = {}): Promise<controllers.MasterJobDeleteResponse> {
@@ -5237,6 +5262,33 @@ export namespace shipments {
         }
 
         /**
+         * Keeps the ticked items on the master job, its containers and their shipments.
+         */
+        public async masterJobReadingKeep(masterJobId: string, params: controllers.MasterJobReadingKeepRequest): Promise<interfaces.MasterJobReadingKept> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/master-jobs/${encodeURIComponent(masterJobId)}/reading/keep`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobReadingKept
+        }
+
+        /**
+         * What a carrier's notice says about a master job and its containers, for a person to tick. Nothing is kept yet.
+         */
+        public async masterJobReadingPreview(masterJobId: string, params: controllers.MasterJobReadingPreviewRequest): Promise<interfaces.MasterJobReadingPreview> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/master-jobs/${encodeURIComponent(masterJobId)}/reading/preview`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobReadingPreview
+        }
+
+        /**
+         * Saves a carrier's new schedule on the master job and its shipments, with one reason in the history.
+         */
+        public async masterJobScheduleSave(masterJobId: string, params: controllers.MasterJobScheduleRequest): Promise<interfaces.MasterJobScheduleSaved> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/master-jobs/${encodeURIComponent(masterJobId)}/schedule`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobScheduleSaved
+        }
+
+        /**
          * Takes a shipment off the master job; the shipment keeps the values it got.
          */
         public async masterJobShipmentUnlink(masterJobId: string, shipmentId: string): Promise<controllers.MasterJobShipmentsResponse> {
@@ -5274,6 +5326,19 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PATCH", `/master-jobs/${encodeURIComponent(masterJobId)}`, JSON.stringify(params))
             return await resp.json() as controllers.MasterJobUpdateResponse
+        }
+
+        /**
+         * The other master jobs on the same vessel that have not left yet: a new schedule is offered for them too.
+         */
+        public async masterJobsOnSameVessel(masterJobId: string): Promise<{
+    masterJobs: interfaces.MasterJobOnVessel[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/same-vessel`)
+            return await resp.json() as {
+    masterJobs: interfaces.MasterJobOnVessel[]
+}
         }
 
         public async noteCreate(shipmentId: string, params: controllers.ShipmentNoteCreateRequest): Promise<{
@@ -6032,6 +6097,21 @@ export namespace shipments {
 }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/shipments/${encodeURIComponent(shipmentId)}/tracking/free-time`, JSON.stringify(params))
+            return await resp.json() as {
+    ok: boolean
+}
+        }
+
+        /**
+         * A bell line about several shipments of a master job was opened: what the bell says about them is no longer new.
+         */
+        public async trackingMarkManyRead(params: {
+    shipmentIds: string[]
+}): Promise<{
+    ok: boolean
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/shipment-alerts/tracking/read`, JSON.stringify(params))
             return await resp.json() as {
     ok: boolean
 }
@@ -11389,7 +11469,11 @@ export namespace controllers {
     export interface CustomerNoticeRecordRequest {
         kind: string
         channel: string
+        /**
+         * MaxLen counts bytes and a Czech letter takes two: the limits in characters are the service's.
+         */
         toldTo?: string
+
         subject?: string
         note?: string
         /**
@@ -11410,6 +11494,11 @@ export namespace controllers {
          * Which of those dates were in the message, for the customer's Communication log: "etaPod", "etaWarehouse", "plannedDelivery"; left out: all of them.
          */
         datesInMessage?: ("etaPod" | "etaWarehouse" | "plannedDelivery")[]
+
+        /**
+         * Who was told: "customer" (also when left out) or "consignee", whose Communication log then keeps it.
+         */
+        party?: string
 
         /**
          * The id of the notice the person was shown as telling the customer the same already, "" for none: another one by now refuses it (aborted, with `alreadyTold`). Left out: nothing is asked.
@@ -13583,6 +13672,20 @@ export namespace controllers {
         reused: boolean
     }
 
+    export interface MasterJobCustomersRecordRequest {
+        /**
+         * email | phone | other
+         */
+        channel: string
+
+        /**
+         * MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+         */
+        note?: string
+
+        told: ToldCustomerInput[]
+    }
+
     export interface MasterJobDeleteRequest {
         /**
          * Its updatedAt as the caller saw it: changed by anybody since, it is refused (aborted). Without it that is not asked.
@@ -13646,6 +13749,69 @@ export namespace controllers {
          * The note the page showed: one a colleague changed since is not written over (code aborted).
          */
         expected: string
+    }
+
+    export interface MasterJobReadingKeepRequest {
+        /**
+         * The keys of the items ticked, as the preview gave them: one that has changed since refuses it all (aborted).
+         */
+        keys: string[]
+
+        /**
+         * The notice itself, when it was a file: filed once, on the master job, as a Carrier notice.
+         */
+        file?: NoticeFile
+
+        /**
+         * What document reading got from the notice.
+         */
+        extracted: { [key: string]: string }
+    }
+
+    export interface MasterJobReadingPreviewRequest {
+        /**
+         * What document reading got from the notice.
+         */
+        extracted: { [key: string]: string }
+    }
+
+    /**
+     * A new schedule's fields: a day "YYYY-MM-DD", a time "HH:MM", "" to clear one; one left out stays as it is.
+     */
+    export interface MasterJobScheduleInput {
+        vessel?: string
+        voyage?: string
+        estimatedDeparture?: string
+        estimatedArrival?: string
+        etaWarehouse?: string
+        closingDate?: string
+        closingTime?: string
+        vgmClosing?: string
+        vgmClosingTime?: string
+        siClosing?: string
+        siClosingTime?: string
+        amsDeadline?: string
+        amsDeadlineTime?: string
+        isfDeadline?: string
+        isfDeadlineTime?: string
+    }
+
+    export interface MasterJobScheduleRequest {
+        fields: MasterJobScheduleInput
+        /**
+         * The values the page showed of the fields sent ("" for none): another one by now refuses the save (aborted).
+         */
+        expected?: { [key: string]: string }
+
+        /**
+         * MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+         */
+        reason?: string
+
+        /**
+         * Kept as "Rolled" on every shipment, with the reason.
+         */
+        rolled?: boolean
     }
 
     export interface MasterJobShipmentsLinkRequest {
@@ -13810,6 +13976,12 @@ export namespace controllers {
          * A reminder: the e-mail it was sent to
          */
         recipient?: string
+    }
+
+    export interface NoticeFile {
+        fileName: string
+        fileType: string
+        contentBase64: string
     }
 
     export interface OceanDatesRequest {
@@ -16634,6 +16806,33 @@ export namespace controllers {
 
     export interface TermsUpdateResponse {
         terms: interfaces.TermsConditionItem
+    }
+
+    export interface ToldCustomerInput {
+        shipmentId: string
+        /**
+         * A kind of customer notice: arrival_notice, eta_change, rolled, status…
+         */
+        kind: string
+
+        /**
+         * "customer" or "consignee".
+         */
+        party: string
+
+        /**
+         * The dates they were told (YYYY-MM-DD, null for none), as the page showed them.
+         */
+        dates: {
+            etaPod: string | null
+            etaWarehouse: string | null
+            plannedDelivery: string | null
+        }
+
+        /**
+         * The id of the notice the person was shown as telling the same already, "" for none.
+         */
+        seenTold: string
     }
 
     export interface TrackingAttentionResponse {
@@ -27897,6 +28096,88 @@ export namespace interfaces {
     }
 
     /**
+     * One shipment of a master job and its customer: what they were last told, and what it is now (Council Outlay 17, H3).
+     */
+    export interface MasterJobCustomerToTell {
+        shipmentId: string
+        jobNumber: string
+        tradeDirection: string
+        customer: string
+        /**
+         * The consignee, when it is a company of the Customer Database other than the customer; "" otherwise: it can't be told.
+         */
+        consignee: string
+
+        /**
+         * The customer is an overseas agent: the notice is meant for the consignee (D19).
+         */
+        customerIsAgent: boolean
+
+        /**
+         * Not in the master job's box (Short-shipped): its dates are its own.
+         */
+        leftBehind: boolean
+
+        arrived: boolean
+        delivered: boolean
+        /**
+         * The dates as they stand.
+         */
+        etaPod: string | null
+
+        etaWarehouse: string | null
+        plannedDelivery: string | null
+        /**
+         * The last notice, of any kind; null when they were never told anything.
+         */
+        told: TrackingCustomerNotice | null
+
+        /**
+         * The dates told that have moved since.
+         */
+        moved: {
+            what: string
+            told: string
+            now: string | null
+        }[]
+
+        /**
+         * Rolled to a later sailing since they were last told.
+         */
+        rolled: boolean
+    }
+
+    export interface MasterJobCustomersRecorded {
+        recorded: number
+        /**
+         * Those not recorded, and why; `alreadyTold`: the id of the notice that tells the same, "" for another reason.
+         */
+        notRecorded: {
+            shipmentId: string
+            jobNumber: string
+            why: string
+            alreadyTold: string
+        }[]
+
+        /**
+         * The job numbers whose notice did not reach the Communication log.
+         */
+        notLogged: string[]
+    }
+
+    export interface MasterJobCustomersToTell {
+        /**
+         * By job number; a cancelled shipment is left out.
+         */
+        customers: MasterJobCustomerToTell[]
+
+        /**
+         * False when the Customer Database could not be asked who is an agent.
+         */
+        partiesRead: boolean
+    }
+
+    /**
      * A master job with its containers and house shipments.
      */
     export interface MasterJobDetail {
@@ -28116,6 +28397,98 @@ export namespace interfaces {
         splitMethod?: MasterJobSplitMethod
         inSplit?: boolean
         excludedShipmentIds?: string[]
+    }
+
+    /**
+     * Another master job on the same vessel, with its schedule by field name ("" for none).
+     */
+    export interface MasterJobOnVessel {
+        id: string
+        mczNumber: string
+        shipments: number
+        pol: string
+        pod: string
+        schedule: { [key: string]: string }
+    }
+
+    /**
+     * One thing a carrier's notice says about a master job, to be ticked (Council Outlay 17, B4).
+     */
+    export interface MasterJobReadItem {
+        /**
+         * What it goes by when it is kept; another one once the master job changed.
+         */
+        key: string
+
+        /**
+         * Where it goes: the master job's vessel, a planned or an actual date of it, a container's milestone or last free day, an event on the shipments - or nowhere.
+         */
+        group: "vessel" | "date" | "actual" | "milestone" | "lastFreeDay" | "event" | "notKept"
+
+        kind: string
+        label: string
+        /**
+         * YYYY-MM-DD; "" for the vessel.
+         */
+        day: string
+
+        /**
+         * The containers it is about; none for the master job or a whole shipment.
+         */
+        containers: string[]
+
+        text: string
+        /**
+         * What it says in words, when that is more than a day.
+         */
+        note: string
+
+        /**
+         * What it takes the place of; "" for nothing.
+         */
+        replaces: string
+
+        /**
+         * Whether it is ticked to begin with.
+         */
+        ticked: boolean
+
+        /**
+         * Why it can't be kept; "" when it can.
+         */
+        refusal: string
+    }
+
+    export interface MasterJobReadingKept {
+        kept: number
+        /**
+         * The vessel or a date of the master job changed, so its customers may have to be told.
+         */
+        datesMoved: boolean
+    }
+
+    export interface MasterJobReadingPreview {
+        items: MasterJobReadItem[]
+        containersFound: string[]
+        /**
+         * It names containers and none of them is on this master job.
+         */
+        otherMasterJob: boolean
+    }
+
+    /**
+     * What saving a new schedule did (Council Outlay 17, B5).
+     */
+    export interface MasterJobScheduleSaved {
+        /**
+         * False when the master job had these values already: nothing was written.
+         */
+        changed: boolean
+
+        /**
+         * How many shipments were marked Rolled.
+         */
+        rolled: number
     }
 
     /**
@@ -36747,7 +37120,21 @@ export namespace interfaces {
         key: string
         kind: "date_moved" | "to_confirm" | "not_told"
         shipmentId: string
+        /**
+         * The shipments the line is about: one, or those of a master job it says the same of.
+         */
+        shipmentIds: string[]
+
+        /**
+         * The master job, for a line about several of its shipments.
+         */
+        masterJobId?: string
+
+        /**
+         * The shipment's number; the master job's for a line about several.
+         */
         jobNumber: string
+
         title: string
         text: string
         by: string

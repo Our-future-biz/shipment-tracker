@@ -24,6 +24,16 @@ export const trackingMarkRead = api(
   },
 );
 
+// A bell line about several shipments of a master job was opened: what the bell says about them is no longer new.
+export const trackingMarkManyRead = api(
+  { expose: true, auth: true, method: "POST", path: "/shipment-alerts/tracking/read" },
+  async ({ shipmentIds }: { shipmentIds: string[] & MaxLen<500> }): Promise<{ ok: boolean }> => {
+    const { companyID, userID } = getAuthData()!;
+    await trackingBellService.markManyRead(shipmentIds, companyID, userID);
+    return { ok: true };
+  },
+);
+
 interface CustomerNoticeRecordRequest {
   shipmentId: string;
   kind: string & MinLen<1>;
@@ -38,6 +48,8 @@ interface CustomerNoticeRecordRequest {
   dates?: { etaPod: string | null; etaWarehouse: string | null; plannedDelivery: string | null };
   /** Which of those dates were in the message, for the customer's Communication log: "etaPod", "etaWarehouse", "plannedDelivery"; left out: all of them. */
   datesInMessage?: ("etaPod" | "etaWarehouse" | "plannedDelivery")[];
+  /** Who was told: "customer" (also when left out) or "consignee", whose Communication log then keeps it. */
+  party?: string;
   /** The id of the notice the person was shown as telling the customer the same already, "" for none: another one by now refuses it (aborted, with `alreadyTold`). Left out: nothing is asked. */
   seenTold?: string;
 }

@@ -577,7 +577,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
   async refsByIds(companyId: string, ids: string[]): Promise<CustomerRefRow[]> {
     if (!ids.length) return [];
     return this.db
-      .select({ id: customerTable.id, companyName: customerTable.companyName, label: customerTable.label })
+      .select({ id: customerTable.id, companyName: customerTable.companyName, label: customerTable.label, roles: customerTable.roles })
       .from(customerTable)
       .where(and(eq(customerTable.companyId, companyId), inArray(customerTable.id, ids), isNull(customerTable.deletedAt)));
   }
@@ -714,7 +714,7 @@ export interface ReminderContactRow {
   createdAt: Date;
 }
 
-export type CustomerRefRow = Pick<CustomerRecord, "id" | "companyName" | "label">;
+export type CustomerRefRow = Pick<CustomerRecord, "id" | "companyName" | "label" | "roles">;
 
 export type DeletedCustomerRow = Pick<
   CustomerRecord,

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { useMessages } from "@/lib/toast";
-import { CopyOutlined, DeleteOutlined, InboxOutlined } from "@ant-design/icons";
+import { CalendarOutlined, CopyOutlined, DeleteOutlined, FileSearchOutlined, InboxOutlined } from "@ant-design/icons";
 import { BTN, CARD } from "@/styles/ui";
 import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -28,7 +28,9 @@ import { MasterJobCountedTwice } from "./MasterJobCountedTwice";
 import { MasterJobDocumentsTab } from "./MasterJobDocumentsTab";
 import { DeletedMasterJob, MasterJobHistoryTab } from "./MasterJobHistoryTab";
 import { MasterJobTrackingTab } from "./MasterJobTrackingTab";
+import { MasterJobReadNoticeModal } from "./MasterJobReadNoticeModal";
 import { NewMasterJobDialog } from "./NewMasterJobDialog";
+import { NewScheduleModal } from "./NewScheduleModal";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
@@ -134,6 +136,14 @@ export function MasterJobsView() {
 
   const mj = detail.masterJob;
 
+  // The window of a new schedule or of a carrier's notice, on the master job it was opened on. Then on to its customers.
+  const [carrier, setCarrier] = useState<{ on: string; window: "schedule" | "notice" } | null>(null);
+  const carrierWindow = mj && carrier?.on === mj.id ? carrier.window : null;
+  const toCustomers = () => {
+    setCarrier(null);
+    setDetailTab("tracking");
+  };
+
   // Only an empty one is deleted: the server says what it still has.
   const handleDelete = async ({ id, unchangedSince }: { id: string; unchangedSince: string }, mczNumber: string) => {
     try {
@@ -207,7 +217,15 @@ export function MasterJobsView() {
           <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8 print:hidden">
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className={BTN} title="The carrier's new vessel, dates and closings in one save, also when it was rolled" onClick={() => setCarrier({ on: mj.id, window: "schedule" })}>
+                  <CalendarOutlined />
+                  New schedule
+                </button>
+                <button type="button" className={BTN} title="Paste a carrier's message or choose its file, and tick what to keep" onClick={() => setCarrier({ on: mj.id, window: "notice" })}>
+                  <FileSearchOutlined />
+                  Read a notice
+                </button>
                 <button
                   type="button"
                   className={BTN}
@@ -357,6 +375,10 @@ export function MasterJobsView() {
           )}
         </div>
         {newWindow}
+        {mj && carrierWindow === "schedule" && <NewScheduleModal key={mj.id} masterJob={mj} onClose={() => setCarrier(null)} onSaved={toCustomers} />}
+        {mj && carrierWindow === "notice" && (
+          <MasterJobReadNoticeModal key={mj.id} masterJob={mj} onClose={() => setCarrier(null)} onKept={(datesMoved) => (datesMoved ? toCustomers() : setCarrier(null))} />
+        )}
       </div>
     );
   }

@@ -1,6 +1,7 @@
 // What the bell says about a shipment's dates (Council Outlay 8, D10): a planned date that moved,
 // a date a source proposes, and what the customer was told that no longer holds. Pure, so it is
-// unit-tested. One line per shipment per day, however often the date was saved that day.
+// unit-tested. One line per shipment per day, however often the date was saved that day, and one per
+// master job when the same is said of several of its shipments (Council Outlay 17, S8).
 
 import { businessDay } from "../../../lib/businessDate";
 import type { TrackingBellNotice } from "../interfaces/interfaces";
@@ -100,6 +101,7 @@ export function datesMovedNotices(rows: readonly DateMovedRow[], names: Readonly
       key: `moved:${once}`,
       kind: "date_moved",
       shipmentId: row.shipmentId,
+      shipmentIds: [row.shipmentId],
       jobNumber: row.jobNumber,
       // The bell's line is narrow: more than two are counted, the text names them.
       title: sorted.length > 2 ? `${sorted.length} dates moved` : `${sorted.map((m) => label(m.field)).join(", ")} moved`,
@@ -132,6 +134,7 @@ export const proposedNotices = (rows: readonly ProposedRow[]): TrackingBellNotic
     key: `proposed:${row.id}`,
     kind: "to_confirm",
     shipmentId: row.shipmentId,
+    shipmentIds: [row.shipmentId],
     jobNumber: row.jobNumber,
     title: `${WORD_OF_FIELD[row.effectField] ?? "Date"} to confirm`,
     text: `${isTrackingKind(row.kind) ? TRACKING_KINDS[row.kind].label : row.kind} ${czDay(row.effectValue ?? row.occurredOn)}`,
@@ -174,6 +177,7 @@ export function notToldNotices(rows: readonly ToldRow[], lastChange: ReadonlyMap
       key: `not_told:${row.shipmentId}`,
       kind: "not_told" as const,
       shipmentId: row.shipmentId,
+      shipmentIds: [row.shipmentId],
       jobNumber: row.jobNumber,
       title: "Customer not told",
       text: differences.map(describeDifference).join(" · "),
@@ -181,5 +185,36 @@ export function notToldNotices(rows: readonly ToldRow[], lastChange: ReadonlyMap
       at: at.toISOString(),
       unread: !row.readAt || at > row.readAt,
     }];
+  });
+}
+
+/**
+ * A vessel's new ETA is one line, not one for each shipment on it (S8): what is said of two or more shipments of one
+ * master job in the same words - of a moved date also on the same day - is said once, under the master job's number.
+ * A date to confirm stays its shipment's: it is decided there.
+ */
+export function onePerMasterJob(notices: readonly TrackingBellNotice[], masterJobs: ReadonlyMap<string, { id: string; mczNumber: string }>): TrackingBellNotice[] {
+  const groups = new Map<string, TrackingBellNotice[]>();
+  for (const n of notices) {
+    const masterJob = n.kind === "to_confirm" ? undefined : masterJobs.get(n.shipmentId);
+    const day = n.kind === "date_moved" ? businessDay(new Date(n.at)) : "";
+    const key = masterJob ? JSON.stringify([n.kind, masterJob.id, day, n.title, n.text]) : n.key;
+    groups.set(key, [...(groups.get(key) ?? []), n]);
+  }
+  return [...groups].map(([key, group]) => {
+    const latest = group.reduce((a, b) => (b.at > a.at ? b : a));
+    const masterJob = masterJobs.get(latest.shipmentId);
+    if (group.length === 1 || !masterJob) return latest;
+    return {
+      ...latest,
+      key: `master_job:${key}`,
+      shipmentIds: group.map((n) => n.shipmentId),
+      masterJobId: masterJob.id,
+      jobNumber: masterJob.mczNumber,
+      title: latest.kind === "not_told" ? "Customers not told" : latest.title,
+      text: `${latest.text} · ${group.length} shipments`,
+      by: [...new Set(group.map((n) => n.by).filter(Boolean))].join(", "),
+      unread: group.some((n) => n.unread),
+    };
   });
 }

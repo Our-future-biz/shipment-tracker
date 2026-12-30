@@ -14,6 +14,7 @@ import { BTN_BAR, CARD, EMPTY, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/st
 import { differsWords, vgmWords, warehouseWarnings, warehouseWords } from "../_lib/trackedBox";
 import { BoxFreeTimeModal } from "./BoxFreeTimeModal";
 import { BoxMilestoneModal } from "./BoxMilestoneModal";
+import { CustomersToTellCard } from "./CustomersToTellCard";
 
 const WARNING = "text-[12px] text-amber-700";
 const TEXT_BUTTON = `${LINK} cursor-pointer border-0 bg-transparent p-0 text-left`;
@@ -23,11 +24,21 @@ interface MasterJobTrackingTabProps {
   onOpen: (tab: "containers" | "costs") => void;
 }
 
+/** The containers' events, and the customers to tell about them. */
+export function MasterJobTrackingTab({ masterJob, onOpen }: MasterJobTrackingTabProps) {
+  return (
+    <div className="space-y-3">
+      <TrackedBoxes masterJob={masterJob} onOpen={onOpen} />
+      <CustomersToTellCard masterJobId={masterJob.id} />
+    </div>
+  );
+}
+
 /**
  * What happened to each container, its free time at the carrier and what the warehouse knows of it (Council Outlay 17,
  * B1-B3): recorded once here and written on every shipment in the container.
  */
-export function MasterJobTrackingTab({ masterJob, onOpen }: MasterJobTrackingTabProps) {
+function TrackedBoxes({ masterJob, onOpen }: MasterJobTrackingTabProps) {
   const { data, isPending, isError, error, refetch } = useMasterJobBoxes(masterJob.id);
   const [recording, setRecording] = useState<{ containerNumber: string; kind: string } | null>(null);
   const [timing, setTiming] = useState<string | null>(null);

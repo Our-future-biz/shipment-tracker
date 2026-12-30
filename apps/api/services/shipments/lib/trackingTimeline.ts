@@ -24,7 +24,8 @@ import type { ShipmentAuditRecord } from "../schemas/shipmentAudit.schema";
 import type { ShipmentTaskRecord } from "../schemas/shipmentTask.schema";
 import type { ShipmentTrackingEventRecord } from "../schemas/shipmentTrackingEvent.schema";
 import type { ShipmentCustomerNoticeRecord } from "../schemas/shipmentCustomerNotice.schema";
-import { NOTICE_KINDS, isNoticeKind, toldDifferences } from "./customerNotice";
+import { toldDifferences } from "./customerNotice";
+import { noticeItemOf } from "./customersToTell";
 import { clockApplies, clockOf } from "./detentionClock";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { TrackingContainerClock } from "../interfaces/interfaces";
@@ -408,20 +409,7 @@ const toEventItem = (nameOf: (id: string | null) => string, sourceLabel: (source
   resolvedAt: e.resolvedAt ? e.resolvedAt.toISOString() : null,
 });
 
-const toNoticeItem = (nameOf: (id: string | null) => string) => (n: ShipmentCustomerNoticeRecord): TrackingCustomerNotice => ({
-  id: n.id,
-  kind: n.kind,
-  label: isNoticeKind(n.kind) ? NOTICE_KINDS[n.kind] : n.kind,
-  channel: n.channel,
-  toldTo: n.toldTo,
-  subject: n.subject,
-  note: n.note,
-  etaPod: n.etaPod,
-  etaWarehouse: n.etaWarehouse,
-  plannedDelivery: n.plannedDelivery,
-  by: nameOf(n.toldById),
-  at: n.createdAt.toISOString(),
-});
+const toNoticeItem = (nameOf: (id: string | null) => string) => (n: ShipmentCustomerNoticeRecord): TrackingCustomerNotice => noticeItemOf(n, nameOf);
 
 /** The dates the customer was told last, where they have moved since. */
 const notToldOf = (notices: readonly ShipmentCustomerNoticeRecord[], shipment: ShipmentRecord, nameOf: (id: string | null) => string): TrackingAttention[] => {

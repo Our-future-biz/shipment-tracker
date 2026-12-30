@@ -2,20 +2,23 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Alert, App, AutoComplete, Button, Input, Radio, Select } from "antd";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { AppModal } from "@/components/AppModal";
 import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useShipmentSailingOnPage } from "@/hooks/useCoLoadingServices";
 import { findContact, useCustomerContacts } from "@/hooks/useCustomerContacts";
+import { useCustomer } from "@/hooks/useCustomers";
+import { useNoticeWordings } from "@/hooks/useNoticeWordings";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { alreadyToldOf, shipmentTrackingKey, useTrackingActions, type ShipmentTracking } from "@/hooks/useShipmentTracking";
-import { api, apiErrorMessage } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { mailtoLink } from "@/lib/mailto";
 import { useToast } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 import {
   NOTICE_KIND_OPTIONS,
+  asksForPapers,
   datesBeforeEta,
   datesBeforeSailing,
   datesInText,
@@ -31,43 +34,26 @@ import {
   recordedKind,
   standardDraft,
   toTemplate,
-  type DraftText,
   type NoticeDateKey,
   type NoticeDates,
   type NoticeKindValue,
   type NoticeLanguage,
-} from "./customerDraft";
+} from "@/lib/customerDraft";
 
 /** The told dates as the server names them. */
 const SERVER_DATE = { eta: "etaPod", warehouse: "etaWarehouse", delivery: "plannedDelivery" } as const satisfies Record<NoticeDateKey, string>;
 
-const PREF_KEY = "tracking-email-templates";
-type MyTexts = Record<string, DraftText>;
+type Party = "customer" | "consignee";
 
-/** Each user's own wording, by kind and language, kept with their preferences. */
-function useMyTexts() {
-  const queryClient = useQueryClient();
-  const queryKey = ["user-prefs", PREF_KEY];
-  const { data, isSuccess } = useQuery({ queryKey, queryFn: () => api.shipments.userPrefGet(PREF_KEY), staleTime: 5 * 60 * 1000 });
-  const texts = useMemo<MyTexts>(() => {
-    try {
-      const parsed: unknown = data?.value ? JSON.parse(data.value) : {};
-      return parsed && typeof parsed === "object" ? (parsed as MyTexts) : {};
-    } catch {
-      return {};
-    }
-  }, [data?.value]);
-  const save = useMutation({
-    mutationFn: (next: MyTexts) => api.shipments.userPrefSet(PREF_KEY, { value: JSON.stringify(next) }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey }),
-  });
-  return { texts, ready: isSuccess, save };
-}
+/** An overseas agent among our customers: its notice is meant for the consignee (Council Outlay 17, D19). */
+const isAgentCompany = (company: { roles: readonly string[] } | null | undefined): boolean => !!company?.roles.some((role) => role === "agent" || role === "handling_agent");
 
 interface TellCustomerModalProps {
   shipment: ShipmentItem;
   tracking: ShipmentTracking;
   initialKind: NoticeKindValue;
+  /** Who it is for, when that was chosen before the window opened. */
+  initialParty?: Party;
   /** The checklist tick this notice comes with. */
   taskKey?: string;
   onClose: () => void;
@@ -77,16 +63,27 @@ interface TellCustomerModalProps {
  * The app can't send e-mail: this drafts the message for the user's own mail program, or for a phone
  * call, and then records their word that the customer was told, with the dates the message gave.
  */
-export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, onClose }: TellCustomerModalProps) {
+export function TellCustomerModal({ shipment, tracking, initialKind, initialParty, taskKey, onClose }: TellCustomerModalProps) {
   const { user } = useAuth();
   const toast = useToast();
   const queryClient = useQueryClient();
   const { tellCustomer } = useTrackingActions(shipment.id);
-  const { contacts } = useCustomerContacts(shipment.customerId ?? "");
-  const { texts, ready, save } = useMyTexts();
+  const { texts, ready, save } = useNoticeWordings();
+
+  // The customer is an overseas agent and the consignee is a company of its own here: the notice goes to the consignee, unless the user says the agent.
+  const customer = useCustomer(shipment.customerId).customer;
+  const consigneeId = shipment.consigneeId !== shipment.customerId ? shipment.consigneeId : null;
+  const consignee = useCustomer(consigneeId).customer;
+  const mayChooseParty = !!consignee && isAgentCompany(customer);
+  const [pickedParty, setPickedParty] = useState<Party | null>(initialParty ?? null);
+  const party: Party = pickedParty ?? (mayChooseParty ? "consignee" : "customer");
+  const toConsignee = party === "consignee";
+  const { contacts } = useCustomerContacts((toConsignee ? consigneeId : shipment.customerId) ?? "");
 
   const [kind, setKind] = useState<NoticeKindValue>(initialKind);
-  const [language, setLanguage] = useState<NoticeLanguage>("en");
+  // The language the Customer Database has for whoever is told, until the user picks another.
+  const [pickedLanguage, setLanguage] = useState<NoticeLanguage | null>(null);
+  const language: NoticeLanguage = pickedLanguage ?? (toConsignee ? consignee : customer)?.language ?? "en";
   const [channel, setChannel] = useState("email");
   // Whom the e-mail goes to, and whom one spoke to on the phone: two fields, so an address
   // doesn't become a person's name on switching. Each is filled in once the contacts are here,
@@ -113,15 +110,19 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   const ask = useAskToDiscard({ saving: tellCustomer.isPending, unsaved: typed || !!note.trim(), onClose });
   const { modal } = App.useApp();
 
-  const contact = useMemo(() => findContact(contacts, shipment.customerPicContactId, shipment.customerPic), [contacts, shipment.customerPicContactId, shipment.customerPic]);
-  const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (shipment.customerPic ?? "");
+  const pic = toConsignee ? shipment.consigneeContact : shipment.customerPic;
+  const picId = toConsignee ? shipment.consigneeContactId : shipment.customerPicContactId;
+  const contact = useMemo(() => findContact(contacts, picId, pic), [contacts, picId, pic]);
+  const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (pic ?? "");
   // The Co-Loading sailing it is on now, as the page's header has read it (no request of its own): a roll notice names it and its departure.
-  const sailingNow = useShipmentSailingOnPage(shipment);
+  const { sailing: sailingNow, isRead: sailingRead } = useShipmentSailingOnPage(shipment);
   const rolledTo = kind === "rolled" ? sailingNow : null;
+  // On none, its own vessel and ETD are the sailing it was rolled to (a master job's new schedule), while it has not left.
+  const ownSailing = sailingRead && !sailingNow && !shipment.actualDeparture;
   const datesNow = useMemo(() => noticeDates(shipment, tracking.milestones), [shipment, tracking.milestones]);
   const values = useMemo(
-    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", rolledTo, writtenWith ?? datesNow),
-    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, rolledTo, writtenWith, datesNow],
+    () => draftValues(shipment, tracking.milestones, language, contactName, user?.displayName || user?.email || "", rolledTo, writtenWith ?? datesNow, ownSailing),
+    [shipment, tracking.milestones, language, contactName, user?.displayName, user?.email, rolledTo, writtenWith, datesNow, ownSailing],
   );
   // By phone the message is not used: what is said is what the dialog shows now.
   const told = writtenWith && channel === "email" ? datesTold(writtenWith, datesNow, `${subject}\n${message}`) : datesNow;
@@ -174,7 +175,23 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   };
   const pickKind = (next: NoticeKindValue) => startAfresh(() => setKind(next));
   const pickLanguage = (next: NoticeLanguage) => startAfresh(() => setLanguage(next));
-  const keepWritten = () => setWrittenWith((dates) => dates ?? datesNow);
+  // Somebody else is told: their own contacts and language.
+  const pickParty = (next: Party) =>
+    startAfresh(() => {
+      setPickedParty(next);
+      setLanguage(null);
+      setTo("");
+      setToTyped(false);
+      setSpokeToTyped(false);
+      setCc([]);
+      setRefusedAsTold(null);
+    });
+  // The message is as it stands: who it is for and its language no longer follow what is still being read.
+  const keepWritten = () => {
+    setWrittenWith((dates) => dates ?? datesNow);
+    setPickedParty(party);
+    setLanguage(language);
+  };
   const keepTyped = () => {
     keepWritten();
     setTyped(true);
@@ -182,7 +199,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
   };
 
   const keepWording = () => {
-    const wording = toTemplate({ subject, message }, values);
+    const wording = toTemplate({ subject, message }, values, asksForPapers(kind));
     save.mutate(
       { ...texts, [draftKey]: wording },
       {
@@ -215,6 +232,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
     tellCustomer.mutate(
       {
         kind: recordedKind(kind),
+        party,
         channel,
         toldTo: (channel === "email" ? to : spokeTo).trim() || undefined,
         subject: channel === "email" ? subject.trim() || undefined : undefined,
@@ -300,6 +318,12 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
         )}
         {/* By phone or another way there is no message: the dates are not to be told. */}
         {leftOutText && <Alert type="info" showIcon message={`${channel === "email" ? "Not in the message" : "Not to be told"}, as ${leftOutText}. Put them right in Shipment Details if the new dates are known.`} />}
+        {mayChooseParty && (
+          <fieldset className="mx-0 p-0 border-0 min-w-0">
+            <legend className={`${LABEL_TEXT} p-0`}>Who is told</legend>
+            <Radio.Group className="block mt-1" value={party} onChange={(e) => pickParty(e.target.value)} options={[{ value: "consignee", label: `Consignee: ${shipment.consignee}` }, { value: "customer", label: `Agent: ${shipment.customer}` }]} />
+          </fieldset>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label htmlFor="notice-kind" className={LABEL_TEXT}>What</label>
@@ -352,7 +376,7 @@ export function TellCustomerModal({ shipment, tracking, initialKind, taskKey, on
             {otherEmails.length > 0 && (
               <div>
                 <label htmlFor="notice-cc" className={LABEL_TEXT}>Copy</label>
-                <Select id="notice-cc" className="w-full mt-1" mode="multiple" value={cc} onChange={setCc} options={otherEmails} placeholder="Anyone else at this customer" />
+                <Select id="notice-cc" className="w-full mt-1" mode="multiple" value={cc} onChange={setCc} options={otherEmails} placeholder="Anyone else at this company" />
               </div>
             )}
             <div>

@@ -419,6 +419,8 @@ export interface CustomerRef {
   id: string;
   companyName: string;
   label: CustomerLabel;
+  /** Whether it is a customer, a supplier, an agent… */
+  roles?: CustomerRole[];
 }
 
 /** A company a name typed by hand reads as: by its name now, or by one it had before it was renamed. */

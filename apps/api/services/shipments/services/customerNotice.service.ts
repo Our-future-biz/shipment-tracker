@@ -26,6 +26,8 @@ export interface CustomerNoticeInput {
   dates?: NoticeDates;
   /** Which of those dates were in the message, for the Communication log; left out: all of them. */
   datesInMessage?: (keyof NoticeDates)[];
+  /** Who was told: the customer, or - for an overseas agent's shipment - its consignee (Council Outlay 17, D19). Left out: the customer. */
+  party?: string;
   /** The notice the person was shown as telling the same already, "" for none: another one by now refuses it. Left out: nothing is asked. */
   seenTold?: string;
 }
@@ -46,7 +48,12 @@ class CustomerNoticeService {
     if (!isNoticeChannel(input.channel)) throw APIError.invalidArgument("Say how the customer was told");
     if (input.taskKey !== undefined && TICK_NOTICES[input.taskKey] !== input.kind) throw APIError.invalidArgument("That task doesn't go with this notice");
 
-    const toldTo = (input.toldTo ?? "").trim();
+    const party = input.party ?? "customer";
+    if (party !== "customer" && party !== "consignee") throw APIError.invalidArgument("Say whether the customer or the consignee was told");
+    if (party === "consignee" && !shipment.consigneeId) throw APIError.failedPrecondition(`${shipment.jobNumber}: its consignee is not linked to the Customer Database, so the notice can't be recorded as told to them`);
+
+    // Told to the consignee the record says so, also with nobody named.
+    const toldTo = (input.toldTo ?? "").trim() || (party === "consignee" ? shipment.consignee.trim() : "");
     const subject = (input.subject ?? "").trim();
     const note = (input.note ?? "").trim();
     assertMaxChars(toldTo, 500, "Who was told");
@@ -70,7 +77,7 @@ class CustomerNoticeService {
     const row = input.seenTold === undefined ? await shipmentCustomerNoticeRepository.createForCompany(companyId, notice) : await this.writeUnlessTold(companyId, { ...notice, kind: input.kind }, input.seenTold);
     const taskKey = input.taskKey ?? noticeTaskOf(shipment.tradeDirection, input.kind);
     if (taskKey) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, userId);
-    const logged = await this.logWithCustomer(shipment, input.kind, input.channel, toldTo, datesInMessageOf(dates, input.datesInMessage));
+    const logged = await this.logWithCustomer(shipment, party === "consignee" ? shipment.consigneeId : shipment.customerId, input.kind, input.channel, toldTo, datesInMessageOf(dates, input.datesInMessage));
     return logged ? row : { ...row, notLogged: shipment.jobNumber || "A shipment with no number yet" };
   }
 
@@ -88,11 +95,13 @@ class CustomerNoticeService {
   /**
    * Writes the notice, or refuses it saying who told the customer the same already and when: of the same kind and - for
    * "sailed" and "rolled" - since the shipment is on its sailing, or since its last move (lib/coLoadingNotices
-   * sameThingSince), of any other kind with the same dates. The refusal names that notice (`alreadyTold`); recorded again with it as `seenTold`, it is written.
+   * sameThingSince), of any other kind with the same dates - and so of "rolled" on a shipment no sailing moved: its master
+   * job has a new schedule, and a second one is news again. The refusal names that notice (`alreadyTold`); recorded again with it as `seenTold`, it is written.
    */
   private async writeUnlessTold(companyId: string, notice: Parameters<typeof shipmentCustomerNoticeRepository.createUnlessTold>[1] & { kind: NoticeKind }, seenTold: string): Promise<ShipmentCustomerNoticeRecord> {
     const since = isSailingNoticeKind(notice.kind) ? sameThingSince(notice.kind, await coLoadingLogRepository.standingLinks([notice.shipmentId], companyId)) : null;
-    const written = await shipmentCustomerNoticeRepository.createUnlessTold(companyId, notice, since, seenTold, !isSailingNoticeKind(notice.kind));
+    const byDates = !isSailingNoticeKind(notice.kind) || (notice.kind === "rolled" && since === null);
+    const written = await shipmentCustomerNoticeRepository.createUnlessTold(companyId, notice, since, seenTold, byDates);
     if (!written) throw APIError.notFound("Shipment not found");
     if ("row" in written) return written.row;
     const { told } = written;
@@ -104,11 +113,11 @@ class CustomerNoticeService {
 
   // Sales' "Last contact" becomes true for what matters to them (D13). The notice stands either way:
   // a Customer Database that can't be reached must not make the user tell the customer twice. False: it should be in the log and is not.
-  private async logWithCustomer(shipment: ShipmentRecord, kind: NoticeKind, channel: NoticeChannel, toldTo: string, dates: NoticeDates): Promise<boolean> {
-    if (!shipment.customerId || !LOGGED_NOTICE_KINDS.has(kind)) return true;
+  private async logWithCustomer(shipment: ShipmentRecord, customerId: string | null, kind: NoticeKind, channel: NoticeChannel, toldTo: string, dates: NoticeDates): Promise<boolean> {
+    if (!customerId || !LOGGED_NOTICE_KINDS.has(kind)) return true;
     try {
       await customers._internalNoteFromShipment({
-        customerId: shipment.customerId,
+        customerId,
         type: noteTypeOf(channel),
         content: communicationLogText(kind, shipment.jobNumber, toldTo, dates),
       });

@@ -1,8 +1,12 @@
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { sailingTitle, stageHasLeft } from "@/app/co-loading/_lib/sailings";
+import { fmtNum, shipmentDeclaredFigures } from "@/lib/cargo";
 import { formatDate } from "@/lib/date";
-import { shipmentEmailSubject } from "../../../_lib/shipmentEmail";
+import { CUSTOMS_DOCUMENT_TYPES } from "@/lib/documentTypes";
+import type { CustomsStatus } from "@/lib/enums";
+import { isAirJob, isRoadJob, needsCustoms } from "@/lib/jobMode";
+import { sailingTitle, sailingWeek, stageHasLeft } from "@/lib/sailingWords";
+import { shipmentEmailSubject } from "@/lib/shipmentEmailSubject";
 
 // The message Tell the customer starts from: the app can't send e-mail, so it drafts one for the
 // user's own mail program, in English or Czech, and each user may keep their own wording of each
@@ -83,24 +87,51 @@ const BODY: Record<NoticeKindValue, Record<NoticeLanguage, { subject: string; le
   },
 };
 
+/** The kinds that also ask for the papers still missing (Council Outlay 17, H4 and D18). */
+const PAPERS_KINDS: ReadonlySet<NoticeKindValue> = new Set(["status", "arrival_notice", "eta_change", "warehouse_eta_change"]);
+export const asksForPapers = (kind: NoticeKindValue): boolean => PAPERS_KINDS.has(kind);
+
 /** The built-in wording of a kind, with its placeholders. */
 export function standardDraft(kind: NoticeKindValue, language: NoticeLanguage): DraftText {
   const body = BODY[kind][language];
   return {
     subject: `${SUBJECT} · ${body.subject}`,
-    message: `${OPENING[language]}\n\n${body.lead}\n\n{facts}\n\n${CLOSING[language]}`,
+    message: `${OPENING[language]}\n\n${body.lead}\n\n{facts}\n\n${asksForPapers(kind) ? "{papers}\n\n" : ""}${CLOSING[language]}`,
   };
 }
 
-const FACT_LABELS: Record<NoticeLanguage, { mode: string; containers: string; route: string; etd: string; atd: string; eta: string; ata: string; hub: string; delivery: string }> = {
-  en: { mode: "Mode", containers: "Containers", route: "Route", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "ETA warehouse", delivery: "Planned delivery" },
-  cs: { mode: "Doprava", containers: "Kontejnery", route: "Trasa", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "ETA sklad", delivery: "Plánované doručení" },
+/** "1,500" is one and a half to a Czech reader: figures are written the way of the message's language. */
+const numberIn: Record<NoticeLanguage, (n: number) => string> = {
+  en: fmtNum,
+  cs: (n) => n.toLocaleString("cs-CZ", { maximumFractionDigits: 2 }).replace(/\s/g, " "),
 };
+
+const FACT_LABELS = {
+  en: { mode: "Mode", houseBol: "House B/L", houseAwb: "House AWB", vessel: "Vessel", flight: "Flight", containers: "Containers", colli: "Colli", weight: "Weight", volume: "Volume", route: "Route", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "ETA warehouse", delivery: "Planned delivery" },
+  cs: { mode: "Doprava", houseBol: "House B/L", houseAwb: "House AWB", vessel: "Loď", flight: "Let", containers: "Kontejnery", colli: "Počet kusů", weight: "Hmotnost", volume: "Objem", route: "Trasa", etd: "ETD", atd: "ATD", eta: "ETA", ata: "ATA", hub: "ETA sklad", delivery: "Plánované doručení" },
+} as const satisfies Record<NoticeLanguage, Record<string, string>>;
+
+type Paper = (typeof CUSTOMS_DOCUMENT_TYPES)[number];
+const PAPER_WORDS: Record<NoticeLanguage, Record<Paper, string>> = {
+  en: { Invoice: "commercial invoice", "Packing list": "packing list" },
+  cs: { Invoice: "obchodní fakturu", "Packing list": "packing list" },
+};
+const PAPERS_ASKED: Record<NoticeLanguage, (papers: string, several: boolean) => string> = {
+  en: (papers, several) => `We still need your ${papers}. Please send ${several ? "them" : "it"} to us.`,
+  cs: (papers) => `Stále od Vás potřebujeme ${papers}. Prosíme o zaslání.`,
+};
+const AND: Record<NoticeLanguage, string> = { en: " and ", cs: " a " };
+
+const CLEARED: CustomsStatus = "Customs Cleared/Released";
+
+/** The invoice and the packing list customs still waits for, missing or declined; none once it is cleared or delivered, or when customs does not clear it. */
+export const missingPapers = (shipment: ShipmentItem): Paper[] =>
+  !needsCustoms(shipment) || shipment.customsStatus === CLEARED || shipment.actualDeliveryDate ? [] : CUSTOMS_DOCUMENT_TYPES.filter((type) => !(shipment.documentTypes ?? []).includes(type));
 
 // With no person to name: Czech says hello without a name, English needs someone to be dear.
 const NO_CONTACT: Record<NoticeLanguage, string> = { en: "Sir or Madam", cs: "" };
 
-export type DraftValues = Record<"contact" | "reference" | NoticeDateKey | "facts" | "sender" | "sailing", string>;
+export type DraftValues = Record<"contact" | "reference" | NoticeDateKey | "facts" | "papers" | "sender" | "sailing", string>;
 
 /** A Co-Loading sailing a shipment was moved to, as a roll notice names it. */
 export interface DraftSailing {
@@ -176,7 +207,8 @@ const DEPARTING: Record<NoticeLanguage, string> = { en: "departing", cs: "odjezd
  * What each placeholder stands for on this shipment. `sailing` is the Co-Loading sailing it is on
  * now, given for a roll notice: a move writes none of the new sailing's dates onto the shipment, so
  * its ETD is taken from the sailing, and the dates before that departure or before the ETA - the old sailing's - are left out.
- * `dates`: the dates the message is written with, when they are not the job's own now.
+ * `dates`: the dates the message is written with, when they are not the job's own now. `ownSailing`: it is on no
+ * Co-Loading sailing and has not left, so the vessel and ETD on it are the sailing it was rolled to (a master job's new schedule).
  */
 export function draftValues(
   shipment: ShipmentItem,
@@ -186,6 +218,7 @@ export function draftValues(
   sender: string,
   sailing: DraftSailing | null = null,
   dates: NoticeDates = noticeDates(shipment, milestones),
+  ownSailing = false,
 ): DraftValues {
   const row = (key: string) => milestones.find((m) => m.key === key);
   const labels = FACT_LABELS[language];
@@ -195,10 +228,23 @@ export function draftValues(
   const fromSailing = sailing !== null && !departed?.actual;
   const etd = fromSailing ? (sailing.departureDate ?? "") : (departed?.planned ?? "");
   const leftOut = [...datesBeforeSailing(dates, milestones, sailing), ...datesBeforeEta(dates, milestones, sailing)];
+  const air = isAirJob(shipment);
+  // Its own vessel is the old sailing's once it was moved in Co-Loading; a week is no vessel's name.
+  const vessel = fromSailing ? (sailingWeek(sailing.vessel) ? "" : sailingTitle(sailing)) : sailingTitle({ vessel: shipment.vessel ?? "", voyage: air ? "" : (shipment.voyage ?? "") });
+  const cargo = shipmentDeclaredFigures(shipment);
+  const figure = (value: string | null | undefined, unit: string) => (Number(value) > 0 ? `${numberIn[language](Number(value))}${unit}` : "");
+  const papers = missingPapers(shipment).map((paper) => PAPER_WORDS[language][paper]);
+  const leavesOn = sailing ? sailing.departureDate : etd;
+  const leaves = leavesOn ? `${DEPARTING[language]} ${formatDate(leavesOn)}` : "";
   const day = (key: NoticeDateKey) => (leftOut.includes(key) ? "" : formatDate(dates[key]));
   const facts: [string, string][] = [
     [labels.mode, [shipment.freightMode, shipment.tradeDirection].filter(Boolean).join(" ")],
+    [air ? labels.houseAwb : labels.houseBol, (shipment.houseBolNumber ?? "").trim()],
+    [air ? labels.flight : labels.vessel, isRoadJob(shipment) ? "" : vessel],
     [labels.containers, containers],
+    [labels.colli, figure(cargo.packages, "")],
+    [labels.weight, figure(cargo.grossWeight, " kg")],
+    [labels.volume, figure(cargo.volume, " m³")],
     [labels.route, [shipment.pol, shipment.pod].filter(Boolean).join(" → ")],
     departed?.actual ? [labels.atd, formatDate(departed.actual)] : [labels.etd, formatDate(etd)],
     arrived?.actual ? [labels.ata, formatDate(arrived.actual)] : [labels.eta, day("eta")],
@@ -213,7 +259,8 @@ export function draftValues(
     delivery: day("delivery"),
     facts: facts.filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n"),
     sender,
-    sailing: sailing ? [sailingTitle(sailing), sailing.departureDate ? `${DEPARTING[language]} ${formatDate(sailing.departureDate)}` : ""].filter(Boolean).join(", ") : "",
+    papers: papers.length > 0 ? PAPERS_ASKED[language](papers.join(AND[language]), papers.length > 1) : "",
+    sailing: sailing || (ownSailing && vessel) ? [sailing ? sailingTitle(sailing) : vessel, leaves].filter(Boolean).join(", ") : "",
   };
 }
 
@@ -303,8 +350,9 @@ export const fixedDates = (text: DraftText): string[] => [...new Set(`${text.sub
  * as their wording. Only a value standing as a whole word goes back ("Eva" in "Evaluation" stays),
  * and a date two placeholders share (the ETA on the day of the planned delivery) goes back as the one the words
  * before it on its line name (28 Dec 2026, no. 30). Where they don't tell, it stays as written: see fixedDates.
+ * With no paper missing here, the place that asks for them ({papers}) is kept after the facts, for a job that misses one.
  */
-export function toTemplate(text: DraftText, values: DraftValues): DraftText {
+export function toTemplate(text: DraftText, values: DraftValues, withPapers = false): DraftText {
   const keysOf = new Map<string, (keyof DraftValues)[]>();
   for (const [key, value] of Object.entries(values) as [keyof DraftValues, string][]) {
     if (!value.trim()) continue;
@@ -324,5 +372,7 @@ export function toTemplate(text: DraftText, values: DraftValues): DraftText {
       const key = keys.length === 1 ? keys[0]! : keys.every(isDate) ? dateMeant(wordsBefore(s, at), keys) : null;
       return key ? `{${key}}` : value;
     });
-  return { subject: back(text.subject), message: back(text.message) };
+  const message = back(text.message);
+  const keepPapers = withPapers && !values.papers && !message.includes("{papers}");
+  return { subject: back(text.subject), message: keepPapers ? message.replace("{facts}", "{facts}\n\n{papers}") : message };
 }

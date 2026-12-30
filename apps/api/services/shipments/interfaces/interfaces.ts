@@ -1572,11 +1572,111 @@ export interface TrackingCustomerNotice {
   at: string;
 }
 
+/** One shipment of a master job and its customer: what they were last told, and what it is now (Council Outlay 17, H3). */
+export interface MasterJobCustomerToTell {
+  shipmentId: string;
+  jobNumber: string;
+  tradeDirection: string;
+  customer: string;
+  /** The consignee, when it is a company of the Customer Database other than the customer; "" otherwise: it can't be told. */
+  consignee: string;
+  /** The customer is an overseas agent: the notice is meant for the consignee (D19). */
+  customerIsAgent: boolean;
+  /** Not in the master job's box (Short-shipped): its dates are its own. */
+  leftBehind: boolean;
+  arrived: boolean;
+  delivered: boolean;
+  /** The dates as they stand. */
+  etaPod: string | null;
+  etaWarehouse: string | null;
+  plannedDelivery: string | null;
+  /** The last notice, of any kind; null when they were never told anything. */
+  told: TrackingCustomerNotice | null;
+  /** The dates told that have moved since. */
+  moved: { what: string; told: string; now: string | null }[];
+  /** Rolled to a later sailing since they were last told. */
+  rolled: boolean;
+}
+
+export interface MasterJobCustomersToTell {
+  /** By job number; a cancelled shipment is left out. */
+  customers: MasterJobCustomerToTell[];
+  /** False when the Customer Database could not be asked who is an agent. */
+  partiesRead: boolean;
+}
+
+export interface MasterJobCustomersRecorded {
+  recorded: number;
+  /** Those not recorded, and why; `alreadyTold`: the id of the notice that tells the same, "" for another reason. */
+  notRecorded: { shipmentId: string; jobNumber: string; why: string; alreadyTold: string }[];
+  /** The job numbers whose notice did not reach the Communication log. */
+  notLogged: string[];
+}
+
+/** What saving a new schedule did (Council Outlay 17, B5). */
+export interface MasterJobScheduleSaved {
+  /** False when the master job had these values already: nothing was written. */
+  changed: boolean;
+  /** How many shipments were marked Rolled. */
+  rolled: number;
+}
+
+/** Another master job on the same vessel, with its schedule by field name ("" for none). */
+export interface MasterJobOnVessel {
+  id: string;
+  mczNumber: string;
+  shipments: number;
+  pol: string;
+  pod: string;
+  schedule: Record<string, string>;
+}
+
+/** One thing a carrier's notice says about a master job, to be ticked (Council Outlay 17, B4). */
+export interface MasterJobReadItem {
+  /** What it goes by when it is kept; another one once the master job changed. */
+  key: string;
+  /** Where it goes: the master job's vessel, a planned or an actual date of it, a container's milestone or last free day, an event on the shipments - or nowhere. */
+  group: "vessel" | "date" | "actual" | "milestone" | "lastFreeDay" | "event" | "notKept";
+  kind: string;
+  label: string;
+  /** YYYY-MM-DD; "" for the vessel. */
+  day: string;
+  /** The containers it is about; none for the master job or a whole shipment. */
+  containers: string[];
+  text: string;
+  /** What it says in words, when that is more than a day. */
+  note: string;
+  /** What it takes the place of; "" for nothing. */
+  replaces: string;
+  /** Whether it is ticked to begin with. */
+  ticked: boolean;
+  /** Why it can't be kept; "" when it can. */
+  refusal: string;
+}
+
+export interface MasterJobReadingPreview {
+  items: MasterJobReadItem[];
+  containersFound: string[];
+  /** It names containers and none of them is on this master job. */
+  otherMasterJob: boolean;
+}
+
+export interface MasterJobReadingKept {
+  kept: number;
+  /** The vessel or a date of the master job changed, so its customers may have to be told. */
+  datesMoved: boolean;
+}
+
 /** A line under the bell about a shipment's dates. */
 export interface TrackingBellNotice {
   key: string;
   kind: "date_moved" | "to_confirm" | "not_told";
   shipmentId: string;
+  /** The shipments the line is about: one, or those of a master job it says the same of. */
+  shipmentIds: string[];
+  /** The master job, for a line about several of its shipments. */
+  masterJobId?: string;
+  /** The shipment's number; the master job's for a line about several. */
   jobNumber: string;
   title: string;
   text: string;

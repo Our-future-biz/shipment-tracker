@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
-import { datesMovedNotices, notToldNotices, proposedNotices, type DateMovedRow, type ProposedRow, type ToldRow } from "../lib/trackingBell";
+import { datesMovedNotices, notToldNotices, onePerMasterJob, proposedNotices, type DateMovedRow, type ProposedRow, type ToldRow } from "../lib/trackingBell";
 import { exceptionNotice, truckingExceptionNotice, warehouseExceptionNotice } from "../lib/trackingChatNotice";
 
 const names = new Map([["u2", "petr@firma.cz"]]);
@@ -23,7 +23,7 @@ const moved = (over: Partial<DateMovedRow> = {}): DateMovedRow => ({
 describe("a date that moved", () => {
   it("says what moved, from what to what, and who moved it", () => {
     expect(datesMovedNotices([moved()], names, new Set())).toEqual([
-      { key: "moved:s1:2026-11-03", kind: "date_moved", shipmentId: "s1", jobNumber: "CZ42", title: "ETA moved", text: "09.10.2026 → 16.10.2026", by: "petr@firma.cz", at: "2026-11-03T09:12:00.000Z", unread: true },
+      { key: "moved:s1:2026-11-03", kind: "date_moved", shipmentId: "s1", shipmentIds: ["s1"], jobNumber: "CZ42", title: "ETA moved", text: "09.10.2026 → 16.10.2026", by: "petr@firma.cz", at: "2026-11-03T09:12:00.000Z", unread: true },
     ]);
   });
 
@@ -147,7 +147,7 @@ describe("what the customer wasn't told", () => {
   it("says what was told and what it is now, timed by the move", () => {
     const lastChange = new Map([["s1:estimatedArrival", new Date("2026-11-03T09:00:00Z")]]);
     expect(notToldNotices([row()], lastChange)).toEqual([
-      { key: "not_told:s1", kind: "not_told", shipmentId: "s1", jobNumber: "CZ42", title: "Customer not told", text: "ETA: told 09.10.2026, now 16.10.2026", by: "", at: "2026-11-03T09:00:00.000Z", unread: true },
+      { key: "not_told:s1", kind: "not_told", shipmentId: "s1", shipmentIds: ["s1"], jobNumber: "CZ42", title: "Customer not told", text: "ETA: told 09.10.2026, now 16.10.2026", by: "", at: "2026-11-03T09:00:00.000Z", unread: true },
     ]);
   });
 
@@ -249,5 +249,23 @@ describe("a Trucking exception in the shipment's chat", () => {
   it("never tags the one who recorded it, nor anyone twice", () => {
     expect(truckingExceptionNotice({ ...job, holidayCover: "", salesPerson: "jan@firma.cz" }, [JAN, EVA], e, EVA.id).tagged).toEqual([JAN]);
     expect(truckingExceptionNotice({ ...job, holidayCover: "", salesPerson: "" }, [JAN], e, JAN.id).tagged).toEqual([]);
+  });
+});
+
+describe("one line for a master job (Council Outlay 17, S8)", () => {
+  const masterJobs = new Map([["s1", { id: "m1", mczNumber: "MCZ42" }], ["s2", { id: "m1", mczNumber: "MCZ42" }], ["s3", { id: "m2", mczNumber: "MCZ43" }]]);
+  const lines = (...rows: Partial<DateMovedRow>[]) => onePerMasterJob(datesMovedNotices(rows.map(moved), names, new Set()), masterJobs);
+
+  it("says the same move of its shipments once, new while any of them is", () => {
+    const [line, ...rest] = lines({}, { id: "a2", shipmentId: "s2", jobNumber: "CZ43", readAt: new Date("2026-11-04T00:00:00Z") });
+    expect(rest).toEqual([]);
+    expect(line).toMatchObject({ jobNumber: "MCZ42", masterJobId: "m1", shipmentIds: ["s1", "s2"], title: "ETA moved", text: "09.10.2026 → 16.10.2026 · 2 shipments", unread: true });
+  });
+
+  it("keeps apart another move, another day, another master job and a shipment on none", () => {
+    expect(lines({}, { shipmentId: "s2", newValue: "2026-10-18" })).toHaveLength(2);
+    expect(lines({}, { shipmentId: "s2", changedAt: new Date("2026-11-04T09:12:00Z") })).toHaveLength(2);
+    expect(lines({}, { shipmentId: "s3" })).toHaveLength(2);
+    expect(lines({}, { shipmentId: "s9", jobNumber: "CZ99" }).map((n) => n.jobNumber)).toEqual(["CZ42", "CZ99"]);
   });
 });

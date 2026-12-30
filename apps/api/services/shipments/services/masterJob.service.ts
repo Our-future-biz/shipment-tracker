@@ -346,6 +346,11 @@ export interface MasterJobSaveOptions {
   fromReading?: boolean;
   /** The user was told that another master job has this Master B/L (the refusal's details) and wants it on this one too. */
   confirmDuplicateMasterBol?: boolean;
+  /**
+   * Written in the same transaction, the master job and its shipments held, only when the save changes something: the
+   * same save sent again adds nothing more. In `tx` alone: it runs again after a deadlock.
+   */
+  alsoWrite?: (tx: Tx) => Promise<void>;
 }
 
 /** Rows as they were read and as they are under the lock: the same ones, none changed since. */
@@ -813,8 +818,10 @@ class MasterJobService {
         }
         const saved = await masterJobRepository.updateForCompany(id, companyId, clean as MasterJobUpdate, tx);
         if (!saved) throw APIError.notFound("Master job not found");
-        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, fieldChanges(now, saved));
+        const changes = fieldChanges(now, saved);
+        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, changes);
         for (const update of updates) await update.write(tx);
+        if (changes.length > 0) await options.alsoWrite?.(tx);
         return saved;
       },
       newBol,

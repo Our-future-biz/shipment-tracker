@@ -1,16 +1,9 @@
 // A Co-Loading service's sailings as the module shows them. Pure, so it is tested without React.
 // The server checks the same (api lib/coLoadingSailing).
 
-// "WEEK 44", "week44", "Wk 44", "W44": the week a sailing goes, for an import whose vessel is not known yet.
-const WEEK = /^(?:week|wk|w)\.?\s*(\d{1,2})$/i;
+import { SAILING_STAGES, WEEK, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage } from "@/lib/sailingWords";
 
-/** The week a Vessel names, "WEEK 44", or null when it names a vessel. */
-export function sailingWeek(vessel: string): string | null {
-  const m = WEEK.exec(vessel.trim());
-  if (!m) return null;
-  const week = Number(m[1]);
-  return week >= 1 && week <= 53 ? `WEEK ${week}` : null;
-}
+export { SAILING_STAGES, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage };
 
 /** Whether the Voyage is needed: with a vessel's name, not with a week. */
 export const voyageNeeded = (vessel: string): boolean => !sailingWeek(vessel);
@@ -41,7 +34,6 @@ export function sailingFormError(f: {
   return null;
 }
 
-/** Where a sailing stands, set by hand, in order (Council Outlay 14, C3). The server holds the same list. */
 /** Which of a sailing form's date fields were left with a part of a day in them. */
 export type HalfDays = { cutoffDate?: boolean; departureDate?: boolean };
 
@@ -49,15 +41,9 @@ export type HalfDays = { cutoffDate?: boolean; departureDate?: boolean };
 export const halfDayProblem = (half: HalfDays, form: { cutoffDate?: string | null; departureDate?: string | null }, field: keyof HalfDays): string | null =>
   half[field] && !form[field] ? "The date is not complete. Finish it, or empty the whole field for none." : null;
 
-export const SAILING_STAGES = ["open", "closed", "departed", "arrived", "devanned"] as const;
-export type SailingStage = (typeof SAILING_STAGES)[number];
 export const SAILING_STAGE_LABEL: Record<SailingStage, string> = { open: "Open", closed: "Closed for cargo", departed: "Departed", arrived: "Arrived", devanned: "Devanned" };
 /** A stage's colour as a pill: open says nothing, closed warns, the rest are done. */
 export const SAILING_STAGE_TONE: Record<SailingStage, "green" | "amber" | "slate"> = { open: "green", closed: "amber", departed: "slate", arrived: "slate", devanned: "slate" };
-/** The stage of a sailing read before stages existed is open. */
-export const stageOf = (s: { stage?: string | null }): SailingStage => ((SAILING_STAGES as readonly string[]).includes(s.stage ?? "") ? (s.stage as SailingStage) : "open");
-/** The stage says the sailing has left. */
-export const stageHasLeft = (s: { stage?: string | null }): boolean => SAILING_STAGES.indexOf(stageOf(s)) >= SAILING_STAGES.indexOf("departed");
 /** Linking to it asks for a reason: closed for cargo, or any later stage. */
 export const linkNeedsReason = (s: { stage?: string | null }): boolean => stageOf(s) !== "open";
 /**
@@ -358,10 +344,6 @@ export function quoteBackOf(query: Pick<URLSearchParams, "get">): string | null 
   const ref = query.get("quote")?.trim() ?? "";
   return QUOTE_REF.test(ref) ? ref : null;
 }
-
-/** A sailing as its page names it: "MSC Anna 445W", or "WEEK 44" while the vessel is not known. */
-export const sailingTitle = (s: { vessel: string; voyage: string }) =>
-  [s.vessel, s.voyage].filter(Boolean).join(" ");
 
 /** The tabs of a sailing's page, in order: the first is the one it opens on. */
 export const SAILING_TABS = [

@@ -2,6 +2,7 @@ import { and, desc, eq, exists, gte, inArray, isNull, ne, or, sql, type SQL } fr
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { masterJobTable as masterJob } from "../schemas/masterJob.schema";
 import { shipmentTable as s } from "../schemas/shipment.schema";
 import { shipmentAuditTable as audit } from "../schemas/shipmentAudit.schema";
 import { shipmentCustomerNoticeTable as notice } from "../schemas/shipmentCustomerNotice.schema";
@@ -152,12 +153,26 @@ class TrackingBellRepository {
     return new Map(rows.map((r) => [`${r.shipmentId}:${r.field}`, new Date(r.at)]));
   }
 
-  /** This user has just opened the shipment's Tracking tab. */
-  async markRead(companyId: string, userId: string, shipmentId: string): Promise<void> {
+  /** The live master job each of these shipments is on, by shipment. */
+  async masterJobsOf(companyId: string, shipmentIds: readonly string[]): Promise<Map<string, { id: string; mczNumber: string }>> {
+    if (shipmentIds.length === 0) return new Map();
+    const rows = await db
+      .select({ shipmentId: s.id, id: masterJob.id, mczNumber: masterJob.mczNumber })
+      .from(s)
+      .innerJoin(masterJob, and(eq(masterJob.id, s.masterJobId), eq(masterJob.companyId, companyId), isNull(masterJob.deletedAt)))
+      .where(and(eq(s.companyId, companyId), inArray(s.id, [...shipmentIds])));
+    return new Map(rows.map(({ shipmentId, ...of }) => [shipmentId, of]));
+  }
+
+  /** This user has seen what the bell says of these shipments; only the company's live ones are marked. */
+  async markRead(companyId: string, userId: string, shipmentIds: readonly string[]): Promise<void> {
+    if (shipmentIds.length === 0) return;
     const now = new Date();
+    const own = await db.select({ id: s.id }).from(s).where(and(eq(s.companyId, companyId), inArray(s.id, [...shipmentIds]), isNull(s.deletedAt))).orderBy(s.id);
+    if (own.length === 0) return;
     await db
       .insert(read)
-      .values({ companyId, userId, shipmentId, readAt: now })
+      .values(own.map(({ id }) => ({ companyId, userId, shipmentId: id, readAt: now })))
       .onConflictDoUpdate({ target: [read.userId, read.shipmentId], set: { readAt: now, updatedAt: now } });
   }
 }

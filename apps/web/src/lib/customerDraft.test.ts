@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { NOTICE_KIND_OPTIONS, datesBeforeEta, datesBeforeSailing, datesInText, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, movedDatesText, notSailedYet, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
+import { NOTICE_KIND_OPTIONS, asksForPapers, datesBeforeEta, datesBeforeSailing, datesInText, datesTold, draftValues, fillDraft, fixedDates, missingDateOf, missingPapers, movedDatesText, notSailedYet, noticeDates, noticeDatesText, recordedKind, standardDraft, toTemplate } from "./customerDraft";
 
 const shipment = {
   jobNumber: "CZ42",
@@ -302,5 +302,54 @@ describe("a moved warehouse ETA (28 Dec 2026, no. 34)", () => {
     expect(message).toContain("at the warehouse has changed to 20.10.2026.");
     expect(recordedKind("warehouse_eta_change")).toBe("eta_change");
     expect(recordedKind("delivery_advice")).toBe("delivery_advice");
+  });
+});
+
+describe("a notice worth sending (Council Outlay 17, H4)", () => {
+  const full = { ...shipment, houseBolNumber: "HBL77", vessel: "MSC ANNA", voyage: "445W", pcs: "1,200", totalWeightTons: "2.345", totalVolumeCbm: "12.5", documentTypes: [], customsStatus: "Waiting For Commercial Paperwork" } as unknown as ShipmentItem;
+  const of = (over: object = {}, language: "en" | "cs" = "en") => draftValues({ ...full, ...over } as ShipmentItem, milestones, language, "Jana", "Lukas");
+
+  it("names the House B/L, the vessel, the colli, the weight and the volume", () => {
+    expect(of().facts).toContain("House B/L: HBL77\nVessel: MSC ANNA 445W\nContainers: MSDU2778315\nColli: 1,200\nWeight: 2,345 kg\nVolume: 12.5 m³");
+    // "2,345 kg" would be two kilos to a Czech reader.
+    expect(of({}, "cs").facts).toContain("Loď: MSC ANNA 445W\nKontejnery: MSDU2778315\nPočet kusů: 1 200\nHmotnost: 2 345 kg\nObjem: 12,5 m³");
+  });
+
+  it("speaks of an air waybill and a flight by air, and of no vessel on a road job", () => {
+    const air = of({ freightMode: "Air Freight", vessel: "LH8400" }).facts;
+    expect(air).toContain("House AWB: HBL77\nFlight: LH8400");
+    expect(of({ freightMode: "Road Freight" }).facts).not.toContain("MSC ANNA");
+  });
+
+  it("asks for the invoice and the packing list still missing, those two alone, in both languages", () => {
+    const { message } = fillDraft(standardDraft("arrival_notice", "en"), of());
+    expect(message).toContain("We still need your commercial invoice and packing list. Please send them to us.");
+    expect(fillDraft(standardDraft("status", "cs"), of({ documentTypes: ["Invoice"] }, "cs")).message).toContain("Stále od Vás potřebujeme packing list. Prosíme o zaslání.");
+    expect(fillDraft(standardDraft("pod_sent", "en"), of()).message).not.toContain("We still need");
+  });
+
+  it("asks for none once customs cleared it or it is delivered, nor for Community goods", () => {
+    for (const over of [{ documentTypes: ["Invoice", "Packing list"] }, { customsStatus: "Customs Cleared/Released" }, { actualDeliveryDate: "2026-12-01" }, { customsProcedure: "C-goods" }]) {
+      expect(missingPapers({ ...full, ...over } as ShipmentItem)).toEqual([]);
+      expect(fillDraft(standardDraft("arrival_notice", "en"), of(over)).message).not.toMatch(/We still need|\n{3}/);
+    }
+  });
+
+  it("keeps the place that asks for papers in one's own wording, also from a job that misses none - unless it was taken out", () => {
+    const none = of({ documentTypes: ["Invoice", "Packing list"] });
+    const kept = toTemplate(fillDraft(standardDraft("arrival_notice", "en"), none), none, asksForPapers("arrival_notice"));
+    expect(fillDraft(kept, of()).message).toBe(fillDraft(standardDraft("arrival_notice", "en"), of()).message);
+    const without = fillDraft(standardDraft("arrival_notice", "en"), of());
+    expect(toTemplate({ ...without, message: without.message.replace(of().papers, "") }, of(), true).message).not.toContain("{papers}");
+  });
+
+  it("names the vessel it was rolled to from the shipment itself when it is on no sailing, never else", () => {
+    const planned = [{ key: "departed", planned: "2027-01-09", actual: null }] as TrackingMilestone[];
+    const own = (ownSailing: boolean) => fillDraft(standardDraft("rolled", "en"), draftValues(full, planned, "en", "", "", null, undefined, ownSailing)).message;
+    expect(own(true)).toContain("moved to a later sailing: MSC ANNA 445W, departing 09.01.2027.");
+    expect(own(false)).toContain("moved to a later sailing.");
+    // On a Co-Loading sailing, the vessel is that one's.
+    expect(draftValues(full, planned, "en", "", "", { vessel: "MSC BELLA", voyage: "1E", departureDate: "2027-01-14" }).facts).toContain("Vessel: MSC BELLA 1E");
+    expect(draftValues(full, planned, "en", "", "", { vessel: "WEEK 3", voyage: "", departureDate: "2027-01-14" }).facts).not.toContain("Vessel:");
   });
 });

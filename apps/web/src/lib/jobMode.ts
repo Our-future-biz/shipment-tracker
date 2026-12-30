@@ -30,6 +30,19 @@ export const isRoadJob = (m: ModeArg): boolean => {
   return isTruckingJob(job) || /road/i.test(job.freightMode ?? "");
 };
 
+/**
+ * Whether a job goes through customs as far as anyone can tell: any job but a Trucking one, and a
+ * Trucking job once it has an MRN or a customs deadline - the rule the managers' cockpit and the
+ * Tracking tab hide its customs by (lib/managersCockpitExtra goesThroughCustoms).
+ */
+export const goesThroughCustoms = (m: ModeArg): boolean => {
+  const job = jobOf(m);
+  return !isTruckingJob(job) || !!(job.mrn ?? "").trim() || !!(job.customsDeadline ?? "").trim();
+};
+
+/** Whether customs clears the job: not Community goods, and a Trucking job only once it has an MRN or a customs deadline. */
+export const needsCustoms = (job: JobMode & { customsProcedure?: string | null }): boolean => (job.customsProcedure ?? "").trim().toLowerCase() !== "c-goods" && goesThroughCustoms(job);
+
 /** Air, unless the job goes by road. */
 export const isAirJob = (m: ModeArg): boolean => !isRoadJob(m) && isAirFreight(jobOf(m).freightMode);
 

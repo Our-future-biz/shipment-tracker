@@ -518,7 +518,7 @@ export function useShipmentSailing(shipmentId: string, kind = "") {
 /**
  * The sailing a shipment is on now, as its page's header (ShipmentSailingChip) has read it: taken
  * from that read and never asked for again here (`enabled: false`), so a dialog of the page adds no
- * request. Null while the header has not read it, or when the shipment is on no sailing.
+ * request. `isRead`: false while nothing has read it; read with no sailing, the shipment is on none.
  */
 export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: string | null; freightMode?: string | null; loadType?: string | null }) {
   const query = useQuery({
@@ -526,7 +526,7 @@ export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: s
     queryFn: () => api.shipments.coLoadingShipmentSailing(shipment.id),
     enabled: false,
   });
-  return query.data?.on ?? null;
+  return { sailing: query.data?.on ?? null, isRead: !!query.data };
 }
 
 /** The shipments taken off a sailing, the last one first: who took each off, when and why. */

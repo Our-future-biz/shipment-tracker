@@ -1129,8 +1129,9 @@ export function NotificationBell() {
           type="button"
           onClick={() => {
             // Read here, not only once the tab opens: the shipment may open on another tab.
-            go(`/shipments/${n.shipmentId}?tab=tracking`, () => {
-              if (n.unread) markTrackingRead(n.shipmentId);
+            // A line about several shipments of a master job opens the master job.
+            go(n.masterJobId ? `/master-jobs?open=${n.masterJobId}&tab=tracking` : `/shipments/${n.shipmentId}?tab=tracking`, () => {
+              if (n.unread) markTrackingRead(n.shipmentIds);
             });
           }}
           className={rowClass}

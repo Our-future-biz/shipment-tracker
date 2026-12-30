@@ -349,6 +349,32 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     return new Map(rows.map(({ id, ...release }) => [id, release]));
   }
 
+  /**
+   * The company's other live master jobs that sail with this one and have not left yet (Council Outlay 17, B5): the same
+   * vessel and voyage; the same vessel and ETD when either has no voyage. None while it names no vessel.
+   */
+  async onSameVessel(masterJob: Pick<MasterJobRecord, "id" | "vessel" | "voyage" | "estimatedDeparture">, companyId: string): Promise<MasterJobRecord[]> {
+    const t = masterJobTable;
+    const [vessel, voyage] = [masterJob.vessel, masterJob.voyage].map((v) => v.trim().toLowerCase()) as [string, string];
+    if (!vessel) return [];
+    const theirs = sql`lower(trim(${t.voyage}))`;
+    const sameDay = masterJob.estimatedDeparture ? eq(t.estimatedDeparture, masterJob.estimatedDeparture) : sql`false`;
+    return this.db
+      .select()
+      .from(t)
+      .where(
+        and(
+          eq(t.companyId, companyId),
+          isNull(t.deletedAt),
+          isNull(t.actualDeparture),
+          ne(t.id, masterJob.id),
+          sql`lower(trim(${t.vessel})) = ${vessel}`,
+          voyage ? or(sql`${theirs} = ${voyage}`, and(sql`${theirs} = ''`, sameDay)) : sameDay,
+        ),
+      )
+      .orderBy(asc(t.createdAt), asc(t.id));
+  }
+
   /** The MCZ number of each of the company's live master jobs among `ids`, by id - one query for a whole page of shipments. */
   async mczNumbersByIds(ids: readonly string[], companyId: string, tx?: Tx): Promise<Map<string, string>> {
     if (ids.length === 0) return new Map();

@@ -1,8 +1,9 @@
 import { userEmailOf } from "../../../lib/companyUsers";
 import type { TrackingBellNotice } from "../interfaces/interfaces";
-import { BELL_DATE_FIELDS, datesMovedNotices, notToldNotices, proposedNotices } from "../lib/trackingBell";
+import { BELL_DATE_FIELDS, datesMovedNotices, notToldNotices, onePerMasterJob, proposedNotices } from "../lib/trackingBell";
 import { BELL_KEEP_DAYS, BELL_READ_KEEP_DAYS } from "../lib/trackingThresholds";
 import { userNames } from "../../../lib/userNames";
+import { isUuid } from "../../../lib/uuid";
 import { withSuperadminNames } from "../../../lib/superadminNames";
 import { trackingBellRepository } from "../repositories/trackingBell.repository";
 import { shipmentService } from "./shipment.service";
@@ -29,7 +30,8 @@ class TrackingBellService {
       trackingBellRepository.toldShipments(companyId, [...new Set(moved.map((m) => m.shipmentId))]),
       trackingBellRepository.lastChanges(companyId, told.map((t) => t.shipmentId), BELL_DATE_FIELDS),
     ]);
-    return [...datesMovedNotices(moved, everybody, toldShipments, userId), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)]
+    const notices = [...datesMovedNotices(moved, everybody, toldShipments, userId), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)];
+    return onePerMasterJob(notices, await trackingBellRepository.masterJobsOf(companyId, [...new Set(notices.map((n) => n.shipmentId))]))
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, SHOWN);
   }
@@ -37,7 +39,12 @@ class TrackingBellService {
   /** The user opened the shipment's Tracking tab: what came so far is no longer new. */
   async markRead(shipmentId: string, companyId: string, userId: string): Promise<void> {
     await shipmentService.requireLive(shipmentId, companyId);
-    await trackingBellRepository.markRead(companyId, userId, shipmentId);
+    await trackingBellRepository.markRead(companyId, userId, [shipmentId]);
+  }
+
+  /** The user opened a line about several shipments of a master job. */
+  async markManyRead(shipmentIds: readonly string[], companyId: string, userId: string): Promise<void> {
+    await trackingBellRepository.markRead(companyId, userId, [...new Set(shipmentIds.filter(isUuid))]);
   }
 }
 

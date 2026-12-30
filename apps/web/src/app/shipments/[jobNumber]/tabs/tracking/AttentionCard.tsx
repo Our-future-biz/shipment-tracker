@@ -7,7 +7,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { BTN_BAR } from "@/styles/ui";
 import { CELL_TEXT } from "./trackingUi";
 import { personOrSystem } from "./RecordedBy";
-import type { NoticeKindValue } from "./customerDraft";
+import type { NoticeKindValue } from "@/lib/customerDraft";
 import { movedDaysLabel, noticeKindOfMoved } from "./trackingText";
 
 // One row of the list: on a wide screen its parts sit in the list's columns (pill, text, who/when,

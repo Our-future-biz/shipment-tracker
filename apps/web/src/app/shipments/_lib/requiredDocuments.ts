@@ -1,7 +1,7 @@
 import { isDangerousShipment } from "@/lib/cargo";
 import { MASTER_BILL_TYPE, REQUIRED_DOCUMENT_TYPES, SAFETY_PAPERWORK_TYPES } from "@/lib/documentTypes";
+import { needsCustoms } from "@/lib/jobMode";
 import { freightKindOf } from "../[jobNumber]/_components/taskDefinitions";
-import { goesThroughCustoms } from "../[jobNumber]/freightModeFields";
 
 /** What of a shipment says which documents it needs. */
 export type DocumentsJob = Parameters<typeof isDangerousShipment>[0] & {
@@ -17,8 +17,7 @@ export type DocumentsJob = Parameters<typeof isDangerousShipment>[0] & {
 /** Papers of a sea job alone: the others travel under a waybill or a CMR. */
 const SEA_ONLY: readonly string[] = ["Bill of Lading", "Booking confirmation"];
 
-/** Whether customs clears the job: not Community goods, and a Trucking job only once it has an MRN or a customs deadline. */
-export const needsCustoms = (job: DocumentsJob): boolean => (job.customsProcedure ?? "").trim().toLowerCase() !== "c-goods" && goesThroughCustoms(job);
+export { needsCustoms };
 
 /**
  * Every document a shipment is expected to have; missing ones are flagged - on its Documents and Customs tabs and before

@@ -14,12 +14,12 @@ import { ChangesCard } from "./tracking/ChangesCard";
 import { ChecklistCard } from "./tracking/ChecklistCard";
 import { CustomerLinkModal } from "./tracking/CustomerLinkModal";
 import { CustomerNoticesCard } from "./tracking/CustomerNoticesCard";
-import type { NoticeKindValue } from "./tracking/customerDraft";
+import type { NoticeKindValue } from "@/lib/customerDraft";
 import { EventsCard } from "./tracking/EventsCard";
 import { FreeTimeCard } from "./tracking/FreeTimeCard";
 import { ReadNoticeModal } from "./tracking/ReadNoticeModal";
 import { RecordEventModal } from "./tracking/RecordEventModal";
-import { TellCustomerModal } from "./tracking/TellCustomerModal";
+import { TellCustomerModal } from "@/components/TellCustomerModal";
 import { TimelineCard } from "./tracking/TimelineCard";
 import { mayRecordKind, taxDateParts } from "./tracking/trackingText";
 
@@ -52,7 +52,7 @@ export function TrackingTab({ shipment, onOpen }: { shipment: ShipmentItem; onOp
     const opened = markedFor.current === null;
     if (!opened && (!unreadHere || unreadHere === markedFor.current)) return;
     markedFor.current = unreadHere;
-    markRead(shipment.id);
+    markRead([shipment.id]);
   }, [markRead, shipment.id, unreadHere]);
   const { data, isLoading, error } = useShipmentTracking(shipment.id);
   const { data: rates } = useJobFxRates(shipment.id, jobFxDates(shipment));
