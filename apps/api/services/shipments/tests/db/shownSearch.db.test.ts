@@ -112,7 +112,7 @@ describe("the search in what the cargo rows give", () => {
       expect(await found(companyId, word, "cargoDescription"), word).toEqual(at(...places));
     }
     await db.insert(containerTable).values({ ...of(jobsOf[0]!), type: "20' GP", packages: "45" });
-    expect(await found(companyId, "stroje 45 gp waiting", "cargoDescription", "pcs", "containerTypeSummary", "customsStatus")).toEqual(at(0));
+    expect(await found(companyId, "stroje 45 dc waiting", "cargoDescription", "pcs", "containerTypeSummary", "customsStatus")).toEqual(at(0));
   });
 
   it("finds Colli, the weight in kg and the volume as the grid shows them", async () => {

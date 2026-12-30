@@ -228,6 +228,24 @@ describe("recording an event", () => {
     expect(masterJobs.update).not.toHaveBeenCalled();
   });
 
+  it("writes the new ETA of one left behind on it alone too: its next ship's, not that of the shipments that sailed", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
+    const eta = { kind: "eta_changed", occurredOn: "2027-02-15", note: "Next ship" };
+    sailings.leftBehindOf.mockResolvedValueOnce(new Set(["s1"]));
+    await record(eta);
+    expect(service.update).toHaveBeenCalledWith("s1", "c1", { estimatedArrival: "2027-02-15" }, "u1", "user");
+    expect(masterJobs.update).not.toHaveBeenCalled();
+    await record(eta);
+    expect(masterJobs.update).toHaveBeenCalledWith("m1", "c1", { estimatedArrival: "2027-02-15" }, "u1", EDITOR);
+  });
+
+  it("tells the page whether the shipment was left behind, for what it says before a date is saved", async () => {
+    shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
+    sailings.leftBehindOf.mockResolvedValueOnce(new Set(["s1"]));
+    expect((await trackingService.get("s1", ACTOR, NOW)).leftBehind).toBe(true);
+    expect((await trackingService.get("s1", ACTOR, NOW)).leftBehind).toBe(false);
+  });
+
   it("leaves no event when the master job refuses a house the person may not change", async () => {
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, masterJobId: "m1" });
     masterJobs.update.mockRejectedValueOnce(APIError.permissionDenied("Only the Person in Charge, Holiday Cover or a manager can change CZ2"));

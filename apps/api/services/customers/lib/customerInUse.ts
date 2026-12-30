@@ -4,6 +4,8 @@ export interface CustomerUses {
   shipments: number;
   /** Live shipments that name it as another party by its record, and as what ("Shipper"). */
   asParty?: { count: number; roles: string[] };
+  /** Live master jobs that name it as Shipper or Consignee by its record: their numbers, and as what. */
+  onMasterJobs?: { mczNumbers: string[]; roles: string[] };
   /** As a handling agent in Co-Loading: the services that name it, its bookings waiting for an answer, and its people's accounts that can sign in. */
   asAgent?: { services: number; bookings: number; accounts: number };
   /** Sales quotes still in play: not won, lost, replaced or expired. */
@@ -24,8 +26,12 @@ export interface CustomerUses {
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Several numbers in words, the first three by name: "MCZ1, MCZ2, MCZ3 and 4 more". */
+const NAMED = 3;
+const listed = (all: readonly string[]) => (all.length > NAMED ? `${all.slice(0, NAMED).join(", ")} and ${all.length - NAMED} more` : all.join(", "));
+
 /**
- * Why the customer can't be deleted yet - its live shipments (or those it is another party of), open quotes and open trips in Trucking would
+ * Why the customer can't be deleted yet - its live shipments (or those it is another party of), the master jobs it is Shipper or Consignee on, open quotes and open trips in Trucking would
  * name a deleted company, an unpaid invoice (issued, or typed by hand) is still to be collected from it, a
  * supplier or haulier invoice of it is still to be paid or turned down, and its work done in Trucking is still to be invoiced (its invoice could not
  * be entered for a deleted haulier), and a handling agent's people would go on signing in and booking for it - with what to do instead; null when nothing holds it. Declining a new
@@ -40,6 +46,9 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses, a
   }
   const party = uses.asParty?.count ? `is ${uses.asParty.roles.join(" or ")} on ${counted(uses.asParty.count, "shipment", "shipments")}` : "";
   if (party) todo.push(`name another company as ${uses.asParty!.roles.join(" or ")} there`);
+  const masterJobs = uses.onMasterJobs?.mczNumbers ?? [];
+  const onMasterJobs = masterJobs.length ? `is ${uses.onMasterJobs!.roles.join(" or ")} on ${masterJobs.length === 1 ? "master job" : "master jobs"} ${listed(masterJobs)}` : "";
+  if (onMasterJobs) todo.push(`name another company as ${uses.onMasterJobs!.roles.join(" or ")} on ${masterJobs.length === 1 ? "the master job" : "the master jobs"}`);
   if (uses.openQuotes > 0) {
     held.push(counted(uses.openQuotes, "open quote", "open quotes"));
     todo.push(`mark ${uses.openQuotes === 1 ? "the quote" : "the quotes"} Lost`);
@@ -66,8 +75,8 @@ export function customerDeleteRefusal(companyName: string, uses: CustomerUses, a
   const owed = uses.haulierInvoices > 0 ? `has ${counted(uses.haulierInvoices, "haulier invoice", "haulier invoices")} not paid or rejected in Trucking` : "";
   const toInvoice =
     uses.haulierNotInvoiced > 0 ? `has ${counted(uses.haulierNotInvoiced, "trip", "trips")} done in Trucking whose haulier invoice is not entered yet` : "";
-  if (!held.length && !party && !handles && !owes && !owesTyped && !payable && !owed && !toInvoice) return null;
-  const why = [held.length ? `has ${held.join(" and ")}` : "", party, handles, owes, owesTyped, payable, owed, toInvoice].filter(Boolean).join(" and ");
+  if (!held.length && !party && !onMasterJobs && !handles && !owes && !owesTyped && !payable && !owed && !toInvoice) return null;
+  const why = [held.length ? `has ${held.join(" and ")}` : "", party, onMasterJobs, handles, owes, owesTyped, payable, owed, toInvoice].filter(Boolean).join(" and ");
   const other = action === "declined" ? "approve it instead" : "set it Inactive instead";
   const instead = todo.length ? `${other}, or first ${todo.join(" and ")}` : other;
   return `${companyName} can't be ${action} while it ${why}: ${instead}`;

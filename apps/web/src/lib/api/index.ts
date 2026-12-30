@@ -108,7 +108,7 @@ const TEXT_FIELDS: Record<string, string> = {
 };
 
 // The same words refuse a list with too many entries: there the figure is their number.
-const LIST_FIELDS: Record<string, string> = { containers: "container lines" };
+const LIST_FIELDS: Record<string, string> = { containers: "container lines", shipmentIds: "shipments", fromShipmentIds: "shipments" };
 
 // A request over the endpoint's `bodyLimit` (a large file) is refused in the server's own technical words.
 const TOO_LARGE = /\blength limit exceeded\b|\bbody too large\b|\bpayload too large\b/i;

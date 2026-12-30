@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 // The figures' rule sits beside code that throws the API's errors: a stand-in for the Encore runtime.
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 import { changeEntry } from "../lib/coLoadingLog";
-import { containerPart, factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
+import { containerPart, factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, oddOnMasterJobRefusal, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
 
 describe("a sailing's Master Job (Council Outlay 14, C2)", () => {
   const shipments = [
@@ -142,6 +142,19 @@ describe("the Master Job a sailing may have", () => {
     const blank = job({ freightMode: null, loadType: null, tradeDirection: null });
     expect(masterJobKindRefusal(lcl, blank, [house({ tradeDirection: "Export" })])).toContain("MCZ7 holds CZLCL1, which is Export");
     expect(masterJobKindRefusal(lcl, blank, [house({ tradeDirection: "Export", status: "Cancelled Shipment" })])).toBeNull();
+  });
+});
+
+// Test run MJ31, fault 69: a shipment changed to Full Load once on a Sea LCL sailing made an MCZFULL one its Master Job.
+describe("the shipments put on a sailing's Master Job", () => {
+  const lcl = { mode: "sea_lcl", direction: "import" };
+  const one = (jobNumber: string, more = {}) => ({ jobNumber, freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", ...more });
+  it("are of the sailing's own kind", () => {
+    expect(oddOnMasterJobRefusal(lcl, [one("CZLCL1"), one("CZLCL2", { freightMode: "Sea FCL", loadType: "" })])).toBeNull();
+  });
+  it("are refused when one is not, by name and why", () => {
+    expect(oddOnMasterJobRefusal(lcl, [one("CZLCL1"), one("CZLCL2", { loadType: "Full Load" })])).toBe("CZLCL2 is Full Load: only Sea LCL import shipments go on the Master Job of this sailing. Nothing was put on it: untick it to go on with the others.");
+    expect(oddOnMasterJobRefusal(lcl, [one("CZLCL1", { freightMode: "Air Freight" }), one("CZLCL2", { tradeDirection: "Export" })])).toContain("CZLCL1 is Air Freight, CZLCL2 is Export: only");
   });
 });
 

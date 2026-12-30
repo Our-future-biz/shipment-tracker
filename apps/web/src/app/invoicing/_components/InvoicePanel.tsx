@@ -62,7 +62,7 @@ import { isOpenInvoice } from "../_lib/openInvoices";
 import { useShipmentReceivables, type ReceivableItem } from "@/hooks/useReceivables";
 import { useCreditWarningView } from "@/components/finance/CreditWarning";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
-import { splitStandingWarning } from "@/lib/masterJobSplit";
+import { SPLIT_NOT_CHECKED, carriesShare, splitStandingWarning } from "@/lib/masterJobSplit";
 import { blockingChangeOn, waitingOn } from "../_lib/waitingRequest";
 import { arInvoiceHref, statusLabel as receivableStatusLabel, statusTitle as receivableStatusTitle, statusTone as receivableStatusTone } from "@/lib/accountsReceivable";
 
@@ -382,7 +382,15 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const p = preview;
   // The invoiced customer's credit, read as the credit warning on a new quote or shipment reads it.
   const creditWarning = useCreditWarningView(p?.customerId ?? null);
-  const split = useMasterJobSplitStanding(shipment.masterJobId);
+  // Kept up to date while the invoice is looked at: a colleague may process the split meanwhile (fault 55).
+  const split = useMasterJobSplitStanding(shipment.masterJobId, { watch: section === "invoice" });
+  // It changed under the open panel: the split writes selling rows too (a demurrage sold on at cost), so the job's rows
+  // are read again, and the preview with them.
+  const standing = useRef(split.standing);
+  useEffect(() => {
+    if (standing.current && standing.current !== split.standing) void queryClient.invalidateQueries({ queryKey: invoicingKey(shipment.id) });
+    standing.current = split.standing;
+  }, [split.standing, queryClient, shipment.id]);
   const nextDuzp = duzp ?? p?.duzp;
   useEffect(() => {
     if (nextDuzp) onDuzpChange?.(nextDuzp);
@@ -413,9 +421,10 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   warnings.push(...creditWarning.lines);
   if (creditWarning.isError) warnings.push("The customer's credit could not be checked: look at their limit and overdue invoices before issuing.");
   // Its master job's costs not split to it yet, or changed since: a job billed already keeps the share it has either way.
-  if (docsLoaded && !docs.some(isOpenInvoice)) {
-    const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, split.standing);
-    if (split.isError) warnings.push("Whether the master job's costs are split to this job could not be checked.");
+  const firstInvoice = docsLoaded && !docs.some(isOpenInvoice);
+  if (firstInvoice && split.checked) {
+    const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, split.standing, data && carriesShare(data.costs, shipment.masterJobId));
+    if (split.isError) warnings.push(SPLIT_NOT_CHECKED);
     else if (splitWarning) warnings.push(`${splitWarning}.`);
   }
   const problems = p?.problems ?? [];
@@ -428,7 +437,8 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const invoicingFetching = useIsFetching({ queryKey: invoicingKey(shipment.id) }) > 0;
   const savingChanges = billingCurrency.isPending || linkCustomer.isPending || lineVat.isPending || lineText.isPending || lineTick.isPending || invoicingFetching;
   // The lines are shown only with the job's invoices (see tableRows): nothing is issued unseen.
-  const canIssue = !!p && problems.length === 0 && !previewLoading && !savingChanges && docsLoaded;
+  // Nor before the master job's split was asked about: its warning would come after the invoice.
+  const canIssue = !!p && problems.length === 0 && !previewLoading && !savingChanges && docsLoaded && (!firstInvoice || split.checked);
   const hasLines = !!p && p.lines.length > 0;
   // The table: the invoice's lines (ticked selling rows) and, greyed, the selling rows left unticked,
   // so a line can be put back. Kept in the Costs Breakdown order (see lineTableRows). Built only once the
@@ -994,9 +1004,9 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
             <div className="flex-[3_1_360px] flex flex-wrap sm:flex-nowrap items-center justify-end gap-3 min-w-0">
               {/* what blocks issuing, or that nothing does: the whole sentence, on two lines if need be
                   (user council O18: cut at 1440 px, the end only in the button's tooltip) */}
-              <span className={`basis-full sm:basis-auto min-w-0 max-w-[560px] text-[13px] leading-[18px] text-left sm:text-right ${problems.length ? "text-slate-500" : "text-ok font-medium"}`}>
+              <span className={`basis-full sm:basis-auto min-w-0 max-w-[560px] text-[13px] leading-[18px] text-left sm:text-right ${canIssue ? "text-ok font-medium" : "text-slate-500"}`}>
                 {/* every reason, so that curing one does not only bring up the next */}
-                {problems.length ? problems.map((x) => <span key={x} className="block">{x}</span>) : canIssue ? "Ready to issue" : ""}
+                {problems.length ? problems.map((x) => <span key={x} className="block">{x}</span>) : canIssue ? "Ready to issue" : firstInvoice && !split.checked ? "Checking the split of the master job's costs…" : ""}
               </span>
               {p?.retryable && retryPreview}
               <Tooltip title={canIssue ? "" : problems.join(" · ")}>

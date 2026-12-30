@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, Checkbox, Segmented, Spin, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { CopyOutlined, DeleteOutlined, LoadingOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
@@ -14,7 +14,7 @@ import { useLatestRates } from "@/lib/fx";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { splitStatus, unevenSplit } from "../_lib/splitWords";
-import { lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
+import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
 import { CostInput } from "./CostInput";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
@@ -27,6 +27,8 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, BTN_SM, CARD, EMPTY_STATE, HINT, ICON_BTN_DANGER, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD_TOTAL, TH } from "@/styles/ui";
 import { LOCKED_CONTROL, LOCKED_INPUT, OPEN_ROW_ATTR, lockOnEnter, openOnKey, useOpenRow } from "../_lib/rowLock";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { answerLost, writeOrLookAgain } from "@/lib/masterJobLink";
+import { uuid } from "@/lib/uuid";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
 import { MASTER_JOB_COSTS_WRITE_KEY } from "@/hooks/useMasterJobs";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
@@ -41,6 +43,13 @@ type Line = interfaces.MasterJobCostItem;
 type Patch = Omit<controllers.UpdateMasterJobCostRequest, "was">;
 /** A line as the screen showed it, and when that was loaded: what a save of it is judged on. */
 type Shown = { line: Line; at: number };
+type Change = { shown: Shown; patch: Patch };
+
+/** A save of a field typed or picked, not of a tick: nothing else on the tab is greyed for it. */
+const isFieldSave = (sent: unknown) => {
+  const patch = (sent as Partial<Change> | undefined)?.patch;
+  return !!patch && patch.inSplit === undefined && patch.excludedShipmentIds === undefined;
+};
 
 // Under "master-jobs": linking or unlinking a shipment (which refreshes those) shows the new split too.
 const costsKey = (masterJobId: string) => ["master-jobs", masterJobId, "costs"] as const;
@@ -114,9 +123,13 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const costSizing = useColumnWidths(user?.id, "master-job-costs");
   const splitSizing = useColumnWidths(user?.id, "master-job-split");
   const categoryStays = (costSizing.widthOf("category") ?? 0) > STAYS_MAX ? "" : STAYS;
+  const readCosts = () => api.invoicing.invoicingMasterJobCosts(masterJob.id);
   const { data, dataUpdatedAt, isError, isFetching, error, refetch } = useQuery({
     queryKey: costsKey(masterJob.id),
-    queryFn: () => api.invoicing.invoicingMasterJobCosts(masterJob.id),
+    queryFn: readCosts,
+    // Read on every opening of the tab, as the header and the other tabs are: a shipment or a cost a colleague added is
+    // in both then (fault 92).
+    refetchOnMount: "always",
     // A read that failed is tried again by itself until the server answers.
     refetchInterval: (query) => (query.state.status === "error" ? 15_000 : false),
   });
@@ -173,13 +186,31 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const lostSaves = useRef(new Map<string, OwnSaves>());
   // The line just added: its Category takes the focus once it is on screen.
   const newLine = useRef<string | null>(null);
+  // The lines whose adding got no answer, by the line they are a copy of ("" for a new one).
+  const unsure = useRef(new Map<string, string>());
+  // A line is added under an id made here. With the answer lost it is looked for before it is called failed, and asked
+  // for again under the same id: the server adds it once (faults 45, 90).
+  const addLine = async (copyOf: string, params: controllers.CreateMasterJobCostRequest) => {
+    const before = unsure.current.get(copyOf);
+    const there = (view: View | undefined, id: string) => !!view?.lines.some((l) => l.id === id);
+    const lineId = before && !there(queryClient.getQueryData<View>(costsKey(masterJob.id)), before) ? before : uuid();
+    unsure.current.set(copyOf, lineId);
+    try {
+      const view = await writeOrLookAgain(() => api.invoicing.invoicingMasterJobCostAdd(masterJob.id, { ...params, lineId }), readCosts, (now) => there(now, lineId));
+      unsure.current.delete(copyOf);
+      return { view, lineId };
+    } catch (err) {
+      if (!answerLost(err)) unsure.current.delete(copyOf);
+      throw err;
+    }
+  };
   // A new line: Qty = 1 on both sides (the currencies are CZK until changed).
   const add = useMutation({
     mutationKey: writeKey,
     scope,
-    mutationFn: () => api.invoicing.invoicingMasterJobCostAdd(masterJob.id, { splitMethod: "wm", estQty: "1", realQty: "1" }),
-    onSuccess: (view: View) => {
-      newLine.current = view.lines.find((l) => !data?.lines.some((o) => o.id === l.id))?.id ?? null;
+    mutationFn: () => addLine("", { splitMethod: "wm", estQty: "1", realQty: "1" }),
+    onSuccess: ({ view, lineId }) => {
+      newLine.current = lineId;
       applied(view);
     },
     onError: failed("Could not add the buying cost"),
@@ -187,18 +218,23 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const update = useMutation({
     mutationKey: writeKey,
     scope,
-    mutationFn: ({ shown: { line, at }, patch }: { shown: Shown; patch: Patch }) => {
+    mutationFn: ({ shown: { line, at }, patch }: Change) => {
       const lost: OwnSaves = lostSaves.current.get(line.id) ?? new Map();
       lostSaves.current.set(line.id, lost);
       return sendOverLost(withOwnSaves(wasOf(line, patch), ownSaves.current.get(line.id), at), patch, lost, at, (was) =>
-        api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, line.id, { ...patch, was }),
+        writeOrLookAgain(
+          () => api.invoicing.invoicingMasterJobCostUpdate(masterJob.id, line.id, { ...patch, was }),
+          readCosts,
+          (now) => hasSaved(now.lines.find((l) => l.id === line.id), patch),
+        ),
       );
     },
     onSuccess: (view: View, { shown, patch }) => {
-      const own: OwnSaves = ownSaves.current.get(shown.line.id) ?? new Map();
-      noteOwnSave(own, patch, Date.now());
-      ownSaves.current.set(shown.line.id, own);
       const saved = view.lines.find((l) => l.id === shown.line.id);
+      const own: OwnSaves = ownSaves.current.get(shown.line.id) ?? new Map();
+      // As the server stored it, which may be less than was sent: a shipment no longer linked is dropped from those taken out.
+      noteOwnSave(own, saved ? wasOf(saved, patch) : patch, Date.now());
+      ownSaves.current.set(shown.line.id, own);
       const alsoOn = saved ? invoiceAlsoOnText(saved) : "";
       if (alsoOn) message.warning(alsoOn);
       applied(view);
@@ -208,39 +244,37 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const remove = useMutation({
     mutationKey: writeKey,
     scope,
-    mutationFn: (id: string) => api.invoicing.invoicingMasterJobCostDelete(masterJob.id, id),
-    onSuccess: applied,
+    // Held to all the screen showed of the line: one a colleague filled in meanwhile is not deleted unseen (fault 5).
+    mutationFn: ({ line, at }: Shown) =>
+      sendOverLost(withOwnSaves(wasOf(line, line), ownSaves.current.get(line.id), at), {}, lostSaves.current.get(line.id) ?? new Map(), at, ({ excludedShipmentIds = [], ...was }) =>
+        writeOrLookAgain(
+          () => api.invoicing.invoicingMasterJobCostDelete(masterJob.id, line.id, { ...was, excludedShipmentIds: excludedShipmentIds.join(",") }),
+          readCosts,
+          (now) => !now.lines.some((l) => l.id === line.id),
+        ),
+      ),
+    onSuccess: (view: View, { line }) => {
+      // Its adding may have had no answer: the next one is a new line, not this one again.
+      for (const [copyOf, lineId] of unsure.current) if (lineId === line.id) unsure.current.delete(copyOf);
+      applied(view);
+    },
     onError: failed("Could not delete the row"),
   });
   // A copy goes in below its line, with what it costs, how it is split and the shipments taken out of it; not its invoice
-  // number or Received, which belong to one invoice. One write, so it is there whole or not at all.
+  // number or Received, which belong to one invoice. The server makes it of the line it has: a change a colleague, or
+  // this screen, saved a moment ago is in it (fault 44).
   const duplicate = useMutation({
     mutationKey: writeKey,
     scope,
-    mutationFn: (line: Line) =>
-      api.invoicing.invoicingMasterJobCostAdd(masterJob.id, {
-        category: line.category,
-        description: line.description,
-        vendor: line.vendor,
-        estQty: line.estQty ?? undefined,
-        estAmount: line.estAmount ?? undefined,
-        estCurrency: line.estCurrency,
-        realQty: line.realQty ?? undefined,
-        realAmount: line.realAmount ?? undefined,
-        realCurrency: line.realCurrency,
-        splitMethod: line.splitMethod,
-        inSplit: line.inSplit,
-        ...(line.excludedShipmentIds.length ? { excludedShipmentIds: line.excludedShipmentIds } : {}),
-        afterCostId: line.id,
-      }),
-    onSuccess: applied,
+    mutationFn: (line: Line) => addLine(line.id, { copy: true, afterCostId: line.id }),
+    onSuccess: ({ view }) => applied(view),
     onError: failed("Could not duplicate the row"),
   });
   // The shares are in the shipments' Costs Breakdowns (and their totals) the moment this answers.
   const processSplit = useMutation({
     mutationKey: writeKey,
     scope,
-    mutationFn: () => api.invoicing.invoicingMasterJobProcessSplit(masterJob.id),
+    mutationFn: () => writeOrLookAgain(() => api.invoicing.invoicingMasterJobProcessSplit(masterJob.id), readCosts, (now) => now.split.inSync),
     onSuccess: (view: View) => {
       applied(view);
       message.success("The split is in the shipments' Costs Breakdowns");
@@ -279,15 +313,19 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   // own - and not on a paid invoice's line, whose real side stays as paid (the server would refuse the whole change).
   const saveEstCurrency = (line: Line, currency: string) =>
     save(line, { estCurrency: currency, ...(amountFilledIn(line.realAmount) || line.invoicePaidOn ? {} : { realCurrency: currency }) });
-  // A shipment in or out of a line's split: the other shipments share the line out between them.
-  const saveInSplit = (line: Line, shipmentId: string, inSplit: boolean) =>
-    save(line, {
-      excludedShipmentIds: inSplit ? line.excludedShipmentIds.filter((id) => id !== shipmentId) : [...line.excludedShipmentIds, shipmentId],
-    });
+  // A shipment in or out of a line's split: the other shipments share the line out between them. The tick before may be
+  // saved and not on screen yet, while a field's save is still on its way: it is among this screen's own saves.
+  const saveInSplit = (line: Line, shipmentId: string, inSplit: boolean) => {
+    const { excludedShipmentIds: out = [] } = withOwnSaves({ excludedShipmentIds: line.excludedShipmentIds }, ownSaves.current.get(line.id), dataUpdatedAt);
+    const others = out.filter((id) => id !== shipmentId);
+    save(line, { excludedShipmentIds: inSplit ? others : [...others, shipmentId] });
+  };
 
-  const busy = add.isPending || update.isPending || remove.isPending || duplicate.isPending || processSplit.isPending;
-  // The line whose deletion is asked about.
-  const [removing, setRemoving] = useState<{ line: Line; name: string } | null>(null);
+  // Not while a field is saved: a box or an icon clicked straight from a field being typed in would be greyed by that
+  // field's save before the mouse button is up, and the click lost (fault 47). The writes wait for one another anyway.
+  const busy = useIsMutating({ mutationKey: writeKey, predicate: (m) => !isFieldSave(m.state.variables) }) > 0;
+  // The line whose deletion is asked about, as it was shown then.
+  const [removing, setRemoving] = useState<{ shown: Shown; name: string } | null>(null);
   // A box or an icon is greyed while its change is saved, which takes the focus off it: it gets it back.
   const table = useRef<HTMLDivElement>(null);
   const focusBack = useRef<HTMLElement | null>(null);
@@ -301,7 +339,10 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     const field = added || focusBack.current;
     if (added) newLine.current = null;
     focusBack.current = null;
-    if (field?.isConnected && (added || !document.activeElement || document.activeElement === document.body)) field.focus();
+    // Not from a field the user is typing in by now (fault 46); the Add button still has the focus of its own click.
+    const active = document.activeElement;
+    const free = !active || active === document.body || (!!added && active === addButton.current);
+    if (field?.isConnected && free) field.focus();
   }, [busy, data]);
 
   const loadError = isError && (
@@ -374,7 +415,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     const line = lines.find((l) => l.id === id);
     return line ? (line.category ? chargeLabel(line.category) : "A cost") : "A deleted cost";
   };
-  const uneven = unevenSplit(split, lineName).map((u) => (
+  const noneCanCarry = (id: string) => lines.some((l) => l.id === id && carriersInLine(l).length === 0);
+  const uneven = unevenSplit(split, lineName, noneCanCarry).map((u) => (
     <div key={u.key} className={`${WARNING_BANNER} mx-4 mt-3`}>
       <WarningOutlined className={WARNING_ICON} />
       <span className={WARNING_TEXT}>
@@ -383,6 +425,8 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     </div>
   ));
   const billedHere = new Set(split.billed ?? []);
+  // A shipment cancelled after it was billed carries the part it was billed with all the same.
+  const cancelledCarrying = houses.filter((h) => h.cancelled && billedHere.has(h.shipmentId) && shares.some((s) => s.shipmentId === h.shipmentId && (s.real ?? s.est) != null)).map((h) => h.jobNumber);
   // Who gets no part of a line as the cost is on it already: said, or the parts would not seem to add up.
   const elsewhere = split.elsewhere ?? [];
   const elsewhereNames = houses.filter((h) => elsewhere.some((e) => e.shipmentId === h.shipmentId)).map((h) => h.jobNumber);
@@ -429,14 +473,20 @@ export function MasterJobCostsTab({ masterJob }: Props) {
         </Tooltip>
       )}
       {allIn.length > 0 && (
-        <span className="whitespace-nowrap text-[13px] font-semibold tabular-nums text-slate-900">
+        // Broken between the amounts on a narrow screen, never within one (fault 93).
+        <span className="text-right text-[13px] font-semibold tabular-nums text-slate-900">
           All in:{" "}
-          {allIn
-            .map(([currency, total]) => `${money(total)} ${currency}`)
-            .join(" + ")}
+          {allIn.map(([currency, total], i) => (
+            <Fragment key={currency}>
+              {i > 0 && " + "}
+              <span className="whitespace-nowrap">
+                {money(total)} {currency}
+              </span>
+            </Fragment>
+          ))}
           {!(allIn.length === 1 && allIn[0]![0] === "EUR") && ratesReady && (
             <Tooltip title={`At the rates of ${fixingLabel || "today's ČNB fixing"}, without the ROE %. The split stays in the currencies as received.`}>
-              <span className="ml-1.5 text-indigo-700"> = {eurText(allInEur)}</span>
+              <span className="text-indigo-700"> = {eurText(allInEur)}</span>
             </Tooltip>
           )}
         </span>
@@ -676,7 +726,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       </Tooltip>
                     ) : (
                       <Tooltip title="Delete row">
-                        <button type="button" disabled={busy} onClick={() => setRemoving({ line, name: line.category ? chargeLabel(line.category) : "this cost" })} aria-label={`Delete ${name}`} className={ICON_BTN_DANGER}>
+                        <button type="button" disabled={busy} onClick={() => setRemoving({ shown, name: line.category ? chargeLabel(line.category) : "this cost" })} aria-label={`Delete ${name}`} className={ICON_BTN_DANGER}>
                           <DeleteOutlined />
                         </button>
                       </Tooltip>
@@ -752,7 +802,10 @@ export function MasterJobCostsTab({ masterJob }: Props) {
               <div className={`${WARNING_BANNER} mx-4 mt-3`}>
                 <WarningOutlined className={WARNING_ICON} />
                 <span className={WARNING_TEXT}>
-                  <strong>Every shipment on this Master Job is cancelled</strong>, so none gets a part of its costs.
+                  <strong>Every shipment on this Master Job is cancelled</strong>, so none gets a part of its costs
+                  {cancelledCarrying.length > 0 &&
+                    `: only ${cancelledCarrying.join(", ")}, billed before, ${cancelledCarrying.length === 1 ? "keeps the part it has" : "keep the parts they have"}`}
+                  .
                 </span>
               </div>
             )}
@@ -817,7 +870,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                         return (
                           <td key={l.id} className={`${CELL} text-right tabular-nums`}>
                             <div className="flex items-start justify-end gap-3">
-                              <Tooltip title={h.cancelled ? "Cancelled: it gets no part of the costs" : last ? "At least one shipment stays in the split" : undefined}>
+                              <Tooltip title={h.cancelled ? (billedHere.has(h.shipmentId) ? "Cancelled: it only keeps the part it was billed with" : "Cancelled: it gets no part of the costs") : last ? "At least one shipment stays in the split" : undefined}>
                                 <Checkbox
                                   checked={inSplit}
                                   disabled={busy || last || h.cancelled}
@@ -900,8 +953,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                           {/* What one W/M costs on a line split by W/M, over the shipments in its split. */}
                           {total != null && byWm && lineWm > 0 && carriedOfLine(l).length === 0 && !(split.billedKept ?? []).length && (
                             <span className="block text-[11px] font-normal text-slate-500">
-                              ({currency}
-                              {(total / lineWm).toFixed(2)} W/M)
+                              ({currency} {money(total / lineWm)} W/M)
                             </span>
                           )}
                           {inLine.length < counted.length && (
@@ -930,7 +982,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
         open={!!removing}
         onClose={() => setRemoving(null)}
         onConfirm={() => {
-          if (removing) remove.mutate(removing.line.id);
+          if (removing) remove.mutate(removing.shown);
           deleted.current = true;
           setRemoving(null);
         }}

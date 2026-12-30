@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { companyPersonEmail, isUnlinkedPerson, offeredUsers, quoteOwnerShown, sortedUsers, userByEmail, userMatches } from "./people";
+import { companyPersonEmail, isUnlinkedPerson, offeredUsers, personTrouble, quoteOwnerShown, sortedUsers, userByEmail, userMatches, warehouseRoleWarning } from "./people";
 
 const users = [
   { id: "u1", email: "lukas@ourfuture.biz", displayName: "Lukáš" },
@@ -39,6 +39,9 @@ describe("people", () => {
     // Stored before, or a stamp's name: still a user, never marked as "not a user".
     expect(userByEmail("petr@ourfuture.biz", withHand)?.id).toBe("u4");
     expect(isUnlinkedPerson("petr@ourfuture.biz", withHand)).toBe(false);
+    // Named on a job they are marked all the same: somebody who can open it is to be picked.
+    expect(["petr@ourfuture.biz", "eva@ourfuture.biz", "Petr", ""].map((v) => personTrouble(v, withHand))).toEqual(["has a warehouse account, which can't open this", null, "is not a user", null]);
+    expect(personTrouble("petr@ourfuture.biz", withHand, true)).toBeNull();
     // The list handed in is not changed.
     expect(withHand).toHaveLength(6);
   });
@@ -68,5 +71,18 @@ describe("a person of the company by e-mail or name", () => {
     expect(quoteOwnerShown("left@cto.cz", "petr@cto.cz", users)).toBe("");
     expect(quoteOwnerShown("Jana Nováková", "petr@cto.cz", users)).toBe("jana@cto.cz");
     expect(quoteOwnerShown(undefined, "", users)).toBe("");
+  });
+});
+
+// Test run MJ31, fault 12: the role was changed without a word on the jobs that still name the person.
+describe("warehouseRoleWarning", () => {
+  it("says where the person is still named, jobs and master jobs", () => {
+    expect(warehouseRoleWarning({ handledBy: 2, covers: 1, masterHandledBy: 1, masterCovers: 3 })).toBe(
+      "This person is named on 2 active jobs in Handled By, 1 active job in Holiday Cover, 1 master job in Handled By, 3 master jobs in Holiday Cover. A warehouse account cannot open them: a manager names somebody else there",
+    );
+    expect(warehouseRoleWarning({ handledBy: 0, covers: 0, masterHandledBy: 1 })).toContain("named on 1 master job in Handled By.");
+  });
+  it("is nothing when no job names them", () => {
+    expect(warehouseRoleWarning({ handledBy: 0, covers: 0 })).toBeNull();
   });
 });

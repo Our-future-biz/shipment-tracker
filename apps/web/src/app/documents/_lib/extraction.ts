@@ -524,6 +524,16 @@ export function sameAsOnFile(label: string, read: string, onFile: string): boole
 export const conflictsWithFile = (label: string, read: string, onFile: string): boolean =>
   onFile !== "" && label !== "Container Number" && !sameAsOnFile(label, read, onFile);
 
+// A B/L number as two are compared (as the server's billOfLadingKey): letters, also with an accent, and digits, upper case.
+export const bolKey = (ref: string | null | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
+
+/**
+ * Whether the master job has this Master B/L or booking already, only written another way ("TOLXSHA16001" for
+ * "tolx-sha 16001"): no other value, and the master job's writing of it stays (MJ31-3371).
+ */
+export const writtenOtherwise = (label: string, read: string, onFile: string): boolean =>
+  (label === "Master BoL Number" || label === "Booking Number") && read.trim() !== onFile.trim() && !!bolKey(read) && bolKey(read) === bolKey(onFile);
+
 // Build the review field list for the shipment destination, detecting conflicts
 // against a lookup of existing values keyed by extracted label.
 export function buildFields(
@@ -679,8 +689,8 @@ export function toIsoDate(value: string): string {
 }
 
 /** The master-job update for the approved booking values, dates as "YYYY-MM-DD". */
-export function bookingToMasterJobUpdate(approved: Record<string, string>): controllers.MasterJobUpdateRequest {
-  const out: controllers.MasterJobUpdateRequest = {};
+export function bookingToMasterJobUpdate(approved: Record<string, string>): Omit<controllers.MasterJobUpdateRequest, "expected"> {
+  const out: Omit<controllers.MasterJobUpdateRequest, "expected"> = {};
   for (const [label, field] of Object.entries(BOOKING_TO_MASTER_JOB)) {
     const value = (approved[label] ?? "").trim();
     if (!value) continue;
@@ -868,7 +878,8 @@ export function mblDefaultTicks(info: Record<string, string>, masterJob?: interf
   for (const [label, value] of Object.entries(info)) {
     if (!value || !(label in MBL_TO_MASTER_JOB || label === MBL_CONTAINERS_LABEL)) continue;
     const options = MBL_OPTION_LISTS[label] ? DROPDOWN_OPTIONS[MBL_OPTION_LISTS[label]] : undefined;
-    ticks[label] = (!options || options.includes(value)) && !conflictsWithFile(label, value, mblExistingValue(masterJob, label));
+    const existing = mblExistingValue(masterJob, label);
+    ticks[label] = (!options || options.includes(value)) && (!conflictsWithFile(label, value, existing) || writtenOtherwise(label, value, existing));
   }
   return ticks;
 }

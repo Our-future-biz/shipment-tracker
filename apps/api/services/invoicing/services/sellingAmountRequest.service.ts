@@ -6,6 +6,7 @@ import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { isUuid } from "../../../lib/uuid";
 import { assertMaxChars } from "../../../lib/textLength";
 import { toDecimal } from "../lib/amounts";
+import { amountText } from "../lib/amountText";
 import { answerProblem } from "../lib/sellingAmount";
 import { sellingAmountRequestRepository as requests } from "../repositories/sellingAmountRequest.repository";
 import type { SellingAmountRequestRecord } from "../schemas/sellingAmountRequest.schema";
@@ -51,7 +52,12 @@ const toItem = (r: SellingAmountRequestRecord): SellingAmountRequestItem => ({
 });
 
 class SellingAmountRequestService {
-  async change(actor: Actor, shipmentId: string, sellingId: string, input: { amount: string; reason?: string }): Promise<SellingAmountChangeResult> {
+  async change(
+    actor: Actor,
+    shipmentId: string,
+    sellingId: string,
+    input: { amount: string; reason?: string; was?: { amount: string; currency: string } },
+  ): Promise<SellingAmountChangeResult> {
     assertMaxChars(input.reason, 1000, "The reason");
     if (!isUuid(shipmentId) || !isUuid(sellingId)) throw notFound();
     const amount = toDecimal(input.amount, "amount");
@@ -59,16 +65,21 @@ class SellingAmountRequestService {
     if (Number(amount) < 0) throw APIError.invalidArgument("The amount can't be below zero");
     const reason = (input.reason ?? "").trim();
     if (reason && reason.length < 3) throw APIError.invalidArgument("Say why the amount is lower");
+    const was = input.was && { amount: toDecimal(input.was.amount, "was.amount") ?? "0", currency: input.was.currency };
     const [job, userEmail] = await Promise.all([assertShipmentExists(shipmentId), userEmailOf(actor.userID)]);
     // A number written at once on a billed job is a charge changed after invoicing: its statuses follow.
     const follow = statusesFollow(actor.companyID, shipmentId);
-    const result = await requests.change(actor.companyID, shipmentId, sellingId, { amount, reason, userId: actor.userID, userEmail, jobNumber: job.jobNumber }, follow.after);
+    const result = await requests.change(actor.companyID, shipmentId, sellingId, { amount, reason, userId: actor.userID, userEmail, jobNumber: job.jobNumber, ...(was ? { was } : {}) }, follow.after);
     if (result.outcome === "saved") await follow.deliver();
     switch (result.outcome) {
       case "not_found":
         throw notFound();
       case "invoiced":
         throw APIError.failedPrecondition(INVOICED);
+      case "changed":
+        throw APIError.aborted(
+          `This selling amount was changed meanwhile by someone else: it is ${amountText(Number(result.amount ?? 0), result.currency)} now, so nothing was saved. Type yours again if it is still needed`,
+        );
       case "no_cost":
         throw APIError.failedPrecondition("This row's share is no longer on the shipment: process the master job's split");
       case "reason_needed":

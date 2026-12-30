@@ -15,6 +15,7 @@ import type { MasterJobContainerDifference, MasterJobContainerLine, MasterJobShi
 import { useAuth } from "@/lib/auth/AuthContext";
 import { isCancelled } from "@/lib/enums";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
+import { useAskWhileWriting } from "@/hooks/useAskWhileSaving";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { ResizableTh } from "@/components/ResizableTh";
 import { EMPTY_STATE, LABEL_TEXT } from "@/styles/ui";
@@ -25,13 +26,14 @@ import { LOCKED_CONTROL, LOCKED_INPUT, LOCKED_ROW, OPEN_ROW_ATTR, lockOnEnter, o
 interface MasterJobContainersProps {
   /** Anchor for the summary tile that jumps here. */
   id?: string;
-  /** Full Load: the list is read live from the linked shipments' own containers. */
-  fromShipments?: boolean;
+  /** Set on a Full Load, as its freight mode names it (by air "Single Shipment"): the list is read live from the linked shipments' own containers. */
+  fullLoadName?: string;
   containers: MasterJobContainerLine[];
   shipments: MasterJobShipmentItem[];
   /** Where a container is not the same on the shipment it was given to: shown under it, nothing is changed by it. */
   differences: readonly MasterJobContainerDifference[];
-  onSave: (save: ContainersSave) => Promise<unknown>;
+  /** Answers how the shipments' containers stand after it. */
+  onSave: (save: ContainersSave) => Promise<{ containerDifferences?: readonly MasterJobContainerDifference[] }>;
 }
 
 // The Container Details table look: column titles over a slate-200 rule, rows split by thin
@@ -56,7 +58,7 @@ export function MasterJobContainers(props: MasterJobContainersProps) {
 // The containers on the master BL, each assigned to the houses whose cargo it
 // carries. Edited as one list and saved together; a save copies every house's
 // assigned containers onto that house.
-function ContainersCard({ id, fromShipments, containers, shipments, differences, onSave }: MasterJobContainersProps) {
+function ContainersCard({ id, fullLoadName, containers, shipments, differences, onSave }: MasterJobContainersProps) {
   const message = useMessages();
   // Column widths the user dragged, kept per user in this browser, as on the Shipments grid.
   const { user } = useAuth();
@@ -72,7 +74,9 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
   editRef.current = edit;
   const draft = edit.rows;
   const setDraft = (next: (rows: DraftContainer[]) => DraftContainer[]) => setEdit((e) => ({ ...e, rows: next(e.rows) }));
-  const [saving, setSaving] = useState(false);
+  // The rows on their way to the server, null while no save runs.
+  const [sending, setSending] = useState<DraftContainer[] | null>(null);
+  const saving = sending !== null;
   // Not while a save is on its way: until it is answered nobody knows whether a fresh copy holds it already.
   useEffect(() => {
     const now = editRef.current;
@@ -87,7 +91,9 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
   const lines = draft.filter((c) => !isUntouched(c));
   const dirty = draftChanged(draft, edit.base);
   // Reload, a link, Back, and whatever asks confirmLeave: they ask before the changes are lost.
-  useUnsavedGuard(dirty, "master-job-containers");
+  // What is being saved is not lost by another tab or page of the app; closing or reloading the page may stop it.
+  useUnsavedGuard(dirty && draft !== sending, "master-job-containers");
+  useAskWhileWriting(saving, "master-job-containers");
   // The master job needs every container's number, each once (the server refuses the save
   // otherwise): what is wrong with a row's number, shown on it, keeps Save off.
   const numbers = lines.map((c) => normalizeContainerNumber(c.containerNumber));
@@ -102,7 +108,7 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
   };
   const canSave = dirty && lines.every((c) => !numberProblem(c));
   // A Full Load keeps its containers on its shipments only: one with no shipment has nowhere to be saved.
-  const needsShipment = (c: DraftContainer) => !!fromShipments && !isUntouched(c) && c.shipmentIds.length === 0;
+  const needsShipment = (c: DraftContainer) => !!fullLoadName && !isUntouched(c) && c.shipmentIds.length === 0;
 
   // A row with a valid number is locked: a double-click, Enter or F2 (or ⋯ > Edit) opens it, and a click
   // elsewhere, Tab out of it or Enter locks it again. A row still being typed stays open.
@@ -161,20 +167,22 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
   const handleSave = async () => {
     const unassigned = lines.filter(needsShipment).map((c) => normalizeContainerNumber(c.containerNumber));
     if (unassigned.length > 0) {
-      message.error(`A Full Load master job keeps its containers on its shipments: assign ${unassigned.join(", ")} to a shipment or delete it. Nothing was saved`);
+      message.error(
+        `A ${fullLoadName} master job keeps its containers on its shipments: assign ${unassigned.join(", ")} to a shipment or delete ${unassigned.length === 1 ? "it" : "them"}. Nothing was saved`,
+      );
       return;
     }
     const sent = draft;
     const save = containersSave(sent, edit.base);
-    setSaving(true);
+    setSending(sent);
     try {
-      await onSave(save);
+      const { containerDifferences } = await onSave(save);
       setEdit((e) => ({ ...e, ...afterSave(e.rows, sent, save) }));
-      message.success(containersSavedText(save.containers));
+      message.success(containersSavedText(save.containers, containerDifferences));
     } catch (err) {
       message.error(`Saving the containers failed: ${apiErrorMessage(err)}`);
     } finally {
-      setSaving(false);
+      setSending(null);
     }
   };
 
@@ -237,6 +245,9 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
                 const locked = openKey !== key && !!c.containerNumber.trim() && !problem && !needsShipment(c);
                 // As the server has it: the row's number may be typed anew here.
                 const differs = c.was ? differencesOf(differences, c.was.containerNumber) : [];
+                // It stays assigned here, but is said to be deleted there wherever the shipment is named, on paper too.
+                const deletedOn = new Set(differs.filter((d) => d.removed).map((d) => d.shipmentId));
+                const options = deletedOn.size === 0 ? houseOptions : houseOptions.map((o) => (deletedOn.has(o.value) ? { ...o, label: `${o.label} (deleted there)` } : o));
                 return (
                 <Fragment key={key}>
                 <tr
@@ -323,7 +334,7 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
                       size="small"
                       mode="multiple"
                       status={needsShipment(c) ? "error" : undefined}
-                      title={needsShipment(c) ? "On a Full Load every container needs a shipment" : undefined}
+                      title={needsShipment(c) ? `On a ${fullLoadName} every container needs a shipment` : undefined}
                       className={`w-full print:!hidden ${locked ? LOCKED_CONTROL : ""}`}
                       open={locked ? false : undefined}
                       tabIndex={locked ? -1 : undefined}
@@ -331,12 +342,12 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
                       placeholder={locked ? undefined : shipments.length ? "Pick shipments" : "Link shipments first"}
                       aria-label="Assigned shipments"
                       onKeyDown={tabOutOfList}
-                      options={houseOptions}
+                      options={options}
                       // Typed text finds the job number shown, not the id behind it.
                       optionFilterProp="label"
                       onChange={(shipmentIds) => handleChange(key, { shipmentIds })}
                     />
-                    <span className={ON_PAPER}>{houseOptions.filter((o) => c.shipmentIds.includes(o.value)).map((o) => o.label).join(", ")}</span>
+                    <span className={ON_PAPER}>{options.filter((o) => c.shipmentIds.includes(o.value)).map((o) => o.label).join(", ")}</span>
                   </td>
                   {/* The row's menu works on a locked row too, without opening it; Edit opens it. */}
                   <td className={`${TD} text-center print:hidden`} onDoubleClick={(e) => e.stopPropagation()}>
@@ -368,7 +379,7 @@ function ContainersCard({ id, fromShipments, containers, shipments, differences,
           </table>
           {draft.length === 0 && (
             <div className={EMPTY_STATE}>
-              {fromShipments ? "The linked shipments have no containers yet." : "No containers on this master job yet."}
+              {fullLoadName ? "The linked shipments have no containers yet." : "No containers on this master job yet."}
             </div>
           )}
         </div>

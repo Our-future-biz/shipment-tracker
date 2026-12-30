@@ -183,6 +183,8 @@ export interface TrackingInput {
   /** The shipment's boxes, for their free time. */
   containers?: readonly ContainerRecord[];
   mayChangeDetails: boolean;
+  /** See ShipmentTracking.leftBehind. */
+  leftBehind?: boolean;
   /** A Trucking job Trucking has no consignment of: its delivery is recorded here (lib/trackingEvents recordableKinds). */
   notInTrucking?: boolean;
   tasks: readonly ShipmentTaskRecord[];
@@ -200,7 +202,7 @@ function boxesOf(events: readonly { containerNumber: string }[], containers: rea
   return all || named.includes("") ? "" : named.join(", ");
 }
 
-export function buildTracking({ shipment, customsStatus, audit, events, notices, containers = [], mayChangeDetails, notInTrucking = false, tasks, names, invoiced, changesCapped, now }: TrackingInput): ShipmentTracking {
+export function buildTracking({ shipment, customsStatus, audit, events, notices, containers = [], mayChangeDetails, leftBehind = false, notInTrucking = false, tasks, names, invoiced, changesCapped, now }: TrackingInput): ShipmentTracking {
   const today = businessDay(now);
   const nameOf = (userId: string | null | undefined): string => (userId ? (names.get(userId) ?? "") : "");
 
@@ -346,6 +348,7 @@ export function buildTracking({ shipment, customsStatus, audit, events, notices,
     events: events.filter((e) => !PLAN_CHANGE_KINDS.has(e.kind) || !!e.note.trim()).map(toEventItem(nameOf, sourceLabel, shipment)),
     recordable: recordableKinds(shipment, mayChangeDetails, notInTrucking),
     mayChangeDetails,
+    leftBehind,
     ticks: tasks
       .filter((t) => t.completed && t.completedAt)
       .map((t) => ({ taskKey: t.taskKey, completedAt: t.completedAt!.toISOString(), by: nameOf(t.completedById) })),

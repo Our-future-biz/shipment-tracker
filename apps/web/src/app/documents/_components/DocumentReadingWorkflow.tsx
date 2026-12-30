@@ -25,7 +25,7 @@ import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { fileToBase64, formatFileSize } from "@/lib/files";
 import { CANCELLED_STATUS, FULL_LOAD } from "@/lib/enums";
-import { existingMczNumbers, nextMczNumber, sameMczNumber } from "@/lib/mcz";
+import { existingMczNumbers, newMczLetters, sameMczNumber } from "@/lib/mcz";
 import { useToast } from "@/lib/toast";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { useShipments, getFieldValue, invalidateAfterMasterJobLink, type ShipmentItem } from "@/hooks/useShipments";
@@ -36,7 +36,7 @@ import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { refreshSupplierLinesWritten } from "@/hooks/useSupplierInvoices";
 import { useAskWhileWriting } from "@/hooks/useAskWhileSaving";
 import type { SupplierValue } from "@/components/SupplierPicker";
-import { DOCUMENT_TYPES, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
+import { DOCUMENT_TYPES, MASTER_BILL_TYPE, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
 import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
 import { useShipment } from "@/hooks/useShipment";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
@@ -44,6 +44,7 @@ import { useFilePreview } from "@/hooks/useFilePreview";
 import { SearchSelect } from "@/components/SearchSelect";
 import { AppCard } from "@/components/AppCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
+import { LinkShortShippedConfirm } from "@/components/LinkShortShippedConfirm";
 import { Pill } from "@/components/Pill";
 import { PreviewButton } from "@/components/PreviewButton";
 import { SectionCard } from "@/components/SectionCard";
@@ -119,6 +120,7 @@ import {
   withPackageType,
   type SealClash,
   withSealsRead,
+  writtenOtherwise,
 } from "../_lib/extraction";
 import { useQuoteReading } from "../_lib/useQuoteReading";
 import { documentNumber, numberedFileName, savedDocumentName, suggestedDocumentType } from "../_lib/savedDocument";
@@ -146,7 +148,9 @@ import {
 import {
   belongsHere,
   fieldsWithoutMbl,
+  giveContainers,
   type HouseRead,
+  housesBolToFile as housesBolToFileOf,
   housesOfBatch,
   housesToChoose,
   masterJobOfHouses,
@@ -450,7 +454,7 @@ export function DocumentReadingWorkflow() {
   const [leftFoundJob, setLeftFoundJob] = useState<string | null>(null);
   // The Master B/L's own pages, saved to the master job's documents with its details.
   const [mblDoc, setMblDoc] = useState<interfaces.HblDocument | null>(null);
-  const [mblDocBox, setMblDocBox] = useState({ save: true, name: "", type: "Bill of Lading" });
+  const [mblDocBox, setMblDocBox] = useState({ save: true, name: "", type: MASTER_BILL_TYPE, leftAtEnd: false });
   // Its details somebody changed on the master job meanwhile: unticked, and said on the summary while they stay so.
   const [mblChanged, setMblChanged] = useState<string[]>([]);
   // What of the pre-alert was not read: files left out, House B/Ls that gave nothing or are only on the manifest.
@@ -466,6 +470,10 @@ export function DocumentReadingWorkflow() {
   const [sealsKept, setSealsKept] = useState<SealClash[]>([]);
   // No Master B/L number read: the one the houses agree on is shown ticked, and filed only while it stays so (mock test run F3, m1).
   const [housesMblTicked, setHousesMblTicked] = useState(true);
+  // The houses' Master B/L once it was filed onto a master job there was by then (not one made with it).
+  const [housesBolFiled, setHousesBolFiled] = useState("");
+  // "Add to existing" on a master job with no shipments: it gets what the houses share, as a new one does (MJ31-3390).
+  const [pickedEmpty, setPickedEmpty] = useState(false);
   const [houseReads, setHouseReads] = useState<HouseRead[]>([]);
   // The houses, their blanks filled from the Master B/L's page - without that once the master job it belongs to was left
   // for a new one (none of them has its shipment by then), also those of a batch that arrives later.
@@ -505,7 +513,6 @@ export function DocumentReadingWorkflow() {
   const deleteMasterJob = useDeleteMasterJob();
   const updateMasterJob = useUpdateMasterJob();
   const masterJobMczs = useMemo(() => masterJobs.map((m) => m.mczNumber), [masterJobs]);
-  const newMcz = useMemo(() => nextMczNumber(shipments, masterJobMczs), [shipments, masterJobMczs]);
   const existingMcz = useMemo(() => existingMczNumbers(shipments, masterJobMczs), [shipments, masterJobMczs]);
   const mczOptions = useMemo(() => masterJobOptions(existingMcz, masterJobs), [existingMcz, masterJobs]);
   // The master job the batch goes to, once it exists ("Add to existing", or once the batch made its new one).
@@ -517,20 +524,19 @@ export function DocumentReadingWorkflow() {
         : undefined;
   const batchJobShown = masterMode === "existing" ? currentMasterJob : batchJob;
   // By the master job itself: its Load Type may have given its number other letters since it was picked.
-  const activeMcz = masterMode === "existing" ? (currentMasterJob?.mczNumber ?? masterMczExisting) : (currentMasterJob?.mczNumber ?? batchJob?.mczNumber ?? newMcz);
-  // A new master job's number is only a preview until the server has created it.
-  const mczShown = masterMode === "new" && !batchJob ? `${newMcz} (will be assigned)` : activeMcz;
+  const activeMcz = masterMode === "existing" ? (currentMasterJob?.mczNumber ?? masterMczExisting) : (currentMasterJob?.mczNumber ?? batchJob?.mczNumber ?? "");
   // The master job there was already, found by the pre-alert's Master B/L or by its shipments.
   const onFoundJob = !!mblMasterJob && batchJob?.id === mblMasterJob.id;
   // No Master B/L page read: a new master job gets what every House B/L shares, once all of them are loaded (MJ30
   // #201: it stayed empty). Of a house reviewed already, or on screen, what was approved.
   const allHousesLoaded = pipelineStep === "ready" && hblBatchIndex >= hblTotalBatches;
+  const housesMayShare = !mblRead && (masterMode === "new" || pickedEmpty) && !onFoundJob;
   const housesShared = useMemo(() => {
-    if (mblRead || housesFiled || masterMode !== "new" || onFoundJob || !allHousesLoaded) return null;
+    if (!housesMayShare || housesFiled || !allHousesLoaded) return null;
     const onScreen = masterFields.length > 0 && !masterExisting[masterIdx] ? Object.fromEntries(masterFields.filter(isWritten).map((f) => [f.column, f.extractedValue])) : undefined;
     const houses = masterShipments.map((h, i) => (i in housesReviewed ? housesReviewed[i] : i === masterIdx ? (onScreen ?? h) : h));
     return sharedHouseDetails(houses.flatMap((h, i) => (h && belongsHere(houseChoice[i], masterExisting[i], leftFoundJob !== null) ? [h] : [])));
-  }, [mblRead, housesFiled, masterMode, onFoundJob, allHousesLoaded, masterFields, masterExisting, masterIdx, masterShipments, housesReviewed, houseChoice, leftFoundJob]);
+  }, [housesMayShare, housesFiled, allHousesLoaded, masterFields, masterExisting, masterIdx, masterShipments, housesReviewed, houseChoice, leftFoundJob]);
   const mblInfo = useMemo(() => {
     const info = mblRead ?? housesFiled ?? housesShared;
     return info && mblSeals !== null ? { ...info, [MBL_SEALS_LABEL]: mblSeals } : info;
@@ -551,18 +557,29 @@ export function DocumentReadingWorkflow() {
   // No Master B/L number read: the one the houses agree on, shown in the review like a read one before anything is
   // created (mock test run F3, m1: it was filed, and its master job taken, unseen). A house naming none, or two
   // naming two: none. Of the first batch's houses, as the server's answer (review of system-22), but those left out.
-  const housesMbl = masterMode === "new" ? housesMasterBolShown(mblInfo, firstHouses.filter((_, i) => belongsHere(houseChoice[i], masterExisting[i], leftFoundJob !== null))) : "";
+  const housesMbl =
+    masterMode === "new" || (pickedEmpty && (!currentMasterJob?.masterBolNumber || housesBolFiled))
+      ? housesMasterBolShown(mblInfo, firstHouses.filter((_, i) => belongsHere(houseChoice[i], masterExisting[i], leftFoundJob !== null)))
+      : "";
   // Its tick stays as it was once a master job is made with it, or a house is filed under the one found by it.
-  const housesMblLocked = masterCreatedJobs.length > 0 || (!!batchJob && batchJob.id !== mblMasterJob?.id);
+  const housesMblLocked = masterCreatedJobs.length > 0 || mblFiled || !!housesBolFiled || (!!batchJob && batchJob.id !== mblMasterJob?.id);
   // The master job found by it is taken only while it is ticked: unticked, a new one is made without the B/L.
   const toggleHousesMbl = () => {
     const ticked = !housesMblTicked;
     setHousesMblTicked(ticked);
-    if (mblMasterJob && !batchJob?.viaHouses) setBatchJob(ticked ? { id: mblMasterJob.id, mczNumber: mblMasterJob.number, housesMbl } : null);
+    if (masterMode === "new" && mblMasterJob && !batchJob?.viaHouses) setBatchJob(ticked ? { id: mblMasterJob.id, mczNumber: mblMasterJob.number, housesMbl } : null);
   };
+  const housesBolToFile = housesBolToFileOf({
+    housesMbl,
+    ticked: housesMblTicked,
+    filed: mblFiled || !!housesBolFiled,
+    onMasterJob: currentMasterJob?.masterBolNumber ?? "",
+    foundOrPicked: !!batchJob?.viaHouses || pickedEmpty,
+    leftFound: leftFoundJob !== null,
+  });
   // The houses' Master B/L the batch goes under (made with or found by it, else still ticked to be), and the
   // other ones later batches' houses name: said on the batch line (review of system-22).
-  const housesMblInUse = batchJob && !batchJob.viaHouses ? (batchJob.housesMbl ?? "") : housesMblTicked ? housesMbl : "";
+  const housesMblInUse = batchJob && !batchJob.viaHouses ? batchJob.housesMbl || housesBolFiled || housesBolToFile : housesMblTicked ? housesMbl : "";
   const laterHousesMbls = otherHousesMbls(housesMblInUse, masterShipments);
   // The Master B/L the houses belong under, and the ones the user has to choose from as they name another (decision 18).
   // It is the one ticked to be filed, else the master job's own, else the one read; with none of them, the one named by
@@ -587,13 +604,14 @@ export function DocumentReadingWorkflow() {
     masterExisting.some((e) => e?.masterJob?.id === batchJob?.id) &&
     masterShipments.some((_, i) => i >= masterIdx && !masterExisting[i] && houseChoice[i] !== false);
   // The Master B/L about to be saved to this master job, and the other master jobs that have it (decision 2).
-  const bolToFile = !mblFiled && mblTicked[MASTER_BOL] ? (mblInfo?.[MASTER_BOL] ?? "") : "";
+  const bolToFile = (!mblFiled && mblTicked[MASTER_BOL] && mblInfo?.[MASTER_BOL]) || housesBolToFile;
+  const filedToId = currentMasterJob?.id ?? batchJob?.id;
   const bolAlsoOn =
-    currentMasterJob && bolToFile && !sameNumber(currentMasterJob.masterBolNumber, bolToFile)
+    (currentMasterJob || housesBolToFile) && bolToFile && !sameNumber(currentMasterJob?.masterBolNumber, bolToFile)
       ? [
           ...new Set([
-            ...masterJobsWithBol(masterJobs, bolToFile, currentMasterJob.id).map((m) => m.mczNumber),
-            ...(mblMasterJob && !batchJob?.viaHouses && mblMasterJob.id !== currentMasterJob.id ? [mblMasterJob.number] : []),
+            ...masterJobsWithBol(masterJobs, bolToFile, filedToId).map((m) => m.mczNumber),
+            ...(mblMasterJob && !batchJob?.viaHouses && mblMasterJob.id !== filedToId ? [mblMasterJob.number] : []),
           ]),
         ]
       : [];
@@ -602,17 +620,18 @@ export function DocumentReadingWorkflow() {
     <SharedMasterBolAlert
       masterBol={bolToFile}
       numbers={bolAlsoOn}
-      target={currentMasterJob?.mczNumber ?? ""}
+      target={activeMcz || "the new master job"}
       confirmed={!bolHolds}
       onConfirm={(on) => setSharedBolConfirmed(on ? bolKey(bolToFile) : "")}
     />
   );
   // A new master job, by its Master B/L: the master job that has it already is the one filed to. One taken
-  // from the houses is kept with it, for the summary.
+  // from the houses is kept with it, for the summary. In place of one that was left it is made without the number, which
+  // is filed to it with its first shipment (housesBolToFile): the server would give the one left back.
   // The master job made here with nothing on it yet (dropEmptyJob).
   const madeEmpty = useRef<{ id: string; unchangedSince: string } | null>(null);
   const newBatchJob = async () => {
-    const masterBolNumber = housesMbl ? (housesMblTicked ? housesMbl : "") : masterBolToFile(mblInfo, mblTicked);
+    const masterBolNumber = housesMbl ? (housesMblTicked && leftFoundJob === null ? housesMbl : "") : masterBolToFile(mblInfo, mblTicked);
     const { masterJob, reused } = await createMasterJob.mutateAsync({ masterBolNumber: masterBolNumber || undefined });
     madeEmpty.current = reused ? null : { id: masterJob.id, unchangedSince: masterJob.updatedAt };
     const job = { id: masterJob.id, mczNumber: masterJob.mczNumber, housesMbl: housesMblFiled(mblInfo, masterBolNumber) || undefined };
@@ -623,7 +642,7 @@ export function DocumentReadingWorkflow() {
   const mblLoadTypeLocked =
     !!currentMasterJob?.loadType && !!mblInfo?.["Load Type"] && currentMasterJob.loadType !== mblInfo["Load Type"];
 
-  const bookingMasterJob = bookingMode === "existing" ? masterJobs.find((m) => m.mczNumber === bookingMcz) : undefined;
+  const bookingMasterJob = bookingMode === "existing" ? masterJobs.find((m) => sameMczNumber(m.mczNumber, bookingMcz)) : undefined;
   // "Create new Master Job": the master jobs that have the booking read already, offered before a second one is made (decision 19).
   const bookingRead = destination === "booking" && bookingMode === "new" ? (readFields.find((f) => f.column === "Booking Number")?.extractedValue ?? "") : "";
   const bookingOn = newJobForBooking && newJobForBooking === bolKey(bookingRead) ? [] : masterJobsWithBooking(masterJobs, bookingRead);
@@ -905,9 +924,11 @@ export function DocumentReadingWorkflow() {
   // A master job is named only once it exists (picked, created or found): a new one's number is a
   // preview until then (mock test run F3: "Master Job MCZ…" named one that was never made).
   const masterJobNamed = masterMode === "existing" || !!batchJob;
+  // The server numbers a new one when it is created; its letters are its Load Type's, once that is filed.
+  const masterJobShown = masterJobNamed ? activeMcz : `New master job, MCZ${newMczLetters([mblTicked["Load Type"] ? mblInfo?.["Load Type"] : ""])}…`;
   // Its Master B/L taken from the houses (none read): said on the summary, as it was not on a Master B/L page -
   // as kept when the master job was made with it or found by it (review of system-22).
-  const housesMblLine = housesMblNote(batchJob?.housesMbl);
+  const housesMblLine = housesMblNote(batchJob?.housesMbl || housesBolFiled);
   // Everything ticked was on the record already, or does not show there (writeNotes says which).
   const nothingChanged =
     (destination === "customs" || destination === "booking" || (destination === "shipment" && shipmentMode === "existing")) && shipmentWritten.fields === 0 && !shipmentWritten.blDetails;
@@ -1008,7 +1029,7 @@ export function DocumentReadingWorkflow() {
     if (destination === "quote") return hasInput && quoteReading.ready;
     if (destination === "booking") return hasInput && (bookingMode === "new" || !!bookingMasterJob);
     if (destination === "customs") return hasInput && !!customsShipmentId;
-    if (destination === "masterjob") return masterFiles.length > 0 && !masterFilesTooLarge && !!activeMcz;
+    if (destination === "masterjob") return masterFiles.length > 0 && !masterFilesTooLarge && (masterMode === "new" || !!activeMcz);
     const hasShipmentInput = inputMode === "file" ? shipmentFiles.length > 0 : hasInput;
     return hasShipmentInput && (shipmentMode === "new" || !!targetShipmentId);
   })();
@@ -1034,6 +1055,8 @@ export function DocumentReadingWorkflow() {
     setMblDoc(null);
     setSharedBolConfirmed("");
     setHousesMblTicked(true);
+    setHousesBolFiled("");
+    setPickedEmpty(false);
     setMblFiled(false);
     setMblChanged([]);
     setMblContainersLeft("");
@@ -1811,6 +1834,8 @@ export function DocumentReadingWorkflow() {
     // Checked before anything is created, so a bad date never leaves an empty master job behind.
     if (reviewHolds || bookingHolds) return;
     if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
+    // Deleted meanwhile: never a new one in its place (MJ31-3451).
+    if (bookingMode === "existing" && !bookingMasterJob) return toast.warning(`Master job ${bookingMcz} was not found. Go back and choose another master job.`);
     setBookingSaving(true);
     try {
       // Asked again: another person may have made the booking's master job while this one was reviewed.
@@ -1933,6 +1958,7 @@ export function DocumentReadingWorkflow() {
       const foundJob = mblJob ?? housesJob;
       // The Master B/L is set beside the master job's values, and its number beside every master job's, as they are now.
       await queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
+      const picked = masterMode === "existing" && currentMasterJob ? await masterJobNow(currentMasterJob) : null;
       if (pipelineRun.current.sessionId !== sessionId) return;
       pipelineRun.current.batchIndex = 1;
       setMblRead(info);
@@ -1944,8 +1970,10 @@ export function DocumentReadingWorkflow() {
       setLeftFoundJob(null);
       setSealsKept([]);
       setMblDoc(mblPages);
-      setMblDocBox({ save: true, name: mblPages?.fileName ?? "", type: "Bill of Lading" });
+      setMblDocBox({ save: true, name: mblPages?.fileName ?? "", type: MASTER_BILL_TYPE, leftAtEnd: false });
       setHousesMblTicked(true);
+      setHousesBolFiled("");
+      setPickedEmpty(picked?.shipmentCount === 0);
       setMblFiled(false);
       setHouseReads(reads);
       setFirstHouses(extracted);
@@ -2065,7 +2093,7 @@ export function DocumentReadingWorkflow() {
       const houses = onNew ? housesNow : firstHouses;
       const bol = housesMasterBolShown(page, houses.filter((_, i) => belongsHere(choice[i], masterExisting[i], onNew || leftFoundJob !== null)));
       const [job] = masterJobsWithBol(masterJobs, bol, onNew ? batchJob?.id : undefined);
-      // The found master job's own Master B/L: asked for with it, the server would give that one back.
+      // The found master job's own Master B/L: on the new one as well only when the user ticks it.
       if (onNew && !job && masterJobsWithBol(masterJobs, bol).length > 0) setHousesMblTicked(false);
       if (job) {
         setMblMasterJob({ id: job.id, number: job.mczNumber });
@@ -2103,17 +2131,24 @@ export function DocumentReadingWorkflow() {
     }
   }, [waitingForBatch, masterShipments, masterIdx, hblBatchIndex, hblTotalBatches, hblLoading]);
 
+  // The Master B/L's document still to be saved with its details: never under a name the user took out (MJ31-3380).
+  const mblDocToSave = !mblFiled && mblDocBox.save ? mblDoc : null;
+  const mblDocNameMissing = !!mblDocToSave && !mblDocBox.name.trim();
+  // Unticked on the last page, its box stays there to be ticked again; one left out before is not asked about.
+  const mblDocAtEnd = mblDocToSave ?? (!mblFiled && mblDocBox.leftAtEnd ? mblDoc : null);
+
   // Files the ticked MBL details onto the master job — once per batch, right after its first
   // shipment is linked, so the master job exists and its synced fields reach that shipment too.
   // A failure here doesn't undo the shipment; the user is told and can fill in MBL Details by hand.
   // `alone`: with no House B/L to bring them, a Full Load's containers are not saved, which is said.
   const fileMblToMasterJob = async ({ id: masterJobId, mczNumber }: { id: string; mczNumber: string }, alone = false): Promise<boolean> => {
-    // A master job found by its shipments has no Master B/L yet: the one the houses agree on is filed to it.
-    const housesBol = batchJob?.viaHouses && housesMblTicked && !currentMasterJob?.masterBolNumber ? housesMbl : "";
-    if (!mblInfo && !housesBol) return false;
+    const housesBol = housesBolToFile;
+    // What the houses share is known once all of them are loaded: until then only their Master B/L is filed.
+    const more = housesMayShare && !allHousesLoaded;
+    if (!mblInfo && !housesBol && (more || !mblDocToSave)) return false;
     const info = mblInfo ?? {};
     try {
-      const { values } = checkReview(Object.entries(info).map(([column, extractedValue]) => ({ column, extractedValue, approved: !!mblTicked[column] })));
+      const { values } = checkReview(Object.entries(info).map(([column, extractedValue]) => ({ column, extractedValue, approved: !!mblTicked[column] && !writtenOtherwise(column, extractedValue, mblExistingValue(currentMasterJob, column)) })));
       let data = mblToMasterJobUpdate(values, mblTicked);
       if (mblLoadTypeLocked) delete data.loadType;
       if (housesBol) data.masterBolNumber = housesBol;
@@ -2157,13 +2192,15 @@ export function DocumentReadingWorkflow() {
           setSealsKept(kept);
         }
       }
-      setMblFiled(true);
-      // Shown from now on as it was filed.
-      setMblTicks(mblTicked);
-      if (!mblRead) setHousesFiled(mblInfo);
-      if (housesBol) setBatchJob((job) => job && { ...job, housesMbl: housesBol });
-      if (mblDoc && mblDocBox.save) {
-        await saveToMasterJob(masterJobId, mczNumber, { base64: mblDoc.fileBase64, type: mblDoc.fileType, size: mblDoc.fileSize, name: mblDocBox.name.trim() || mblDoc.fileName, documentType: mblDocBox.type });
+      if (housesBol) setHousesBolFiled(housesBol);
+      if (!more) {
+        setMblFiled(true);
+        // Shown from now on as it was filed.
+        setMblTicks(mblTicked);
+        if (!mblRead) setHousesFiled(mblInfo);
+        if (mblDocToSave) {
+          await saveToMasterJob(masterJobId, mczNumber, { base64: mblDocToSave.fileBase64, type: mblDocToSave.fileType, size: mblDocToSave.fileSize, name: mblDocBox.name.trim(), documentType: mblDocBox.type });
+        }
       }
       queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
@@ -2189,26 +2226,28 @@ export function DocumentReadingWorkflow() {
     }
   };
 
-  // The master job's details for a house put on it: filed with the first one; the filed containers are given to each
-  // one after it that carries them, so their seals reach it as well (MJ30 #190). A Full Load has none of its own: a
-  // shipment made before (`linkedId`) gets the seals on its own rows. One made here has the ones read in its review.
-  const fileForHouse = async (job: { id: string; mczNumber: string }, linkedId?: string) => {
-    if (!mblFiled) return void (await fileMblToMasterJob(job));
-    if (!mblInfo || !mblTicked[MBL_CONTAINERS_LABEL]) return;
+  // The master job's details for a house put on it: filed with the first one. Each is given the master job's containers it
+  // carries, also those an earlier reading brought, so their seals reach it as well (MJ30 #190, MJ31-3434). A Full Load has
+  // none of its own: its shipment gets the seals read or typed here on its own rows (MJ31-3384).
+  const fileForHouse = async (job: { id: string; mczNumber: string }, shipmentId: string) => {
+    if (!mblFiled) await fileMblToMasterJob(job);
     let onShipment = false;
     try {
       const current = await api.shipments.masterJobGet(job.id);
+      const house = current.shipments.find((h) => h.id === shipmentId);
+      if (!house) return;
       if (current.masterJob.loadType === FULL_LOAD) {
+        if (!mblFiled || !mblInfo || !mblTicked[MBL_CONTAINERS_LABEL]) return;
         onShipment = true;
-        const kept = await sealHousesFromMbl(current.shipments.filter((h) => h.id === linkedId), mblContainers(mblInfo), []);
+        const kept = await sealHousesFromMbl([house], mblContainers(mblInfo), []);
         setSealsKept((prev) => [...prev, ...kept]);
         queryClient.invalidateQueries({ queryKey: ["shipments"] });
         return;
       }
-      const numbers = new Set(mblContainers(mblInfo).map((c) => c.containerNumber));
-      const { containers, assigned } = withHousesAssigned(current.containers, current.shipments, numbers, CANCELLED_STATUS);
+      const { assigned, replaced } = await giveContainers(job.id, current, house, CANCELLED_STATUS);
       if (assigned === 0) return;
-      await api.shipments.masterJobContainersUpdate(job.id, { containers, expectedContainers: current.containers });
+      setSealsKept((prev) => [...prev, ...replaced]);
+      refreshMasterJobs();
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
     } catch (err) {
       toast.warning(
@@ -2224,7 +2263,7 @@ export function DocumentReadingWorkflow() {
   const [filingMblOnly, setFilingMblOnly] = useState(false);
   const fileMblOnly = async () => {
     if (masterMode === "existing" && !currentMasterJob) return toast.warning(`Master job ${activeMcz || ""} was not found.`);
-    if (bolHolds) return;
+    if (bolHolds || mblDocNameMissing) return;
     setFilingMblOnly(true);
     try {
       // By its Master B/L: the master job that has it already is the one filed to.
@@ -2240,9 +2279,10 @@ export function DocumentReadingWorkflow() {
     }
   };
   // Every House B/L was made before, skipped, or the filing failed: the Master B/L's ticked details went nowhere.
-  const mblToFile = !!mblInfo && !mblFiled && (Object.values(mblTicked).some(Boolean) || (!!mblDoc && mblDocBox.save));
-  // What the houses share is no master job's until a shipment of them was made.
-  const mblNotFiled = destination === "masterjob" && mblToFile && (!!mblRead || masterCreatedJobs.length > 0);
+  const detailsToFile = !mblFiled && !!mblInfo && Object.values(mblTicked).some(Boolean);
+  const mblToFile = detailsToFile || !!housesBolToFile || !!mblDocToSave;
+  // What the houses share is no master job's until a shipment of them was made - or it has them already (MJ31-3389).
+  const mblNotFiled = destination === "masterjob" && (mblToFile || !!mblDocAtEnd) && (!!mblRead || masterCreatedJobs.length > 0 || !!batchJob?.viaHouses);
   // What each house's table says of a value the master job writes over it (MJ30 #195).
   const filing = mblFiled || !mblInfo ? {} : Object.fromEntries(Object.entries(mblInfo).filter(([label]) => mblTicked[label]));
   const housesBolShown: Record<string, string> = housesMblInUse ? { [MASTER_BOL]: housesMblInUse } : {};
@@ -2274,8 +2314,10 @@ export function DocumentReadingWorkflow() {
   // A House B/L whose shipment was made before and is on no master job: put on this one, on the user's word.
   const [linkingHouse, setLinkingHouse] = useState(false);
   const [askLinkCancelled, setAskLinkCancelled] = useState(false);
-  // `cancelledConfirmed`: the user said to add it although it is cancelled.
-  const linkMadeHouse = async (cancelledConfirmed = false) => {
+  // It did not sail in the master job's container, as the server says; `cancelledConfirmed`: what was said yes to before.
+  const [askLinkShortShipped, setAskLinkShortShipped] = useState<{ cancelledConfirmed: boolean } | null>(null);
+  // `cancelledConfirmed`, `confirmShortShipped`: the user said to add it although it is so.
+  const linkMadeHouse = async (cancelledConfirmed = false, confirmShortShipped = false) => {
     if (!existingHouse) return;
     if (masterMode === "existing" && !currentMasterJob) return toast.warning(`Master job ${activeMcz || ""} was not found.`);
     setLinkingHouse(true);
@@ -2283,9 +2325,14 @@ export function DocumentReadingWorkflow() {
     try {
       const job = masterMode === "existing" ? currentMasterJob! : (batchJob ?? (await newBatchJob()));
       mczNumber = job.mczNumber;
-      await api.shipments.masterJobShipmentsLink(job.id, { shipmentIds: [existingHouse.id], ...(cancelledConfirmed ? { cancelledConfirmed } : {}) });
+      await api.shipments.masterJobShipmentsLink(job.id, {
+        shipmentIds: [existingHouse.id],
+        ...(cancelledConfirmed ? { cancelledConfirmed } : {}),
+        ...(confirmShortShipped ? { confirmShortShipped } : {}),
+      });
       invalidateAfterMasterJobLink(queryClient);
-      await fileForHouse(job, existingHouse.id);
+      // One that did not sail in the container is not put in it.
+      if (!confirmShortShipped) await fileForHouse(job, existingHouse.id);
       madeEmpty.current = null;
       toast.success(`${existingHouse.number} was added to ${job.mczNumber}.`);
     } catch (err) {
@@ -2294,6 +2341,7 @@ export function DocumentReadingWorkflow() {
       // Refused for the shipment itself: it is shown as it is now. Cancelled since it was shown: asked about.
       if (notLinkedReason(err)) invalidateAfterMasterJobLink(queryClient);
       if (notLinkedReason(err) === "cancelled") return setAskLinkCancelled(true);
+      if (notLinkedReason(err) === "short_shipped") return setAskLinkShortShipped({ cancelledConfirmed });
       toast.error(`${existingHouse.number} was not added to the master job: ${apiErrorMessage(err)}`);
     } finally {
       setLinkingHouse(false);
@@ -2344,6 +2392,7 @@ export function DocumentReadingWorkflow() {
     }
     setBatchJob(null);
     setMblFiled(false);
+    setHousesBolFiled("");
     setHousesFiled(null);
     toast.warning(`${gone} Click again: another master job is used.`);
     return true;
@@ -2354,7 +2403,7 @@ export function DocumentReadingWorkflow() {
     const approved = review.values;
     if (Object.keys(approved).length === 0) return toast.warning("No fields approved.");
     if (reviewHolds || bolHolds || toChoose.length > 0) return;
-    if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
+    if (docNameMissing || mblDocNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     const house = masterIdx;
     if (masterExisting[house]) return advanceMaster();
     let mczNumber = "";
@@ -2370,7 +2419,7 @@ export function DocumentReadingWorkflow() {
       const { shipment } = await createOrSay(() => createShipment(request), "the shipment", LOOK_FOR_SHIPMENT);
       madeEmpty.current = null;
       refreshMasterJobs();
-      await fileForHouse(job);
+      await fileForHouse(job, shipment.id);
       setHousesReviewed((prev) => ({ ...prev, [house]: approved }));
       const jobNumber = shipment.jobNumber;
       const filled = partyFilled(null, shipment).map((note) => `${jobNumber}: ${note}`);
@@ -2477,7 +2526,7 @@ export function DocumentReadingWorkflow() {
       <SaveDocumentBox
         title="Save the Master B/L to the master job's documents"
         checked={mblDocBox.save}
-        onCheck={(save) => setMblDocBox((box) => ({ ...box, save }))}
+        onCheck={(save) => setMblDocBox((box) => ({ ...box, save, leftAtEnd: !save && step === "committed" }))}
         name={mblDocBox.name}
         onName={(name) => setMblDocBox((box) => ({ ...box, name }))}
         hint={`${mblDoc.pages.length === 1 ? "Page" : "Pages"} ${mblDoc.pages.join(", ")} of ${mblDoc.sourceFileName}, saved when the details above are filed.`}
@@ -2700,8 +2749,8 @@ export function DocumentReadingWorkflow() {
                 <Radio value="existing">Add to existing</Radio>
               </Radio.Group>
               {bookingMode === "new" ? (
-                <Pill tone="slate" className={REF}>
-                  {newMcz} (will be assigned)
+                <Pill tone="slate">
+                  It gets its number, <span className={REF}>MCZ…</span>, when it is created
                 </Pill>
               ) : existingMcz.length === 0 ? (
                 <div className={`${HINT} italic`}>No existing MCZ numbers found.</div>
@@ -2734,8 +2783,8 @@ export function DocumentReadingWorkflow() {
                 <Radio value="existing">Add to existing</Radio>
               </Radio.Group>
               {masterMode === "new" ? (
-                <Pill tone="slate" className={REF}>
-                  {newMcz} (will be assigned)
+                <Pill tone="slate">
+                  It gets its number, <span className={REF}>MCZ…</span>, when it is created
                 </Pill>
               ) : existingMcz.length === 0 ? (
                 <div className={`${HINT} italic`}>No existing MCZ numbers found.</div>
@@ -2938,7 +2987,7 @@ export function DocumentReadingWorkflow() {
             <SharedMasterBolAlert
               masterBol={bookingBol}
               numbers={bookingBolOn}
-              target={bookingMcz}
+              target={bookingMasterJob?.mczNumber ?? bookingMcz}
               confirmed={!bookingHolds}
               onConfirm={(on) => setSharedBolConfirmed(on ? bolKey(bookingBol) : "")}
             />
@@ -3031,7 +3080,7 @@ export function DocumentReadingWorkflow() {
             >
               Write {approvedCount} field{approvedCount !== 1 ? "s" : ""} to{" "}
               {destination === "booking"
-                ? bookingMasterJob?.mczNumber ?? `${newMcz} (new master job)`
+                ? bookingMasterJob?.mczNumber ?? (bookingMode === "existing" ? bookingMcz : "a new master job")
                 : destination === "customs"
                   ? customsShipment?.jobNumber || "shipment"
                   : shipmentMode === "new"
@@ -3355,7 +3404,7 @@ export function DocumentReadingWorkflow() {
             <div>
               <div className={CARD_BAR}>
                 <h3 className={CARD_TITLE}>Master Bill of Lading</h3>
-                <Pill tone="slate" className={REF}>{mczShown}</Pill>
+                <Pill tone="slate" className={REF}>{masterJobShown}</Pill>
                 <span className={HINT}>No House B/Ls in this upload — the MBL alone is filed</span>
               </div>
               <div className="p-4">
@@ -3365,7 +3414,7 @@ export function DocumentReadingWorkflow() {
                   ticked={mblTicked}
                   onToggle={toggleMbl}
                   filed={mblFiled}
-                  mcz={mczShown}
+                  mcz={activeMcz || "the new master job"}
                   masterJob={currentMasterJob}
                   loadTypeLocked={mblLoadTypeLocked}
                   doubts={doubts}
@@ -3379,7 +3428,7 @@ export function DocumentReadingWorkflow() {
                 {error && <Alert className="mb-3" type="error" showIcon message={error} />}
                 <div className="flex flex-wrap gap-2 mt-4">
                   <Button disabled={filingMblOnly} onClick={() => setStep("upload")}>Back</Button>
-                  <Button type="primary" loading={filingMblOnly} disabled={!mblToFile || bolHolds} onClick={fileMblOnly}>
+                  <Button type="primary" loading={filingMblOnly} disabled={!mblToFile || bolHolds || mblDocNameMissing} onClick={fileMblOnly}>
                     File to {masterJobNamed ? activeMcz : "a new master job"}
                   </Button>
                 </div>
@@ -3394,7 +3443,7 @@ export function DocumentReadingWorkflow() {
                   Shipment {Math.min(masterIdx + 1, masterShipments.length)} of {masterShipments.length}
                   {hblBatchIndex < hblTotalBatches ? "+" : ""}
                 </h3>
-                <Pill tone="slate" className={REF}>{mczShown}</Pill>
+                <Pill tone="slate" className={REF}>{masterJobShown}</Pill>
                 <span className={HINT}>{masterCreatedJobs.length} created</span>
               </div>
               <div className="p-4">
@@ -3406,7 +3455,7 @@ export function DocumentReadingWorkflow() {
                     ticked={mblTicked}
                     onToggle={toggleMbl}
                     filed={mblFiled}
-                    mcz={mczShown}
+                    mcz={activeMcz || "the new master job"}
                     masterJob={currentMasterJob}
                     loadTypeLocked={mblLoadTypeLocked}
                     doubts={doubts}
@@ -3432,7 +3481,7 @@ export function DocumentReadingWorkflow() {
                         <span className={`block ${HINT}`}>
                           {housesMblTicked
                             ? `No Master B/L page was read: every House B/L${hblTotalBatches > 1 ? " of the first batch" : ""} names this one, and it is filed to the master job`
-                            : "Not filed: the master job is made without a Master B/L"}
+                            : `Not filed: the master job ${batchJob?.viaHouses || pickedEmpty ? "stays" : "is made"} without a Master B/L`}
                         </span>
                       </span>
                     </div>
@@ -3510,7 +3559,7 @@ export function DocumentReadingWorkflow() {
                     <div className="flex flex-wrap gap-2 mt-4">
                       <Button disabled={linkingHouse || savingHouseDoc} onClick={() => setStep("upload")}>Back</Button>
                       {madeHouse && !madeHouse.masterJobId && (
-                        <Button loading={linkingHouse} disabled={justAdvanced || bolHolds} onClick={() => (madeCancelled ? setAskLinkCancelled(true) : void linkMadeHouse())}>
+                        <Button loading={linkingHouse} disabled={justAdvanced || bolHolds || mblDocNameMissing} onClick={() => (madeCancelled ? setAskLinkCancelled(true) : void linkMadeHouse())}>
                           Add it to {batchJob || masterMode === "existing" ? activeMcz : "the new master job"}
                         </Button>
                       )}
@@ -3532,6 +3581,16 @@ export function DocumentReadingWorkflow() {
                       onConfirm={() => {
                         setAskLinkCancelled(false);
                         void linkMadeHouse(true);
+                      }}
+                    />
+                    <LinkShortShippedConfirm
+                      jobNumbers={askLinkShortShipped ? [existingHouse.number] : null}
+                      target={activeMcz}
+                      onClose={() => setAskLinkShortShipped(null)}
+                      onConfirm={() => {
+                        const { cancelledConfirmed = false } = askLinkShortShipped ?? {};
+                        setAskLinkShortShipped(null);
+                        void linkMadeHouse(cancelledConfirmed, true);
                       }}
                     />
                   </>
@@ -3565,7 +3624,7 @@ export function DocumentReadingWorkflow() {
                       <Button disabled={writing || justAdvanced} onClick={skipHouse}>Skip</Button>
                       <Button
                         type="primary"
-                        disabled={!masterFields.some(isWritten) || docNameMissing || reviewHolds || bolHolds || justAdvanced}
+                        disabled={!masterFields.some(isWritten) || docNameMissing || mblDocNameMissing || reviewHolds || bolHolds || justAdvanced}
                         loading={writing}
                         onClick={whileWriting(validateAndCreate)}
                       >
@@ -3639,11 +3698,24 @@ export function DocumentReadingWorkflow() {
                     className="mt-3 text-left"
                     type="warning"
                     showIcon
-                    message={mblRead ? "The ticked Master B/L details were not filed to the master job" : "The ticked details shared by the House B/Ls were not filed to the master job"}
-                    description={sharedBolAlert || undefined}
+                    message={
+                      mblRead
+                        ? "The ticked Master B/L details were not filed to the master job"
+                        : detailsToFile
+                          ? "The ticked details shared by the House B/Ls were not filed to the master job"
+                          : `${housesBolToFile ? `Master B/L ${housesBolToFile} from the House B/Ls` : "The Master B/L's document"} was not filed to the master job`
+                    }
+                    description={
+                      sharedBolAlert || mblDocAtEnd ? (
+                        <>
+                          {sharedBolAlert}
+                          {mblDocAtEnd && mblDocSaveBox}
+                        </>
+                      ) : undefined
+                    }
                     action={
-                      <Button size="small" loading={filingMblOnly} disabled={bolHolds} onClick={fileMblOnly}>
-                        File them to {masterJobNamed ? activeMcz : "a new master job"}
+                      <Button size="small" loading={filingMblOnly} disabled={!mblToFile || bolHolds || mblDocNameMissing} onClick={fileMblOnly}>
+                        File {mblRead || detailsToFile ? "them" : "it"} to {masterJobNamed ? activeMcz : "a new master job"}
                       </Button>
                     }
                   />
@@ -3901,7 +3973,8 @@ function MblDetailsBox({ title = "MBL shared info", info, ticked, onToggle, file
           const existing = sealClash
             ? sealClashes.map((s) => (sealClashes.length > 1 ? `${s.containerNumber}: ${s.onFile}` : s.onFile)).join(" · ")
             : mblExistingValue(masterJob, label);
-          const conflict = sealClash || (!filed && conflictsWithFile(label, value, existing));
+          const otherwise = !filed && writtenOtherwise(label, value, existing);
+          const conflict = sealClash || (!filed && !otherwise && conflictsWithFile(label, value, existing));
           // A date that can be read two ways, a weight that is no clear number: not filed as it is. Seals without their containers neither.
           const unfileable = sealClash ? !ticked[MBL_CONTAINERS_LABEL] : !!doubts[label] && !checkReview([{ column: label, extractedValue: value, approved: true }]).values[label];
           return (
@@ -3960,6 +4033,7 @@ function MblDetailsBox({ title = "MBL shared info", info, ticked, onToggle, file
                     Master job is already {masterJob?.loadType}; Load Type can&apos;t be changed
                   </span>
                 )}
+                {otherwise && <span className={`block ${HINT}`}>The same number as on the master job, which keeps it as {existing}</span>}
                 {!locked && conflict && fileable && (
                   <span className={`block ${HINT}`}>On master job now: {existing}</span>
                 )}

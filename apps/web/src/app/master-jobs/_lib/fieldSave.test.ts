@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, undone } from "./fieldSave";
+import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
 
 const mj = (over: Partial<interfaces.MasterJobItem> = {}) =>
   ({ id: "m1", vessel: "ALFA", closingDate: "2026-12-20", closingTime: "12:00", totalWeightTons: "1.5", ...over }) as interfaces.MasterJobItem;
-const refused = (changed: { field: string; now: string }[]) => new APIError(409, { code: ErrCode.Aborted, message: "changed meanwhile", details: { changed } });
+const refused = (changed: { field: string; now: string; name?: string }[]) => new APIError(409, { code: ErrCode.Aborted, message: "changed meanwhile", details: { changed } });
 
 describe("a field of MBL Details as it is saved", () => {
   it("is held to the value the person saw", () => {
@@ -91,6 +91,42 @@ describe("a save that was not taken", () => {
     expect(duplicateMasterBol(new APIError(400, { code: ErrCode.FailedPrecondition, message: "x", details: { duplicateMasterBol: other } }))).toEqual(other);
     expect(duplicateMasterBol(refused([]))).toBeNull();
     expect(duplicateMasterBol(new TypeError("Failed to fetch"))).toBeNull();
+  });
+});
+
+describe("a party somebody changed meanwhile", () => {
+  const save = partySave("shipper", { name: "Beta", customerId: "c2" }, { name: "Alfa", customerId: "c1" }, "Shipper");
+  const said = (name?: string) => notSaved(refused([{ field: "shipperId", now: "", ...(name === undefined ? {} : { name }) }]), save, mj(), "shipper");
+  it("is said by what it is now: emptied, a text of its own or another company (MJ31-0906)", () => {
+    expect(said("")).toContain("Shipper is now empty.");
+    expect(said("Gama")).toContain('Shipper is now "Gama".');
+    // An older server names none.
+    expect(said()).toContain("Shipper is now another one.");
+  });
+});
+
+describe("a save whose answer was lost", () => {
+  it("is told by what the master job has now (MJ31-3748)", () => {
+    const before = mj();
+    expect(wasSaved(mj({ vessel: "BETA" }), before, { vessel: " BETA " })).toBe(true);
+    expect(wasSaved(mj(), before, { vessel: "BETA" })).toBe(false);
+    expect(wasSaved(mj({ vessel: "GAMA" }), before, { vessel: "BETA" })).toBeNull();
+    // As the server writes a figure, and an empty day.
+    expect(wasSaved(mj({ totalVolumeCbm: "1500.5" }), before, { totalVolumeCbm: "1 500,5" })).toBe(true);
+    expect(wasSaved(mj({ closingDate: null, closingTime: "" }), before, { closingDate: "", closingTime: "" } as never)).toBe(true);
+  });
+});
+
+describe("a field copied onto the shipments", () => {
+  const theirs = [{ jobNumber: "CZ1", leftBehind: true }, { jobNumber: "CZ2", leftBehind: false }];
+  it("is closed over the shipments it changes: the vessel and the days of the box not over a Short-shipped one (MJ31-1074)", () => {
+    expect(syncedLock("pod", theirs)).toContain("can change CZ1, CZ2");
+    for (const field of ["vessel", "voyage", "estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival"]) {
+      expect(syncedLock(field, theirs)).toContain("can change CZ2");
+      expect(syncedLock(field, theirs.slice(0, 1))).toBe("");
+    }
+    expect(syncedLock("closingDate", theirs.slice(0, 1))).toContain("can change CZ1");
+    expect(syncedLock("vessel", [])).toBe("");
   });
 });
 

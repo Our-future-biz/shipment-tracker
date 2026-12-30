@@ -36,6 +36,7 @@ async function costOf(tx: Tx, row: InvoiceSellingCostRecord): Promise<string | n
 export type AmountChange =
   | { outcome: "not_found" }
   | { outcome: "invoiced" }
+  | { outcome: "changed"; amount: string | null; currency: string }
   | { outcome: "no_cost" }
   | { outcome: "reason_needed"; cost: string }
   | { outcome: "already_waiting" }
@@ -56,13 +57,14 @@ class SellingAmountRequestRepository {
    * request waiting is taken back, this says otherwise); below it a request goes to a manager and the
    * row stays as it is. Under the shipment's invoice lock, so a row can't change while an invoice with
    * it is being issued. A number written runs `after` in the same transaction (the shipment's statuses
-   * follow a charge changed on a billed job: services/sellingStatusFollow).
+   * follow a charge changed on a billed job: services/sellingStatusFollow). `was`: the amount the page showed; a row
+   * that has another one by now is not written over, nor asked about (decision 1, fault 6).
    */
   async change(
     companyId: string,
     shipmentId: string,
     sellingId: string,
-    input: { amount: string; reason: string; userId: string; userEmail: string; jobNumber: string },
+    input: { amount: string; reason: string; userId: string; userEmail: string; jobNumber: string; was?: { amount: string; currency: string } },
     after?: AfterSellingWrite,
   ): Promise<AmountChange> {
     return db.transaction(async (tx): Promise<AmountChange> => {
@@ -71,6 +73,12 @@ class SellingAmountRequestRepository {
       if (!row?.sourceMasterJobRef) return { outcome: "not_found" };
       if ((await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx)).has(row.id)) return { outcome: "invoiced" };
       const cost = await costOf(tx, row);
+      if (input.was) {
+        const has = (amount: string, currency: string) => centsOf(row.amount ?? "0") === centsOf(amount) && row.currency === currency;
+        // The amount asked for there already is no conflict (the same save sent again), but one below the cost is asked about.
+        const savedAlready = has(input.amount, input.was.currency) && cost != null && !needsApproval(input.amount, cost);
+        if (!has(input.was.amount, input.was.currency) && !savedAlready) return { outcome: "changed", amount: row.amount, currency: row.currency };
+      }
       if (cost == null) return { outcome: "no_cost" };
       const now = new Date();
       if (!needsApproval(input.amount, cost)) {

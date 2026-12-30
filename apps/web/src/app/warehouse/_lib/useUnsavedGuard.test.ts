@@ -68,6 +68,7 @@ const settle = () => vi.runAllTimersAsync();
 describe("the unsaved-changes guard and the Back button", () => {
   let browser: ReturnType<typeof standInBrowser>;
   let guardScreen: (screen: string) => () => void;
+  let pastMarker: (write: () => void) => void;
   let leave: typeof import("@/lib/confirmLeave");
   let page: EventTarget;
 
@@ -79,7 +80,7 @@ describe("the unsaved-changes guard and the Back button", () => {
     vi.stubGlobal("document", page);
     // The guard keeps its flags in the module: a fresh one for every test.
     vi.resetModules();
-    ({ guardScreen } = await import("./useUnsavedGuard"));
+    ({ guardScreen, pastMarker } = await import("@/hooks/useUnsavedGuard"));
     leave = await import("@/lib/confirmLeave");
   });
   /** A plain click on a link to `href`; says whether the link may go on. */
@@ -139,6 +140,74 @@ describe("the unsaved-changes guard and the Back button", () => {
       expect(browser.current()).toEqual({ url: "/next", marked: false });
       expect(browser.addresses()).toHaveLength(before + 1);
     }
+  });
+
+  it("leaves no step too many when another tab of the page is opened, or the list after a delete (MJ31-2737, 0476)", async () => {
+    for (const next of ["/plan?tab=other", "/list"]) {
+      const left = guardScreen("plan");
+      if (next !== "/list") expect(leave.confirmLeave()).toBe(true);
+      const asked = browser.confirm.mock.calls.length;
+      const write = vi.fn(() => browser.window.history.replaceState({}, "", next));
+      pastMarker(write);
+      expect(write).not.toHaveBeenCalled();
+      await settle();
+      // The part with the changes goes once the address is another.
+      left();
+      await settle();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(browser.confirm).toHaveBeenCalledTimes(asked);
+      expect(browser.current()).toEqual({ url: next, marked: false });
+      browser.window.history.back();
+      await settle();
+      expect(browser.current().url).toBe("/list");
+      browser.window.history.pushState({}, "", "/plan");
+    }
+    // With nothing unsaved it is written at once.
+    const write = vi.fn();
+    pastMarker(write);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks once for each Back, also where leaving loads another page (MJ31-2742)", async () => {
+    guardScreen("plan");
+    const unload = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      browser.window.dispatch(event);
+      return event.defaultPrevented;
+    };
+    browser.confirm.mockReturnValueOnce(false);
+    browser.window.history.back();
+    await settle();
+    expect(browser.confirm).toHaveBeenCalledTimes(1);
+    // Stayed: closing the page asks as before.
+    expect(unload()).toBe(true);
+
+    browser.window.history.back();
+    await settle();
+    expect(browser.confirm).toHaveBeenCalledTimes(2);
+    expect(browser.current().url).toBe("/list");
+    // Agreed: the browser does not ask in its own words on top.
+    expect(unload()).toBe(false);
+  });
+
+  it("goes back once when the marker is being taken off already", async () => {
+    const saved = guardScreen("plan");
+    saved();
+    pastMarker(() => browser.window.history.replaceState({}, "", "/plan?tab=other"));
+    await settle();
+    expect(browser.current()).toEqual({ url: "/plan?tab=other", marked: false });
+  });
+
+  it("guards again what was taken off only a moment ago (a save refused at once)", async () => {
+    const saving = guardScreen("plan");
+    saving();
+    guardScreen("plan");
+    await settle();
+    expect(browser.current()).toEqual({ url: "/plan", marked: true });
+    expect(browser.confirm).not.toHaveBeenCalled();
+    browser.window.history.back();
+    await settle();
+    expect(browser.confirm).toHaveBeenCalledTimes(1);
   });
 
   it("asks nothing for a link to the page already open, and goes on guarding it", () => {

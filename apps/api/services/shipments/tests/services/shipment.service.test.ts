@@ -59,7 +59,7 @@ vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAtt
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { create: vi.fn(), listByShipmentId: vi.fn() } }));
 vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepository: { upsert: vi.fn(), reopen: vi.fn() } }));
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
-  shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn() },
+  shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn(), renumberContainers: vi.fn() },
 }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), getByIdForCompany: vi.fn(), lockLive: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { forgetLeftBehind: vi.fn() } }));
@@ -70,10 +70,10 @@ vi.mock("../../repositories/container.repository", () => ({
   containerRepository: { syncForShipment: vi.fn(async () => new Map()), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), searchMain: vi.fn() },
 }));
 vi.mock("../../repositories/cargoItem.repository", () => ({
-  cargoItemRepository: { replaceForShipment: vi.fn(), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), assignLooseToContainer: vi.fn(), detachFromContainers: vi.fn() },
+  cargoItemRepository: { replaceForShipment: vi.fn(), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), assignLooseToContainer: vi.fn(), attachToContainer: vi.fn(), detachFromContainers: vi.fn() },
 }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({
-  cargoDimensionRepository: { replaceForShipment: vi.fn(), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), assignLooseToContainer: vi.fn(), detachFromContainers: vi.fn() },
+  cargoDimensionRepository: { replaceForShipment: vi.fn(), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), assignLooseToContainer: vi.fn(), attachToContainer: vi.fn(), detachFromContainers: vi.fn() },
 }));
 vi.mock("../../repositories/commercialInvoice.repository", () => ({
   commercialInvoiceRepository: { listByShipmentId: vi.fn(async () => []), listByShipmentIds: vi.fn(), replaceForShipment: vi.fn() },
@@ -2962,6 +2962,16 @@ describe("containers the app's own take-off removes (Review R1-M3)", () => {
     expect(vi.mocked(cargoItemRepository.detachFromContainers).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(containerRepository.syncForShipment).mock.invocationCallOrder[0]!);
   });
 
+  // MJ31 fault 32: the dimension lines of a replaced container were left on "No container".
+  it("give their cargo lines to the container that came in their place, by the id it is stored under", async () => {
+    vi.mocked(cargoItemRepository.detachFromContainers).mockResolvedValueOnce(["i1"]);
+    vi.mocked(cargoDimensionRepository.detachFromContainers).mockResolvedValueOnce(["d1", "d2"]);
+    vi.mocked(containerRepository.syncForShipment).mockResolvedValueOnce(new Map([["new", "stored"]]) as never);
+    await shipmentService.update(SHIPMENT, COMPANY, { containers: [box("new", "CMAU2222220"), box(C, "OWNU7654320")] } as never, USER, undefined, undefined, undefined, { keepCargoOfRemovedContainers: true, cargoOfRemovedTo: "new" });
+    expect(cargoItemRepository.attachToContainer).toHaveBeenCalledWith(SHIPMENT, COMPANY, ["i1"], "stored", TX);
+    expect(cargoDimensionRepository.attachToContainer).toHaveBeenCalledWith(SHIPMENT, COMPANY, ["d1", "d2"], "stored", TX);
+  });
+
   it("take their own cargo with them on any other write, as a removed one of several always did", async () => {
     await shipmentService.update(SHIPMENT, COMPANY, { containers: [box(C, "OWNU7654320")] } as never, USER);
     expect(cargoItemRepository.detachFromContainers).not.toHaveBeenCalled();
@@ -3000,6 +3010,14 @@ describe("the detail rows of one write", () => {
     // The reads of the lines for the audit log and for the sync are inside it too (the
     // shipment the update answers with is read after it).
     expect(vi.mocked(containerRepository.listByShipmentId).mock.calls.slice(0, 4)).toEqual(Array(4).fill([SHIPMENT, COMPANY, TX]));
+  });
+
+  it("take the events of a container whose number is corrected along to its new number, in the same transaction", async () => {
+    vi.mocked(containerRepository.listByShipmentId).mockResolvedValue([one] as never);
+    await update({ containers: [{ ...one, sealNumber: "S1" }] });
+    expect(shipmentTrackingEventRepository.renumberContainers).not.toHaveBeenCalled();
+    await update({ containers: [{ ...one, containerNumber: "MSKU1234565" }] });
+    expect(shipmentTrackingEventRepository.renumberContainers).toHaveBeenCalledWith(SHIPMENT, COMPANY, new Map([["MSKU1234567", "MSKU1234565"]]), TX);
   });
 
   it("are neither read nor written when the write has none", async () => {

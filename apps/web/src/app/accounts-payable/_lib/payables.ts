@@ -321,7 +321,8 @@ export function matchesFilters(row: PayableRow, f: PayableFilters): boolean {
 export function expectedMatches(e: PayableExpected, f: PayableFilters): boolean {
   if (f.supplier && expectedSupplierKey(e) !== f.supplier) return false;
   if (f.onlyMine && !e.mine) return false;
-  return !f.search.trim() || hasWords(`${e.vendor} ${e.jobNumber} ${e.customer} ${chargeLabel(e.category)} ${e.description}`, f.search);
+  // A master job's cost is found by its shipments' numbers too, as its invoice is on the other tabs (fault 58).
+  return !f.search.trim() || hasWords(`${e.vendor} ${e.jobNumber} ${(e.masterShipmentJobs ?? []).join(" ")} ${e.customer} ${chargeLabel(e.category)} ${e.description}`, f.search);
 }
 
 // ── The operator's checks (the page: "differs from estimate, arrived on a job not yet billed to the customer, job
@@ -484,8 +485,15 @@ export interface Viewer {
 export const ownEntryBlocked = (i: Pick<PayableInvoice, "enteredBy">, viewer: Viewer | null | undefined): boolean =>
   !!viewer?.anotherManager && !!i.enteredBy.trim() && i.enteredBy.trim().toLowerCase() === viewer.email.trim().toLowerCase();
 
-/** Linked to a company since deleted, as the server words it. */
-export const SUPPLIER_GONE = "The supplier was deleted from the Customer Database: link the invoice to another company first";
+/**
+ * Linked to a company since deleted, as the server words it. An approved invoice is linked to another company only once
+ * its approval is taken back (fault 57); a paid or refused one stays as it is.
+ */
+export function supplierGoneText(i: Pick<PayableInvoice, "status" | "paidOn">): string {
+  const gone = "The supplier was deleted from the Customer Database";
+  if (i.paidOn || i.status === "refused") return gone;
+  return i.status === "approved" ? `${gone}: take back the approval, then link the invoice to another company` : `${gone}: link the invoice to another company first`;
+}
 
 const off: ActionState = { shown: false, blocked: "" };
 const on = (blocked = ""): ActionState => ({ shown: true, blocked });
@@ -506,11 +514,11 @@ export function actionsFor(i: PayableInvoice, canDecide: boolean, viewer?: Viewe
   return {
     approve:
       canDecide && i.status === "booked"
-        ? on(noAmount || (notLinked ? "Link the supplier first: an invoice is approved only for a supplier of the Customer Database" : i.supplierGone ? SUPPLIER_GONE : i.vatStop || ownEntry))
+        ? on(noAmount || (notLinked ? "Link the supplier first: an invoice is approved only for a supplier of the Customer Database" : i.supplierGone ? supplierGoneText(i) : i.vatStop || ownEntry))
         : off,
     refuse: canDecide && i.status !== "refused" && !paid ? on() : off,
     takeBackApproval: canDecide && i.status === "approved" && !paid ? on() : off,
-    markPaid: canDecide && i.status === "approved" && !paid ? on(noAmount || (i.claimed ? "A claim on this invoice is open: settle or withdraw it before paying" : i.vatStop)) : off,
+    markPaid: canDecide && i.status === "approved" && !paid ? on((i.supplierGone && supplierGoneText(i)) || noAmount || (i.claimed ? "A claim on this invoice is open: settle or withdraw it before paying" : i.vatStop)) : off,
     takeBackPayment: canDecide && paid ? on() : off,
     linkSupplier: canDecide && i.status === "booked" ? on() : off,
     editDetails: i.status !== "refused" && !paid && (i.status === "booked" || canDecide) ? on() : off,

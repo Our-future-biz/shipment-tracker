@@ -56,28 +56,37 @@ function daysMovedFrom(rows: readonly DateMovedRow[]): Map<DateMovedRow, string 
  * The moves worth a line, newest first (`rows` are read so). A line says every date of the shipment
  * that moved that day, by one save or several: from the first day it had to the last. A date put back
  * where it was, or cleared and left so, says nothing. The sales person hears only of a big move, or
- * once the customer was told a date.
+ * once the customer was told a date. The reader's own change is no news by itself: it says what the
+ * date a colleague moved before it is now.
  */
-export function datesMovedNotices(rows: readonly DateMovedRow[], names: ReadonlyMap<string, string>, toldShipments: ReadonlySet<string>): TrackingBellNotice[] {
+export function datesMovedNotices(rows: readonly DateMovedRow[], names: ReadonlyMap<string, string>, toldShipments: ReadonlySet<string>, readerId?: string): TrackingBellNotice[] {
   const movedFrom = daysMovedFrom(rows);
-  // Each date's day: its newest row, and what the oldest that moved it moved it from.
-  const days = new Map<string, { once: string; row: DateMovedRow; from: string | null }>();
+  // Each date's day: its newest row, the row it was left at, and what the oldest that moved it moved it from.
+  const days = new Map<string, { once: string; row: DateMovedRow; last: DateMovedRow; from: string | null }>();
+  // The reader's newest change of a date since the colleague's row read next.
+  const ownSince = new Map<string, DateMovedRow>();
   for (const row of rows) {
+    const field = `${row.shipmentId}:${row.field}`;
+    if (row.userId === readerId) {
+      if (!ownSince.has(field)) ownSince.set(field, row);
+      continue;
+    }
     const once = `${row.shipmentId}:${businessDay(row.changedAt)}`;
     const date = `${once}:${row.field}`;
     const from = movedFrom.get(row) ?? null;
     const day = days.get(date);
-    if (!day) days.set(date, { once, row, from });
+    if (!day) days.set(date, { once, row, last: ownSince.get(field) ?? row, from });
     else if (from) day.from = from;
+    ownSince.delete(field);
   }
   // `row`: the newest move told, which times the line.
-  const lines = new Map<string, { row: DateMovedRow; moves: { field: string; text: string; by: string }[] }>();
-  for (const { once, row, from } of days.values()) {
-    if (!isDay(row.newValue)) continue;
-    const to = row.newValue.slice(0, 10);
+  const lines = new Map<string, { row: DateMovedRow; moves: { field: string; text: string; by: string[] }[] }>();
+  for (const { once, row, last, from } of days.values()) {
+    if (!isDay(last.newValue)) continue;
+    const to = last.newValue.slice(0, 10);
     if (!from || from === to) continue;
     if (!row.ownShipment && !toldShipments.has(row.shipmentId) && Math.abs(daysBetween(from, to)) < SALES_TOLD_FROM_DAYS) continue;
-    const move = { field: row.field, text: `${czDay(from)} → ${czDay(to)}`, by: names.get(row.userId) ?? "" };
+    const move = { field: row.field, text: `${czDay(from)} → ${czDay(to)}`, by: [row, last].map((r) => names.get(r.userId) ?? "") };
     const line = lines.get(once);
     if (line) line.moves.push(move);
     else lines.set(once, { row, moves: [move] });
@@ -86,7 +95,7 @@ export function datesMovedNotices(rows: readonly DateMovedRow[], names: Readonly
   const label = (field: string) => LABEL[field] ?? field;
   return [...lines].map(([once, { row, moves }]) => {
     const sorted = [...moves].sort((a, b) => order(a.field) - order(b.field));
-    const by = [...new Set(moves.map((m) => m.by).filter(Boolean))].join(", ");
+    const by = [...new Set(moves.flatMap((m) => m.by).filter(Boolean))].join(", ");
     return {
       key: `moved:${once}`,
       kind: "date_moved",

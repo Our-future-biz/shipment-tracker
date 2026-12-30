@@ -80,6 +80,34 @@ describe("the Costs tab's figures that can be read both ways", () => {
   });
 });
 
+// Two people on a master job's demurrage sold on at cost, and what the shipment says of its master job's split (MJ31 run).
+describe("an amount sold on at cost, and the master job's split", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+
+  it("is sent with the amount the row showed, and a refused window closes on the row as it is now (fault 6)", () => {
+    expect(read("CostsTab.tsx")).toMatch(/sellingRequests\.change\.mutateAsync\(\{ sellingId: r\.id, amount, reason, was: \{ amount: r\.amount \|\| "0", currency: r\.currency \} \}\)/);
+    const box = read("SoldAtCostAmount.tsx");
+    expect(box).toMatch(/err\.code === ErrCode\.Aborted;\s*if \(changed\) setAsking\(null\);\s*if \(!why \|\| changed\) setText\(amount\);[^}]*onDone\(\);/);
+  });
+
+  it("is refused below zero in its box, before the window that asks why (fault 59)", () => {
+    const box = read("SoldAtCostAmount.tsx");
+    const leave = box.slice(box.indexOf("const leave = "), box.indexOf("useKeepTyped(\n"));
+    expect(leave).toContain("The amount can't be below zero");
+    expect(leave.indexOf("Number(value) < 0")).toBeLessThan(leave.indexOf("setAsking(value)"));
+  });
+
+  it("is read again with the split's standing on every opening, and a standing not read is said (faults 56, 60)", () => {
+    expect(read("useCostsData.ts")).toMatch(/useInvoicing\(shipment\?\.id \?\? null, \{ readAgain: true \}\)/);
+    expect(read("CostsTab.tsx")).toMatch(/const splitNote = splitUnread \? SPLIT_NOT_CHECKED : /);
+  });
+
+  it("is not asked about for a job billed already before Billing is set (fault 61)", () => {
+    const dialog = read("../../_components/BillingReleaseDialog.tsx");
+    expect(dialog).toMatch(/useMasterJobSplitStanding\(billed \|\| invoices\.isFetching \? null : shipment\.masterJobId\)/);
+  });
+});
+
 // SH30-1668: a reference typed and left with Cancel was still in the field the next time.
 describe("the Copy from quote dialog", () => {
   it("opens with the shipment's own quote, or empty", () => {

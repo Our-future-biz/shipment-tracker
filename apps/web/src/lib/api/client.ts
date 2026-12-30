@@ -2201,9 +2201,26 @@ export namespace invoicing {
             return await resp.json() as interfaces.MasterJobCostsView
         }
 
-        public async invoicingMasterJobCostDelete(masterJobId: string, costId: string): Promise<interfaces.MasterJobCostsView> {
+        public async invoicingMasterJobCostDelete(masterJobId: string, costId: string, params: controllers.DeleteMasterJobCostRequest = {}): Promise<interfaces.MasterJobCostsView> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                category:            params.category,
+                description:         params.description,
+                estAmount:           params.estAmount,
+                estCurrency:         params.estCurrency,
+                estQty:              params.estQty,
+                excludedShipmentIds: params.excludedShipmentIds,
+                inSplit:             params.inSplit === undefined ? undefined : String(params.inSplit),
+                invoiceNumber:       params.invoiceNumber,
+                realAmount:          params.realAmount,
+                realCurrency:        params.realCurrency,
+                realQty:             params.realQty,
+                splitMethod:         params.splitMethod,
+                vendor:              params.vendor,
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/costs/${encodeURIComponent(costId)}`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/costs/${encodeURIComponent(costId)}`, undefined, {query})
             return await resp.json() as interfaces.MasterJobCostsView
         }
 
@@ -4550,17 +4567,19 @@ export namespace shipments {
 
         /**
          * Puts more of the sailing's shipments on its Master Job; one marked Short-shipped only with `shortShippedConfirmed`.
+         * `masterJobId`, the one shown: with another one by now nothing is put on.
          */
-        public async coLoadingSailingMasterJobShipments(id: string, params: { shipmentIds: string[]; shortShippedConfirmed?: boolean }): Promise<interfaces.SailingMasterJob> {
+        public async coLoadingSailingMasterJobShipments(id: string, params: { shipmentIds: string[]; shortShippedConfirmed?: boolean; masterJobId?: string }): Promise<interfaces.SailingMasterJob> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/master-job/shipments`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingMasterJob
         }
 
         /**
-         * Takes the Master Job off the sailing; the Master Job and its shipments stay as they are.
+         * Takes the Master Job off the sailing; the Master Job and its shipments stay as they are. `masterJobId`, the one shown: another one by now stays.
          */
-        public async coLoadingSailingMasterJobUnlink(id: string): Promise<interfaces.SailingMasterJob> {
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/master-job`)
+        public async coLoadingSailingMasterJobUnlink(id: string, params: { masterJobId?: string } = {}): Promise<interfaces.SailingMasterJob> {
+            const query = makeRecord<string, string | string[]>({ masterJobId: params.masterJobId })
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/co-loading/sailings/${encodeURIComponent(id)}/master-job`, undefined, {query})
             return await resp.json() as interfaces.SailingMasterJob
         }
 
@@ -5776,9 +5795,14 @@ export namespace shipments {
             return await resp.json() as controllers.TrackingAttentionResponse
         }
 
-        public async shipmentUnlinkMasterJob(shipmentId: string): Promise<controllers.UnlinkMasterJobResponse> {
+        public async shipmentUnlinkMasterJob(shipmentId: string, params: controllers.UnlinkMasterJobRequest = {}): Promise<controllers.UnlinkMasterJobResponse> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                masterJobId: params.masterJobId,
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("DELETE", `/shipments/${encodeURIComponent(shipmentId)}/master-job`)
+            const resp = await this.baseClient.callTypedAPI("DELETE", `/shipments/${encodeURIComponent(shipmentId)}/master-job`, undefined, {query})
             return await resp.json() as controllers.UnlinkMasterJobResponse
         }
 
@@ -8853,7 +8877,7 @@ export namespace warehouse {
         /**
          * "VGM sent" for an export container (Owl Council 2, C13 / W7): worked out from the stuffed houses' re-weighs, the dunnage and the tare.
          */
-        public async warehouseContainerVgmSent(id: string, params: { tareKg?: number | null; dunnageKg?: number | null }): Promise<{ container: interfaces.WarehouseContainerItem }> {
+        public async warehouseContainerVgmSent(id: string, params: { tareKg?: number | null; dunnageKg?: number | null; expectedSentAt?: string }): Promise<{ container: interfaces.WarehouseContainerItem }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/warehouse/containers/${encodeURIComponent(id)}/vgm-sent`, JSON.stringify(params))
             return await resp.json() as { container: interfaces.WarehouseContainerItem }
         }
@@ -10205,6 +10229,11 @@ export namespace controllers {
          * Why it is lower than the cost; required then.
          */
         reason?: string
+
+        /**
+         * What the page showed the row at: changed since by somebody else, it is not written over (code aborted). Left out: not checked.
+         */
+        was?: SellingAmountShown
     }
 
     export interface ChargeResponse {
@@ -10920,6 +10949,11 @@ export namespace controllers {
         sealChangeReason?: string
 
         /**
+         * Why the number of an export container closed and not gone out yet is changed: a manager's change, kept in its history.
+         */
+        numberChangeReason?: string
+
+        /**
          * The seal the form was opened with, sent with a changed one: another by now, the save is refused (aborted, details.seal).
          */
         expectedSeal?: string
@@ -10995,6 +11029,16 @@ export namespace controllers {
          * Adds the line right below this one, the lines under it moving down; `sortOrder` is then not used
          */
         afterCostId?: string
+
+        /**
+         * A copy of the line `afterCostId`, as it is stored: its amounts and split, not its invoice number. The fields below are then not used.
+         */
+        copy?: boolean
+
+        /**
+         * The new line's id, a UUID made by the page: sent again with it (a lost answer), the line is not added twice.
+         */
+        lineId?: string
 
         category?: string
         description?: string
@@ -11515,6 +11559,29 @@ export namespace controllers {
 
     export interface DeleteCustomsLineResponse {
         ok: boolean
+    }
+
+    /**
+     * What the screen showed of the line ("" for none): somebody else having changed one of these since, the line is not
+     * deleted (code aborted). Left out: not checked. Flat, as a DELETE is sent in the address.
+     */
+    export interface DeleteMasterJobCostRequest {
+        category?: string
+        description?: string
+        vendor?: string
+        estQty?: string
+        estAmount?: string
+        estCurrency?: string
+        realQty?: string
+        realAmount?: string
+        realCurrency?: string
+        invoiceNumber?: string
+        splitMethod?: string
+        inSplit?: boolean
+        /**
+         * Their ids, separated by commas
+         */
+        excludedShipmentIds?: string
     }
 
     export interface DeleteSellingResponse {
@@ -13171,6 +13238,10 @@ export namespace controllers {
          * The person said to link it although it is cancelled; without it a cancelled one is refused.
          */
         cancelledConfirmed?: boolean
+        /**
+         * The person said to link it although it did not sail in the master job's container; without it a Short-shipped one is refused.
+         */
+        confirmShortShipped?: boolean
     }
 
     export interface LinkMasterJobResponse {
@@ -13243,6 +13314,10 @@ export namespace controllers {
         masterJob: interfaces.MasterJobItem
         containers: interfaces.MasterJobContainerLine[]
         shipments: interfaces.MasterJobShipmentItem[]
+        /**
+         * Where a container is not the same on the shipment it was given to, now that it is saved: the ones deleted there got nothing.
+         */
+        containerDifferences: interfaces.MasterJobContainerDifference[]
     }
 
     export interface MasterJobCreateRequest {
@@ -13266,6 +13341,11 @@ export namespace controllers {
          * The user said that the cancelled ones among fromShipmentIds go on it too; without it they are asked about (reason "cancelled").
          */
         cancelledConfirmed?: boolean
+
+        /**
+         * The master job each of fromShipmentIds was on, null for none, as the screen showed it: one on another by now refuses it (reason "moved").
+         */
+        expected?: { shipmentId: string; masterJobId: string | null }[]
 
         /**
          * The values were read off a document: a blank one is left out.
@@ -13383,6 +13463,14 @@ export namespace controllers {
          * The person said to link the cancelled ones too; without it they are refused, nothing linked.
          */
         cancelledConfirmed?: boolean
+        /**
+         * The person said to link those that did not sail in its container too; without it Short-shipped ones are refused (reason "short_shipped").
+         */
+        confirmShortShipped?: boolean
+        /**
+         * The master job each was on, null for none, as the screen showed it: one on another by now refuses all (reason "moved").
+         */
+        expected?: { shipmentId: string; masterJobId: string | null }[]
     }
 
     export interface MasterJobShipmentsResponse {
@@ -14968,6 +15056,11 @@ export namespace controllers {
         frequency?: string
         format?: string
         distribution?: string
+    }
+
+    export interface SellingAmountShown {
+        amount: string
+        currency: string
     }
 
     export interface SellingResponse {
@@ -17607,6 +17700,13 @@ export namespace controllers {
          */
         warehouseTime?: string | null
         version: number
+    }
+
+    export interface UnlinkMasterJobRequest {
+        /**
+         * The master job the screen showed it on: on another one by now it is refused (aborted), and stays there.
+         */
+        masterJobId?: string
     }
 
     export interface UnlinkMasterJobResponse {
@@ -27899,6 +27999,8 @@ export namespace interfaces {
          * The distinct Freight Modes of its live shipments that are not cancelled: what the link rule goes by while it has no Freight Mode (lib/masterJobKind linkModeProblem).
          */
         houseGoingModes: string[]
+        /** The one Trade Direction they share, read as houseFreightMode is; "" for none or several. */
+        houseTradeDirection: string
 
         createdAt: string
         updatedAt: string
@@ -28006,6 +28108,10 @@ export namespace interfaces {
         originalsReceivedDate?: string
 
         telexReleaseReceivedDate?: string
+        /**
+         * Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own.
+         */
+        leftBehind: boolean
     }
 
     export type MasterJobSplitMethod = "wm" | "shipment"
@@ -29046,6 +29152,11 @@ export namespace interfaces {
          */
         masterJobId: string | null
 
+        /**
+         * On a master job's line, the numbers of its shipments: it is found by them
+         */
+        masterShipmentJobs?: string[]
+
         jobNumber: string
         customer: string
         category: string
@@ -29214,6 +29325,11 @@ export namespace interfaces {
          * The numbers of shipments that left its master job but still carry a share of it (billed before they left): found by them
          */
         shareJobs?: string[]
+
+        /**
+         * Whether any shipment carries a share of its master job's lines: false before the split was ever processed
+         */
+        sharesSplit?: boolean
 
         /**
          * Why the VAT register's checks stop its approval and its payment (Czech VAT payers only); "" when they don't
@@ -34474,6 +34590,11 @@ export namespace interfaces {
          */
         mayChangeDetails: boolean
 
+        /**
+         * Whether it was not in its master job's box (Short-shipped): what is recorded here then stays on it alone.
+         */
+        leftBehind: boolean
+
         milestones: TrackingMilestone[]
         changes: TrackingChange[]
         /**
@@ -37638,6 +37759,11 @@ export namespace interfaces {
         sealChangeReason?: string
 
         /**
+         * Why the number of an export container closed and not gone out yet is changed: a manager's change, kept in its history.
+         */
+        numberChangeReason?: string
+
+        /**
          * The seal the form was opened with, sent with a changed one: another by now, the save is refused (aborted, details.seal).
          */
         expectedSeal?: string
@@ -37667,9 +37793,9 @@ export namespace interfaces {
         otherLineShipmentIds?: string[]
 
         /**
-         * The vessel, voyage, booking and Master B/L as the Master Job holds them now (S5-10); null when it could not be read, or was not (a gone-out box on the containers list).
+         * The vessel, voyage, booking, Master B/L, Port of Discharge, carrier and Trade Direction as the Master Job holds them now (S5-10); null when it could not be read, or was not (a gone-out box on the containers list).
          */
-        now?: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber?: string } | null
+        now?: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber?: string; pod?: string; shippingLine?: string; tradeDirection?: string } | null
     }
 
     /**
@@ -37823,6 +37949,12 @@ export namespace interfaces {
          * for an import box, its houses no longer on its Master Job's line (said only).
          */
         sailingIssues?: string[]
+
+        /**
+         * For an import box: the shipments its Master Job's line has that are not among its houses, by name (said only);
+         * [] when none, or while it is still expected and has no houses.
+         */
+        missingFromLine?: string[]
 
         /**
          * What holds the close of an export box, in words: its stuffed houses among `sailingIssues`, and the shipments its

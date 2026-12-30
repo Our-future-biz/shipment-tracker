@@ -14,3 +14,13 @@ export const kindShipments = (name: string): string => (/shipment$/i.test(name.t
  */
 export const masterJobModeOf = (mj: { freightMode?: string | null; houseFreightMode?: string | null }): string =>
   (mj.freightMode ?? "").trim() || (mj.houseFreightMode ?? "").trim();
+
+/**
+ * What its rows, tabs and downloads are named by (freightModeFields modeLabel): its mode with its Trade Direction, each
+ * its own, else the one its shipments share. A Domestic one is named as its shipments are, by air too - no MAWB and no
+ * airports (owner's decision, 30 Dec 2026). Which rows it shows stays by the mode alone.
+ */
+export const masterJobNamesOf = (mj: Parameters<typeof masterJobModeOf>[0] & { tradeDirection?: string | null; houseTradeDirection?: string | null }): { freightMode: string; tradeDirection: string } => ({
+  freightMode: masterJobModeOf(mj),
+  tradeDirection: (mj.tradeDirection ?? "").trim() || (mj.houseTradeDirection ?? "").trim(),
+});

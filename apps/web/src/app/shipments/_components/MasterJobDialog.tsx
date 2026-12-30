@@ -5,16 +5,18 @@ import { Alert, Modal, Button, Input, Checkbox, Radio, Space, Spin } from "antd"
 import { LockOutlined, SearchOutlined } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { useDebounced } from "@/hooks/useDebounced";
+import { useReadShipment } from "@/hooks/useShipment";
 import { useShipmentPicker } from "@/hooks/useShipmentPicker";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { useCreateMasterJob, useLinkShipments, useMasterJobs } from "@/hooks/useMasterJobs";
 import { useToast } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
-import { compareMczNumbers, matchesMczSearch, newMasterJobNumber, nextMczNumber, sameMczNumber } from "@/lib/mcz";
+import { compareMczNumbers, matchesMczSearch, newMczLetters, sameMczNumber } from "@/lib/mcz";
 import { answerLost, confirmedNotChosen, notLinked, refusedForGood, untickedNote, type NotLinked } from "@/lib/masterJobLink";
 import { Badge } from "@/components/Badge";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LinkCancelledConfirm } from "@/components/LinkCancelledConfirm";
+import { LinkShortShippedConfirm } from "@/components/LinkShortShippedConfirm";
 import { MoreShipments } from "@/components/MoreShipments";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
@@ -70,6 +72,19 @@ export function tickedAtOpening(ids: readonly string[], given: readonly { id: st
   return ids.filter((id) => !isCancelled(given.find((s) => s.id === id)?.status));
 }
 
+/**
+ * Each of these shipments once, as it was saved last: the search may still hold one from an earlier opening, older than
+ * the list the dialog was opened from. Of two alike the first stands.
+ */
+export function newestOfEach<T extends { id: string; updatedAt: string }>(rows: readonly T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const row of rows) {
+    const held = byId.get(row.id);
+    if (!held || row.updatedAt > held.updatedAt) byId.set(row.id, row);
+  }
+  return [...byId.values()];
+}
+
 /** The Load Types the ticked shipments have, each named as their own freight mode names it: an air Full Load is a Single Shipment. */
 export function loadTypeNames(shipments: readonly { loadType?: string | null; freightMode?: string | null }[]): string[] {
   return loadTypesOf(shipments).map((kind) => loadTypeLabel(kind, shipments.find((s) => loadTypesOf([s])[0]?.toLowerCase() === kind.toLowerCase())?.freightMode));
@@ -106,6 +121,8 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
   // The one made here, until the list of master jobs is read with it.
   const [made, setMade] = useState<{ id: string; mczNumber: string } | null>(null);
   const [askCancelled, setAskCancelled] = useState<NotLinked["shipments"] | null>(null);
+  // Those that did not sail in the master job's container, as the server names them; `cancelled`: what was said yes to before.
+  const [askShortShipped, setAskShortShipped] = useState<{ shipments: NotLinked["shipments"]; cancelled: NotLinked["shipments"] } | null>(null);
   const [wasOpen, setWasOpen] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
@@ -114,6 +131,7 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
       setTickedRows(given.filter((s) => initialSelectedIds?.includes(s.id)));
       setMade(null);
       setAskCancelled(null);
+      setAskShortShipped(null);
       setSearch("");
       setMode("new");
       setSelectedExistingMCZ("");
@@ -124,27 +142,14 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
   // Searched on the server over every shipment, unless the grid's choice is all there is to list.
   const onlyIds = limitToSelected ? initialSelectedIds : undefined;
   const picker = useShipmentPicker(useDebounced(search.trim(), 300), { enabled: open && !onlyIds });
-  // Every shipment the dialog knows of, each once and as it was read last.
-  const shipments = useMemo(() => {
-    const byId = new Map<string, ShipmentItem>();
-    for (const s of [...picker.rows, ...given, ...tickedRows]) if (!byId.has(s.id)) byId.set(s.id, s);
-    return [...byId.values()];
-  }, [picker.rows, given, tickedRows]);
+  // Every shipment the dialog knows of.
+  const shipments = useMemo(() => newestOfEach([...given, ...picker.rows, ...tickedRows]), [picker.rows, given, tickedRows]);
 
   // A shipment whose details the user may not change cannot be linked by them either: shown, not picked.
   const { user } = useAuth();
   const lockedIds = useMemo(() => new Set(shipments.filter((s) => !canChangeShipmentDetails(user, s)).map((s) => s.id)), [shipments, user]);
 
-  // Every master job on the server counts: one created on the Master Jobs page has
-  // no shipments yet, so the loaded shipments alone would hand out its number again.
-  const { masterJobs, isLoading: masterJobsLoading, isError: masterJobsFailed } = useMasterJobs({ shown: open });
-  // Until they are read the next number is not known, nor which ones there are to link to.
-  const numberKnown = !masterJobsLoading && !(masterJobsFailed && masterJobs.length === 0);
-  const masterJobMczs = useMemo(() => masterJobs.map((m) => m.mczNumber), [masterJobs]);
-
-  const nextMCZ = useMemo(() => nextMczNumber(shipments, masterJobMczs), [shipments, masterJobMczs]);
-
-
+  const { masterJobs, isError: masterJobsFailed } = useMasterJobs({ shown: open });
   // The master jobs there are, with their shipment counts.
   const existingMCZs = useMemo(
     () => masterJobs.map((m) => [m.mczNumber, m.shipmentCount] as const).sort(([a], [b]) => compareMczNumbers(a, b)),
@@ -184,7 +189,8 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
   const filteredShipments = useMemo(() => {
     if (onlyIds) return shipmentsOffered(shipments, "", onlyIds);
     const own = shipmentsOffered(shipments.filter((s) => initialSelectedIds?.includes(s.id)), search.trim());
-    return [...own, ...picker.rows.filter((s) => !own.some((o) => o.id === s.id))];
+    const newest = new Map(shipments.map((s) => [s.id, s]));
+    return [...own, ...picker.rows.filter((s) => !own.some((o) => o.id === s.id)).map((s) => newest.get(s.id) ?? s)];
   }, [shipments, search, onlyIds, initialSelectedIds, picker.rows]);
   // Shipments of another filling than the master job picked are shown, not linked - also while a search hides them.
   const misfitIds = useMemo(() => new Set(shipments.filter((s) => !shipmentFits(selectedKind, s) || !shipmentModeFits(selectedFreight, s)).map((s) => s.id)), [shipments, selectedKind, selectedFreight]);
@@ -193,9 +199,7 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
   const chosen = chosenIds(selected, blockedIds, onlyIds ? filteredShipments : shipments);
   const chosenShipments = shipments.filter((s) => chosen.includes(s.id));
   const chosenKinds = useMemo(() => loadTypesOf(shipments.filter((s) => chosen.includes(s.id))), [shipments, chosen]);
-  // The number a new master job will really get: with the letters of the Load Type the chosen shipments share (mock council S4-6).
-  const newMCZ = newMasterJobNumber(nextMCZ, chosenShipments.map((s) => s.loadType));
-  const activeMCZ = mode === "existing" ? selectedExistingMCZ : newMCZ;
+  const activeMCZ = mode === "existing" ? selectedExistingMCZ : "";
   // Load Types are named by freight mode, as every other screen does: an air Full Load reads "Single Shipment".
   const chosenMode = chosenShipments[0]?.freightMode ?? null;
   const kindLabel = (kind: string | null | undefined, mcz?: string) => loadTypeLabel(kind, (mcz && modeByMcz.get(mcz)) || chosenMode);
@@ -219,11 +223,16 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
   const queryClient = useQueryClient();
   const createMasterJob = useCreateMasterJob();
   const linkShipments = useLinkShipments();
+  const readShipment = useReadShipment();
 
   // Refused or not answered, for the create or the link: a deleted shipment, or one a colleague took over, is unticked.
   const sayRefused = (what: string, err: unknown) => {
     const gone = refusedForGood(err);
     setSelected((prev) => new Set([...prev].filter((id) => !gone.includes(id))));
+    // Read again by themselves: one ticked under an earlier search is in no list that is, and as it was then it would be refused each time.
+    for (const { id } of notLinked(err)?.shipments ?? []) {
+      void readShipment(id).then((now) => now && now !== "gone" && setTickedRows((prev) => [...prev, now]));
+    }
     toast.error(`${what}: ${apiErrorMessage(err)}${untickedNote(gone.length)}`);
   };
 
@@ -233,10 +242,11 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
     onClose();
   };
 
-  // `confirmed`: the cancelled ones the user said yes to.
-  const handleConfirm = async (confirmed: NotLinked["shipments"] = []) => {
+  // `confirmed`: the cancelled ones the user said yes to; `shortShipped`: those that did not sail in the container.
+  const handleConfirm = async (confirmed: NotLinked["shipments"] = [], shortShipped: NotLinked["shipments"] = []) => {
     if (isLinking) return;
-    const dropped = confirmedNotChosen(confirmed, chosen);
+    setAskShortShipped(null);
+    const dropped = confirmedNotChosen(confirmed, chosen) ?? confirmedNotChosen(shortShipped, chosen);
     if (dropped) {
       setAskCancelled(null);
       return toast.error(dropped);
@@ -244,13 +254,17 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
     if (chosen.length === 0 || mixed) return setAskCancelled(null);
     const cancelled = chosenShipments.filter((s) => isCancelled(s.status));
     if (cancelled.some((s) => !confirmed.some((c) => c.id === s.id))) return setAskCancelled(cancelled);
-    const confirmation = confirmed.length > 0 ? { cancelledConfirmed: true } : {};
+    // With what the user said yes to goes the master job each is shown on: one a colleague moved meanwhile is not taken off that one unseen.
+    const confirmation = {
+      expected: chosenShipments.map((s) => ({ shipmentId: s.id, masterJobId: s.masterJobId })),
+      ...(confirmed.length > 0 ? { cancelledConfirmed: true } : {}),
+    };
     setAskCancelled(null);
     setIsLinking(true);
     try {
-      // A new master job is created once, under the number the server hands out (the one shown is
-      // its guess), and the shipments are then linked to it. It starts with what the chosen shipments
-      // all agree on, read on the server (User Council O10), not blank.
+      // A new master job is created once, under the number the server hands out, and the shipments are
+      // then linked to it. It starts with what the chosen shipments all agree on, read on the server
+      // (User Council O10), not blank.
       let target = mode === "existing" ? [...masterJobs, ...(made ? [made] : [])].find((m) => sameMczNumber(m.mczNumber, selectedExistingMCZ)) : undefined;
       if (mode === "new") {
         try {
@@ -271,10 +285,11 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
       }
       if (!target) return toast.error(`${selectedExistingMCZ} is no longer there: choose another master job`);
       try {
-        await linkShipments.mutateAsync({ masterJobId: target.id, shipmentIds: chosen, ...confirmation });
+        await linkShipments.mutateAsync({ masterJobId: target.id, shipmentIds: chosen, ...confirmation, ...(shortShipped.length > 0 ? { confirmShortShipped: true } : {}) });
       } catch (err) {
         const refusal = notLinked(err);
         if (refusal?.reason === "cancelled") return setAskCancelled(refusal.shipments);
+        if (refusal?.reason === "short_shipped") return setAskShortShipped({ shipments: refusal.shipments, cancelled: confirmed });
         return sayRefused(`Nothing was linked to ${target.mczNumber}`, err);
       }
       toast.success(`Linked ${linkedCount(chosen.length)} to ${target.mczNumber}`);
@@ -310,7 +325,7 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
               loading={isLinking}
               onClick={() => void handleConfirm()}
             >
-              {mode === "new" ? (numberKnown ? `Create ${newMCZ}` : "Create new") : activeMCZ ? `Link to ${activeMCZ}` : "Link"}
+              {mode === "new" ? "Create master job" : activeMCZ ? `Link to ${activeMCZ}` : "Link"}
             </Button>
           </Space>
         </div>
@@ -330,18 +345,20 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
           />
         )}
         {/* Create a new master job, or link to one there is: the app's sub-tabs (only once there are some). */}
-        {existingMCZs.length > 0 ? (
+        {existingMCZs.length > 0 && (
           <PillTabs
             tabs={[
-              { key: "new", label: numberKnown ? `Create new · ${newMCZ}` : "Create new" },
+              { key: "new", label: "Create new" },
               { key: "existing", label: "Link to existing" },
             ]}
             active={mode}
             onChange={setMode}
           />
-        ) : (
+        )}
+        {/* Not the number itself: only the server knows the next one, as that of a deleted master job is not given again. */}
+        {mode === "new" && (
           <p className={`m-0 ${HINT}`}>
-            New master job{numberKnown && <>: <strong className={`${REF} font-semibold text-slate-900`}>{newMCZ}</strong></>}
+            The new master job gets its number, <span className={REF}>MCZ{newMczLetters(chosenShipments.map((s) => s.loadType))}…</span>, when it is created.
           </p>
         )}
 
@@ -535,6 +552,12 @@ export const MasterJobDialog = ({ open, onClose, shipments: given, initialSelect
       target={mode === "existing" ? activeMCZ : "the new master job"}
       onClose={() => setAskCancelled(null)}
       onConfirm={() => void handleConfirm(askCancelled ?? [])}
+    />
+    <LinkShortShippedConfirm
+      jobNumbers={askShortShipped?.shipments.map((s) => s.jobNumber) ?? null}
+      target={activeMCZ}
+      onClose={() => setAskShortShipped(null)}
+      onConfirm={() => void handleConfirm(askShortShipped?.cancelled, askShortShipped?.shipments)}
     />
     </>
   );

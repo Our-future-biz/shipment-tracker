@@ -16,8 +16,8 @@ import { buyRowsOf, jobFxDates, ratesOf, sellRowsOf } from "./costsRows";
  */
 
 export function useCostsData(shipment: ShipmentItem | undefined) {
-  // The one shared invoicing query, so the data is already in memory when a tab opens.
-  const { data, isLoading: costsLoading, isError, error, refetch } = useInvoicing(shipment?.id ?? null);
+  // The one shared invoicing query, so the data is already in memory when a tab opens; it is read again then all the same.
+  const { data, isLoading: costsLoading, isError, error, refetch } = useInvoicing(shipment?.id ?? null, { readAgain: true });
   // Never read: no rows here says nothing about what the job costs (fault 16). Costs read before stay on screen.
   const costsUnread = isError && !data ? { error: apiErrorMessage(error), retry: () => void refetch() } : null;
 

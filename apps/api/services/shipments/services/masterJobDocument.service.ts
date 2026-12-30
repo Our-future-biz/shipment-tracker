@@ -7,7 +7,7 @@ import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { attachmentBucket } from "../storage/attachmentBucket";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
-import { masterJobMode } from "../lib/masterJobKind";
+import { housesDirection, masterJobMode } from "../lib/masterJobKind";
 import {
   COMMERCIAL_PAPERWORK,
   houseTransportDocs,
@@ -166,7 +166,7 @@ class MasterJobDocumentService {
     const masterJob = await this.masterJobOf(masterJobId, companyId);
     // A master job with no Freight Mode goes by the one mode of its houses (n31): air houses send their AWBs, not B/Ls.
     // A cancelled house goes nowhere (its papers are left out below), so its mode never decides (masterJobMode).
-    return this.shipmentDocs(masterJob, companyId, (linked) => houseTransportDocs(masterJobMode(masterJob.freightMode, linked)));
+    return this.shipmentDocs(masterJob, companyId, (linked) => houseTransportDocs(masterJobMode(masterJob.freightMode, linked), masterJob.tradeDirection.trim() || housesDirection(linked)));
   }
 
   /** The linked shipments' commercial paperwork (Commercial Invoices and packing lists) in one ZIP, a folder per shipment. */
@@ -174,7 +174,7 @@ class MasterJobDocumentService {
     return this.shipmentDocs(await this.masterJobOf(masterJobId, companyId), companyId, COMMERCIAL_PAPERWORK);
   }
 
-  private async masterJobOf(masterJobId: string, companyId: string): Promise<{ id: string; mczNumber: string; freightMode: string; masterBolNumber: string }> {
+  private async masterJobOf(masterJobId: string, companyId: string): Promise<{ id: string; mczNumber: string; freightMode: string; tradeDirection: string; masterBolNumber: string }> {
     const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
     if (!masterJob) throw APIError.notFound("Master job not found");
     return masterJob;
@@ -190,7 +190,7 @@ class MasterJobDocumentService {
   private async shipmentDocs(
     masterJob: { id: string; mczNumber: string; masterBolNumber: string },
     companyId: string,
-    downloadOf: ShipmentDocsDownload | ((linked: readonly { freightMode: string | null; status: string | null }[]) => ShipmentDocsDownload),
+    downloadOf: ShipmentDocsDownload | ((linked: readonly { freightMode: string | null; tradeDirection: string | null; status: string | null }[]) => ShipmentDocsDownload),
   ): Promise<MasterJobDocumentsZip> {
     const linked = (await shipmentRepository.findByMasterJobId(masterJob.id, companyId)).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
     const download = typeof downloadOf === "function" ? downloadOf(linked) : downloadOf;

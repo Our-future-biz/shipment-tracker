@@ -7,7 +7,7 @@ import { getCellConditionalStyle } from "@/lib/columnConfig";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 
-import { ApprovedByLockedContext, CreditCheckLockedContext, EditableCell, customerContactHref, dayBlocked, fillOnly, limitHint } from "./EditableCell";
+import { ApprovedByLockedContext, CreditCheckLockedContext, EditableCell, customerContactHref, dayBlocked, fillOnly, limitHint, listKey } from "./EditableCell";
 
 describe("customerContactHref", () => {
   it("picks the contact out by its id when the shipment keeps one", () => {
@@ -111,5 +111,27 @@ describe("limitHint", () => {
     expect(limitHint("x".repeat(49), 50)).toBe("");
     expect(limitHint("x".repeat(50), 50)).toBe("At most 50 characters");
     expect(limitHint("x".repeat(5000), undefined)).toBe("");
+  });
+});
+
+describe("listKey", () => {
+  const list = { chose: false, search: "", wrote: false, clearable: true };
+  it("leaves an open list by Tab as it was, until something was looked for or moved to (MJ31-0929)", () => {
+    expect(listKey("Tab", list)).toBe("leave");
+    expect(listKey("Tab", { ...list, chose: true })).toBeNull();
+    expect(listKey("Enter", list)).toBeNull();
+  });
+
+  it("empties a field that may be empty by Backspace or Delete, once there is no text in the box (MJ31-3816)", () => {
+    for (const key of ["Backspace", "Delete"]) {
+      expect(listKey(key, list)).toBe("clear");
+      expect(listKey(key, { ...list, search: "Ham" })).toBeNull();
+      expect(listKey(key, { ...list, clearable: false })).toBeNull();
+    }
+  });
+
+  it("does not empty the field by one Backspace too many on a search taken back", () => {
+    expect(listKey("Backspace", { ...list, wrote: true })).toBeNull();
+    expect(listKey("Delete", { ...list, wrote: true })).toBe("clear");
   });
 });

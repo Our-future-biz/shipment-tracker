@@ -466,6 +466,8 @@ export interface MasterJobItem {
   houseFreightMode: string;
   /** The distinct Freight Modes of its live shipments that are not cancelled: what the link rule goes by while it has no Freight Mode (lib/masterJobKind linkModeProblem). */
   houseGoingModes: string[];
+  /** The one Trade Direction they share, read as houseFreightMode is: its progress goes by it while it has none of its own. */
+  houseTradeDirection: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -593,6 +595,8 @@ export interface MasterJobShipmentItem {
   /** YYYY-MM-DD its original B/L, or the telex release instead of it, came in; left out while it has not. */
   originalsReceivedDate?: string;
   telexReleaseReceivedDate?: string;
+  /** Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own. */
+  leftBehind: boolean;
 }
 
 /** A chat message that tags the reader and that they have not opened yet. */
@@ -1807,6 +1811,8 @@ export interface ShipmentTracking {
   recordable: TrackingRecordableKind[];
   /** Whether this person may change the shipment's details, which confirming a date and striking an event take. */
   mayChangeDetails: boolean;
+  /** Whether it was not in its master job's box (Short-shipped): what is recorded here then stays on it alone. */
+  leftBehind: boolean;
   milestones: TrackingMilestone[];
   changes: TrackingChange[];
   /** The log holds more than the newest rows read. */
@@ -3735,6 +3741,20 @@ export interface MasterJobBox {
   containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[] }[];
   /** The shipments on it, each once: the warehouse leaves the cancelled ones out of its counts and names a missing one by its job number. */
   houses?: { shipmentId: string; jobNumber: string; cancelled: boolean }[];
+}
+
+/** The seals of one container before a warehouse close wrote its own over them: the Master Job's line, and the houses that had another. */
+export interface SealsBefore {
+  seal: string;
+  onShipments: { shipmentId: string; seal: string }[];
+}
+
+/** What a Master Job's container line held when the warehouse's seal was put on it or taken off. */
+export interface SealBackAnswer {
+  mczNumber: string;
+  previous: string;
+  /** Put on: the houses' own seals where they were others than the line's ("" for none). Taken off: the houses that have such a one again. */
+  onShipments: { shipmentId: string; seal: string }[];
 }
 
 /** An exception recorded on a Trucking consignment of the job (Owl Council 3, S5). */

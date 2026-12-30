@@ -490,6 +490,8 @@ export function approvalProblem(input: {
 }
 
 const SUPPLIER_GONE = "The supplier was deleted from the Customer Database: link the invoice to another company first";
+// An approved invoice is linked to another company only once its approval is taken back.
+const SUPPLIER_GONE_APPROVED = "The supplier was deleted from the Customer Database: take back the approval, then link the invoice to another company";
 
 /** A cost claim as the shipments service answers it (_internalCostClaims). */
 export interface CostClaimLike {
@@ -547,7 +549,7 @@ export function paymentProblem(input: {
 }): string | null {
   if (input.status !== "approved") return "Approve the invoice first: only an approved invoice is paid";
   if (input.paidOn) return `This invoice is marked paid already (${dayText(input.paidOn)})`;
-  if (input.supplierGone) return SUPPLIER_GONE;
+  if (input.supplierGone) return SUPPLIER_GONE_APPROVED;
   if (input.vatStop) return input.vatStop;
   if (input.missingAmount) return input.missingAmount;
   if (input.noAmount) return NO_AMOUNT;

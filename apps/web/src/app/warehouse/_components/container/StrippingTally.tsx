@@ -12,7 +12,7 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { uuid } from "@/lib/uuid";
 import { formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, candidateCancelled, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, offeredPicks } from "@/app/warehouse/_lib/containerPlan";
+import { shortCountProblem, TALLY_CONDITIONS, TALLY_LABEL, TALLY_TONE, openHouses, planCandidates, strippingComplete, tallyBlocked as tallyBlockedOf, tallyExempt, tallyHouses, candidateCancelled, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, offeredPicks, positionsUnknown } from "@/app/warehouse/_lib/containerPlan";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { conditionNotGood } from "@/app/warehouse/_lib/tallyCondition";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -24,6 +24,7 @@ import { warehouseRecordKeys } from "@/hooks/warehouseKeys";
 import { EMPTY, HINT, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
 import { DangerousMark } from "./DangerousMark";
 import { CancelledConfirm } from "./CancelledConfirm";
+import { PositionsUnread } from "./PositionsUnread";
 import { voidNoticeTitle } from "@/app/warehouse/gate-log/_lib/history";
 
 // The stripping tally of an import container: after its gate-in each house is counted (pieces,
@@ -46,7 +47,8 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
   const toast = useToast();
   const queryClient = useQueryClient();
   const createException = useCreateGateException();
-  const { movements } = useGateLog();
+  const log = useGateLog({ fresh: true });
+  const { movements } = log;
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [reasonFor, setReasonFor] = useState<{ h: ContainerHouse; outcome: "short" | "not_arrived" } | null>(null);
   const [voidFor, setVoidFor] = useState<ContainerHouse | null>(null);
@@ -66,6 +68,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
   const open = openHouses(c).length;
   const tallied = tallyHouses(c).length;
   const complete = strippingComplete(c);
+  const missing = c.missingFromLine ?? [];
 
   const tally = async (h: ContainerHouse, outcome: "received" | "short" | "not_arrived", reason = "") => {
     const d = draftOf(h);
@@ -118,9 +121,23 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
 
   return (
     <div className="flex flex-col gap-5">
+      {/* An export box's close is held for one; here it is only said: one that never came is no reason to keep the box. */}
+      {missing.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`On this container's line of master job ${c.fromMasterJob?.mczNumber ?? ""}, but not in the container here: ${missing.join(", ")}`}
+          description={gone ? undefined : "What came in the box is added below and tallied; with no position in the warehouse, import the shipment first. What did not come belongs off that line on the master job. The gate-out does not wait for it."}
+        />
+      )}
       {c.positions.length > 0 &&
         (complete ? (
-          <Alert type="success" showIcon message={`Stripping complete${c.strippingCompletedAt ? ` — ${formatDateTime(c.strippingCompletedAt)}` : ""}`} description="Every house is accounted for. The container can gate out." />
+          <Alert
+            type={missing.length ? "info" : "success"}
+            showIcon
+            message={`Stripping complete${c.strippingCompletedAt ? ` — ${formatDateTime(c.strippingCompletedAt)}` : ""}`}
+            description={missing.length ? "The houses added here are all counted." : "Every house is accounted for. The container can gate out."}
+          />
         ) : c.gateInAt ? (
           <Alert type="info" showIcon message={`${tallied - open} of ${tallied} houses accounted for`} description="Tick each house off as it comes out of the container, or mark it short / not arrived with a reason." />
         ) : null)}
@@ -367,7 +384,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
         )}
       </Card>
 
-      {!gone && <AddHouses container={c} matching={matching} candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => {
+      {!gone && <AddHouses log={log} container={c} matching={matching} candidates={candidates} picked={picked} setPicked={setPicked} saving={api.addPositions.isPending} onAdd={() => {
         // Only the ticks still offered (as the stuffing plan): one whose position left the list since would have the batch refused.
         const adding = offeredPicks(picked, candidates).map((m) => m.id);
         api.addPositions.mutateAsync(adding).then(() => {
@@ -423,6 +440,7 @@ export function StrippingTally({ c, api, manager }: { c: WarehouseContainer; api
 }
 
 function AddHouses({
+  log,
   container,
   matching,
   candidates,
@@ -431,6 +449,8 @@ function AddHouses({
   saving,
   onAdd,
 }: {
+  /** The read of the positions the candidates are from. */
+  log: ReturnType<typeof useGateLog>;
   /** The container the houses are added to: a position booked under its number or Master B/L is marked. */
   container: Parameters<typeof houseMatch>[0];
   /** The candidates that belong in it by their papers: ticked when the picker opens. */
@@ -453,7 +473,8 @@ function AddHouses({
     setShow(false);
   };
   return (
-    <Card title="Add houses" extra={`${candidates.length} outbound positions not received yet`}>
+    <Card title="Add houses" extra={positionsUnknown(log, !candidates.length) ? undefined : `${candidates.length} outbound positions not received yet`}>
+      <PositionsUnread read={log} none={!candidates.length} className="mb-2" />
       {!show ? (
         <button
           type="button"

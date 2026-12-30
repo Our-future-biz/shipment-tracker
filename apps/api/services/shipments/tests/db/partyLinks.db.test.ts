@@ -12,6 +12,7 @@ vi.mock("~encore/clients", () => ({
 vi.mock("../../topics", () => ({ shipmentPartiesChanged: { publish: fake.publish } }));
 
 import { db } from "../../db/db";
+import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { partyLinksRepository } from "../../repositories/partyLinks.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
 import { partyLinksService } from "../../services/partyLinks.service";
@@ -39,6 +40,24 @@ describe("partyUseOf (what keeps a company from being deleted, fault 217)", () =
     ]);
     expect(await shipmentRepository.partyUseOf(companyId, customerId)).toEqual({ count: 2, shipper: true, consignee: true, agent: false, principalParty: false });
     expect(await shipmentRepository.partyUseOf(companyId, randomUUID())).toEqual({ count: 0, shipper: false, consignee: false, agent: false, principalParty: false });
+  });
+});
+
+describe("the master jobs that name a company (MJ31 fault 89)", () => {
+  it("are its live ones by its record, by number, each with the party it is", async () => {
+    const [companyId, customerId] = [randomUUID(), randomUUID()];
+    await db.insert(masterJobTable).values([
+      { companyId, mczNumber: "MCZLCL00000002", consigneeId: customerId, consignee: "Alfa" },
+      { companyId, mczNumber: "MCZLCL00000001", shipperId: customerId, shipper: "Alfa" },
+      { companyId, mczNumber: "MCZLCL00000003", shipperId: customerId, shipper: "Alfa", deletedAt: new Date() },
+      { companyId, mczNumber: "MCZLCL00000004", shipper: "Alfa" },
+      { companyId: randomUUID(), mczNumber: "MCZLCL00000001", shipperId: customerId, shipper: "Alfa" },
+    ]);
+    expect(await masterJobRepository.namingParty(companyId, customerId)).toEqual([
+      { mczNumber: "MCZLCL00000001", shipper: true, consignee: false },
+      { mczNumber: "MCZLCL00000002", shipper: false, consignee: true },
+    ]);
+    expect(await masterJobRepository.namingParty(companyId, randomUUID())).toEqual([]);
   });
 });
 

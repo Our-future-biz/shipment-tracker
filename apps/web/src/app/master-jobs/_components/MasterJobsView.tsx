@@ -13,12 +13,13 @@ import { apiErrorMessage } from "@/lib/api";
 import { confirmLeave } from "@/lib/confirmLeave";
 import { answerLost } from "@/lib/masterJobLink";
 import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
+import { pastMarker } from "@/hooks/useUnsavedGuard";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
 import { MasterJobContainers } from "./MasterJobContainers";
-import { FULL_LOAD, isCancelled } from "@/lib/enums";
+import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { MasterJobFacts } from "./MasterJobFacts";
 import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./MasterJobFields";
 import { MasterJobCostsTab } from "./MasterJobCostsTab";
@@ -26,7 +27,7 @@ import { MasterJobDocumentsTab } from "./MasterJobDocumentsTab";
 import { MasterJobTrackingTab } from "./MasterJobTrackingTab";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
-import { masterJobModeOf } from "../_lib/masterJobWords";
+import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 
 // Tabs of an opened master job; more will follow. Documents sits where it does on a shipment, after the costs.
 const DETAIL_TABS = [
@@ -53,11 +54,12 @@ const isDetailTab = (key: string | null): key is DetailTab => DETAIL_TABS.some((
 
 /**
  * The tabs of a master job in the words of its freight mode (mock test S21-044): an air master job's MAWB
- * Details, and its Container Details only once it has a container - as an air shipment's (showsContainerTab).
+ * Details (a Domestic one's MBL Details, as its shipments: masterJobNamesOf), and its Container Details only once it
+ * has a container - as an air shipment's (showsContainerTab).
  */
-export function masterJobTabs(mode: string, containerCount: number): { key: DetailTab; label: string }[] {
-  return DETAIL_TABS.filter((t) => t.key !== "containers" || showsContainerTab(mode, containerCount)).map((t) =>
-    t.key === "mbl" ? { key: t.key, label: `${masterBolWord(mode)} Details` } : { key: t.key, label: t.label },
+export function masterJobTabs(names: ReturnType<typeof masterJobNamesOf>, containerCount: number): { key: DetailTab; label: string }[] {
+  return DETAIL_TABS.filter((t) => t.key !== "containers" || showsContainerTab(names.freightMode, containerCount)).map((t) =>
+    t.key === "mbl" ? { key: t.key, label: `${masterBolWord(names)} Details` } : { key: t.key, label: t.label },
   );
 }
 
@@ -70,7 +72,7 @@ export function MasterJobsView() {
   const message = useMessages();
   const openId = searchParams.get("open");
 
-  const { masterJobs, isLoading, isError } = useMasterJobs({ shown: !openId });
+  const list = useMasterJobs({ shown: !openId });
   // The list's page, sorting and ticks, while a master job is open in its place.
   const gridView = useRef<KeptGridView["current"]>(null);
   const createMasterJob = useCreateMasterJob();
@@ -91,8 +93,8 @@ export function MasterJobsView() {
       if (!confirmLeave()) return false;
       // Colleagues' changes: the header and the tab then say the same.
       void detail.reload();
+      pastMarker(() => replaceSearchParams(pathname, { tab: tab === "mbl" ? null : tab }));
     }
-    replaceSearchParams(pathname, { tab: tab === "mbl" ? null : tab });
     return true;
   };
 
@@ -141,27 +143,30 @@ export function MasterJobsView() {
     try {
       await deleteMasterJob.mutateAsync({ id, unchangedSince });
       message.success(`${mczNumber} deleted`);
-      if (stillOn(id)) replaceQuery(pathname, listParamsOf(window.location.search));
+      if (stillOn(id)) pastMarker(() => replaceQuery(pathname, listParamsOf(window.location.search)));
     } catch (err) {
       message.error(answerLost(err) ? `It is not known whether ${mczNumber} was deleted: ${apiErrorMessage(err)}` : apiErrorMessage(err));
     } finally {
       setDeleting(null);
     }
   };
-  const tabs = masterJobTabs(mj ? masterJobModeOf(mj) : "", detail.containers.length);
+  const tabs = masterJobTabs(masterJobNamesOf(mj ?? {}), detail.containers.length);
   // A tab the master job does not show (an air master job's Container Details with none) opens the first.
   const shownTab: DetailTab = tabs.some((t) => t.key === detailTab) ? detailTab : "mbl";
 
   // A date that waits for MBL Details, and for the user's choice of rows there: until it is read a hidden row is on
   // the page for a moment, and the jump went to it without a word (MJ30-0462).
-  const [pendingJump, setPendingJump] = useState<string | null>(null);
+  const [pendingJump, setPendingJump] = useState<{ on: string | null; target: string } | null>(null);
   const cardsSettled = useCardsSettled();
   useEffect(() => {
-    if (shownTab !== "mbl" || !pendingJump || !cardsSettled) return;
-    const hidden = jumpToDateRow(pendingJump);
+    if (!pendingJump) return;
+    // Another master job by now, or the list: the date clicked is not there.
+    if (pendingJump.on !== openId) return setPendingJump(null);
+    if (shownTab !== "mbl" || !cardsSettled) return;
+    const hidden = jumpToDateRow(pendingJump.target);
     if (hidden) message.info(hidden);
     setPendingJump(null);
-  }, [shownTab, pendingJump, cardsSettled, message]);
+  }, [openId, shownTab, pendingJump, cardsSettled, message]);
 
   // On a phone the strip is wider than the screen: the open tab is brought into it (a reload on Tracking).
   const tabStrip = useRef<HTMLElement>(null);
@@ -185,7 +190,7 @@ export function MasterJobsView() {
       setDetailTab(target === MJ_ANCHORS.shipments ? "shipments" : "containers");
       return;
     }
-    if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump(target);
+    if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump({ on: openId, target });
   };
 
   // An opened master job: the shipment detail page's shape - a white header band with the
@@ -197,7 +202,7 @@ export function MasterJobsView() {
         <div className="bg-white border-b border-slate-200 px-4 md:px-6 pt-3.5 pb-0">
           {/* The way back is the app's back link; the row keeps the height of Shipment Details'
               action row, so the summary card sits where it does there. */}
-          <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8">
+          <div className="flex items-center justify-between gap-x-6 gap-y-2 flex-wrap min-h-8 print:hidden">
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
               <button type="button" className={BTN} onClick={() => setDeleting({ id: mj.id, unchangedSince: mj.updatedAt })}>
@@ -234,7 +239,7 @@ export function MasterJobsView() {
               </div>
 
               {/* Tabs, in the shipment header's look */}
-              <nav ref={tabStrip} aria-label="Master job sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto">
+              <nav ref={tabStrip} aria-label="Master job sections" className="flex gap-0 mt-3.5 -mb-px overflow-x-auto print:hidden">
                 {tabs.map((tab) => {
                   const selected = shownTab === tab.key;
                   return (
@@ -270,7 +275,7 @@ export function MasterJobsView() {
               // The master job's containers, which go on to its houses (as the card used to show them on MBL Details).
               <MasterJobContainers
                 id={MJ_ANCHORS.containers}
-                fromShipments={mj.loadType === FULL_LOAD}
+                fullLoadName={mj.loadType === FULL_LOAD ? loadTypeLabel(FULL_LOAD, masterJobModeOf(mj)) : undefined}
                 containers={detail.containers}
                 shipments={detail.shipments}
                 differences={detail.containerDifferences}
@@ -333,9 +338,13 @@ export function MasterJobsView() {
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto">
         <MasterJobsList
-          masterJobs={masterJobs}
-          isLoading={isLoading}
-          isError={isError}
+          masterJobs={list.masterJobs}
+          isLoading={list.isLoading}
+          isError={list.isError}
+          loadError={list.error}
+          staleSince={list.staleSince}
+          isFetching={list.isFetching}
+          onReload={list.reload}
           creating={createMasterJob.isPending}
           onCreate={handleCreate}
           gridView={gridView}

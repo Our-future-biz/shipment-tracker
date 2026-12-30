@@ -16,7 +16,7 @@ import { useAbsences } from "@/hooks/useAbsences";
 import { AGENT_ROLE, isAgentAccount } from "@/lib/agentAccount";
 import { businessToday } from "@/lib/date";
 import { foldIncludesWords } from "@/lib/fold";
-import { sortedUsers, userMatches } from "@/lib/people";
+import { sortedUsers, userMatches, warehouseRoleWarning } from "@/lib/people";
 import { handledByJobsHref, handledByWarning, HANDLED_BY_COUNT_NOT_READ, HANDLES_NO_JOB } from "@/lib/managerActions";
 import { Badge, type Tone } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
@@ -57,6 +57,30 @@ const findUnit = (input: string, option?: UnitOption) => foldIncludesWords(optio
 const UNIT_LOADING = "Loading…";
 const UNIT_NOT_READ = "Could not be loaded";
 const UNIT_REMOVED = "(removed)";
+
+/** What the count of the jobs naming a person says: the warning with the way to hand them over, that there are none, or that it could not be read. */
+function NamedOnJobs({ handles, warning, href }: { handles: ReturnType<typeof useHandledByCount>; warning: string | null; href: string | null }) {
+  return (
+    <div aria-live="polite">
+      {handles.isLoading ? (
+        <div className={HINT}>Checking the jobs this person handles…</div>
+      ) : handles.isError || !handles.count ? (
+        <div className="text-[13px] font-medium text-amber-700">{HANDLED_BY_COUNT_NOT_READ}.</div>
+      ) : warning ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+          {warning}.{" "}
+          {href && (
+            <Link href={href} className={LINK} target="_blank">
+              Open the Team tab on Shipments → Managers (Hand over all on their row)
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className={HINT}>{HANDLES_NO_JOB}</div>
+      )}
+    </div>
+  );
+}
 
 export function UsersManager({
   users,
@@ -126,6 +150,12 @@ export function UsersManager({
 
   const roleOptionsOf = (roles: string[]) => roles.map((r) => ({ value: r, label: r, title: ROLE_HINT[r] }));
   const addRole: string | undefined = Form.useWatch("role", addForm);
+  // Changed to a warehouse account, the person can no longer open the jobs that name them: said, as before a deactivation.
+  const editRole: string | undefined = Form.useWatch("role", editForm);
+  const asksRoleJobs = warnOfJobs && !!editTarget && editRole === "warehouse" && editTarget.role !== "warehouse";
+  const roleHandles = useHandledByCount(editTarget?.email, asksRoleJobs);
+  const roleWarning = roleHandles.count ? warehouseRoleWarning(roleHandles.count) : null;
+  const roleHref = editTarget && roleHandles.count ? handledByJobsHref(editTarget.email, roleHandles.count) : null;
   // An account never turns into an agent's, nor an agent's into another (the server refuses it).
   const editRoles = isAgentAccount(editTarget) ? [AGENT_ROLE] : allowedRoles.filter((r) => r !== AGENT_ROLE);
   const departmentOptions = (orgUnits?.departments ?? []).map((d) => ({ value: d.id, label: d.name }));
@@ -449,6 +479,11 @@ export function UsersManager({
           <Form.Item name="role" label="Role">
             <Select options={roleOptionsOf(editRoles)} disabled={!!roleRefusal} title={roleRefusal ?? undefined} />
           </Form.Item>
+          {asksRoleJobs && (
+            <div className="mb-4">
+              <NamedOnJobs handles={roleHandles} warning={roleWarning} href={roleHref} />
+            </div>
+          )}
           {isAgentAccount(editTarget) ? agentCompanyField : orgUnitFields(editTarget)}
           {!isAgentAccount(editTarget) && reportsToField}
           <Form.Item name="password" label="New password (leave blank to keep)" rules={[{ min: 12, message: "At least 12 characters" }]}>
@@ -478,26 +513,7 @@ export function UsersManager({
         danger
         width={warnOfJobs ? 460 : 380}
       >
-        {asksJobs && (
-          <div aria-live="polite">
-            {handles.isLoading ? (
-              <div className={HINT}>Checking the jobs this person handles…</div>
-            ) : handles.isError || !handles.count ? (
-              <div className="text-[13px] font-medium text-amber-700">{HANDLED_BY_COUNT_NOT_READ}.</div>
-            ) : handlesWarning ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-                {handlesWarning}.{" "}
-                {handlesHref && (
-                  <Link href={handlesHref} className={LINK} target="_blank">
-                    Open the Team tab on Shipments → Managers (Hand over all on their row)
-                  </Link>
-                )}
-              </div>
-            ) : (
-              <div className={HINT}>{HANDLES_NO_JOB}</div>
-            )}
-          </div>
-        )}
+        {asksJobs && <NamedOnJobs handles={handles} warning={handlesWarning} href={handlesHref} />}
       </WarningConfirm>
     </>
   );

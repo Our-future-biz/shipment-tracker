@@ -77,6 +77,9 @@ describe("resizableColumns", () => {
     expect(isValidElement(cell) && cell.type).toBe(FadeText);
     expect(isValidElement(cell) && (cell.props as { children?: unknown }).children).toBe("<Hamburg>");
     expect(isValidElement(sized!.title) && sized!.title.type).toBe(FadeText);
+    // A title that asks for its own width keeps the column from getting narrower than it (MJ31-0278); a value does not.
+    expect(isValidElement(sized!.title) && (sized!.title.props as { className?: string }).className).toBe("w-0 !min-w-full");
+    expect(isValidElement(cell) && (cell.props as { className?: string }).className).toBeUndefined();
     expect(other!.render).toBe(own);
     expect(other!.title).toBe("POD");
   });

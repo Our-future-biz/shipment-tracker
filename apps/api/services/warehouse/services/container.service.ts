@@ -68,10 +68,15 @@ import {
   hasTransitMrn,
   importLineIssues,
   isCustomsUnloadHow,
+  missingFromLine,
   notStuffedIssue,
+  officeSeals,
   papersSealOf,
   sailingIssues,
   sealDiffers,
+  sealsUnderOldNumbers,
+  sealUnderOtherNumber,
+  staleVgmRefusal,
   stripStartRefusal,
   TARE_MAX_KG,
   vgmSendRefusal,
@@ -152,16 +157,6 @@ const dayIndex = (d: string) => Math.floor(Date.parse(`${d}T00:00:00Z`) / DAY);
 const todayIso = (now = new Date()) => pragueDate(now);
 const ref = (m: Pick<GateMovementRow, "positionRef" | "gateRef">) => m.positionRef || m.gateRef;
 
-/**
- * Whether the Master Job's line held this seal before the warehouse sent the same one, so it is the office's own: every
- * send of it since a seal was last taken off found it there already. One sent before the sends kept what they found is the close's.
- */
-function sealWasThere(events: readonly GateEvent[], seal: string): boolean {
-  const since = events.slice(events.map((e) => e.kind).lastIndexOf("sealTakenOff") + 1);
-  const sends = since.filter((e) => e.kind === "sealSentBack" && e.label.startsWith(`Seal ${seal} sent `));
-  return sends.length > 0 && sends.every((e) => e.previous === seal);
-}
-
 function needReason(reason: string | undefined, what: string, max = MAX_REASON): string {
   const r = (reason ?? "").trim();
   if (!r) throw APIError.invalidArgument(`A reason is required to ${what}`);
@@ -234,7 +229,7 @@ function masterJobOf(c: Pick<WarehouseContainerRecord, "number" | "masterJob" | 
     cancelledShipmentIds: [...cancelledOnMasterJob(box)],
     // The houses of the Master Job's other boxes (Test Council S5-07) and its vessel and booking as they are now (S5-10).
     otherLineShipmentIds: box ? [...new Set(box.containers.filter((l) => l !== line).flatMap((l) => l.shipmentIds))] : [],
-    now: box ? { vessel: box.vessel, voyage: box.voyage, bookingNumber: box.bookingNumber, masterBolNumber: box.masterBolNumber } : null,
+    now: box ? { vessel: box.vessel, voyage: box.voyage, bookingNumber: box.bookingNumber, masterBolNumber: box.masterBolNumber, pod: box.pod, shippingLine: box.shippingLine, tradeDirection: box.tradeDirection } : null,
   };
 }
 
@@ -264,10 +259,28 @@ export function lineOf(c: Pick<WarehouseContainerRecord, "number" | "masterJobId
 const cancelledOnMasterJob = (box: MasterJobBox | undefined): Set<string> => new Set((box?.houses ?? []).filter((h) => h.cancelled).map((h) => h.shipmentId));
 
 /**
- * The shipments on this export box's Master Job line that are not stuffed in it, for the close (notStuffedIssue);
- * null when none, for a box made by hand, or when the Master Job could not be read. `positions`: the records of
- * the line's shipments, the newest first.
+ * The shipments on this container's line of its Master Job, on its other lines, and what is known of each; null with no
+ * line to judge by (made by hand, the Master Job could not be read). `positions`: the records of the line's shipments,
+ * the newest first.
  */
+function lineShipments(c: Pick<WarehouseContainerRecord, "number" | "masterJobId">, boxes: ReadonlyMap<string, MasterJobBox> | undefined, positions: readonly GateMovementRow[]) {
+  const box = c.masterJobId ? boxes?.get(c.masterJobId) : undefined;
+  const line = lineOf(c, boxes);
+  if (!box || !line?.length) return null;
+  const others = box.containers.filter((l) => normalizeContainerNumber(l.containerNumber) !== normalizeContainerNumber(c.number)).flatMap((l) => l.shipmentIds);
+  const known = new Map((box.houses ?? []).map((h) => [h.shipmentId, { name: h.jobNumber ? `${h.jobNumber} (no position in the warehouse)` : "", cancelled: h.cancelled }]));
+  for (const id of line) {
+    const m = positions.find((p) => p.shipmentId === id);
+    if (m) known.set(id, { name: ref(m), cancelled: !!known.get(id)?.cancelled || cancelledHold(m.releaseGates) });
+  }
+  return { mczNumber: box.mczNumber, line, others, known };
+}
+
+/** The shipments of these houses. */
+const shipmentsIn = (links: readonly ContainerPositionRecord[], movements: ReadonlyMap<string, GateMovementRow>): Set<string> =>
+  new Set(links.map((l) => movements.get(l.movementId)?.shipmentId).filter((x): x is string => !!x));
+
+/** The shipments on this export box's Master Job line that are not stuffed in it, for the close (notStuffedIssue); null when none. */
 function notStuffedOf(
   c: Pick<WarehouseContainerRecord, "number" | "masterJobId">,
   links: readonly ContainerPositionRecord[],
@@ -275,17 +288,8 @@ function notStuffedOf(
   boxes: ReadonlyMap<string, MasterJobBox> | undefined,
   positions: readonly GateMovementRow[],
 ): string | null {
-  const box = c.masterJobId ? boxes?.get(c.masterJobId) : undefined;
-  const line = lineOf(c, boxes);
-  if (!box || !line?.length) return null;
-  const others = box.containers.filter((l) => normalizeContainerNumber(l.containerNumber) !== normalizeContainerNumber(c.number)).flatMap((l) => l.shipmentIds);
-  const stuffed = new Set(links.filter((l) => l.stuffedAt).map((l) => movements.get(l.movementId)?.shipmentId).filter((x): x is string => !!x));
-  const known = new Map((box.houses ?? []).map((h) => [h.shipmentId, { name: h.jobNumber ? `${h.jobNumber} (no position in the warehouse)` : "", cancelled: h.cancelled }]));
-  for (const id of line) {
-    const m = positions.find((p) => p.shipmentId === id);
-    if (m) known.set(id, { name: ref(m), cancelled: !!known.get(id)?.cancelled || cancelledHold(m.releaseGates) });
-  }
-  return notStuffedIssue(line, others, stuffed, known, box.mczNumber);
+  const l = lineShipments(c, boxes, positions);
+  return l && notStuffedIssue(l.line, l.others, shipmentsIn(links.filter((x) => x.stuffedAt), movements), l.known, l.mczNumber);
 }
 
 // Master Jobs are read 50 at a call and sailings 2,000 (the calls' own limits): a list longer than
@@ -323,7 +327,7 @@ export function containerItem(
     sailings?: Map<string, ContainerSailing>;
     /** The Master Jobs the containers were made from, by id; left out when Shipments could not be asked. */
     masterJobs?: Map<string, MasterJobBox>;
-    /** The records of the shipments on the open export boxes' Master Job lines, for the close (notStuffedOf). */
+    /** The records of the shipments on the boxes' Master Job lines (lineShipments). */
     linePositions?: GateMovementRow[];
   },
   now = new Date(),
@@ -437,6 +441,8 @@ export function containerItem(
           mczNumber,
         )
       : [];
+  // ... and what its line has that is not among its houses: not said while none is added yet to a box still expected.
+  const importLine = kind === "import" && (gateInAt || ctx.links.length) ? lineShipments(c, ctx.masterJobs, ctx.linePositions ?? []) : null;
   return {
     ...fields,
     // How the number stands as a container number (Owl Council 2, T14): a wrong check digit is shown, not refused.
@@ -458,6 +464,7 @@ export function containerItem(
     },
     gateOutIssues: kind === "export" ? [...exportGateOutIssues(vgm, stuffedFacts), ...bookingIssues.filter((x) => x.stuffed).map((x) => x.issue)] : [],
     sailingIssues: kind === "import" ? importIssues : bookingIssues.map((x) => x.issue),
+    missingFromLine: importLine ? missingFromLine(importLine.line, importLine.others, shipmentsIn(ctx.links, ctx.movements), importLine.known) : [],
     closeIssues: closedAt ? [] : [...bookingIssues.filter((x) => x.stuffed).map((x) => x.issue), ...(notStuffed ? [notStuffed] : [])],
     // The Co-Loading sailings its houses are booked on, each once (read-only, through the shipment).
     sailings: sailingsOfHouses(ctx.links.map((l) => ctx.movements.get(l.movementId)?.shipmentId ?? null), ctx.sailings),
@@ -526,7 +533,7 @@ class ContainerService {
       masterJobsFor(rows.filter((c) => !c.gateOutAt || opts.goneOutMasterJobs).map((c) => c.masterJobId).filter((x): x is string => !!x)),
     ]);
     const linePositions = await gateMovementRepository.listForShipments(
-      rows.filter((c) => containerKind(c.direction) === "export" && !c.closedAt && !c.gateOutAt).flatMap((c) => lineOf(c, masterJobs) ?? []),
+      rows.filter((c) => containerKind(c.direction) === "import" || (!c.closedAt && !c.gateOutAt)).flatMap((c) => lineOf(c, masterJobs) ?? []),
       companyId,
     );
     // The legacy one-position link shows only a live position (as before).
@@ -967,12 +974,16 @@ class ContainerService {
     const by = await userName(userId);
     const at = new Date().toISOString();
     try {
-      const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal: c.seal.trim() });
+      const { mczNumber, previous, onShipments } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal: c.seal.trim() });
+      // Its number was corrected since the last send: the seal comes off the line it was sent to by mistake.
+      const old = await this.sealOffOldNumbers(c, c.masterJobId);
+      const detail = [previous && previous !== c.seal.trim() ? `it held ${previous}` : "", ...old.done].filter(Boolean).join("; ");
       const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
-        { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}), ...(previous ? { previous } : {}) },
+        { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, container: normalizeContainerNumber(c.number), ...(detail ? { detail } : {}), ...(previous ? { previous } : {}), ...(onShipments.length ? { previousOnShipments: onShipments } : {}) },
       ]);
       // The close was voided while its seal was on the way: it comes off again.
-      return { notice: row && !row.closedAt ? await this.takeSealOff(id, companyId, userId) : "", reached: true };
+      if (row && !row.closedAt) return { notice: (await this.takeSealOff(id, companyId, userId)).problem, reached: true };
+      return { notice: old.left.map((todo) => `The seal was sent to the master job, but ${todo}.`).join(" "), reached: true };
     } catch (err) {
       const code = err instanceof APIError ? err.code : "";
       // A failed_precondition is Shipments' own sentence: the master job has no such container - add it there, then send again.
@@ -990,41 +1001,82 @@ class ContainerService {
   }
 
   /**
+   * The seals sent under the numbers this container had before (sealsUnderOldNumbers), off those lines of the Master Job,
+   * with what the office had there back: said in words (`done`), or what is to be done by hand (`left`). A line that holds
+   * another by now stays, and so does the Master Job when it has no such line any more.
+   */
+  private async sealOffOldNumbers(c: WarehouseContainerRecord, masterJobId: string): Promise<{ done: string[]; left: string[] }> {
+    const done: string[] = [];
+    const left: string[] = [];
+    for (const { number, seal, before } of sealsUnderOldNumbers(c.events, c.number)) {
+      try {
+        const { previous } = await shipments._internalMasterJobSealBack({ masterJobId, containerNumber: number, seal, takeOff: true, back: before });
+        if (previous === seal && before.seal !== seal) done.push(before.seal ? `${before.seal} is back on container ${number}, its number before` : `taken off container ${number}, its number before`);
+      } catch (err) {
+        log.warn(err, "a seal could not be taken off the container's old number on the master job", { containerId: c.id });
+        left.push(`${seal} may still be on container ${number}, its number before: ${before.seal ? `put ${before.seal} back there` : "clear it there"} by hand`);
+      }
+    }
+    return { done, left };
+  }
+
+  /**
    * The close was voided: the seal it gave its Master Job's container line (and so the houses on it) comes off there, as
    * the user; logged on the container. Shipments takes it off only while the line still holds exactly that seal - one typed
-   * there since stays, and so does one that was there before the warehouse sent the same (sealWasThere). Answers a notice
-   * when it could not be done, saying what to do. Nothing to take off when no seal was sent, or the box is closed again by now.
+   * there since stays. What the office had there before the close (officeSeals) is put back in its place, and stays as it is
+   * when it was the same seal (owner's decision, 30 Dec 2026). So it is on the lines of the numbers the container had before.
+   * Answers what became of it in words, as the Master Job answered (`done`), or that it could not be done and what to do
+   * (`problem`) - so also while the line of another number holds it. Neither when no seal was sent, or the box is closed again by now.
    */
-  private async takeSealOff(id: string, companyId: string, userId: string): Promise<string> {
+  private async takeSealOff(id: string, companyId: string, userId: string): Promise<{ done: string; problem: string }> {
     const c = await containerRepository.findById(id, companyId);
     const seal = c?.masterSealSent.trim();
-    if (!c?.masterJobId || !seal || c.closedAt || containerKind(c.direction) !== "export") return "";
+    if (!c?.masterJobId || !seal || c.closedAt || containerKind(c.direction) !== "export") return { done: "", problem: "" };
     const by = await userName(userId);
     const at = new Date().toISOString();
-    if (sealWasThere(c.events, seal)) {
-      const event: GateEvent = { kind: "sealTakenOff", label: `Seal ${seal} stays on the master job`, at, by, detail: "it was there before the close, which was voided" };
-      const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: "" }, [event], sql`${ct.closedAt} IS NULL`);
-      return row ? "" : await this.sealToMasterJob(id, companyId, userId);
-    }
+    const before = officeSeals(c.events);
+    // Closed again meanwhile: with the same seal, what was just taken off is that close's.
+    const closedAgain = async () => ({ done: "", problem: await this.sealToMasterJob(id, companyId, userId) });
+    const notTaken = async (why: string, todo: string) => {
+      await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotTakenOff", label: `Seal ${seal} not taken off the master job: ${why}`.slice(0, 300), at, by }]);
+      return { done: "", problem: `The seal ${seal} was not taken off the master job: ${why} — ${todo}.` };
+    };
+    const byHand =
+      before.seal === seal ? "it was there before the close, so it can stay" : before.seal ? `put ${before.seal} back on the master job's container line by hand` : "clear it on the master job's container line by hand";
     try {
-      const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal, takeOff: true });
-      const event: GateEvent =
-        previous === seal
-          ? { kind: "sealTakenOff", label: `Seal ${seal} taken off master job ${mczNumber}`, at, by, detail: "the close was voided" }
-          : { kind: "sealTakenOff", label: `Seal ${seal} is no longer on master job ${mczNumber}`, at, by, ...(previous ? { detail: `it holds ${previous}, which stays` } : {}) };
+      const back = before.seal || before.onShipments.length ? { back: before } : {};
+      const { mczNumber, previous, onShipments } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal, takeOff: true, ...back });
+      const old = await this.sealOffOldNumbers(c, c.masterJobId);
+      if (old.left.length) return await notTaken("the master job could not be reached for the container's number before", old.left.join("; "));
+      // Not on this container's line: its number was changed since on the master job, and the seal may be there under the other one.
+      const other = previous === seal || old.done.length ? null : sealUnderOtherNumber((await masterJobsFor([c.masterJobId]))?.get(c.masterJobId)?.containers ?? [], c.number, seal);
+      if (other) return await notTaken(`it is there under container ${other}`, byHand);
+      const theirs = onShipments.filter((s) => s.seal).length;
+      const own = [theirs === 0 ? "" : theirs === 1 ? "one shipment has its own seal back" : `${theirs} shipments have their own seals back`, ...old.done].filter(Boolean).join("; ");
+      const [label, detail] =
+        previous !== seal
+          ? old.done.length
+            ? [`Seal ${seal} taken off master job ${mczNumber}`, old.done.join("; ")]
+            : previous
+            ? [`Seal ${seal} is no longer on master job ${mczNumber}`, `it holds ${previous}, which stays`]
+            : [`Seal ${seal} is not on container ${c.number} of master job ${mczNumber}`, ""]
+          : before.seal === seal
+            ? [`Seal ${seal} stays on master job ${mczNumber}`, ["it was there before the close, which was voided", own].filter(Boolean).join("; ")]
+            : before.seal
+              ? [`Seal ${seal} taken off master job ${mczNumber}`, [`${before.seal}, there before the close, is back`, own].filter(Boolean).join("; ")]
+              : [`Seal ${seal} taken off master job ${mczNumber}`, ["the close was voided", own].filter(Boolean).join("; ")];
+      const event: GateEvent = { kind: "sealTakenOff", label, at, by, ...(detail ? { detail } : {}) };
       const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: "" }, [event], sql`${ct.closedAt} IS NULL`);
-      // Closed again meanwhile: with the same seal, what was just taken off is that close's.
-      return row ? "" : await this.sealToMasterJob(id, companyId, userId);
+      return row ? { done: `${label}${detail ? `: ${detail}` : ""}.`, problem: "" } : await closedAgain();
     } catch (err) {
       const code = err instanceof APIError ? err.code : "";
       const refusal = new Map<string, [why: string, todo: string]>([
-        ["failed_precondition", [err instanceof APIError ? err.message : "", "clear it on the master job's container line by hand"]],
+        ["failed_precondition", [err instanceof APIError ? err.message : "", byHand]],
         ["not_found", ["the master job is not found (it may have been deleted)", "clear it on the houses' shipments by hand"]],
       ]);
-      const [why, todo] = refusal.get(code) ?? ["the master job could not be reached", "clear it on the master job's container line by hand"];
+      const [why, todo] = refusal.get(code) ?? ["the master job could not be reached", byHand];
       log.warn(err, "the seal of a voided close could not be taken off the master job", { containerId: id });
-      await containerRepository.conditionalUpdate(db, id, companyId, {}, [{ kind: "sealNotTakenOff", label: `Seal ${seal} not taken off the master job: ${why}`.slice(0, 300), at, by }]);
-      return `The seal ${seal} was not taken off the master job: ${why} — ${todo}.`;
+      return await notTaken(why, todo);
     }
   }
 
@@ -1115,9 +1167,10 @@ class ContainerService {
   /**
    * "VGM sent" for an export container (C13 / W7): the gross weight is worked out here - the stuffed
    * houses' re-weighs (the gate record's weight for one not re-weighed) with the dunnage and the
-   * tare - never typed. A tare or dunnage given is saved with it. Sent again after a change.
+   * tare - never typed. A tare or dunnage given is saved with it. Sent again after a change. One sent
+   * since the page was read (`expectedSentAt`) is shown, not overwritten.
    */
-  async sendVgm(id: string, companyId: string, userId: string, input: { tareKg?: number | null; dunnageKg?: number | null }): Promise<WarehouseContainerItem> {
+  async sendVgm(id: string, companyId: string, userId: string, input: { tareKg?: number | null; dunnageKg?: number | null; expectedSentAt?: string }): Promise<WarehouseContainerItem> {
     const kg = (v: number | null | undefined, max: number, label: string) => {
       if (v === undefined || v === null) return undefined;
       if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > max) throw APIError.invalidArgument(`${label} must be a weight from 0 to ${max.toLocaleString("en-GB")} kg`);
@@ -1129,6 +1182,8 @@ class ContainerService {
     const at = new Date();
     await db.transaction(async (tx) => {
       const c = await this.lockContainer(tx, id, companyId);
+      const stale = staleVgmRefusal(c, input.expectedSentAt);
+      if (stale) throw APIError.aborted(stale);
       const links = await containerPositionRepository.listForContainers([id], companyId, tx);
       const stuffed = await gateMovementRepository.findByIdsAny(links.filter((l) => l.stuffedAt).map((l) => l.movementId), companyId);
       const reweighs = await reweighRepository.listForMovements(stuffed.map((m) => m.id), companyId);
@@ -1723,8 +1778,11 @@ class ContainerService {
     });
     // The days go back at once; what fails is retried by the outbox and shown on the records.
     if (takesBack.size) await deliverDue({ shipmentIds: [...takesBack] }).catch(() => undefined);
-    // The seal of a voided close comes off its Master Job, as the close put it there.
-    if (kind === "close") notice = await this.takeSealOff(id, companyId, userId);
+    // The seal of a voided close comes off its Master Job, as the close put it there: said either way.
+    if (kind === "close") {
+      const { done, problem } = await this.takeSealOff(id, companyId, userId);
+      notice = problem || done;
+    }
     return { container: await this.detail(id, companyId), notice };
   }
 

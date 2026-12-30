@@ -92,6 +92,16 @@ describe("the Co-Loading screens' wiring", () => {
 // component tests, so what is left here is only each screen's call of the helper a past finding was about: a screen
 // that worked the rule out by itself again would not be caught otherwise.
 describe("the Co-Loading screens call the helpers their rules live in", () => {
+  it("hold a sailing's half-typed date back in both windows (MJ31-3874)", () => {
+    for (const file of ["CreateSailingModal.tsx", "EditSailingModal.tsx"]) {
+      const modal = source(file);
+      expect(modal).not.toContain('type="date"');
+      expect(modal).toMatch(/disabled=\{countProblem !== null \|\| cutoffProblem !== null \|\| departureProblem !== null/);
+      expect(modal).toContain("countProblem || cutoffProblem || departureProblem) return;");
+    }
+    expect(source("SailingDayInput.tsx")).toContain("onBlur={(e) => onHalf(e.target.validity.badInput)}");
+  });
+
   it("a refresh that fails keeps what was read, said by the one shared line", () => {
     for (const name of ["SailingsBoard", "CoLoadingOverview", "CoLoadingServicePage", "CoLoadingSailings", "ServiceTrendCard", "ServiceMonthsCard", "ServiceFillersCard", "SailingLogTab"]) {
       expect(source(`${name}.tsx`), name).toMatch(/\{refreshFailed && /);
@@ -247,10 +257,21 @@ describe("the low faults of the system-31 run: dialogs, board and cards", () => 
       expect(source(file), file).toMatch(/<Button onClick=\{ask\.close\} disabled=\{saving\}>/);
     }
     const edit = source("EditSailingModal.tsx");
-    expect(edit).toMatch(/useAskToDiscard\(\{ saving: busy, unsaved: !same, onClose \}\)/);
+    expect(edit).toMatch(/useAskToDiscard\(\{ saving: busy, unsaved, onClose \}\)/);
     expect(edit).toMatch(/onClose=\{ask\.close\}/);
     expect(tellCustomer).toMatch(/useAskToDiscard\(\{ saving: tellCustomer\.isPending, unsaved: typed \|\| !!note\.trim\(\), onClose \}\)/);
     expect(tellCustomer).toMatch(/onClose=\{ask\.close\}/);
+  });
+
+  it("a day typed in part counts as typed: the dialog asks before it closes, and a list read again does not empty it", () => {
+    const [create, edit] = [source("CreateSailingModal.tsx"), source("EditSailingModal.tsx")];
+    expect(create).toMatch(/const typed = isEdited\(edited\) \|\| !!cutoffProblem \|\| !!departureProblem;/);
+    expect(create).toMatch(/unsaved: typed,/);
+    expect(create).toMatch(/if \(open && !saving && !typed\) fillIn\(\);/);
+    expect(edit).toMatch(/const unsaved = !same \|\| !!cutoffProblem \|\| !!departureProblem;/);
+    expect(edit).toMatch(/maskClosable=\{!unsaved\}/);
+    // Esc pressed in the field itself never leaves it first.
+    expect(source("SailingDayInput.tsx")).toMatch(/e\.key !== "Escape" \|\| half \|\| !e\.currentTarget\.validity\.badInput\) return;\s+e\.stopPropagation\(\);\s+onHalf\(true\);/);
   });
 
   it("Tell the customer asks before another kind or language writes over a typed message (CO31-2739)", () => {

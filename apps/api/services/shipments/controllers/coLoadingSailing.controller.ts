@@ -1,4 +1,4 @@
-import { api } from "encore.dev/api";
+import { api, type Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
@@ -533,11 +533,11 @@ export const coLoadingSailingMasterJobSet = api(
 );
 
 // Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules. One marked Short-shipped is refused
-// without `shortShippedConfirmed`.
+// without `shortShippedConfirmed`; `masterJobId`, the one the card showed: with another one by now nothing is put on (aborted).
 export const coLoadingSailingMasterJobShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/master-job/shipments" },
-  async ({ id, shipmentIds, shortShippedConfirmed }: { id: string; shipmentIds: string[] & MaxLen<200>; shortShippedConfirmed?: boolean }): Promise<SailingMasterJob> => {
-    return coLoadingMasterJobService.putOn(id, shipmentIds, getAuthData()!, shortShippedConfirmed === true);
+  async ({ id, shipmentIds, shortShippedConfirmed, masterJobId }: { id: string; shipmentIds: string[] & MaxLen<200>; shortShippedConfirmed?: boolean; masterJobId?: string }): Promise<SailingMasterJob> => {
+    return coLoadingMasterJobService.putOn(id, shipmentIds, getAuthData()!, shortShippedConfirmed === true, masterJobId);
   },
 );
 
@@ -556,10 +556,11 @@ export const coLoadingSailingMasterJobFacts = api(
   },
 );
 
-// Takes the Master Job off the sailing; the Master Job and its shipments stay as they are.
+// Takes the Master Job off the sailing; the Master Job and its shipments stay as they are. `masterJobId`, the one the card
+// showed: another one by now stays (aborted).
 export const coLoadingSailingMasterJobUnlink = api(
   { expose: true, auth: true, method: "DELETE", path: "/co-loading/sailings/:id/master-job" },
-  async ({ id }: { id: string }): Promise<SailingMasterJob> => {
-    return coLoadingMasterJobService.unlink(id, getAuthData()!);
+  async ({ id, masterJobId }: { id: string; masterJobId?: Query<string> }): Promise<SailingMasterJob> => {
+    return coLoadingMasterJobService.unlink(id, getAuthData()!, masterJobId);
   },
 );

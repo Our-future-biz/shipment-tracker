@@ -50,6 +50,16 @@ describe("what is said once the containers are saved", () => {
     expect(containersSavedText([line(A, "", ["h1"]), line(B)])).toBe(`Containers saved and copied to the shipments. Not copied: no shipment is picked for ${B}`);
     expect(containersSavedText([])).toBe("Containers saved");
   });
+
+  // MJ31 fault 2: "copied to the shipments" was said of a container the shipment no longer has.
+  it("names the ones deleted on their shipment, and says copied only while one got something", () => {
+    const deleted = { containerNumber: A, shipmentId: "h1", jobNumber: "CZ1", removed: true, changes: [] };
+    expect(containersSavedText([line(A, "", ["h1"])], [deleted])).toBe(`Containers saved. Not copied: ${A} was deleted on CZ1`);
+    expect(containersSavedText([line(A, "", ["h1", "h2"])], [deleted])).toBe(`Containers saved and copied to the shipments. Not copied: ${A} was deleted on CZ1`);
+    expect(containersSavedText([line(A, "", ["h1"]), line(B)], [deleted])).toBe(`Containers saved. Not copied: no shipment is picked for ${B}; ${A} was deleted on CZ1`);
+    // Only another seal there: it was copied.
+    expect(containersSavedText([line(A, "", ["h1"])], [{ ...deleted, removed: false }])).toBe("Containers saved and copied to the shipments");
+  });
 });
 
 describe("the containers read again while somebody edits them", () => {

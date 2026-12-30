@@ -4,7 +4,7 @@ import { getTableColumns } from "drizzle-orm";
 // The writes of a master job's cost lines, down to the statements Postgres gets (a real query builder over a stand-in
 // connection that answers the lines read with the ones given, a line written with `written`, and an invoice decided
 // with `decided`).
-const fake = vi.hoisted(() => ({ sent: [] as { sql: string; params: unknown[] }[], lines: [] as unknown[][], written: [] as unknown[][], decided: [] as unknown[][] }));
+const fake = vi.hoisted(() => ({ sent: [] as { sql: string; params: unknown[] }[], lines: [] as unknown[][], written: [] as unknown[][], stored: [] as unknown[][], decided: [] as unknown[][] }));
 vi.mock("../../db/db", async () => {
   const { drizzle } = await import("drizzle-orm/node-postgres");
   const connection = {
@@ -15,6 +15,8 @@ vi.mock("../../db/db", async () => {
         ? fake.lines
         : sql.startsWith("select coalesce(max(")
           ? [[fake.lines.length]]
+          : sql.startsWith('select "id", "created_at"')
+          ? fake.stored
           : /^(update|insert into) "master_job_cost".* returning /.test(sql)
           ? fake.written
           : sql.startsWith('update "supplier_invoice"')
@@ -52,6 +54,7 @@ beforeEach(() => {
   fake.sent.length = 0;
   fake.lines = [["a", 0], ["b", 1], ["c", 2]];
   fake.written = [rowOf(masterJobCostTable, { id: "new", masterJobId: MASTER, companyId: COMPANY })];
+  fake.stored = [rowOf(masterJobCostTable, { id: "a", masterJobId: MASTER, companyId: COMPANY, realAmount: "450.00" })];
   fake.decided = [rowOf(supplierInvoiceTable, { id: INVOICE, companyId: COMPANY, status: "booked", version: 4 })];
 });
 
@@ -78,6 +81,33 @@ describe("a copy of a line (fault 121)", () => {
     await expect(repo.createAfter(COMPANY, MASTER, { category: "ocean_freight" }, "gone")).resolves.toBeNull();
     expect(statements("update")).toEqual([]);
     expect(statements("insert")).toEqual([]);
+  });
+
+  it("is worked out from the line as it is stored, read after the master job's lock (fault 44)", async () => {
+    await repo.createAfter(COMPANY, MASTER, (line) => ({ category: "ocean_freight", realAmount: line.realAmount }), "a");
+    expect(steps().slice(0, 4)).toEqual(["begin", "lock master-job-costs", 'select "id",', 'select "id",']);
+    expect(statements("insert")[0]!.params).toEqual(expect.arrayContaining(["ocean_freight", "450.00", 1]));
+  });
+
+  it("is rolled back with the lines it moved when its id is there already (fault 45)", async () => {
+    fake.written = [];
+    await expect(repo.createAfter(COMPANY, MASTER, { id: "copy" }, "a")).resolves.toBeNull();
+    expect(statements("insert")[0]!.sql).toContain('on conflict ("id") do nothing');
+    expect(steps().at(-1)).toBe("rollback");
+    await expect(repo.create(COMPANY, MASTER, { id: "copy" })).resolves.toBeNull();
+    expect(steps().at(-1)).toBe("rollback");
+  });
+});
+
+describe("a line deleted from a screen (fault 5)", () => {
+  it("goes only while it still has what the screen showed, with what comes before it in the same transaction", async () => {
+    const before = vi.fn(async () => undefined);
+    await expect(repo.softDelete("a", COMPANY, MASTER, { realAmount: "1200.00" }, before)).resolves.toBe(true);
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(statements("update")[0]!.sql).toMatch(/"deleted_at" = \$\d+ where .*"company_id" = \$\d+.*"real_amount" = \$\d+/);
+    fake.written = [];
+    await expect(repo.softDelete("a", COMPANY, MASTER, { realAmount: "1200.00" }, before)).resolves.toBe(false);
+    expect(steps().at(-1)).toBe("rollback");
   });
 });
 

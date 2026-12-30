@@ -84,10 +84,12 @@ describe("a master job as a warehouse box", () => {
 });
 
 describe("the seal sent back", () => {
+  const HOUSE = "00000000-0000-4000-8000-0000000000a9";
+
   it("goes onto the master job's line of that container alone, whatever else is saved meanwhile", async () => {
-    vi.mocked(masterJobService.setContainerSeal).mockResolvedValue({ previous: "" });
+    vi.mocked(masterJobService.setContainerSeal).mockResolvedValue({ previous: "", onShipments: [{ shipmentId: HOUSE, seal: "OWN" }] });
     const res = await masterJobBoxService.sealBack(COMPANY, USER, MJ, "mscu 611 902-7", " CZ0084412 ");
-    expect(res).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "" });
+    expect(res).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "", onShipments: [{ shipmentId: HOUSE, seal: "OWN" }] });
     expect(masterJobService.setContainerSeal).toHaveBeenCalledWith(MJ, COMPANY, "MSCU6119027", "CZ0084412", USER);
   });
 
@@ -101,11 +103,12 @@ describe("the seal sent back", () => {
   });
 
   it("comes off again when the close is voided, answering what the line held", async () => {
-    vi.mocked(masterJobService.clearContainerSeal).mockResolvedValueOnce("CZ0084412").mockResolvedValueOnce("");
-    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "mscu 611 902-7", " CZ0084412 ")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "CZ0084412" });
-    expect(masterJobService.clearContainerSeal).toHaveBeenCalledWith(MJ, COMPANY, "MSCU6119027", "CZ0084412", USER);
+    vi.mocked(masterJobService.clearContainerSeal).mockResolvedValueOnce({ previous: "CZ0084412", onShipments: [{ shipmentId: HOUSE, seal: "OWN" }] }).mockResolvedValueOnce({ previous: "", onShipments: [] });
+    const back = { seal: "OFFICE", onShipments: [{ shipmentId: HOUSE, seal: "OWN" }] };
+    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "mscu 611 902-7", " CZ0084412 ", back)).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "CZ0084412", onShipments: [{ shipmentId: HOUSE, seal: "OWN" }] });
+    expect(masterJobService.clearContainerSeal).toHaveBeenCalledWith(MJ, COMPANY, "MSCU6119027", "CZ0084412", USER, back);
     // Asked again: nothing to take off, and no refusal.
-    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "MSCU6119027", "CZ0084412")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "" });
+    expect(await masterJobBoxService.sealOff(COMPANY, USER, MJ, "MSCU6119027", "CZ0084412")).toEqual({ mczNumber: "MCZCONSOL00000030", previous: "", onShipments: [] });
     vi.mocked(masterJobRepository.getByIdForCompany).mockResolvedValue(null as never);
     await expect(masterJobBoxService.sealOff(COMPANY, USER, MJ, "MSCU6119027", "CZ0084412")).rejects.toMatchObject({ code: "not_found" });
   });

@@ -1,4 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
+import { isDeliveryDated } from "@/lib/deliveryDated";
 
 // What the master job's downloads of its linked shipments' documents say once the ZIP was asked for
 // ("Download House BLs", "Download all commercial paperwork"): what came down, which shipments
@@ -32,11 +33,12 @@ export interface HouseDocsDownload {
 
 /**
  * By air the houses' transport documents are their Air Waybills (filed as "Bill of Lading": there is
- * no AWB type), by road their CMRs (filed as "CMR / POD"), else their Bills of Lading.
+ * no AWB type), by road their CMRs (filed as "CMR / POD"), else their Bills of Lading - so too by air
+ * on a Domestic master job, whose shipments name no Air Waybill (_lib/masterJobWords masterJobNamesOf).
  */
-export function houseDocsDownload(freightMode: string | null | undefined): HouseDocsDownload {
+export function houseDocsDownload(freightMode: string | null | undefined, tradeDirection = ""): HouseDocsDownload {
   const mode = (freightMode ?? "").trim();
-  if (/^air/i.test(mode)) {
+  if (/^air/i.test(mode) && !isDeliveryDated({ tradeDirection })) {
     return { label: "Download House AWBs", hint: "The Air Waybills of every linked shipment (filed as Bill of Lading), in one ZIP", words: HOUSE_AWB_WORDS };
   }
   if (/^road/i.test(mode)) {

@@ -3,7 +3,7 @@
 import { CopyButton } from "@/components/CopyButton";
 import { formatDate } from "@/lib/date";
 import { isCancelled, loadTypeLabel } from "@/lib/enums";
-import { masterJobModeOf } from "../_lib/masterJobWords";
+import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 import { modeLabel } from "@/app/shipments/[jobNumber]/freightModeFields";
 import { EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import type { MasterJobItem, MasterJobShipmentItem } from "@/hooks/useMasterJobs";
@@ -53,8 +53,8 @@ const CHIP = `${REF} truncate text-[12px] font-bold px-2 py-0.5 rounded-md bg-in
 
 export function MasterJobFacts({ masterJob: mj, shipments, onJump = jumpTo }: MasterJobFactsProps) {
   // In the words of the master job's mode, as MBL Details has them: an air master job's MAWB,
-  // airline and airports (mock test S21-044).
-  const label = (key: string, sea: string) => modeLabel(key, sea, masterJobModeOf(mj));
+  // airline and airports (mock test S21-044), a Domestic one as its shipments.
+  const label = (key: string, sea: string) => modeLabel(key, sea, masterJobNamesOf(mj));
   return (
     // The shipment header's columns (ShipmentFacts), so Port of Loading, ETD, Port of Discharge and ETA stay where they are
     // when you go from a house to its master job.

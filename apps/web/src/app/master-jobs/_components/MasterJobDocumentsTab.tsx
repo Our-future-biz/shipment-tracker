@@ -12,10 +12,12 @@ import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useMasterJobDocuments, type MasterJobDocumentItem } from "@/hooks/useMasterJobDocuments";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
+import { askWhileWriting } from "@/hooks/useAskWhileSaving";
 import { EMPTY_FILE, base64ToBlob, fileToBase64, notAddedMessage, saveBlob, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
+import { fileOnce, fileOrFind, WriteUnclearError } from "@/lib/fileOnce";
 import { foldIncludes } from "@/lib/fold";
 import { COMMERCIAL_PAPERWORK_WORDS, docsDownloadNotice, houseDocsDownload, type DocsDownloadWords } from "../_lib/shipmentDocsDownload";
-import { masterJobModeOf } from "../_lib/masterJobWords";
+import { masterJobNamesOf } from "../_lib/masterJobWords";
 import { formatDate } from "@/lib/date";
 import { DOCUMENT_GROUPS, DOCUMENT_TYPES, documentGroupOf, documentTypeLabel, guessDocumentType } from "@/lib/documentTypes";
 import { ExtBadge, docPlural, formatFileSize } from "@/app/shipments/[jobNumber]/tabs/docsShared";
@@ -52,7 +54,12 @@ interface PendingFile {
   guessed: boolean;
   /** "added": saved and in the Documents list, its line kept in the box until none is left to do. */
   status: "waiting" | "saving" | "added";
+  /** The files listed before it was first sent, once nobody can say whether it was saved: adding it again looks for it among the others. */
+  listedBefore?: ReadonlySet<string>;
 }
+
+/** Tells one save's question on closing the page from another's (askWhileWriting). */
+let saves = 0;
 
 /** The box's lines, none at all once every one of them is added. */
 const clearedWhenDone = (list: PendingFile[]) => (list.every((p) => p.status === "added") ? [] : list);
@@ -72,6 +79,8 @@ interface ShipmentDocsDownloadButtonProps {
  */
 function ShipmentDocsDownloadButton({ label, hint, words, load }: ShipmentDocsDownloadButtonProps) {
   const toast = useToast();
+  // The second click of a double click comes before the button is drawn disabled (MJ31-2880).
+  const busy = useRef(false);
   const download = useMutation({
     mutationFn: load,
     onSuccess: (res) => {
@@ -82,10 +91,18 @@ function ShipmentDocsDownloadButton({ label, hint, words, load }: ShipmentDocsDo
       else toast.warning(notice.text);
     },
     onError: (e) => toast.error(`Could not ${label.charAt(0).toLowerCase()}${label.slice(1)}: ${apiErrorMessage(e)}`),
+    onSettled: () => {
+      busy.current = false;
+    },
   });
+  const start = () => {
+    if (busy.current) return;
+    busy.current = true;
+    download.mutate();
+  };
   return (
     <Tooltip title={hint}>
-      <button type="button" onClick={() => download.mutate()} disabled={download.isPending} className={`${BTN_BAR} gap-1.5`}>
+      <button type="button" onClick={start} disabled={download.isPending} className={`${BTN_BAR} gap-1.5`}>
         {download.isPending ? <LoadingOutlined aria-hidden /> : <DownloadOutlined aria-hidden />}
         {label}
       </button>
@@ -102,13 +119,17 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
   // Until the list is read nobody knows how many files there are: no "0 files" then, nor beside "Could not load".
   const listRead = !isLoading && !isLoadingError;
   // With no Freight Mode of its own, by its shipments' one: air houses give AWBs, not B/Ls (n31).
-  const houseDocs = houseDocsDownload(masterJobModeOf(masterJob));
+  const names = masterJobNamesOf(masterJob);
+  const houseDocs = houseDocsDownload(names.freightMode, names.tradeDirection);
   const [search, setSearch] = useState("");
 
   // Files get their type BEFORE they are uploaded, so nothing reaches the list unfiled.
   const [pending, setPending] = useState<PendingFile[]>([]);
-  // The box lives in this tab only: files in it not added yet, or on their way, are not left without a question.
-  useUnsavedGuard(pending.some((p) => p.status !== "added"), "master-job-documents");
+  // The box lives in this tab only: files waiting in it are not left without a question. Those on their way are
+  // saved whatever page is opened, so only closing the app asks then (askWhileWriting in saveLines).
+  useUnsavedGuard(pending.some((p) => p.status === "waiting"), "master-job-documents");
+  /** The files the box's own lines are: none of them is another line's. */
+  const addedIds = useRef(new Set<string>());
   const nextPendingId = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -137,41 +158,53 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
   // Saves the given lines one after another: Add to list on one line, or Add to list all.
   const saveLines = async (lines: PendingFile[]) => {
     if (lines.length === 0 || lines.some((p) => !p.type)) return;
-    const setStatus = (id: number, status: PendingFile["status"]) =>
-      setPending((list) => list.map((x) => (x.id === id ? { ...x, status } : x)));
+    const change = (id: number, to: Partial<PendingFile>) => setPending((list) => list.map((x) => (x.id === id ? { ...x, ...to } : x)));
     const ids = new Set(lines.map((p) => p.id));
     setPending((list) => list.map((x) => (ids.has(x.id) ? { ...x, status: "saving" } : x)));
+    const stopAsking = askWhileWriting(`master-job-documents-${++saves}`);
     const failed: { name: string; reason: string }[] = [];
+    const unclear: { name: string; reason: string }[] = [];
     for (const p of lines) {
       const tooLarge = tooLargeToSend(p.file);
       if (tooLarge) {
         failed.push({ name: p.name, reason: tooLarge });
-        setStatus(p.id, "waiting");
+        change(p.id, { status: "waiting" });
         continue;
       }
+      // A file listed before is not this one, however alike: the same file may be added twice on purpose.
+      const listedBefore = p.listedBefore ?? new Set(documents.map((d) => d.id));
       try {
         const contentBase64 = await fileToBase64(p.file);
-        await api.shipments.masterJobDocumentCreate(masterJob.id, {
-          fileName: p.name,
-          fileType: p.file.type || "application/octet-stream",
-          contentBase64,
-          documentType: p.type,
-        });
-        setStatus(p.id, "added");
+        const doc = { name: p.name, size: p.size, documentType: p.type, base64: contentBase64 };
+        const steps = {
+          list: async () => (await api.shipments.masterJobDocumentList(masterJob.id)).documents.filter((d) => !listedBefore.has(d.id) && !addedIds.current.has(d.id)),
+          create: async () =>
+            (await api.shipments.masterJobDocumentCreate(masterJob.id, { fileName: p.name, fileType: p.file.type || "application/octet-stream", contentBase64, documentType: p.type })).document,
+        };
+        const saved = p.listedBefore ? (await fileOnce(doc, steps)).document : await fileOrFind(doc, steps);
+        addedIds.current.add(saved.id);
+        change(p.id, { status: "added" });
       } catch (err) {
         // The real reason (size limit, network, server), not a generic failure.
         console.error("Master job document upload failed", p.name, err);
-        failed.push({ name: p.name, reason: apiErrorMessage(err) });
         // Back to waiting, so the user can try again without picking the file again.
-        setStatus(p.id, "waiting");
+        if (err instanceof WriteUnclearError) {
+          unclear.push({ name: p.name, reason: err.message });
+          change(p.id, { status: "waiting", listedBefore });
+        } else {
+          failed.push({ name: p.name, reason: apiErrorMessage(err) });
+          change(p.id, { status: "waiting" });
+        }
       }
     }
+    stopAsking();
     // The list first, so a file is never out of both the box and the list.
     await refresh();
     setPending(clearedWhenDone);
 
     if (failed.length > 0) toast.error(notAddedMessage(failed));
-    else toast.success(lines.length === 1 ? "Document added" : `${lines.length} documents added`);
+    for (const { name, reason } of unclear) toast.warning(`${name}: ${reason}. Look in the list in a moment before you add it again`);
+    if (failed.length === 0 && unclear.length === 0) toast.success(lines.length === 1 ? "Document added" : `${lines.length} documents added`);
   };
 
   // Whatever the accents, and however they are kept: a Mac's file names hold each apart from its letter.

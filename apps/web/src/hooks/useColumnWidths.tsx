@@ -124,13 +124,15 @@ export function resizableColumns<T>(columns: ColumnsType<T>, sizing: ColumnSizin
     const ownHeader = col.onHeaderCell;
     const ownCell = col.onCell;
     const ownRender = col.render;
-    const fade = (content: ReactNode) => <FadeText plainFull>{content}</FadeText>;
+    const fade = (content: ReactNode, className?: string) => <FadeText plainFull className={className}>{content}</FadeText>;
     return {
       ...col,
       width: width ?? col.width,
       // Only a held column can be narrower than its text (in a table as wide as its content).
       ...(held && !fixedLayout && {
-        title: typeof col.title === "function" ? col.title : fade(col.title),
+        // The title asks for no width of its own and takes what there is: antd draws it once more in the row it measures
+        // the columns by, with no width held, and the column stopped at its title (MJ31-0278).
+        title: typeof col.title === "function" ? col.title : fade(col.title, "w-0 !min-w-full"),
         render: (value: unknown, record: T, index: number) => fade((ownRender ? ownRender(value, record, index) : value) as ReactNode),
       }),
       onHeaderCell: (column) => {

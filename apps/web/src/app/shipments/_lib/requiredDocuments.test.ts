@@ -10,6 +10,16 @@ describe("the documents a shipment is expected to have", () => {
     expect(requiredDocumentTypes({ ...sea, freightMode: "" })).toEqual(SEA);
   });
 
+  // MJ31 fault 7: the Master B/L has a type of its own, and what a shipment has to have stays as it was.
+  it("by sea have the Master B/L for their bill only while they have no House B/L number", () => {
+    const has = (...types: string[]) => new Set(types);
+    const MASTER = SEA.map((t) => (t === "Bill of Lading" ? "Master Bill of Lading" : t));
+    expect(requiredDocumentTypes(sea, has("Master Bill of Lading"))).toEqual(MASTER);
+    expect(requiredDocumentTypes(sea, has("Invoice"))).toEqual(SEA);
+    expect(requiredDocumentTypes(sea, has("Master Bill of Lading", "Bill of Lading"))).toEqual(SEA);
+    expect(requiredDocumentTypes({ ...sea, houseBolNumber: "HBL1" }, has("Master Bill of Lading"))).toEqual(SEA);
+  });
+
   it("by air and rail have no Bill of Lading, booking confirmation or CMR / POD", () => {
     for (const freightMode of ["Air Freight", "Rail Freight"]) {
       for (const tradeDirection of ["Import", "Export"]) expect(requiredDocumentTypes({ ...sea, freightMode, tradeDirection })).toEqual(["Invoice", "Packing list", "Customs document"]);

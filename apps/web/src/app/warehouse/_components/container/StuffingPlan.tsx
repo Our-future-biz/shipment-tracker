@@ -9,7 +9,7 @@ import type { useWarehouseContainer, WarehouseContainer, ContainerHouse } from "
 import { useToast } from "@/lib/toast";
 import { formatDate, formatDateTime } from "@/lib/date";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { candidateCancelled, countedHouses, dropHouse, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, moveHouse, offeredPicks, overFill, planCandidates, planTotals, tickNewMatches } from "@/app/warehouse/_lib/containerPlan";
+import { candidateCancelled, countedHouses, dropHouse, HOUSE_MATCH_LABEL, HOUSE_MATCH_TONE, houseMatch, housePapers, matchedFirst, matchingText, moveHouse, offeredPicks, overFill, planCandidates, planTotals, positionsUnknown, tickNewMatches } from "@/app/warehouse/_lib/containerPlan";
 import { issueSentence } from "@/app/warehouse/_lib/containerSeam";
 import { stageLabel, stageTone } from "@/app/warehouse/_lib/lifecycle";
 import { Badge, errorMessage, nf } from "@/app/warehouse/gate-log/_lib/gate";
@@ -19,6 +19,7 @@ import { FillBar } from "./FillBar";
 import { EMPTY, ICON_BTN, LINK, REF, TD, TH } from "@/styles/ui";
 import { DangerousMark } from "./DangerousMark";
 import { CancelledConfirm } from "./CancelledConfirm";
+import { PositionsUnread } from "./PositionsUnread";
 
 // The stuffing plan of an export container: which inbound positions go in, in order, with their
 // pieces / weight / volume against the capacity of the container type (over capacity is a warning).
@@ -33,7 +34,8 @@ const ROW = "[&:last-child>td]:border-b-0";
 
 export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
   const toast = useToast();
-  const { movements } = useGateLog();
+  const log = useGateLog({ fresh: true });
+  const { movements } = log;
   const [picked, setPicked] = useState<string[]>([]);
   const [dragging, setDragging] = useState<string | null>(null);
   const closed = !!c.closedAt || !!c.gateOutAt;
@@ -87,11 +89,14 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
       .mutateAsync({ movementId: h.movementId, stuffed })
       .then((res) => (res.outcome === "done" ? toast.success(`${h.positionRef || h.gateRef} ${stuffed ? "stuffed" : "taken back out"}`) : toast.info(res.notice)))
       .catch((e) => toast.error(errorMessage(e, "Failed to change the house")));
-  const removeHouse = (h: ContainerHouse) =>
-    api.removePosition
+  const removeHouse = (h: ContainerHouse) => {
+    // Back on the list it is not ticked by itself: the person took it out, whether this page ever listed it before or not.
+    setSeen((all) => (all.includes(h.movementId) ? all : [...all, h.movementId]));
+    return api.removePosition
       .mutateAsync(h.movementId)
       .then(() => toast.success(`${h.positionRef || h.gateRef} taken out of the plan`))
       .catch((e) => toast.error(errorMessage(e, "Failed to take the house out")));
+  };
 
   const stuffedCount = c.positions.filter((h) => h.stuffedAt).length;
 
@@ -236,16 +241,17 @@ export function StuffingPlan({ c, api }: { c: WarehouseContainer; api: Api }) {
       </Card>
 
       {!closed && (
-        <Card title="Add positions in the warehouse" extra={`${candidates.length} available`} bodyClassName="p-0">
+        <Card title="Add positions in the warehouse" extra={positionsUnknown(log, !candidates.length) ? undefined : `${candidates.length} available`} bodyClassName="p-0">
           <p className="m-0 px-4 pt-3 text-[11px] text-slate-500">
             Inbound positions received in the warehouse, not on hold and not in another container — by Port of Discharge, then ETD.
-            {matching.length > 0 ? ` ${matching.length} on the master job's line or booked under this container number come first and are ticked.` : ""}
+            {matching.length > 0 ? ` ${matchingText(matching, picked)}` : ""}
             {candidates.some((m) => houseMatch(c, m) === "mbl") ? " One with only the same Master B/L is listed with them, not ticked: that Master B/L may cover another box too." : ""}
             {candidates.some((m) => houseMatch(c, m) === "offMasterJob") ? " One with this container number that is not on the master job's line is listed with them, not ticked." : ""}
             {candidates.some((m) => candidateCancelled(c, m)) ? " A cancelled shipment is never ticked." : ""}
           </p>
+          <PositionsUnread read={log} none={!candidates.length} className="px-4 py-3" />
           {candidates.length === 0 ? (
-            <div className="p-4 text-xs text-slate-400">Nothing to add right now.</div>
+            !positionsUnknown(log, true) && <div className="p-4 text-xs text-slate-400">Nothing to add right now.</div>
           ) : (
             <ul className="list-none m-0 mt-2 p-0 max-h-[420px] overflow-y-auto">
               {candidates.map((m) => (

@@ -323,7 +323,8 @@ export const ONE_EDIT_MS = 5 * 60 * 1000;
 // each one is a statement of its own (SHP-3247). And a Sales Reference: joined, the number of the quote before its revision
 // was gone from the list (SH31-0839).
 const MONEY_FIELDS: ReadonlySet<string> = new Set(["commercialInvoiceValue", "buying", "selling"]);
-const REFERENCE_FIELDS: ReadonlySet<string> = new Set(["salesNumber"]);
+// The master job is no typed field either: one it was on for minutes may have changed its vessel and days (MJ31-1152).
+const REFERENCE_FIELDS: ReadonlySet<string> = new Set(["salesNumber", "masterJob"]);
 const TYPED_FIELDS: ReadonlySet<string> = (() => {
   const typed = new Set<string>(Object.keys(LIST_TITLES));
   for (const col of COLUMNS) {

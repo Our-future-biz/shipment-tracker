@@ -683,7 +683,7 @@ export function ContainerDetailsTab({
                     )}
                   </span>
                   <span data-field="sealNumber" className={`${READ_CELL} px-2 text-center truncate`}>{c.sealNumber}</span>
-                  <span data-field="type" className={`${READ_CELL} px-2 text-center truncate`}>{c.type}</span>
+                  <span data-field="type" className={`${READ_CELL} px-2 text-center truncate`}>{containerType(c.type)}</span>
                   <span data-field="packages" className={`${READ_CELL} px-2 text-center tabular-nums`}>{c.packages}</span>
                   <span data-field="packageType" className={`${READ_CELL} px-2 text-center truncate`}>{c.packageType}</span>
                   <span data-field="grossWeight" className={`${READ_CELL} px-2 text-center tabular-nums`}>{c.grossWeight}</span>

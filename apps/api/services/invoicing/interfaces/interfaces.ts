@@ -1124,6 +1124,13 @@ export interface MasterJobCostAdd extends MasterJobCostInput {
   excludedShipmentIds?: string[];
   /** Adds the line right below this one, the lines under it moving down; `sortOrder` is then not used */
   afterCostId?: string;
+  /**
+   * With `afterCostId`: the new line is a copy of that one as it is stored now - what it costs, how it is split and who
+   * is left out, not its invoice number or Received. The fields sent are then not used.
+   */
+  copy?: boolean;
+  /** The page's own id of the line (a UUID): sent again after a lost answer, it adds no second one */
+  lineId?: string;
 }
 
 /** What the screen showed of a line ("" for none): only what a save names is compared. */
@@ -1539,6 +1546,8 @@ export interface PayableInvoiceItem {
   claimJobs: { shipmentId: string; jobNumber: string }[];
   /** The numbers of shipments that left its master job but still carry a share of it (billed before they left): found by them */
   shareJobs?: string[];
+  /** Whether any shipment carries a share of its master job's lines: false before the split was ever processed */
+  sharesSplit?: boolean;
   /** Why the VAT register's checks stop its approval and its payment (Czech VAT payers only); "" when they don't */
   vatStop: string;
   /** Linked to a company that is no longer in the Customer Database */
@@ -1570,6 +1579,8 @@ export interface PayableExpectedItem {
   shipmentId: string;
   /** The master job it is a line of (jobNumber is then its number); null on a job's */
   masterJobId: string | null;
+  /** On a master job's line, the numbers of its shipments: it is found by them */
+  masterShipmentJobs?: string[];
   jobNumber: string;
   customer: string;
   category: string;

@@ -27,7 +27,7 @@ import { linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/mas
 import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingKind, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
-import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo, repeatedContainerNumber } from "../lib/cargoProjection";
+import { invalidContainerNumber, invoiceValueByCurrency, isValidContainerNumber, matchContainerRows, normalizeContainerNumber, projectCargo, renumberedContainers, repeatedContainerNumber } from "../lib/cargoProjection";
 import { CANCELLED_RELEASE, CANCELLED_STATUS, CANCEL_REASON_EMPTIED, emptiesCancelReason, listedName, actionStamp, actualDayRefusal, cancelReasonRefusal, isCancelledStatus, isCancelling, cfsDefault, cfsFollowingHub, exportBolDefaults, exportHouseBolDefault, isCreditApproval, isCreditApproved, listedChoice, numberFieldsRefusal, startingStateDefaults, startingStatusFor, statusForDirection } from "../lib/fieldDefaults";
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
@@ -297,6 +297,8 @@ export interface ReleaseExtras {
    * controller picks its extras by name.
    */
   keepCargoOfRemovedContainers?: boolean;
+  /** The container (its id) that came in place of the ones taken away: their items and dimensions go onto it (lib/masterJobSync keptCargo). Internal only. */
+  cargoOfRemovedTo?: string;
   /**
    * The values the user saw in the fields the write sends: field to value, "" for an empty one. Checked in the write
    * turn: one that holds another value by now refuses the write (code aborted, details { changed }), nothing stored.
@@ -1038,8 +1040,8 @@ class ShipmentService {
   // Write the shipment's detail rows in `tx`, a transaction that holds the shipment's write
   // turn (shipmentRepository.writeTurn): a failed write leaves them as they were, and two
   // writes never interleave. Containers first — cargo lines are validated against the
-  // resulting container ids. `keepCargoOfRemoved`: see ReleaseExtras keepCargoOfRemovedContainers.
-  private async writeDetailRows(tx: Tx, shipmentId: string, companyId: string, rows: DetailRows, keepCargoOfRemoved = false): Promise<void> {
+  // resulting container ids. `keepCargoOfRemoved`, `cargoOfRemovedTo`: see ReleaseExtras keepCargoOfRemovedContainers.
+  private async writeDetailRows(tx: Tx, shipmentId: string, companyId: string, rows: DetailRows, keepCargoOfRemoved = false, cargoOfRemovedTo?: string): Promise<void> {
     const { containers, cargoItems, cargoDimensions, commercialInvoices } = rows;
     let removedOnly: string | undefined;
     let renamed = new Map<string, string>();
@@ -1050,19 +1052,23 @@ class ShipmentService {
       // cargo goes with it (ON DELETE CASCADE) - unless the write keeps it: then the cargo of
       // every row the sync removes becomes shipment-level first (Review R1-M3). Whether the sync
       // removes a row is decided by the same matching the sync itself does.
-      const before = (await containerRepository.listByShipmentId(shipmentId, companyId, tx)).map((c) => c.id);
+      const stored = await containerRepository.listByShipmentId(shipmentId, companyId, tx);
+      const before = stored.map((c) => c.id);
       const claimed = new Set(matchContainerRows(before, containers).flatMap((m) => (m.id ? [m.id] : [])));
       const only = before.length === 1 ? before[0] : undefined;
-      if (only && !claimed.has(only)) {
-        removedOnly = only;
-        await cargoItemRepository.detachFromContainers(shipmentId, companyId, [only], tx);
-        await cargoDimensionRepository.detachFromContainers(shipmentId, companyId, [only], tx);
-      } else if (keepCargoOfRemoved && before.some((id) => !claimed.has(id))) {
-        const removed = before.filter((id) => !claimed.has(id));
-        await cargoItemRepository.detachFromContainers(shipmentId, companyId, removed, tx);
-        await cargoDimensionRepository.detachFromContainers(shipmentId, companyId, removed, tx);
-      }
+      if (only && !claimed.has(only)) removedOnly = only;
+      const removed = removedOnly || keepCargoOfRemoved ? before.filter((id) => !claimed.has(id)) : [];
+      const [items, dimensions] = removed.length
+        ? [await cargoItemRepository.detachFromContainers(shipmentId, companyId, removed, tx), await cargoDimensionRepository.detachFromContainers(shipmentId, companyId, removed, tx)]
+        : [[], []];
       renamed = await containerRepository.syncForShipment(shipmentId, companyId, containers, tx);
+      if (cargoOfRemovedTo && removed.length) {
+        const into = renamed.get(cargoOfRemovedTo) ?? cargoOfRemovedTo;
+        await cargoItemRepository.attachToContainer(shipmentId, companyId, items, into, tx);
+        await cargoDimensionRepository.attachToContainer(shipmentId, companyId, dimensions, into, tx);
+      }
+      const renumbered = renumberedContainers(stored, containers);
+      if (renumbered.size > 0) await shipmentTrackingEventRepository.renumberContainers(shipmentId, companyId, renumbered, tx);
     }
     if (containers !== undefined || cargoItems !== undefined || cargoDimensions !== undefined) {
       const containerIds = new Set((await containerRepository.listByShipmentId(shipmentId, companyId, tx)).map((c) => c.id));
@@ -2161,7 +2167,7 @@ class ShipmentService {
       }
       if (hasDetailRows(rows)) {
         const listsBefore = await this.detailRowLists(tx, id, companyId);
-        await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true);
+        await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true, extras.cargoOfRemovedTo);
         const listsAfter = await this.detailRowLists(tx, id, companyId);
         for (const change of detailRowChanges(listsBefore, listsAfter)) {
           await audit(change.field, change.oldValue, change.newValue);

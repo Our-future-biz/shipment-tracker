@@ -28,7 +28,7 @@ import {
   type OffSailingAnswer,
   type OffSailingGiven,
 } from "../_lib/loadState";
-import { atdDoneWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
+import { atdDoneWords, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
 
 const HINTS: Record<SailingStage, string> = {
   open: "Cargo is still taken",
@@ -62,7 +62,7 @@ type Asked = { stage: SailingStage; kind: "leave" | "back" | "reason" };
 //   house on it but on no sailing sailed in this box is asked (Review R1-M2). A shipment's status is
 //   not changed here: its own page offers it.
 // - With a screening match aboard, closing for cargo and leaving are a manager's, with the reason (S2-Q2).
-export function SailingStageControl({ sailing, readOnly, isManager }: { sailing: { id: string; stage?: string | null; departureDate?: string | null }; readOnly: boolean; isManager: boolean }) {
+export function SailingStageControl({ sailing, readOnly, isManager }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null }; readOnly: boolean; isManager: boolean }) {
   const stage = stageOf(sailing);
   const set = useSailingStage(sailing.id);
   const message = useMessages();
@@ -103,7 +103,8 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
 
   const send = async (input: SailingStageInput) => {
     const answer = await set.mutateAsync(input);
-    message.success(`Stage set to ${SAILING_STAGE_LABEL[stageOf({ stage: input.stage })]}${atdDoneWords(answer.atd)}`);
+    const next = stageOf({ stage: input.stage });
+    message.success(`Stage set to ${SAILING_STAGE_LABEL[next]}${isSetBack(sailing, next) ? datesBackWords(sailing, answer, formatDate) : ""}${atdDoneWords(answer.atd)}`);
     // What was not written stays to be read: it is put right by hand.
     for (const note of answer.atd?.notes ?? []) message.warning(note);
   };
@@ -304,6 +305,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                   Clear the actual departure {formatDate(sailing.departureDate ?? "")} where it is still that day: {back.toClear.join(", ")}
                 </Checkbox>
               )}
+              <span className="text-[12px] text-slate-500">The planned departure date and cut-off that leaving wrote over come back, unless they were changed since.</span>
               {back.kept && <span className="text-[12px] text-amber-800">{back.kept}</span>}
               {back.line && <span className="text-[12px] text-slate-500">{back.line}</span>}
               {back.failed && unreadLine}

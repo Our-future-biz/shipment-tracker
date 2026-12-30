@@ -31,6 +31,20 @@ export function wasOf(line: Line, patch: Partial<Record<Field, unknown>>): Was {
   return Object.fromEntries(fields.map((f) => [f, line[f] ?? ""])) as Was;
 }
 
+const FIGURES: readonly string[] = ["estQty", "estAmount", "realQty", "realAmount"];
+
+/** Whether the line has what a save wrote: asked when the save's answer was lost, before it is called failed. */
+export function hasSaved(line: Line | undefined, patch: object): boolean {
+  if (!line) return false;
+  return Object.entries(patch).every(([field, saved]) => {
+    if (saved === undefined) return true;
+    const now = line[field as keyof Line] ?? "";
+    if (Array.isArray(now) && Array.isArray(saved)) return now.length === saved.length && saved.every((id) => now.includes(id));
+    if (FIGURES.includes(field) && now !== "" && saved !== "") return Number(now) === Number(saved);
+    return now === saved;
+  });
+}
+
 /** This screen's own saves of a line, field by field: the value saved and when it was answered. */
 export type OwnSaves = Map<string, { value: unknown; at: number }>;
 

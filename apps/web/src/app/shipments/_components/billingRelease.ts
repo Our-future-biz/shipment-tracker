@@ -121,7 +121,7 @@ export function billingGaps({ shipment, selling, buying, ticked }: BillingReleas
     if (left) gaps.push(`${left} of ${lines(tasks.length, "task", "tasks")} not ticked`);
   }
   const have = new Set(shipment.documentTypes ?? []);
-  const missing = requiredDocumentTypes(shipment).filter((t) => !have.has(t));
+  const missing = requiredDocumentTypes(shipment, have).filter((t) => !have.has(t));
   if (missing.length) gaps.push(`Documents missing: ${missing.map(documentTypeLabel).join(", ")}`);
   return gaps;
 }

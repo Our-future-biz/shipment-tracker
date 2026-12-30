@@ -37,6 +37,16 @@ describe("Invoicing job view wiring", () => {
     expect(panel).toMatch(/if \(noAnswer\(e\)\) \{\s*setUnanswered\(\{ request, preview: shown \}\)/);
   });
 
+  it("asks about the master job's split before the invoice can be issued, and again while it is looked at (fault 55)", () => {
+    const panel = source("InvoicePanel.tsx");
+    expect(panel).toMatch(/useMasterJobSplitStanding\(shipment\.masterJobId, \{ watch: section === "invoice" \}\)/);
+    expect(panel).toMatch(/const canIssue = [^\n]+ && \(!firstInvoice \|\| split\.checked\);/);
+    // Processed meanwhile, it wrote selling rows too: they are read again, and the preview by them.
+    expect(panel).toMatch(/standing\.current !== split\.standing\) void queryClient\.invalidateQueries\(\{ queryKey: invoicingKey\(shipment\.id\) \}\)/);
+    // The one held from before the panel opened is not shown as if it were today's.
+    expect(panel).toMatch(/if \(firstInvoice && split\.checked\) \{\s*const splitWarning/);
+  });
+
   it("builds the lines table with the tested helper", () => {
     expect(source("InvoicePanel.tsx")).toMatch(/lineTableRows\(/);
   });

@@ -7,9 +7,11 @@ import { useQuery } from "@tanstack/react-query";
 import { AppModal } from "@/components/AppModal";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { useInvoiceDocList } from "@/hooks/useInvoiceDocs";
 import { useInvoicing } from "@/hooks/useInvoicing";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
-import { splitStandingWarning } from "@/lib/masterJobSplit";
+import { isOpenInvoice } from "@/lib/invoicedLines";
+import { carriesShare, splitStandingWarning } from "@/lib/masterJobSplit";
 import { HINT } from "@/styles/ui";
 import { BILLING_HINT, billingGaps } from "./billingRelease";
 
@@ -26,12 +28,16 @@ interface BillingReleaseDialogProps {
  * set at once, with no question. Closing the dialog leaves the status as it was.
  */
 export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingReleaseDialogProps) {
-  const costs = useInvoicing(shipment.id);
+  const costs = useInvoicing(shipment.id, { readAgain: true });
   // The task list's own cache entry (hooks/useShipmentTasks), read here with its error: a list not read is not "nothing ticked".
   // One retry only: a read that fails says "not checked" in a second or two, not "Checking…" for the default retries' ~7 s.
   const tasks = useQuery({ queryKey: ["shipment-tasks", shipment.id], queryFn: () => api.shipments.taskList(shipment.id), retry: 1 });
-  const split = useMasterJobSplitStanding(shipment.masterJobId);
-  const loading = costs.isLoading || tasks.isLoading || split.isFetching;
+  // A job billed already keeps its share whatever is processed: the split is not asked about, as on its Costs Breakdown
+  // (fault 61). Whether it is billed not known: asked all the same.
+  const invoices = useInvoiceDocList(shipment.id, { readAgain: true });
+  const billed = (invoices.data?.invoices ?? []).some(isOpenInvoice);
+  const split = useMasterJobSplitStanding(billed || invoices.isFetching ? null : shipment.masterJobId);
+  const loading = costs.isFetching || tasks.isLoading || (!!shipment.masterJobId && invoices.isFetching) || split.isFetching;
   const gaps = useMemo(
     () =>
       billingGaps({
@@ -42,7 +48,7 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
       }),
     [shipment, costs.data, costs.isError, tasks.data, tasks.isError],
   );
-  const splitWarning = loading || split.isError ? null : splitStandingWarning(shipment.masterJobMczNumber, split.standing);
+  const splitWarning = loading || split.isError ? null : splitStandingWarning(shipment.masterJobMczNumber, split.standing, costs.data && !costs.isError ? carriesShare(costs.data.costs, shipment.masterJobId) : undefined);
   const unread = [costs.isError && "the Costs tab", tasks.isError && "the tasks", split.isError && "the split of the master job's costs"].filter((x): x is string => !!x);
 
   // Nothing missing and everything read: no warning to give, the status is set.

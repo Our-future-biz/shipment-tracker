@@ -236,6 +236,30 @@ export function cutoffOnLeaving(cutoffDate: string | null, departure: string): s
   return cutoffDate !== null && cutoffDate > departure ? departure : null;
 }
 
+// A stage change is recorded by the stage's label, a reason after it ("Departed · ...", stageChange).
+const leftAs = (note: string): boolean => SAILING_STAGES.some((s) => stageHasLeft(s) && SAILING_STAGE_LABEL[s] === note.split(" · ")[0]);
+
+/**
+ * The planned departure date and cut-off a sailing that left gets again when it is set back: those its leaving wrote over,
+ * from its record of changes (`record`, newest first). They are recorded in the one turn with the stage, so at its moment.
+ * A date changed by hand since stays, and so does a cut-off whose planned day would be after the departure date.
+ */
+export function datesBeforeLeaving(
+  record: readonly { kind: string; oldNote: string; newNote: string; changedAt: Date }[],
+  now: { departureDate: string | null; cutoffDate: string | null },
+): { departureDate?: string | null; cutoffDate?: string | null } {
+  const left = record.find((c) => c.kind === "stage" && leftAs(c.newNote) && !leftAs(c.oldNote));
+  if (!left) return {};
+  const moved = (kind: string, stored: string | null) => record.find((c) => c.kind === kind && c.changedAt.getTime() === left.changedAt.getTime() && c.newNote === (stored ?? ""));
+  const out: { departureDate?: string | null; cutoffDate?: string | null } = {};
+  const departure = moved("departure", now.departureDate);
+  if (departure) out.departureDate = departure.oldNote || null;
+  const cutoff = moved("cutoff", now.cutoffDate)?.oldNote;
+  const sails = departure ? out.departureDate : now.departureDate;
+  if (cutoff && !(sails && cutoff > sails)) out.cutoffDate = cutoff;
+  return out;
+}
+
 /** Why the departure date of a sailing that has left is not cleared. */
 export const DEPARTURE_KEPT = "This sailing has left: its departure date is the day it left and cannot be cleared. Change it to another day instead.";
 

@@ -6,7 +6,7 @@ import type { WarehouseContainer } from "@/hooks/useWarehouseRecords";
 import { ErrCode, isAPIError, type interfaces } from "@/lib/api/client";
 import { PACKINGS } from "@/app/warehouse/gate-log/_lib/gate";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
-import { addBlocked, cancelledFirstHouse, candidateCancelled, EQUIPMENT_TYPES } from "@/app/warehouse/_lib/containerPlan";
+import { addBlocked, cancelledFirstHouse, candidateCancelled, EQUIPMENT_TYPES, masterJobChanges, masterJobChangesText } from "@/app/warehouse/_lib/containerPlan";
 import { sealShown } from "@/app/warehouse/_lib/containerSeam";
 import { KEEP_OPEN, RecordFormModal, type FieldDef } from "../tabs/shared";
 import { CancelledConfirm } from "./CancelledConfirm";
@@ -54,13 +54,14 @@ export function sealEntry(container: (Parameters<typeof sealShown>[0] & { gateOu
 /**
  * What a save of the form sends: only what was changed since it was opened, so it never puts back a value a
  * colleague changed meanwhile. A changed seal goes with the one the form was opened with (the server refuses it when
- * the container has another by now) and its reason. `blind`: the seal was not shown at the opening - left empty it is
+ * the container has another by now) and its reason, as a changed number with its own. `blind`: the seal was not shown at the opening - left empty it is
  * no change.
  */
 export function containerChanges(opened: Partial<WarehouseContainer>, blind: boolean, input: interfaces.WarehouseContainerInput): interfaces.WarehouseContainerInput {
-  const { sealChangeReason, ...values } = input;
+  const { sealChangeReason, numberChangeReason, ...values } = input;
   const start = { ...opened, ...(blind ? { seal: "" } : {}) } as Record<string, unknown>;
   const changed: interfaces.WarehouseContainerInput = Object.fromEntries(Object.entries(values).filter(([key, v]) => String(v ?? "") !== String(start[key] ?? "")));
+  if (changed.number !== undefined && numberChangeReason?.trim()) changed.numberChangeReason = numberChangeReason;
   if (changed.seal === undefined) return changed;
   return { ...changed, expectedSeal: opened.seal ?? "", ...(sealChangeReason?.trim() ? { sealChangeReason } : {}) };
 }
@@ -101,11 +102,14 @@ export function ContainerFormModal({
   );
 
   const stamped = !!container?.gateInAt;
+  // Those typed in this form: the direction is Edit details'.
+  const changes = container ? masterJobChanges(container).filter((ch) => ch.key !== "direction") : [];
   const seal = sealField(container);
   const entry = sealEntry(container);
   const mczNumber = container?.fromMasterJob ? container.fromMasterJob.mczNumber || container.masterJob : "";
   const identity: FieldDef[] = [
     { name: "number", label: "Container number", type: "container", required: true, placeholder: "MSCU6119027" },
+    ...(container?.direction === "Loading" && seal.locked ? [{ name: "numberChangeReason", label: "Why the container number is changed after the close (a manager's change)" }] : []),
     ...(container ? [] : [{ name: "movementId", label: "First house (position)", type: "select" as const, options: positionOptions }]),
   ];
   const registerFields: FieldDef[] = [
@@ -155,8 +159,13 @@ export function ContainerFormModal({
       ? [
           stamped ? "The yard dates follow the container's stamps. A plate entered after the gate-out of an export container is sent to the shipments of its houses." : "",
           entry === "masterJob" ? `The seal on the papers comes from master job ${mczNumber}: correct it there, on the container's line.` : "",
+          // The page and the list show the master job's (liveSailingFacts); what is typed here is only what the box was made with.
+          container.fromMasterJob?.now ? `The booking, MBL, vessel and voyage shown are master job ${mczNumber}'s: correct them there — typed here, they change only what the container was made with.` : "",
         ]
-      : [mczNumber ? `Made from master job ${mczNumber} — that link does not change here.` : ""];
+      : [
+          mczNumber ? `Made from master job ${mczNumber} — that link does not change here.` : "",
+          changes.length > 0 ? `The master job now has ${masterJobChangesText(changes)}.` : "",
+        ];
 
   const answer = (yes: boolean) => {
     asking?.answer(yes);

@@ -9,6 +9,8 @@ export const DOCUMENT_TYPES: readonly string[] = [
   "Invoice",
   "Packing list",
   "Bill of Lading",
+  // The carrier's bill for the whole box, kept apart from the shipment's own: it never goes out with the House BLs.
+  "Master Bill of Lading",
   "Booking confirmation",
   "Customs document",
   "Import Instructions",

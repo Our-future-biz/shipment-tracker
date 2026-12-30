@@ -7,12 +7,19 @@ import type { SellingAmountChangeResult, SellingAmountRequestItem } from "../int
 // The number of a selling row a shipment sells on at cost: changed on the shipment, and when it goes
 // below the cost, approved by a manager on Sales → Managers → Quote inquiries.
 
+interface SellingAmountShown {
+  amount: string & MaxLen<20>;
+  currency: string & MaxLen<10>;
+}
+
 interface ChangeAmountRequest {
   shipmentId: string;
   sellingId: string;
   amount: string & MaxLen<20>;
   /** Why it is lower than the cost; required then. */
   reason?: string & MaxLen<4000>; // bytes; the service counts the characters
+  /** What the page showed the row at: changed since by somebody else, it is not written over (code aborted). Left out: not checked. */
+  was?: SellingAmountShown;
 }
 
 export const invoicingSellingAmountChange = api(

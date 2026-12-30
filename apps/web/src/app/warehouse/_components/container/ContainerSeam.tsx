@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Alert, Button, Input, Modal, Radio } from "antd";
+import { Alert, Button, Input, Modal, Radio, type InputRef } from "antd";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
 import { CONTAINER_STAMP_LABEL, closeIssuesOf, containerKind, containerStampWrites } from "@/app/warehouse/_lib/containerPlan";
 import type { CustomsUnloadRequest, useWarehouseContainer, WarehouseContainer } from "@/hooks/useWarehouseRecords";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { DecimalInput } from "@/components/DecimalInput";
 import { formatDateTime } from "@/lib/date";
 import { useToast } from "@/lib/toast";
@@ -181,14 +182,21 @@ export function CustomsStepCard({ c, api, manager }: { c: WarehouseContainer; ap
 export function VgmCard({ c, api }: { c: WarehouseContainer; api: Api }) {
   const toast = useToast();
   const v = c.vgm;
-  const [tare, setTare] = useState<number | null>(v.tareKg);
-  const [dunnage, setDunnage] = useState<number | null>(v.dunnageKg || null);
+  // Undefined until typed: a figure nobody touched follows the container, as a colleague may send the VGM with another.
+  const [typedTare, setTare] = useState<number | null>();
+  const [typedDunnage, setDunnage] = useState<number | null>();
+  const tare = typedTare === undefined ? v.tareKg : typedTare;
+  const dunnage = typedDunnage === undefined ? v.dunnageKg || null : typedDunnage;
   const shown = tare !== null && tare > 0 ? Math.round((tare + v.cargoKg + (dunnage ?? 0)) * 10) / 10 : null;
   const done = !!v.sent && !v.sentDiffers;
   const send = () =>
     api.sendVgm
-      .mutateAsync({ tareKg: tare, dunnageKg: dunnage ?? 0 })
-      .then((res) => toast.success(`VGM sent: ${kgWords(res.container.vgm.vgmKg)} — logged on the container`))
+      .mutateAsync({ tareKg: tare, dunnageKg: dunnage ?? 0, expectedSentAt: v.sent?.at ?? "" })
+      .then((res) => {
+        setTare(undefined);
+        setDunnage(undefined);
+        toast.success(`VGM sent: ${kgWords(res.container.vgm.vgmKg)} — logged on the container`);
+      })
       .catch((e) => toast.error(errorMessage(e, "Failed to send the VGM")));
   return (
     <Card
@@ -339,6 +347,7 @@ export function SealPlateModal({
 }) {
   const [value, setValue] = useState(kind === "close" ? c.seal : c.plate);
   const [reason, setReason] = useState("");
+  const focus = useFocusOnOpen<InputRef>();
   const close = kind === "close";
   const exportOut = kind === "gateOut" && containerKind(c.direction) === "export";
   // What the export box may not leave without (Owl Council 2, C5 / C13): a manager lets it go with a reason.
@@ -362,6 +371,7 @@ export function SealPlateModal({
       confirmLoading={saving}
       onCancel={onClose}
       onOk={() => onSubmit(close ? { seal: value.trim(), ...why } : { plate: value.trim(), ...why })}
+      afterOpenChange={focus.afterOpenChange}
       destroyOnHidden
     >
       {(overridable || refused) && (
@@ -385,7 +395,7 @@ export function SealPlateModal({
       <p className={`${HINT} mt-0`}>{containerStampWrites(c, kind, close ? "" : value.trim())} The stamp needs a connection and is logged; only a manager can void it.</p>
       <label className="flex flex-col gap-1">
         <span className={LABEL_TEXT}>{close ? "Seal number (required)" : `Truck ${TERMS.plate.toLowerCase()} (optional)`}</span>
-        <Input autoFocus value={value} maxLength={close ? 50 : 30} className="tabular-nums" onChange={(e) => setValue(e.target.value)} />
+        <Input ref={focus.ref} value={value} maxLength={close ? 50 : 30} className="tabular-nums" onChange={(e) => setValue(e.target.value)} />
       </label>
     </Modal>
   );

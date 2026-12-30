@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import { masterJobService } from "../services/masterJob.service";
+import { masterJobService, type MasterJobSeen } from "../services/masterJob.service";
 import type { MasterJobItem } from "../interfaces/interfaces";
 import type { MasterJobFields } from "./masterJobUpdate.controller";
 
@@ -28,6 +28,8 @@ interface MasterJobCreateRequest extends MasterJobFields {
   fromShipmentIds?: string[] & MaxLen<500>;
   /** The user said that the cancelled ones among fromShipmentIds go on it too; without it they are asked about (reason "cancelled"). */
   cancelledConfirmed?: boolean;
+  /** The master job each of fromShipmentIds was on, null for none, as the screen showed it: one on another by now refuses it (reason "moved"). */
+  expected?: MasterJobSeen[] & MaxLen<500>;
   /** The values were read off a document: a blank one is left out. */
   fromReading?: boolean;
 }
@@ -44,7 +46,7 @@ export const masterJobCreate = api(
   { expose: true, auth: true, method: "POST", path: "/master-jobs" },
   async (req: MasterJobCreateRequest): Promise<MasterJobCreateResponse> => {
     const auth = getAuthData()!;
-    const { masterBolNumber, fromShipmentIds, cancelledConfirmed, fromReading, ...fields } = req;
-    return masterJobService.createForMasterBol(auth.companyID, masterBolNumber ?? "", auth.userID, fromShipmentIds ?? [], { fields, fromReading }, { editor: auth, cancelledConfirmed });
+    const { masterBolNumber, fromShipmentIds, cancelledConfirmed, expected, fromReading, ...fields } = req;
+    return masterJobService.createForMasterBol(auth.companyID, masterBolNumber ?? "", auth.userID, fromShipmentIds ?? [], { fields, fromReading }, { editor: auth, cancelledConfirmed, expected });
   },
 );

@@ -9,6 +9,7 @@ import { useImportMasterJobDetails, useImportMasterJobs, useImportShipmentSearch
 import { useDebounced } from "@/hooks/useDebounced";
 import { apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
+import { isCancelled } from "@/lib/enums";
 import type { interfaces } from "@/lib/api/client";
 import { TERMS } from "../_lib/glossary";
 import { Badge } from "@/components/Badge";
@@ -26,6 +27,8 @@ type ImportRow = {
   pieces: string;
   masterJob: string;
   etaWarehouse: string | null;
+  /** Cancelled in Shipments: marked, never ticked - the server does not bring it in. */
+  cancelled: boolean;
 };
 
 export type ImportMode = "shipments" | "masters";
@@ -49,7 +52,7 @@ const PAGE = 200;
  * Picks shipments to bring into the warehouse, each becoming its own position linked to the
  * shipment. "shipments": every shipment not in the warehouse yet, searchable. "masters": the
  * shipments of the chosen master jobs, all checked at first; ones already in the warehouse
- * are shown but locked.
+ * and cancelled ones are shown but locked.
  */
 export function ShipmentImportPicker({
   mode,
@@ -92,6 +95,11 @@ const columns = (withMaster: boolean, inWarehouse: Set<string>, results?: Result
         ) : (
           inWarehouse.has(r.id) && <Badge className="ml-2">In warehouse</Badge>
         )}
+        {r.cancelled && (
+          <Badge tone="r" className="ml-2">
+            Cancelled
+          </Badge>
+        )}
       </span>
     ),
   },
@@ -124,6 +132,7 @@ function ShipmentsList({ inWarehouse, selected, onChange, results }: ListProps) 
           pieces: s.pcs ?? "",
           masterJob: s.masterJobMczNumber ?? "",
           etaWarehouse: s.etaWarehouse,
+          cancelled: isCancelled(s.status),
         })),
     [data, inWarehouse],
   );
@@ -146,7 +155,7 @@ function ShipmentsList({ inWarehouse, selected, onChange, results }: ListProps) 
         loading={isFetching}
         pagination={false}
         scroll={{ y: 360 }}
-        rowSelection={{ selectedRowKeys: selected, onChange: (keys) => onChange(keys as string[]), preserveSelectedRowKeys: true }}
+        rowSelection={{ selectedRowKeys: selected, onChange: (keys) => onChange(keys as string[]), preserveSelectedRowKeys: true, getCheckboxProps: (r) => ({ disabled: r.cancelled }) }}
         locale={{ emptyText: isLoadingError ? <LoadFailed what="the shipments" error={apiErrorMessage(error)} onRetry={() => void refetch()} /> : "No shipments to import" }}
       />
       {hasNextPage && (
@@ -183,6 +192,7 @@ function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps)
           pieces: s.pieces,
           masterJob: masterJob.mczNumber,
           etaWarehouse: masterJob.etaWarehouse,
+          cancelled: isCancelled(s.status),
         }));
     });
   }, [details]);
@@ -191,7 +201,7 @@ function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps)
   // Each one is checked only the first time it appears, so an untick sticks.
   const offered = useRef(new Set<string>());
   useEffect(() => {
-    const fresh = rows.filter((r) => !offered.current.has(r.id) && !inWarehouse.has(r.id)).map((r) => r.id);
+    const fresh = rows.filter((r) => !offered.current.has(r.id) && !inWarehouse.has(r.id) && !r.cancelled).map((r) => r.id);
     rows.forEach((r) => offered.current.add(r.id));
     if (fresh.length) onChange([...new Set([...selected, ...fresh])]);
   }, [rows, inWarehouse, selected, onChange]);
@@ -248,7 +258,7 @@ function MasterJobsList({ inWarehouse, selected, onChange, results }: ListProps)
         rowSelection={{
           selectedRowKeys: selected,
           onChange: (keys) => onChange(keys as string[]),
-          getCheckboxProps: (r) => ({ disabled: inWarehouse.has(r.id) }),
+          getCheckboxProps: (r) => ({ disabled: inWarehouse.has(r.id) || r.cancelled }),
         }}
         locale={{ emptyText: unread.length ? " " : masterIds.length ? "These master jobs have no shipments" : "Choose master jobs to see their shipments" }}
       />

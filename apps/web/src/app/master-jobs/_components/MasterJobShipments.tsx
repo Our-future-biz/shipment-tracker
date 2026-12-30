@@ -8,6 +8,7 @@ import { DisconnectOutlined, EllipsisOutlined, LockOutlined, PlusOutlined, Searc
 import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { useReadShipment } from "@/hooks/useShipment";
 import { useShipmentPicker } from "@/hooks/useShipmentPicker";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { useMasterJobTracking, type MasterJobTrackingHouse } from "@/hooks/useShipmentTracking";
@@ -16,7 +17,7 @@ import { useColumnWidths } from "@/hooks/useColumnWidths";
 import { ResizableTh } from "@/components/ResizableTh";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { shipmentFits, shipmentModeFits } from "@/lib/masterJobKind";
-import { confirmedNotChosen, fittingPicks, notLinked, refusedForGood, untickedNote, type NotLinked } from "@/lib/masterJobLink";
+import { confirmedNotChosen, fittingPicks, notLinked, refusedHere, untickedNote, type NotLinked } from "@/lib/masterJobLink";
 import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { sameMczNumber } from "@/lib/mcz";
 import { houseTotal, tableMinWidth, type FigureTotal } from "../_lib/houseFigures";
@@ -27,6 +28,7 @@ import { Badge } from "@/components/Badge";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { LinkCancelledConfirm } from "@/components/LinkCancelledConfirm";
+import { LinkShortShippedConfirm } from "@/components/LinkShortShippedConfirm";
 import { MoreShipments } from "@/components/MoreShipments";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
@@ -51,6 +53,10 @@ const VIEWS: readonly { key: View; label: string; title: string }[] = [
   { key: "cargo", label: "Shipment Details", title: "Colli, packages, weight, volume and cargo stackability" },
 ];
 
+// On paper the table has the page's width: a value too long for its column goes on to the next line instead of being cut.
+const ON_PAPER = "print:whitespace-normal print:break-words print:!px-1 print:!text-[11px]";
+const CELL = `${TD} truncate ${ON_PAPER}`;
+
 const fmtAmount = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 // Each view's table: the least it takes with its columns at their own widths, which are here too, so that a column
@@ -61,15 +67,19 @@ const TABLE: Record<View, { base: number; columns: Record<string, number> }> = {
   cargo: { base: 1000, columns: { jobNumber: 172, customer: 190, pieces: 80, packages: 87, weightKg: 110, volumeM3: 110, cargoStackability: 215 } },
 };
 
-// A total of the houses' figures, "—" when none has one; when only some have one, it says how many.
+// A total of the houses' figures, "—" when none has one; when only some have one, it says how many. Cut short in a
+// column dragged narrow, whole on hover.
 function CargoTotal({ sum }: { sum: FigureTotal }) {
-  if (sum.have === 0) return EMPTY_CELL;
   const total = fmtAmount(sum.total);
-  if (sum.have === sum.of) return <>{total}</>;
+  const partly = sum.have > 0 && sum.have < sum.of;
   return (
-    <span title={`Only ${sum.have} of the ${sum.of} shipments have it${sum.unread ? " as a number" : ""}`}>
-      {total} <span className={`${HINT} font-normal`}>· {sum.have} of {sum.of}</span>
-    </span>
+    <td
+      className={`${TD_TOTAL} truncate text-right tabular-nums ${ON_PAPER}`}
+      title={partly ? `${total} - only ${sum.have} of the ${sum.of} shipments have it${sum.unread ? " as a number" : ""}` : sum.have > 0 ? total : undefined}
+    >
+      {sum.have === 0 ? EMPTY_CELL : total}
+      {partly && <span className={`${HINT} font-normal`}> · {sum.have} of {sum.of}</span>}
+    </td>
   );
 }
 
@@ -77,10 +87,13 @@ function CargoTotal({ sum }: { sum: FigureTotal }) {
 const Stackability = ({ value }: { value: string }) =>
   !value ? EMPTY_CELL : value === NOT_STACKABLE ? <Pill tone="amber">{value}</Pill> : <span>{value}</span>;
 
-// A header cell that clips its title once its column is dragged narrower than it (ResizableTh).
-const RTH = `${TH} overflow-hidden text-ellipsis`;
+// A header cell that clips its title once its column is dragged narrower than it (ResizableTh). Its share of the page's
+// width on paper is the column's own (print:!w-…).
+const RTH = `${TH} overflow-hidden text-ellipsis print:whitespace-normal print:!px-1`;
 
-const Day = ({ day }: { day: string | null | undefined }) => (day ? <span className="tabular-nums whitespace-nowrap">{formatDate(day)}</span> : EMPTY_CELL);
+const DayCell = ({ day }: { day: string | null | undefined }) => (
+  <td className={`${CELL} tabular-nums`} title={day ? formatDate(day) : undefined}>{day ? formatDate(day) : EMPTY_CELL}</td>
+);
 
 // A house's customs: Cleared as a green pill, else its status as a hint.
 const Customs = ({ house }: { house: MasterJobTrackingHouse | undefined }) =>
@@ -150,7 +163,7 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
             icon={<PlusOutlined className="text-[11px]" />}
             aria-label="Link shipments"
             onClick={() => setPicking(true)}
-            className="mr-[7px] shrink-0 !w-[22px] !h-[22px] !min-w-0 !p-0"
+            className="mr-[7px] shrink-0 !w-[22px] !h-[22px] !min-w-0 !p-0 print:!hidden"
           />
         </Tooltip>
       </div>
@@ -168,43 +181,43 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
         />
       )}
       <div className="relative">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto print:overflow-visible">
           {/* Fixed columns, as the shipment's tables have them: Internal Reference and Customer keep their
               width when the view changes, and the "⋯" column is last in both. Each column can be dragged
               to a width of its own (ResizableTh); a table wider than the card scrolls. A long value is cut
-              short (a name in full on hover); in Status a long customs status or last event wraps. */}
-          <table className="w-full table-fixed border-separate border-spacing-0" style={{ minWidth }}>
+              short (whole on hover); in Status a long customs status or last event wraps. */}
+          <table className="w-full table-fixed border-separate border-spacing-0 print:!min-w-0" style={{ minWidth }}>
             <thead>
               <tr>
-                <ResizableTh sizing={sizing} k="jobNumber" className={`${RTH} w-[172px]`}>Internal Reference</ResizableTh>
-                <ResizableTh sizing={sizing} k="customer" className={`${RTH} w-[190px]`}>Customer</ResizableTh>
+                <ResizableTh sizing={sizing} k="jobNumber" className={`${RTH} w-[172px] print:!w-[18%]`}>Internal Reference</ResizableTh>
+                <ResizableTh sizing={sizing} k="customer" className={`${RTH} w-[190px] print:!w-[16%]`}>Customer</ResizableTh>
                 {status ? (
                   <>
-                    <ResizableTh sizing={sizing} k="departed" className={`${RTH} w-[96px]`}>ATD Actual</ResizableTh>
-                    <ResizableTh sizing={sizing} k="arrived" className={`${RTH} w-[96px]`}>ATA Actual</ResizableTh>
-                    <ResizableTh sizing={sizing} k="customs" className={`${RTH} w-[132px]`}>Customs Status</ResizableTh>
-                    <ResizableTh sizing={sizing} k="gateIn" className={`${RTH} w-[156px]`}>Warehouse Received</ResizableTh>
-                    <ResizableTh sizing={sizing} k="delivered" className={`${RTH} w-[96px]`}>Delivered</ResizableTh>
-                    <ResizableTh sizing={sizing} k="lastEvent" className={RTH}>Last event</ResizableTh>
+                    <ResizableTh sizing={sizing} k="departed" className={`${RTH} w-[96px] print:!w-[11%]`}>ATD Actual</ResizableTh>
+                    <ResizableTh sizing={sizing} k="arrived" className={`${RTH} w-[96px] print:!w-[11%]`}>ATA Actual</ResizableTh>
+                    <ResizableTh sizing={sizing} k="customs" className={`${RTH} w-[132px] print:!w-[11%]`}>Customs Status</ResizableTh>
+                    <ResizableTh sizing={sizing} k="gateIn" className={`${RTH} w-[156px] print:!w-[11%]`}>Warehouse Received</ResizableTh>
+                    <ResizableTh sizing={sizing} k="delivered" className={`${RTH} w-[96px] print:!w-[11%]`}>Delivered</ResizableTh>
+                    <ResizableTh sizing={sizing} k="lastEvent" className={`${RTH} print:!w-auto`}>Last event</ResizableTh>
                   </>
                 ) : cargo ? (
                   <>
-                    <ResizableTh sizing={sizing} k="pieces" className={`${RTH} w-[80px] !text-right`}>Colli</ResizableTh>
-                    <ResizableTh sizing={sizing} k="packages" className={RTH}>Packages</ResizableTh>
-                    <ResizableTh sizing={sizing} k="weightKg" className={`${RTH} w-[110px] !text-right`}>Weight (kg)</ResizableTh>
-                    <ResizableTh sizing={sizing} k="volumeM3" className={`${RTH} w-[110px] !text-right`}>Volume (m³)</ResizableTh>
-                    <ResizableTh sizing={sizing} k="cargoStackability" className={`${RTH} w-[215px]`}>Cargo Stackability</ResizableTh>
+                    <ResizableTh sizing={sizing} k="pieces" className={`${RTH} w-[80px] print:!w-[9%] !text-right`}>Colli</ResizableTh>
+                    <ResizableTh sizing={sizing} k="packages" className={`${RTH} print:!w-auto`}>Packages</ResizableTh>
+                    <ResizableTh sizing={sizing} k="weightKg" className={`${RTH} w-[110px] print:!w-[12%] !text-right`}>Weight (kg)</ResizableTh>
+                    <ResizableTh sizing={sizing} k="volumeM3" className={`${RTH} w-[110px] print:!w-[12%] !text-right`}>Volume (m³)</ResizableTh>
+                    <ResizableTh sizing={sizing} k="cargoStackability" className={`${RTH} w-[215px] print:!w-[17%]`}>Cargo Stackability</ResizableTh>
                   </>
                 ) : (
                   <>
-                    <ResizableTh sizing={sizing} k="shipper" className={RTH}>Shipper</ResizableTh>
-                    <ResizableTh sizing={sizing} k="consignee" className={RTH}>Consignee</ResizableTh>
-                    <ResizableTh sizing={sizing} k="tradeDirection" className={`${RTH} w-[136px]`}>Trade Direction</ResizableTh>
-                    <ResizableTh sizing={sizing} k="containerNumber" className={`${RTH} w-[160px]`}>Container Number</ResizableTh>
+                    <ResizableTh sizing={sizing} k="shipper" className={`${RTH} print:!w-auto`}>Shipper</ResizableTh>
+                    <ResizableTh sizing={sizing} k="consignee" className={`${RTH} print:!w-auto`}>Consignee</ResizableTh>
+                    <ResizableTh sizing={sizing} k="tradeDirection" className={`${RTH} w-[136px] print:!w-[12%]`}>Trade Direction</ResizableTh>
+                    <ResizableTh sizing={sizing} k="containerNumber" className={`${RTH} w-[160px] print:!w-[18%]`}>Container Number</ResizableTh>
                   </>
                 )}
                 {/* The actions column scrolls with the others: held at the right edge, it hid the end of a title. */}
-                <th className={`${TH} w-9`} />
+                <th className={`${TH} w-9 print:hidden`} />
               </tr>
             </thead>
             <tbody className="[&>tr:last-child>td]:border-b-0">
@@ -212,7 +225,7 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
                 const house = standing.get(s.id);
                 return (
                   <tr key={s.id} className="hover:bg-slate-50 transition-colors">
-                    <td className={`${TD} truncate`}>
+                    <td className={CELL} title={s.jobNumber}>
                       {/* From Status the shipment opens on its own Tracking, from Shipment Details on its Cargo Details. */}
                       <Link
                         href={status ? `/shipments/${s.id}?tab=tracking` : cargo ? `/shipments/${s.id}?tab=cargo` : `/shipments/${s.id}`}
@@ -226,30 +239,30 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
                         </span>
                       )}
                     </td>
-                    <td className={`${TD} truncate`} title={s.customer || undefined}>{s.customer || EMPTY_CELL}</td>
+                    <td className={CELL} title={s.customer || undefined}>{s.customer || EMPTY_CELL}</td>
                     {status ? (
                       <>
-                        <td className={`${TD} truncate`}><Day day={house?.departed} /></td>
-                        <td className={`${TD} truncate`}><Day day={house?.arrived} /></td>
-                        <td className={`${TD} overflow-hidden`}><Customs house={house} /></td>
-                        <td className={`${TD} truncate`}><Day day={house?.gateIn} /></td>
-                        <td className={`${TD} truncate`}><Day day={house?.delivered} /></td>
-                        <td className={`${TD} overflow-hidden break-words`}>{house?.lastEvent || EMPTY_CELL}</td>
+                        <DayCell day={house?.departed} />
+                        <DayCell day={house?.arrived} />
+                        <td className={`${TD} overflow-hidden ${ON_PAPER}`}><Customs house={house} /></td>
+                        <DayCell day={house?.gateIn} />
+                        <DayCell day={house?.delivered} />
+                        <td className={`${TD} overflow-hidden break-words ${ON_PAPER}`}>{house?.lastEvent || EMPTY_CELL}</td>
                       </>
                     ) : cargo ? (
                       <>
-                        <td className={`${TD} truncate text-right tabular-nums`}>{s.pieces || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate`} title={s.packages || undefined}>{s.packages || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate text-right tabular-nums`}>{s.weightKg || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate text-right tabular-nums`}>{s.volumeM3 || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate`}><Stackability value={s.cargoStackability} /></td>
+                        <td className={`${CELL} text-right tabular-nums`} title={s.pieces || undefined}>{s.pieces || EMPTY_CELL}</td>
+                        <td className={CELL} title={s.packages || undefined}>{s.packages || EMPTY_CELL}</td>
+                        <td className={`${CELL} text-right tabular-nums`} title={s.weightKg || undefined}>{s.weightKg || EMPTY_CELL}</td>
+                        <td className={`${CELL} text-right tabular-nums`} title={s.volumeM3 || undefined}>{s.volumeM3 || EMPTY_CELL}</td>
+                        <td className={CELL} title={s.cargoStackability || undefined}><Stackability value={s.cargoStackability} /></td>
                       </>
                     ) : (
                       <>
-                        <td className={`${TD} truncate`} title={s.shipper || undefined}>{s.shipper || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate`} title={s.consignee || undefined}>{s.consignee || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate`}>{s.tradeDirection || EMPTY_CELL}</td>
-                        <td className={`${TD} truncate`} title={s.containerNumber || undefined}>
+                        <td className={CELL} title={s.shipper || undefined}>{s.shipper || EMPTY_CELL}</td>
+                        <td className={CELL} title={s.consignee || undefined}>{s.consignee || EMPTY_CELL}</td>
+                        <td className={CELL} title={s.tradeDirection || undefined}>{s.tradeDirection || EMPTY_CELL}</td>
+                        <td className={CELL} title={s.containerNumber || undefined}>
                           {/* As in the Shipments grid: the numbers open the shipment's Container Details. */}
                           {s.containerNumber ? (
                             <Link href={`/shipments/${s.id}?tab=container`} className={`${REF} ${LINK} font-medium`}>
@@ -261,7 +274,7 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
                         </td>
                       </>
                     )}
-                    <td className={`${TD} text-center`}>
+                    <td className={`${TD} text-center print:hidden`}>
                       <Dropdown
                         trigger={["click"]}
                         placement="bottomRight"
@@ -296,11 +309,12 @@ export function MasterJobShipments({ masterJob, shipments, onLink, onUnlink }: M
               <tfoot>
                 <tr>
                   <td className={TD_TOTAL} colSpan={2}>{someCancelled ? "Total without cancelled" : "Total"}</td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums whitespace-nowrap`}><CargoTotal sum={houseTotal(shipments, "pieces")} /></td>
+                  <CargoTotal sum={houseTotal(shipments, "pieces")} />
                   <td className={TD_TOTAL} />
-                  <td className={`${TD_TOTAL} text-right tabular-nums whitespace-nowrap`}><CargoTotal sum={houseTotal(shipments, "weightKg")} /></td>
-                  <td className={`${TD_TOTAL} text-right tabular-nums whitespace-nowrap`}><CargoTotal sum={houseTotal(shipments, "volumeM3")} /></td>
-                  <td className={TD_TOTAL} colSpan={2} />
+                  <CargoTotal sum={houseTotal(shipments, "weightKg")} />
+                  <CargoTotal sum={houseTotal(shipments, "volumeM3")} />
+                  <td className={TD_TOTAL} />
+                  <td className={`${TD_TOTAL} print:hidden`} />
                 </tr>
               </tfoot>
             )}
@@ -364,6 +378,9 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
   const [ticked, setTicked] = useState<ShipmentItem[]>([]);
   const [linking, setLinking] = useState(false);
   const [askCancelled, setAskCancelled] = useState<NotLinked["shipments"] | null>(null);
+  // Those that did not sail in the master job's container, as the server names them; `cancelled`: what was said yes to before.
+  const [askShortShipped, setAskShortShipped] = useState<{ shipments: NotLinked["shipments"]; cancelled: NotLinked["shipments"] } | null>(null);
+  const readShipment = useReadShipment();
   const search = useDebounced(query.trim(), 300);
   const focusSearch = useFocusOnOpen<InputRef>();
 
@@ -398,6 +415,7 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
     setQuery("");
     setTicked([]);
     setAskCancelled(null);
+    setAskShortShipped(null);
     onClose();
   };
   // Under way it can't be called off, so the window stays until the server answered.
@@ -405,10 +423,12 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
     if (!linking) close();
   };
 
-  // `confirmed`: the cancelled ones the user said yes to.
-  const handleLink = async (confirmed: NotLinked["shipments"] = []) => {
+  // `confirmed`: the cancelled ones the user said yes to; `shortShipped`: those that did not sail in the container.
+  const handleLink = async (confirmed: NotLinked["shipments"] = [], shortShipped: NotLinked["shipments"] = []) => {
     if (linking) return;
-    const dropped = confirmedNotChosen(confirmed, chosen.map((s) => s.id));
+    setAskShortShipped(null);
+    const chosenIds = chosen.map((s) => s.id);
+    const dropped = confirmedNotChosen(confirmed, chosenIds) ?? confirmedNotChosen(shortShipped, chosenIds);
     if (dropped) {
       setAskCancelled(null);
       return message.error(dropped);
@@ -420,16 +440,28 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
     setAskCancelled(null);
     setLinking(true);
     try {
-      await onLink({ shipmentIds: chosen.map((s) => s.id), ...(cancelledConfirmed ? { cancelledConfirmed } : {}) });
+      await onLink({
+        shipmentIds: chosenIds,
+        // The master job each is shown on: one a colleague moved meanwhile is not taken off that one unseen.
+        expected: chosen.map((s) => ({ shipmentId: s.id, masterJobId: s.masterJobId })),
+        ...(cancelledConfirmed ? { cancelledConfirmed } : {}),
+        ...(shortShipped.length > 0 ? { confirmShortShipped: true } : {}),
+      });
       message.success(`Linked ${linkedCount(chosen.length)} to ${masterJob.mczNumber}`);
       close();
     } catch (e) {
       // One cancelled since it was listed is asked about as well.
       const refusal = notLinked(e);
       if (refusal?.reason === "cancelled") return setAskCancelled(refusal.shipments);
-      const gone = refusedForGood(e);
+      if (refusal?.reason === "short_shipped") return setAskShortShipped({ shipments: refusal.shipments, cancelled: confirmed });
+      // One ticked under an earlier search is in no list that is read again: kept as it was then, it was refused each time.
+      const gone = refusedHere(e);
       setTicked((prev) => prev.filter((t) => !gone.includes(t.id)));
       message.error(`Linking the shipments failed: ${apiErrorMessage(e)}${untickedNote(gone.length)}`);
+      // They only don't fit each other: as they are now, those that don't go with the first are out by themselves.
+      if (refusal?.reason === "does_not_fit" && gone.length === 0) {
+        for (const id of chosenIds) void readShipment(id).then((now) => now && now !== "gone" && setTicked((prev) => prev.map((t) => (t.id === id ? now : t))));
+      }
     } finally {
       setLinking(false);
     }
@@ -538,7 +570,7 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
                     >
                       {locked ? (
                         <span className="flex h-4 w-4 items-center justify-center text-[13px] text-slate-400">
-                          <LockOutlined aria-label={misfit ? "Another Load Type" : "Not yours to link"} />
+                          <LockOutlined aria-label={!misfit ? "Not yours to link" : modeFits(s) ? "Another Load Type" : "Another Freight Mode"} />
                         </span>
                       ) : (
                         <Checkbox checked={isChecked} onChange={() => toggle(s)} aria-label={`Link ${s.jobNumber}`} />
@@ -602,6 +634,12 @@ function LinkShipmentsModal({ open, masterJob, linked, onClose, onLink }: LinkSh
       target={masterJob.mczNumber}
       onClose={() => setAskCancelled(null)}
       onConfirm={() => void handleLink(askCancelled ?? [])}
+    />
+    <LinkShortShippedConfirm
+      jobNumbers={askShortShipped?.shipments.map((s) => s.jobNumber) ?? null}
+      target={masterJob.mczNumber}
+      onClose={() => setAskShortShipped(null)}
+      onConfirm={() => void handleLink(askShortShipped?.cancelled, askShortShipped?.shipments)}
     />
     </>
   );

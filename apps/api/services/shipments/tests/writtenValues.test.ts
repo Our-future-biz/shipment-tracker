@@ -54,6 +54,18 @@ describe("the values two people compare", () => {
     expect(changedSince({ voyage: "7" }, { voyage: "8" }, { voyage: "007" })).toEqual([{ field: "voyage", now: "007" }]);
   });
 
+  it("are not the same text beside a link taken off on both sides (MJ31-0907)", () => {
+    const stored = { shipperId: null, shipper: "Colleague's text" };
+    const saw = { shipperId: "c1" };
+    const theirs = [{ field: "shipperId", now: "", name: "Colleague's text" }];
+    expect(changedSince(saw, { shipperId: null, shipper: "Mine" }, stored)).toEqual(theirs);
+    expect(changedSince(saw, { shipperId: null, shipper: "" }, stored)).toEqual(theirs);
+    // Emptied by both, or the same text typed by both; a write that leaves the text alone changes nothing of theirs.
+    expect(changedSince(saw, { shipperId: null, shipper: "" }, { shipperId: null, shipper: "" })).toEqual([]);
+    expect(changedSince(saw, { shipperId: null, shipper: "Colleague's text" }, stored)).toEqual([]);
+    expect(changedSince(saw, { shipperId: null }, stored)).toEqual([]);
+  });
+
   it("name the company or contact a changed link goes with", () => {
     const stored = { shipperId: "c2", shipper: "Beta", customerPicContactId: null, customerPic: "Jan" };
     expect(changedSince({ shipperId: "c1", customerPicContactId: "p1" }, { shipperId: "c3", customerPicContactId: "p2" }, stored)).toEqual([

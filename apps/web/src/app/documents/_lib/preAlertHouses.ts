@@ -234,3 +234,39 @@ export function withHousesAssigned(
   });
   return { containers: lines, assigned };
 }
+
+/**
+ * Puts a shipment on the containers of its master job that it carries: those an earlier Master B/L or reading brought are
+ * without it (MJ31-3434). The shipment takes the master job's seal with them; answers the ones of its own that gave way.
+ */
+export async function giveContainers(
+  masterJobId: string,
+  current: Pick<interfaces.MasterJobDetail, "containers">,
+  house: Pick<interfaces.MasterJobShipmentItem, "id" | "containerNumber" | "status">,
+  cancelledStatus: string,
+): Promise<{ assigned: number; replaced: SealClash[] }> {
+  const { containers, assigned } = withHousesAssigned(current.containers, [house], new Set(parseContainerNumbers(house.containerNumber)), cancelledStatus);
+  if (assigned === 0) return { assigned, replaced: [] };
+  const given = containers.filter((c, i) => c !== current.containers[i]);
+  const own = given.some((c) => c.sealNumber.trim()) ? ((await api.shipments.shipmentGet(house.id)).shipment.containers ?? []) : [];
+  await api.shipments.masterJobContainersUpdate(masterJobId, { containers, expectedContainers: current.containers });
+  return { assigned, replaced: withSealsRead(given.filter((c) => c.sealNumber.trim()), own, []).kept };
+}
+
+interface HousesBol {
+  /** The Master B/L the houses agree on, and whether it is ticked. */
+  housesMbl: string;
+  ticked: boolean;
+  /** It is on the master job by this reading already. */
+  filed: boolean;
+  /** The Master B/L the master job has. */
+  onMasterJob: string;
+  /** The master job was found by its shipments, or picked with nothing on it. */
+  foundOrPicked: boolean;
+  /** A new master job is made in place of the one found: asked for with the number, the server gives that one back (MJ31-3405). */
+  leftFound: boolean;
+}
+
+/** The houses' Master B/L still to be filed onto a master job there is by then; "" when a new one is made with it. */
+export const housesBolToFile = ({ housesMbl, ticked, filed, onMasterJob, foundOrPicked, leftFound }: HousesBol): string =>
+  ticked && !filed && !onMasterJob.trim() && (foundOrPicked || leftFound) ? housesMbl : "";

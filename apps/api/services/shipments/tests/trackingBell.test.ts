@@ -92,6 +92,18 @@ describe("a date that moved", () => {
     }
   });
 
+  // Fault 88 of MJ31: a move the reader had put back or corrected was still told as the colleague left it.
+  it("counts what the reader changed after it, on the same day or a later one, and never tells their own moves alone", () => {
+    const own = (over: Partial<DateMovedRow>) => moved({ id: "own", userId: "me", oldValue: "2026-10-16", changedAt: new Date("2026-11-03T10:00:00Z"), ...over });
+    const told = (rows: DateMovedRow[]) => datesMovedNotices(rows, new Map([...names, ["me", "Já"]]), new Set(), "me");
+    expect(told([own({ newValue: "2026-10-09" }), moved()])).toEqual([]);
+    expect(told([own({ newValue: "2026-10-09", changedAt: new Date("2026-11-05T10:00:00Z") }), moved()])).toEqual([]);
+    expect(told([own({ newValue: "2026-10-20" }), moved()])).toMatchObject([{ text: "09.10.2026 → 20.10.2026", by: "petr@firma.cz, Já", at: "2026-11-03T09:12:00.000Z" }]);
+    expect(told([own({})])).toEqual([]);
+    // Moved by the reader first, then by the colleague: from what the reader left.
+    expect(told([moved(), own({ oldValue: "2026-10-01", newValue: "2026-10-09", changedAt: new Date("2026-11-03T08:00:00Z") })])).toMatchObject([{ text: "09.10.2026 → 16.10.2026", by: "petr@firma.cz" }]);
+  });
+
   it("reaches the sales person from 3 days, or once the customer was told a date", () => {
     const sales = (newValue: string) => moved({ ownShipment: false, newValue });
     expect(datesMovedNotices([sales("2026-10-11")], names, new Set())).toEqual([]);

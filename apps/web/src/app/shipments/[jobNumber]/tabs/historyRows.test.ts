@@ -30,6 +30,16 @@ describe("a status and a Sales Reference in the history", () => {
   });
 });
 
+describe("the master job in the history", () => {
+  it("keeps the one it was on in between, however short (MJ31-1152)", () => {
+    const of = (id: string, field: string, oldValue: string, newValue: string) => entry({ id, field, oldValue, newValue });
+    for (const field of ["masterJob", "masterJobMczNumber"]) {
+      const rows = historyRows([{ entries: [of("b", field, "MCZ2", ""), of("a", field, "MCZ1", "MCZ2")], namesKnown: true }]);
+      expect(rows.map((r) => [r.from, r.to])).toEqual([["MCZ2", ""], ["MCZ1", "MCZ2"]]);
+    }
+  });
+});
+
 describe("a person field in the history", () => {
   it("reads by name, one no user has as stored", () => {
     const names = new Map([["jan@cto.cz", "Jan Novák"]]);

@@ -24,6 +24,18 @@ describe("a customer still in use", () => {
     expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, asParty: { count: 0, roles: [] } })).toBeNull();
   });
 
+  // MJ31 fault 89: the Shipper of a live master job was deleted, and only its name stayed there.
+  it("is kept while master jobs name it, by their numbers", () => {
+    const none = { shipments: 0, openQuotes: 0, unpaidInvoices: 0, truckingTrips: 0, haulierInvoices: 0, haulierNotInvoiced: 0, typedDebts: 0, supplierInvoices: 0 };
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, onMasterJobs: { mczNumbers: ["MCZ1"], roles: ["Shipper"] } })).toBe(
+      "Alfa s.r.o. can't be deleted while it is Shipper on master job MCZ1: set it Inactive instead, or first name another company as Shipper on the master job",
+    );
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, shipments: 1, onMasterJobs: { mczNumbers: ["MCZ1", "MCZ2", "MCZ3", "MCZ4", "MCZ5"], roles: ["Shipper", "Consignee"] } })).toBe(
+      "Alfa s.r.o. can't be deleted while it has 1 shipment and is Shipper or Consignee on master jobs MCZ1, MCZ2, MCZ3 and 2 more: set it Inactive instead, or first give the shipment another customer and name another company as Shipper or Consignee on the master jobs",
+    );
+    expect(customerDeleteRefusal("Alfa s.r.o.", { ...none, onMasterJobs: { mczNumbers: [], roles: [] } })).toBeNull();
+  });
+
   it("is kept while open quotes name it", () => {
     expect(customerDeleteRefusal("Alfa s.r.o.", { shipments: 0, openQuotes: 2, unpaidInvoices: 0, truckingTrips: 0, haulierInvoices: 0, haulierNotInvoiced: 0, typedDebts: 0, supplierInvoices: 0 })).toBe(
       "Alfa s.r.o. can't be deleted while it has 2 open quotes: set it Inactive instead, or first mark the quotes Lost",

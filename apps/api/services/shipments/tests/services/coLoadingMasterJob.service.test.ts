@@ -127,6 +127,17 @@ describe("\"Create master job\" from a sailing", () => {
     expect(masterJobService.create).not.toHaveBeenCalled();
   });
 
+  it("refuses a shipment that is no longer of the sailing's kind, alone too: Link would refuse the Master Job made of it (fault 69)", async () => {
+    repo.boxShipments.mockResolvedValue([cargo(A, "CZLCL1", null, { loadType: "Full Load" })]);
+    const refused = { code: "failed_precondition", message: expect.stringContaining("CZLCL1 is Full Load: only Sea LCL import shipments") };
+    await expect(service.create(SAILING, [A], USER)).rejects.toMatchObject(refused);
+    expect(repo.setMasterJobJudged).not.toHaveBeenCalled();
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-1" }));
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: "mj-1", mczNumber: "MCZ00000001" });
+    await expect(service.putOn(SAILING, [A], USER)).rejects.toMatchObject(refused);
+    expect(masterJobService.linkShipments).not.toHaveBeenCalled();
+  });
+
   it("takes the Master Job back when its shipments cannot be linked, so the next try starts anew", async () => {
     masterJobService.linkShipments.mockRejectedValue(APIError.failedPrecondition("CZLCL2 cannot be linked"));
     shipmentRows.findByMasterJobId.mockResolvedValue([{ id: A }]);
@@ -212,6 +223,39 @@ describe("linking an existing Master Job to a sailing", () => {
     masterJobs.findByMczNumber.mockResolvedValue(found);
     repo.setMasterJobJudged.mockResolvedValue(null);
     await expect(service.link(SAILING, "MCZLCL00000007", USER)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+// Test run MJ31, fault 68: a card open since before a colleague swapped the Master Job acted on the new one and named the old.
+describe("a sailing's Master Job swapped by a colleague meanwhile", () => {
+  const other = { code: "aborted", message: "The Master Job of this sailing is MCZLCL00000002 now, no longer the one shown here. Nothing was changed: look at it again." };
+  beforeEach(() => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-2" }));
+    repo.clearMasterJob.mockResolvedValue(true);
+    masterJobs.mczNumbersByIds.mockResolvedValue(new Map([["mj-2", "MCZLCL00000002"]]));
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: "mj-2", mczNumber: "MCZLCL00000002" });
+  });
+
+  it("is not unlinked, and takes no shipment, for a card that shows the old one", async () => {
+    await expect(service.unlink(SAILING, USER, "mj-1")).rejects.toMatchObject(other);
+    await expect(service.putOn(SAILING, [A], USER, false, "mj-1")).rejects.toMatchObject(other);
+    expect(repo.clearMasterJob).not.toHaveBeenCalled();
+    expect(masterJobService.linkShipments).not.toHaveBeenCalled();
+  });
+
+  it("is, for the one shown - and for an older page that names none", async () => {
+    for (const seen of ["mj-2", undefined]) {
+      await service.unlink(SAILING, USER, seen);
+      await service.putOn(SAILING, [A], USER, false, seen);
+    }
+    expect(repo.clearMasterJob).toHaveBeenCalledTimes(2);
+    expect(repo.clearMasterJob).toHaveBeenCalledWith(SAILING, COMPANY, "MCZLCL00000002", { id: "u-user", name: "Jana Nová" }, "mj-2");
+    expect(masterJobService.linkShipments).toHaveBeenCalledTimes(2);
+  });
+
+  it("is refused too when it is swapped while the unlink waits for the sailing's lock", async () => {
+    repo.clearMasterJob.mockResolvedValue(false);
+    await expect(service.unlink(SAILING, USER, "mj-2")).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("Nothing was unlinked") });
   });
 });
 

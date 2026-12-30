@@ -31,7 +31,15 @@ const line = (containerNumber: string, extra: Partial<ContainerLine> = {}): Cont
   ...extra,
 });
 
-describe("the vessel, voyage, ATD and ATA of a master job", () => {
+describe("the vessel, voyage and days of a master job", () => {
+  // Fault 1 of MJ31: the ETD and ETA went on both ways between a Short-shipped shipment and the box it was not in.
+  it("have the planned days with the actual ones: kept from one left behind, given back with the box, taken back where they are the box's", () => {
+    const box = { vessel: "", voyage: "", estimatedDeparture: "2026-12-28", estimatedArrival: "2027-01-25", actualDeparture: "2026-12-29", actualArrival: null };
+    expect(withoutBoxFacts({ ...box, etaWarehouse: "2027-01-28", pod: "DEHAM" })).toEqual({ etaWarehouse: "2027-01-28", pod: "DEHAM" });
+    expect(boxFactsOf(box, {})).toEqual({ estimatedDeparture: "2026-12-28", estimatedArrival: "2027-01-25", actualDeparture: "2026-12-29" });
+    expect(boxFactsTakenBack(box, { ...box, estimatedArrival: "2027-02-15" })).toEqual({ estimatedDeparture: null, actualDeparture: null });
+  });
+
   it("are given back whole: the vessel with its voyage, even an empty one of another ship, and only the days it has", () => {
     const left = { vessel: "MSC BELLA", voyage: "1E" };
     expect(boxFactsOf({ vessel: "MSC ANNA", voyage: "451W", actualDeparture: "2026-11-10", actualArrival: null }, left)).toEqual({ vessel: "MSC ANNA", voyage: "451W", actualDeparture: "2026-11-10" });
@@ -138,7 +146,7 @@ describe("syncedShipmentData", () => {
   it("copies the HUB onto a linked shipment, and a cleared HUB clears it", () => {
     expect(syncedShipmentData({ hub: "Prague (CZPRG)" })).toEqual({ hub: "Prague (CZPRG)" });
     expect(syncedShipmentData({ hub: "" })).toEqual({});
-    expect(syncedShipmentData({}, { hub: "" })).toEqual({ hub: "" });
+    expect(syncedShipmentData({ hub: "Prague (CZPRG)" }, { hub: "" })).toEqual({ hub: "" });
   });
 
   it("never copies master-job-only fields", () => {
@@ -147,11 +155,19 @@ describe("syncedShipmentData", () => {
   });
 
   it("writes every synced field of a save, blanks included", () => {
-    expect(syncedShipmentData(masterJob, { voyage: "", estimatedDeparture: null, vessel: "MSC ANNA" })).toEqual({
+    const had = { ...masterJob, voyage: "451W", estimatedDeparture: "2026-11-20" };
+    expect(syncedShipmentData(had, { voyage: "", estimatedDeparture: null, vessel: "MSC ANNA" })).toEqual({
       voyage: "",
       estimatedDeparture: null,
       vessel: "MSC ANNA",
     });
+  });
+
+  it("clears nothing on the shipments with a blank the master job had already (MJ31-4104)", () => {
+    expect(syncedShipmentData({ loadType: "", hub: null }, { loadType: "", hub: "", vessel: "MSC ANNA" })).toEqual({ vessel: "MSC ANNA" });
+    expect(syncedShipmentData({ closingDate: null, closingTime: "" }, { closingDate: null, closingTime: "" })).toEqual({});
+    // The blank time still goes with the day saved beside it.
+    expect(syncedShipmentData({ closingDate: null, closingTime: "" }, { closingDate: "2026-12-30", closingTime: "" })).toEqual({ closingDate: "2026-12-30", closingTime: "" });
   });
 });
 
@@ -271,6 +287,8 @@ describe("houseContainerLines", () => {
       expect(differences([row, line("ABCU1111111", { id: "own" })])).toEqual([]);
       expect(differences([], undefined, [{ ...given[0]!, shipmentIds: ["b"] }])).toEqual([]);
       expect(differences([row], undefined, [{ ...given[0]!, sealNumber: "" }])).toEqual([]);
+      // The dry box by its old name is the same type (MJ31-1239).
+      expect(differences([{ ...row, type: "20' DC" }], undefined, [{ ...given[0]!, type: "20' GP" }])).toEqual([]);
     });
 
     it("is another seal or type, and a container taken off", () => {
@@ -318,8 +336,8 @@ describe("a time and its day (MJ30-0957)", () => {
 });
 
 describe("what a shipment left behind keeps to itself", () => {
-  it("is its vessel, voyage, ATD and ATA", () => {
-    expect(withoutBoxFacts({ vessel: "A", voyage: "1", actualDeparture: "d", actualArrival: "a", pol: "CNSHA", estimatedArrival: "e" })).toEqual({ pol: "CNSHA", estimatedArrival: "e" });
+  it("is its vessel, voyage, ETD, ETA, ATD and ATA", () => {
+    expect(withoutBoxFacts({ vessel: "A", voyage: "1", actualDeparture: "d", actualArrival: "a", pol: "CNSHA", estimatedArrival: "e" })).toEqual({ pol: "CNSHA" });
   });
 });
 
@@ -391,6 +409,20 @@ describe("keptCargo", () => {
     expect(keptCargo([box, second], [], [], [])).toEqual({ figures: { pcs: "15", typeOfPackages: "Pallets", totalWeightTons: "3.5", totalVolumeCbm: "20" }, lines: [] });
     const fresh = line("CMAU2222220", { id: "new" });
     expect(keptCargo([box, second], [second, fresh], [], []).lines).toEqual([second, { ...fresh, packages: "12", packageType: "Pallets", grossWeight: "3400", volume: "18.5" }]);
+  });
+
+  // MJ31 fault 32: the only container's figures stayed in the shipment's totals, and the new one's fields were blank.
+  it("gives them to the one that comes in the only one's place too, for its cargo lines as well", () => {
+    const fresh = line("CMAU2222220", { id: "new" });
+    const filled = { ...fresh, packages: "12", packageType: "Pallets", grossWeight: "3400", volume: "18.5" };
+    expect(keptCargo([box], [fresh], [], [])).toEqual({ figures: {}, lines: [filled], into: "new" });
+    // Its dimension lines go with it, though they said less than the container did.
+    expect(keptCargo([box], [fresh], [], [dim])).toEqual({ figures: {}, lines: [filled], into: "new" });
+    // One with figures of its own takes nothing: what went is kept beside it.
+    const own = { ...fresh, packages: "2" };
+    const kept = keptCargo([box], [own], [], []);
+    expect(kept.into).toBeUndefined();
+    expect(shown({ stored: none, lines: kept.lines })).toEqual(["14", "3,400", "18.5"]);
   });
 
   it("changes nothing its other lines still say", () => {

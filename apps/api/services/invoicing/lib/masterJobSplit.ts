@@ -24,8 +24,9 @@ export function splitRowColumns({ lineSort, ...row }: SplitRowValues) {
   return { ...row, sortOrder: SPLIT_SORT_BASE + lineSort };
 }
 
-// What a billed shipment's share is judged on: its place among the lines (moved by a line copied above it) changes no cost.
-const BILLED_FIELDS = SPLIT_FIELDS.filter((f) => f !== "sortOrder");
+// What a share is judged on: its place among the lines, moved by a line copied above it, changes no cost (fault 49). A
+// split processed all the same writes it.
+const COST_FIELDS = SPLIT_FIELDS.filter((f) => f !== "sortOrder");
 
 /** Whether a row in a shipment's Costs Breakdown already says what its share would write. */
 export function splitRowUnchanged(written: Pick<InvoiceCostRecord, (typeof SPLIT_FIELDS)[number]>, row: SplitRowValues, fields: readonly (typeof SPLIT_FIELDS)[number][] = SPLIT_FIELDS): boolean {
@@ -33,17 +34,16 @@ export function splitRowUnchanged(written: Pick<InvoiceCostRecord, (typeof SPLIT
   return fields.every((f) => (written[f] ?? null) === (values[f] ?? null));
 }
 
-/** Whether the shipments carry exactly these shares: one row each, saying the same, and no others. */
+/** Whether the shipments carry exactly these shares: one row each, costing the same, and no others. */
 export function splitRowsInSync(
   written: (Pick<InvoiceCostRecord, "shipmentId" | "sourceMasterJobRef" | (typeof SPLIT_FIELDS)[number]>)[],
   rows: SplitRowValues[],
-  fields: readonly (typeof SPLIT_FIELDS)[number][] = SPLIT_FIELDS,
 ): boolean {
   if (written.length !== rows.length) return false;
   const byKey = new Map(written.map((r) => [`${r.shipmentId} ${r.sourceMasterJobRef}`, r]));
   return rows.every((row) => {
     const current = byKey.get(`${row.shipmentId} ${row.sourceMasterJobRef}`);
-    return !!current && splitRowUnchanged(current, row, fields);
+    return !!current && splitRowUnchanged(current, row, COST_FIELDS);
   });
 }
 
@@ -184,7 +184,7 @@ export function billedOutOfSync(
   return [...billed].sort().filter((shipmentId) => {
     const of = <T extends { shipmentId: string }>(list: readonly T[]) => list.filter((r) => r.shipmentId === shipmentId);
     const plan = planSoldAtCost(of(selling.current), of(selling.wanted), selling.invoiced, selling.noRowFor);
-    return !splitRowsInSync(of(written), of(rows), BILLED_FIELDS) || !soldAtCostInSync(plan) || plan.onInvoices > 0;
+    return !splitRowsInSync(of(written), of(rows)) || !soldAtCostInSync(plan) || plan.onInvoices > 0;
   });
 }
 

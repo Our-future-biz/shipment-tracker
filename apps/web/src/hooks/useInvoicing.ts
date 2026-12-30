@@ -25,10 +25,15 @@ export async function billingCurrencyNow(queryClient: QueryClient, shipmentId: s
   return billingSettings?.billingCurrency || "CZK";
 }
 
-export const useInvoicing = (shipmentId: string | null) => {
+/**
+ * `readAgain`: read from the server when the caller opens, whatever is held: a colleague may have processed the master
+ * job's split since, whose standing is read afresh there too (fault 60).
+ */
+export const useInvoicing = (shipmentId: string | null, { readAgain = false }: { readAgain?: boolean } = {}) => {
   const query = useQuery({
     ...invoicingQuery(shipmentId!),
     enabled: !!shipmentId,
+    ...(readAgain ? { refetchOnMount: "always" as const } : {}),
   });
-  return { data: query.data, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
+  return { data: query.data, isLoading: query.isLoading, isFetching: query.isFetching, isError: query.isError, error: query.error, refetch: query.refetch };
 };

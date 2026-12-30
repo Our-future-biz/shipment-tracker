@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { masterJobService } from "../services/masterJob.service";
-import type { MasterJobContainerLine, MasterJobItem, MasterJobShipmentItem } from "../interfaces/interfaces";
+import type { MasterJobContainerDifference, MasterJobContainerLine, MasterJobItem, MasterJobShipmentItem } from "../interfaces/interfaces";
 
 interface RenamedContainer {
   from: string & MaxLen<200>;
@@ -29,6 +29,8 @@ interface MasterJobContainersUpdateResponse {
   masterJob: MasterJobItem;
   containers: MasterJobContainerLine[];
   shipments: MasterJobShipmentItem[];
+  /** Where a container is not the same on the shipment it was given to, now that it is saved: the ones deleted there got nothing. */
+  containerDifferences: MasterJobContainerDifference[];
 }
 
 // Replaces the master BL's containers and their house assignments, then copies

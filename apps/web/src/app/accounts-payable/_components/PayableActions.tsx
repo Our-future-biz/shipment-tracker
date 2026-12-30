@@ -335,8 +335,10 @@ export function PayableActions({ invoice, canDecide, onTyped, onMoved }: Payable
   }
 
   const number = invoice.invoiceNumber || "the invoice";
-  // A master job's line gives its cost back, but the shares split from it stay on the shipments until it is processed again.
   const onMasterJob = invoice.lines.some((l) => l.kind === "master_job");
+  // A master job's line gives its cost back, but the shares split from it stay on the shipments until it is processed again.
+  // Never split, there are none (fault 53). An older server does not say: said as before.
+  const sharesStay = onMasterJob && invoice.sharesSplit !== false;
   return (
     <div>
       <div className="flex flex-wrap gap-2">
@@ -366,7 +368,7 @@ export function PayableActions({ invoice, canDecide, onTyped, onMoved }: Payable
               Refusing takes its lines off the jobs: an estimated line goes back to its estimate, any other line goes, and they are kept on the invoice for the
               record. Its number is free again for the corrected invoice. The reason is kept in the invoice&apos;s history; tell the supplier yourself.
               {invoice.claimed && <span className="mt-1 block text-amber-700">Its open claim stays open: settle or withdraw it on the job&apos;s Claim tab.</span>}
-              {onMasterJob && (
+              {sharesStay && (
                 <span className="mt-1 block text-amber-700">
                   It bills a master job: the shares already split to its shipments keep this cost until the split is processed again: open the master job&apos;s Costs and press Process the split.
                 </span>
@@ -376,7 +378,7 @@ export function PayableActions({ invoice, canDecide, onTyped, onMoved }: Payable
           saveLabel={`Refuse ${number}`}
           danger
           saving={actions.pending}
-          onSave={(reason) => void run(() => actions.refuse.mutateAsync({ invoice, reason }), onMasterJob ? `Refused: ${number} left the master job. Process the split there again: its shipments still carry their shares` : `Refused: ${number} left the jobs`)}
+          onSave={(reason) => void run(() => actions.refuse.mutateAsync({ invoice, reason }), sharesStay ? `Refused: ${number} left the master job. Process the split there again: its shipments still carry their shares` : `Refused: ${number} left the ${onMasterJob ? "master job" : "jobs"}`)}
           onCancel={() => setForm(null)}
           onTyped={noteTyped}
         />

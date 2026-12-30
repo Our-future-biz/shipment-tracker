@@ -850,14 +850,15 @@ export function useSailingMasterJob(id: string) {
   const reread = () => qc.invalidateQueries({ queryKey: key });
   const create = useMutation({ mutationFn: (picked: MasterJobPick) => api.shipments.coLoadingSailingMasterJobSet(id, picked), onSuccess: settle, onError: reread });
   const link = useMutation({ mutationFn: (mczNumber: string) => api.shipments.coLoadingSailingMasterJobSet(id, { mczNumber }), onSuccess: settle, onError: reread });
-  const putOn = useMutation({ mutationFn: (picked: MasterJobPick) => api.shipments.coLoadingSailingMasterJobShipments(id, picked), onSuccess: settle, onError: reread });
+  // Both name the Master Job the card showed: with another one by now they are refused.
+  const putOn = useMutation({ mutationFn: (picked: MasterJobPick & { masterJobId?: string }) => api.shipments.coLoadingSailingMasterJobShipments(id, picked), onSuccess: settle, onError: reread });
   // The differences as they were shown: the server refuses when they are others by now.
   const copyFacts = useMutation({
     mutationFn: (changes: MasterJobChange[]) => api.shipments.coLoadingSailingMasterJobFacts(id, { changes: changes.map(({ field, old, next }) => ({ field, old, next })) }),
     onSuccess: settle,
     onError: reread,
   });
-  const unlink = useMutation({ mutationFn: () => api.shipments.coLoadingSailingMasterJobUnlink(id), onSuccess: settle });
+  const unlink = useMutation({ mutationFn: (masterJobId: string) => api.shipments.coLoadingSailingMasterJobUnlink(id, { masterJobId }), onSuccess: settle, onError: reread });
   return { data: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch, create, link, putOn, copyFacts, unlink };
 }
 

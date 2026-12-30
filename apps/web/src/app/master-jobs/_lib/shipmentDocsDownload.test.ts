@@ -45,6 +45,10 @@ describe("what a download of the linked shipments' documents says", () => {
     expect(docsDownloadNotice({ file: FILE, fileCount: 1, withoutFiles: [], unreadable: [] }, houseDocsDownload("Road Freight").words).text).toBe("1 CMR downloaded.");
     expect(houseDocsDownload("Sea Freight")).toMatchObject({ label: "Download House BLs", words: HOUSE_BOL_WORDS });
     expect(houseDocsDownload("")).toMatchObject({ label: "Download House BLs" });
+    // A Domestic one's shipments name no Air Waybill (MJ31 fault 22); by road they still have CMRs.
+    expect(houseDocsDownload("Air Freight", "Domestic")).toMatchObject({ label: "Download House BLs", words: HOUSE_BOL_WORDS });
+    expect(houseDocsDownload("Air Freight", "Export")).toMatchObject({ label: "Download House AWBs" });
+    expect(houseDocsDownload("Road Freight", "Domestic")).toMatchObject({ label: "Download CMRs" });
   });
 
   it("says why nothing came down", () => {

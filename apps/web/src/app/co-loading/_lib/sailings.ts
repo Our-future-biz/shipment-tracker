@@ -42,6 +42,13 @@ export function sailingFormError(f: {
 }
 
 /** Where a sailing stands, set by hand, in order (Council Outlay 14, C3). The server holds the same list. */
+/** Which of a sailing form's date fields were left with a part of a day in them. */
+export type HalfDays = { cutoffDate?: boolean; departureDate?: boolean };
+
+/** Why this date field cannot be saved, or null: a day typed in part reads as none, and would be saved as none - over the stored one (MJ31-3874). */
+export const halfDayProblem = (half: HalfDays, form: { cutoffDate?: string | null; departureDate?: string | null }, field: keyof HalfDays): string | null =>
+  half[field] && !form[field] ? "The date is not complete. Finish it, or empty the whole field for none." : null;
+
 export const SAILING_STAGES = ["open", "closed", "departed", "arrived", "devanned"] as const;
 export type SailingStage = (typeof SAILING_STAGES)[number];
 export const SAILING_STAGE_LABEL: Record<SailingStage, string> = { open: "Open", closed: "Closed for cargo", departed: "Departed", arrived: "Arrived", devanned: "Devanned" };
@@ -434,6 +441,13 @@ export function atdDoneWords(atd: { written: number; cleared?: number; notes: re
   const count = atd.cleared ?? atd.written;
   if (count === 0 && atd.notes.length === 0) return "";
   return ` · actual departure ${atd.cleared !== undefined ? "cleared on" : "written to"} ${count === 1 ? "1 shipment" : `${count} shipments`}`;
+}
+
+/** The planned dates a sailing set back got again, for the same message: " · departure date back to 08.01.2027, cut-off back to 06.01.2027"; "" when neither moved. */
+export function datesBackWords(was: { departureDate?: string | null; cutoffDate?: string | null }, now: { departureDate?: string | null; cutoffDate?: string | null }, dayWords: (day: string) => string): string {
+  const back = (name: string, from: string | null | undefined, to: string | null | undefined) => ((from ?? "") === (to ?? "") ? "" : to ? `${name} back to ${dayWords(to)}` : `${name} cleared: none was planned`);
+  const parts = [back("departure date", was.departureDate, now.departureDate), back("cut-off", was.cutoffDate, now.cutoffDate)].filter(Boolean);
+  return parts.length ? ` · ${parts.join(", ")}` : "";
 }
 
 /** How many shipments one link takes: the server refuses more (lib/coLoadingSailing LINK_AT_ONCE_MAX). */

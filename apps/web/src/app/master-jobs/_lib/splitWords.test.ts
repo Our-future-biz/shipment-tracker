@@ -24,6 +24,14 @@ describe("where the shipments stand against the split", () => {
     expect(unevenSplit({}, String)).toEqual([]);
   });
 
+  it("blames no invoice when no shipment here can take the rest: crediting one would help nothing (fault 51)", () => {
+    const why = (none: boolean) => unevenSplit({ onNobody: [amount()] }, () => "Other", () => none)[0]!.why;
+    expect(why(false)).toMatch(/is billed and keeps the part it has.*credit an invoice/);
+    expect(why(true)).not.toMatch(/billed|credit/);
+    expect(why(true)).toMatch(/cancelled, taken out of its split or without a W\/M\. Link or tick one that can/);
+    expect(splitStatus({ written: 2, inSync: true, onNobody: [amount()], over: [] })!.sentence).not.toMatch(/billed/);
+  });
+
   it("says what the billed shipments still carry of a cost taken out of the split (fault 137)", () => {
     const [words] = unevenSplit({ over: [amount({ amount: "2000.00", outOfSplit: true })] }, () => "Origin CFS handling");
     expect(words!.what).toBe("Origin CFS handling: taken out of the split, but the billed shipments still carry 2,000.00 CZK of it.");

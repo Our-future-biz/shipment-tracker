@@ -5,7 +5,7 @@ import { Input, Modal, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { DeleteOutlined } from "@ant-design/icons";
-import { apiErrorMessage } from "@/lib/api";
+import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { INPUT } from "@/styles/ui";
 import { formatDateTime } from "@/lib/date";
@@ -60,7 +60,12 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
       onDone();
     } catch (err) {
       message.error(apiErrorMessage(err));
-      if (!why) setText(amount);
+      // Changed by a colleague meanwhile: what the window asks about is no longer the row.
+      const changed = isAPIError(err) && err.code === ErrCode.Aborted;
+      if (changed) setAsking(null);
+      if (!why || changed) setText(amount);
+      // Refused, or with no answer, the row may have another amount by now.
+      onDone();
     } finally {
       setBusy(false);
     }
@@ -85,6 +90,11 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
       setText(amount);
       return;
     }
+    if (Number(value) < 0) {
+      message.warning("The amount can't be below zero");
+      setText(amount);
+      return;
+    }
     if (belowCost(value)) {
       // one request per row: a second would be refused
       if (waiting) {
@@ -104,7 +114,7 @@ export function SoldAtCostAmount({ amount, currency, cost, request, onChange, on
     () => !busy && text !== amount && Number(normaliseAmount(text) || NaN) !== Number(amount),
     () => {
       const value = normaliseAmount(text);
-      if (value && !ambiguousFigure(text) && belowCost(value) && !waiting) message.warning(`Selling amount ${text} ${currency} was not saved: less than the cost needs a reason and a manager's approval`);
+      if (value && !ambiguousFigure(text) && Number(value) >= 0 && belowCost(value) && !waiting) message.warning(`Selling amount ${text} ${currency} was not saved: less than the cost needs a reason and a manager's approval`);
       else leave();
     },
   );

@@ -15,12 +15,19 @@ const RUN_AS_FORMULA = /^[=+\-@\t\r]/;
 // spreadsheet can add up. Only a minus counts as a sign, so "+420777123456" stays the text it is.
 const PLAIN_NUMBER = /^-?\d+([.,]\d+)?$/;
 
+// Digits that are no number: a booking or a company number starting with 0 (an HS code "0101.21" too), or one longer than
+// a spreadsheet shows whole. Read as a number, 0012345678 becomes 12345678 and 123456789012 becomes 1,23E+11.
+const DIGITS_AS_TEXT = /^(0\d+(\.\d+)?|\d{12,})$/;
+
 // One cell as the file holds it: text that would run as a formula gets an apostrophe in front,
-// which makes the spreadsheet read it as text; every cell is quoted, its own quotes doubled.
+// which makes the spreadsheet read it as text; digits that are no number are given as a formula of
+// that very text (="0012345678"), as an opened CSV file would show an apostrophe (owner's decision,
+// 30 Dec 2026); every cell is quoted, its own quotes doubled.
 // Whatever a cell turns out to hold is written as text: what is exported is often loose stored
 // data, and one number where a name should be must not cost the whole file.
 function csvCell(value: string): string {
   const raw = String(value ?? "");
+  if (DIGITS_AS_TEXT.test(raw)) return `"=""${raw}"""`;
   const text = RUN_AS_FORMULA.test(raw) && !PLAIN_NUMBER.test(raw) ? `'${raw}` : raw;
   return `"${text.replace(/"/g, '""')}"`;
 }

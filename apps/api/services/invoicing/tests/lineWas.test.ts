@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { movedOn } from "../lib/lineWas";
+import { changedNow } from "../lib/masterJobCostWas";
 
 describe("the parts of a line someone else changed (fault 292)", () => {
   const now = { amount: "11000.00", qty: null as string | null, description: "0123" };
@@ -29,5 +30,14 @@ describe("the parts of a line someone else changed (fault 292)", () => {
   it("is no conflict when the line already is what is being saved", () => {
     expect(movedOn(now, { amount: "10000.00" }, { amount: "11000" })).toEqual([]);
     expect(movedOn(now, { amount: "10000.00" }, { amount: "12000" })).toEqual(["amount"]);
+  });
+});
+
+describe("what a master job's cost line has now, in words (fault 5)", () => {
+  it("names only what the screen showed otherwise", () => {
+    const now = { category: "ocean_freight", description: "", vendor: "MSC", estQty: "2.00", estAmount: "300.00", estCurrency: "EUR", realAmount: null, realCurrency: "EUR", splitMethod: "shipment" as const, inSplit: false, excludedShipmentIds: ["s1"] };
+    expect(changedNow(now, { vendor: "MSC", estAmount: "300", inSplit: false })).toBe("");
+    expect(changedNow(now, { vendor: "Maersk", description: "THC", estAmount: "250.00", realAmount: "100.00" })).toBe('Description none, Vendor "MSC", Est. Amount 300.00 EUR × 2, Real Cost none');
+    expect(changedNow(now, { splitMethod: "wm", inSplit: true, excludedShipmentIds: [] })).toBe("Split Per shipment, In split not ticked, other shipments ticked in its split");
   });
 });

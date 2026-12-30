@@ -1,4 +1,5 @@
 import { isUuid } from "../../../lib/uuid";
+import { containerType } from "../../../lib/containerTares";
 import { cargoNum, dimensionVolumePerPiece, type PieceSizes } from "../../../lib/cargoVolume";
 import { parseTypedAmount } from "../../../lib/typedAmount";
 import type { ContainerLine, CargoItemLine, CargoDimensionLine } from "../interfaces/interfaces";
@@ -92,10 +93,10 @@ export function projectCargo(
   const { pcs, grossWeight, volume } = cargoTotals(containers, items, dimensions);
   const teu = sum(containers, (c) => num(c.teu));
 
-  // "2× 40' HC, 1× 20' GP" — types in first-seen order.
+  // "2× 40' HC, 1× 20' DC" — types in first-seen order, by the name they have today.
   const typeCounts = new Map<string, number>();
   for (const c of containers) {
-    const t = c.type.trim();
+    const t = containerType(c.type);
     if (t) typeCounts.set(t, (typeCounts.get(t) ?? 0) + 1);
   }
   const containerTypeSummary = [...typeCounts.entries()].map(([t, n]) => `${n}× ${t}`).join(", ");
@@ -200,6 +201,22 @@ export function matchContainerRows(existingIds: string[], lines: ContainerLine[]
     }
   });
   return matches;
+}
+
+/**
+ * The containers whose number a write corrects in place, old number to new (normalized): what happened to the container
+ * is kept by its number (shipment_tracking_event). A number another row keeps, or a new row takes, names that row and moves nowhere.
+ */
+export function renumberedContainers(existing: readonly { id: string; containerNumber: string }[], lines: ContainerLine[]): Map<string, string> {
+  const numberOf = new Map(existing.map((c) => [c.id, normalizeContainerNumber(c.containerNumber)]));
+  const kept = new Set<string>();
+  const changed = new Map<string, string>();
+  for (const { line, id } of matchContainerRows(existing.map((c) => c.id), lines)) {
+    const [was, now] = [(id && numberOf.get(id)) || "", normalizeContainerNumber(line.containerNumber)];
+    if (was && now && was !== now) changed.set(was, now);
+    else kept.add(now);
+  }
+  return new Map([...changed].filter(([was]) => !kept.has(was)));
 }
 
 // A dimension row is either both stackable and overstowable, or neither (migration 0051).

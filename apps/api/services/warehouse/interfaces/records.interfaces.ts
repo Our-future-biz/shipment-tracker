@@ -176,6 +176,11 @@ export interface WarehouseContainerItem extends WarehouseContainerFields {
    */
   sailingIssues: string[];
   /**
+   * For an import box: the shipments its Master Job's line has that are not among its houses, by name (said only);
+   * [] when none, or while it is still expected and has no houses.
+   */
+  missingFromLine: string[];
+  /**
    * What holds the close of an export box, in words: its stuffed houses among `sailingIssues`, and the
    * shipments its Master Job's line has that are not stuffed; [] once it is closed.
    */
@@ -254,6 +259,8 @@ export interface WarehouseContainerInput {
    * change, kept in the container's history.
    */
   sealChangeReason?: string;
+  /** Why the number of an export container closed and not gone out yet is changed: a manager's change, kept in its history. */
+  numberChangeReason?: string;
   /** The seal the form was opened with, sent with a changed one: another by now, the save is refused (aborted, details.seal). */
   expectedSeal?: string;
 }
@@ -533,11 +540,11 @@ export interface ContainerMasterJob {
    */
   otherLineShipmentIds: string[];
   /**
-   * The vessel, voyage, booking and Master B/L as the Master Job holds them now (Test Council S5-10: the
-   * box kept them as they were on the day it was made); null when the Master Job could not be read, or
+   * The vessel, voyage, booking, Master B/L, Port of Discharge, carrier and Trade Direction as the Master Job holds them now
+   * (Test Council S5-10: the box kept them as they were on the day it was made); null when the Master Job could not be read, or
    * was not (a gone-out box on the containers list).
    */
-  now: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber: string } | null;
+  now: { vessel: string; voyage: string; bookingNumber: string; masterBolNumber: string; pod: string; shippingLine: string; tradeDirection: string } | null;
 }
 
 /** The VGM of an export container, worked out from its stuffed houses (Owl Council 2, C13 / W7). */

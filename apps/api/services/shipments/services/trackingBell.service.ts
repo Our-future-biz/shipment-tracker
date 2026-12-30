@@ -29,7 +29,7 @@ class TrackingBellService {
       trackingBellRepository.toldShipments(companyId, [...new Set(moved.map((m) => m.shipmentId))]),
       trackingBellRepository.lastChanges(companyId, told.map((t) => t.shipmentId), BELL_DATE_FIELDS),
     ]);
-    return [...datesMovedNotices(moved, everybody, toldShipments), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)]
+    return [...datesMovedNotices(moved, everybody, toldShipments, userId), ...proposedNotices(proposed), ...notToldNotices(told, lastChange)]
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, SHOWN);
   }

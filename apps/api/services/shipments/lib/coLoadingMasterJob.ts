@@ -91,6 +91,20 @@ export function masterJobKindRefusal(
   return null;
 }
 
+/**
+ * Why these shipments of the sailing cannot go on its Master Job, or null: they are of another kind than the sailing by now
+ * (oddInBox), and a Master Job of them is one that could not be linked to it (masterJobKindRefusal).
+ */
+export function oddOnMasterJobRefusal(service: { mode: string; direction: string }, shipments: readonly (Kinded & { jobNumber: string })[]): string | null {
+  const odd = shipments.flatMap((s) => {
+    const what = oddInBox(service.mode, { freightMode: freightModeOf(s.freightMode ?? "") ?? s.freightMode ?? "", loadType: s.loadType ?? "", tradeDirection: s.tradeDirection }, service.direction);
+    return what ? [`${s.jobNumber} is ${what}`] : [];
+  });
+  if (odd.length === 0) return null;
+  const kind = [SAILING_KIND[service.mode], service.direction].filter(Boolean).join(" ");
+  return `${odd.join(", ")}: only ${kind} shipments go on the Master Job of this sailing. Nothing was put on it: untick ${odd.length === 1 ? "it" : "them"} to go on with the others.`;
+}
+
 /** A sailing beside its Master Job: what the sailing would change on it, and what differs and is only shown. */
 export interface MasterJobFactsDiff {
   changes: FactChange[];

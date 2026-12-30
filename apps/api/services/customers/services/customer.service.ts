@@ -397,6 +397,7 @@ async function usesOf(customer: CustomerRecord, action: "deleted" | "declined"):
   return {
     shipments: held.count,
     asParty: held.asParty,
+    onMasterJobs: held.onMasterJobs,
     asAgent: { ...held.asAgent, accounts: agentAccounts.count },
     openQuotes: open.count,
     unpaidInvoices: unpaid.count,
@@ -747,7 +748,7 @@ class CustomerService {
   }
 
   // Its contacts go with it, each with its own delete event. Refused while live
-  // shipments or open quotes name it - they would be left with a deleted company - while it still
+  // shipments, master jobs or open quotes name it - they would be left with a deleted company - while it still
   // owes an invoice (Council Outlay 10 D24) or we owe it one (Accounts Payable), and while Trucking has open
   // trips or unpaid invoices of it as a haulier.
   async softDelete(id: string, companyId: string): Promise<void> {

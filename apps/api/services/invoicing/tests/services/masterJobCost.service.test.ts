@@ -15,7 +15,7 @@ const basics = vi.hoisted(() => vi.fn());
 const masterBasics = vi.hoisted(() => vi.fn());
 const ratesOn = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({ shipments: { _internalMasterJobHouses: houses, _internalShipmentBasics: basics, _internalMasterJobBasics: masterBasics }, fx: { fxRatesOn: ratesOn } }));
-const costs = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), createAfter: vi.fn(), masterJobsCarriedBy: vi.fn(), get: vi.fn(), update: vi.fn(), softDelete: vi.fn(), replaceSplitRows: vi.fn(), splitState: vi.fn(), dropSplitRowsOutside: vi.fn(), billedStanding: vi.fn() }));
+const costs = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), createAfter: vi.fn(), addedLine: vi.fn(), masterJobsCarriedBy: vi.fn(), get: vi.fn(), update: vi.fn(), softDelete: vi.fn(), replaceSplitRows: vi.fn(), splitState: vi.fn(), dropSplitRowsOutside: vi.fn(), billedStanding: vi.fn() }));
 vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: costs }));
 const lines = vi.hoisted(() => ({ quotePricedAmong: vi.fn() }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: lines }));
@@ -474,6 +474,94 @@ describe("a cost added while somebody deletes the master job (fault 23)", () => 
   });
 });
 
+describe("a line sent again after a lost answer (faults 45, 90)", () => {
+  const NEW = "9A1C6F8E-2B7D-4C1E-8F3A-5D6B7C8E9F0A";
+  it("is added under the id the page gave it, and only once", async () => {
+    await masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: NEW });
+    expect(costs.create).toHaveBeenCalledExactlyOnceWith(COMPANY, MASTER, { category: "", id: NEW.toLowerCase() }, expect.any(Function));
+    costs.addedLine.mockResolvedValue({ id: NEW.toLowerCase(), deletedAt: null });
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: NEW })).resolves.toHaveProperty("lines");
+    expect(costs.addedLine).toHaveBeenLastCalledWith(NEW.toLowerCase(), COMPANY, MASTER);
+    expect(costs.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("is answered by the one that got there first when the two are sent at once", async () => {
+    costs.create.mockResolvedValue(null);
+    costs.addedLine.mockResolvedValueOnce(null).mockResolvedValue({ id: NEW.toLowerCase(), deletedAt: null });
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: NEW })).resolves.toHaveProperty("lines");
+    // An id of another master job's line: refused, never answered as added.
+    costs.addedLine.mockResolvedValue(null);
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: NEW })).rejects.toMatchObject({ code: "already_exists" });
+  });
+
+  it("is not added again once it was deleted, and an id that is none is refused", async () => {
+    costs.addedLine.mockResolvedValue({ id: NEW.toLowerCase(), deletedAt: new Date() });
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: NEW })).rejects.toMatchObject({ code: "already_exists", message: expect.stringContaining("deleted meanwhile") });
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", lineId: "7" })).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(costs.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("a copy of a line from a screen a colleague's change is not on yet (fault 44)", () => {
+  it("is made of the line as it is stored under the lock, without its invoice", async () => {
+    costs.get.mockResolvedValue(line());
+    costs.createAfter.mockResolvedValue({ id: "copy" });
+    await masterJobCostService.add(COMPANY, MASTER, { category: "", copy: true, afterCostId: LINE });
+    const values = costs.createAfter.mock.calls[0]![2] as (line: unknown) => Record<string, unknown>;
+    const copied = values(line({ realAmount: "450.00", vendor: "MSC", invoiceNumber: "FV-1", received: true, excludedShipmentIds: ["s1", "gone"] }));
+    expect(copied).toMatchObject({ category: "ocean_freight", vendor: "MSC", estAmount: "300.00", realAmount: "450.00", excludedShipmentIds: ["s1"] });
+    expect(copied).not.toHaveProperty("invoiceNumber");
+    expect(copied).not.toHaveProperty("received");
+    expect(copied).not.toHaveProperty("id");
+  });
+
+  it("needs the line it is of", async () => {
+    await expect(masterJobCostService.add(COMPANY, MASTER, { category: "", copy: true })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("deleting a line from a screen a colleague's change is not on yet (fault 5)", () => {
+  const SHOWN = { realAmount: "330.00", realCurrency: "EUR", invoiceNumber: "" };
+
+  it("is refused with what the line has now, and nothing is deleted", async () => {
+    costs.get.mockResolvedValue(line({ realAmount: "1000.00", invoiceNumber: "FV-1" }));
+    await expect(masterJobCostService.remove(COMPANY, MASTER, LINE, "u1", SHOWN)).rejects.toMatchObject({
+      code: "aborted",
+      message: 'this line was changed meanwhile by someone else, so it was not deleted. It has now: Real Cost 1,000.00 EUR, Invoice number "FV-1". Delete it again if it should still go',
+    });
+    expect(costs.softDelete).not.toHaveBeenCalled();
+    expect(supplierInvoiceService.beforeLineChange).not.toHaveBeenCalled();
+  });
+
+  it("deletes the line only as it was shown, taking an approval back in the same write", async () => {
+    costs.get.mockResolvedValue(line());
+    costs.softDelete.mockImplementation(async (...args: unknown[]) => {
+      await (args[4] as (tx: unknown) => Promise<void>)("tx");
+      return true;
+    });
+    await masterJobCostService.remove(COMPANY, MASTER, LINE, "u1", SHOWN);
+    expect(costs.softDelete).toHaveBeenCalledExactlyOnceWith(LINE, COMPANY, MASTER, SHOWN, expect.any(Function));
+    expect(supplierInvoiceService.beforeLineChange).toHaveBeenCalledExactlyOnceWith({ companyID: COMPANY, userID: "u1" }, expect.objectContaining({ id: LINE }), "delete", {}, "tx");
+  });
+
+  it("is refused also when the line is changed between the look and the write", async () => {
+    costs.get.mockResolvedValueOnce(line()).mockResolvedValueOnce(line({ realAmount: "1000.00" }));
+    costs.softDelete.mockResolvedValue(false);
+    await expect(masterJobCostService.remove(COMPANY, MASTER, LINE, "u1", SHOWN)).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("Real Cost 1,000.00 EUR") });
+    expect(supplierInvoiceService.afterLineWrite).not.toHaveBeenCalled();
+    // Deleted by the colleague: it is gone.
+    costs.get.mockResolvedValueOnce(line()).mockResolvedValueOnce(null);
+    await expect(masterJobCostService.remove(COMPANY, MASTER, LINE, "u1", SHOWN)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("deletes as before for a page that does not say what it showed", async () => {
+    costs.get.mockResolvedValue(line({ realAmount: "1000.00" }));
+    costs.softDelete.mockResolvedValue(true);
+    await masterJobCostService.remove(COMPANY, MASTER, LINE);
+    expect(costs.softDelete).toHaveBeenCalledWith(LINE, COMPANY, MASTER, {}, expect.any(Function));
+  });
+});
+
 describe("a copy of a line (fault 121)", () => {
   it("is refused in plain words when its line was deleted meanwhile, before an approval is taken back for it", async () => {
     costs.get.mockResolvedValue(null);
@@ -568,6 +656,16 @@ describe("a shipment that left and carries a share still", () => {
     expect(split).not.toHaveProperty("carrying");
   });
 
+  it("is named in the order of the job numbers, whatever the ids are (fault 50)", async () => {
+    costs.splitState.mockResolvedValue({ written: 3, inSync: false, sellingOnInvoices: 0, billedKept: [], carrying: ["x", "y", "z"] });
+    basics.mockResolvedValue({ shipments: [{ id: "x", jobNumber: "CZ00000027" }, { id: "z", jobNumber: "CZ00000025" }] });
+    const { split } = await masterJobCostService.view(COMPANY, MASTER);
+    expect(split.leftCarrying.map((c) => c.jobNumber)).toEqual(["CZ00000025", "CZ00000027", ""]);
+    const share = { lineId: LINE, est: "100.00", estCurrency: "EUR", real: null, realCurrency: "EUR" };
+    costs.billedStanding.mockResolvedValue({ carried: [{ ...share, shipmentId: "x" }, { ...share, shipmentId: "z" }], billed: new Set(["x", "z"]) });
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.stillCarried.map((c) => c.jobNumber)).toEqual(["CZ00000025", "CZ00000027"]);
+  });
+
   it("gives it up of a deleted master job too, not while the shipments can't be read (decision 9)", async () => {
     let kept: string[] | undefined;
     costs.dropSplitRowsOutside.mockImplementation(async (_c: string, _m: string, keep: () => Promise<string[]>) => void (kept = await keep()));
@@ -625,6 +723,15 @@ describe("choosing which of the costs go through the split", () => {
     expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([{ lineId: LINE, shipmentId: "s1", by: "quote" }]);
     costs.list.mockResolvedValue([line()]);
     expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([]);
+  });
+
+  it("names a billed shipment too that has the cost from elsewhere, not one that carries its part (fault 48)", async () => {
+    lines.quotePricedAmong.mockResolvedValue(new Set(["s1", "s2"]));
+    costs.list.mockResolvedValue([line({ realAmount: null })]);
+    costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set(["s1"]) });
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([{ lineId: LINE, shipmentId: "s1", by: "quote" }, { lineId: LINE, shipmentId: "s2", by: "quote" }]);
+    costs.billedStanding.mockResolvedValue({ carried: [{ lineId: LINE, shipmentId: "s1", est: "200.00", estCurrency: "EUR", real: null, realCurrency: "EUR" }], billed: new Set(["s1"]) });
+    expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([{ lineId: LINE, shipmentId: "s2", by: "quote" }]);
   });
 
   it("lets a line out of the split change its code without a Trucking check", async () => {

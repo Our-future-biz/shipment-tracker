@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, conflictsWithFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sameAsOnFile, sealNote, sealsOf, sealsOnFileBeside, withMblSeals, withSealsRead, type ShipmentPartyDetails } from "./extraction";
+import { baseCreatePayload, bookingToMasterJobUpdate, containerNumbersOnFile, conflictsWithFile, containersAfterReading, currencyOptions, currencyProblem, customerNamed, fieldName, keepsPartyLink, keptPartyDetails, mblContainers, mblDefaultTicks, mblToMasterJobUpdate, normalizeExtracted, partyLinks, readCurrency, sameAsOnFile, sealNote, sealsOf, sealsOnFileBeside, withMblSeals, withSealsRead, writtenOtherwise, type ShipmentPartyDetails } from "./extraction";
 
 const acme = { id: "k1", companyName: "Acme Logistics s.r.o." };
 const zelezny = { id: "k2", companyName: "Železný a syn" };
@@ -143,6 +143,16 @@ describe("mblDefaultTicks beside a master job", () => {
     const info = { Vessel: "MSC ANNA", Voyage: "12E", "Booking Number": "BK9", "Container Number": "ACLU9821217" };
     expect(mblDefaultTicks(info, masterJob)).toEqual({ Vessel: false, Voyage: true, "Booking Number": true, "Container Number": true });
     expect(mblDefaultTicks(info)).toEqual({ Vessel: true, Voyage: true, "Booking Number": true, "Container Number": true });
+  });
+
+  // MJ31-3371: "Conflict", though the master job was found by that very number.
+  it("takes a Master B/L or a booking written another way for the same one, and no other text", () => {
+    const masterJob = { masterBolNumber: "TOLXSHA16001", vessel: "EVER-GIVEN" } as NonNullable<Parameters<typeof mblDefaultTicks>[1]>;
+    expect(mblDefaultTicks({ "Master BoL Number": "tolx-sha 16001", Vessel: "EVERGIVEN" }, masterJob)).toEqual({ "Master BoL Number": true, Vessel: false });
+    expect(mblDefaultTicks({ "Master BoL Number": "TOLXSHA16002" }, masterJob)).toEqual({ "Master BoL Number": false });
+    expect(writtenOtherwise("Booking Number", "BK 9", "BK-9")).toBe(true);
+    expect(writtenOtherwise("Booking Number", "BK-9", "BK-9")).toBe(false);
+    expect(writtenOtherwise("Booking Number", "BK-9", "")).toBe(false);
   });
 });
 

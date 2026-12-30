@@ -448,7 +448,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
 
       {/* The required documents as milestones, in a card of their own (as the shipment's progress bar). */}
       <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`} {...dropProps}>
-        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} wanted={requiredDocumentTypes(shipment)} />
+        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} wanted={requiredDocumentTypes(shipment, byType)} />
       </section>
 
       {/* Documents: how many, the search, and one table for all the groups, so their columns line

@@ -1,6 +1,8 @@
 import { ErrCode, isAPIError } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { mblToMasterJobUpdate } from "./extraction";
+import { bolKey, mblToMasterJobUpdate } from "./extraction";
+
+export { bolKey };
 
 // A pre-alert read again: what the company made from it already. The server says which houses have
 // a live shipment and which master job has the Master B/L (extraction asks Shipments on every
@@ -53,9 +55,6 @@ export function changedMblLabels(err: unknown, mblInfo: Record<string, string>):
 export function madeAlreadyNumbers(existing: readonly (MadeAlready | null)[]): string[] {
   return [...new Set(existing.flatMap((e) => (e ? [e.number] : [])))];
 }
-
-// A B/L number as two are compared (as the server's billOfLadingKey): letters, also with an accent, and digits, upper case.
-export const bolKey = (ref: string | null | undefined) => (ref ?? "").toUpperCase().replace(/[^A-Z0-9À-ÖØ-öø-ɏ]/g, "");
 
 /**
  * The Master B/L the houses read name, when every house names one and the same; "" otherwise. Review of

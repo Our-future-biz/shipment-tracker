@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { containerType } from "../../../lib/containerTares";
 import { cargoTotals, normalizeContainerNumber, num, projectCargo, type DimensionCargo, type ItemCargo } from "./cargoProjection";
 import { placeCodeOf } from "../../../lib/geo/format";
 import { normaliseName } from "../../../lib/personName";
@@ -51,7 +52,8 @@ const SYNCED = new Set<string>(MASTER_JOB_SYNCED_FIELDS);
 /**
  * The synced values to write onto a house. With `changedOnly` (a save on the
  * master job) every synced key in it is written, blanks included — clearing a
- * field on the master job clears it on the houses. Without it (a shipment just
+ * field on the master job clears it on the houses; a blank it had already is no
+ * change and clears nothing there (MJ31-4104). Without it (a shipment just
  * linked) only filled-in values are written, so an empty master job never
  * wipes data the house already has. A time goes with its day: one saved alone
  * takes the master job's day along, and none is written without a day (MJ30-0957).
@@ -62,7 +64,11 @@ export function syncedShipmentData(
 ): Partial<Record<MasterJobSyncedField, string | null>> {
   const out: Record<string, string | null> = {};
   if (changedOnly) {
+    const stillBlank = (key: string) => !changedOnly[key] && !masterJob[key];
     for (const key of Object.keys(changedOnly)) {
+      // A blank time goes with the day saved beside it, when that is another day than before.
+      const date = TIME_OF_DATE[key as MasterJobPrefilledField];
+      if (stillBlank(key) && !(date && date in changedOnly && !stillBlank(date) && changedOnly[date] !== masterJob[date])) continue;
       if (SYNCED.has(key)) out[key] = (changedOnly[key] as string | null) ?? null;
     }
     for (const [time, date] of Object.entries(TIME_OF_DATE)) {
@@ -87,22 +93,24 @@ export function syncedShipmentData(
   return out;
 }
 
-/** What only the cargo in the box has of its sailing: the vessel and the actual days. */
-const BOX_FACTS = new Set<string>(["vessel", "voyage", "actualDeparture", "actualArrival"] satisfies MasterJobSyncedField[]);
+/** The days a box has of its sailing, planned and actual. */
+const BOX_DAYS = ["estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival"] as const satisfies readonly MasterJobSyncedField[];
+/** What only the cargo in the box has of its sailing: the vessel and those days. */
+const BOX_FACTS = new Set<string>(["vessel", "voyage", ...BOX_DAYS] satisfies MasterJobSyncedField[]);
 
 /** Whether this field is one a shipment left behind keeps to itself (withoutBoxFacts). */
 export const isBoxFact = (field: string): boolean => BOX_FACTS.has(field);
 
 /**
  * The master job's values for a shipment that is on it but was not in its box: Short-shipped on the Co-Loading sailing
- * the master job belongs to (owner's decision, 24 Dec 2026). It keeps its own vessel, voyage, ATD and ATA, whichever
- * way the master job writes onto it - its link, a save, the tracking.
+ * the master job belongs to (owner's decision, 24 Dec 2026). It keeps its own vessel, voyage, ETD, ETA, ATD and ATA,
+ * whichever way the master job writes onto it - its link, a save, the tracking.
  */
 export function withoutBoxFacts<T>(synced: Partial<Record<MasterJobSyncedField, T>>): Partial<Record<MasterJobSyncedField, T>> {
   return Object.fromEntries(Object.entries(synced).filter(([key]) => !isBoxFact(key))) as Partial<Record<MasterJobSyncedField, T>>;
 }
 
-export type BoxFacts = Partial<Record<"vessel" | "voyage" | "actualDeparture" | "actualArrival", string | null>>;
+export type BoxFacts = Partial<Record<"vessel" | "voyage" | (typeof BOX_DAYS)[number], string | null>>;
 
 /** Two names of vessels, both known, are of two ships: capitals, accents and spaces make no other one. */
 const otherShip = (a: unknown, b: unknown): boolean => {
@@ -112,15 +120,14 @@ const otherShip = (a: unknown, b: unknown): boolean => {
 
 /**
  * What a shipment that is in the master job's box after all takes of it at once: its vessel and voyage as one - a voyage
- * is one of its vessel, so with none on the master job the shipment's own stays on the same ship - and the actual days it has.
+ * is one of its vessel, so with none on the master job the shipment's own stays on the same ship - and the days it has.
  */
 export function boxFactsOf(masterJob: BoxFacts, house: BoxFacts): BoxFacts {
-  const { vessel, voyage, actualDeparture, actualArrival } = masterJob;
+  const { vessel, voyage } = masterJob;
   return {
     ...(vessel || voyage ? { vessel: vessel ?? "" } : {}),
     ...(voyage || (house.voyage && otherShip(vessel, house.vessel)) ? { voyage: voyage ?? "" } : {}),
-    ...(actualDeparture ? { actualDeparture } : {}),
-    ...(actualArrival ? { actualArrival } : {}),
+    ...Object.fromEntries(BOX_DAYS.filter((day) => masterJob[day]).map((day) => [day, masterJob[day]])),
   };
 }
 
@@ -137,8 +144,7 @@ export function boxFactsTakenBack(masterJob: BoxFacts, house: BoxFacts): BoxFact
   return {
     ...(sailing && house.vessel ? { vessel: "" } : {}),
     ...(sailing && house.voyage ? { voyage: "" } : {}),
-    ...(same("actualDeparture") ? { actualDeparture: null } : {}),
-    ...(same("actualArrival") ? { actualArrival: null } : {}),
+    ...Object.fromEntries(BOX_DAYS.filter(same).map((day) => [day, null])),
   };
 }
 
@@ -403,7 +409,9 @@ export function containerDifferences(
       const changes: MasterJobContainerChange[] = [];
       if (line && numberOf(line) !== numberOf(c)) changes.push({ field: "containerNumber", onMasterJob: c.containerNumber, onShipment: line.containerNumber });
       for (const field of ["sealNumber", "type"] as const) {
-        if (line && c[field].trim() && line[field].trim() !== c[field].trim()) changes.push({ field, onMasterJob: c[field], onShipment: line[field] });
+        // The old name of a type is no other type (MJ31-1239).
+        const named = (value: string) => (field === "type" ? containerType(value) : value.trim());
+        if (line && c[field].trim() && named(line[field]) !== named(c[field])) changes.push({ field, onMasterJob: c[field], onShipment: line[field] });
       }
       if (line && changes.length === 0) return [];
       return [{ containerNumber: c.containerNumber, shipmentId: shipment.id, jobNumber: shipment.jobNumber, removed: !line, changes }];
@@ -420,19 +428,22 @@ export interface StoredCargo {
 
 /**
  * A shipment's cargo when containers of its master job go (owner's decision, 24 Dec 2026): it keeps the colli, packages,
- * weight and volume it showed with them, over older ones it has stored. `figures`: its stored figures, shown where no
- * line gives any. `lines`: the containers that stay (`after`) - where they, or its cargo or dimension lines, would show
- * less than before, what stood on the containers that go stays beside them: on a container that came in their place, else
- * on a line with no container, which the next master job's container takes over (houseContainerLines), so it counts once.
+ * weight and volume it showed with them, over older ones it has stored. A container that came in their place takes what
+ * stood on them, whether it is the only one or one of several (`into`: its id, for their cargo and dimension lines; owner's
+ * decision, 30 Dec 2026). With none: `figures`, its stored figures, shown where no line gives any, and `lines`, the
+ * containers that stay (`after`) - where they, or its cargo or dimension lines, would show less than before, what went
+ * stays beside them on a line with no container, which the next master job's container takes over (houseContainerLines),
+ * so it counts once.
  */
 export function keptCargo(
   before: readonly ContainerLine[],
   after: readonly ContainerLine[],
   items: readonly ItemCargo[],
   dimensions: readonly DimensionCargo[],
-): { figures: Partial<StoredCargo>; lines: ContainerLine[] } {
+): { figures: Partial<StoredCargo>; lines: ContainerLine[]; into?: string } {
   const staying = new Set(after.map((l) => l.id));
   const gone = before.filter((l) => !staying.has(l.id));
+  if (gone.length === 0) return { figures: {}, lines: [...after] };
   const text = (n: number) => String(Math.round(n * 10000) / 10000);
   const went = cargoTotals(gone, [], []);
   const shown = cargoTotals(before, items, dimensions);
@@ -440,6 +451,16 @@ export function keptCargo(
   const measured = cargoTotals([], [], dimensions);
   const lost = (key: keyof typeof went) => went[key] > 0 && text(left[key]) !== text(shown[key]);
   const packages = projectCargo(gone, [], []).typeOfPackages;
+  const cargo = {
+    packages: went.pcs ? text(went.pcs) : "",
+    packageType: packages,
+    grossWeight: went.grossWeight ? text(went.grossWeight) : "",
+    volume: went.volume ? text(went.volume) : "",
+  };
+  const had = new Set(before.map((l) => l.id));
+  const instead = after.find((l) => !had.has(l.id) && !num(l.packages) && !num(l.grossWeight) && !num(l.volume));
+  // It says all that went, so nothing is left for the stored figures to say.
+  if (instead) return { figures: {}, lines: after.map((l) => (l === instead ? { ...l, ...cargo } : l)), into: instead.id };
   const figures: Partial<StoredCargo> = {
     ...(lost("pcs") && !measured.pcs ? { pcs: text(shown.pcs) } : {}),
     ...(packages && !projectCargo(after, items, dimensions).typeOfPackages ? { typeOfPackages: packages } : {}),
@@ -447,16 +468,7 @@ export function keptCargo(
     ...(lost("volume") && !measured.volume ? { totalVolumeCbm: text(shown.volume) } : {}),
   };
   const covered = (["pcs", "grossWeight", "volume"] as const).some((key) => lost(key) && left[key] > 0);
-  if (!covered) return { figures, lines: [...after] };
-  const had = new Set(before.map((l) => l.id));
-  const instead = after.find((l) => !had.has(l.id) && !num(l.packages) && !num(l.grossWeight) && !num(l.volume));
-  const cargo = {
-    packages: went.pcs ? text(went.pcs) : "",
-    packageType: packages,
-    grossWeight: went.grossWeight ? text(went.grossWeight) : "",
-    volume: went.volume ? text(went.volume) : "",
-  };
-  return { figures, lines: instead ? after.map((l) => (l === instead ? { ...l, ...cargo } : l)) : [...after, { ...newLine(), ...cargo }] };
+  return { figures, lines: covered ? [...after, { ...newLine(), ...cargo }] : [...after] };
 }
 
 /** The load type whose containers come from the linked shipments instead of the master job. */

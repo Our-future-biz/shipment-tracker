@@ -45,6 +45,15 @@ describe("changing the number", () => {
     expect(await service.change(rep, SHIPMENT, SELLING, { amount: "120.00" })).toEqual({ outcome: "saved", request: null });
   });
 
+  it("is refused with the amount there now when a colleague changed it since the page showed it (fault 6)", async () => {
+    repo.change.mockResolvedValue({ outcome: "changed", amount: "1200.00", currency: "EUR" });
+    await expect(service.change(rep, SHIPMENT, SELLING, { amount: "95.00", was: { amount: "89.89", currency: "EUR" } })).rejects.toMatchObject({
+      code: "aborted",
+      message: expect.stringMatching(/changed meanwhile by someone else: it is 1,200\.00 EUR now, so nothing was saved/),
+    });
+    expect(repo.change.mock.calls[0]![3]).toMatchObject({ amount: "95.00", was: { amount: "89.89", currency: "EUR" } });
+  });
+
   it("refuses what is no amount, or below zero, before anything is written", async () => {
     await expect(service.change(rep, SHIPMENT, SELLING, { amount: "abc" })).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.change(rep, SHIPMENT, SELLING, { amount: "" })).rejects.toMatchObject({ code: "invalid_argument" });

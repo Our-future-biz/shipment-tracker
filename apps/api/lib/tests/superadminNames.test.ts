@@ -24,15 +24,20 @@ describe("withSuperadminNames", () => {
     const names = await withSuperadminNames(COMPANY, ["u-sup", "u-jan", "u-sup"]);
     expect(names.get("u-sup")).toBe("Lucie Správcová");
     expect(names.get("u-jan")).toBe("Jan Novák");
-    expect(lookup).toHaveBeenCalledExactlyOnceWith({ ids: ["u-sup"], orSuperadmin: true });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith({ ids: ["u-sup"], orSuperadmin: true, withDeactivated: true });
   });
 
   it("leaves the service identity to the words its lists have for it", async () => {
-    lookup.mockResolvedValue({ users: [{ id: "u-sys", name: "Trucking (system)", email: "", role: "user" }] } as never);
+    lookup.mockResolvedValue({ users: [{ id: "u-sys", name: "Trucking (system)", email: "trucking-system+c1@system.invalid", role: "user" }] } as never);
     expect((await withSuperadminNames(COMPANY, ["u-sys"])).has("u-sys")).toBe(false);
   });
 
-  it("names the service identity as the app where the caller says so, and nobody else (CO31-3222)", async () => {
+  it("adds a colleague whose account was deactivated since (MJ31-2764)", async () => {
+    lookup.mockResolvedValue({ users: [{ id: "u-left", name: "Petr Odešel", email: "petr@x.cz", role: "user" }] } as never);
+    expect((await withSuperadminNames(COMPANY, ["u-left"])).get("u-left")).toBe("Petr Odešel");
+  });
+
+  it("names only the service identity as the app where the caller says so (CO31-3222)", async () => {
     lookup.mockResolvedValue({
       users: [
         { id: "u-sys", name: "Trucking (system)", email: "trucking-system+c1@system.invalid", role: "user" },
@@ -41,7 +46,7 @@ describe("withSuperadminNames", () => {
     } as never);
     const names = await withSuperadminNames(COMPANY, ["u-sys", "u-other"], APP_AUTHOR_NAME);
     expect(names.get("u-sys")).toBe("Shipment Tracker");
-    expect(names.has("u-other")).toBe(false);
+    expect(names.get("u-other")).toBe("Petr");
   });
 
   it("asks for no more than one look-up takes at a time", async () => {

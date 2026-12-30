@@ -23,13 +23,15 @@ import {
   containerStampWrites,
   countedHouses,
   liveSailingFacts,
+  masterJobChanges,
   overFill,
+  yardDays,
 } from "@/app/warehouse/_lib/containerPlan";
 import { Badge, errorMessage, isManager, nf } from "@/app/warehouse/gate-log/_lib/gate";
 import { btnDefault, btnPrimary } from "@/app/warehouse/gate-log/_components/job/fields";
 import { ReasonModal } from "@/app/warehouse/gate-log/_components/job/ReleaseGatesPanel";
 import { Card } from "../tabs/shared";
-import { voidNoticeTitle } from "@/app/warehouse/gate-log/_lib/history";
+import { voidNoticeTitle, voidNoticeType } from "@/app/warehouse/gate-log/_lib/history";
 import { ContainerFormModal, type ContainerFormMode } from "./containerForm";
 import { FillBar } from "./FillBar";
 import { StuffingPlan } from "./StuffingPlan";
@@ -92,6 +94,7 @@ export function ContainerDetail({ id }: { id: string }) {
   const kind = containerKind(c.direction);
   const seal = sealShown(c);
   const live = liveSailingFacts(c);
+  const changes = masterJobChanges(c);
   const steps = SEQUENCE[kind].map((k) => ({ kind: k, label: CONTAINER_STAMP_LABEL[k], at: c[COLUMN[k]], blocked: containerStampBlocked(c, k) }));
   const lastDone = [...steps].reverse().find((s) => s.at);
   const by = (k: ContainerStampKind) => [...c.events].reverse().find((e) => e.kind === k)?.by ?? "";
@@ -177,7 +180,7 @@ export function ContainerDetail({ id }: { id: string }) {
                     {TERMS.plate} <span className={`${REF} font-semibold text-slate-900`}>{c.plate}</span>
                   </span>
                 )}
-                {c.daysOnYard != null && <span>{c.daysOnYard} days on the yard</span>}
+                {c.daysOnYard != null && <span>{yardDays(c.daysOnYard)}</span>}
               </div>
             </div>
           </div>
@@ -248,6 +251,33 @@ export function ContainerDetail({ id }: { id: string }) {
         <Totals c={c} />
         {/* Import: the customs step before stripping (C7). Export: the VGM from the houses (C13 / W7) and what the box may not leave without (C5). */}
         {kind === "import" && <CustomsStepCard c={c} api={api} manager={manager} />}
+        {/* Changed on the master job after the container was made from it: the container keeps what it was made with. */}
+        {changes.length > 0 && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`Master job ${c.fromMasterJob?.mczNumber || c.masterJob} has changed since this container was made`}
+            description={
+              <>
+                <ul className="m-0 pl-4">
+                  {changes.map((ch) => (
+                    <li key={ch.key}>
+                      {ch.label}: <span className="font-semibold">{ch.masterJob}</span> on the master job, <span className="font-semibold">{ch.here || "none"}</span> here
+                    </li>
+                  ))}
+                </ul>
+                <p className="m-0 mt-1">
+                  Nothing is changed here by itself.
+                  {changes.some((ch) => ch.key !== "direction") && " Correct the port and the carrier in Actions, Schedule…"}
+                  {changes.some((ch) => ch.key === "direction") &&
+                    (c.gateInAt
+                      ? " The container is gated in, so its direction no longer changes: a manager can void the gate-in first."
+                      : " Correct the direction in Actions, Edit details…, once no houses are in the container.")}
+                </p>
+              </>
+            }
+          />
+        )}
         {/* A house rolled or taken off in Co-Loading after it was planned or stuffed here (Test Council S5-05). */}
         {!c.gateOutAt && (c.sailingIssues ?? []).length > 0 && (
           <Alert
@@ -303,7 +333,7 @@ export function ContainerDetail({ id }: { id: string }) {
           try {
             const res = await api.voidStamp.mutateAsync({ kind: voiding!, reason });
             toast.success(`${CONTAINER_STAMP_LABEL[voiding!]} voided — logged on the container`);
-            if (res.notice) toast.notify({ type: "warning", title: voidNoticeTitle(res.notice, true), description: res.notice });
+            if (res.notice) toast.notify({ type: voidNoticeType(res.notice), title: voidNoticeTitle(res.notice, true), description: res.notice });
           } catch (e) {
             toast.error(errorMessage(e, "Failed to void the stamp"));
             throw e;

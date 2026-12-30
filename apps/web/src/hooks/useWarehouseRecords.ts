@@ -258,12 +258,16 @@ export const useWarehouseContainer = (id: string | undefined) => {
   // The seam (Owl Council 2, step 10): the customs step before stripping, the VGM from the houses, the seal back to the Master Job.
   const customsUnload = useMutation({
     mutationFn: (input: CustomsUnloadRequest) => w.warehouseContainerCustomsUnload(id!, input).then(withContainer),
+    // Refused: the seal on the papers may be another on the master job by now, or a colleague recorded the step.
+    onError: () => void queryClient.invalidateQueries({ queryKey: containerKey(id ?? "") }),
   });
   const voidCustomsUnload = useMutation({
     mutationFn: (reason: string) => w.warehouseContainerCustomsUnloadVoid(id!, { reason }).then(withContainer),
   });
   const sendVgm = useMutation({
-    mutationFn: (input: { tareKg?: number | null; dunnageKg?: number | null }) => w.warehouseContainerVgmSent(id!, input).then(withContainer),
+    mutationFn: (input: { tareKg?: number | null; dunnageKg?: number | null; expectedSentAt?: string }) => w.warehouseContainerVgmSent(id!, input).then(withContainer),
+    // Refused: a colleague may have sent one meanwhile, or the box changed.
+    onError: () => void queryClient.invalidateQueries({ queryKey: containerKey(id ?? "") }),
   });
   const sealBack = useMutation({
     mutationFn: () => w.warehouseContainerSealBack(id!).then(withContainer),

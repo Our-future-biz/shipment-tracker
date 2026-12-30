@@ -178,6 +178,8 @@ describe("the error shown for a refused request", () => {
     ["query string: search: length too long (got 201, expected at most 200)", "The searched text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
     ["query string: via: length too long (got 201, expected at most 200)", "A text is too long for the server (a letter with a diacritic counts twice). Shorten it and try again."],
     ["request body: containers: length too long (got 21, expected at most 20) at line 1 column 900", "Too many container lines at once: at most 20 are taken."],
+    ["request body: shipmentIds: length too long (got 501, expected at most 500) at line 1 column 19500", "Too many shipments at once: at most 500 are taken."],
+    ["request body: fromShipmentIds: length too long (got 501, expected at most 500) at line 1 column 19500", "Too many shipments at once: at most 500 are taken."],
   ])("names what is too long: %s", async (message, shown) => {
     const { APIError, ErrCode, apiErrorMessage } = await loadPage();
     expect(apiErrorMessage(new APIError(400, { code: ErrCode.InvalidArgument, message: `unable to decode ${message}` }))).toBe(shown);

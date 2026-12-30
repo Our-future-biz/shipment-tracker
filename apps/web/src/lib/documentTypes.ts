@@ -6,6 +6,8 @@ export const DOCUMENT_TYPES = [
   "Invoice",
   "Packing list",
   "Bill of Lading",
+  // The carrier's bill for the whole box, kept apart from the shipment's own: it never goes out with the House BLs.
+  "Master Bill of Lading",
   "Booking confirmation",
   "Customs document",
   "Import Instructions",
@@ -23,6 +25,9 @@ export const DOCUMENT_TYPES = [
   "Insurance Charges",
   "Other",
 ] as const;
+
+/** The type of a Master B/L (or Master AWB): never a house's, so no download for a customer or an agent takes it. */
+export const MASTER_BILL_TYPE = "Master Bill of Lading";
 
 /** Whether a stored type is one of DOCUMENT_TYPES (legacy values and empty ones are not). */
 export const isKnownDocumentType = (documentType: string) =>
@@ -48,6 +53,13 @@ export const REQUIRED_DOCUMENT_TYPES = [
 /** The safety paperwork a shipment of dangerous goods has to have as well. */
 export const SAFETY_PAPERWORK_TYPES = ["MSDS", "Dangerous Goods Declaration"] as const;
 
+/** "Co" that is a company's or Co-Loading's, not a certificate of origin: "Novak & Co BL 1.pdf", "ABC Co., Ltd BL 1.pdf". */
+const COMPANY_CO = /(&|(^|[^a-z0-9])and)[^a-z0-9]*co([^a-z0-9]|$)|(^|[^a-z0-9])co[^a-z0-9]*((ltd|llc|inc|kg)([^a-z]|$)|load)/g;
+
+// A Master B/L or AWB by its name, unless it names the house's too - as the server tells one apart (shipments lib/shipmentDocsZip isMasterBill).
+const MASTER_BILL_NAME = /(^|[^a-z0-9])m(bl|bol|awb)([^a-z]|$)|master[^a-z0-9]{0,3}(b[^a-z0-9]?l([^a-z]|$)|bol([^a-z]|$)|bill|awb|air.?way)/;
+const HOUSE_BILL_NAME = /(^|[^a-z0-9])h(bl|bol|awb)([^a-z]|$)|(^|[^a-z])house/;
+
 /**
  * Best-effort type guess from a file name, offered to the user as a
  * pre-filled suggestion; the side panel adds files with it and says so. A wrong one is put right in the
@@ -59,19 +71,22 @@ export function guessDocumentType(fileName: string): string {
   const n = fileName.normalize("NFC").toLowerCase();
   if (/((^|[^a-z])m?sds([^a-z]|$)|safety.?data.?sheet)/.test(n)) return "MSDS";
   if (/((^|[^a-z])dgd([^a-z]|$)|dangerous.?goods|(^|[^a-z])imo.?decl)/.test(n)) return "Dangerous Goods Declaration";
+  const bill = MASTER_BILL_NAME.test(n) && !HOUSE_BILL_NAME.test(n) ? MASTER_BILL_TYPE : "Bill of Lading";
   // Not every word that starts so: an inventura or investice, and fakturace or fakturační údaje, are no invoice.
   if (/(^|[^a-z])(inv([^a-z]|$)|invoic|faktur([auy](?![a-zá-ž])|ou))/.test(n)) return "Invoice";
   if (/(packing|balic|pack.?list)/.test(n)) return "Packing list";
-  if (/(bill.?of.?lading|(^|[^a-z0-9])bol([^a-z0-9]|$)|(^|[^a-z0-9])hbl([^a-z0-9]|$)|(^|[^a-z0-9])mbl([^a-z0-9]|$)|konosament)/.test(n)) return "Bill of Lading";
+  if (/(bill.?of.?lading|(^|[^a-z0-9])bol([^a-z0-9]|$)|(^|[^a-z0-9])hbl([^a-z0-9]|$)|(^|[^a-z0-9])mbl([^a-z0-9]|$)|konosament)/.test(n)) return bill;
   if (/(booking|rezervac)/.test(n)) return "Booking confirmation";
   if (/(customs|celni|celní|jsd|(^|[^a-z0-9])sad([^a-z0-9]|$))/.test(n)) return "Customs document";
   if (/((^|[^a-z0-9])cmr([^a-z0-9]|$)|(^|[^a-z0-9])pod([^a-z0-9]|$)|proof.?of.?delivery|dodac)/.test(n)) return "CMR / POD";
   if (/(insur|poji[sš]t)/.test(n)) return "Insurance";
   // An original ("původní" in Czech) says nothing of the origin.
-  if (/(origin(?![aá])|p[uů]vod(?!n)|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(n)) return "Certificate of origin";
+  if (/(origin(?![aá])|p[uů]vod(?!n)|(^|[^a-z0-9])co([^a-z0-9]|$))/.test(n.replace(COMPANY_CO, " "))) return "Certificate of origin";
   // Last, as another document's name often gives the B/L or AWB it belongs to ("SAD BL 123.pdf"). Air Waybills
   // are filed as Bills of Lading: they have no type of their own.
-  if (/(^|[^a-z0-9])(bl([^a-z0-9]|$)|[hm]?awb([^a-z]|$))/.test(n)) return "Bill of Lading";
+  if (/(^|[^a-z0-9])(bl([^a-z0-9]|$)|[hm]?awb([^a-z]|$))/.test(n)) return bill;
+  // "MBL123456.pdf": the number right after it makes it no word of those looked for above.
+  if (bill === MASTER_BILL_TYPE) return bill;
   return "";
 }
 
@@ -92,7 +107,7 @@ export const SUPPLIER_INVOICE_TYPES = [
  */
 export const DOCUMENT_GROUPS = [
   { title: "Commercial Documents", types: ["Invoice", "Packing list"] },
-  { title: "Shipping Documents", types: ["Bill of Lading", "Booking confirmation", "CMR / POD", "Insurance"] },
+  { title: "Shipping Documents", types: ["Bill of Lading", MASTER_BILL_TYPE, "Booking confirmation", "CMR / POD", "Insurance"] },
   { title: "Customs Documents", types: ["Customs document", "Import Instructions", "Certificate of origin"] },
   { title: "Safety Paperwork", types: SAFETY_PAPERWORK_TYPES },
   { title: "Suppliers Invoice(s)", types: SUPPLIER_INVOICE_TYPES },

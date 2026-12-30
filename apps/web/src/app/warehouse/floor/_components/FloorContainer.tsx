@@ -149,7 +149,15 @@ export function FloorContainer({ id }: { id: string }) {
         </div>
       </FloorCard>
 
-      {kind === "import" && strippingComplete(c) && <div className="rounded-xl bg-emerald-50 px-4 py-3 text-center text-[16px] font-bold text-emerald-700">Stripping complete — every house accounted for</div>}
+      {kind === "import" &&
+        strippingComplete(c) &&
+        ((c.missingFromLine ?? []).length > 0 ? (
+          <div className="rounded-xl bg-amber-50 px-4 py-3 text-center text-[16px] font-bold text-amber-800">
+            The houses listed here are all counted. Also on its master job, but not in this container: {c.missingFromLine!.join(", ")}. Tell the office.
+          </div>
+        ) : (
+          <div className="rounded-xl bg-emerald-50 px-4 py-3 text-center text-[16px] font-bold text-emerald-700">Stripping complete — every house accounted for</div>
+        ))}
 
       {kind === "import" ? <TallyList c={c} report={report} /> : <StuffList c={c} report={report} />}
 

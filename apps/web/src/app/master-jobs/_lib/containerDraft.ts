@@ -1,4 +1,4 @@
-import type { MasterJobContainerLine } from "@/hooks/useMasterJobs";
+import type { MasterJobContainerDifference, MasterJobContainerLine } from "@/hooks/useMasterJobs";
 import { normalizeContainerNumber } from "@/lib/container";
 
 // The containers of a master job while somebody edits them. The list is saved as a whole, so what is typed
@@ -56,13 +56,21 @@ export function containersSave(rows: readonly DraftContainer[], base: readonly M
   };
 }
 
-/** What a save did, in words: a container with no shipment picked is saved on the master job only (SHP-3209). */
-export function containersSavedText(saved: readonly MasterJobContainerLine[]): string {
-  const notCopied = saved.filter((c) => c.shipmentIds.length === 0).map(numberOf);
-  const copied = saved.length > notCopied.length;
+/**
+ * What a save did, in words: a container with no shipment picked is saved on the master job only (SHP-3209), and so is
+ * one deleted on its shipment (`differences`, as they are after the save): only a change of that container puts it back.
+ */
+export function containersSavedText(saved: readonly MasterJobContainerLine[], differences: readonly MasterJobContainerDifference[] = []): string {
+  const deleted = differences.filter((d) => d.removed);
+  const isDeleted = (c: MasterJobContainerLine, shipmentId: string) => deleted.some((d) => d.shipmentId === shipmentId && numberOf(c) === normalizeContainerNumber(d.containerNumber));
+  const unpicked = saved.filter((c) => c.shipmentIds.length === 0).map(numberOf);
+  const copied = saved.some((c) => c.shipmentIds.some((id) => !isDeleted(c, id)));
   const text = copied ? "Containers saved and copied to the shipments" : "Containers saved";
-  if (notCopied.length === 0) return text;
-  return `${text}. Not copied: no shipment is picked for ${notCopied.join(", ")}`;
+  const notCopied = [
+    ...(unpicked.length > 0 ? [`no shipment is picked for ${unpicked.join(", ")}`] : []),
+    ...deleted.map((d) => `${normalizeContainerNumber(d.containerNumber)} was deleted on ${d.jobNumber}`),
+  ];
+  return notCopied.length === 0 ? text : `${text}. Not copied: ${notCopied.join("; ")}`;
 }
 
 /**

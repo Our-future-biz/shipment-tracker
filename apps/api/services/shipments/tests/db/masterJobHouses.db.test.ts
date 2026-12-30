@@ -26,6 +26,7 @@ import { coLoadingSailingRepository as sailingRepo } from "../../repositories/co
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { shipmentRepository } from "../../repositories/shipment.repository";
 import { cargoDimensionTable } from "../../schemas/cargoDimension.schema";
+import { cargoItemTable } from "../../schemas/cargoItem.schema";
 import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
@@ -52,6 +53,91 @@ const shipmentNow = async (companyId: string, id: string) => (await shipmentRepo
 
 beforeEach(() => {
   fake.billed = [];
+});
+
+const boxesOf = (companyId: string, id: string) =>
+  db.select().from(containerTable).where(and(eq(containerTable.companyId, companyId), eq(containerTable.shipmentId, id))).orderBy(asc(containerTable.position));
+
+describe("a container replaced on the master job (MJ31 fault 32)", () => {
+  const box = (containerNumber: string, shipmentIds: string[]) => ({ containerNumber, sealNumber: "", type: "40' HC", shipmentIds });
+  const dim = (containerId: string) => ({ containerId, pieces: "4", lengthCm: "120", widthCm: "80", heightCm: "100", weightPerPcKg: "250", packageType: "Pallets", stackable: "" });
+  const FIGURES = { packages: "4", packageType: "Pallets", grossWeight: "1000", volume: "3.84" };
+
+  it.each([["the only one", []], ["one of two", ["TGHU7654329"]]])("gives its figures and its cargo lines to the new one: %s", async (_what, others) => {
+    const companyId = randomUUID();
+    const job = await newJob(companyId);
+    const { id } = await newShipment(companyId);
+    await masterJobService.linkShipments(job.id, companyId, [id], USER);
+    await masterJobService.setContainers(job.id, companyId, ["MSKU1234565", ...others].map((n) => box(n, [id])), USER);
+    const before = (await boxesOf(companyId, id)).map(({ id: rowId, containerNumber, sealNumber, type, teu, packages, packageType, grossWeight, volume }) => ({ id: rowId, containerNumber, sealNumber, type, teu, packages, packageType, grossWeight, volume }));
+    const old = before.find((l) => l.containerNumber === "MSKU1234565")!;
+    await shipmentService.update(
+      id,
+      companyId,
+      {
+        containers: before.map((l) => (l === old ? { ...l, ...FIGURES } : l)),
+        cargoDimensions: [dim(old.id)],
+        cargoItems: [{ containerId: old.id, cargoDescription: "Shoes", hsCode: "640399", pieces: "4", packageType: "Pallets", grossWeight: "1000", commercialInvoiceValue: "", currency: "EUR" }],
+      },
+      USER,
+    );
+    await masterJobService.setContainers(job.id, companyId, ["CMAU2222220", ...others].map((n) => box(n, [id])), USER);
+    const now = await boxesOf(companyId, id);
+    expect(now.map((c) => c.containerNumber).sort()).toEqual(["CMAU2222220", ...others].sort());
+    const fresh = now.find((c) => c.containerNumber === "CMAU2222220")!;
+    expect(fresh).toMatchObject(FIGURES);
+    expect(fresh.id).not.toBe(old.id);
+    const lines = await Promise.all([cargoDimensionTable, cargoItemTable].map((t) => db.select({ containerId: t.containerId, pieces: t.pieces }).from(t).where(and(eq(t.companyId, companyId), eq(t.shipmentId, id)))));
+    expect(lines).toEqual([[{ containerId: fresh.id, pieces: "4" }], [{ containerId: fresh.id, pieces: "4" }]]);
+  });
+});
+
+describe("the seal of a warehouse close and of its void (MJ31 fault 72)", () => {
+  it.each(["Consolidation", "Full Load"])("goes over the office's seals, and the void puts them back: %s", async (loadType) => {
+    const companyId = randomUUID();
+    const job = await newJob(companyId, { loadType });
+    const [a, b] = [await newShipment(companyId, { loadType }), await newShipment(companyId, { loadType })];
+    const number = "MSKU1234565";
+    const line = (sealNumber: string) => ({ containerNumber: number, sealNumber, type: "40' HC", teu: "", packages: "", packageType: "", grossWeight: "", volume: "" });
+    await masterJobService.linkShipments(job.id, companyId, [a.id, b.id], USER);
+    if (loadType === "Consolidation") await masterJobService.setContainers(job.id, companyId, [{ containerNumber: number, sealNumber: "OFFICE", type: "40' HC", shipmentIds: [a.id, b.id] }], USER);
+    // The second shipment has a seal of its own.
+    for (const [s, seal] of [[a, "OFFICE"], [b, "OWN"]] as const) await shipmentService.update(s.id, companyId, { containers: [{ ...line(seal), id: (await boxesOf(companyId, s.id))[0]?.id ?? randomUUID() }] }, USER);
+    const seals = async () => [(await masterJobService.get(job.id, companyId)).containers[0]!.sealNumber, (await boxesOf(companyId, a.id))[0]!.sealNumber, (await boxesOf(companyId, b.id))[0]!.sealNumber];
+    const before = await seals();
+    expect(before.slice(1)).toEqual(["OFFICE", "OWN"]);
+    const found = (await masterJobService.setContainerSeal(job.id, companyId, number, "WH1", USER))!;
+    expect(await seals()).toEqual(["WH1", "WH1", "WH1"]);
+    const back = { seal: found.previous, onShipments: found.onShipments };
+    expect((await masterJobService.clearContainerSeal(job.id, companyId, number, "WH1", USER, back)).previous).toBe("WH1");
+    expect(await seals()).toEqual(before);
+    // Asked again it finds the office's, and leaves it.
+    expect((await masterJobService.clearContainerSeal(job.id, companyId, number, "WH1", USER, back)).previous).toBe(before[0]);
+    expect(await seals()).toEqual(before);
+  });
+});
+
+describe("the void's put-back where the shipments differ (check before the commit)", () => {
+  it("on a Full Load takes the seal off the shipments that hold it, whatever is typed on the first, and leaves one that had none without", async () => {
+    const companyId = randomUUID();
+    const job = await newJob(companyId, { loadType: "Full Load" });
+    const [a, b, c] = [await newShipment(companyId, { loadType: "Full Load" }), await newShipment(companyId, { loadType: "Full Load" }), await newShipment(companyId, { loadType: "Full Load" })];
+    const number = "MSKU1234565";
+    await masterJobService.linkShipments(job.id, companyId, [a.id, b.id, c.id], USER);
+    const type = async (id: string, sealNumber: string) =>
+      shipmentService.update(id, companyId, { containers: [{ id: (await boxesOf(companyId, id))[0]?.id ?? randomUUID(), containerNumber: number, sealNumber, type: "40' HC", teu: "", packages: "", packageType: "", grossWeight: "", volume: "" }] }, USER);
+    for (const [s, seal] of [[a, "OFFICE"], [b, "OWN"], [c, ""]] as const) await type(s.id, seal);
+    const seals = async () => Promise.all([a, b, c].map(async (s) => (await boxesOf(companyId, s.id))[0]!.sealNumber));
+    const found = (await masterJobService.setContainerSeal(job.id, companyId, number, "WH1", USER))!;
+    expect(await seals()).toEqual(["WH1", "WH1", "WH1"]);
+    // Every shipment the master job reads its line from first gets another one typed.
+    const first = (await shipmentRepository.findByMasterJobId(job.id, companyId))[0]!;
+    await type(first.id, "TYPED");
+    const back = { seal: found.previous, onShipments: found.onShipments };
+    expect((await masterJobService.clearContainerSeal(job.id, companyId, number, "WH1", USER, back)).previous).toBe("WH1");
+    const before = new Map([[a.id, "OFFICE"], [b.id, "OWN"], [c.id, ""]]);
+    expect(await seals()).toEqual([a, b, c].map((s) => (s.id === first.id ? "TYPED" : before.get(s.id))));
+  });
 });
 
 describe("the cargo of a shipment taken off a master job (decision 21)", () => {

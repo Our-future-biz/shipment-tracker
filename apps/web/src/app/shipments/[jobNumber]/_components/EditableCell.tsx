@@ -309,6 +309,52 @@ export function useCellKeys({ onOpen, label, enabled }: CellKeys) {
     : { ref, onBlur };
   return { cellProps, leaving, focusClass: `${BELOW_HEADER} ${enabled ? FOCUS_RING : ""}` };
 }
+
+/**
+ * What a key does in an open list besides moving in it. Tab leaves it as it was while nothing was looked for or moved to
+ * (`chose`): the library takes it for a choice of the item it marked by itself, the first one (MJ31-0929). Backspace and
+ * Delete empty a field that may be empty, as its cross does for the mouse, while there is no text in the box (MJ31-3816) -
+ * Backspace only when none was typed there (`wrote`): one press too many on a search taken back is no wish to empty the field.
+ */
+export function listKey(key: string, { chose, search, wrote, clearable }: { chose: boolean; search: string; wrote: boolean; clearable: boolean }): "leave" | "clear" | null {
+  if (key === "Tab") return chose ? null : "leave";
+  if (!clearable || search) return null;
+  return key === "Delete" || (key === "Backspace" && !wrote) ? "clear" : null;
+}
+
+/** Around an open list: its Esc (`onEsc`), Tab, Backspace and Delete (listKey). `off`: a dialog opened from it has the keys. */
+export function ListKeys({ className, onEsc, onClear, off = false, children }: { className?: string; onEsc: () => void; onClear?: () => void; off?: boolean; children: React.ReactNode }) {
+  const moved = useRef(false);
+  const typed = useRef("");
+  const wrote = useRef(false);
+  return (
+    <div
+      className={className}
+      onInputCapture={(e) => {
+        wrote.current = true;
+        typed.current = (e.target as HTMLInputElement).value ?? "";
+      }}
+      // Caught before the open list swallows it. Esc is kept from the window the field is in too (Show all, the field
+      // picker), which it closed with everything typed (MJ30-0737).
+      onKeyDownCapture={(e) => {
+        if (off) return;
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onEsc();
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") moved.current = true;
+        const does = listKey(e.key, { chose: moved.current || !!typed.current.trim(), search: (e.target as HTMLInputElement).value ?? "", wrote: wrote.current, clearable: !!onClear });
+        if (does) e.stopPropagation();
+        // Held down, it only empties the box.
+        if (does === "clear" && !e.repeat) onClear?.();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 const AIRPORT_FIELDS = new Set(["pol", "pod"]);
 const TERMINAL_FIELDS = new Set(["origin", "destination"]);
 
@@ -389,6 +435,8 @@ interface EditableCellProps {
   clearable?: boolean;
   /** Typing in a dropdown finds its options, and Enter takes the one found. */
   searchable?: boolean;
+  /** The longest text the server takes here; the column's own otherwise. */
+  maxLength?: number;
 }
 
 // A person cell (Handled By, Holiday Cover, Approved By…) shows the user's name, the stored e-mail on hover
@@ -438,6 +486,7 @@ function EditableCellBody({
   lockedReason: lockedReasonProp,
   clearable = false,
   searchable = false,
+  maxLength: maxLengthProp,
   locked: lockedProp = false,
 }: EditableCellProps & { locked?: boolean }) {
   const [editing, setEditing] = useState(false);
@@ -450,6 +499,7 @@ function EditableCellBody({
   const inputRef = useRef<InputRef>(null);
 
   const col = COLUMN_MAP.get(fieldKey);
+  const maxLength = maxLengthProp ?? col?.maxLength;
   const isDropdown = col?.type === "dropdown";
   // Tariff numbers hold digits only.
   const digitsOnly = fieldKey === "hsCode";
@@ -555,8 +605,7 @@ function EditableCellBody({
     textOpen.current = false;
     stopEditing();
   };
-  // Esc leaves the open field as it was: caught before an open list swallows it, and kept from the window the field
-  // is in (Show all, the field picker), which it closed with everything typed (MJ30-0737).
+  // Esc leaves the open text box as it was, and not the window it is in (as ListKeys).
   const cancelOnEsc = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape") return;
     e.stopPropagation();
@@ -647,8 +696,13 @@ function EditableCellBody({
     // The picker gets who (an approval stamp's date is not theirs to edit); the same user picked
     // again changes nothing.
     const { person } = splitPersonStamp(original);
+    const pick = (email: string) => {
+      stopEditing();
+      const next = personChange(original, email);
+      if (next !== null) onCommit(fieldKey, next, undefined, openedOn.current);
+    };
     return (
-      <div className={className} onKeyDownCapture={cancelOnEsc}>
+      <ListKeys className={className} onEsc={cancel} onClear={person ? () => pick("") : undefined}>
         <UserPicker
           size="small"
           autoFocus
@@ -657,22 +711,18 @@ function EditableCellBody({
           popupMatchSelectWidth={false}
           aria-label={label}
           value={person}
-          onChange={(email) => {
-            stopEditing();
-            const next = personChange(original, email);
-            if (next !== null) onCommit(fieldKey, next, undefined, openedOn.current);
-          }}
+          onChange={pick}
           onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
-      </div>
+      </ListKeys>
     );
   }
 
   if (isContact) {
     return (
       // The Add contact dialog closes by its own Esc.
-      <div className={className} onKeyDownCapture={addingContact ? undefined : cancelOnEsc}>
+      <ListKeys className={className} onEsc={cancel} onClear={original ? () => commitContact("", null) : undefined} off={addingContact}>
         <CustomerContactPicker
           size="small"
           autoFocus
@@ -693,13 +743,13 @@ function EditableCellBody({
             if (!addingContact) setEditing(false);
           }}
         />
-      </div>
+      </ListKeys>
     );
   }
 
   if (geoKind) {
     return (
-      <div className={className} onKeyDownCapture={cancelOnEsc}>
+      <ListKeys className={className} onEsc={cancel} onClear={original ? () => commit("") : undefined}>
         <GeoSelect
           aria-label={label}
           kind={geoKind}
@@ -716,7 +766,7 @@ function EditableCellBody({
           onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
-      </div>
+      </ListKeys>
     );
   }
 
@@ -729,8 +779,9 @@ function EditableCellBody({
   }
 
   if (isDropdown) {
+    const canClear = clearable || CLEARABLE_DROPDOWNS.has(fieldKey);
     return (
-      <div className={className} onKeyDownCapture={cancelOnEsc}>
+      <ListKeys className={className} onEsc={cancel} onClear={canClear && original ? () => commit("") : undefined}>
         <Select
           size="small"
           autoFocus
@@ -761,16 +812,16 @@ function EditableCellBody({
               : undefined
           }
           // A Service Name, typed before it was a list, can still be emptied: cleared, it saves "" (review of system-23).
-          allowClear={clearable || CLEARABLE_DROPDOWNS.has(fieldKey)}
+          allowClear={canClear}
           onChange={(v?: string) => commit(v ?? "")}
           onOpenChange={closeWithList}
           onBlur={() => setEditing(false)}
         />
-      </div>
+      </ListKeys>
     );
   }
 
-  const full = limitHint(draft, col?.maxLength);
+  const full = limitHint(draft, maxLength);
   const fullNote = full && <div role="status" className="mt-1 text-[11px] leading-snug text-amber-700 whitespace-normal">{full}</div>;
 
   if (multiline) {
@@ -781,7 +832,7 @@ function EditableCellBody({
           autoFocus
           aria-label={label}
           autoSize={{ minRows: 2, maxRows: 6 }}
-          maxLength={col?.maxLength}
+          maxLength={maxLength}
           defaultValue={original}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
@@ -804,7 +855,7 @@ function EditableCellBody({
         autoFocus
         aria-label={label}
         inputMode={digitsOnly ? "numeric" : undefined}
-        maxLength={col?.maxLength}
+        maxLength={maxLength}
         value={digitsOnly ? draft : undefined}
         defaultValue={digitsOnly ? undefined : original}
         status={problem ? "error" : undefined}

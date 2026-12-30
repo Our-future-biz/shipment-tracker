@@ -5,7 +5,7 @@ import { masterJobKindOf, masterJobModeKindOf, shipmentFits, shipmentModeFits } 
 
 /** Why nothing was linked, with the shipments it is about (none when they only don't fit each other). */
 export interface NotLinked {
-  reason: "deleted" | "not_allowed" | "does_not_fit" | "cancelled" | "invoiced";
+  reason: "deleted" | "moved" | "not_allowed" | "does_not_fit" | "cancelled" | "short_shipped" | "invoiced";
   shipments: { id: string; jobNumber: string }[];
 }
 
@@ -16,16 +16,27 @@ export function notLinked(err: unknown): NotLinked | null {
   return refusal && Array.isArray(refusal.shipments) ? refusal : null;
 }
 
-/** The shipments a refusal takes out of the choice: deleted meanwhile, or no longer the user's to link. */
+const FOR_GOOD: readonly NotLinked["reason"][] = ["deleted", "moved", "not_allowed"];
+
+/**
+ * The shipments a refusal takes out of the choice: deleted meanwhile, no longer the user's to link, or put on another
+ * master job - that one is ticked again only by who sees where it is now.
+ */
 export function refusedForGood(err: unknown): string[] {
   const refusal = notLinked(err);
-  return refusal && (refusal.reason === "deleted" || refusal.reason === "not_allowed") ? refusal.shipments.map((s) => s.id) : [];
+  return refusal && FOR_GOOD.includes(refusal.reason) ? refusal.shipments.map((s) => s.id) : [];
+}
+
+/** As refusedForGood, for a link to one certain master job: those that don't belong on it are out as well. */
+export function refusedHere(err: unknown): string[] {
+  const refusal = notLinked(err);
+  return refusal?.reason === "does_not_fit" ? refusal.shipments.map((s) => s.id) : refusedForGood(err);
 }
 
 /** What a refusal adds to the server's sentence when it changed the choice. */
 export const untickedNote = (count: number): string => (count === 0 ? "" : count === 1 ? ". It is no longer ticked." : ". They are no longer ticked.");
 
-/** What is said instead of linking when a cancelled shipment the user said yes to can't go any more: it is never left out unsaid. */
+/** What is said instead of linking when a cancelled or Short-shipped shipment the user said yes to can't go any more: it is never left out unsaid. */
 export function confirmedNotChosen(confirmed: NotLinked["shipments"], chosenIds: readonly string[]): string | null {
   const gone = confirmed.filter((c) => !chosenIds.includes(c.id));
   if (gone.length === 0) return null;

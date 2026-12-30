@@ -24,6 +24,9 @@ import {
   houseMatch,
   housePapers,
   matchedFirst,
+  matchingText,
+  positionsUnknown,
+  yardDays,
   planTotals,
   strippingComplete,
   tallyBlocked,
@@ -251,6 +254,28 @@ describe("positions that belong in the box by their papers", () => {
     // "b" was unticked by the person, then "c" was received.
     expect(tickNewMatches(["a"], first!.seen, ["a", "b", "c"])).toEqual({ picked: ["a", "c"], seen: ["a", "b", "c"] });
     expect(tickNewMatches(["a"], ["a", "b", "c"], ["a", "b", "c"])).toBeNull();
+  });
+
+  // Test run MJ31, fault 78: the text said "ticked" of one that was taken out of the plan.
+  it("says how many of the matching ones are ticked", () => {
+    expect(matchingText([], ["x"])).toBe("");
+    expect(matchingText(["a", "b"], ["a", "b", "x"])).toBe("2 on the master job's line or booked under this container number come first and are ticked.");
+    expect(matchingText(["a"], ["a"])).toBe("1 on the master job's line or booked under this container number comes first and is ticked.");
+    expect(matchingText(["a", "b"], ["b"])).toBe("2 on the master job's line or booked under this container number come first; 1 of them is ticked.");
+    expect(matchingText(["a", "b"], ["x"])).toBe("2 on the master job's line or booked under this container number come first, not ticked.");
+  });
+
+  // Failed test MJ31-3881: "Nothing to add right now" while the positions were still being read.
+  it("does not know that there is nothing to add while the positions are read or could not be", () => {
+    expect(positionsUnknown({ unread: "loading", isFetching: true }, true)).toBe(true);
+    expect(positionsUnknown({ unread: "failed", isFetching: false }, true)).toBe(true);
+    expect(positionsUnknown({ unread: null, isFetching: true }, true)).toBe(true);
+    expect(positionsUnknown({ unread: null, isFetching: false }, true)).toBe(false);
+    expect(positionsUnknown({ unread: null, isFetching: true }, false)).toBe(false);
+  });
+
+  it("counts the days on the yard", () => {
+    expect([0, 1, 2].map(yardDays)).toEqual(["0 days on the yard", "1 day on the yard", "2 days on the yard"]);
   });
 
   it("counts a cancelled shipment's house only when its cargo is in the box or came out of it", () => {

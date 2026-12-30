@@ -29,12 +29,23 @@ class CargoItemRepository extends TenantRepository<typeof cargoItemTable> {
   }
 
   // Lines of containers about to be removed become shipment-level lines (kept, not cascaded).
-  async detachFromContainers(shipmentId: string, companyId: string, containerIds: string[], tx: Tx | typeof db = db): Promise<void> {
-    if (containerIds.length === 0) return;
-    await tx
+  async detachFromContainers(shipmentId: string, companyId: string, containerIds: string[], tx: Tx | typeof db = db): Promise<string[]> {
+    if (containerIds.length === 0) return [];
+    const rows = await tx
       .update(cargoItemTable)
       .set({ containerId: null })
-      .where(and(eq(cargoItemTable.companyId, companyId), eq(cargoItemTable.shipmentId, shipmentId), inArray(cargoItemTable.containerId, containerIds)));
+      .where(and(eq(cargoItemTable.companyId, companyId), eq(cargoItemTable.shipmentId, shipmentId), inArray(cargoItemTable.containerId, containerIds)))
+      .returning({ id: cargoItemTable.id });
+    return rows.map((r) => r.id);
+  }
+
+  /** These lines of the shipment onto one of its containers: those of a container another one came in place of. */
+  async attachToContainer(shipmentId: string, companyId: string, ids: string[], containerId: string, tx: Tx | typeof db = db): Promise<void> {
+    if (ids.length === 0) return;
+    await tx
+      .update(cargoItemTable)
+      .set({ containerId })
+      .where(and(eq(cargoItemTable.companyId, companyId), eq(cargoItemTable.shipmentId, shipmentId), inArray(cargoItemTable.id, ids)));
   }
 
   // The one-container rule: lines of the shipment without a container move to its only one.

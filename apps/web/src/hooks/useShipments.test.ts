@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { APIError, ErrCode, api } from "@/lib/api";
 import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
 import { invoicingKeys } from "./useInvoicing";
-import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, invalidateShipmentDerivedViews, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
+import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, invalidateShipmentDerivedViews, refreshShipmentCopies, relinkCargo, takeOffMasterJob, type ShipmentItem } from "./useShipments";
 
 /** The keys a write marked stale, as the query client was asked. */
 function invalidatedBy(write: (queryClient: QueryClient) => unknown): unknown[] {
@@ -185,5 +186,35 @@ describe("relinkCargo", () => {
   it("leaves the lines alone when the only container stays and another is added", () => {
     const lines = [line("a"), line(null)];
     expect(relinkCargo(lines, [{ id: "a" }], [{ id: "a" }, { id: "b" }])).toEqual(lines);
+  });
+});
+
+// Faults 4 and 41 of the MJ31 run: "remove" took the shipment off whatever master job it was on by then.
+describe("taking a shipment off the master job it is shown on", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const now = (masterJobId: string | null) => ({ shipment: { id: "s1", masterJobId } as ShipmentItem });
+  const lost = new TypeError("Failed to fetch");
+
+  it("names that master job to the server, and nothing when the card knew none", async () => {
+    const unlink = vi.spyOn(api.shipments, "shipmentUnlinkMasterJob").mockResolvedValue(now(null));
+    await takeOffMasterJob({ shipmentId: "s1", masterJobId: "m1" });
+    await takeOffMasterJob({ shipmentId: "s1", masterJobId: null });
+    expect(unlink.mock.calls).toEqual([["s1", { masterJobId: "m1" }], ["s1", {}]]);
+  });
+
+  it("with the answer lost it looks: done when the shipment is off that one", async () => {
+    vi.spyOn(api.shipments, "shipmentUnlinkMasterJob").mockRejectedValue(lost);
+    const read = vi.spyOn(api.shipments, "shipmentGet").mockResolvedValue(now(null));
+    await expect(takeOffMasterJob({ shipmentId: "s1", masterJobId: "m1" })).resolves.toEqual(now(null));
+    read.mockResolvedValue(now("m1"));
+    await expect(takeOffMasterJob({ shipmentId: "s1", masterJobId: "m1" })).rejects.toBe(lost);
+  });
+
+  it("a refusal is said, not looked into", async () => {
+    const refusal = new APIError(409, { code: ErrCode.Aborted, message: "CZLCL1 was put on MCZ2 meanwhile" });
+    vi.spyOn(api.shipments, "shipmentUnlinkMasterJob").mockRejectedValue(refusal);
+    const read = vi.spyOn(api.shipments, "shipmentGet");
+    await expect(takeOffMasterJob({ shipmentId: "s1", masterJobId: "m1" })).rejects.toBe(refusal);
+    expect(read).not.toHaveBeenCalled();
   });
 });

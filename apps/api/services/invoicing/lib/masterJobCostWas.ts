@@ -1,4 +1,6 @@
+import { chargeLabel } from "../../../lib/chargeCodes";
 import type { MasterJobCostRecord } from "../schemas/masterJobCost.schema";
+import { amountText } from "./amountText";
 import { movedOn } from "./lineWas";
 
 // Two people on one line of a master job's Costs Breakdown: a save says what the screen showed of what it changes, and
@@ -25,3 +27,27 @@ export const lineMovedOn = (now: MasterJobLineAsRead, was: MasterJobLineAsRead, 
 /** The parts told in `was` as the line has them now: what the write is held to. */
 export const asReadNow = (now: MasterJobLineAsRead, was: MasterJobLineAsRead): MasterJobLineAsRead =>
   Object.fromEntries(WAS_FIELDS.filter((k) => was[k] !== undefined).map((k) => [k, now[k]]));
+
+const costText = (amount: string | null | undefined, qty: string | null | undefined, currency: string | undefined): string =>
+  amount == null ? "none" : `${amountText(Number(amount), currency ?? "")}${qty == null || Number(qty) === 1 ? "" : ` × ${Number(qty)}`}`;
+
+const quoted = (text: string | undefined) => (text?.trim() ? `"${text.trim().length > 80 ? `${text.trim().slice(0, 80)}…` : text.trim()}"` : "none");
+
+/** What the line has now where the screen showed something else, in words: "Real Cost 1,000.00 EUR, Invoice number "FV-1"". */
+export function changedNow(now: MasterJobLineAsRead, was: MasterJobLineAsRead): string {
+  const moved = new Set<string>(movedOn(comparable(now), comparable(was)));
+  const any = (...fields: string[]) => fields.some((f) => moved.has(f));
+  return [
+    any("category") && `Category ${now.category ? chargeLabel(now.category) : "none"}`,
+    any("description") && `Description ${quoted(now.description)}`,
+    any("vendor") && `Vendor ${quoted(now.vendor)}`,
+    any("estQty", "estAmount", "estCurrency") && `Est. Amount ${costText(now.estAmount, now.estQty, now.estCurrency)}`,
+    any("realQty", "realAmount", "realCurrency") && `Real Cost ${costText(now.realAmount, now.realQty, now.realCurrency)}`,
+    any("invoiceNumber") && `Invoice number ${quoted(now.invoiceNumber)}`,
+    any("splitMethod") && `Split ${now.splitMethod === "wm" ? "W/M" : "Per shipment"}`,
+    any("inSplit") && (now.inSplit ? "In split ticked" : "In split not ticked"),
+    any("excluded") && "other shipments ticked in its split",
+  ]
+    .filter((part) => typeof part === "string")
+    .join(", ");
+}

@@ -5,6 +5,8 @@ import {
   belongsHere,
   choiceTitle,
   fieldsWithoutMbl,
+  giveContainers,
+  housesBolToFile,
   housesOfBatch,
   housesToChoose,
   masterJobOfHouses,
@@ -231,6 +233,52 @@ describe("withHousesAssigned", () => {
   it("changes nothing when each has its container", () => {
     const lines = [line("ACLU9821217", ["a"])];
     expect(withHousesAssigned(lines, [on("a", "ACLU9821217")], new Set(["ACLU9821217"]), "Cancelled Shipment")).toEqual({ containers: lines, assigned: 0 });
+  });
+});
+
+// MJ31-3434: the Master B/L was read first, the House B/Ls later: its container stayed without them.
+describe("giveContainers", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const line = (containerNumber: string, sealNumber: string, shipmentIds: string[] = []) => ({ containerNumber, sealNumber, type: "", shipmentIds });
+  const on = (own: { containerNumber: string; sealNumber: string }[]) => {
+    vi.spyOn(api.shipments, "shipmentGet").mockResolvedValue({ shipment: { containers: own } } as never);
+    return vi.spyOn(api.shipments, "masterJobContainersUpdate").mockResolvedValue({} as never);
+  };
+  const house = { id: "b", containerNumber: "MSKU7000076", status: "" };
+
+  it("puts the shipment on the container it carries, held to the containers seen, and names its own seal that gave way", async () => {
+    const containers = [line("MSKU7000076", "TS16Z", ["a"]), line("OOLU7000057", "X")];
+    const update = on([{ containerNumber: "MSKU7000076", sealNumber: "OWN" }]);
+    expect(await giveContainers("m", { containers }, house, "Cancelled Shipment")).toEqual({ assigned: 1, replaced: [{ containerNumber: "MSKU7000076", read: "OWN", onFile: "TS16Z" }] });
+    expect(update).toHaveBeenCalledExactlyOnceWith("m", { containers: [{ ...containers[0], shipmentIds: ["a", "b"] }, containers[1]], expectedContainers: containers });
+  });
+
+  it("says nothing of a seal the master job does not have: the shipment keeps its own", async () => {
+    on([{ containerNumber: "MSKU7000076", sealNumber: "OWN" }]);
+    expect(await giveContainers("m", { containers: [line("MSKU7000076", "")] }, house, "Cancelled Shipment")).toEqual({ assigned: 1, replaced: [] });
+  });
+
+  it("writes nothing for one that has it already, carries another, or is cancelled", async () => {
+    const update = on([]);
+    const containers = [line("MSKU7000076", "TS16Z", ["b"])];
+    expect((await giveContainers("m", { containers }, house, "Cancelled Shipment")).assigned).toBe(0);
+    expect((await giveContainers("m", { containers }, { ...house, id: "c", containerNumber: "OOLU7000057" }, "Cancelled Shipment")).assigned).toBe(0);
+    expect((await giveContainers("m", { containers }, { ...house, id: "c", status: "Cancelled Shipment" }, "Cancelled Shipment")).assigned).toBe(0);
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("housesBolToFile", () => {
+  const base = { housesMbl: "TOLX1", ticked: true, filed: false, onMasterJob: "", foundOrPicked: false, leftFound: false };
+
+  it("is filed to a master job found by its shipments, picked empty, or made in place of the one found (MJ31-3389, 3390, 3405)", () => {
+    expect(housesBolToFile({ ...base, foundOrPicked: true })).toBe("TOLX1");
+    expect(housesBolToFile({ ...base, leftFound: true })).toBe("TOLX1");
+  });
+
+  it("is not filed again, over the master job's own, unticked, or where the new one is made with it", () => {
+    expect(housesBolToFile(base)).toBe("");
+    for (const over of [{ ticked: false }, { filed: true }, { onMasterJob: "OTHER" }]) expect(housesBolToFile({ ...base, foundOrPicked: true, ...over })).toBe("");
   });
 });
 

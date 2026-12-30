@@ -13,7 +13,7 @@ import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { addDays, businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { actualDayHeld, billingHintAfter, eventDayWarning, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { actualDayHeld, billingHintAfter, eventDayWarning, masterJobToo, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 import { composePlace, mayLieAhead } from "./trackingText";
 
 const GROUPS: { key: TrackingRecordableKind["group"]; label: string }[] = [
@@ -99,6 +99,8 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
   // A warning, never a refusal: an ATD before the Closing or an arrival before the departure is most often a slip.
   const dayCheck = day ? eventDayWarning(kind, day.format("YYYY-MM-DD"), shipment) : "";
 
+  // Left on the master job though it was not in its box (Short-shipped), it keeps its own dates.
+  const onMasterJob = !!shipment.masterJobId && !tracking.leftBehind;
   // Another day than the one known: asked about before it is saved.
   const replacesDay = !!held && !!day && day.format("YYYY-MM-DD") !== held;
 
@@ -217,9 +219,9 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
         {lockedByInvoice ? (
           <Alert type="warning" showIcon message={`The ${def?.sets} can't change: the job is invoiced. Credit the invoice first.`} />
         ) : (
-          def?.taxDate && <Alert type="info" showIcon message={`This sets the ${def.sets}. It can be the job's tax date, and the ČNB rate locks on it.`} />
+          def?.taxDate && <Alert type="info" showIcon message={`This sets the ${def.sets}. It can be the job's tax date, and the ČNB rate locks on it.${masterJobToo(kind, onMasterJob)}`} />
         )}
-        {!lockedByInvoice && def?.sets && !def.taxDate && <p className={`${HINT} m-0`}>This sets the {def.sets}.</p>}
+        {!lockedByInvoice && def?.sets && !def.taxDate && <p className={`${HINT} m-0`}>This sets the {def.sets}.{masterJobToo(kind, onMasterJob)}</p>}
         {held && !lockedByInvoice && (
           <Alert
             type={replacesDay ? "warning" : "info"}
@@ -256,7 +258,7 @@ export function RecordEventModal({ shipment, tracking, initialKind, taskKey, onC
           <ConfirmModal
             open
             title={`Replace the ${def.sets}?`}
-            description={replaceDayQuestion(kind, def.sets, held, day.format("YYYY-MM-DD"), !!shipment.masterJobId)}
+            description={replaceDayQuestion(kind, def.sets, held, day.format("YYYY-MM-DD"), onMasterJob)}
             confirmLabel="Replace"
             loading={record.isPending}
             onClose={() => setReplacing(false)}

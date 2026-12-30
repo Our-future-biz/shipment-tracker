@@ -53,7 +53,7 @@ const PDF = Buffer.from("%PDF").toString("base64");
 
 beforeEach(() => {
   vi.resetAllMocks();
-  masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ });
+  masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, tradeDirection: "" });
   repo.listByMasterJobId.mockResolvedValue([row(), row({ id: "other", uploadedById: null })]);
   repo.getForMasterJob.mockResolvedValue(row());
   repo.addToLive.mockImplementation(async (_c: string, data: Record<string, unknown>) => row(data));
@@ -205,7 +205,7 @@ describe("downloading the linked shipments' documents in one ZIP", () => {
   const MB = 1024 * 1024;
 
   beforeEach(() => {
-    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZFULL00000006" });
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZFULL00000006", tradeDirection: "" });
     // Out of job-number order, as the database may give them.
     shipments.findByMasterJobId.mockResolvedValue([
       { id: S2, jobNumber: "CZFCL00000061" },
@@ -275,7 +275,7 @@ describe("downloading the linked shipments' documents in one ZIP", () => {
   });
 
   it("leaves out a Master B/L filed on a house and names it: by its name, or by the master job's own number", async () => {
-    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZFULL00000006", masterBolNumber: "MSC/123" });
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZFULL00000006", masterBolNumber: "MSC/123", tradeDirection: "" });
     attachments.listByShipmentIdsOfTypes.mockResolvedValue([bl("a1", S1, "HBL.pdf"), bl("a2", S1, "MBL.pdf"), bl("a3", S2, "MSC-123.pdf")]);
     const res = await masterJobDocumentService.houseBols(MJ, "c1");
     expect(res).toMatchObject({
@@ -288,18 +288,27 @@ describe("downloading the linked shipments' documents in one ZIP", () => {
   });
 
   it("names the download by the master job's mode: House AWBs by air (filed as Bills of Lading), CMRs by road", async () => {
-    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000007", freightMode: "Air Freight" });
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000007", freightMode: "Air Freight", tradeDirection: "" });
     const air = await masterJobDocumentService.houseBols(MJ, "c1");
     expect(attachments.listByShipmentIdsOfTypes).toHaveBeenLastCalledWith([S1, S2, S3], "c1", ["Bill of Lading"]);
     expect(air.file!.fileName).toBe("MCZ00000007 House AWBs.zip");
-    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000008", freightMode: "Road Freight" });
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000008", freightMode: "Road Freight", tradeDirection: "" });
     const road = await masterJobDocumentService.houseBols(MJ, "c1");
     expect(attachments.listByShipmentIdsOfTypes).toHaveBeenLastCalledWith([S1, S2, S3], "c1", ["CMR / POD"]);
     expect(road.file!.fileName).toBe("MCZ00000008 CMRs.zip");
   });
 
+  // MJ31 fault 22: the shipments of a Domestic master job name no Air Waybill, whatever their Freight Mode.
+  it("gives a Domestic air master job its House BLs, by its own direction or its houses'", async () => {
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000007", freightMode: "Air Freight", tradeDirection: "Domestic" });
+    expect((await masterJobDocumentService.houseBols(MJ, "c1")).file!.fileName).toBe("MCZ00000007 House BLs.zip");
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000007", freightMode: "Air Freight", tradeDirection: "" });
+    shipments.findByMasterJobId.mockResolvedValue([S1, S2, S3].map((id, i) => ({ id, jobNumber: `CZAIR0000000${i}`, freightMode: "Air Freight", tradeDirection: "Domestic" })));
+    expect((await masterJobDocumentService.houseBols(MJ, "c1")).file!.fileName).toBe("MCZ00000007 House BLs.zip");
+  });
+
   it("goes by its houses' mode with none of its own - a cancelled house of another mode goes nowhere, so it never decides", async () => {
-    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000009", freightMode: "" });
+    masterJobs.getByIdForCompany.mockResolvedValue({ id: MJ, mczNumber: "MCZ00000009", freightMode: "", tradeDirection: "" });
     shipments.findByMasterJobId.mockResolvedValue([
       { id: S1, jobNumber: "CZ00000060", freightMode: "Road Freight" },
       { id: S2, jobNumber: "CZ00000061", freightMode: "Road Freight" },

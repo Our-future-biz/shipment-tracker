@@ -83,7 +83,9 @@ export function notSaved(err: unknown, save: FieldSave, mj: MasterJob, fieldKey:
     const words = (loadType: string) => shown(loadTypeLabel(loadType, masterJobModeOf(mj)));
     return `Someone else chose the Load Type meanwhile: it is ${words(chosen)} and can't be changed any more. Your ${save.label} (${words(save.typed)}) was not saved.`;
   }
-  const now = changed.some((c) => /Id$/.test(c.field)) ? "another one" : shown(screenValue({ ...mj, ...colleaguesValues(changed) }, fieldKey));
+  const link = changed.find((c) => /Id$/.test(c.field));
+  // An id says nothing to a person: its company's name does, or the text a colleague left without a link.
+  const now = !link ? shown(screenValue({ ...mj, ...colleaguesValues(changed) }, fieldKey)) : link.name === undefined ? "another one" : shown(link.name);
   return `Someone else changed this master job meanwhile: ${save.label} is now ${now}. Your ${save.label} (${shown(save.typed)}) was not saved. If it is still right, enter it again.`;
 }
 
@@ -98,6 +100,30 @@ export function duplicateMasterBol(err: unknown): { id: string; mczNumber: strin
 export function undone(now: MasterJob, before: MasterJob, data: Partial<MasterJob>): Partial<MasterJob> {
   const fields = (Object.keys(data) as (keyof MasterJob)[]).filter((k) => now[k] === data[k]);
   return Object.fromEntries(fields.map((k) => [k, before[k]])) as Partial<MasterJob>;
+}
+
+// A figure as the server stores it: "1 500,5" is 1500.5.
+const plain = (value: unknown): string => {
+  const typed = text(value).trim();
+  const figure = typed.replace(/[\s\u00a0]/g, "").replace(",", ".");
+  return /^\d*\.?\d+$/.test(figure) ? String(Number(figure)) : typed;
+};
+
+/** Of a save whose answer was lost, by the master job as it is now: saved, not saved, or null when that tells neither. */
+export function wasSaved(now: MasterJob, before: MasterJob, data: Partial<MasterJob>): boolean | null {
+  const fields = Object.keys(data) as (keyof MasterJob)[];
+  if (fields.every((k) => plain(now[k]) === plain(data[k]))) return true;
+  return fields.every((k) => plain(now[k]) === plain(before[k])) ? false : null;
+}
+
+/** What a shipment that did not sail in the master job's box (Short-shipped) keeps of its own: no save writes them onto it. */
+const BOX_FACTS: ReadonlySet<string> = new Set(["vessel", "voyage", "estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival"]);
+
+/** Why a field copied onto the shipments is closed: the ones it would change that are not the user's to change (`notTheirs`); "" for none. */
+export function syncedLock(fieldKey: string, notTheirs: readonly { jobNumber: string; leftBehind?: boolean }[]): string {
+  const changed = BOX_FACTS.has(fieldKey) ? notTheirs.filter((s) => !s.leftBehind) : notTheirs;
+  if (changed.length === 0) return "";
+  return `Copied to every linked shipment, and only the user in Handled By or Holiday Cover, or a manager, can change ${changed.map((s) => s.jobNumber).join(", ")}`;
 }
 
 /** What looks wrong about a day just saved ("" for nothing); it is saved all the same. */

@@ -135,15 +135,17 @@ interface ContainerVgmSentRequest {
   tareKg?: number | null;
   /** Dunnage, lashing and packing in the box, kg; left out keeps the one recorded. */
   dunnageKg?: number | null;
+  /** When the VGM the page shows was sent ("" for none): another sent since is not overwritten (aborted). Left out (an older page): not checked. */
+  expectedSentAt?: string;
 }
 
 // "VGM sent" for an export container (Owl Council 2, C13 / W7): the gross weight is worked out from
 // the stuffed houses' re-weighs with the dunnage and the tare - never typed.
 export const warehouseContainerVgmSent = api(
   { expose: true, auth: true, method: "POST", path: "/warehouse/containers/:id/vgm-sent" },
-  async ({ id, tareKg, dunnageKg }: ContainerVgmSentRequest): Promise<ContainerResponse> => {
+  async ({ id, tareKg, dunnageKg, expectedSentAt }: ContainerVgmSentRequest): Promise<ContainerResponse> => {
     const { companyID, userID } = getAuthData()!;
-    return { container: await containerService.sendVgm(id, companyID, userID, { tareKg, dunnageKg }) };
+    return { container: await containerService.sendVgm(id, companyID, userID, { tareKg, dunnageKg, expectedSentAt }) };
   },
 );
 

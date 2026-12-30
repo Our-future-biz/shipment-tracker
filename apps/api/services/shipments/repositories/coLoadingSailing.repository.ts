@@ -24,7 +24,7 @@ import type { BoxShipment } from "../lib/boxUtilization";
 import type { BoxCostLineInput } from "../lib/coLoadingBoxCosts";
 import { MONTH_READ_LIMIT } from "../lib/coLoadingAccruals";
 import { removedSailingWords, type ChangedBy } from "../lib/coLoadingChange";
-import { cutoffOnLeaving, isSailingStage, SAILING_STAGE_LABEL, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
+import { cutoffOnLeaving, datesBeforeLeaving, isSailingStage, SAILING_STAGE_LABEL, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
 import { DEFAULT_PLANNING_VOLUME_PCT } from "../lib/coLoadingSettings";
 import type { ShipmentParties } from "../lib/coLoadingScreening";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -272,7 +272,7 @@ class CoLoadingSailingRepository {
    * not counted and keeps its mark. `departureOnLeaving`: the day it left, which becomes its
    * departure date in the same turn when the change makes it leave (Test Council S1-Q2 (b)) - the
    * date moved is recorded as Edit sailing records it, and so is the cut-off, moved to that day when it
-   * was after it. A sailing that leaves keeps the planning share and the inland weight it left with, and one set
+   * was after it; set back, it gets the planned ones again (datesBeforeLeaving), recorded too. A sailing that leaves keeps the planning share and the inland weight it left with, and one set
    * back goes by today's again (figuresOnLeaving). `judge` also sees the whole row. The sailing
    * as it is now; null when it is not found.
    */
@@ -298,17 +298,29 @@ class CoLoadingSailingRepository {
         if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", changedById: by.id, changedByName: by.name });
       }
       const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
+      const setBack = !stageHasLeft(stage) && stageHasLeft(now.stage);
+      const planned = setBack
+        ? datesBeforeLeaving(
+            await tx
+              .select({ kind: costChanges.kind, oldNote: costChanges.oldNote, newNote: costChanges.newNote, changedAt: costChanges.changedAt })
+              .from(costChanges)
+              .where(and(eq(costChanges.companyId, companyId), eq(costChanges.sailingId, id), inArray(costChanges.kind, ["stage", "departure", "cutoff"])))
+              .orderBy(desc(costChanges.changedAt)),
+            now,
+          )
+        : {};
       const departure = leaving && marks.departureOnLeaving && marks.departureOnLeaving !== now.departureDate ? marks.departureOnLeaving : null;
       // A day it left before its cut-off takes the cut-off with it, as Edit sailing keeps it never after the departure date.
       const cutoff = departure ? cutoffOnLeaving(now.cutoffDate, departure) : null;
+      const dates: { departureDate?: string | null; cutoffDate?: string | null } = { ...planned, ...(departure ? { departureDate: departure } : {}), ...(cutoff ? { cutoffDate: cutoff } : {}) };
       const [row] = await tx
         .update(sailings)
-        .set({ stage, ...(leaving ? await figuresOnLeaving(tx, now) : stageHasLeft(stage) ? {} : { leftPlanningPct: null, leftInlandWeightKg: null }), ...(departure ? { departureDate: departure } : {}), ...(cutoff ? { cutoffDate: cutoff } : {}), updatedAt: new Date() })
+        .set({ stage, ...(leaving ? await figuresOnLeaving(tx, now) : stageHasLeft(stage) ? {} : { leftPlanningPct: null, leftInlandWeightKg: null }), ...dates, updatedAt: new Date() })
         .where(live)
         .returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
-      if (departure) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: departure, changedById: by.id, changedByName: by.name });
-      if (cutoff) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: now.cutoffDate ?? "", newNote: cutoff, changedById: by.id, changedByName: by.name });
+      if (dates.departureDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: dates.departureDate ?? "", changedById: by.id, changedByName: by.name });
+      if (dates.cutoffDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: now.cutoffDate ?? "", newNote: dates.cutoffDate ?? "", changedById: by.id, changedByName: by.name });
       return row ?? null;
     });
   }
@@ -463,14 +475,16 @@ class CoLoadingSailingRepository {
     return new Map(rows.filter((r) => r.estimatedArrival || r.actualArrival).map(({ id, ...arrival }) => [id, arrival]));
   }
 
-  /** Clears the sailing's Master Job and records it in the sailing's changes, together. */
-  async clearMasterJob(sailingId: string, companyId: string, was: string, by: { id: string; name: string }): Promise<void> {
-    await db.transaction(async (tx) => {
-      await tx.select({ id: sailings.id }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
+  /** Clears the sailing's Master Job and records it in the sailing's changes, together. False, with nothing written, when `masterJobId` is given and it has another one, or none, by now. */
+  async clearMasterJob(sailingId: string, companyId: string, was: string, by: { id: string; name: string }, masterJobId?: string): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const [now] = await tx.select({ masterJobId: sailings.masterJobId }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
+      if (masterJobId && now?.masterJobId !== masterJobId) return false;
       // Those Short-shipped on it were not in the Master Job's box, whether it is still the sailing's or not.
       await tx.update(links).set({ leftBehindMasterJobId: keepLeftBehind }).where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt), eq(links.loadState, "short_shipped")));
       await tx.update(sailings).set({ masterJobId: null, updatedAt: new Date() }).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId)));
       await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "master_job", oldNote: was, newNote: "", changedById: by.id, changedByName: by.name });
+      return true;
     });
   }
 

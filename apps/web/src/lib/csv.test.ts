@@ -16,6 +16,14 @@ describe("csvText", () => {
     expect(csvText([["-5,00", "-5.00", "12", "+420777123456"]])).toBe('"-5,00";"-5.00";"12";"\'+420777123456"');
   });
 
+  // MJ31 fault 15: Czech Excel read the booking 0012345678 as the number 12345678.
+  it("keeps digits that are no number whole: those starting with 0, and those too long for a number", () => {
+    expect(csvText([["0012345678", "0101.21", "123456789012"]])).toBe('"=""0012345678""";"=""0101.21""";"=""123456789012"""');
+    // Numbers, days and times stay what they are.
+    const others = ["0", "0,50", "0.50", "-0,5", "1210,5", "12345678901", "01.02.2026", "01.02.2026 08:30", "08:30", "007 BOND", "00-12"];
+    expect(csvText([others])).toBe(others.map((t) => `"${t}"`).join(";"));
+  });
+
   it("writes one line per row", () => {
     expect(csvText([["h1", "h2"], ["a", "b"]])).toBe('"h1";"h2"\n"a";"b"');
   });

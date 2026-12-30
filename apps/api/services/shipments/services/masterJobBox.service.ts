@@ -7,7 +7,7 @@ import { normalizeContainerNumber } from "../lib/cargoProjection";
 import { isCancelledStatus } from "../lib/fieldDefaults";
 import { masterJobMode } from "../lib/masterJobKind";
 import { containersFromHouses, FULL_LOAD } from "../lib/masterJobSync";
-import type { MasterJobBox } from "../interfaces/interfaces";
+import type { MasterJobBox, SealBackAnswer, SealsBefore } from "../interfaces/interfaces";
 import { masterJobService } from "./masterJob.service";
 
 // The Master Job as the box's one record (Owl Council 2, L7 / W9): what a warehouse container is made
@@ -63,9 +63,10 @@ class MasterJobBoxService {
   /**
    * The seal recorded at the warehouse's close, onto the Master Job's container line of that number -
    * and, through the Master Job's own save, onto the houses on it. The app's own write, as the user
-   * closing. Answers what the line held before; refused when the Master Job has no such container.
+   * closing. Answers what the line held before, and its houses otherwise than the line (the warehouse keeps both, for the
+   * void of the close to put them back); refused when the Master Job has no such container.
    */
-  async sealBack(companyId: string, userId: string, masterJobId: string, containerNumber: string, seal: string): Promise<{ mczNumber: string; previous: string }> {
+  async sealBack(companyId: string, userId: string, masterJobId: string, containerNumber: string, seal: string): Promise<SealBackAnswer> {
     if (!isUuid(masterJobId)) throw APIError.notFound("Master job not found");
     const number = normalizeContainerNumber(containerNumber);
     const clean = seal.trim().slice(0, 500);
@@ -74,22 +75,23 @@ class MasterJobBoxService {
     if (!masterJob) throw APIError.notFound("Master job not found");
     const had = await masterJobService.setContainerSeal(masterJob.id, companyId, number, clean, userId);
     if (!had) throw APIError.failedPrecondition(`Master job ${masterJob.mczNumber} has no container ${containerNumber} — add it there, then send the seal again`);
-    return { mczNumber: masterJob.mczNumber, previous: had.previous };
+    return { mczNumber: masterJob.mczNumber, previous: had.previous, onShipments: [...had.onShipments] };
   }
 
   /**
    * The seal of a close the warehouse voided, off the Master Job's container line of that number and off the houses that
-   * hold it. Answers what the line held: another seal than this one stays. Asked again, or for a container the Master Job
+   * hold it, with what the office had there before the close put back (`back`). Answers what the line held: another seal than this one stays. Asked again, or for a container the Master Job
    * does not list, there is nothing to take off.
    */
-  async sealOff(companyId: string, userId: string, masterJobId: string, containerNumber: string, seal: string): Promise<{ mczNumber: string; previous: string }> {
+  async sealOff(companyId: string, userId: string, masterJobId: string, containerNumber: string, seal: string, back?: SealsBefore): Promise<SealBackAnswer> {
     if (!isUuid(masterJobId)) throw APIError.notFound("Master job not found");
     const number = normalizeContainerNumber(containerNumber);
     const clean = seal.trim();
     if (!number || !clean) throw APIError.invalidArgument("Name the container and the seal");
     const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
     if (!masterJob) throw APIError.notFound("Master job not found");
-    return { mczNumber: masterJob.mczNumber, previous: await masterJobService.clearContainerSeal(masterJob.id, companyId, number, clean, userId) };
+    const { previous, onShipments } = await masterJobService.clearContainerSeal(masterJob.id, companyId, number, clean, userId, back);
+    return { mczNumber: masterJob.mczNumber, previous, onShipments: [...onShipments] };
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeIssuesOf, liveSailingFacts, overFill, planTotals } from "./containerPlan";
+import { closeIssuesOf, liveSailingFacts, masterJobChanges, masterJobChangesText, overFill, planTotals } from "./containerPlan";
 import { containerChanges, sealEntry, sealField } from "../_components/container/containerForm";
 import { dangerousOffNeedsReason } from "../gate-log/_components/job/DangerousField";
 import { keepWords } from "../gate-log/_components/job/HandoverKeep";
@@ -42,6 +42,30 @@ describe("a box made from a Master Job shows the vessel and booking as they are 
   it("shows the Master Job's, and marks what the box was made with when it is another", () => {
     expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77", masterBolNumber: "MEDU2" } } })).toEqual({ vessel: "MSC ANNA", voyage: "124E", bookingNumber: "BKG-77", mblNumber: "MEDU2", changed: { vessel: true, booking: false, mbl: true } });
     expect(liveSailingFacts({ ...box, fromMasterJob: { now: { vessel: "msc anna ", voyage: "123E", bookingNumber: "BKG-90" } } }).changed).toEqual({ vessel: false, booking: true, mbl: false });
+  });
+});
+
+describe("what the Master Job changed after a box was made from it (MJ31 fault 75)", () => {
+  const box = { dischargePort: "HAMBURG", carrier: "MSC", direction: "Unloading", gateOutAt: null };
+  const now = { pod: "HAMBURG", shippingLine: "MSC", tradeDirection: "Import" };
+  const changes = (more: Partial<typeof now>, here: Partial<Omit<typeof box, "gateOutAt">> & { gateOutAt?: string | null } = {}) => masterJobChanges({ ...box, ...here, fromMasterJob: { now: { ...now, ...more } } });
+
+  it("is its Port of Discharge, carrier and direction, with what the box has", () => {
+    expect(changes({})).toEqual([]);
+    expect(changes({ pod: "hamburg ", shippingLine: "msc" })).toEqual([]);
+    expect(changes({ pod: "ROTTERDAM", tradeDirection: "Export" })).toEqual([
+      { key: "dischargePort", label: "Port of Discharge", masterJob: "ROTTERDAM", here: "HAMBURG" },
+      { key: "direction", label: "Trade Direction", masterJob: "Export", here: "Import · stripping" },
+    ]);
+    expect(masterJobChangesText(changes({ pod: "ROTTERDAM", shippingLine: "MAERSK" }, { carrier: "" }))).toBe("Port of Discharge ROTTERDAM (here HAMBURG), Carrier MAERSK (here none)");
+    expect(changes({ tradeDirection: "Export" }, { direction: "Loading" })).toEqual([]);
+  });
+
+  it("is nothing for what the Master Job does not say, once the box has gone out, and while it cannot be read", () => {
+    expect(changes({ pod: "", shippingLine: " ", tradeDirection: "Domestic" })).toEqual([]);
+    expect(changes({ pod: "ROTTERDAM" }, { gateOutAt: "2026-12-29T10:00:00Z" })).toEqual([]);
+    expect(masterJobChanges({ ...box, fromMasterJob: { now: null } })).toEqual([]);
+    expect(masterJobChanges(box)).toEqual([]);
   });
 });
 
@@ -105,6 +129,12 @@ describe("what a save of the container's form sends", () => {
     expect(containerChanges(opened, false, { ...form, seal: "NOVA-3" })).toEqual({ seal: "NOVA-3", expectedSeal: "ZAV-2" });
     expect(containerChanges(opened, false, { ...form, seal: "NOVA-3", sealChangeReason: "typed wrong" })).toEqual({ seal: "NOVA-3", expectedSeal: "ZAV-2", sealChangeReason: "typed wrong" });
     expect(containerChanges(opened, false, { ...form, seal: "" })).toEqual({ seal: "", expectedSeal: "ZAV-2" });
+  });
+
+  // Test run MJ31, fault 8.
+  it("sends the reason of a changed number only with the change", () => {
+    expect(containerChanges(opened, false, { ...form, number: "TEMU7150522", numberChangeReason: "typed wrong" })).toEqual({ number: "TEMU7150522", numberChangeReason: "typed wrong" });
+    expect(containerChanges(opened, false, { ...form, numberChangeReason: "typed wrong" })).toEqual({});
   });
 
   it("takes a seal not shown and left empty as no change", () => {

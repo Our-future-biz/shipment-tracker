@@ -13,7 +13,8 @@ import { useMessages } from "@/lib/toast";
 import { businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
-import { departureNotYet, droppedCostsWords, masterJobKeepsSailing, mayMoveDeparture, putBackLocked, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { departureNotYet, droppedCostsWords, halfDayProblem, type HalfDays, masterJobKeepsSailing, mayMoveDeparture, putBackLocked, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { SailingDayInput } from "./SailingDayInput";
 
 // The container types grouped by size, as Create new sailing offers them.
 const CONTAINER_TYPE_GROUPS = containerTypeOptions("");
@@ -76,6 +77,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
   const [form, setForm] = useState<Form>(formOf(sailing));
   // The sailing as the form showed it when it opened - not as it is read again behind the open dialog.
   const [shown, setShown] = useState<SailingShown>(shownOf(sailing));
+  const [half, setHalf] = useState<HalfDays>({});
   const [error, setError] = useState<string | null>(null);
   // A save was refused over a colleague's change: the sailing read again is taken in, and what they changed is said.
   const [meanwhile, setMeanwhile] = useState(false);
@@ -95,6 +97,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
     setMeanwhile(false);
     setChangedMeanwhile([]);
     setPutBack([]);
+    setHalf({});
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -139,19 +142,23 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
   const count = form.containerCount;
   // Out of range or empty is said under the field and Save waits, as Create new sailing does - never changed to 1 or 20.
   const countProblem = containersProblem(count);
+  const cutoffProblem = halfDayProblem(half, form, "cutoffDate");
+  const departureProblem = halfDayProblem(half, form, "departureDate");
+  // A day typed in part is a change typed too, though the form does not have it.
+  const unsaved = !same || !!cutoffProblem || !!departureProblem;
   // Costs of a container the sailing would no longer have are kept and not counted: said before saving.
   const dropped = count === null ? [] : costed.filter((n) => n > count);
   const typeChanged = form.containerType !== sailing.containerType;
   const busy = save.isPending || remove.isPending;
   // Closing with a change typed asks once, and waits while it saves.
-  const ask = useAskToDiscard({ saving: busy, unsaved: !same, onClose });
+  const ask = useAskToDiscard({ saving: busy, unsaved, onClose });
   const notYet = departureNotYet(sailing, form.departureDate, businessToday());
   // A warning only: the user decides.
   const weekWarning = weekMismatchWords(form.vessel, form.departureDate);
 
   const handleSave = async () => {
     ask.stay();
-    if (count === null || countProblem) return;
+    if (count === null || countProblem || cutoffProblem || departureProblem) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
     try {
@@ -198,7 +205,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
       title={`Edit sailing ${sailingTitle(sailing)}`}
       subtitle="Its vessel, ports and containers, its cut-off and its departure date. Every change is kept."
       size="large"
-      maskClosable={same}
+      maskClosable={!unsaved}
       footer={
         <div className="flex items-center justify-between gap-2">
           {/* A sailing made by mistake: managers and admins, while it holds no shipment, no Master Job and no box cost. */}
@@ -228,7 +235,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
             <Button onClick={ask.close} disabled={busy}>
               {ask.leaving ? "Discard" : "Cancel"}
             </Button>
-            <Button type="primary" loading={save.isPending} disabled={countProblem !== null || same || wrongOrder || notYet !== null || remove.isPending} onClick={handleSave}>
+            <Button type="primary" loading={save.isPending} disabled={countProblem !== null || cutoffProblem !== null || departureProblem !== null || same || wrongOrder || notYet !== null || remove.isPending} onClick={handleSave}>
               Save
             </Button>
           </div>
@@ -266,20 +273,22 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
           )}
           {field(
             "Cut-off",
-            <Input type="date" aria-label="Cut-off date" value={form.cutoffDate} onChange={(e) => set("cutoffDate", e.target.value)} allowClear />,
-            "The day cargo must be in by. Leave it empty for none.",
+            <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            cutoffProblem ?? "The day cargo must be in by. Leave it empty for none.",
+            cutoffProblem ? "red" : "hint",
           )}
           {field(
             "Departure date",
-            <Input type="date" aria-label="Departure date" value={form.departureDate} onChange={(e) => set("departureDate", e.target.value)} allowClear disabled={dateLocked} />,
+            <SailingDayInput label="Departure date" value={form.departureDate} disabled={dateLocked} onChange={(day) => set("departureDate", day)} half={!!departureProblem} onHalf={(on) => setHalf((h) => ({ ...h, departureDate: on }))} />,
             wrongOrder
               ? "The cut-off cannot be after the departure date."
-              : (notYet ??
+              : (departureProblem ??
+                notYet ??
                 weekWarning ??
                 (dateLocked
                   ? "The sailing has left: this is the day it left, and only managers and admins move it."
                   : "The day the sailing leaves. Its exchange rates value the box costs on Earnings.")),
-            wrongOrder || notYet ? "red" : weekWarning ? "amber" : "hint",
+            wrongOrder || departureProblem || notYet ? "red" : weekWarning ? "amber" : "hint",
           )}
         </div>
         {changedMeanwhile.length > 0 && (

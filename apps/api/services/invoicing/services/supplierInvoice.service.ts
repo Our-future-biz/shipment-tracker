@@ -440,6 +440,7 @@ class SupplierInvoiceService {
           .filter((id) => !shipmentIds.includes(id))
           .flatMap((id) => ctx.jobs.get(id)?.jobNumber ?? [])
           .sort(),
+        sharesSplit: masters.some((l) => ctx.shareShipments.has(l.id)),
         vatStop: vatStopOf(facts),
         supplierGone: !!supplierId && ctx.factsRead && !facts,
         claimed: holdsPayment(claims),
@@ -553,6 +554,7 @@ class SupplierInvoiceService {
         lineId: l.id,
         shipmentId: "",
         masterJobId: l.masterJobId,
+        masterShipmentJobs: master.shipmentIds.flatMap((id) => ctx.jobs.get(id)?.jobNumber ?? []),
         jobNumber: master.mczNumber,
         customer: "",
         category: l.category,

@@ -14,19 +14,29 @@ export function splitStatus(split: Split): { tone: "amber" | "green"; label: str
       : { tone: "amber", label: "Not processed", sentence: "Not processed yet: the shipments don't carry these costs." };
   }
   // Processing changes nothing more, but the shipments' parts don't come to the cost.
-  if (split.onNobody?.length) return { tone: "amber", label: "Not all shared out", sentence: "A part of the costs is on no shipment: every shipment that would carry it is billed." };
+  if (split.onNobody?.length) return { tone: "amber", label: "Not all shared out", sentence: "A part of the costs is on no shipment: none is left that can take it." };
   if (split.over?.length) return { tone: "amber", label: "Over the cost", sentence: "The billed shipments carry more than the costs now come to." };
   return split.written > 0 ? { tone: "green", label: "Processed", sentence: "Processed: the shipments carry this split." } : null;
 }
 
-/** What of the costs is on no shipment, or carried over them, line by line; `nameOf`: a line's charge, or that it is deleted. */
-export function unevenSplit(split: Partial<Pick<Split, "onNobody" | "over">>, nameOf: (lineId: string) => string): { key: string; what: string; why: string }[] {
+/**
+ * What of the costs is on no shipment, or carried over them, line by line. `nameOf`: a line's charge, or that it is
+ * deleted; `noneCanCarry`: whether every shipment here is out of the line's split (cancelled, unticked or without a
+ * W/M), so that crediting an invoice puts nothing right.
+ */
+export function unevenSplit(
+  split: Partial<Pick<Split, "onNobody" | "over">>,
+  nameOf: (lineId: string) => string,
+  noneCanCarry: (lineId: string) => boolean = () => false,
+): { key: string; what: string; why: string }[] {
   const amount = (a: interfaces.MasterJobLineAmount) => `${money(Number(a.amount))} ${a.currency}`;
   return [
     ...(split.onNobody ?? []).map((a) => ({
       key: `nobody:${a.lineId}`,
       what: `${nameOf(a.lineId)}: ${amount(a)} is on no shipment.`,
-      why: "Every shipment that would carry it is billed and keeps the part it has. Link another shipment, or credit an invoice, and process the split again.",
+      why: noneCanCarry(a.lineId)
+        ? "No shipment here can take it: each is cancelled, taken out of its split or without a W/M. Link or tick one that can, and process the split again."
+        : "Every shipment that would carry it is billed and keeps the part it has. Link another shipment, or credit an invoice, and process the split again.",
     })),
     ...(split.over ?? []).map((a, i) => a.outOfSplit ? ({
       key: `over:${a.lineId}:${i}`,

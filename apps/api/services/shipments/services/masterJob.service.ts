@@ -20,7 +20,7 @@ import { shipmentService, type PreparedUpdate, type ReleaseExtras, type Shipment
 import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "../lib/cargoProjection";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
-import { goingModesOf, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
+import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
 import {
@@ -63,12 +63,13 @@ import { assertTimes, clearStaleTimes } from "../lib/dateTimes";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../repositories/coLoadingService.repository";
 import { masterJobKindRefusal } from "../lib/coLoadingMasterJob";
+import { oddInBox } from "../lib/coLoadingSailing";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { freightTons } from "../lib/freightTons";
 import { compareJobNumbers, jobNumberDigits } from "../../../lib/jobNumber";
 import { referenceIsFinal } from "../lib/jobNumber";
-import { CANCELLED_STATUS, actualDayRefusal, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
+import { CANCELLED_STATUS, actualDayRefusal, freightModeOf, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
 import { companyUsers, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 import { requireUserEmail } from "../../../lib/personPick";
 import { billOfLadingKey } from "../../../lib/billOfLading";
@@ -123,8 +124,8 @@ const CONTAINER_HISTORY_READ = 200;
 /** The longest wait before the next try: a random part of it, growing to this, so that saves at one moment don't meet again. */
 const TURN_WAIT_MS = 100;
 
-/** A house as the master job's item tells its houses: its Load Type and Freight Mode, and whether it is cancelled. */
-type HouseKind = { loadType: string | null; freightMode: string | null; status: string | null };
+/** A house as the master job's item tells its houses: its Load Type, Freight Mode and Trade Direction, and whether it is cancelled. */
+type HouseKind = { loadType: string | null; freightMode: string | null; tradeDirection?: string | null; status: string | null };
 
 function toItem(
   { companyId: _companyId, deletedAt: _deletedAt, absenceCover: _absenceCover, ...fields }: MasterJobRecord,
@@ -144,6 +145,7 @@ function toItem(
     houseLoadTypes: loadTypesOf(houses.map((h) => ({ jobNumber: "", loadType: h.loadType }))),
     houseFreightMode,
     houseGoingModes: goingModesOf(houses),
+    houseTradeDirection: housesDirection(houses),
     createdAt: fields.createdAt.toISOString(),
     updatedAt: fields.updatedAt.toISOString(),
   };
@@ -227,6 +229,15 @@ function sameMasterContainers(a: readonly MasterContainer[], b: readonly MasterC
 }
 const MASTER_CONTAINERS_CHANGED = "The master job's containers changed meanwhile, so nothing was saved: look at them again and save again";
 
+/** A house's containers and figures as a master job writes them, and what becomes of the cargo lines of a container that goes. */
+interface ContainersWrite {
+  data: ShipmentUpdateData;
+  extras: { keepCargoOfRemovedContainers: boolean; cargoOfRemovedTo?: string };
+}
+
+/** What a container's seals are on some of its shipments, where another than the master job's line has. */
+export type ShipmentSeals = readonly { shipmentId: string; seal: string }[];
+
 /** A container list with its corrected numbers: the new one to the one it was. */
 interface ContainerChange {
   lines: readonly MasterJobContainerLine[];
@@ -235,6 +246,8 @@ interface ContainerChange {
   given?: MasterJobContainerLine[];
   /** The only shipments whose own containers follow the change (clearContainerSeal); all that are on it otherwise. */
   only?: ReadonlySet<string>;
+  /** The seal of one container on the shipments that get another than the master job's line (clearContainerSeal). */
+  ownSeals?: { number: string; seals: ReadonlyMap<string, string> };
 }
 
 /**
@@ -276,7 +289,7 @@ function losesContainers({ lines, renamed }: ContainerChange, now: readonly Mast
 }
 
 /** Why shipments were not put on a master job, as its details say it to the screen; every one of them is named. */
-type NotLinkedReason = "deleted" | "not_allowed" | "does_not_fit" | "cancelled" | "invoiced";
+type NotLinkedReason = "deleted" | "moved" | "not_allowed" | "does_not_fit" | "cancelled" | "short_shipped" | "invoiced";
 const notLinked = (err: APIError, reason: NotLinkedReason, shipments: readonly { id: string; jobNumber: string }[]) =>
   err.withDetails({ notLinked: { reason, shipments: shipments.map(({ id, jobNumber }) => ({ id, jobNumber })) } });
 const isOrAre = (list: readonly unknown[]) => (list.length === 1 ? "is" : "are");
@@ -285,10 +298,20 @@ const jobsOf = (list: readonly { jobNumber: string }[]) => list.map((s) => s.job
 /** At most this many shipments are put on a master job at once (the endpoint caps it too). */
 export const MASTER_JOB_LINK_MAX = 500;
 
-/** Who puts shipments on a master job, when it is a person's own link: held to each shipment's rule, and asked about cancelled ones. */
+/** The master job a shipment was on, null for none, as the person's screen showed it. */
+export interface MasterJobSeen {
+  shipmentId: string;
+  masterJobId: string | null;
+}
+
+/** Who puts shipments on a master job, when it is a person's own link: held to each shipment's rule, and asked about cancelled and Short-shipped ones. */
 export interface LinkOptions {
   editor?: MasterJobEditor;
   cancelledConfirmed?: boolean;
+  /** The person said to put on it those that did not sail in its container too. */
+  confirmShortShipped?: boolean;
+  /** Where the screen showed the shipments: one on another master job by now refuses the link. */
+  expected?: readonly MasterJobSeen[];
 }
 
 /** What came with a save that was read off a document (lib/writtenValues): the values the user saw, and that blanks are not written. */
@@ -380,6 +403,8 @@ const goneRefusal = (mczNumber: string) => `${mczNumber} was not found, it may h
 /** What keeps a master job from being deleted, here and in the other services. */
 interface HangsOn {
   shipments: number;
+  /** Of those shipments, the cancelled ones: its page does not count them. */
+  cancelled?: number;
   documents: number;
   costs: number;
   /** Shipments that left it and still carry a share of its costs: billed ones, and those it could not be taken off. */
@@ -392,7 +417,8 @@ interface HangsOn {
 /** Why a master job can't be deleted, everything at once, or null. */
 function deleteRefusal(mczNumber: string, h: HangsOn): string | null {
   const count = (n: number, one: string) => (n === 0 ? [] : [n === 1 ? `1 ${one}` : `${n} ${one}s`]);
-  const has = [...count(h.shipments, "shipment"), ...count(h.costs, "cost"), ...count(h.documents, "document")];
+  const cancelled = h.cancelled ?? 0;
+  const has = [...count(h.shipments - cancelled, "shipment"), ...count(cancelled, "cancelled shipment"), ...count(h.costs, "cost"), ...count(h.documents, "document")];
   const hasText = has.length > 1 ? `${has.slice(0, -1).join(", ")} and ${has.at(-1)}` : has[0];
   const jobs = (list: readonly { jobNumber: string }[]) => list.map((s) => s.jobNumber || "a shipment").join(", ");
   const more: string[] = [];
@@ -453,9 +479,10 @@ class MasterJobService {
 
   async get(id: string, companyId: string): Promise<MasterJobDetail> {
     const row = await this.require(id, companyId);
-    const [houses, containers] = await Promise.all([
+    const [houses, containers, behind] = await Promise.all([
       shipmentRepository.findByMasterJobId(id, companyId),
       masterJobContainerRepository.listByMasterJobId(id, companyId),
+      coLoadingSailingRepository.leftBehindOf(id, companyId),
     ]);
     const houseIds = houses.map((h) => h.id);
     const [houseContainers, houseItems, houseDimensions] = await Promise.all([
@@ -492,6 +519,7 @@ class MasterJobService {
         holidayCover: h.holidayCover,
         originalsReceivedDate: h.originalsReceivedDate ?? undefined,
         telexReleaseReceivedDate: h.telexReleaseReceivedDate ?? undefined,
+        leftBehind: behind.has(h.id),
         ...cargoItemOf(houseCargo(h, of(houseContainers, h.id), of(houseItems, h.id), of(houseDimensions, h.id))),
       }));
     // A Full Load has nothing to compare: its containers are the shipments' own.
@@ -529,6 +557,7 @@ class MasterJobService {
     if (options.editor) {
       const missing = [...new Set(fromShipmentIds)].filter((id) => !houses.some((h) => h.id === id.toLowerCase()));
       if (missing.length > 0) await this.refuseMissing(missing, companyId);
+      await this.refuseMoved(houses, companyId, options);
       await this.refuseNotAllowed(houses, options.editor);
     }
     // Refused here, before a number is used: shipments that can't be on one master job (MJ30-1462).
@@ -556,7 +585,11 @@ class MasterJobService {
     options: LinkOptions = {},
   ): Promise<{ masterJob: MasterJobItem; reused: boolean }> {
     assertMaxChars(masterBol.trim(), MASTER_BOL_MAX, "Master B/L");
-    if (!billOfLadingKey(masterBol)) return { masterJob: await this.create(companyId, userId, fromShipmentIds, start, options), reused: false };
+    // Signs alone ("---") are no number to find one by, but they are stored as typed, as a later save stores them.
+    if (!billOfLadingKey(masterBol)) {
+      const fields = masterBol.trim() ? { ...start.fields, masterBolNumber: masterBol } : start.fields;
+      return { masterJob: await this.create(companyId, userId, fromShipmentIds, { ...start, fields }, options), reused: false };
+    }
     const values = await this.startingValues(start);
     const createdBy = userId ? await userEmailOf(userId) : "";
     const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy, values);
@@ -672,15 +705,22 @@ class MasterJobService {
     // A Full Load has its containers from its shipments: one of its own nobody has would be gone from the page (MJ30-1096).
     if (clean.loadType === FULL_LOAD && existing.loadType !== FULL_LOAD) {
       const on = new Set(houses.map((h) => h.id));
-      const loose = (await masterJobContainerRepository.listByMasterJobId(id, companyId)).filter((c) => !c.shipmentIds.some((s) => on.has(s))).map((c) => c.containerNumber);
+      const list = (await masterJobContainerRepository.listByMasterJobId(id, companyId)).map(toMasterContainerLine).map((c) => ({ ...c, shipmentIds: c.shipmentIds.filter((s) => on.has(s)) }));
+      const loose = list.filter((c) => c.shipmentIds.length === 0).map((c) => c.containerNumber);
+      const kind = loadTypeLabel(FULL_LOAD, masterJobMode(data.freightMode ?? existing.freightMode, houses));
       if (loose.length > 0) {
         const one = loose.length === 1;
         throw APIError.failedPrecondition(
-          `${existing.mczNumber} can't become ${loadTypeLabel(FULL_LOAD, masterJobMode(data.freightMode ?? existing.freightMode, houses))} yet: ${loose.join(", ")} ${one ? "has" : "have"} no shipment. Assign ${one ? "it" : "each"} to one or remove ${one ? "it" : "them"} first`,
+          `${existing.mczNumber} can't become ${kind} yet: ${loose.join(", ")} ${one ? "has" : "have"} no shipment. Assign ${one ? "it" : "each"} to one or remove ${one ? "it" : "them"} first`,
         ).withDetails({ unassignedContainers: loose });
       }
+      const gone = await this.goneFromShipments(list, houses, companyId);
+      if (gone.length > 0) {
+        const [is, it] = gone.length === 1 ? ["is", "it"] : ["are", "them"];
+        throw APIError.failedPrecondition(`${existing.mczNumber} can't become ${kind} yet: ${gone.join(", ")} ${is} not on the shipment any more. Add ${it} there again or remove ${it} from Container Details first`);
+      }
     }
-    // One left behind keeps its own vessel and actual days (lib/masterJobSync withoutBoxFacts).
+    // One left behind keeps its own vessel and days (lib/masterJobSync withoutBoxFacts).
     const behind = houses.length ? await coLoadingSailingRepository.leftBehindOf(id, companyId) : new Set<string>();
     const syncedOf = (house: ShipmentRecord) => {
       const its = withoutOwnDaysTimes(synced, existing, house);
@@ -761,8 +801,9 @@ class MasterJobService {
   ): Promise<MasterJobDetail> {
     checkedNumbers(sent);
     const lines = sent.map((l) => ({ ...l, containerNumber: normalizeContainerNumber(l.containerNumber), sealNumber: l.sealNumber.trim(), type: l.type.trim() }));
-    await this.saveContainers(id, companyId, userId, editor, (now, onMasterJob) => {
+    await this.saveContainers(id, companyId, userId, editor, async (now, onMasterJob) => {
       const change = { lines, renamed: renamedContainers(lines, now, renamed) };
+      if (editor) await this.refuseLeftAssignments(change, onMasterJob, expected ?? [], companyId, now);
       // An assignment to a shipment that left meanwhile is not shown, so it is not compared either.
       const stale = expected
         ? !sameMasterContainers(expected.map((c) => ({ ...c, shipmentIds: c.shipmentIds.filter((h) => onMasterJob.has(h)) })), now)
@@ -774,42 +815,80 @@ class MasterJobService {
   }
 
   /**
-   * The seal the warehouse closed a container with, onto that container alone, whatever else is saved meanwhile - and onto
-   * every shipment that has it: a Full Load's list shows the seal of the first of them. Answers the seal it had; null when
-   * the master job has no such container.
+   * Refuses a container given to a shipment that is not on the master job any more (MJ31-1376): it would not get it. One
+   * `expected` had there already was given before the shipment left, and only goes with it.
    */
-  async setContainerSeal(id: string, companyId: string, containerNumber: string, seal: string, userId: string): Promise<{ previous: string } | null> {
+  private async refuseLeftAssignments(change: ContainerChange, onMasterJob: ReadonlySet<string>, expected: readonly MasterJobContainerLine[], companyId: string, now: MasterJobContainerLine[]): Promise<void> {
+    const had = new Map(expected.map((c) => [normalizeContainerNumber(c.containerNumber), c.shipmentIds]));
+    const left = new Set(change.lines.flatMap((l) => l.shipmentIds.filter((s) => !onMasterJob.has(s) && !had.get(change.renamed.get(l.containerNumber) ?? l.containerNumber)?.includes(s))));
+    if (left.size === 0) return;
+    const jobs = (await shipmentRepository.jobNumbersEvenDeleted([...left].filter(isUuid), companyId)).map((s) => s.jobNumber);
+    const who = jobs.length > 0 ? `${jobs.join(", ")} ${jobs.length === 1 ? "is" : "are"}` : "A shipment is";
+    throw APIError.aborted(`${who} not on the master job any more, so nothing was saved: choose the shipments again and save again`).withDetails({ containers: now });
+  }
+
+  /** The live master jobs that name the company as Shipper or Consignee, and as which of them, as the master job's page words it. */
+  async partyUseOf(companyId: string, customerId: string): Promise<{ mczNumbers: string[]; roles: string[] }> {
+    const rows = isUuid(customerId) ? await masterJobRepository.namingParty(companyId, customerId) : [];
+    const roles = [rows.some((r) => r.shipper) ? ["Shipper"] : [], rows.some((r) => r.consignee) ? ["Consignee"] : []].flat();
+    return { mczNumbers: rows.map((r) => r.mczNumber), roles };
+  }
+
+  /**
+   * The seal the warehouse closed a container with, onto that container alone, whatever else is saved meanwhile - and onto
+   * every shipment that has it: a Full Load's list shows the seal of the first of them. Answers the seal it had, and those
+   * its shipments had otherwise; null when the master job has no such container.
+   */
+  async setContainerSeal(id: string, companyId: string, containerNumber: string, seal: string, userId: string): Promise<{ previous: string; onShipments: ShipmentSeals } | null> {
     const number = normalizeContainerNumber(containerNumber);
     let previous: string | null = null;
+    let onShipments: ShipmentSeals = [];
     await this.saveContainers(id, companyId, userId, undefined, (now, _onMasterJob, houseRows) => {
       const line = now.find((c) => normalizeContainerNumber(c.containerNumber) === number);
       previous = line?.sealNumber ?? null;
       if (!line) return null;
       const itsRows = houseRows.filter((r) => normalizeContainerNumber(r.containerNumber) === number && line.shipmentIds.includes(r.shipmentId));
+      // One with none of its own is named too ("").
+      onShipments = itsRows.flatMap((r) => (r.sealNumber.trim() !== line.sealNumber.trim() ? [{ shipmentId: r.shipmentId, seal: r.sealNumber.trim() }] : []));
       if ([line, ...itsRows].every((c) => c.sealNumber.trim() === seal)) return null;
       const sealed = (sealNumber: string) => now.map((c) => (c === line ? { ...c, sealNumber } : c));
       // As if none of them had been given a seal yet: the one the first has already still goes onto the others.
       return { lines: sealed(seal), given: sealed(""), renamed: new Map() };
     });
-    return previous === null ? null : { previous };
+    return previous === null ? null : { previous, onShipments };
   }
 
   /**
    * The seal the warehouse gave a container, off it again: its close was voided there. Only while the container still holds
-   * exactly that seal, and only off the shipments that hold it too - one typed since stays. Answers the seal it had; "" for
-   * none, and when the master job has no such container.
+   * exactly that seal, and only off the shipments that hold it too - one typed since stays. A Full Load's container is its
+   * shipments': off each that holds it, whatever is typed on another. `back`: what the office had
+   * there before the close wrote over it, put back in its place (owner's decision, 30 Dec 2026). Answers the seal it had
+   * ("" for none, and when the master job has no such container), and the shipments that have their own again.
    */
-  async clearContainerSeal(id: string, companyId: string, containerNumber: string, seal: string, userId: string): Promise<string> {
+  async clearContainerSeal(id: string, companyId: string, containerNumber: string, seal: string, userId: string, back: { seal: string; onShipments: ShipmentSeals } = { seal: "", onShipments: [] }): Promise<{ previous: string; onShipments: ShipmentSeals }> {
     const number = normalizeContainerNumber(containerNumber);
     let held = "";
-    await this.saveContainers(id, companyId, userId, undefined, (now, _onMasterJob, houseRows) => {
+    let onShipments: ShipmentSeals = [];
+    await this.saveContainers(id, companyId, userId, undefined, (now, _onMasterJob, houseRows, fullLoad) => {
       const line = now.find((c) => normalizeContainerNumber(c.containerNumber) === number);
-      held = line?.sealNumber.trim() ?? "";
-      if (!line || held !== seal) return null;
       const holding = houseRows.filter((r) => normalizeContainerNumber(r.containerNumber) === number && r.sealNumber.trim() === seal);
-      return { lines: now.map((c) => (c === line ? { ...c, sealNumber: "" } : c)), renamed: new Map(), only: new Set(holding.map((r) => r.shipmentId)) };
+      held = fullLoad && holding.length > 0 ? seal : (line?.sealNumber.trim() ?? "");
+      onShipments = [];
+      if (!line || held !== seal) return null;
+      const only = new Set(holding.map((r) => r.shipmentId));
+      onShipments = back.onShipments.filter((s) => only.has(s.shipmentId));
+      // The office had the same one there: nothing changes.
+      if (back.seal === seal && onShipments.length === 0) return null;
+      const sealed = (sealNumber: string) => now.map((c) => (c === line ? { ...c, sealNumber } : c));
+      return {
+        lines: sealed(back.seal),
+        given: sealed(seal),
+        renamed: new Map(),
+        only,
+        ownSeals: { number, seals: new Map(onShipments.map((s) => [s.shipmentId, s.seal])) },
+      };
     });
-    return held;
+    return { previous: held, onShipments };
   }
 
   /**
@@ -821,7 +900,7 @@ class MasterJobService {
     companyId: string,
     userId: string,
     editor: MasterJobEditor | undefined,
-    change: (now: MasterJobContainerLine[], onMasterJob: ReadonlySet<string>, houseRows: readonly ContainerRecord[]) => ContainerChange | null,
+    change: (now: MasterJobContainerLine[], onMasterJob: ReadonlySet<string>, houseRows: readonly ContainerRecord[], fullLoad: boolean) => ContainerChange | null | Promise<ContainerChange | null>,
   ): Promise<void> {
     const prepared = new PreparedHouses();
     const updates = await untilWritten(() => this.saveContainersOnce(masterJobId, companyId, userId, editor, change, prepared));
@@ -838,13 +917,26 @@ class MasterJobService {
     return formerContainerNumbers(history.map((h) => h.oldValue));
   }
 
+  /** The numbers of the containers none of the shipments they are assigned to has any more: taken off there. */
+  private async goneFromShipments(list: readonly MasterContainer[], houses: readonly ShipmentRecord[], companyId: string): Promise<string[]> {
+    const rows = await containerRepository.listByShipmentIds(houses.map((h) => h.id), companyId);
+    const differences = await Promise.all(
+      houses.map(async (h) => {
+        const own = rows.filter((r) => r.shipmentId === h.id).map(toContainerLine);
+        return containerDifferences(h, own, list, await this.formerNumbersOf(h.id, companyId, own, list));
+      }),
+    );
+    const removed = differences.flat().filter((d) => d.removed);
+    return list.filter((c) => c.shipmentIds.every((s) => removed.some((d) => d.shipmentId === s && d.containerNumber === c.containerNumber))).map((c) => c.containerNumber);
+  }
+
   /** One try of saveContainers; null when something changed while it was worked out, and nothing is written. */
   private async saveContainersOnce(
     masterJobId: string,
     companyId: string,
     userId: string,
     editor: MasterJobEditor | undefined,
-    change: (now: MasterJobContainerLine[], onMasterJob: ReadonlySet<string>, houseRows: readonly ContainerRecord[]) => ContainerChange | null,
+    change: (now: MasterJobContainerLine[], onMasterJob: ReadonlySet<string>, houseRows: readonly ContainerRecord[], fullLoad: boolean) => ContainerChange | null | Promise<ContainerChange | null>,
     prepared: PreparedHouses,
   ): Promise<PreparedUpdate[] | null> {
     const row = await this.require(masterJobId, companyId);
@@ -862,7 +954,7 @@ class MasterJobService {
     const previous: MasterJobContainerLine[] = fullLoad
       ? containersFromHouses(houseRows)
       : stored.map(toMasterContainerLine).map((c) => ({ ...c, shipmentIds: c.shipmentIds.filter((s) => onMasterJob.has(s)) }));
-    const wanted = change(previous, onMasterJob, houseRows);
+    const wanted = await change(previous, onMasterJob, houseRows, fullLoad);
     if (!wanted) return [];
 
     // Assignments may only name this master job's own houses.
@@ -881,7 +973,9 @@ class MasterJobService {
     for (const house of houses) {
       if (wanted.only && !wanted.only.has(house.id)) continue;
       const own = houseRows.filter((c) => c.shipmentId === house.id).map(toContainerLine);
-      const next = houseContainerLines(house.id, own, lines, wanted.given ?? previous, wanted.renamed, await this.formerNumbersOf(house.id, companyId, own, previous));
+      const itsSeal = wanted.ownSeals?.seals.get(house.id);
+      const itsLines = itsSeal === undefined ? lines : lines.map((l) => (normalizeContainerNumber(l.containerNumber) === wanted.ownSeals!.number ? { ...l, sealNumber: itsSeal } : l));
+      const next = houseContainerLines(house.id, own, itsLines, wanted.given ?? previous, wanted.renamed, await this.formerNumbersOf(house.id, companyId, own, previous));
       if (next) changed.push({ house, own, next });
     }
     // A house whose containers this save changes is held to its rule, all of them before anything is stored.
@@ -953,9 +1047,11 @@ class MasterJobService {
     const shipments = ids.map((s) => live.get(s)!);
     const found = new Set(ids);
     const others = (on: readonly ShipmentRecord[]) => on.filter((h) => !found.has(h.id));
+    await this.refuseMoved(shipments.filter((s) => s.masterJobId !== id), companyId, options);
     if (options.editor) await this.refuseNotAllowed(shipments, options.editor, prepared);
     this.assertKindFits(masterJob, others(await shipmentRepository.findByMasterJobId(id, companyId)), shipments);
-    // One left behind keeps its own vessel and actual days (lib/masterJobSync withoutBoxFacts).
+    if (options.editor) await this.assertFitTheSailing(masterJob, shipments.filter((s) => s.masterJobId !== id));
+    // One left behind keeps its own vessel and days (lib/masterJobSync withoutBoxFacts).
     const behind = await coLoadingSailingRepository.leftBehindOf(id, companyId);
     const synced = syncedShipmentData(masterJob);
     const syncedOf = (shipment: ShipmentRecord) => (behind.has(shipment.id) ? withoutBoxFacts(synced) : withWholeVessel(synced, masterJob, shipment));
@@ -971,7 +1067,9 @@ class MasterJobService {
       );
     }
     // Asked last, with nothing else in the way.
-    this.askAboutCancelled(shipments.filter((s) => s.masterJobId !== id), masterJob.mczNumber, options);
+    const joins = shipments.filter((s) => s.masterJobId !== id);
+    this.askAboutCancelled(joins, masterJob.mczNumber, options);
+    this.askAboutShortShipped(joins.filter((s) => behind.has(s.id)), masterJob.mczNumber, options);
     // On a Full Load the house is where containers come from, so its own list stays as it is.
     const containers = masterJob.loadType === FULL_LOAD ? [] : (await masterJobContainerRepository.listByMasterJobId(id, companyId)).map(toMasterContainerLine);
     const joining: Joining[] = [];
@@ -1004,7 +1102,7 @@ class MasterJobService {
 
   /**
    * A shipment whose Short-shipped mark was taken back is in its master job's box after all: it takes that one's vessel,
-   * voyage, ATD and ATA, all of them in one write with its history, or none. Why not, for a person; null once it has them.
+   * voyage, ETD, ETA, ATD and ATA, all of them in one write with its history, or none. Why not, for a person; null once it has them.
    */
   async giveBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<string | null> {
     return (await this.writeBoxFacts(shipmentId, companyId, editor, boxFactsOf)).why;
@@ -1019,7 +1117,7 @@ class MasterJobService {
     return this.writeBoxFacts(shipmentId, companyId, editor, (masterJob, house) => (isCancelledStatus(house.status) ? {} : boxFactsTakenBack(masterJob, house)));
   }
 
-  /** Writes the vessel and actual days `factsOf` gives of the shipment's master job onto it: all or none. `was`: what the written fields held. */
+  /** Writes the vessel and days `factsOf` gives of the shipment's master job onto it: all or none. `was`: what the written fields held. */
   private async writeBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor, factsOf: (masterJob: MasterJobRecord, house: ShipmentRecord) => BoxFacts): Promise<{ why: string | null; was: BoxFacts }> {
     const prepared = new PreparedHouses();
     const done = await untilWritten<{ why?: string; update?: PreparedUpdate; masterJobId?: string; was?: BoxFacts }>(async () => {
@@ -1059,6 +1157,24 @@ class MasterJobService {
     if (!options.editor || options.cancelledConfirmed || cancelled.length === 0) return;
     const them = cancelled.length === 1 ? "it" : "them";
     throw notLinked(APIError.failedPrecondition(`${jobsOf(cancelled)} ${isOrAre(cancelled)} cancelled, so nothing was linked: confirm ${them} to put ${them} on ${target}`), "cancelled", cancelled);
+  }
+
+  /** One left behind of the master job's own sailing goes on it only once the person said so (owner's decision, 24 Dec 2026). */
+  private askAboutShortShipped(behind: readonly ShipmentRecord[], target: string, options: LinkOptions): void {
+    if (!options.editor || options.confirmShortShipped || behind.length === 0) return;
+    const them = behind.length === 1 ? "it" : "them";
+    throw notLinked(APIError.failedPrecondition(`${jobsOf(behind)} did not sail in the container of ${target} (Short-shipped), so nothing was linked: confirm ${them} to put ${them} on it`), "short_shipped", behind);
+  }
+
+  /** Refuses a link of shipments a colleague put on another master job since the person's screen was read (MJ31-1581). */
+  private async refuseMoved(shipments: readonly ShipmentRecord[], companyId: string, { expected }: LinkOptions): Promise<void> {
+    if (!expected) return;
+    const seen = new Map(expected.map((e) => [e.shipmentId.toLowerCase(), e.masterJobId?.toLowerCase() || null]));
+    const moved = shipments.filter((s) => s.masterJobId && seen.has(s.id) && seen.get(s.id) !== s.masterJobId);
+    if (moved.length === 0) return;
+    const numbers = await masterJobRepository.mczNumbersByIds(moved.map((s) => s.masterJobId!), companyId);
+    const where = moved.map((s) => `${s.jobNumber} was put on ${numbers.get(s.masterJobId!) || "another master job"}`).join(", ");
+    throw notLinked(APIError.failedPrecondition(`${where} meanwhile, so nothing was linked`), "moved", moved);
   }
 
   /** Refuses a link of shipments that are no more, by the numbers they had (MJ30-1294). */
@@ -1116,16 +1232,36 @@ class MasterJobService {
     throw notLinked(APIError.failedPrecondition(problem), "does_not_fit", misfits);
   }
 
+  /** The Co-Loading sailing it is the master job of, by its name, and that one's service; null for none. */
+  private async sailingOf(masterJob: MasterJobRecord) {
+    const row = await coLoadingSailingRepository.sailingOfMasterJob(masterJob.id, masterJob.companyId);
+    const service = row && (await coLoadingServiceRepository.get(row.serviceId, masterJob.companyId));
+    return { sailing: row ? [row.vessel, row.voyage].filter(Boolean).join(" ") : "", service };
+  }
+
+  /** The master job of a Co-Loading sailing takes no shipment of another kind than the sailing's, as Co-Loading puts none on it (MJ31-3104). */
+  private async assertFitTheSailing(masterJob: MasterJobRecord, shipments: readonly ShipmentRecord[]): Promise<void> {
+    const { sailing, service } = await this.sailingOf(masterJob);
+    // One that never fitted (linked before the rule) takes shipments of its own kind.
+    if (!service || masterJobKindRefusal(service, masterJob, [])) return;
+    const odd = shipments.flatMap((s) => {
+      const kind = isCancelledStatus(s.status) ? null : oddInBox(service.mode, { freightMode: freightModeOf(s.freightMode) ?? s.freightMode, loadType: s.loadType, tradeDirection: s.tradeDirection }, service.direction);
+      return kind ? [{ shipment: s, kind }] : [];
+    });
+    if (odd.length === 0) return;
+    const who = odd.map((o) => `${o.shipment.jobNumber} is ${o.kind}`).join(", ");
+    throw notLinked(APIError.failedPrecondition(`${who}: ${masterJob.mczNumber} is the Master Job of sailing ${sailing}, which takes only shipments of its own kind, so nothing was linked`), "does_not_fit", odd.map((o) => o.shipment));
+  }
+
   /** The master job of a Co-Loading sailing stays of that sailing's kind: another mode, Load Type or direction is refused (owner's decision, 24 Dec 2026). */
   private async assertFitsItsSailing(existing: MasterJobRecord, clean: Record<string, unknown>): Promise<void> {
     const changed = (["freightMode", "loadType", "tradeDirection"] as const).some((key) => clean[key] !== undefined && (clean[key] ?? "") !== (existing[key] ?? ""));
     if (!changed) return;
-    const sailing = await coLoadingSailingRepository.sailingOfMasterJob(existing.id, existing.companyId);
-    const service = sailing && (await coLoadingServiceRepository.get(sailing.serviceId, existing.companyId));
+    const { sailing, service } = await this.sailingOf(existing);
     if (!service) return;
     const refusal = masterJobKindRefusal(service, { ...existing, ...clean }, []);
     // One that never fitted (linked before the rule) may be put right step by step.
-    if (refusal && !masterJobKindRefusal(service, existing, [])) throw APIError.failedPrecondition(`${existing.mczNumber} is the Master Job of sailing ${[sailing.vessel, sailing.voyage].filter(Boolean).join(" ")}, so nothing was saved: with this change ${refusal}`);
+    if (refusal && !masterJobKindRefusal(service, existing, [])) throw APIError.failedPrecondition(`${existing.mczNumber} is the Master Job of sailing ${sailing}, so nothing was saved: with this change ${refusal}`);
   }
 
   /** `userId`: who takes it off, for the line asking to process the split again (askToResplit); left out, the company's service identity writes it. */
@@ -1137,10 +1273,17 @@ class MasterJobService {
     return this.get(id, companyId);
   }
 
-  /** Takes a shipment off its master job. It keeps its data; it just stops being assigned to any container. */
-  async detachShipment(shipmentId: string, companyId: string, userId?: string): Promise<void> {
+  /**
+   * Takes a shipment off its master job. It keeps its data; it just stops being assigned to any container. `seenOn`: the
+   * master job the person's screen showed it on - on another one by now, it stays there.
+   */
+  async detachShipment(shipmentId: string, companyId: string, userId?: string, seenOn?: string): Promise<void> {
     const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
     if (!shipment) throw APIError.notFound(`Shipment ${shipmentId} not found`);
+    if (seenOn && shipment.masterJobId && shipment.masterJobId !== seenOn.toLowerCase()) {
+      const now = (await masterJobRepository.mczNumbersByIds([shipment.masterJobId], companyId)).get(shipment.masterJobId) || "another master job";
+      throw APIError.aborted(`${shipment.jobNumber} was put on ${now} meanwhile, so nothing was removed: look at it again`);
+    }
     if (!(await this.takeOff(shipment, companyId, userId))) throw APIError.aborted(`${shipment.jobNumber} was put on another master job or taken off meanwhile: look at it again`);
   }
 
@@ -1353,7 +1496,7 @@ class MasterJobService {
     masterContainers: MasterContainer[],
     /** The containers as they were given before (lib/masterJobSync houseContainerLines). */
     given: MasterContainer[],
-  ): Promise<{ data: ShipmentUpdateData; extras: { keepCargoOfRemovedContainers: boolean } }> {
+  ): Promise<ContainersWrite> {
     const own = (await containerRepository.listByShipmentId(house.id, companyId)).map(toContainerLine);
     const next = houseContainerLines(house.id, own, masterContainers, given);
     if (!next) return { data: fields as ShipmentUpdateData, extras: { keepCargoOfRemovedContainers: false } };
@@ -1362,16 +1505,16 @@ class MasterJobService {
   }
 
   /**
-   * A house's containers as a master job changes them. A row it takes off gives its cargo lines to the shipment
-   * (container none), and the shipment keeps the colli, weight and volume it showed with it (lib/masterJobSync keptCargo): the
+   * A house's containers as a master job changes them. A row it takes off gives its cargo lines to the one that came in
+   * its place, else to the shipment (container none), and the shipment keeps the colli, weight and volume it showed with it (lib/masterJobSync keptCargo): the
    * Master Job's page edits containers, never a house's cargo (Review 2, sailings: the R1-M3 harm by this path).
    */
-  private async containersWrite(house: ShipmentRecord, companyId: string, own: ContainerLine[], next: ContainerLine[]): Promise<{ data: ShipmentUpdateData; extras: { keepCargoOfRemovedContainers: boolean } }> {
+  private async containersWrite(house: ShipmentRecord, companyId: string, own: ContainerLine[], next: ContainerLine[]): Promise<ContainersWrite> {
     const staying = new Set(next.map((l) => l.id));
-    const kept = own.some((l) => !staying.has(l.id))
+    const kept: ReturnType<typeof keptCargo> = own.some((l) => !staying.has(l.id))
       ? keptCargo(own, next, await cargoItemRepository.listByShipmentIds([house.id], companyId), await cargoDimensionRepository.listByShipmentIds([house.id], companyId))
       : { figures: {}, lines: next };
-    return { data: { ...kept.figures, containers: kept.lines } as ShipmentUpdateData, extras: { keepCargoOfRemovedContainers: true } };
+    return { data: { ...kept.figures, containers: kept.lines } as ShipmentUpdateData, extras: { keepCargoOfRemovedContainers: true, ...(kept.into ? { cargoOfRemovedTo: kept.into } : {}) } };
   }
 
   /**

@@ -1,6 +1,7 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { fx, shipments } from "~encore/clients";
+import { compareJobNumbers } from "../../../lib/jobNumber";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobCostRepository, type BeforeLineWrite, type SplitRowValues } from "../repositories/masterJobCost.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
@@ -12,7 +13,7 @@ import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import { carriedCost, carriedUncounted, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
-import { asReadNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
+import { asReadNow, changedNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
 import { lineVsEstimate, totalVsEstimate, type LineVsEstimate } from "../lib/masterJobVsEstimate";
 import type { MasterJobCostRecord, MasterJobSplitMethod, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import type {
@@ -21,6 +22,7 @@ import type {
   MasterJobCostItem,
   MasterJobCostsView,
   MasterJobCostUpdate,
+  MasterJobCostWas,
   MasterJobLineAmount,
   MasterJobShareElsewhere,
   MasterJobShareItem,
@@ -91,9 +93,32 @@ function masterJobIdOf(masterJobId: string): string {
 const LINE_CHANGED =
   "this line was changed meanwhile by someone else, so nothing was saved: it is shown as it is now - type yours again if it is still needed";
 
+const notDeleted = (now: MasterJobCostRecord, shown: MasterJobLineAsRead) => {
+  const what = changedNow(now, shown);
+  return APIError.aborted(
+    `this line was changed meanwhile by someone else, so it was not deleted.${what ? ` It has now: ${what}.` : ""} Delete it again if it should still go`,
+  );
+};
+
 const TOO_HIGH = "quantity × amount comes to more than 999,999,999,999.99";
 
 const copiedLineGone = () => APIError.notFound("this line was deleted meanwhile by someone else, so nothing was copied");
+
+/** What a copy takes of its line: what it costs and how it is split; not its invoice number or Received, which belong to one invoice. */
+const copyOf = (line: MasterJobCostRecord, houses: SplitHouse[]): Partial<NewMasterJobCostRecord> => ({
+  category: line.category,
+  description: line.description,
+  vendor: line.vendor,
+  estQty: line.estQty,
+  estAmount: line.estAmount,
+  estCurrency: line.estCurrency,
+  realQty: line.realQty,
+  realAmount: line.realAmount,
+  realCurrency: line.realCurrency,
+  splitMethod: line.splitMethod,
+  inSplit: line.inSplit,
+  excludedShipmentIds: excludedAmong(line.excludedShipmentIds, houses, line.splitMethod),
+});
 
 /** Refuses a quantity and an amount that together come to more than a share can hold (faults 130, 134): only a side being changed. */
 function assertLineTotals(line: Partial<NewMasterJobCostRecord>, changes: Partial<NewMasterJobCostRecord>): void {
@@ -247,7 +272,8 @@ async function splitOf(companyId: string, masterJobId: string, lines: MasterJobC
     if (split.over > 0) out.over.push({ lineId: line.id, amount: amountOf(split.over), currency: split.currency });
     if (line.inSplit) {
       out.over.push(...carriedByLine(ofLine.filter((c) => carriedUncounted(line, c))));
-      out.elsewhere.push(...elsewhereOf(line, houses.filter((h) => !billed.has(h.shipmentId)), elsewhere));
+      // A billed one that carries nothing of the line is told too: its cost comes from elsewhere all the same (fault 48).
+      out.elsewhere.push(...elsewhereOf(line, houses, elsewhere, (id) => (billed.has(id) ? covered(id) : elsewhere(line, id))));
     } else {
       // Taken out of the split since they were billed: all they carry of it is told (fault 137).
       out.over.push(...carriedByLine(ofLine).map((a) => ({ ...a, outOfSplit: true })));
@@ -259,21 +285,25 @@ async function splitOf(companyId: string, masterJobId: string, lines: MasterJobC
   return out;
 }
 
-/** The shipments that would carry a part of what counts of the line - its real cost, or its estimate while it has none - but have it from elsewhere. */
+/**
+ * The shipments that would carry a part of what counts of the line - its real cost, or its estimate while it has none -
+ * but have it from elsewhere. `missing`: the sides each one has no part of for that.
+ */
 function elsewhereOf(
   line: MasterJobCostRecord,
   houses: SplitHouse[],
   has: (line: MasterJobCostRecord, shipmentId: string) => { est: boolean; real: boolean },
+  missing: (shipmentId: string) => { est: boolean; real: boolean },
 ): MasterJobShareElsewhere[] {
   const real = lineTotalCents(line.realAmount, line.realQty) != null;
   if (!real && lineTotalCents(line.estAmount, line.estQty) == null) return [];
   const inSplit = housesInSplit(line, houses);
   const weights = splitWeights(line.splitMethod, inSplit);
   return inSplit.flatMap(({ shipmentId }, i): MasterJobShareElsewhere[] => {
-    const from = has(line, shipmentId);
-    if (!(weights[i]! > 0) || !(real ? from.real : from.est)) return [];
+    const none = missing(shipmentId);
+    if (!(weights[i]! > 0) || !(real ? none.real : none.est)) return [];
     // What Trucking keeps is off both sides; a quote gives the estimate only.
-    return [{ lineId: line.id, shipmentId, by: from.real ? "trucking" : "quote" }];
+    return [{ lineId: line.id, shipmentId, by: has(line, shipmentId).real ? "trucking" : "quote" }];
   });
 }
 
@@ -307,17 +337,22 @@ async function jobNumbersOf(ids: string[]): Promise<Map<string, string>> {
   return jobNumbers;
 }
 
+/** By job number, one that can't be read last. */
+const byJobNumber = (a: { jobNumber: string }, b: { jobNumber: string }) => compareJobNumbers(a.jobNumber, b.jobNumber);
+
 /** What each billed shipment that left still carries, by job number (blank when it can't be read, or the job is deleted). */
 async function stillCarriedOf(carried: CarriedShare[]): Promise<MasterJobStillCarried[]> {
   const shares = carried.filter((c) => c.est != null || c.real != null);
   if (shares.length === 0) return [];
   const ids = [...new Set(shares.map((c) => c.shipmentId))];
   const jobNumbers = await jobNumbersOf(ids);
-  return ids.map((shipmentId) => ({
-    shipmentId,
-    jobNumber: jobNumbers.get(shipmentId) ?? "",
-    shares: shares.filter((c) => c.shipmentId === shipmentId).map((c) => ({ lineId: c.lineId, amount: carriedCost(c).amount!, currency: carriedCost(c).currency })),
-  }));
+  return ids
+    .map((shipmentId) => ({
+      shipmentId,
+      jobNumber: jobNumbers.get(shipmentId) ?? "",
+      shares: shares.filter((c) => c.shipmentId === shipmentId).map((c) => ({ lineId: c.lineId, amount: carriedCost(c).amount!, currency: carriedCost(c).currency })),
+    }))
+    .sort(byJobNumber);
 }
 
 /** Refuses a line Trucking already keeps on one of the shipments that would carry a part of it. */
@@ -359,7 +394,7 @@ class MasterJobCostService {
       onNobody: shared.onNobody,
       over: shared.over,
       elsewhere: shared.elsewhere,
-      leftCarrying: gone.map((shipmentId) => ({ shipmentId, jobNumber: goneNumbers.get(shipmentId) ?? "" })),
+      leftCarrying: gone.map((shipmentId) => ({ shipmentId, jobNumber: goneNumbers.get(shipmentId) ?? "" })).sort(byJobNumber),
     };
     const shares = shownShares(shared);
     // A line of a supplier invoice marked paid stays as paid (D11): the tab says so, as the job's Costs Breakdown does.
@@ -382,25 +417,37 @@ class MasterJobCostService {
 
   async add(companyId: string, masterJobId: string, input: MasterJobCostAdd, actorUserId = ""): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
-    const { excludedShipmentIds, afterCostId, ...fields } = input;
-    const values: Partial<NewMasterJobCostRecord> = { category: "", ...changesOf(fields) };
-    assertLineTotals(values, values);
+    const { excludedShipmentIds, afterCostId, copy, lineId, ...fields } = input;
+    // The id the page gives the line, so that sending it again after a lost answer adds no second one (fault 45, 90).
+    if (lineId !== undefined && !isUuid(lineId)) throw APIError.invalidArgument("lineId must be a UUID");
+    if (copy && afterCostId === undefined) throw APIError.invalidArgument("A copy needs the line it is of (afterCostId)");
+    const id = lineId?.toLowerCase();
+    if (id && (await this.addedAlready(id, companyId, masterJobId))) return this.view(companyId, masterJobId);
     // housesOf also refuses a master job that is not the company's.
     const houses = await housesOf(masterJobId);
-    const splitMethod = values.splitMethod ?? "wm";
-    if (excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod);
-    await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds });
     // A copy of a line deleted meanwhile is refused at once (createAfter refuses it again under the lock, for one deleted
     // in between, before the approval is taken back).
-    if (afterCostId !== undefined && !(isUuid(afterCostId) && (await masterJobCostRepository.get(afterCostId.toLowerCase(), companyId, masterJobId)))) throw copiedLineGone();
+    const above = afterCostId === undefined || !isUuid(afterCostId) ? null : await masterJobCostRepository.get(afterCostId.toLowerCase(), companyId, masterJobId);
+    if (afterCostId !== undefined && !above) throw copiedLineGone();
+    const values: Partial<NewMasterJobCostRecord> = copy && above ? copyOf(above, houses) : { category: "", ...changesOf(fields) };
+    assertLineTotals(values, values);
+    const splitMethod = values.splitMethod ?? "wm";
+    if (!copy && excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod);
+    await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds });
+    const withId = id ? { id } : {};
     // The invoice the line comes to, approved, is approved again: taken back in the line's own write, so a copy refused
     // there keeps the approval.
     const before: BeforeLineWrite = (tx) => supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, masterJobId }, values, {}, tx);
-    const added =
-      afterCostId === undefined
-        ? await masterJobCostRepository.create(companyId, masterJobId, values, before)
-        : await masterJobCostRepository.createAfter(companyId, masterJobId, values, afterCostId.toLowerCase(), before);
-    if (!added) throw copiedLineGone();
+    // A copy is worked out again from the line as it is under the lock: a colleague's change since the page was loaded is
+    // copied too, not what the page showed (fault 44).
+    const added = !above
+      ? await masterJobCostRepository.create(companyId, masterJobId, { ...values, ...withId }, before)
+      : await masterJobCostRepository.createAfter(companyId, masterJobId, copy ? (line) => ({ ...copyOf(line, houses), ...withId }) : { ...values, ...withId }, above.id, before);
+    if (!added) {
+      // The same line sent twice at once: the other one added it.
+      if (id && (await this.addedAlready(id, companyId, masterJobId))) return this.view(companyId, masterJobId);
+      throw above ? copiedLineGone() : APIError.alreadyExists("A line with this id is there already");
+    }
     // Deleted by somebody else while the cost was being added: the cost goes again, before its invoice is booked (fault 23).
     // Only when it is known to be gone; when that can't be read, the cost stays.
     try {
@@ -414,6 +461,13 @@ class MasterJobCostService {
     // A master job's invoice is one row of Accounts Payable, payable once (D16).
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
+  }
+
+  /** Whether the page's line was added the first time it was sent; one deleted since is not added again. */
+  private async addedAlready(id: string, companyId: string, masterJobId: string): Promise<boolean> {
+    const line = await masterJobCostRepository.addedLine(id, companyId, masterJobId);
+    if (line?.deletedAt) throw APIError.alreadyExists("this line was added and then deleted meanwhile, so nothing was added");
+    return !!line;
   }
 
   async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = ""): Promise<MasterJobCostsView> {
@@ -455,12 +509,22 @@ class MasterJobCostService {
     return { ...view, lines: view.lines.map((l) => (l.id === row.id ? { ...l, ...elsewhere } : l)) };
   }
 
-  async remove(companyId: string, masterJobId: string, id: string, actorUserId = ""): Promise<MasterJobCostsView> {
+  /** `was`: what the screen showed of the line; one a colleague changed since is not deleted unseen (decision 1, fault 5). */
+  async remove(companyId: string, masterJobId: string, id: string, actorUserId = "", was: MasterJobCostWas = {}): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const current = await masterJobCostRepository.get(id, companyId, masterJobId);
-    if (current) await supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete");
-    if (!(await masterJobCostRepository.softDelete(id, companyId, masterJobId))) throw APIError.notFound("Master job cost not found");
+    if (!current) throw APIError.notFound("Master job cost not found");
+    const shown = was as MasterJobLineAsRead;
+    if (lineMovedOn(current, shown, {})) throw notDeleted(current, shown);
+    // An approval it takes back goes with the delete, and stays when the line was changed meanwhile, as in update.
+    const deleted = await masterJobCostRepository.softDelete(id, companyId, masterJobId, asReadNow(current, shown), (tx) =>
+      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete", {}, tx),
+    );
+    if (!deleted) {
+      const now = await masterJobCostRepository.get(id, companyId, masterJobId);
+      throw now ? notDeleted(now, shown) : APIError.notFound("Master job cost not found");
+    }
     await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
   }

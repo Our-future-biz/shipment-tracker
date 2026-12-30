@@ -182,6 +182,15 @@ class ShipmentTrackingEventRepository extends TenantRepository<typeof t> {
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), inArray(t.kind, [...kinds]), isNull(t.deletedAt)));
   }
 
+  /** Container numbers corrected on the shipment (old to new): its events of them name the corrected one. One statement, so two swapped numbers don't meet. */
+  async renumberContainers(shipmentId: string, companyId: string, numbers: ReadonlyMap<string, string>, tx: Tx): Promise<void> {
+    const now = sql.join([...numbers].map(([was, is]) => sql`WHEN ${was} THEN ${is}`), sql` `);
+    await tx
+      .update(t)
+      .set({ containerNumber: sql`CASE ${t.containerNumber} ${now} ELSE ${t.containerNumber} END`, updatedAt: new Date() })
+      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), inArray(t.containerNumber, [...numbers.keys()]), isNull(t.deletedAt)));
+  }
+
   async softDeleteByExternalId(shipmentId: string, companyId: string, source: string, externalId: string): Promise<void> {
     await this.db
       .update(t)

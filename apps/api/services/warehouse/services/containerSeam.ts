@@ -2,6 +2,7 @@ import { CUSTOMS_CLEARED } from "./customs";
 import { cancelledHold } from "./cancelledJob";
 import { cleanMrn, mrnCopiedFromShipment, NO_MRN_MODES, TRANSIT_MODES, validMrn } from "./overrideCustoms";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
+import type { GateEvent } from "../schemas/gateMovement.schema";
 
 // Where the box meets the warehouse (Owl Council 2, step 10): the customs step before an import box
 // is stripped (C7), the VGM worked out from the houses' re-weighs (C13 / W7), and what an export box
@@ -55,7 +56,8 @@ export function customsUnloadRefusal(
   const note = (input.note ?? "").trim();
   if (note.length > UNLOAD_NOTE_MAX) return { refused: `Keep the note to ${UNLOAD_NOTE_MAX} characters` };
   if (sealDiffers(c.seal, sealArrived) && note.length < UNLOAD_NOTE_MIN) {
-    return { refused: `The seal on the door (${sealArrived}) is not the one on the papers (${c.seal}) — say what customs said about it` };
+    // Not named (S5-03): the seal on the door is read blind, and this answer comes before the step is recorded.
+    return { refused: `The seal on the door (${sealArrived}) is not the one on the papers — say what customs said about it` };
   }
   return { values: { how: input.how, t1Mrn, sealArrived, note } };
 }
@@ -130,6 +132,29 @@ export function closedSealChange(
   if (why.length < SEAL_REASON_MIN) return { refused: `Say why the seal is changed (at least ${SEAL_REASON_MIN} characters): the container is closed under seal ${stored.seal.trim() || "—"}` };
   return { label: `Seal changed after the close: ${seal}`, detail: `was ${stored.seal.trim() || "—"} · reason: ${why}` };
 }
+
+/**
+ * A change of the number of an export container closed under its seal, before it leaves: the seal was recorded on that
+ * number, so it is a manager's with a reason, as the seal's own change (closedSealChange) - answered as the history line.
+ * Null when the save changes no number, before the close, after the gate-out (the evidence rule) and for an import one.
+ */
+export function closedNumberChange(
+  stored: { direction: string; number: string; seal: string; closedAt: Date | string | null; gateOutAt: Date | string | null },
+  next: string | undefined,
+  isManager: boolean,
+  reason: string | undefined,
+): { denied: string } | { refused: string } | { label: string; detail: string } | null {
+  if (next === undefined || normalizeContainerNumber(next) === normalizeContainerNumber(stored.number)) return null;
+  if (stored.direction !== "Loading" || !stored.closedAt || stored.gateOutAt) return null;
+  if (!isManager) return { denied: "The container is closed under its seal: only a manager changes its number (with a reason)." };
+  const why = (reason ?? "").trim();
+  if (why.length < SEAL_REASON_MIN) return { refused: `Say why the container number is changed (at least ${SEAL_REASON_MIN} characters): container ${stored.number} is closed under seal ${stored.seal.trim() || "—"}` };
+  return { label: `Container number changed after the close: ${next.trim()}`, detail: `was ${stored.number} · reason: ${why}` };
+}
+
+/** The other container of the Master Job whose line holds this seal, or null: the number was changed, here or there, since the seal was sent. */
+export const sealUnderOtherNumber = (lines: readonly { containerNumber: string; sealNumber: string }[], number: string, seal: string): string | null =>
+  lines.find((l) => l.sealNumber.trim() === seal && normalizeContainerNumber(l.containerNumber) !== normalizeContainerNumber(number))?.containerNumber ?? null;
 
 /**
  * Why the save may not change the container's direction, or null. Once the box is gated in, or its
@@ -214,6 +239,19 @@ export function vgmSendRefusal(c: { direction: string; gateOutAt: Date | null },
   if (!vgm.houses.length) return "Nothing is stuffed yet — the VGM is the houses' weight with the box";
   if (vgm.tareKg === null) return "Give the container's tare (on its door) first";
   return null;
+}
+
+/**
+ * Why a VGM sent from an out-of-date page is refused, or null: a colleague sent one since the page was read, with a tare
+ * or a dunnage of theirs. `expected`: when the VGM the page showed was sent, "" for none; an older browser tab sends nothing.
+ */
+export function staleVgmRefusal(
+  c: { vgmSentAt: Date | null; vgmSentBy: string; vgmSentKg: number | null; tareKg: number | null; dunnageKg: number | null },
+  expected: string | undefined,
+): string | null {
+  if (expected === undefined || !c.vgmSentAt || c.vgmSentAt.toISOString() === expected) return null;
+  const kg = (n: number | null) => `${(n ?? 0).toLocaleString("en-GB")} kg`;
+  return `The VGM was sent meanwhile${c.vgmSentBy ? ` by ${c.vgmSentBy}` : ""}: ${kg(c.vgmSentKg)}, with tare ${kg(c.tareKg)} and dunnage ${kg(c.dunnageKg)}. Yours was not sent — check it against theirs, then send it again if it is right`;
 }
 
 // ---- what an export box may not leave without (C5, C13) -------------------------------------
@@ -413,18 +451,78 @@ export function importLineIssues(houses: readonly { ref: string; shipmentId: str
 }
 
 /**
- * The shipments the Master Job's line puts in this export box that are not stuffed in it, in words; null when
- * none. The seal of the close is written onto every shipment on the line, so one left out would be said to
- * travel here. A cancelled one is not asked for, nor one that is on another line of the Master Job too
- * (split over two boxes: its one position is in one of them). `known`: what is known of a shipment, by its id.
+ * The shipments the Master Job's line puts in this box that are not in it, by name. A cancelled one is not asked for,
+ * nor one that is on another line of the Master Job too (split over two boxes: its one position is in one of them).
+ * `known`: what is known of a shipment, by its id.
  */
-export function notStuffedIssue(line: readonly string[], otherLines: readonly string[], stuffed: ReadonlySet<string>, known: ReadonlyMap<string, { name: string; cancelled: boolean }>, masterJob: string): string | null {
-  const missing = line.filter((id) => !stuffed.has(id) && !otherLines.includes(id) && !known.get(id)?.cancelled);
-  if (!missing.length) return null;
+export function missingFromLine(line: readonly string[], otherLines: readonly string[], here: ReadonlySet<string>, known: ReadonlyMap<string, { name: string; cancelled: boolean }>): string[] {
+  const missing = line.filter((id) => !here.has(id) && !otherLines.includes(id) && !known.get(id)?.cancelled);
   const names = missing.map((id) => known.get(id)?.name ?? "").filter(Boolean);
   const unnamed = missing.length - names.length;
   if (unnamed) names.push(`${unnamed} shipment${unnamed === 1 ? "" : "s"} with no position in the warehouse`);
-  return `The line of master job ${masterJob} also has ${names.join(", ")}, not stuffed here — stuff it, or take it off that line first`;
+  return names;
+}
+
+/**
+ * The shipments of the line that are not stuffed in this export box (missingFromLine), in words; null when none. The
+ * seal of the close is written onto every shipment on the line, so one left out would be said to travel here.
+ */
+export function notStuffedIssue(line: readonly string[], otherLines: readonly string[], stuffed: ReadonlySet<string>, known: ReadonlyMap<string, { name: string; cancelled: boolean }>, masterJob: string): string | null {
+  const names = missingFromLine(line, otherLines, stuffed, known);
+  return names.length ? `The line of master job ${masterJob} also has ${names.join(", ")}, not stuffed here — stuff it, or take it off that line first` : null;
+}
+
+/** The seal a "Seal … sent to master job …" line of the history sent. */
+const SENT_SEAL = /^Seal (.*) sent to master job /;
+
+type SealEvent = Pick<GateEvent, "kind" | "label" | "previous" | "previousOnShipments" | "container">;
+interface OfficeSeals {
+  seal: string;
+  onShipments: { shipmentId: string; seal: string }[];
+}
+const sinceTakenOff = (events: readonly SealEvent[]) => events.slice(events.map((e) => e.kind).lastIndexOf("sealTakenOff") + 1);
+
+/**
+ * What the office had on the Master Job's line (and on the houses that had another) before the closes since the last void
+ * wrote their seal over it: what each send found there, but for the seal the send before had put there itself - or one
+ * that was answered as not sent. "" where nothing was there; a send from before the sends kept what they found says nothing.
+ */
+export function officeSeals(events: readonly SealEvent[]): OfficeSeals {
+  let seal = "";
+  let ours: string | null = null;
+  let failed = false;
+  const own = new Map<string, string>();
+  for (const e of sinceTakenOff(events)) {
+    if (e.kind === "sealNotSentBack") failed = true;
+    const sent = e.kind === "sealSentBack" ? SENT_SEAL.exec(e.label)?.[1] : undefined;
+    if (sent === undefined) continue;
+    const found = e.previous ?? "";
+    // The try before had put it there though its answer was lost, or somebody typed it there as the notice asked.
+    if (failed && found === sent) ours = found;
+    failed = false;
+    // Another one than was put there: the office's, typed over it meanwhile and so on its houses too.
+    if (found !== ours) {
+      seal = found;
+      own.clear();
+    }
+    for (const s of e.previousOnShipments ?? []) if (s.seal !== ours) own.set(s.shipmentId, s.seal);
+    ours = sent;
+  }
+  return { seal, onShipments: [...own].map(([shipmentId, s]) => ({ shipmentId, seal: s })) };
+}
+
+/**
+ * The numbers the container had before its number was corrected, where the closes since the last void sent a seal under
+ * them: the last seal sent there, and what the office had there. Its line may still hold that seal.
+ */
+export function sealsUnderOldNumbers(events: readonly SealEvent[], number: string): { number: string; seal: string; before: OfficeSeals }[] {
+  const sends = sinceTakenOff(events).filter((e) => e.kind === "sealSentBack" && e.container);
+  const old = new Set(sends.map((e) => e.container!));
+  old.delete(normalizeContainerNumber(number));
+  return [...old].map((n) => {
+    const its = sends.filter((e) => e.container === n);
+    return { number: n, seal: SENT_SEAL.exec(its.at(-1)!.label)?.[1] ?? "", before: officeSeals(its) };
+  });
 }
 
 /** Why the export box may not be closed with these issues, by this person with this reason, or null. `seen`: allSeen. */

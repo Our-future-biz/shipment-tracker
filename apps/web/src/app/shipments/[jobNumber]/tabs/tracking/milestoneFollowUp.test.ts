@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { ATD_DAYS_BEFORE_ETD, actualDayHeld, atdEditWarning, atdWarning, billingHintAfter, dayEditWarning, eventDayWarning, offerableStatuses, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
+import { ATD_DAYS_BEFORE_ETD, actualDayHeld, atdEditWarning, atdWarning, billingHintAfter, dayEditWarning, eventDayWarning, masterJobToo, offerableStatuses, replaceDayQuestion, sentOnlyHint, statusOfferAfter } from "./milestoneFollowUp";
 
 const exportJob = (status: string) => ({ tradeDirection: "Export", status });
 const importJob = (status: string) => ({ tradeDirection: "Import", status });
@@ -21,6 +21,15 @@ describe("a day the shipment has already", () => {
     );
     expect(replaceDayQuestion("departed", "ATD", "2026-12-22", "2026-12-24", false)).toBe("The ATD is already 22.12.2026. Saving puts 24.12.2026 in its place.");
     expect(replaceDayQuestion("delivered", "delivery date", "2026-12-22", "2026-12-24", true)).not.toContain("master job");
+  });
+
+  // Fault 1 of MJ31: a new ETA of one shipment went to the master job and all the others, and nothing said so.
+  it("is said to go to the master job for a new ETD or ETA too, but not of a shipment left behind", () => {
+    for (const kind of ["departed", "arrived", "etd_changed", "eta_changed"]) {
+      expect(masterJobToo(kind, true)).toBe(" It changes on the master job and all its shipments too.");
+      expect(masterJobToo(kind, false)).toBe("");
+    }
+    for (const kind of ["delivered", "loaded", "note"]) expect(masterJobToo(kind, true)).toBe("");
   });
 });
 

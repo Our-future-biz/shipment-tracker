@@ -80,6 +80,17 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     super(db, masterJobTable, "master_job");
   }
 
+  /** The live master jobs that name the company as Shipper or Consignee by its record, by number (the Customer Database asks before a delete). A name only typed is no link. */
+  async namingParty(companyId: string, customerId: string): Promise<{ mczNumber: string; shipper: boolean; consignee: boolean }[]> {
+    const t = masterJobTable;
+    const rows = await this.db
+      .select({ mczNumber: t.mczNumber, shipperId: t.shipperId, consigneeId: t.consigneeId })
+      .from(t)
+      .where(and(eq(t.companyId, companyId), or(eq(t.shipperId, customerId), eq(t.consigneeId, customerId)), isNull(t.deletedAt)))
+      .orderBy(t.mczNumber);
+    return rows.map((r) => ({ mczNumber: r.mczNumber, shipper: r.shipperId === customerId, consignee: r.consigneeId === customerId }));
+  }
+
   /**
    * Every live master job of the company, the newest first. No cap, unlike listForCompany: the page searches,
    * filters and exports what it is given, so the ones left out would read as not existing (MJ30-0283).
@@ -223,7 +234,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     companyId: string,
     by: { id: string; name: string },
     unchangedSince?: string,
-  ): Promise<{ deleted: boolean; changed?: boolean; shipments: number; documents: number; undo?: DeletedMasterJob } | null> {
+  ): Promise<{ deleted: boolean; changed?: boolean; shipments: number; cancelled?: number; documents: number; undo?: DeletedMasterJob } | null> {
     return this.db.transaction(async (tx) => {
       const live = and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt));
       const [found] = await tx.select({ updatedAt: masterJobTable.updatedAt, mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(live).for("update");
@@ -269,21 +280,21 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     });
   }
 
-  /** What hangs on a master job in this database: its live shipments and its documents. */
-  async heldBy(id: string, companyId: string): Promise<{ shipments: number; documents: number }> {
+  /** What hangs on a master job in this database: its live shipments - how many of them are cancelled - and its documents. */
+  async heldBy(id: string, companyId: string): Promise<{ shipments: number; cancelled: number; documents: number }> {
     return this.countHeld(this.db, id, companyId);
   }
 
-  private async countHeld(on: Pick<Tx, "select">, id: string, companyId: string): Promise<{ shipments: number; documents: number }> {
+  private async countHeld(on: Pick<Tx, "select">, id: string, companyId: string): Promise<{ shipments: number; cancelled: number; documents: number }> {
     const [ships] = await on
-      .select({ n: count() })
+      .select({ n: count(), cancelled: sql<number>`count(*) FILTER (WHERE ${shipmentTable.status} = ${CANCELLED_STATUS})` })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.masterJobId, id), isNull(shipmentTable.deletedAt)));
     const [docs] = await on
       .select({ n: count() })
       .from(masterJobDocumentTable)
       .where(and(eq(masterJobDocumentTable.companyId, companyId), eq(masterJobDocumentTable.masterJobId, id), isNull(masterJobDocumentTable.deletedAt)));
-    return { shipments: Number(ships!.n), documents: Number(docs!.n) };
+    return { shipments: Number(ships!.n), cancelled: Number(ships!.cancelled), documents: Number(docs!.n) };
   }
 
   /** The company's live master job with this Master B/L (by billOfLadingKey; the oldest), or null. `other`: than this one; in `tx` when given. */

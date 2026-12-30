@@ -30,7 +30,7 @@ import {
   EVENT_LABELS,
   lineChangeText,
   SOURCE_LABELS,
-  SUPPLIER_GONE,
+  supplierGoneText,
   TOTALS_SOURCE_LABELS,
   payableHint,
   unreadText,
@@ -130,7 +130,7 @@ function Facts({ invoice, events, documentFile, factsRead }: { invoice: PayableI
         ) : (
           <span className="font-medium text-slate-900">{invoice.supplier || "—"}</span>
         )}
-        {invoice.supplierGone && <div className="text-[12px] text-amber-700">{SUPPLIER_GONE}</div>}
+        {invoice.supplierGone && <div className="text-[12px] text-amber-700">{supplierGoneText(invoice)}</div>}
         {invoice.vendor && invoice.vendor !== invoice.supplier && <div className={HINT}>Written on the lines: {invoice.vendor}</div>}
       </Fact>
       <Fact label="Invoice number">

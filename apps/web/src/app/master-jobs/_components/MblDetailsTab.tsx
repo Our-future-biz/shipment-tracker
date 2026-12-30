@@ -8,7 +8,9 @@ import { Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { isAirFreight } from "@/lib/chargeBasis";
+import { api, apiErrorMessage } from "@/lib/api";
 import { changedMeanwhile } from "@/lib/changedMeanwhile";
+import { answerLost } from "@/lib/masterJobLink";
 import { isPlainClick, replaceQuery } from "@/lib/urlParams";
 import {
   CalendarOutlined,
@@ -32,8 +34,8 @@ import {
   joinDateTime,
 } from "@/lib/columnConfig";
 import { isCancelled, loadTypeLabel } from "@/lib/enums";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, undone, type FieldSave, type PartySaw } from "../_lib/fieldSave";
-import { masterJobModeOf } from "../_lib/masterJobWords";
+import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
+import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import { useMasterJob, type MasterJobItem, type MasterJobUpdate } from "@/hooks/useMasterJobs";
@@ -99,6 +101,28 @@ function ContainerNumberLinkRow({ value, pathname, params }: { value: string; pa
 function CreatedByRow({ value }: { value: string | null | undefined }) {
   const shown = personShown(value, usePeopleNames());
   return <ReadOnlyRow label="Created By" value={shown.text ? <span title={shown.email || undefined}>{shown.text}</span> : null} />;
+}
+
+/**
+ * Whether a question may open: not over a field being typed in, whose cursor its window would take - the field saves on
+ * losing it, half of what was meant (MJ31-0911).
+ */
+function useMayAsk(question: boolean): boolean {
+  const [free, setFree] = useState(false);
+  useEffect(() => {
+    if (!question) return;
+    // Looked at again and again: a field that closes takes its focus along without a word.
+    const timer = window.setInterval(() => {
+      if (document.activeElement?.matches("input, textarea")) return;
+      window.clearInterval(timer);
+      setFree(true);
+    }, 100);
+    return () => {
+      window.clearInterval(timer);
+      setFree(false);
+    };
+  }, [question]);
+  return question && free;
 }
 
 // The master job's own fields; its containers and linked shipments have tabs of their own.
@@ -169,6 +193,12 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   const [lockingLoadType, setLockingLoadType] = useState<{ value: string; saw?: string } | null>(null);
   const [emptyHandledBy, setEmptyHandledBy] = useState<{ saw?: string } | null>(null);
   const [duplicate, setDuplicate] = useState<{ fieldKey: string; change: FieldSave; mczNumber: string } | null>(null);
+  const mayAsk = useMayAsk(!!duplicate);
+  // Said when the page is left with the question unanswered: the Master B/L is not saved.
+  const unanswered = useRef("");
+  useEffect(() => {
+    unanswered.current = duplicate ? `${duplicate.mczNumber} already has this ${duplicate.change.label}, so ${duplicate.change.typed} was not saved` : "";
+  }, [duplicate]);
   /** The last save of each field: an answer to an older one asks nothing any more. */
   const lastSaved = useRef(new Map<string, FieldSave>());
   /** The saves not answered yet, the oldest first, each with the master job as it showed before it. */
@@ -178,8 +208,9 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
     onPage.current = true;
     return () => {
       onPage.current = false;
+      if (unanswered.current) message.warning(unanswered.current);
     };
-  }, []);
+  }, [message]);
 
   // The master job as useMasterJob keeps it (hooks/useMasterJobs.ts), which the page shows.
   const cacheKey = ["master-jobs", "one", mj.id];
@@ -204,6 +235,15 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
       const warning = dayWarning(sent.before, fieldKey, change.typed);
       if (warning) message.warning(warning);
     } catch (e) {
+      // With the answer lost it may be saved all the same: the server says which (MJ31-3748).
+      const lost = answerLost(e);
+      const now = lost ? await api.shipments.masterJobGet(mj.id).catch(() => null) : null;
+      const saved = now && wasSaved(now.masterJob, sent.before, sent.data);
+      if (saved) {
+        const warning = dayWarning(sent.before, fieldKey, change.typed);
+        if (warning) message.warning(warning);
+        return;
+      }
       // Only what this save changed goes back, and a colleague's value shows at once; useUpdateMasterJob reads it again.
       show((now) => ({ ...undone(now, sent.before, sent.data), ...colleaguesValues(changedMeanwhile(e)) }));
       // One typed over it goes back to what was there before both, should it fail too.
@@ -215,6 +255,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         // Held to what the server had when it asked (lib/heldSaves).
         if (lastSaved.current.get(fieldKey) === change) setDuplicate({ fieldKey, change: { ...change, expected: request.expected }, mczNumber: other.mczNumber });
       }
+      else if (lost && saved === null) message.error(`It is not known whether ${change.label} was saved: ${apiErrorMessage(e)}. Check it before you enter it again`);
       // The server's word otherwise: e.g. a save that would change a house the user may not change (lib/shipmentEditRule).
       else message.error(notSaved(e, change, sent.before, fieldKey));
     } finally {
@@ -225,8 +266,10 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // every cell alike (Shipments review): a master job of air houses with no Freight Mode is air throughout.
   const mode = masterJobModeOf(mj);
   // Its rows in the words of its freight mode, as a shipment's (mock council S4-4): an air master job names its
-  // MAWB, flight and airports, and leaves out the empty sea-only rows (voyage, container, VGM / SI closings).
-  const named = (key: string, sea: string) => modeLabel(key, sea, mode);
+  // MAWB, flight and airports, and leaves out the empty sea-only rows (voyage, container, VGM / SI closings). A Domestic
+  // one has the same rows in its shipments' words (masterJobNamesOf).
+  const names = masterJobNamesOf(mj);
+  const named = (key: string, sea: string) => modeLabel(key, sea, names);
   const labelOf = (fieldKey: string) => named(fieldKey, FIELD_LABELS[fieldKey] ?? COLUMN_MAP.get(fieldKey)?.title ?? fieldKey);
   // A closing / deadline comes as "YYYY-MM-DD HH:MM" and is saved as its date and its time.
   const handleCommit: MasterJobCommit = (fieldKey, v, _links, saw) => void save(fieldKey, fieldSave(mj, fieldKey, v, saw, labelOf(fieldKey)));
@@ -258,13 +301,18 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // The stages, as the shipment's progress bar shows them. A master job has no task ticks, customs
   // status or delivery (those are its shipments'), so its own dates move it, by the shipment's
   // rule: departed = In transit, arrived = past Arrive at Port of Discharge.
-  const stage = getStageFromFacts({ tradeDirection: mj.tradeDirection, actualDeparture: mj.actualDeparture, actualArrival: mj.actualArrival });
+  // Without a direction of its own it goes by the one its shipments share, as by their freight mode (MJ31-0618).
+  const direction = names.tradeDirection;
+  const stage = getStageFromFacts({ tradeDirection: direction, actualDeparture: mj.actualDeparture, actualArrival: mj.actualArrival });
   // The stages by its freight mode, as a shipment's bar: an air master job arrives at its airport (user council T9), and
   // a domestic truck goes through no customs, as its shipments (MJ30-0499).
-  const stages = progressStagesFor({ freightMode: mode, tradeDirection: mj.tradeDirection });
+  const stages = progressStagesFor({ freightMode: mode, tradeDirection: direction });
   const rowValue = (key: string): string | null | undefined =>
     key === "containerNumber" ? containerNumbers : (mj as unknown as Record<string, string | null | undefined>)[key];
-  const byMode = <F extends { key: string; label: string }>(columns: F[][]): F[][] => columns.map((column) => fieldsForMode(column, mode, rowValue));
+  const byMode = <F extends { key: string; label: string }>(columns: F[][]): F[][] => columns.map((column) => {
+    const shown = new Set(fieldsForMode(column, mode, rowValue).map((f) => f.key));
+    return column.filter((f) => shown.has(f.key)).map((f) => ({ ...f, label: named(f.key, f.label) }));
+  });
   // The empty container's release and redelivery, left out of an air master job while empty; with all four
   // left out the card is too (mock test S21-044).
   const equipColumns = byMode([
@@ -286,12 +334,11 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // shipment's people; the server refuses the same (masterJob.service).
   const peopleLock = canChangeShipmentDetails(user, mj) ? undefined : "Only the user in Handled By or Holiday Cover of this master job, or a manager, can change this";
   // A field copied to the shipments would change them all: the server refuses it over one the user may not change.
-  const notTheirs = shipments.filter((s) => !canChangeShipmentDetails(user, s)).map((s) => s.jobNumber);
-  const syncedLock = notTheirs.length > 0 ? `Copied to every linked shipment, and only the user in Handled By or Holiday Cover, or a manager, can change ${notTheirs.join(", ")}` : "";
+  const notTheirs = shipments.filter((s) => !canChangeShipmentDetails(user, s));
   const loadTypeName = lockingLoadType ? loadTypeLabel(lockingLoadType.value, mode) : "";
 
   return (
-    <SyncedLockContext.Provider value={syncedLock}>
+    <SyncedLockContext.Provider value={(fieldKey) => syncedLock(fieldKey, notTheirs)}>
     {/* The freight mode reaches every cell, as on a shipment: by air Port of Loading and Port of Discharge also offer
         airports, by sea Destination ocean terminals, and by air a Full Load reads Single Shipment. */}
     <FreightModeContext.Provider value={mode || undefined}>
@@ -378,7 +425,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         <MasterJobFieldCard
           cardId="masterJob.carrier"
           icon={<FileProtectOutlined />}
-          title={carrierCardTitle(mode)}
+          title={carrierCardTitle(names)}
           className="h-full"
           columns={byMode([
             [
@@ -419,7 +466,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         <MasterJobFieldCard
           cardId="masterJob.cargo"
           icon={<InboxOutlined />}
-          title={`${masterBolWord(mode)} Cargo`}
+          title={`${masterBolWord(names)} Cargo`}
           className="h-full"
           columns={[
             [
@@ -474,7 +521,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
         />
       )}
       <ConfirmModal
-        open={!!duplicate}
+        open={mayAsk}
         title={`${duplicate?.mczNumber ?? ""} already has this ${labelOf("masterBolNumber")}`}
         description={`${duplicate?.change.typed ?? ""} was not saved here yet. With the same number on two master jobs, a document read by it may land on the wrong one.`}
         confirmLabel="Save it here too"

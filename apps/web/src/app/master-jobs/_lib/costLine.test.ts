@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { APIError, ErrCode } from "@/lib/api";
-import { lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "./costLine";
+import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "./costLine";
 
 const line = {
   id: "l1", category: "ocean_freight", description: "", vendor: "Maersk", estQty: "1.00", estAmount: null, estCurrency: "EUR",
@@ -38,6 +38,26 @@ describe("what a save says the screen showed", () => {
     expect(withOwnSaves(was, own, 150)).toEqual(was);
     expect(withOwnSaves(was, undefined, 50)).toEqual(was);
     expect(own.has("vendor")).toBe(false);
+    // As it was stored: s0, no longer linked, was sent and dropped. A delete right after is held to what is there.
+    noteOwnSave(own, wasOf({ ...line, excludedShipmentIds: ["s2"] }, { excludedShipmentIds: ["s0", "s2"] }), 100);
+    expect(withOwnSaves(wasOf(line, line), own, 100).excludedShipmentIds).toEqual(["s2"]);
+  });
+});
+
+describe("whether a save whose answer was lost is there (fault 90)", () => {
+  it("compares only what was saved, amounts as numbers", () => {
+    expect(hasSaved(line, { realAmount: "1100", vendor: undefined })).toBe(true);
+    expect(hasSaved(line, { estAmount: "" })).toBe(true);
+    expect(hasSaved(line, { realAmount: "1150" })).toBe(false);
+    expect(hasSaved(line, { realAmount: "" })).toBe(false);
+    expect(hasSaved({ ...line, description: "01" }, { description: "1" })).toBe(false);
+    expect(hasSaved(line, { inSplit: false })).toBe(false);
+  });
+
+  it("compares the shipments taken out as a set, and finds nothing on a line gone", () => {
+    expect(hasSaved({ ...line, excludedShipmentIds: ["s2", "s1"] }, { excludedShipmentIds: ["s1", "s2"] })).toBe(true);
+    expect(hasSaved(line, { excludedShipmentIds: ["s1", "s2"] })).toBe(false);
+    expect(hasSaved(undefined, { vendor: "MSC" })).toBe(false);
   });
 });
 

@@ -16,7 +16,7 @@ vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn(), inf
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentIds: vi.fn(async () => []) } }));
 vi.mock("../../repositories/masterJob.repository", () => ({
-  masterJobRepository: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), shipmentCounts: vi.fn(), basicsByIds: vi.fn(), findByMczNumber: vi.fn(), searchMain: vi.fn(), turn: vi.fn(), liveByMasterBol: vi.fn(), heldBy: vi.fn(), liveShipmentsByIds: vi.fn() },
+  masterJobRepository: { getByIdForCompany: vi.fn(), updateForCompany: vi.fn(), shipmentCounts: vi.fn(), basicsByIds: vi.fn(), findByMczNumber: vi.fn(), searchMain: vi.fn(), turn: vi.fn(), liveByMasterBol: vi.fn(), mczNumbersByIds: vi.fn(), heldBy: vi.fn(), liveShipmentsByIds: vi.fn() },
 }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofMasterJobs: vi.fn(async () => new Map()) } }));
@@ -58,6 +58,7 @@ const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const USER = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a02";
 const JOB = "5b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
 const ALFA = "00000000-0000-0000-0000-0000000000a1";
+const OTHER = "00000000-0000-0000-0000-0000000000d7";
 const record = (over: Record<string, unknown> = {}) => ({
   id: JOB,
   companyId: COMPANY,
@@ -100,7 +101,7 @@ beforeEach(() => {
   Object.assign(containerRepository, { listByShipmentId: vi.fn(async () => []), listByShipmentIds: vi.fn(async () => []) });
   vi.mocked(cargoItemRepository.listByShipmentIds).mockResolvedValue([]);
   vi.mocked(cargoDimensionRepository.listByShipmentIds).mockResolvedValue([]);
-  repository.heldBy.mockResolvedValue({ shipments: 0, documents: 0 });
+  repository.heldBy.mockResolvedValue({ shipments: 0, cancelled: 0, documents: 0 });
   repository.liveByMasterBol.mockResolvedValue(null);
   vi.mocked(warehouse._internalContainersOfMasterJobs).mockResolvedValue({ containers: [] });
   repository.getByIdForCompany.mockResolvedValue(record() as never);
@@ -196,14 +197,15 @@ describe("only shipments of the master job's filling (Load Type)", () => {
         [
           JOB,
           [
-            { loadType: "Full Load", freightMode: "Road Freight", status: "Booked" },
-            { loadType: "Consolidation", freightMode: "Sea Freight", status: "Cancelled Shipment" },
+            { loadType: "Full Load", freightMode: "Road Freight", tradeDirection: "Export", status: "Booked" },
+            { loadType: "Consolidation", freightMode: "Sea Freight", tradeDirection: "Import", status: "Cancelled Shipment" },
           ],
         ],
       ]),
     );
     const saved = await update({ vessel: "ONE RELIABILITY" });
     expect(saved.houseFreightMode).toBe("Road Freight");
+    expect(saved.houseTradeDirection).toBe("Export");
     expect(saved.houseLoadTypes).toEqual(["Full Load", "Consolidation"]);
   });
 
@@ -618,6 +620,24 @@ describe("creating a master job for chosen shipments", () => {
     expect(repo.createWithMczNumber).toHaveBeenCalledWith(COMPANY, "anna@cto.cz", {}, undefined);
   });
 
+  it("keeps a Master B/L of signs alone on the new one, which finds none by it (MJ31-4110)", async () => {
+    await masterJobService.createForMasterBol(COMPANY, " --- ", USER, [H1]);
+    expect(repo.createWithMczNumber.mock.calls[0]![2]).toMatchObject({ masterBolNumber: "---", loadType: "Consolidation" });
+  });
+
+  it("is refused when a colleague put one of the shipments on another master job since the screen was read", async () => {
+    vi.mocked(shipmentService.mayChangeDetails).mockResolvedValue(true);
+    repository.mczNumbersByIds.mockResolvedValue(new Map([[OTHER, "MCZ00000077"]]));
+    Object.assign(houses[H1]!, { jobNumber: "CZ00000001", masterJobId: OTHER });
+    const make = (masterJobId: string | null) => masterJobService.create(COMPANY, USER, [H1], {}, { editor: { userID: USER, role: "manager" }, expected: [{ shipmentId: H1, masterJobId }] });
+    await expect(make(null)).rejects.toMatchObject({ message: "CZ00000001 was put on MCZ00000077 meanwhile, so nothing was linked", details: { notLinked: { reason: "moved", shipments: [{ id: H1, jobNumber: "CZ00000001" }] } } });
+    expect(repo.createWithMczNumber).not.toHaveBeenCalled();
+    await make(OTHER);
+    expect(repo.createWithMczNumber).toHaveBeenCalledTimes(1);
+    delete houses[H1]!.jobNumber;
+    delete houses[H1]!.masterJobId;
+  });
+
   it("is made in the caller's transaction where one is given", async () => {
     repo.liveShipmentsByIds = vi.fn(async () => []);
     const tx = { name: "the sailing's transaction" };
@@ -770,8 +790,13 @@ describe("deleting an empty master job (owner's decision 5)", () => {
     });
     repo.deleteEmpty!.mockClear();
     costs.mockResolvedValue(view({ lines: [{}] }) as never);
-    repository.heldBy.mockResolvedValue({ shipments: 1, documents: 1 });
+    repository.heldBy.mockResolvedValue({ shipments: 1, cancelled: 0, documents: 1 });
     await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toThrow("it has 1 shipment, 1 cost and 1 document.");
+    // Its page counts 0 shipments: the cancelled ones are named as such (MJ31-0511).
+    repository.heldBy.mockResolvedValue({ shipments: 3, cancelled: 1, documents: 1 });
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toThrow("it has 2 shipments, 1 cancelled shipment, 1 cost and 1 document.");
+    repository.heldBy.mockResolvedValue({ shipments: 1, cancelled: 1, documents: 1 });
+    await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toThrow("it has 1 cancelled shipment, 1 cost and 1 document.");
     expect(repo.deleteEmpty).not.toHaveBeenCalled();
   });
 
@@ -781,6 +806,19 @@ describe("deleting an empty master job (owner's decision 5)", () => {
     repository.getByIdForCompany.mockResolvedValue(null as never);
     await expect(masterJobService.deleteEmpty(JOB, COMPANY, USER)).rejects.toMatchObject({ code: "not_found" });
     expect(repo.deleteEmpty).not.toHaveBeenCalled();
+  });
+});
+
+// MJ31 fault 89: the Customer Database asks before a company is deleted.
+describe("the master jobs that name a company", () => {
+  it("are its live ones as Shipper or Consignee, by number; no company for what is no id", async () => {
+    const id = "00000000-0000-0000-0000-0000000000e1";
+    const namingParty = vi.fn(async () => [{ mczNumber: "MCZ1", shipper: false, consignee: true }, { mczNumber: "MCZ2", shipper: false, consignee: true }]);
+    (masterJobRepository as unknown as Record<string, unknown>).namingParty = namingParty;
+    expect(await masterJobService.partyUseOf(COMPANY, id)).toEqual({ mczNumbers: ["MCZ1", "MCZ2"], roles: ["Consignee"] });
+    expect(namingParty).toHaveBeenCalledWith(COMPANY, id);
+    expect(await masterJobService.partyUseOf(COMPANY, "c1")).toEqual({ mczNumbers: [], roles: [] });
+    expect(namingParty).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -817,8 +855,10 @@ describe("attaching a shipment to a master job", () => {
     expect(write).toHaveBeenCalledWith(S, TX);
     expect(unassign).toHaveBeenCalledWith(OLD, "c1", S);
     const call = service.prepareUpdate.mock.calls[0]!;
-    expect((call[2] as { containers: { containerNumber: string }[] }).containers.map((c) => c.containerNumber)).toEqual(["TGHU7654329", "CMAU2222220"]);
-    expect(call[7]).toEqual({ keepCargoOfRemovedContainers: true, judgedByMasterJob: true });
+    const lines = (call[2] as { containers: { id: string; containerNumber: string }[] }).containers;
+    expect(lines.map((c) => c.containerNumber)).toEqual(["TGHU7654329", "CMAU2222220"]);
+    // The new master job's container came in place of the old one's.
+    expect(call[7]).toEqual({ keepCargoOfRemovedContainers: true, cargoOfRemovedTo: lines[0]!.id, judgedByMasterJob: true });
     unassign.mockRestore();
   });
 
@@ -856,6 +896,17 @@ describe("attaching a shipment to a master job", () => {
     repository.findByMczNumber.mockResolvedValue(null);
     await expect(masterJobService.attachShipment(S, "c1", "MCZFULL00000020", "u1")).rejects.toMatchObject({ code: "not_found", message: expect.stringContaining("MCZFULL00000020 was not found") });
     expect(service.setMasterJobInTurn).not.toHaveBeenCalled();
+  });
+
+  it("is not taken off another master job than the one the person's screen showed it on (MJ31-1580)", async () => {
+    shipments.getByIdForCompany = vi.fn(async () => ({ id: S, jobNumber: "CZ1", masterJobId: NEW }));
+    repository.mczNumbersByIds.mockResolvedValue(new Map([[NEW, "MCZ00000005"]]));
+    await expect(masterJobService.detachShipment(S, COMPANY, USER, OLD)).rejects.toMatchObject({ code: "aborted", message: "CZ1 was put on MCZ00000005 meanwhile, so nothing was removed: look at it again" });
+    expect(service.setMasterJobInTurn).not.toHaveBeenCalled();
+    // The one it is on, and an old page that names none.
+    await masterJobService.detachShipment(S, COMPANY, USER, NEW.toUpperCase());
+    await masterJobService.detachShipment(S, COMPANY, USER);
+    expect(service.setMasterJobInTurn).toHaveBeenCalledTimes(2);
   });
 
   it("is taken off by the master job's id in capitals too (MJ30-3339)", async () => {
@@ -1008,6 +1059,63 @@ describe("linking several shipments to a master job at once", () => {
     });
   });
 
+  it("refuses those a colleague put on another master job since the person's screen was read (MJ31-1581)", async () => {
+    const editor = { userID: USER, role: "manager" };
+    service.openInvoicesAmong = vi.fn(async () => new Set());
+    service.mayChangeDetails = vi.fn(async () => true);
+    repository.mczNumbersByIds.mockResolvedValue(new Map([[OLD, "MCZ00000005"]]));
+    const seen = (masterJobId: string | null) => masterJobService.linkShipments(JOB, COMPANY, [S2, S3], USER, { editor, expected: [{ shipmentId: S2, masterJobId }, { shipmentId: S3, masterJobId: OLD }] });
+    await expect(seen(null)).rejects.toMatchObject({
+      message: "CZ00000002 was put on MCZ00000005 meanwhile, so nothing was linked",
+      details: { notLinked: { reason: "moved", shipments: [{ id: S2, jobNumber: "CZ00000002" }] } },
+    });
+    expect(service.setMasterJobInTurn).not.toHaveBeenCalled();
+    await seen(OLD);
+    expect(service.setMasterJobInTurn).toHaveBeenCalledTimes(2);
+    // Taken off meanwhile, or on this master job already: nothing of a colleague's is undone.
+    shipments.getByIdForCompany = vi.fn(async (id: string) => ship(id, "CZ00000002", { masterJobId: id === S2 ? null : JOB }));
+    await expect(seen(OTHER)).resolves.toBeTruthy();
+  });
+
+  it("asks a person about one that was Short-shipped on this master job, and links it once confirmed (MJ31-1590)", async () => {
+    const editor = { userID: USER, role: "manager" };
+    service.openInvoicesAmong = vi.fn(async () => new Set());
+    service.mayChangeDetails = vi.fn(async () => true);
+    vi.mocked(coLoadingSailingRepository.leftBehindOf).mockResolvedValue(new Set([S2]));
+    await expect(masterJobService.linkShipments(JOB, COMPANY, [S2, S3], USER, { editor })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZ00000002 did not sail in the container of MCZ00000001 (Short-shipped), so nothing was linked: confirm it to put it on it",
+      details: { notLinked: { reason: "short_shipped", shipments: [{ id: S2, jobNumber: "CZ00000002" }] } },
+    });
+    expect(service.setMasterJobInTurn).not.toHaveBeenCalled();
+    await masterJobService.linkShipments(JOB, COMPANY, [S2, S3], USER, { editor, confirmShortShipped: true });
+    expect(service.setMasterJobInTurn).toHaveBeenCalledTimes(2);
+    // Co-Loading's own link asks by itself, naming no editor.
+    await link([S2]);
+    expect(service.setMasterJobInTurn).toHaveBeenCalledTimes(3);
+  });
+
+  it("refuses a shipment of another kind on the master job of a sailing, as Co-Loading does (MJ31-3104)", async () => {
+    const editor = { userID: USER, role: "manager" };
+    service.openInvoicesAmong = vi.fn(async () => new Set());
+    service.mayChangeDetails = vi.fn(async () => true);
+    vi.mocked(coLoadingSailingRepository.sailingOfMasterJob).mockResolvedValue({ id: "sail", serviceId: "svc", vessel: "WEEK 51", voyage: "" } as never);
+    vi.mocked(coLoadingServiceRepository.get).mockResolvedValue({ id: "svc", mode: "sea_lcl", direction: "import" } as never);
+    const kinds: Record<string, Record<string, unknown>> = { [S2]: { freightMode: "Air Freight", loadType: "" }, [S3]: { freightMode: "Sea Freight", loadType: "Consolidation" } };
+    shipments.getByIdForCompany = vi.fn(async (id: string) => ship(id, id === S2 ? "CZ00000002" : "CZ00000003", kinds[id]));
+    const put = (ids: string[]) => masterJobService.linkShipments(JOB, COMPANY, ids, USER, { editor });
+    await expect(put([S2])).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "CZ00000002 is Air Freight: MCZ00000001 is the Master Job of sailing WEEK 51, which takes only shipments of its own kind, so nothing was linked",
+      details: { notLinked: { reason: "does_not_fit", shipments: [{ id: S2, jobNumber: "CZ00000002" }] } },
+    });
+    kinds[S2] = { freightMode: "Sea Freight", loadType: "Full Load" };
+    await expect(put([S2])).rejects.toMatchObject({ message: expect.stringContaining("CZ00000002 is Full Load") });
+    expect(service.setMasterJobInTurn).not.toHaveBeenCalled();
+    await put([S3]);
+    expect(service.setMasterJobInTurn).toHaveBeenCalledTimes(1);
+  });
+
   it("asks a person about a cancelled one, and links it once confirmed (decision 7)", async () => {
     const editor = { userID: USER, role: "manager" };
     service.openInvoicesAmong = vi.fn(async () => new Set());
@@ -1138,12 +1246,12 @@ describe("a master job's containers and its shipments' as one save", () => {
     Object.assign(masterJobContainerRepository, {
       listByMasterJobId: vi.fn(async () => (reads++ === 0 ? [box("MSKU1234565")] : [box("MSKU1234565"), box("TGHU7654329", { sealNumber: "NEW" })])),
     });
-    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "msku 123456-5", "WH1", USER)).resolves.toEqual({ previous: "" });
+    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "msku 123456-5", "WH1", USER)).resolves.toEqual({ previous: "", onShipments: [] });
     expect(stored()).toMatchObject([{ containerNumber: "MSKU1234565", sealNumber: "WH1" }, { containerNumber: "TGHU7654329", sealNumber: "NEW" }]);
     await expect(masterJobService.setContainerSeal(JOB, COMPANY, "OOLU1111110", "WH1", USER)).resolves.toBeNull();
     // The seal it has already: nothing is written.
     vi.mocked(masterJobContainerRepository.replaceInTurn).mockClear();
-    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "TGHU7654329", "NEW", USER)).resolves.toEqual({ previous: "NEW" });
+    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "TGHU7654329", "NEW", USER)).resolves.toEqual({ previous: "NEW", onShipments: [] });
     expect(masterJobContainerRepository.replaceInTurn).not.toHaveBeenCalled();
   });
 
@@ -1153,7 +1261,7 @@ describe("a master job's containers and its shipments' as one save", () => {
     vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZ1" }, { id: S2, jobNumber: "CZ2" }] as never);
     const other = row("c3", "TGHU7654329", { sealNumber: "OWN" });
     houseHas(row("c1", "MSKU1234565", { sealNumber: "WH1" }), row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "OLD", type: "40' DV", packages: "12" }), other);
-    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toEqual({ previous: "WH1" });
+    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toEqual({ previous: "WH1", onShipments: [{ shipmentId: S2, seal: "OLD" }] });
     // Only the one that lacks it is written, and nothing else of its container.
     expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => c[0])).toEqual([S2]);
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c2", sealNumber: "WH1", type: "40' DV", packages: "12" })]);
@@ -1164,7 +1272,7 @@ describe("a master job's containers and its shipments' as one save", () => {
     await masterJobService.setContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER);
     expect(repository.turn).not.toHaveBeenCalled();
     // Another seal goes onto both, and not onto the other container.
-    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "MSKU1234565", "WH2", USER)).resolves.toEqual({ previous: "WH1" });
+    await expect(masterJobService.setContainerSeal(JOB, COMPANY, "MSKU1234565", "WH2", USER)).resolves.toEqual({ previous: "WH1", onShipments: [] });
     expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => (c[2] as unknown as { containers: { id: string; sealNumber: string }[] }).containers.map((l) => [l.id, l.sealNumber]))).toEqual([
       [["c1", "WH2"], ["c3", "OWN"]],
       [["c2", "WH2"]],
@@ -1177,7 +1285,7 @@ describe("a master job's containers and its shipments' as one save", () => {
     store([box("MSKU1234565", { sealNumber: "WH1", shipmentIds: [S, S2] }), box("TGHU7654329", { sealNumber: "WH1" })]);
     // The second shipment's own seal was typed there since.
     houseHas(row("c1", "MSKU1234565", { sealNumber: "WH1", packages: "12" }), row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "TYPED" }));
-    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "msku 123456-5", "WH1", USER)).resolves.toBe("WH1");
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "msku 123456-5", "WH1", USER)).resolves.toEqual({ previous: "WH1", onShipments: [] });
     expect(stored()).toMatchObject([{ containerNumber: "MSKU1234565", sealNumber: "" }, { containerNumber: "TGHU7654329", sealNumber: "WH1" }]);
     expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => c[0])).toEqual([S]);
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", sealNumber: "", packages: "12" })]);
@@ -1186,11 +1294,28 @@ describe("a master job's containers and its shipments' as one save", () => {
   it("leaves a seal typed on the master job since, also one that came while the old was being taken off; asked again does nothing", async () => {
     let reads = 0;
     Object.assign(masterJobContainerRepository, { listByMasterJobId: vi.fn(async () => [box("MSKU1234565", { sealNumber: reads++ === 0 ? "WH1" : "NEW" })]) });
-    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("NEW");
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toEqual({ previous: "NEW", onShipments: [] });
     store([box("MSKU1234565")]);
-    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("");
-    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "OOLU1111110", "WH1", USER)).resolves.toBe("");
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toEqual({ previous: "", onShipments: [] });
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "OOLU1111110", "WH1", USER)).resolves.toEqual({ previous: "", onShipments: [] });
     expect(masterJobContainerRepository.replaceInTurn).not.toHaveBeenCalled();
+  });
+
+  // MJ31 fault 72: the close wrote its seal over the office's, and its void left none at all.
+  it("puts back what the office had there, each shipment's own too, but not onto one that has another by now", async () => {
+    const [S2, S3] = ["00000000-0000-0000-0000-0000000000c2", "00000000-0000-0000-0000-0000000000c3"];
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZ1" }, { id: S2, jobNumber: "CZ2" }, { id: S3, jobNumber: "CZ3" }] as never);
+    store([box("MSKU1234565", { sealNumber: "WH1", shipmentIds: [S, S2, S3] }), box("TGHU7654329", { sealNumber: "WH1" })]);
+    houseHas(
+      row("c1", "MSKU1234565", { sealNumber: "WH1", packages: "12" }),
+      row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "WH1" }),
+      row("c3", "MSKU1234565", { shipmentId: S3, sealNumber: "TYPED" }),
+    );
+    const back = { seal: "OFFICE", onShipments: [{ shipmentId: S2, seal: "OWN" }, { shipmentId: S3, seal: "OWN3" }] };
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER, back)).resolves.toEqual({ previous: "WH1", onShipments: [{ shipmentId: S2, seal: "OWN" }] });
+    expect(stored()).toMatchObject([{ containerNumber: "MSKU1234565", sealNumber: "OFFICE" }, { containerNumber: "TGHU7654329", sealNumber: "WH1" }]);
+    const written = vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => [c[0], (c[2] as unknown as { containers: { sealNumber: string }[] }).containers.map((l) => l.sealNumber)]);
+    expect(written).toEqual([[S, ["OFFICE"]], [S2, ["OWN"]]]);
   });
 
   it("takes it off every shipment of a Full Load's shared container", async () => {
@@ -1198,7 +1323,7 @@ describe("a master job's containers and its shipments' as one save", () => {
     repository.getByIdForCompany.mockResolvedValue(record({ loadType: "Full Load", mczNumber: "MCZFULL00000001" }) as never);
     vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZ1" }, { id: S2, jobNumber: "CZ2" }] as never);
     houseHas(row("c1", "MSKU1234565", { sealNumber: "WH1" }), row("c2", "MSKU1234565", { shipmentId: S2, sealNumber: "WH1" }), row("c3", "TGHU7654329", { sealNumber: "OWN" }));
-    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toBe("WH1");
+    await expect(masterJobService.clearContainerSeal(JOB, COMPANY, "MSKU1234565", "WH1", USER)).resolves.toEqual({ previous: "WH1", onShipments: [] });
     expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.map((c) => (c[2] as unknown as { containers: { id: string; sealNumber: string }[] }).containers.map((l) => [l.id, l.sealNumber]))).toEqual([
       [["c1", ""], ["c3", "OWN"]],
       [["c2", ""]],
@@ -1225,10 +1350,11 @@ describe("a master job's containers and its shipments' as one save", () => {
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", containerNumber: "MSKU1234565", packages: "12", grossWeight: "3400" })]);
     await save([box("MSKU1234565", { id: was.id, shipmentIds: [S] })], [was]);
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", containerNumber: "MSKU1234565" })]);
-    // Another container in its place is another container.
+    // Another container in its place is another container: it takes what stood on it, its cargo lines too (MJ31 fault 32).
     await save([box("MSKU1234565", { id: undefined, shipmentIds: [S] })], [was]);
-    expect(houseRows()).toEqual([expect.objectContaining({ containerNumber: "MSKU1234565", packages: "" })]);
+    expect(houseRows()).toEqual([expect.objectContaining({ containerNumber: "MSKU1234565", packages: "12", grossWeight: "3400" })]);
     expect(houseRows()[0]!.id).not.toBe("c1");
+    expect(vi.mocked(shipmentService.prepareUpdate).mock.calls.at(-1)![7]).toMatchObject({ keepCargoOfRemovedContainers: true, cargoOfRemovedTo: houseRows()[0]!.id });
   });
 
   it("refuses a Full Load container nobody has, and Full Load while one is loose (decision 6)", async () => {
@@ -1238,8 +1364,8 @@ describe("a master job's containers and its shipments' as one save", () => {
       message: "MCZFULL00000001 is a Full Load master job, so every container needs a shipment: assign MSKU1234565 to one or remove it. Nothing was saved",
       details: { unassignedContainers: ["MSKU1234565"] },
     });
-    // An assignment to a shipment that is not on it is none.
-    await expect(save([box("MSKU1234565", { shipmentIds: ["gone"] })])).rejects.toMatchObject({ code: "failed_precondition" });
+    // Nor is one given to a shipment that is not on it.
+    await expect(save([box("MSKU1234565", { shipmentIds: ["gone"] })])).rejects.toMatchObject({ code: "aborted" });
 
     repository.getByIdForCompany.mockResolvedValue(record() as never);
     store([box("MSKU1234565", { shipmentIds: ["gone"] }), box("TGHU7654329", { shipmentIds: [S] })]);
@@ -1249,6 +1375,39 @@ describe("a master job's containers and its shipments' as one save", () => {
       details: { unassignedContainers: ["MSKU1234565"] },
     });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
+  });
+
+  it("refuses Full Load while a container was taken off the shipment it is assigned to: it would vanish (MJ31-1342)", async () => {
+    store([box("MSKU1234565", { shipmentIds: [S] }), box("TGHU7654329", { shipmentIds: [S] })]);
+    houseHas(row("c1", "TGHU7654329"));
+    await expect(update({ loadType: "Full Load" })).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "MCZ00000001 can't become Full Load yet: MSKU1234565 is not on the shipment any more. Add it there again or remove it from Container Details first",
+    });
+    expect(repository.updateForCompany).not.toHaveBeenCalled();
+    // One whose number was corrected there is the same container.
+    vi.mocked(shipmentAuditRepository.listByShipmentId).mockResolvedValueOnce([{ oldValue: JSON.stringify([row("c2", "MSKU1234565")]) }] as never);
+    houseHas(row("c1", "TGHU7654329"), row("c2", "OOLU1111110"));
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([{ id: S, jobNumber: "CZFCL00000001", loadType: "Full Load", freightMode: "Sea Freight", tradeDirection: "Import", bookingNumber: "" }] as never);
+    await expect(update({ loadType: "Full Load" })).resolves.toBeTruthy();
+  });
+
+  it("refuses to give a container to a shipment that left meanwhile, instead of dropping it in silence (MJ31-1376)", async () => {
+    vi.mocked(shipmentRepository.jobNumbersEvenDeleted).mockResolvedValue([{ id: OTHER, jobNumber: "CZ00000003" }]);
+    const was = box("MSKU1234565", { shipmentIds: [S] });
+    store([was]);
+    await expect(save([box("MSKU1234565", { shipmentIds: [S, OTHER] })], [was])).rejects.toMatchObject({
+      code: "aborted",
+      message: "CZ00000003 is not on the master job any more, so nothing was saved: choose the shipments again and save again",
+      details: { containers: [{ containerNumber: "MSKU1234565", shipmentIds: [S] }] },
+    });
+    expect(masterJobContainerRepository.replaceInTurn).not.toHaveBeenCalled();
+    // One it was given to before it left, and one whose number is corrected in the same save, only goes with it.
+    const before = box("MSKU1234565", { shipmentIds: [S, OTHER] });
+    await save([{ ...before, sealNumber: "S1" }], [before]);
+    expect(stored()).toMatchObject([{ sealNumber: "S1", shipmentIds: [S] }]);
+    await save([{ ...before, containerNumber: "TGHU7654329" }], [before], [{ from: "MSKU1234565", to: "TGHU7654329" }]);
+    expect(stored()).toMatchObject([{ containerNumber: "TGHU7654329", shipmentIds: [S] }]);
   });
 
   it("asks only for the shipments whose containers change", async () => {
@@ -1471,7 +1630,7 @@ describe("the main search in master jobs", () => {
       total: 3,
     } as never);
     repository.shipmentCounts.mockResolvedValue(new Map([["m1", 2]]));
-    vi.mocked(masterJobHouseKindsRepository.ofMasterJobs).mockResolvedValue(new Map([["m2", [{ loadType: "Full Load", freightMode: "Sea Freight", status: "Booked" }]]]));
+    vi.mocked(masterJobHouseKindsRepository.ofMasterJobs).mockResolvedValue(new Map([["m2", [{ loadType: "Full Load", freightMode: "Sea Freight", tradeDirection: "Import", status: "Booked" }]]]));
     const { items } = await masterJobService.searchMain(COMPANY, "shanghai", 5);
     expect(items.map((i) => [i.pol, i.pod, i.shipmentCount])).toEqual([
       ["Shanghai (CNSHA)", "Hamburg (DEHAM)", 2],

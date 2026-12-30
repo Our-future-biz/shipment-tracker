@@ -141,14 +141,21 @@ export function isCurrentStamp(m: Pick<interfaces.GateMovementItem, StampEventKi
 export const VOID_TAKES_DAY_BACK =
   "If this stamp already set the shipment's warehouse date, the gate takes that day back on the shipment. Otherwise the shipment is not changed.";
 
+// What a voided close says it did with its seal: nothing is left to do.
+const SEAL_DONE = /^Seal /;
+
 /**
  * The title of the notice a void answers with: the gate takes the day back (nothing to do), or - for what a void
  * cannot take back - the shipment may need a look. `many`: a container's void, of several shipments. The void of a
- * close answers only about its seal on the master job.
+ * close answers only about its seal on the master job: "The seal S1 was not taken off …", or what became of it.
  */
 export const voidNoticeTitle = (notice: string, many = false): string => {
   if (/^The seal /.test(notice)) return "Master job's seal may need correcting";
+  if (SEAL_DONE.test(notice)) return "Seal on the master job";
   return /take(s|n) (it )?back/.test(notice) && !/Check it in Shipments/.test(notice)
     ? `${many ? "Shipments'" : "Shipment's"} date taken back`
     : `${many ? "Shipments" : "Shipment"} may need correcting`;
 };
+
+/** How that notice is shown: a warning, unless it only says what was done with the seal of a voided close. */
+export const voidNoticeType = (notice: string): "info" | "warning" => (SEAL_DONE.test(notice) ? "info" : "warning");

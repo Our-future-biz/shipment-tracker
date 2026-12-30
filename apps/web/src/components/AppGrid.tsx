@@ -104,6 +104,8 @@ interface AppGridProps<T> {
   allRows?: T[];
   rowKey: (row: T) => string;
   loading?: boolean;
+  /** The rows could not be read: with none of an earlier read there is nothing to export, and the file would say there are none. */
+  loadFailed?: boolean;
   onRowClick?: (row: T) => void;
   /** Extra buttons in the bulk bar for the selected rows. */
   bulkActions?: (selected: T[], clearSelection: () => void) => ReactNode;
@@ -164,6 +166,7 @@ export function AppGrid<T extends object>({
   allRows = rows,
   rowKey,
   loading,
+  loadFailed,
   onRowClick,
   bulkActions,
   onSelectionChange,
@@ -357,6 +360,7 @@ export function AppGrid<T extends object>({
   // Not "nothing here yet" (or a count of 0) before the rows are read, nor when there are rows that a search or a filter hides.
   const firstLoad = !!loading && rows.length === 0;
   const noRowsText = firstLoad ? "Loading…" : rows.length > 0 ? NOTHING_MATCHES : emptyText;
+  const nothingRead = (firstLoad || !!loadFailed) && allRows.length === 0;
   const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
   const safePage = Math.min(currentPage, pageCount);
   const paged = useMemo(() => sorted.slice((safePage - 1) * pageSize, safePage * pageSize), [sorted, safePage, pageSize]);
@@ -450,7 +454,8 @@ export function AppGrid<T extends object>({
             <button
               // In the order the grid is sorted in, as on screen.
               onClick={() => exportCsv(sorted, visibleColumns, exportFilePrefix)}
-              title="Export the filtered rows (visible columns) to CSV"
+              disabled={nothingRead}
+              title={nothingRead ? "Nothing to export: the list is not loaded" : "Export the filtered rows (visible columns) to CSV"}
               className={BTN}
             >
               <DownloadOutlined />

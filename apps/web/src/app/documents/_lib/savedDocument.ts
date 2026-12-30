@@ -1,4 +1,4 @@
-import { guessDocumentType } from "@/lib/documentTypes";
+import { guessDocumentType, MASTER_BILL_TYPE } from "@/lib/documentTypes";
 import type { ExtractedField } from "./extraction";
 
 /**
@@ -38,13 +38,14 @@ export function numberedFileName(number: string, originalName: string): string {
 }
 
 /**
- * The document type offered for a read document: a Bill of Lading when a B/L number was
- * read, a Booking confirmation when only a booking number was; otherwise a guess from the
+ * The document type offered for a read document: a Bill of Lading when a House B/L number was
+ * read, a Master Bill of Lading when only a Master B/L number was, a Booking confirmation when only a booking number was; otherwise a guess from the
  * file name, else a Bill of Lading. Only a suggestion — the user can pick another type.
  */
 export function suggestedDocumentType(fields: ExtractedField[], originalName: string): string {
   const { label } = documentNumber(fields);
-  if (label === "House BoL Number" || label === "Master BoL Number") return "Bill of Lading";
+  if (label === "House BoL Number") return "Bill of Lading";
+  if (label === "Master BoL Number") return MASTER_BILL_TYPE;
   if (label === "Booking Number") return "Booking confirmation";
   return guessDocumentType(originalName) || "Bill of Lading";
 }

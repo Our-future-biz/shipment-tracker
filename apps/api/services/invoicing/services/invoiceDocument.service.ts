@@ -416,6 +416,23 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
 
 type IssueContext = Awaited<ReturnType<typeof loadContext>>;
 
+/**
+ * Refuses an invoice whose job got another tax date, or trade direction, since it was prepared: it would carry the old
+ * day and its rate, and the new day would be locked by it (fault 99). Read last, right before the invoice is written. A
+ * date save that asked for an open invoice before this one was there, and is written only after this read, still gets
+ * through: Shipments would have to hold the job until the invoice is in.
+ */
+async function assertTaxDateStill(ctx: IssueContext, shipmentId: string, params: IssueParams): Promise<void> {
+  const { shipment } = await shipments.shipmentGet({ shipmentId });
+  const now = defaultDuzp(shipment, ctx.issueDate);
+  if (!params.duzp?.trim() && now !== ctx.duzp) {
+    throw APIError.failedPrecondition(`The job's tax date was changed meanwhile: it is ${czDate(now)} now, not ${czDate(ctx.duzp)}, so nothing was issued — look at the invoice again and issue it then`);
+  }
+  if (shipment.tradeDirection !== ctx.shipment.tradeDirection) {
+    throw APIError.failedPrecondition(`The job's trade direction was changed meanwhile: it is ${shipment.tradeDirection || "blank"} now, so nothing was issued — look at the invoice again and issue it then`);
+  }
+}
+
 /** The texts of the invoice with characters its font can't print; the invoice is never held for it. */
 async function unprintableTexts(ctx: IssueContext): Promise<string | null> {
   const c = ctx.customer;
@@ -846,6 +863,7 @@ class InvoiceDocumentService {
             if (sourceIds.some((id) => !live.has(id) || live.get(id) !== ctx.versions.get(id))) {
               throw APIError.failedPrecondition("Some of these selling rows were changed a moment ago — reload and check the invoice");
             }
+            await assertTaxDateStill(ctx, shipmentId, params);
           },
           // What the invoice owes the customer's list and the shipment's statuses commits with it.
           afterInsert: async (tx, inserted) => {

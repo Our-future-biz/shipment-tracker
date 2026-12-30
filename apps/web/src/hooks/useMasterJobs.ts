@@ -3,8 +3,10 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ErrCode, api, apiErrorMessage, isAPIError, isNotFound } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
+import { normalizeContainerNumber } from "@/lib/container";
 import { sendHeld } from "@/lib/heldSaves";
 import { answerLost, writeOrLookAgain } from "@/lib/masterJobLink";
+import { staleSince } from "@/lib/staleSince";
 import { isUuid } from "@/lib/uuid";
 import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { invalidateAfterMasterJobLink, queuedWrite } from "./useShipments";
@@ -15,7 +17,10 @@ export type MasterJobShipmentItem = interfaces.MasterJobShipmentItem;
 export type MasterJobContainerDifference = interfaces.MasterJobContainerDifference;
 export type MasterJobUpdate = controllers.MasterJobUpdateRequest;
 
-/** `cancelledConfirmed`: the person said to link the cancelled ones too. */
+/**
+ * `expected`: the master job each was on as the window showed it, so none is taken off one a colleague put it on
+ * meanwhile. `cancelledConfirmed`, `confirmShortShipped`: the person said to link the cancelled, the Short-shipped ones too.
+ */
 export type LinkShipments = controllers.MasterJobShipmentsLinkRequest;
 
 // With the answer lost the shipments may be on the master job all the same: it is read to tell.
@@ -25,6 +30,12 @@ const linkTo = (masterJobId: string, link: LinkShipments) =>
     () => api.shipments.masterJobGet(masterJobId),
     (now) => link.shipmentIds.every((id) => now.shipments.some((s) => s.id === id)),
   );
+
+/** Whether the containers there are the ones a save sent, in whatever order. */
+export function containersStand(sent: readonly MasterJobContainerLine[], now: readonly MasterJobContainerLine[]): boolean {
+  const said = (c: MasterJobContainerLine) => [normalizeContainerNumber(c.containerNumber), c.sealNumber.trim(), c.type.trim(), ...[...new Set(c.shipmentIds)].sort()].join("|");
+  return sent.map(said).sort().join("\n") === now.map(said).sort().join("\n");
+}
 
 const LIST_KEY = ["master-jobs"] as const;
 const detailKey = (id: string) => ["master-jobs", "one", id] as const;
@@ -60,7 +71,17 @@ export function useMasterJobs({ shown }: { shown?: boolean } = {}) {
           refetchOnWindowFocus: (q: { state: { dataUpdatedAt: number } }) => (Date.now() - q.state.dataUpdatedAt > LIST_FOCUS_MS ? "always" : false),
         }),
   });
-  return { masterJobs: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError };
+  return {
+    masterJobs: query.data?.data ?? [],
+    // Also while the read waits for the network: nobody knows yet whether there are any.
+    isLoading: query.isPending && shown !== false,
+    isError: query.isError,
+    error: query.isError ? apiErrorMessage(query.error) : null,
+    /** When the master jobs here were read, if they could not be read again since. */
+    staleSince: staleSince(query),
+    isFetching: query.isFetching,
+    reload: () => void query.refetch(),
+  };
 }
 
 /**
@@ -103,7 +124,12 @@ export function useMasterJob(id: string | null) {
   // refusal brings what they are, shown at once. The master job is the one the save was made on, also when
   // another is open by the time it is answered.
   const setContainers = useMutation({
-    mutationFn: (save: controllers.MasterJobContainersUpdateRequest) => api.shipments.masterJobContainersUpdate(id as string, save),
+    mutationFn: (save: controllers.MasterJobContainersUpdateRequest) =>
+      writeOrLookAgain<controllers.MasterJobContainersUpdateResponse>(
+        () => api.shipments.masterJobContainersUpdate(id as string, save),
+        () => api.shipments.masterJobGet(id as string),
+        (now) => containersStand(save.containers, now.containers),
+      ),
     onMutate: () => ({ savedId: id ?? "" }),
     onSuccess: (detail, _save, { savedId }) => {
       qc.setQueryData<interfaces.MasterJobDetail>(detailKey(savedId), (old) => old && { ...old, ...detail });
@@ -160,6 +186,33 @@ export function useLinkShipments() {
   });
 }
 
+// What this page's own saves made of a master job's `updatedAt`: from the one the page showed to the one it has since.
+const ownSaves = new Map<string, string>();
+// The last answer of those saves, by master job: the next one is sent before the page has read the master job again.
+const lastOwnAnswer = new Map<string, MasterJobItem>();
+const versionKey = (id: string, updatedAt: string) => `${id} ${updatedAt}`;
+
+/**
+ * Notes a save's answer, when it differs from what the page showed (`shown`), or from its own save since, only in what was
+ * sent: nobody else changed it meanwhile. A Load Type gives the number other letters too.
+ */
+export function noteOwnSave(shown: MasterJobItem | undefined, sent: MasterJobUpdate, saved: MasterJobItem): void {
+  if (!shown) return;
+  const last = lastOwnAnswer.get(shown.id);
+  const before = last && last.updatedAt === afterOwnSaves(shown.id, shown.updatedAt) ? last : shown;
+  if (before.updatedAt === saved.updatedAt) return;
+  const others = (Object.keys(saved) as (keyof MasterJobItem)[]).filter((field) => field !== "updatedAt" && !(field in sent) && !(field === "mczNumber" && "loadType" in sent));
+  if (!others.every((field) => JSON.stringify(saved[field]) === JSON.stringify(before[field]))) return;
+  ownSaves.set(versionKey(shown.id, before.updatedAt), saved.updatedAt);
+  lastOwnAnswer.set(shown.id, saved);
+}
+
+/** The master job's `updatedAt` as the page showed it, moved on by the page's own saves since; a colleague's stops it there. */
+export function afterOwnSaves(id: string, updatedAt: string): string {
+  const next = ownSaves.get(versionKey(id, updatedAt));
+  return next ? afterOwnSaves(id, next) : updatedAt;
+}
+
 /** Saves onto any master job (e.g. one just created), one save after another; refreshes master jobs and shipments. */
 export function useUpdateMasterJob() {
   const qc = useQueryClient();
@@ -167,7 +220,12 @@ export function useUpdateMasterJob() {
     mutationKey: MASTER_JOB_WRITE_KEY,
     // Two saves of one field sent at once could reach the server the other way round, and the older value stayed.
     mutationFn: ({ id, data }: { id: string; data: MasterJobUpdate }) =>
-      queuedWrite(id, () => sendHeld(id, data, (request) => api.shipments.masterJobUpdate(id, request), (answer) => answer.masterJob)),
+      queuedWrite(id, async () => {
+        const shown = qc.getQueryData<interfaces.MasterJobDetail>(detailKey(id))?.masterJob;
+        const answer = await sendHeld(id, data, (request) => api.shipments.masterJobUpdate(id, request), (saved) => saved.masterJob);
+        noteOwnSave(shown, data, answer.masterJob);
+        return answer;
+      }),
     // Refused too: what the screen shows may no longer be so. Read once the last save on its way is answered:
     // a read after an earlier one put the old value back over the one still waiting.
     onSettled: () => {
@@ -181,9 +239,11 @@ export function useCreateMasterJob() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (params: controllers.MasterJobCreateRequest | void) => api.shipments.masterJobCreate(params ?? {}),
-    // After a failure too: with the answer lost it may have been created, and the list then shows it.
-    onSettled: () => {
-      qc.invalidateQueries({ queryKey: LIST_KEY });
+    // After a failure too: with the answer lost it may have been created, and the list then shows it. Refused for one
+    // of the shipments it was to be made for, those are read again as well, as after a refused link.
+    onSettled: (_made, err) => {
+      if (err) void invalidateAfterMasterJobLink(qc);
+      else qc.invalidateQueries({ queryKey: LIST_KEY });
     },
   });
 }
@@ -198,14 +258,20 @@ export async function deleteOrLookAgain(remove: () => Promise<unknown>, read: ()
   }
 }
 
-/** Deletes a master job with no shipments, costs or documents; any other is refused, as is one changed since `unchangedSince`. */
+/**
+ * Deletes a master job with no shipments, costs or documents; any other is refused, as is one changed since
+ * `unchangedSince`. After the page's own saves: a field left by the click on Delete is still on its way, and is no
+ * colleague's change.
+ */
 export function useDeleteMasterJob() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, unchangedSince }: { id: string; unchangedSince?: string }) =>
-      deleteOrLookAgain(
-        () => api.shipments.masterJobDelete(id, { unchangedSince }),
-        () => api.shipments.masterJobGet(id),
+      queuedWrite(id, () =>
+        deleteOrLookAgain(
+          () => api.shipments.masterJobDelete(id, { unchangedSince: unchangedSince && afterOwnSaves(id, unchangedSince) }),
+          () => api.shipments.masterJobGet(id),
+        ),
       ),
     // The page still open on the deleted one is not read again (it would say "not found" before the list opens),
     // only marked old: a link to it that is still on some screen asks the server. A sailing names its master job.

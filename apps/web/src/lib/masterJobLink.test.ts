@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
-import { confirmedNotChosen, fittingPicks, notLinked, refusedForGood, writeOrLookAgain } from "./masterJobLink";
+import { confirmedNotChosen, fittingPicks, notLinked, refusedForGood, refusedHere, writeOrLookAgain } from "./masterJobLink";
 
 const refusal = (reason: string, code = ErrCode.FailedPrecondition) =>
   new APIError(400, { code, message: "refused", details: { notLinked: { reason, shipments: [{ id: "a", jobNumber: "CZLCL1" }] } } });
@@ -12,10 +12,16 @@ describe("a refused link", () => {
     expect(notLinked(new APIError(400, { code: ErrCode.InvalidArgument, message: "no" }))).toBeNull();
   });
 
-  it("unticks only the deleted ones and those not the user's (faults 102, 106)", () => {
+  it("unticks only the deleted ones, those not the user's and those a colleague put on another master job (faults 102, 106; MJ31 37)", () => {
     expect(refusedForGood(refusal("deleted", ErrCode.NotFound))).toEqual(["a"]);
     expect(refusedForGood(refusal("not_allowed", ErrCode.PermissionDenied))).toEqual(["a"]);
-    for (const reason of ["cancelled", "does_not_fit", "invoiced"]) expect(refusedForGood(refusal(reason))).toEqual([]);
+    expect(refusedForGood(refusal("moved"))).toEqual(["a"]);
+    for (const reason of ["cancelled", "short_shipped", "does_not_fit", "invoiced"]) expect(refusedForGood(refusal(reason))).toEqual([]);
+  });
+
+  it("unticks on a certain master job also those that don't belong on it, or they were refused each time (MJ31 fault 39)", () => {
+    for (const reason of ["does_not_fit", "deleted", "moved", "not_allowed"]) expect(refusedHere(refusal(reason))).toEqual(["a"]);
+    for (const reason of ["cancelled", "short_shipped", "invoiced"]) expect(refusedHere(refusal(reason))).toEqual([]);
   });
 
   it("never leaves out a confirmed cancelled shipment without a word (retest of 114)", () => {

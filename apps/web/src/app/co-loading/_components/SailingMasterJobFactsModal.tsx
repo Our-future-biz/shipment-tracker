@@ -94,7 +94,7 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
         )}
         <p className={`${HINT} m-0`}>
           The Master Job writes these onto its shipments.
-          {changes.some((c) => c.field === "vessel" || c.field === "voyage") && " One marked Short-shipped keeps its own vessel and voyage."} The ports and the HUB are never changed from here.
+          {changes.some((c) => c.field === "vessel" || c.field === "voyage" || c.field === "estimatedDeparture") && " One marked Short-shipped keeps its own vessel, voyage and ETD."} The ports and the HUB are never changed from here.
           {changes.some((c) => c.field === "estimatedDeparture") && " Its ETA stays as it is: correct it on the Master Job once the carrier gives a new one."}
         </p>
         {error && (

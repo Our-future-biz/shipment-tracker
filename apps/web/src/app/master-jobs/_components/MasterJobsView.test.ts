@@ -5,7 +5,8 @@ import { masterJobTabs } from "./MasterJobsView";
 
 // Mock test S21-044: an air master job's tabs say MAWB, and show Container Details only with a container.
 describe("a master job's tabs by its freight mode (mock test S21-044)", () => {
-  const labels = (mode: string, containers: number) => masterJobTabs(mode, containers).map((t) => t.label);
+  const tabs = (freightMode: string, containers: number, tradeDirection = "Import") => masterJobTabs({ freightMode, tradeDirection }, containers);
+  const labels = (...args: Parameters<typeof tabs>) => tabs(...args).map((t) => t.label);
 
   it("are as before on a sea master job, or one with no mode, containers or not", () => {
     const sea = ["MBL Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"];
@@ -18,7 +19,11 @@ describe("a master job's tabs by its freight mode (mock test S21-044)", () => {
     expect(labels("Air Freight", 0)).toEqual(["MAWB Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
     // One entered before the mode changed can still be reached.
     expect(labels("Air Freight", 1)).toEqual(["MAWB Details", "Container Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
-    expect(masterJobTabs("Air Freight", 0)[0]!.key).toBe("mbl");
+    expect(tabs("Air Freight", 0)[0]!.key).toBe("mbl");
+  });
+
+  it("name MBL Details on a Domestic air master job, as its shipments do, with the same tabs (MJ31 fault 22)", () => {
+    expect(labels("Air Freight", 0, "Domestic")).toEqual(["MBL Details", "Linked Shipments", "Costs Breakdown", "Documents", "Tracking"]);
   });
 });
 
@@ -29,7 +34,23 @@ describe("the steps of the page", () => {
 
   it("ask before a tab with unsaved changes is left, and jump to a date only when the tab changed", () => {
     expect(view).toMatch(/if \(tab !== detailTab\) \{\s*if \(!confirmLeave\(\)\) return false;/);
-    expect(view).toContain('if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump(target);');
+    expect(view).toContain('if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump({ on: openId, target });');
+  });
+
+  // The jump waited for the choice of rows, also once the list or another master job was open, and then said a row was hidden (MJ31-0565).
+  it("drop a date's jump once another master job, or the list, is open", () => {
+    expect(view).toMatch(/if \(pendingJump\.on !== openId\) return setPendingJump\(null\);\s*if \(shownTab !== "mbl"/);
+  });
+
+  // Written over the guard's marker, or for the tab already open, the address left a step too many in the history (MJ31-2737, 2738, 0476).
+  it("write the address of another tab, or of the list after a delete, past the guard's marker", () => {
+    expect(view).toMatch(/if \(tab !== detailTab\) \{[\s\S]*?pastMarker\(\(\) => replaceSearchParams\(pathname, \{ tab: tab === "mbl" \? null : tab \}\)\);\s*\}\s*return true;/);
+    expect(view).toContain("if (stillOn(id)) pastMarker(() => replaceQuery(pathname, listParamsOf(window.location.search)));");
+  });
+
+  it("print neither the way back, Delete nor the tabs (MJ31-3807)", () => {
+    expect(view).toContain("flex-wrap min-h-8 print:hidden");
+    expect(view).toMatch(/aria-label="Master job sections" className="[^"]*print:hidden"/);
   });
 
   // Review of system-30: Delete sent no `unchangedSince`, so a master job a colleague changed meanwhile was deleted all the same.
@@ -53,4 +74,20 @@ describe("the steps of the page", () => {
 it("saves a field of MBL Details to the master job it was typed in, not to the one open by then", () => {
   const view = readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8");
   expect(view).toMatch(/<MblDetailsTab key=\{mj\.id\} masterJob=\{mj\} onSave=\{\(data\) => updateMasterJob\.mutateAsync\(\{ id: mj\.id, data \}\)\} \/>/);
+});
+
+describe("Container Details", () => {
+  const card = readFileSync(join(__dirname, "MasterJobContainers.tsx"), "utf8");
+
+  it("asks nothing about the rows being saved, only about those changed since, and closing the page asks all the same (MJ31-1274)", () => {
+    expect(card).toContain('useUnsavedGuard(dirty && draft !== sending, "master-job-containers");');
+    expect(card).toContain('useAskWhileWriting(saving, "master-job-containers");');
+  });
+
+  it("names a Full Load as its freight mode does, and several containers as several (MJ31-1342, 1343)", () => {
+    expect(card).toContain('delete ${unassigned.length === 1 ? "it" : "them"}');
+    expect(card).toContain("`A ${fullLoadName} master job keeps its containers");
+    expect(card).toContain("`On a ${fullLoadName} every container needs a shipment`");
+    expect(readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8")).toContain("fullLoadName={mj.loadType === FULL_LOAD ? loadTypeLabel(FULL_LOAD, masterJobModeOf(mj)) : undefined}");
+  });
 });

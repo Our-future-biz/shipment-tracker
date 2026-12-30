@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import type { SailingMasterJob } from "../interfaces/interfaces";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
-import { containerPart, factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
+import { containerPart, factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, oddOnMasterJobRefusal, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
 import { hubDayOf } from "../lib/coLoadingSettings";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { linkKindProblem, linkModeProblem } from "../lib/masterJobKind";
@@ -143,12 +143,14 @@ class CoLoadingMasterJobService {
   }
 
   /** The sailing's shipments picked, each once, once all of them may be put on its Master Job: a refusal puts none on it and names those in the way. */
-  private async checked(sailingId: string, shipmentIds: string[], masterJobId: string | null, actor: Actor, shortShippedConfirmed: boolean): Promise<SailingShipment[]> {
+  private async checked(sailing: { id: string; serviceId: string }, shipmentIds: string[], masterJobId: string | null, actor: Actor, shortShippedConfirmed: boolean): Promise<SailingShipment[]> {
     const ids = [...new Set(shipmentIds)];
-    const shipments = await this.shipmentsOf(sailingId, actor.companyID);
+    const shipments = await this.shipmentsOf(sailing.id, actor.companyID);
     const refusal = putOnRefusal(ids, this.rowsOf(shipments, masterJobId), shortShippedConfirmed);
     if (refusal) throw APIError.failedPrecondition(refusal);
     const picked = ids.map((id) => shipments.find((s) => s.id === id)!);
+    const odd = oddOnMasterJobRefusal(await coLoadingServiceService.get(sailing.serviceId, actor.companyID), picked);
+    if (odd) throw APIError.failedPrecondition(odd);
     const refused: string[] = [];
     for (const s of picked) {
       try {
@@ -194,7 +196,7 @@ class CoLoadingMasterJobService {
   async create(id: string, shipmentIds: string[], actor: Actor, shortShippedConfirmed = false): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
     await this.hasNone(sailing, actor.companyID);
-    const picked = await this.checked(sailing.id, shipmentIds, null, actor, shortShippedConfirmed);
+    const picked = await this.checked(sailing, shipmentIds, null, actor, shortShippedConfirmed);
     const blank = { mczNumber: "the new Master Job", loadType: null, freightMode: null };
     const problem = linkKindProblem(blank, [], picked) ?? linkModeProblem(blank, [], picked);
     if (problem) throw APIError.failedPrecondition(problem);
@@ -246,12 +248,19 @@ class CoLoadingMasterJobService {
     return this.get(sailing.id, actor.companyID);
   }
 
-  /** Takes the Master Job off the sailing. The Master Job and its shipments stay as they are. */
-  async unlink(id: string, actor: Actor): Promise<SailingMasterJob> {
+  /** Refuses what was asked of the Master Job the card showed (`seen`) when a colleague gave the sailing another one since. */
+  private refuseOther(now: { id: string; mczNumber: string }, seen: string | undefined): void {
+    if (seen && seen.toLowerCase() !== now.id) throw APIError.aborted(`The Master Job of this sailing is ${now.mczNumber || "another one"} now, no longer the one shown here. Nothing was changed: look at it again.`);
+  }
+
+  /** Takes the Master Job off the sailing - the one shown (`seen`), not another one by now. The Master Job and its shipments stay as they are. */
+  async unlink(id: string, actor: Actor, seen?: string): Promise<SailingMasterJob> {
     const sailing = await this.open(id, actor);
     if (!sailing.masterJobId) return this.get(sailing.id, actor.companyID);
     const was = (await masterJobRepository.mczNumbersByIds([sailing.masterJobId], actor.companyID)).get(sailing.masterJobId) ?? "";
-    await repo.clearMasterJob(sailing.id, actor.companyID, was, { id: actor.userID, name: await userNameOf(actor.userID) });
+    this.refuseOther({ id: sailing.masterJobId, mczNumber: was }, seen);
+    if (!(await repo.clearMasterJob(sailing.id, actor.companyID, was, { id: actor.userID, name: await userNameOf(actor.userID) }, sailing.masterJobId)))
+      throw APIError.aborted("The Master Job of this sailing was changed meanwhile. Nothing was unlinked: look at it again.");
     return this.get(sailing.id, actor.companyID);
   }
 
@@ -265,11 +274,13 @@ class CoLoadingMasterJobService {
 
   /**
    * Puts more of the sailing's shipments on its Master Job, by the Master Job's own rules, all or none checked first. One
-   * marked Short-shipped only once confirmed, and it keeps its own vessel and actual dates (lib/masterJobSync withoutBoxFacts).
+   * marked Short-shipped only once confirmed, and it keeps its own vessel and dates (lib/masterJobSync withoutBoxFacts).
+   * `seen`: the Master Job the card showed - they are not put on another one.
    */
-  async putOn(id: string, shipmentIds: string[], actor: Actor, shortShippedConfirmed = false): Promise<SailingMasterJob> {
+  async putOn(id: string, shipmentIds: string[], actor: Actor, shortShippedConfirmed = false, seen?: string): Promise<SailingMasterJob> {
     const { sailing, masterJob } = await this.withMasterJob(id, actor);
-    const picked = await this.checked(sailing.id, shipmentIds, masterJob.id, actor, shortShippedConfirmed);
+    this.refuseOther(masterJob, seen);
+    const picked = await this.checked(sailing, shipmentIds, masterJob.id, actor, shortShippedConfirmed);
     await masterJobService.linkShipments(masterJob.id, actor.companyID, picked.map((s) => s.id), actor.userID);
     return this.get(sailing.id, actor.companyID);
   }

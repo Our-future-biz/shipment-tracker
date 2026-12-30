@@ -39,7 +39,7 @@ const usersList = vi.hoisted(() => vi.fn(async (): Promise<{ users: { id: string
 const departmentList = vi.hoisted(() => vi.fn(async (): Promise<{ departments: { id: string; name: string }[] }> => ({ departments: [] })));
 // What the shipments, quotes and invoicing services count of a customer before it is deleted.
 const uses = vi.hoisted(() => ({
-  shipments: vi.fn(async (): Promise<{ count: number; asParty?: { count: number; roles: string[] }; asAgent?: { services: number; bookings: number } }> => ({ count: 0 })),
+  shipments: vi.fn(async (): Promise<{ count: number; asParty?: { count: number; roles: string[] }; onMasterJobs?: { mczNumbers: string[]; roles: string[] }; asAgent?: { services: number; bookings: number } }> => ({ count: 0 })),
   // The accounts of its people in the handling agent's portal
   agentAccounts: vi.fn(async () => ({ count: 0 })),
   openQuotes: vi.fn(async () => ({ count: 0 })),
@@ -570,6 +570,16 @@ describe("deleting a customer that shipments or quotes still name", () => {
     await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
       code: "failed_precondition",
       message: "Alfa s.r.o. can't be deleted while it is Consignee on 1 shipment: set it Inactive instead, or first name another company as Consignee there",
+    });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("is refused while it is only the Consignee of a live master job (MJ31 fault 89)", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live());
+    uses.shipments.mockResolvedValueOnce({ count: 0, onMasterJobs: { mczNumbers: ["MCZLCL00000001"], roles: ["Consignee"] } });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Alfa s.r.o. can't be deleted while it is Consignee on master job MCZLCL00000001: set it Inactive instead, or first name another company as Consignee on the master job",
     });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });

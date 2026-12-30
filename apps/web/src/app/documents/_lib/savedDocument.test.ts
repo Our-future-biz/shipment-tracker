@@ -46,8 +46,9 @@ describe("numberedFileName", () => {
 });
 
 describe("suggestedDocumentType", () => {
-  it("offers a Bill of Lading for a B/L number and a Booking confirmation for a booking number alone", () => {
-    expect(suggestedDocumentType([field("Master BoL Number", "M1"), field("Booking Number", "B1")], "x.pdf")).toBe("Bill of Lading");
+  it("offers a Bill of Lading for a House B/L number, a Master Bill of Lading for a Master's alone, and a Booking confirmation for a booking number alone", () => {
+    expect(suggestedDocumentType([field("Master BoL Number", "M1"), field("Booking Number", "B1")], "x.pdf")).toBe("Master Bill of Lading");
+    expect(suggestedDocumentType([field("Master BoL Number", "M1"), field("House BoL Number", "H1")], "x.pdf")).toBe("Bill of Lading");
     expect(suggestedDocumentType([field("Booking Number", "B1")], "x.pdf")).toBe("Booking confirmation");
   });
 

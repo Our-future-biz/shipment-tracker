@@ -28,17 +28,20 @@ export const listUnread = (q: { isError: boolean; isPending: boolean; fetchStatu
  * The Gate Log's records. By default the live ones (Owl Council 2, T4): cargo that has not left,
  * and records changed in the last 30 days - what the phone, the docks and the day's lists work
  * with. `all`: every record ever made (history; the positions list and an old position's page).
+ * `fresh`: read again each time the screen opens, for one people pick from: what was received a moment ago is on it.
  */
-export const useGateLog = ({ archived = false, all = false, enabled = true }: { archived?: boolean; all?: boolean; enabled?: boolean } = {}) => {
+export const useGateLog = ({ archived = false, all = false, enabled = true, fresh = false }: { archived?: boolean; all?: boolean; enabled?: boolean; fresh?: boolean } = {}) => {
   const query = useQuery({
     queryKey: archived ? gateKeys.archived() : all ? gateKeys.everything() : gateKeys.list(),
     queryFn: () => api.warehouse.gateMovementList(archived ? { archived: true } : all ? { all: true } : {}),
     enabled,
+    ...(fresh ? { refetchOnMount: "always" as const } : {}),
   });
   // isError: a failed read must not read as "no movements".
   return {
     movements: query.data?.movements ?? [],
     isLoading: query.isLoading,
+    isFetching: query.isFetching,
     isError: query.isError,
     unread: listUnread(query),
     /** Why the movements could not be read, while none are known. */

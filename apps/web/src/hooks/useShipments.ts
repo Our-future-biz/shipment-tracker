@@ -16,6 +16,7 @@ import { namesCustomsOffice } from "@/lib/customsOffices";
 import { loadTypeLabel } from "@/lib/enums";
 import { sendHeld } from "@/lib/heldSaves";
 import { dropFromPlaces } from "@/lib/listPlace";
+import { writeOrLookAgain } from "@/lib/masterJobLink";
 import { CONTACT_ID_FIELD, isContactField, linkHeldTo } from "@/lib/partyLinks";
 import { dayEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { statusLabel } from "@/lib/shipmentStatus";
@@ -303,6 +304,17 @@ export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchTy
   return queryClient.invalidateQueries({ queryKey: ["shipments"], refetchType });
 }
 
+/**
+ * Takes a shipment off the master job the screen showed it on: on another one by now, the server refuses it. With the
+ * answer lost the shipment is read, and counts as taken off when it is no longer on that one.
+ */
+export const takeOffMasterJob = ({ shipmentId, masterJobId }: { shipmentId: string; masterJobId: string | null }) =>
+  writeOrLookAgain<{ shipment: ShipmentItem }>(
+    () => api.shipments.shipmentUnlinkMasterJob(shipmentId, masterJobId ? { masterJobId } : {}),
+    () => api.shipments.shipmentGet(shipmentId),
+    ({ shipment }) => (masterJobId ? shipment.masterJobId !== masterJobId : !shipment.masterJobId),
+  );
+
 /** How long after a customer or contact is saved the server has rewritten the shipments' copies of it. */
 const COPIES_SETTLE_MS = 1500;
 
@@ -421,8 +433,9 @@ export const useShipmentMutations = () => {
   });
 
   const unlinkMasterJobMutation = useMutation({
-    mutationFn: (shipmentId: string) => api.shipments.shipmentUnlinkMasterJob(shipmentId),
-    onSuccess: () => invalidateAfterMasterJobLink(queryClient),
+    mutationFn: takeOffMasterJob,
+    // Refused too: a colleague moved the shipment or took it over, and the page shows it as it was.
+    onSettled: () => invalidateAfterMasterJobLink(queryClient),
   });
 
   // Update a single field (handles API field vs extra field routing). `loaded` is the shipment as

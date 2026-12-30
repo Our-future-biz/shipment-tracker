@@ -241,7 +241,10 @@ describe("whether the shipments carry the split", () => {
   it("does not when an amount or anything else the row takes from its line changed", () => {
     expect(splitRowsInSync([written()], [row({ estAmount: "120.00" })])).toBe(false);
     expect(splitRowsInSync([written()], [row({ vendor: "Maersk" })])).toBe(false);
-    expect(splitRowsInSync([written()], [row({ lineSort: 1 })])).toBe(false);
+  });
+
+  it("does when only the order of the lines changed: no shipment pays anything else for it (fault 49)", () => {
+    expect(splitRowsInSync([written()], [row({ lineSort: 1 })])).toBe(true);
   });
 
   it("does not when a share has no row yet, or a row has no share any more", () => {

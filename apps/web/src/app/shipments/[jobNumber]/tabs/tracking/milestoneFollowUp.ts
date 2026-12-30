@@ -105,8 +105,12 @@ export function billingHintAfter(kind: string, status: string | null | undefined
 
 /** The actual date each milestone sets (lib/trackingEvents on the server). */
 const ACTUAL_DATE_OF = { departed: "actualDeparture", arrived: "actualArrival", delivered: "actualDeliveryDate" } as const;
-/** Those a master job carries: changed on one of its shipments, they change on them all. */
-const ON_MASTER_JOB = new Set(["departed", "arrived"]);
+/** The events whose date a master job carries: changed on one of its shipments, it changes on them all. */
+const ON_MASTER_JOB = new Set(["departed", "arrived", "etd_changed", "eta_changed"]);
+
+/** Said after what an event of `kind` sets, when its date goes to the master job too; "" otherwise. `onMasterJob`: on one, and in its box. */
+export const masterJobToo = (kind: string, onMasterJob: boolean): string =>
+  onMasterJob && ON_MASTER_JOB.has(kind) ? " It changes on the master job and all its shipments too." : "";
 
 type ActualDates = Partial<Record<(typeof ACTUAL_DATE_OF)[keyof typeof ACTUAL_DATE_OF], string | null>>;
 
@@ -128,6 +132,5 @@ export const eventDayWarning = (kind: string, day: string, shipment: Parameters<
 
 /** What the dialog asks before a day already known is replaced by another (owner's decision of 25 Dec 2026). */
 export function replaceDayQuestion(kind: string, sets: string, held: string, day: string, onMasterJob: boolean): string {
-  const everywhere = onMasterJob && ON_MASTER_JOB.has(kind) ? " It changes on the master job and all its shipments too." : "";
-  return `The ${sets} is already ${formatDate(held)}. Saving puts ${formatDate(day)} in its place.${everywhere}`;
+  return `The ${sets} is already ${formatDate(held)}. Saving puts ${formatDate(day)} in its place.${masterJobToo(kind, onMasterJob)}`;
 }

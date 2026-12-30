@@ -169,7 +169,7 @@ class TrackingService {
   async get(shipmentId: string, actor: TrackingActor, now = new Date()): Promise<ShipmentTracking> {
     const companyId = actor.companyID;
     const shipment = await this.requireShipment(shipmentId, companyId);
-    const [audit, events, notices, tasks, customsStatus, names, invoiced, mayChangeDetails, containers] = await Promise.all([
+    const [audit, events, notices, tasks, customsStatus, names, invoiced, mayChangeDetails, containers, leftBehind] = await Promise.all([
       shipmentAuditRepository.listByShipmentId(shipmentId, companyId, TRACKING_AUDIT_FIELDS, TRACKING_CHANGES_LIMIT + 1),
       shipmentTrackingEventRepository.listByShipmentId(shipmentId, companyId, TRACKING_EVENTS_LIMIT),
       shipmentCustomerNoticeRepository.listByShipmentId(shipmentId, companyId, TRACKING_NOTICES_LIMIT),
@@ -181,6 +181,7 @@ class TrackingService {
       this.invoiced(shipmentId),
       shipmentService.mayChangeDetails(shipment, actor.userID, actor.role),
       containerRepository.listByShipmentId(shipmentId, companyId),
+      this.wasLeftBehind(shipment),
     ]);
     const everybody = await withSuperadminNames(names, [
       ...audit.map((a) => a.userId),
@@ -198,6 +199,7 @@ class TrackingService {
       events,
       notices,
       mayChangeDetails,
+      leftBehind,
       notInTrucking,
       tasks,
       names: everybody,
@@ -644,7 +646,7 @@ class TrackingService {
     else await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role);
   }
 
-  /** Whether it was not in its master job's box (Short-shipped): its vessel and actual days are then its own (lib/masterJobSync withoutBoxFacts). */
+  /** Whether it was not in its master job's box (Short-shipped): its vessel, planned and actual days are then its own (lib/masterJobSync withoutBoxFacts). */
   private async wasLeftBehind(shipment: ShipmentRecord): Promise<boolean> {
     return !!shipment.masterJobId && (await coLoadingSailingRepository.leftBehindOf(shipment.masterJobId, shipment.companyId)).has(shipment.id);
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allSeen, closedSealChange, closeRefusal, directionChangeRefusal, exportHouseFacts, exportHouseIssues, gateOutMissingFor, gateOutRefusal, importLineIssues, notStuffedIssue, papersSealChange, papersSealOf, sailingIssues, sealDiffers, staleSealRefusal, type HouseBooking } from "./containerSeam";
+import { allSeen, closedNumberChange, closedSealChange, closeRefusal, customsUnloadRefusal, directionChangeRefusal, exportHouseFacts, exportHouseIssues, gateOutMissingFor, gateOutRefusal, importLineIssues, missingFromLine, notStuffedIssue, papersSealChange, papersSealOf, sailingIssues, sealDiffers, sealUnderOtherNumber, staleSealRefusal, staleVgmRefusal, type HouseBooking } from "./containerSeam";
 
 // Test Council S5-03, S5-05, S5-14: the pure rules of the box's seam added in fix step 4.
 
@@ -96,6 +96,52 @@ describe("a change of the seal of a closed export box, before it leaves", () => 
 });
 
 // MJ30-2633: the seal of the close was written onto a shipment on the line that was never in the box.
+// Test run MJ31, fault 8: the number of a closed box was free to anyone, and the void of its close then called the seal gone.
+describe("a change of the number of a closed export box, before it leaves", () => {
+  const box = { direction: "Loading", number: "MSKU1234565", seal: "ZAV-1", closedAt: new Date(), gateOutAt: null };
+
+  it("is a manager's with a reason, and answers the history line that keeps what it was", () => {
+    expect(closedNumberChange(box, "TEMU7150522", false, "typed wrong")).toEqual({ denied: "The container is closed under its seal: only a manager changes its number (with a reason)." });
+    expect(closedNumberChange(box, "TEMU7150522", true, " no ")).toEqual({ refused: expect.stringMatching(/^Say why the container number is changed \(at least 5 characters\)/) });
+    expect(closedNumberChange(box, "TEMU7150522", true, "typed wrong")).toEqual({ label: "Container number changed after the close: TEMU7150522", detail: "was MSKU1234565 · reason: typed wrong" });
+  });
+
+  it("is nothing for the same number written otherwise, before the close, after the gate-out and for an import box", () => {
+    expect(closedNumberChange(box, "msku 123456-5", false, undefined)).toBeNull();
+    expect(closedNumberChange(box, undefined, false, undefined)).toBeNull();
+    expect(closedNumberChange({ ...box, closedAt: null }, "TEMU7150522", false, undefined)).toBeNull();
+    expect(closedNumberChange({ ...box, gateOutAt: new Date() }, "TEMU7150522", false, undefined)).toBeNull();
+    expect(closedNumberChange({ ...box, direction: "Unloading" }, "TEMU7150522", false, undefined)).toBeNull();
+  });
+
+  it("the seal is found under the other number the master job still has it on", () => {
+    const lines = [{ containerNumber: "MSKU1234565", sealNumber: "ZAV-1" }, { containerNumber: "TEMU7150522", sealNumber: "" }];
+    expect(sealUnderOtherNumber(lines, "TEMU7150522", "ZAV-1")).toBe("MSKU1234565");
+    expect(sealUnderOtherNumber(lines, "MSKU1234565", "ZAV-1")).toBeNull();
+    expect(sealUnderOtherNumber(lines, "TEMU7150522", "ZAV-9")).toBeNull();
+  });
+});
+
+// Fault 70: the refusal said the seal on the papers, which is hidden so that nobody copies it.
+it("the customs step refused over another seal does not say the one on the papers", () => {
+  const refusal = customsUnloadRefusal({ direction: "Unloading", seal: "NOVA-8", strippingStartedAt: null }, { how: "officer", sealArrived: "STARA-7" });
+  expect(refusal).toEqual({ refused: "The seal on the door (STARA-7) is not the one on the papers — say what customs said about it" });
+});
+
+// Fault 76: a VGM from a page read before a colleague sent theirs wrote over it.
+describe("a VGM sent from an out-of-date page", () => {
+  const sent = { vgmSentAt: new Date("2026-12-30T09:00:00.000Z"), vgmSentBy: "Jana", vgmSentKg: 4800, tareKg: 3800, dunnageKg: null };
+  it("is refused with what the colleague sent", () => {
+    expect(staleVgmRefusal(sent, "")).toBe("The VGM was sent meanwhile by Jana: 4,800 kg, with tare 3,800 kg and dunnage 0 kg. Yours was not sent — check it against theirs, then send it again if it is right");
+    expect(staleVgmRefusal(sent, "2026-12-30T08:00:00.000Z")).not.toBeNull();
+  });
+  it("goes on over the one the page showed, over none, and from an older page that says nothing", () => {
+    expect(staleVgmRefusal(sent, "2026-12-30T09:00:00.000Z")).toBeNull();
+    expect(staleVgmRefusal({ ...sent, vgmSentAt: null }, "2026-12-30T08:00:00.000Z")).toBeNull();
+    expect(staleVgmRefusal(sent, undefined)).toBeNull();
+  });
+});
+
 describe("a shipment on the master job's line that is not stuffed", () => {
   const known = new Map([
     ["s2", { name: "WCZ2", cancelled: false }],
@@ -115,6 +161,16 @@ describe("a shipment on the master job's line that is not stuffed", () => {
 });
 
 // MJ30-2578: an import box said nothing of a house taken off its master job.
+// Test run MJ31, fault 9: an import box without one of its line's shipments read "Every house is accounted for".
+it("a shipment on an import box's line that is not among its houses is named, but for a cancelled one and one on another line", () => {
+  const known = new Map([
+    ["s2", { name: "WCZ2", cancelled: false }],
+    ["s3", { name: "WCZ3", cancelled: true }],
+  ]);
+  expect(missingFromLine(["s1", "s2", "s3", "s4", "s9"], ["s4"], new Set(["s1"]), known)).toEqual(["WCZ2", "1 shipment with no position in the warehouse"]);
+  expect(missingFromLine(["s1", "s2"], [], new Set(["s1", "s2"]), known)).toEqual([]);
+});
+
 describe("an import house no longer on the master job's line", () => {
   it("is named, and nothing is said without a line to judge by or for a house with no shipment", () => {
     const houses = [{ ref: "WCZ1", shipmentId: "s1" }, { ref: "WCZ2", shipmentId: "s2" }, { ref: "WCZ3", shipmentId: null }];

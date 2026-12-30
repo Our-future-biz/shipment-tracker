@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { DatePicker, Tooltip } from "antd";
 import { ClearOutlined, LoadingOutlined, PlusOutlined } from "@ant-design/icons";
 import dayjs from "dayjs";
 import { AppGrid, type AppGridColumn, type KeptGridView } from "@/components/AppGrid";
+import { StaleNotice } from "@/components/finance/StaleNotice";
+import { LoadFailed } from "@/components/LoadFailed";
 import { TOOLBAR_BUTTON_CLASS } from "@/components/gridFilters";
 import { COLUMN_MAP, DROPDOWN_OPTIONS, joinDateTime } from "@/lib/columnConfig";
 import { SHORT_DATE_FORMATS, formatDate, formatDateTime } from "@/lib/date";
@@ -20,7 +22,7 @@ import { usePeopleNames } from "@/hooks/usePeopleNames";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { PillTabs } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
-import { BTN_PRIMARY, EMPTY, LINK, REF } from "@/styles/ui";
+import { BTN_PRIMARY, EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import { boxText, etdRange, goTo, openParams } from "../_lib/listAddress";
 import { kgFromTons } from "../_lib/mblWeight";
 
@@ -34,6 +36,12 @@ interface MasterJobsListProps {
   masterJobs: MasterJobItem[];
   isLoading: boolean;
   isError: boolean;
+  /** Why they could not be read, in words. */
+  loadError: string | null;
+  /** When the ones shown were read, if they could not be read again since. */
+  staleSince: number | null;
+  isFetching: boolean;
+  onReload: () => void;
   creating: boolean;
   onCreate: () => void;
   /** Holds the list's page, sorting and ticks while a master job is open. */
@@ -240,7 +248,7 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
   ];
 }
 
-export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCreate, gridView }: MasterJobsListProps) {
+export function MasterJobsList({ masterJobs, isLoading, isError, loadError, staleSince, isFetching, onReload, creating, onCreate, gridView }: MasterJobsListProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const get = (key: FilterKey) => searchParams.get(key) ?? "";
@@ -295,16 +303,24 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
   const filtered = !!(urlQuery.trim() || load || etdFrom || etdTo);
 
   // With master jobs there, an empty list is a filtered one (the URL's or the grid's column filters).
-  let emptyText = masterJobs.length > 0 ? "No master jobs match these filters." : "No master jobs yet - create the first one with New Master Job.";
+  let emptyText: ReactNode = masterJobs.length > 0 ? "No master jobs match these filters." : "No master jobs yet - create the first one with New Master Job.";
   // A list that is still being read is not an empty one, and neither is one that could not be read.
   if (isLoading) emptyText = "Loading master jobs…";
-  if (isError) emptyText = "Could not load master jobs.";
+  if (isError && masterJobs.length === 0) emptyText = <LoadFailed what="the master jobs" error={loadError} onRetry={onReload} />;
 
   return (
     // The app's list page, built on its grid (AppGrid), the same as the Shipments grid: the title
     // with the load-type pills, the toolbar card (New Master Job on the left, the search in the
     // middle, the filters, column filters, columns and export on the right), the table with row
     // selection, and the rows-per-page / pagination bar.
+    <>
+    {staleSince !== null && (
+      <div className="mb-4">
+        <StaleNotice since={staleSince} onRetry={onReload} retrying={isFetching} />
+      </div>
+    )}
+    {/* The grid is wider than any paper, which cut it off without a word. */}
+    <p className={`hidden print:block mt-0 mb-3 ${HINT}`}>Only the columns that fit on the page are printed. For all of them use Export.</p>
     <AppGrid<MasterJobItem>
       title="Master Jobs"
       headerExtra={
@@ -363,6 +379,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       allRows={masterJobs}
       rowKey={(m) => m.id}
       loading={isLoading}
+      loadFailed={isError}
       onRowClick={(m) => goTo(openParams(window.location.search, m.id))}
       keptView={gridView}
       storageKey="master-jobs"
@@ -371,5 +388,6 @@ export function MasterJobsList({ masterJobs, isLoading, isError, creating, onCre
       resetKey={searchParams.toString()}
       rememberFilters
     />
+    </>
   );
 }

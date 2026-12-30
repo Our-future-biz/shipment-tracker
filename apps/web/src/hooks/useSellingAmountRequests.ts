@@ -29,8 +29,9 @@ export const useShipmentSellingAmountRequests = (shipmentId: string, enabled: bo
   });
   const done = () => queryClient.invalidateQueries({ queryKey: sellingAmountRequestKeys.all });
   const change = useMutation({
-    mutationFn: ({ sellingId, amount, reason }: { sellingId: string; amount: string; reason?: string }) =>
-      api.invoicing.invoicingSellingAmountChange(shipmentId, sellingId, { amount, reason }),
+    // `was`: the amount the row showed, so one a colleague changed meanwhile is not written over.
+    mutationFn: ({ sellingId, ...change }: { sellingId: string; amount: string; reason?: string; was: { amount: string; currency: string } }) =>
+      api.invoicing.invoicingSellingAmountChange(shipmentId, sellingId, change),
     onSettled: done,
   });
   const askRemoval = useMutation({

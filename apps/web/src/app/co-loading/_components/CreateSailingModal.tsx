@@ -13,7 +13,8 @@ import { businessToday } from "@/lib/date";
 import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
 import { isEdited, startFrom, type Edited } from "../_lib/meanwhile";
-import { sailingFormError, sailingWeek, sameSailingWords, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { halfDayProblem, type HalfDays, sailingFormError, sailingWeek, sameSailingWords, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { SailingDayInput } from "./SailingDayInput";
 
 /** The form: as the sailing is sent, but an emptied Containers field stays empty - never taken as 1 (COL-2480). */
 type Form = Omit<CoLoadingSailingNew, "containerCount"> & { containerCount: number | null };
@@ -62,6 +63,11 @@ export function CreateSailingModal({
   const focus = useFocusOnOpen<InputRef>();
   // Out of range or empty is said under the field and Create waits, as Edit sailing does - never changed to 1 or 20.
   const countProblem = containersProblem(form.containerCount);
+  const [half, setHalf] = useState<HalfDays>({});
+  const cutoffProblem = halfDayProblem(half, form, "cutoffDate");
+  const departureProblem = halfDayProblem(half, form, "departureDate");
+  // A day typed in part is something typed too, though the form does not have it.
+  const typed = isEdited(edited) || !!cutoffProblem || !!departureProblem;
   const [error, setError] = useState<string | null>(null);
   // Each opening starts from the last sailing as it is then (Council Outlay 14, A4). The sailings are read again as it
   // opens: until something is typed, the form follows a sailing a colleague made meanwhile (CO31-0985).
@@ -71,6 +77,7 @@ export function CreateSailingModal({
   const fillIn = () => {
     setEdited(startFrom(start ? { ...EMPTY, ...start.values } : EMPTY));
     setFilled(start);
+    setHalf({});
   };
   useEffect(() => {
     if (open) fillIn();
@@ -78,7 +85,7 @@ export function CreateSailingModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
-    if (open && !saving && !isEdited(edited)) fillIn();
+    if (open && !saving && !typed) fillIn();
     // Only another start sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startKey]);
@@ -99,14 +106,14 @@ export function CreateSailingModal({
     onClose();
   };
   // Closing with something typed asks once, and waits while it saves: a refusal is then still seen here.
-  const ask = useAskToDiscard({ saving, unsaved: isEdited(edited), onClose: close });
+  const ask = useAskToDiscard({ saving, unsaved: typed, onClose: close });
   // One create at a time: a double click must not make the sailing twice (COL-0610). A ref, as `saving` only follows a render later.
   const sending = useRef(false);
   const save = async () => {
     if (saving || sending.current) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
-    if (form.containerCount === null || countProblem) return;
+    if (form.containerCount === null || countProblem || cutoffProblem || departureProblem) return;
     sending.current = true;
     ask.stay();
     try {
@@ -145,7 +152,7 @@ export function CreateSailingModal({
           <Button onClick={ask.close} disabled={saving}>
             {ask.leaving ? "Discard" : "Cancel"}
           </Button>
-          <Button type="primary" loading={saving} disabled={countProblem !== null} onClick={save}>
+          <Button type="primary" loading={saving} disabled={countProblem !== null || cutoffProblem !== null || departureProblem !== null} onClick={save}>
             Create sailing
           </Button>
         </Space>
@@ -249,13 +256,13 @@ export function CreateSailingModal({
           )}
           {field(
             "Cut-off (optional)",
-            <Input type="date" aria-label="Cut-off date" value={form.cutoffDate ?? ""} onChange={(e) => set("cutoffDate", e.target.value || null)} allowClear />,
-            "The day cargo must be in by.",
+            <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day || null)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : "The day cargo must be in by.",
           )}
           {field(
             "Departure date (optional)",
-            <Input type="date" aria-label="Departure date" value={form.departureDate ?? ""} onChange={(e) => set("departureDate", e.target.value || null)} allowClear />,
-            "The day the sailing leaves. Its exchange rates value the box costs.",
+            <SailingDayInput label="Departure date" value={form.departureDate} onChange={(day) => set("departureDate", day || null)} half={!!departureProblem} onHalf={(on) => setHalf((h) => ({ ...h, departureDate: on }))} />,
+            departureProblem ? <span className="text-red-600" role="alert">{departureProblem}</span> : "The day the sailing leaves. Its exchange rates value the box costs.",
           )}
         </div>
         {warnings.map((words) => (

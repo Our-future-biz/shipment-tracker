@@ -57,6 +57,13 @@ export function masterJobMode(freightMode: string | null | undefined, houses: re
   return modes.length === 1 ? modes[0]! : "";
 }
 
+/** The one Trade Direction the shipments that go share (all of them, when every one is cancelled), as masterJobMode reads their mode; "" for none or several. */
+export function housesDirection(houses: readonly { tradeDirection?: string | null; status?: string | null }[]): string {
+  const going = houses.filter((h) => (h.status ?? "").trim() !== CANCELLED_STATUS);
+  const directions = new Set((going.length ? going : houses).map((h) => (h.tradeDirection ?? "").trim()).filter(Boolean));
+  return directions.size === 1 ? [...directions][0]! : "";
+}
+
 /** The distinct freight modes of the shipments that go (not cancelled), as first written ("Sea" and "Sea Freight" are one). */
 export function goingModesOf(houses: readonly { freightMode?: string | null; status?: string | null }[]): string[] {
   const out: string[] = [];

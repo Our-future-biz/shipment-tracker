@@ -5,6 +5,7 @@ import { DEPARTURE_NOT_YET, LINK_AT_ONCE_MAX as SERVER_LINK_MAX, SAILING_CONTAIN
 import { sailingAttention } from "./attention";
 import {
   atdDoneWords,
+  datesBackWords,
   stillToLink,
   arrivalWords,
   quoteBackOf,
@@ -28,6 +29,7 @@ import {
   LINK_AT_ONCE_MAX,
   tooManyWords,
   departureNotYet,
+  halfDayProblem,
   droppedCostsWords,
   sameSailingWords,
   weekMismatchWords,
@@ -54,6 +56,19 @@ const FILLED = {
   hub: "Praha (CZPRG)",
   containerType: "40' HC",
 };
+
+describe("halfDayProblem", () => {
+  const none = { cutoffDate: null, departureDate: "" };
+  it("holds a date typed in part, which reads as none, back from being saved as none (MJ31-3874)", () => {
+    expect(halfDayProblem({ departureDate: true }, none, "departureDate")).toMatch(/not complete/);
+    expect(halfDayProblem({ departureDate: true }, none, "cutoffDate")).toBeNull();
+  });
+  it("lets an empty date and a whole one through, also one the form was given meanwhile", () => {
+    expect(halfDayProblem({}, none, "cutoffDate")).toBeNull();
+    expect(halfDayProblem({ cutoffDate: false }, none, "cutoffDate")).toBeNull();
+    expect(halfDayProblem({ cutoffDate: true }, { cutoffDate: "2027-01-06" }, "cutoffDate")).toBeNull();
+  });
+});
 
 describe("a Co-Loading sailing", () => {
   it("takes the week it sails as the vessel, written in any of the usual ways", () => {
@@ -482,6 +497,17 @@ describe("the way back from a sailing to the quote it was opened from", () => {
     expect(quoteBackOf(q(""))).toBeNull();
     expect(quoteBackOf(q("quote=https://evil.example"))).toBeNull();
     expect(quoteBackOf(q("quote=CZLCL00000299"))).toBeNull();
+  });
+});
+
+// Test run MJ31, fault 95.
+describe("the planned dates a sailing set back got again", () => {
+  const day = (d: string) => d.split("-").reverse().join(".");
+  const left = { departureDate: "2026-12-29", cutoffDate: "2026-12-29" };
+  it("are named, each that moved, and nothing when none did", () => {
+    expect(datesBackWords(left, { departureDate: "2027-01-08", cutoffDate: "2027-01-06" }, day)).toBe(" · departure date back to 08.01.2027, cut-off back to 06.01.2027");
+    expect(datesBackWords(left, { departureDate: null, cutoffDate: "2026-12-29" }, day)).toBe(" · departure date cleared: none was planned");
+    expect(datesBackWords(left, left, day)).toBe("");
   });
 });
 

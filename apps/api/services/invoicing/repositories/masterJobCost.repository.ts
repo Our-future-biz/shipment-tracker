@@ -85,6 +85,13 @@ async function lineWrite(work: (tx: Tx) => Promise<MasterJobCostRecord | null | 
   }
 }
 
+/** The line's columns still as they were read. */
+const stillAs = (asRead: Partial<MasterJobCostRecord>) =>
+  (Object.keys(asRead) as (keyof MasterJobCostRecord)[]).map((k) => {
+    const value = asRead[k];
+    return value == null ? isNull(t[k]) : eq(t[k], value);
+  });
+
 /** The live selling rows a master job's split keeps. */
 const liveSoldAtCostRows = (companyId: string, masterJobId: string) =>
   and(
@@ -178,10 +185,17 @@ class MasterJobCostRepository {
 
   /**
    * Adds a line below `afterId`, the lines under it moving down one - all or nothing, so a copy never lands without
-   * them (fault 121). Null, with nothing written, when that line was deleted meanwhile. `before` runs once the line is
+   * them (fault 121). Null, with nothing written, when that line was deleted meanwhile, or `values.id` is taken. `values`
+   * as a function: worked out from that line as it is stored now (a copy). `before` runs once the line is
    * found, after the master job's lock and before the first row (the one lock order: billingCurrencyLock.repository).
    */
-  async createAfter(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>, afterId: string, before?: BeforeLineWrite): Promise<MasterJobCostRecord | null> {
+  async createAfter(
+    companyId: string,
+    masterJobId: string,
+    values: Partial<NewMasterJobCostRecord> | ((line: MasterJobCostRecord) => Partial<NewMasterJobCostRecord>),
+    afterId: string,
+    before?: BeforeLineWrite,
+  ): Promise<MasterJobCostRecord | null> {
     return lineWrite(async (tx) => {
       await tx.execute(lockMasterJobCosts(masterJobId));
       const lines = await tx
@@ -191,20 +205,26 @@ class MasterJobCostRepository {
         .orderBy(asc(t.sortOrder), asc(t.createdAt));
       const found = lines.findIndex((l) => l.id === afterId);
       if (found < 0) return null;
+      let written = values;
+      if (typeof written === "function") {
+        const [line] = await tx.select().from(t).where(lineOf(afterId, companyId, masterJobId)).limit(1);
+        if (!line) return null;
+        written = written(line);
+      }
       await before?.(tx);
       const place = found + 1;
       for (const [i, l] of lines.entries()) {
         const sortOrder = i < place ? i : i + 1;
         if (l.sortOrder !== sortOrder) await tx.update(t).set({ sortOrder }).where(lineOf(l.id, companyId, masterJobId));
       }
-      const [row] = await tx.insert(t).values({ ...values, sortOrder: place, companyId, masterJobId }).returning();
-      return row!;
+      const [row] = await tx.insert(t).values({ ...written, sortOrder: place, companyId, masterJobId }).onConflictDoNothing({ target: t.id }).returning();
+      return row;
     });
   }
 
-  /** A new line at the end; `before` runs first in its transaction. */
-  async create(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>, before?: BeforeLineWrite): Promise<MasterJobCostRecord> {
-    const row = await lineWrite(async (tx) => {
+  /** A new line at the end; `before` runs first in its transaction. Null, with nothing written, when `values.id` is taken. */
+  async create(companyId: string, masterJobId: string, values: Partial<NewMasterJobCostRecord>, before?: BeforeLineWrite): Promise<MasterJobCostRecord | null> {
+    return lineWrite(async (tx) => {
       await before?.(tx);
       const [{ next }] = await tx
         .select({ next: sql<number>`coalesce(max(${t.sortOrder}), -1)::int + 1` })
@@ -213,10 +233,16 @@ class MasterJobCostRepository {
       const [made] = await tx
         .insert(t)
         .values({ sortOrder: next ?? 0, ...values, companyId, masterJobId })
+        .onConflictDoNothing({ target: t.id })
         .returning();
       return made;
     });
-    return row!;
+  }
+
+  /** The master job's line with the id a page gave it when it added it (add), one deleted since too. */
+  async addedLine(id: string, companyId: string, masterJobId: string): Promise<MasterJobCostRecord | null> {
+    const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.companyId, companyId), eq(t.masterJobId, masterJobId))).limit(1);
+    return row ?? null;
   }
 
   async get(id: string, companyId: string, masterJobId: string): Promise<MasterJobCostRecord | null> {
@@ -236,20 +262,16 @@ class MasterJobCostRepository {
     asRead: Partial<MasterJobCostRecord> = {},
     before?: BeforeLineWrite,
   ): Promise<MasterJobCostRecord | null> {
-    const unchanged = (Object.keys(asRead) as (keyof MasterJobCostRecord)[]).map((k) => {
-      const value = asRead[k];
-      return value == null ? isNull(t[k]) : eq(t[k], value);
-    });
     return lineWrite(async (tx) => {
       await before?.(tx);
-      const [row] = await tx.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(id, companyId, masterJobId), ...unchanged)).returning();
+      const [row] = await tx.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(id, companyId, masterJobId), ...stillAs(asRead))).returning();
       return row;
     });
   }
 
-  async softDelete(id: string, companyId: string, masterJobId: string): Promise<boolean> {
-    const rows = await db.update(t).set({ deletedAt: new Date(), updatedAt: new Date() }).where(lineOf(id, companyId, masterJobId)).returning({ id: t.id });
-    return rows.length > 0;
+  /** Deletes a line, judged on `asRead` and with `before` in its transaction as update does; false when nothing was deleted. */
+  async softDelete(id: string, companyId: string, masterJobId: string, asRead: Partial<MasterJobCostRecord> = {}, before?: BeforeLineWrite): Promise<boolean> {
+    return (await this.update(id, companyId, masterJobId, { deletedAt: new Date() }, asRead, before)) !== null;
   }
 
   /**

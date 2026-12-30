@@ -3,7 +3,7 @@
 import { Fragment, createContext, useContext, useRef, useState } from "react";
 import { Select, Tooltip } from "antd";
 import { SyncOutlined } from "@ant-design/icons";
-import { EditableCell, FreightModeContext, useCellKeys } from "@/app/shipments/[jobNumber]/_components/EditableCell";
+import { EditableCell, FreightModeContext, ListKeys, useCellKeys } from "@/app/shipments/[jobNumber]/_components/EditableCell";
 import { CARD, CARD_BODY, COLS2, LABEL, REF_KEYS, REF_VALUE, ROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { CardFieldTools, type CardField } from "@/app/shipments/[jobNumber]/_components/CardFieldTools";
 import { useCardFields } from "@/app/shipments/[jobNumber]/useCardFields";
@@ -23,8 +23,8 @@ import { DEPARTMENT_FIELDS } from "@/lib/shipmentEditRule";
 /** `saw`: the value the field was opened on, which the save is held to. */
 export type MasterJobCommit = (fieldKey: string, value: string, links?: unknown, saw?: string) => void;
 
-/** Why the fields copied onto the linked shipments are closed to this user, "" when they are not. */
-export const SyncedLockContext = createContext("");
+/** Why a field copied onto the linked shipments is closed to this user, "" when it is not (fieldSave syncedLock). */
+export const SyncedLockContext = createContext<(fieldKey: string) => string>(() => "");
 
 /** A field's conditional-format colours (the Shipments list's rules), as Shipment Details colours its rows. */
 export type StyleFor = (fieldKey: string, value?: string | null) => React.CSSProperties | undefined;
@@ -143,11 +143,14 @@ export function Label({ label, synced }: { label: string; synced?: boolean }) {
   );
 }
 
+/** The longest text the server keeps in a master job's field (its lib/masterJobFields). */
+const textMax = (fieldKey: string): number => (fieldKey === "masterBolNumber" ? 100 : 500);
+
 export function FieldRow({ label, fieldKey, value, onCommit, synced, id, styleFor, lockedReason, clearable, searchable }: FieldRowProps) {
   // The server refuses a copied field that would change a shipment the user may not change; the departments' own
   // fields are open to everyone there too (lib/shipmentEditRule).
   const syncedLock = useContext(SyncedLockContext);
-  const locked = lockedReason || (synced && !DEPARTMENT_FIELDS.has(fieldKey) ? syncedLock : "") || undefined;
+  const locked = lockedReason || (synced && !DEPARTMENT_FIELDS.has(fieldKey) ? syncedLock(fieldKey) : "") || undefined;
   return (
     <div id={id} data-jump={id ? "row" : undefined} className={`${ROW} scroll-mt-24`}>
       <Label label={label} synced={synced} />
@@ -157,6 +160,7 @@ export function FieldRow({ label, fieldKey, value, onCommit, synced, id, styleFo
         lockedReason={locked}
         clearable={clearable}
         searchable={searchable}
+        maxLength={textMax(fieldKey)}
         fieldKey={fieldKey}
         value={value}
         onCommit={onCommit}
@@ -204,19 +208,16 @@ export function IncotermRow({ label, fieldKey, value, onCommit }: FieldRowProps)
     leaving();
     setEditing(false);
   };
+  const pick = (next: string) => {
+    const saw = openedOn.current;
+    stopEditing();
+    if (next !== saw) onCommit(fieldKey, next, undefined, saw);
+  };
   return (
     <div className={ROW}>
       <span className={LABEL}>{label}</span>
       {editing ? (
-        <div
-          className="flex-1 min-w-0"
-          // Esc closes the field, not also the window it is in (Show all).
-          onKeyDownCapture={(e) => {
-            if (e.key !== "Escape") return;
-            e.stopPropagation();
-            stopEditing();
-          }}
-        >
+        <ListKeys className="flex-1 min-w-0" onEsc={stopEditing} onClear={code ? () => pick("") : undefined}>
           <Select
             size="small"
             autoFocus
@@ -226,18 +227,14 @@ export function IncotermRow({ label, fieldKey, value, onCommit }: FieldRowProps)
             className="w-full min-w-[220px]"
             defaultValue={code || undefined}
             options={options}
-            onChange={(v) => {
-              const saw = openedOn.current;
-              stopEditing();
-              if ((v ?? "") !== saw) onCommit(fieldKey, v ?? "", undefined, saw);
-            }}
+            onChange={(v) => pick(v ?? "")}
             // Closed by its arrow with nothing picked, it keeps the focus: back to the value, as Esc.
             onOpenChange={(open) => {
               if (!open) stopEditing();
             }}
             onBlur={() => setEditing(false)}
           />
-        </div>
+        </ListKeys>
       ) : (
         <span
           className={`flex-1 min-w-0 cursor-pointer rounded px-1 -mx-1 hover:bg-slate-100 transition-colors block text-slate-900 ${focusClass}`}

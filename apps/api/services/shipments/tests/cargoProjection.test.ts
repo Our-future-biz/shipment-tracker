@@ -11,6 +11,7 @@ import {
   invoiceValueByCurrency,
   isValidContainerNumber,
   matchContainerRows,
+  renumberedContainers,
   normalizeContainerNumber,
   num,
   projectCargo,
@@ -144,7 +145,9 @@ describe("projectCargo", () => {
     expect(p.totalGrossWeightKg).toBe("1,353");
     expect(p.totalVolumeM3).toBe("25.5");
     expect(p.totalTeu).toBe("5");
-    expect(p.containerTypeSummary).toBe("2× 40' HC, 1× 20' GP");
+    // The dry box saved before it was named DC counts as one of today's (MJ31-1239).
+    expect(p.containerTypeSummary).toBe("2× 40' HC, 1× 20' DC");
+    expect(projectCargo([container({ type: "20' GP" }), container({ type: "20' DC" })], [], []).containerTypeSummary).toBe("2× 20' DC");
     // items before containers, unique values only
     expect(p.typeOfPackages).toBe("Pallet(s), Cartons");
   });
@@ -218,6 +221,26 @@ describe("which container row a line updates", () => {
   it("lets a row or a client-made id be claimed once: a repeated id counts as no id", () => {
     expect(ids([container({ id: A }), container({ id: A }), container({ id: A })])).toEqual([{ id: A }, { id: B }, { id: null }]);
     expect(matchContainerRows([], [container({ id: N }), container({ id: N })]).map((m) => m.insertId)).toEqual([N, undefined]);
+  });
+});
+
+// Fault 86 of MJ31: "Discharged" kept the old number, so the corrected container's free time stopped counting.
+describe("the container numbers a write corrects", () => {
+  const A = "0b8e1d2c-0000-4000-8000-00000000000a";
+  const B = "0b8e1d2c-0000-4000-8000-00000000000b";
+  const N = "0b8e1d2c-0000-4000-8000-00000000000c";
+  const stored = [{ id: A, containerNumber: "TESU1717225" }, { id: B, containerNumber: "MSKU1234565" }];
+  const changes = (lines: ContainerLine[]) => [...renumberedContainers(stored, lines)];
+
+  it("are those of rows that stay, however they are spaced", () => {
+    expect(changes([container({ id: A, containerNumber: "TESU 171733-3" }), container({ id: B, containerNumber: "MSKU 123456-5" })])).toEqual([["TESU1717225", "TESU1717333"]]);
+    expect(changes([container({ id: B, containerNumber: "MSKU1234565" })])).toEqual([]);
+  });
+
+  it("are both of two swapped ones, and none for a number cleared or typed on another row", () => {
+    expect(changes([container({ id: A, containerNumber: "MSKU1234565" }), container({ id: B, containerNumber: "TESU1717225" })])).toEqual([["TESU1717225", "MSKU1234565"], ["MSKU1234565", "TESU1717225"]]);
+    expect(changes([container({ id: A, containerNumber: "" }), container({ id: B, containerNumber: "MSKU1234565" })])).toEqual([]);
+    expect(changes([container({ id: A, containerNumber: "TESU1717333" }), container({ id: B, containerNumber: "MSKU1234565" }), container({ id: N, containerNumber: "TESU1717225" })])).toEqual([]);
   });
 });
 

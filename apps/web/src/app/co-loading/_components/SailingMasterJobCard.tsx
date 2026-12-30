@@ -84,7 +84,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
     setConfirmingShort(false);
     try {
       const picked = { shipmentIds: ticked, ...(shortShippedConfirmed ? { shortShippedConfirmed } : {}) };
-      await (picking === "create" ? create : putOn).mutateAsync(picked);
+      await (picking === "create" ? create.mutateAsync(picked) : putOn.mutateAsync({ ...picked, masterJobId: masterJob?.id }));
       message.success(picking === "create" ? `Master Job created with ${many(ticked.length)}` : `${many(ticked.length)} put on ${masterJob?.mczNumber ?? "the Master Job"}`);
       setPicking(null);
     } catch (err) {
@@ -186,7 +186,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
               </Button>
             )}
             <span className="flex-1" />
-            <Popconfirm title="Unlink the Master Job from this sailing?" description="The Master Job and the shipments on it stay as they are." okText="Unlink" cancelText="Keep it" onConfirm={() => void run(() => unlink.mutateAsync(), `${masterJob.mczNumber} unlinked from ${sailingName}`)}>
+            <Popconfirm title="Unlink the Master Job from this sailing?" description="The Master Job and the shipments on it stay as they are." okText="Unlink" cancelText="Keep it" onConfirm={() => void run(() => unlink.mutateAsync(masterJob.id), `${masterJob.mczNumber} unlinked from ${sailingName}`)}>
               <Button size="small" disabled={closed || busy} title={closed ? closedHint : undefined}>
                 Unlink
               </Button>
@@ -268,7 +268,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
         onClose={() => setConfirmingShort(false)}
         onConfirm={() => void submitPicked(true)}
         title={`Put ${short.map((s) => s.jobNumber).join(", ")} on this Master Job?`}
-        description={`${short.length === 1 ? "It is" : "They are"} marked Short-shipped: not in this sailing's box. ${short.length === 1 ? "It keeps its" : "They keep their"} own vessel, voyage, ATD and ATA, but ${short.length === 1 ? "takes" : "take"} the Master B/L and the planned dates, and ${short.length === 1 ? "shares" : "share"} its costs.`}
+        description={`${short.length === 1 ? "It is" : "They are"} marked Short-shipped: not in this sailing's box. ${short.length === 1 ? "It keeps its" : "They keep their"} own vessel, voyage, departure and arrival dates, but ${short.length === 1 ? "takes" : "take"} the Master B/L and ${short.length === 1 ? "shares" : "share"} its costs.`}
         confirmLabel="Put on anyway"
       />
       <SailingMasterJobFactsModal open={updating} onClose={() => setUpdating(false)} sailingName={sailingName} sailingMasterJob={sailingMasterJob} />

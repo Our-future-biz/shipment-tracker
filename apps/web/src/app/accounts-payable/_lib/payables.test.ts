@@ -35,6 +35,7 @@ import {
   reasonOk,
   rowMarks,
   statusChip,
+  supplierGoneText,
   supplierOptions,
   payableTileHints,
   tabCount,
@@ -266,6 +267,15 @@ describe("filters", () => {
     expect(matchesFilters(left, { ...f, search: "CZLCL00000095" })).toBe(true);
   });
 
+  it("finds a master job's expected cost by its shipments' numbers too (fault 58)", () => {
+    const onMaster = expected({ shipmentId: "", masterJobId: "mj-1", jobNumber: "MCZ00000188", customer: "", masterShipmentJobs: ["CZLCL00000094", "CZLCL00000095"] });
+    expect(expectedMatches(onMaster, { ...f, search: "CZLCL00000095" })).toBe(true);
+    expect(expectedMatches(onMaster, { ...f, search: "mcz00000188" })).toBe(true);
+    expect(expectedMatches(onMaster, { ...f, search: "CZLCL00000096" })).toBe(false);
+    // An older server does not send them.
+    expect(expectedMatches(expected(), { ...f, search: "CZFCL00000047" })).toBe(true);
+  });
+
   it("keeps only my jobs, leaving haulier invoices out (they name no Person in Charge here)", () => {
     expect(matchesFilters(apRow(invoice({ mine: true })), { ...f, onlyMine: true })).toBe(true);
     expect(matchesFilters(apRow(invoice()), { ...f, onlyMine: true })).toBe(false);
@@ -386,7 +396,10 @@ describe("actions", () => {
     const foreign = invoice({ marks: ["vat_unreliable"] });
     expect(actionsFor(foreign, true).approve.blocked).toBe("");
     expect(rowMarks(foreign)[0]).toMatchObject({ label: "Unreliable VAT payer", tone: "amber" });
-    expect(actionsFor(invoice({ supplierGone: true }), true).approve.blocked).toMatch(/no longer in|deleted from/);
+    expect(actionsFor(invoice({ supplierGone: true }), true).approve.blocked).toMatch(/deleted from .*: link the invoice to another company first$/);
+    // Approved (its payment taken back): greyed too, and it says how it can be linked again (fault 57).
+    expect(actionsFor(invoice({ status: "approved", supplierGone: true }), true).markPaid.blocked).toMatch(/deleted from .*: take back the approval, then link the invoice to another company$/);
+    expect(supplierGoneText(invoice({ status: "approved", paidOn: "2026-11-10" }))).toBe("The supplier was deleted from the Customer Database");
   });
 
   it("greys Approve on an invoice the manager entered while another manager can approve it (four eyes, A8)", () => {

@@ -43,14 +43,14 @@ describe("the list of master jobs", () => {
         [
           "m2",
           [
-            { loadType: "Consolidation", freightMode: "Sea Freight", status: "Booked", shipments: 3 },
-            { loadType: "Consolidation", freightMode: "Sea Freight", status: "Arrived", shipments: 2 },
+            { loadType: "Consolidation", freightMode: "Sea Freight", tradeDirection: "Domestic", status: "Booked", shipments: 3 },
+            { loadType: "Consolidation", freightMode: "Sea Freight", tradeDirection: "Domestic", status: "Arrived", shipments: 2 },
           ],
         ],
       ]),
     );
     const [two, one] = await masterJobService.list(COMPANY);
-    expect(two).toMatchObject({ shipmentCount: 5, houseLoadTypes: ["Consolidation"], houseFreightMode: "Sea Freight" });
-    expect(one).toMatchObject({ shipmentCount: 0, houseLoadTypes: [], houseFreightMode: "" });
+    expect(two).toMatchObject({ shipmentCount: 5, houseLoadTypes: ["Consolidation"], houseFreightMode: "Sea Freight", houseTradeDirection: "Domestic" });
+    expect(one).toMatchObject({ shipmentCount: 0, houseLoadTypes: [], houseFreightMode: "", houseTradeDirection: "" });
   });
 });

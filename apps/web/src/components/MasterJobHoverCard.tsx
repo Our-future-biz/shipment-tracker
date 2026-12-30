@@ -5,8 +5,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { Spin } from "antd";
 import { useMasterJobShipments } from "@/hooks/useMasterJobs";
+import { isCancelled } from "@/lib/enums";
 import { HINT, LINK, REF } from "@/styles/ui";
 import { HoverCard } from "./HoverCard";
+import { Pill } from "./Pill";
 
 // Longer than the other cards: a list across the Master job column should not open in passing.
 const HOVER_DELAY_S = 1;
@@ -23,6 +25,9 @@ export function MasterJobHoverCard({ masterJobId, mczNumber, children }: MasterJ
   const [open, setOpen] = useState(false);
   const { shipments, isLoading, isError } = useMasterJobShipments(masterJobId, open);
 
+  // Cancelled ones are listed but not counted, as on the master job.
+  const counted = shipments.filter((s) => !isCancelled(s.status)).length;
+
   const content = (
     // As wide as its content, between 280 and 480px.
     <div className="w-max min-w-[280px] max-w-[480px]">
@@ -30,7 +35,7 @@ export function MasterJobHoverCard({ masterJobId, mczNumber, children }: MasterJ
         <span className={`${REF} text-[13px] font-bold text-slate-900`}>{mczNumber}</span>
         {!isLoading && !isError && (
           <span className={HINT}>
-            {shipments.length} shipment{shipments.length === 1 ? "" : "s"}
+            {counted} shipment{counted === 1 ? "" : "s"}
           </span>
         )}
       </div>
@@ -48,6 +53,11 @@ export function MasterJobHoverCard({ masterJobId, mczNumber, children }: MasterJ
                 {s.jobNumber}
               </Link>
               <span className="min-w-0 truncate text-slate-500">{s.customer}</span>
+              {isCancelled(s.status) && (
+                <span className="ml-auto shrink-0">
+                  <Pill tone="slate">Cancelled</Pill>
+                </span>
+              )}
             </li>
           ))}
         </ul>

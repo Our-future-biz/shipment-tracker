@@ -853,6 +853,32 @@ describe("issue", () => {
     expect(clients.invoiceCreate).not.toHaveBeenCalled();
   });
 
+  describe("the job's tax date changed while the invoice was being issued (fault 99)", () => {
+    /** Shipments answers the job as it was when the invoice was prepared, then as it is under the lock. */
+    const changedTo = (over: Record<string, unknown>) => {
+      repo.invoicedSellingRowIds.mockResolvedValue(new Set());
+      clients.shipmentGet.mockResolvedValueOnce({ shipment }).mockResolvedValueOnce({ shipment: { ...shipment, ...over } });
+      const issue = repo.issue.getMockImplementation()!;
+      repo.issue.mockImplementation(async (...args: unknown[]) => {
+        await (args[3] as { beforeInsert?: (tx: unknown) => Promise<void> } | undefined)?.beforeInsert?.({ tx: true });
+        return issue(...args);
+      });
+    };
+
+    it("is refused with the day it has now: the old one would be on the invoice for good", async () => {
+      changedTo({ actualArrival: "2026-10-12" });
+      await expect(invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, {})).rejects.toThrow("The job's tax date was changed meanwhile: it is 12.10.2026 now, not 14.10.2026, so nothing was issued");
+      expect(clients.invoiceCreate).not.toHaveBeenCalled();
+    });
+
+    it("is issued with a tax date picked by hand all the same, but not once the trade direction is another one", async () => {
+      changedTo({ actualArrival: "2026-10-12" });
+      await expect(invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { duzp: "2026-10-13" })).resolves.toBeDefined();
+      changedTo({ tradeDirection: "Export" });
+      await expect(invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { duzp: "2026-10-13" })).rejects.toThrow(/trade direction was changed meanwhile: it is Export now/);
+    });
+  });
+
   it("still issues when the PDF cannot be stored", async () => {
     bucket.upload.mockRejectedValue(new Error("storage down"));
     const inv = await invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, {});

@@ -21,6 +21,15 @@ describe("the master job header", () => {
     }
   });
 
+  // MJ31 fault 22: its shipments, being Domestic, have the sea names whatever their Freight Mode.
+  it("names a Domestic air master job as its shipments are", () => {
+    for (const mj of [{ freightMode: "Air Freight", tradeDirection: "Domestic" }, { freightMode: "Air Freight", tradeDirection: "", houseTradeDirection: "Domestic" }]) {
+      const html = facts(mj);
+      for (const word of ["Master BoL Number", "Shipping line / Coloader", "Port of Loading", "Port of Discharge"]) expect(html).toContain(word);
+      expect(html).not.toContain("MAWB");
+    }
+  });
+
   it("counts the linked shipments without the cancelled ones", () => {
     const houses = (statuses: string[]) =>
       renderToStaticMarkup(

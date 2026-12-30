@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kindShipments, masterJobModeOf } from "./masterJobWords";
+import { kindShipments, masterJobModeOf, masterJobNamesOf } from "./masterJobWords";
 
 describe("a master job's words (n31)", () => {
   it('names shipments of a Load Type without "Shipment shipments"', () => {
@@ -13,5 +13,11 @@ describe("a master job's words (n31)", () => {
     expect(masterJobModeOf({ freightMode: " ", houseFreightMode: "Air Freight" })).toBe("Air Freight");
     expect(masterJobModeOf({ freightMode: "", houseFreightMode: "" })).toBe("");
     expect(masterJobModeOf({})).toBe("");
+  });
+
+  it("is named by its mode and Trade Direction, each its own, else its shipments'", () => {
+    expect(masterJobNamesOf({ freightMode: "Air Freight", tradeDirection: " ", houseTradeDirection: "Domestic" })).toEqual({ freightMode: "Air Freight", tradeDirection: "Domestic" });
+    expect(masterJobNamesOf({ houseFreightMode: "Air Freight", tradeDirection: "Import", houseTradeDirection: "Domestic" })).toEqual({ freightMode: "Air Freight", tradeDirection: "Import" });
+    expect(masterJobNamesOf({})).toEqual({ freightMode: "", tradeDirection: "" });
   });
 });

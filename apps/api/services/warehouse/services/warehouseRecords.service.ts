@@ -19,7 +19,7 @@ import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { containerService, houseRaceError } from "./container.service";
 import { deliverDue } from "./shipmentOutbox.service";
 import { isManager, userName } from "./users";
-import { closedSealChange, directionChangeRefusal, papersSealChange, staleSealRefusal } from "./containerSeam";
+import { closedNumberChange, closedSealChange, directionChangeRefusal, papersSealChange, staleSealRefusal } from "./containerSeam";
 import { sql } from "drizzle-orm";
 import { warehouseContainerTable } from "../schemas/warehouseRecords.schema";
 import type { GateEvent } from "../schemas/gateMovement.schema";
@@ -106,8 +106,8 @@ function containerFields(input: WarehouseContainerInput) {
   if (input.direction !== undefined && !["Loading", "Unloading"].includes(input.direction)) {
     throw APIError.invalidArgument("Direction must be Loading or Unloading");
   }
-  // (`sealChangeReason` is a word for the history and `expectedSeal` what the form was opened with, not fields of the container: Test Council S5-03.)
-  const { sealChangeReason: _sealChangeReason, expectedSeal: _expectedSeal, ...columns } = input;
+  // (The reasons are words for the history and `expectedSeal` what the form was opened with, not fields of the container: Test Council S5-03.)
+  const { sealChangeReason: _sealChangeReason, numberChangeReason: _numberChangeReason, expectedSeal: _expectedSeal, ...columns } = input;
   const out: WarehouseContainerInput = { ...columns, ...(input.number !== undefined ? { number: input.number.trim().toUpperCase() } : {}) };
   for (const key of ["seal", "bookingNumber", "mblNumber", "vessel", "voyage", "plate"] as const) if (out[key] !== undefined) out[key] = out[key]!.trim();
   return out;
@@ -325,6 +325,11 @@ class WarehouseRecordsService {
             evidence.push({ kind: "containerEvidenceChanged", label: `${label} corrected after the gate-out: ${next || "cleared"}`, at: new Date().toISOString(), by, detail: `was ${stored[key] || "—"}` });
           }
         }
+        // The number of a closed export box still here: a manager's, with a reason, logged, as its seal below.
+        const numberChange = closedNumberChange(stored, fields.number, isManager(role), input.numberChangeReason);
+        if (numberChange && "denied" in numberChange) throw APIError.permissionDenied(numberChange.denied);
+        if (numberChange && "refused" in numberChange) throw APIError.invalidArgument(numberChange.refused);
+        if (numberChange) evidence.push({ kind: "closedNumberChanged", label: numberChange.label, at: new Date().toISOString(), by, detail: numberChange.detail });
         // The seal on the papers of an import box is what the door seal is checked against before stripping (C7).
         // Once the box is gated in, or its customs step is recorded, only a manager changes it, with a reason, and
         // the history keeps what it was (Test Council S5-03: a clerk "corrected" it to the seal on the door, and

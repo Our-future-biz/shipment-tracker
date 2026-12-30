@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import type { Tone } from "../gate-log/_lib/gate";
 import { normalizeContainerNumber } from "@/lib/container";
+import { directionKnown } from "./containerSeam";
 import { formatNumber } from "@/lib/number";
 
 // One container, many positions (houses): what the container screens work out on the phone or
@@ -173,6 +174,38 @@ export function liveSailingFacts(
   };
 }
 
+/** A value the container was made with that its Master Job has otherwise by now: what each of them says. */
+export interface MasterJobChange {
+  key: "dischargePort" | "carrier" | "direction";
+  label: string;
+  masterJob: string;
+  here: string;
+}
+
+/**
+ * Where the Port of Discharge, the carrier or the direction of a container made from a Master Job is not what the Master
+ * Job says now (owner's decision, 30 Dec 2026): it keeps its own until somebody corrects it here, so it is only said.
+ * Nothing for a value the Master Job does not have, for a box that has gone out, or while the Master Job cannot be read.
+ */
+export function masterJobChanges(
+  c: Pick<Container, "carrier" | "dischargePort" | "direction" | "gateOutAt"> & { fromMasterJob?: { now?: { pod?: string; shippingLine?: string; tradeDirection?: string } | null } | null },
+): MasterJobChange[] {
+  const now = c.fromMasterJob?.now;
+  if (!now || c.gateOutAt) return [];
+  const trade = (now.tradeDirection ?? "").trim();
+  const texts = [
+    { key: "dischargePort", label: "Port of Discharge", masterJob: (now.pod ?? "").trim(), here: c.dischargePort.trim() },
+    { key: "carrier", label: "Carrier", masterJob: (now.shippingLine ?? "").trim(), here: c.carrier.trim() },
+  ] as const;
+  const changed: MasterJobChange[] = texts.filter((t) => t.masterJob && t.masterJob.toUpperCase() !== t.here.toUpperCase());
+  const kind = containerKind(c.direction);
+  if (directionKnown(trade) && (/export/i.test(trade) ? "export" : "import") !== kind) changed.push({ key: "direction", label: "Trade Direction", masterJob: trade, here: KIND_LABEL[kind] });
+  return changed;
+}
+
+/** The changes in one line: "Port of Discharge HAMBURG (here ROTTERDAM), Carrier MSC (here none)". */
+export const masterJobChangesText = (changes: readonly MasterJobChange[]): string => changes.map((ch) => `${ch.label} ${ch.masterJob} (here ${ch.here || "none"})`).join(", ");
+
 /** The houses a container is said to hold: a cancelled shipment's is not counted, unless its cargo is in it (stuffed) or came out of it (tallied) - as the server's totals. */
 export const countedHouses = <H extends { cancelled?: boolean; stuffedAt: string | null; tallyOutcome: string; tallyPieces: number | null }>(houses: readonly H[]): H[] =>
   houses.filter((h) => !h.cancelled || !!h.stuffedAt || tallyReceives(h.tallyOutcome, h.tallyPieces));
@@ -328,6 +361,21 @@ export function tickNewMatches(picked: readonly string[], seen: readonly string[
   if (!fresh.length) return null;
   return { picked: [...picked, ...fresh.filter((id) => !picked.includes(id))], seen: [...seen, ...fresh] };
 }
+
+/** Whether the positions to pick from are not known yet: that none is found among them (`none`) is then no "nothing to add". */
+export const positionsUnknown = (read: { unread: string | null; isFetching: boolean }, none: boolean): boolean => none && (read.unread !== null || read.isFetching);
+
+/** How the matching positions stand in the list ("" for none): said as ticked only those that are - one taken out of the plan or unticked is not. */
+export function matchingText(matching: readonly string[], picked: readonly string[]): string {
+  if (!matching.length) return "";
+  const ticked = matching.filter((id) => picked.includes(id)).length;
+  const first = `${matching.length} on the master job's line or booked under this container number come${matching.length === 1 ? "s" : ""} first`;
+  if (ticked === matching.length) return `${first} and ${ticked === 1 ? "is" : "are"} ticked.`;
+  return ticked ? `${first}; ${ticked} of them ${ticked === 1 ? "is" : "are"} ticked.` : `${first}, not ticked.`;
+}
+
+/** "1 day on the yard" */
+export const yardDays = (days: number): string => `${days} day${days === 1 ? "" : "s"} on the yard`;
 
 /** What names a position in the picker beside its warehouse ref: job number and House B/L, when it has them. */
 export const housePapers = (m: { jobNumber?: string | null; hblNumber?: string | null }): string =>

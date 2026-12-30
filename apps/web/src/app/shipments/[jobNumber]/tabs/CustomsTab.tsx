@@ -619,7 +619,7 @@ export function CustomsTab({
           without the booking confirmation and the CMR / POD, which customs does not need. */}
       {section === "documents" && (
         <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`}>
-          <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} wanted={requiredDocumentTypes(shipment)} leaveOut={NOT_FOR_CUSTOMS} />
+          <RequiredMilestones byType={receivedByType} loading={documentsLoading || documentsFailed} wanted={requiredDocumentTypes(shipment, receivedByType)} leaveOut={NOT_FOR_CUSTOMS} />
         </section>
       )}
       {section !== "details" && tabGroups.map((group, index) => {

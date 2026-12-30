@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoryCounts, categoryOf, historyDays, isCurrentStamp, voidNoticeTitle } from "./history";
+import { categoryCounts, categoryOf, historyDays, isCurrentStamp, voidNoticeTitle, voidNoticeType } from "./history";
 
 const ev = (kind: string, at: string, label = kind) => ({ kind, label, at, by: "Eva" });
 
@@ -75,6 +75,12 @@ describe("the notice of a void", () => {
   });
   it("names the master job when the seal of a voided close stayed on it", () => {
     expect(voidNoticeTitle("The seal S1 was not taken off the master job: the master job could not be reached — clear it on the master job's container line by hand.", true)).toBe("Master job's seal may need correcting");
+  });
+  it("only tells what became of the seal when nothing is left to do", () => {
+    const done = "Seal S1 taken off master job MCZ1: O1, there before the close, is back.";
+    expect([voidNoticeTitle(done, true), voidNoticeType(done)]).toEqual(["Seal on the master job", "info"]);
+    expect(voidNoticeType("The seal S1 was not taken off the master job: the master job could not be reached — clear it on the master job's container line by hand.")).toBe("warning");
+    expect(voidNoticeType("The void does not take this back: the release on prepayment recorded from this stamp stays in its history.")).toBe("warning");
   });
   it("files the new history lines under the shipment", () => {
     for (const kind of ["shipmentDayTakeBack", "shipmentDayKept", "shipmentOwnerChanged"]) expect(categoryOf(kind)).toBe("shipment");

@@ -1225,6 +1225,8 @@ export function ShipmentDetailContent() {
   const { updateField, updateShipment, deleteShipment, unlinkMasterJob } = useShipmentMutations();
   const [assignOpen, setAssignOpen] = useState(false);
   const [unlinkOpen, setUnlinkOpen] = useState(false);
+  // The master job the remove question names, as the card showed it when it was asked.
+  const [unlinkFrom, setUnlinkFrom] = useState<Pick<ShipmentItem, "masterJobId" | "masterJobMczNumber">>({ masterJobId: null, masterJobMczNumber: null });
   const [unlinking, setUnlinking] = useState(false);
   const canDelete = useCanDeleteShipments();
   const { user } = useAuth();
@@ -1468,13 +1470,14 @@ export function ShipmentDetailContent() {
   const confirmUnlinkMasterJob = async () => {
     setUnlinking(true);
     try {
-      await unlinkMasterJob(shipment.id);
+      await unlinkMasterJob({ shipmentId: shipment.id, masterJobId: unlinkFrom.masterJobId });
       toast.success("Removed from master job");
-      setUnlinkOpen(false);
     } catch (e) {
       toast.error(`Failed to remove from master job: ${apiErrorMessage(e)}`);
     } finally {
       setUnlinking(false);
+      // Refused too: the card shows by now where the shipment is, and what was asked may no longer stand.
+      setUnlinkOpen(false);
     }
   };
 
@@ -1755,7 +1758,13 @@ export function ShipmentDetailContent() {
                                 <span className={REF}>{shipment.masterJobMczNumber}</span>
                               )}
                               {detailsEditable && (
-                                <button onClick={() => setUnlinkOpen(true)} className="text-[12px] text-slate-500 hover:text-red-600 cursor-pointer bg-transparent border-none p-0">
+                                <button
+                                  onClick={() => {
+                                    setUnlinkFrom(shipment);
+                                    setUnlinkOpen(true);
+                                  }}
+                                  className="text-[12px] text-slate-500 hover:text-red-600 cursor-pointer bg-transparent border-none p-0"
+                                >
                                   remove
                                 </button>
                               )}
@@ -2286,7 +2295,7 @@ export function ShipmentDetailContent() {
         title={
           <>
             Remove <span className={`${REF} font-bold`}>{shipment.jobNumber ?? shipment.id}</span> from master job{" "}
-            <span className={`${REF} font-bold`}>{shipment.masterJobMczNumber}</span>?
+            <span className={`${REF} font-bold`}>{unlinkFrom.masterJobMczNumber}</span>?
           </>
         }
         description={unlinkDescription(shipment.loadType === FULL_LOAD)}

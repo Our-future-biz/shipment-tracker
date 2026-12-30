@@ -61,7 +61,8 @@ function nameBeside(field: string, stored: Record<string, unknown>): string | un
 /**
  * The fields of this write that hold another value than the user saw (`expected`: field to value, ""
  * for an empty one) - none when the write may go. A field the write does not send is not asked about,
- * nor one that holds the value being written already. `shownAs`: how the API shows a stored value where
+ * nor one that holds the value being written already - of a link taken off on both sides, the text beside it says so
+ * (MJ31-0907). `shownAs`: how the API shows a stored value where
  * that differs (an old carrier code's place text).
  */
 export function changedSince(
@@ -74,8 +75,9 @@ export function changedSince(
     if (!(field in written) || !(field in stored)) return [];
     const now = textOf(stored[field]);
     const shown = textOf(shownAs(field, now));
-    if ([now, shown].some((v) => sameValue(field, v, textOf(saw))) || sameValue(field, now, textOf(written[field]))) return [];
     const name = nameBeside(field, stored);
+    const holdsIt = sameValue(field, now, textOf(written[field])) && (!!now || name === undefined || (nameBeside(field, written) ?? name) === name);
+    if ([now, shown].some((v) => sameValue(field, v, textOf(saw))) || holdsIt) return [];
     return [{ field, now: shown, ...(name === undefined ? {} : { name }) }];
   });
 }

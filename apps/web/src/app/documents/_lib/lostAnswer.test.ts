@@ -10,6 +10,7 @@ vi.mock("@/hooks/useFilePreview", () => ({
 vi.mock("@/lib/files", async (original) => ({ ...(await original<object>()), fileToBase64: async (content: string) => content }));
 
 import { APIError, ErrCode } from "@/lib/api";
+import { fileOrFind } from "@/lib/fileOnce";
 import { answerLost, createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "./lostAnswer";
 
 const lost = new TypeError("Failed to fetch");
@@ -94,5 +95,15 @@ describe("fileOnce", () => {
     await expect(fileOnce(doc, { list: async () => lists.shift()!, create: () => Promise.reject(lost) })).resolves.toEqual({ document: filed, already: false });
     await expect(fileOnce(doc, { list: async () => [], create: () => Promise.reject(lost) })).rejects.toThrow("it may still arrive");
     await expect(fileOnce(doc, { list: () => Promise.reject(lost), create: () => Promise.reject(lost) })).rejects.toThrow("it is not known whether it was saved");
+  });
+
+  // MJ31-2735: a file added to a master job by hand, its answer lost.
+  it("by hand is added without looking first, so the same file can be added twice, and is found only when the answer was lost", async () => {
+    const list = vi.fn(async () => [filed]);
+    await expect(fileOrFind(doc, { list, create })).resolves.toBe(made);
+    expect(list).not.toHaveBeenCalled();
+    await expect(fileOrFind(doc, { list, create: () => Promise.reject(lost) })).resolves.toBe(filed);
+    await expect(fileOrFind(doc, { list, create: () => Promise.reject(refused) })).rejects.toBe(refused);
+    await expect(fileOrFind(doc, { list: async () => [], create: () => Promise.reject(lost) })).rejects.toThrow(WriteUnclearError);
   });
 });

@@ -30,7 +30,7 @@ import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftTo
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
-import { splitStandingWarning } from "@/lib/masterJobSplit";
+import { SPLIT_NOT_CHECKED, carriesShare, splitStandingWarning } from "@/lib/masterJobSplit";
 import { useShipmentSellingAmountRequests } from "@/hooks/useSellingAmountRequests";
 import { SoldAtCostAmount, SoldAtCostRemove } from "./SoldAtCostAmount";
 import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
@@ -539,8 +539,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // invoice is credited (the server refuses it too). Selling rows can still come and change: they go
   // on the next invoice, and each shows it is not on an invoice yet, so the change in profit is seen.
   const billed = (invoiceDocs?.invoices ?? []).some(isOpenInvoice);
-  const { standing: splitStanding } = useMasterJobSplitStanding(shipment.masterJobId);
-  const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, splitStanding);
+  const { standing: splitStanding, isError: splitUnread } = useMasterJobSplitStanding(shipment.masterJobId);
+  const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, splitStanding, data && carriesShare(data.costs, shipment.masterJobId));
+  const splitNote = splitUnread ? SPLIT_NOT_CHECKED : splitWarning && `${splitWarning}.`;
   const notInvoiced = (r: SellingRow) => notInvoicedMark(r, invoiceDocs?.invoices ?? []);
   const notInvoicedPill = (r: SellingRow) => {
     const mark = notInvoiced(r);
@@ -916,10 +917,10 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
           description="The rows on the issued invoice and the buying costs stay as they are until the invoice is credited. Selling rows can still be added and changed: they go on the next invoice. A supplier's invoice that comes later can still be booked on its line, here or through Document / Text Reading: fill in its invoice number first, then its real cost on a line that has none yet: its quantity, currency and amount. It can still be put right here until its supplier invoice is approved on Finance → Accounts Payable; then it stays as it is, as the estimate and a real cost from before the billing do. Its payment is noted on Finance → Accounts Payable."
         />
       )}
-      {invoiceDocs && !billed && splitWarning && (
+      {invoiceDocs && !billed && splitNote && (
         <div className={`${WARNING_BANNER} mb-4`}>
           <WarningOutlined className={WARNING_ICON} />
-          <span className={WARNING_TEXT}>{splitWarning}.</span>
+          <span className={WARNING_TEXT}>{splitNote}</span>
         </div>
       )}
       {/* ═══════════ 1. BUYING COSTS ═══════════ */}
@@ -1395,7 +1396,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                             currency={r.currency}
                             cost={soldAtCostOf(r.id)}
                             request={sellingRequests.requests.find((q) => q.sellingCostId === r.id && q.status !== "withdrawn")}
-                            onChange={async (amount, reason) => (await sellingRequests.change.mutateAsync({ sellingId: r.id, amount, reason })).outcome}
+                            onChange={async (amount, reason) => (await sellingRequests.change.mutateAsync({ sellingId: r.id, amount, reason, was: { amount: r.amount || "0", currency: r.currency } })).outcome}
                             onWithdraw={(id) => sellingRequests.withdraw.mutateAsync(id)}
                             onDone={invalidate}
                           />

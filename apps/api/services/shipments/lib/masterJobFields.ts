@@ -76,8 +76,12 @@ export function yearRefusal(label: string, day: string, today: string): string |
   return Math.abs(year - Number(today.slice(0, 4))) > YEAR_SPAN ? `${label}: ${year} is more than ${YEAR_SPAN} years from today` : null;
 }
 
-/** A field's key in words ("supplierPic" is "Supplier Pic"), for a refusal. */
+/** The fields the screen names otherwise than by their key. */
+const LABELS: Record<string, string> = { supplierPic: "Supplier's Contact", shippingLine: "Shipping line / Coloader", pcs: "COLLI", pol: "Port of Loading", pod: "Port of Discharge", hub: "HUB" };
+
+/** A field's name as the screen has it ("bookingNumber" is "Booking Number"), for a refusal. */
 export function wordsOf(key: string): string {
+  if (LABELS[key]) return LABELS[key];
   const spaced = key.replace(/([A-Z])/g, " $1");
   return `${spaced[0]!.toUpperCase()}${spaced.slice(1)}`;
 }

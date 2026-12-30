@@ -1,4 +1,5 @@
 import { zipSync } from "fflate";
+import { isDeliveryDated } from "../../../lib/deliveryDated";
 
 // A master job's downloads of its linked shipments' documents in one ZIP, from its Documents tab:
 // "Download House BLs" (flat, each file named with its shipment's job number) and "Download all
@@ -20,8 +21,9 @@ export interface ShipmentDocsDownload {
 }
 
 /**
- * Each house's Bill of Lading, as filed on a shipment's Documents tab. That type is a Master B/L's too,
- * and a customer or an agent is not to be sent one: it is told apart by isMasterBill and left out.
+ * Each house's Bill of Lading, as filed on a shipment's Documents tab. A Master B/L has a type of its own
+ * ("Master Bill of Lading", owner's decision, 30 Dec 2026), as a customer or an agent is not to be sent one;
+ * one filed as a "Bill of Lading" all the same (as all were before) is told apart by isMasterBill and left out.
  */
 export const HOUSE_BOLS: ShipmentDocsDownload = { types: ["Bill of Lading"], title: "House BLs", layout: "flat", leavesOutMaster: "Master B/L" };
 
@@ -31,16 +33,20 @@ export const HOUSE_BOLS: ShipmentDocsDownload = { types: ["Bill of Lading"], tit
 const HOUSE_AWBS: ShipmentDocsDownload = { ...HOUSE_BOLS, title: "House AWBs", leavesOutMaster: "Master AWB" };
 const HOUSE_CMRS: ShipmentDocsDownload = { types: ["CMR / POD"], title: "CMRs", layout: "flat" };
 
-/** The houses' transport documents for a master job of this freight mode: AWBs by air, CMRs by road, else BLs. */
-export function houseTransportDocs(freightMode: string | null | undefined): ShipmentDocsDownload {
+/**
+ * The houses' transport documents for a master job of this freight mode: AWBs by air, CMRs by road, else BLs. A Domestic
+ * one by air goes by its shipments' words, which name no Air Waybill (owner's decision, 30 Dec 2026): the same files, as House BLs.
+ */
+export function houseTransportDocs(freightMode: string | null | undefined, tradeDirection = ""): ShipmentDocsDownload {
   const mode = (freightMode ?? "").trim();
-  if (/^air/i.test(mode)) return HOUSE_AWBS;
+  if (/^air/i.test(mode)) return isDeliveryDated({ tradeDirection }) ? HOUSE_BOLS : HOUSE_AWBS;
   if (/^road/i.test(mode)) return HOUSE_CMRS;
   return HOUSE_BOLS;
 }
 
 const MASTER_BILL = /(^|[^a-z0-9])m(bl|bol|awb)([^a-z]|$)|master[^a-z0-9]{0,3}(b[^a-z0-9]?l([^a-z]|$)|bol([^a-z]|$)|bill|awb|air.?way)/;
-const HOUSE_BILL = /(^|[^a-z0-9])h(bl|bol|awb)([^a-z]|$)|house/;
+// Not the end of "warehouse".
+const HOUSE_BILL = /(^|[^a-z0-9])h(bl|bol|awb)([^a-z]|$)|(^|[^a-z])house/;
 const bare = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /**

@@ -1,5 +1,5 @@
-import { and, desc, eq, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
+import { and, desc, eq, exists, gte, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { shipmentTable as s } from "../schemas/shipment.schema";
@@ -31,8 +31,10 @@ const toldHasMoved = sql`(
 
 /** What the bell reads about a shipment's dates, for one user. */
 class TrackingBellRepository {
-  /** Moves of the given planned dates on this user's shipments, by somebody else, the newest first. */
+  /** Moves of the given planned dates on this user's shipments by somebody else, with the user's own of the same dates, the newest first. */
   async datesMoved(companyId: string, userId: string, email: string, fields: readonly string[], since: Date, readSince: Date, limit: number) {
+    const others = alias(audit, "others");
+    const byOthers = and(eq(others.companyId, companyId), eq(others.shipmentId, audit.shipmentId), eq(others.field, audit.field), gte(others.changedAt, since), ne(others.userId, userId));
     return db
       .select({
         id: audit.id,
@@ -56,7 +58,7 @@ class TrackingBellRepository {
           notCancelled,
           inArray(audit.field, [...fields]),
           gte(audit.changedAt, since),
-          ne(audit.userId, userId),
+          or(ne(audit.userId, userId), exists(db.select({ one: sql`1` }).from(others).where(byOthers))),
           or(isOwn(email), sql`${namedEmail(s.salesPerson)} = ${email}`),
           or(isNull(read.readAt), sql`${audit.changedAt} > ${read.readAt}`, gte(audit.changedAt, readSince)),
         ),

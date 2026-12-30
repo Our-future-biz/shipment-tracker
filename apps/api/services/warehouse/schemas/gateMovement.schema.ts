@@ -102,6 +102,10 @@ export interface GateEvent {
   requestId?: string;
   /** The value the event replaced (e.g. the typed received date a tally tick overwrote), restored when it is voided. */
   previous?: string;
+  /** With a seal sent to the Master Job: the shipments whose own seal was another than the one its line held (`previous`). */
+  previousOnShipments?: { shipmentId: string; seal: string }[];
+  /** With a seal sent to the Master Job: the container number it was sent under, which may be corrected later. */
+  container?: string;
   /** A supervisor override: the release gates as they were at that moment. */
   gates?: { g: string; s: string }[];
 }

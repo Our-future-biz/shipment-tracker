@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Input, Modal, Radio } from "antd";
 import { useMasterJobBox, type MasterJobBox } from "@/hooks/useMasterJobBox";
 import { useToast } from "@/lib/toast";
@@ -33,25 +33,31 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
     setDirection(null);
     setError(null);
   };
+  // Counts the searches: the answer to one whose dialog was closed meanwhile is not shown in the next one.
+  const asked = useRef(0);
   const close = () => {
+    asked.current++;
+    setBusy(null);
     typeMcz("");
     onClose();
   };
   const askDirection = !!box && !directionKnown(box.tradeDirection);
   const find = async () => {
+    const mine = ++asked.current;
     setBusy("find");
     setError(null);
     setDirection(null);
     try {
       const masterJob = await findBox(mcz.trim());
+      if (mine !== asked.current) return;
       setBox(masterJob);
       setLine(masterJob.containers.find((c) => !c.inWarehouse)?.containerNumber ?? null);
     } catch (e) {
+      if (mine !== asked.current) return;
       setBox(null);
       setError(errorMessage(e, "The master job could not be read"));
-    } finally {
-      setBusy(null);
     }
+    setBusy(null);
   };
   const make = async () => {
     if (!box || !line || (askDirection && !direction)) return;
@@ -74,7 +80,8 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
   };
 
   return (
-    <Modal open={open} title="Container from a master job" onCancel={close} footer={null} destroyOnHidden>
+    // Not closed while the container is being made: that is not stopped by it, and the app then goes to the new container.
+    <Modal open={open} title="Container from a master job" onCancel={() => busy !== "make" && close()} closable={busy !== "make"} footer={null} destroyOnHidden>
       <p className={`${HINT} mt-0`}>The container takes its number, type, booking, Master B/L, vessel and Port of Discharge from the master job. The houses on its line come first in the house picker.</p>
       <div className="flex gap-2">
         <Input
@@ -111,10 +118,11 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
                     <Radio value={c.containerNumber} disabled={!!c.inWarehouse}>
                       <span className={`${REF} font-semibold`}>{c.containerNumber}</span> · {c.type || "type —"} · {c.houses} house{c.houses === 1 ? "" : "s"}
                       {c.cancelled ? ` (+ ${c.cancelled} cancelled)` : ""}
-                      {c.sealNumber ? ` · seal ${c.sealNumber}` : ""}
+                      {/* Not of one in the warehouse: its door seal may still have to be read blind (sealShown). */}
+                      {c.sealNumber && !c.inWarehouse ? ` · seal ${c.sealNumber}` : ""}
                     </Radio>
                     {c.inWarehouse && (
-                      <button type="button" className={btnInline} onClick={() => openExisting(c.inWarehouse!)}>
+                      <button type="button" className={btnInline} disabled={busy === "make"} onClick={() => openExisting(c.inWarehouse!)}>
                         In the warehouse already — open it
                       </button>
                     )}
@@ -135,7 +143,9 @@ export function FromMasterJobModal({ open, onClose, onCreated }: { open: boolean
                 </>
               )}
               <div className="mt-4 flex justify-end gap-2">
-                <Button onClick={close}>Cancel</Button>
+                <Button onClick={close} disabled={busy === "make"}>
+                  Cancel
+                </Button>
                 <Button type="primary" onClick={() => void make()} loading={busy === "make"} disabled={!line || (askDirection && !direction)}>
                   Make the container
                 </Button>

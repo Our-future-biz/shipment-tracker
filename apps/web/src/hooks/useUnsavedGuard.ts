@@ -21,6 +21,33 @@ const historyState = (): MarkedState => (window.history.state && typeof window.h
 const pushMarker = (mark: string) => window.history.pushState({ ...historyState(), __whUnsaved: mark }, "", window.location.href);
 const markOf = (screen: string) => `wh-unsaved:${screen}`;
 
+/** Goes Back off the marker entry the history stands on, with nobody asked; `then` runs once that has landed. */
+function takeOffMarker(then?: () => void): void {
+  const underWay = ownBack;
+  ownBack = true;
+  // No screen may be listening when that Back arrives, so the flag clears itself: left set, it
+  // would swallow the user's next Back and break the question after it.
+  const landed = () => {
+    window.removeEventListener("popstate", landed);
+    // After this event's other listeners have seen the flag.
+    setTimeout(() => {
+      ownBack = false;
+    }, 0);
+    then?.();
+  };
+  window.addEventListener("popstate", landed);
+  if (!underWay) window.history.back();
+}
+
+/**
+ * Runs `write`, which replaces the page's own address (another tab of it, the list instead of a deleted record), once
+ * no marker entry is on top: written over the marker, the page's entry below kept the address left, and Back opened it again.
+ */
+export function pastMarker(write: () => void): void {
+  if (!historyState().__whUnsaved || isLeavingApp()) write();
+  else takeOffMarker(write);
+}
+
 export function useUnsavedGuard(dirty: boolean, screen = "remeasurement") {
   useEffect(() => (dirty ? guardScreen(screen) : undefined), [dirty, screen]);
 }
@@ -33,8 +60,8 @@ export function useUnsavedGuard(dirty: boolean, screen = "remeasurement") {
 export function guardScreen(screen: string): () => void {
   dirtyScreens.add(screen);
   const onBeforeUnload = (e: BeforeUnloadEvent) => {
-    // Already asked, in the app's own words (signing out, another company).
-    if (isLeavingApp()) return;
+    // Already asked, in the app's own words (signing out, another company; Back or a link to a page loaded anew).
+    if (isLeavingApp() || !dirtyScreens.has(screen)) return;
     e.preventDefault();
     // Older browsers need a return value to show the question.
     e.returnValue = "";
@@ -73,7 +100,13 @@ export function guardScreen(screen: string): () => void {
     }
     pushMarker(mark);
   };
+  // Its marker of a moment ago is still being taken off (a save refused at once): put back once it is.
+  const markAgain = () => {
+    window.removeEventListener("popstate", markAgain);
+    if (dirtyScreens.has(screen) && historyState().__whUnsaved !== mark) pushMarker(mark);
+  };
   if (historyState().__whUnsaved !== mark) pushMarker(mark);
+  else if (ownBack) window.addEventListener("popstate", markAgain);
   // The user agreed to leave (by a link here, or the menu's confirmLeave) and the next page is pushed
   // while the marker still stands: it replaces the marker.
   const { history } = window;
@@ -90,23 +123,11 @@ export function guardScreen(screen: string): () => void {
     unguardScreen(screen);
     window.removeEventListener("beforeunload", onBeforeUnload);
     window.removeEventListener("popstate", onPopState);
+    window.removeEventListener("popstate", markAgain);
     document.removeEventListener("click", onClick, true);
     if (history.pushState === pushOverMarker) history.pushState = pushAsBefore;
     // Saved or discarded while still on this page: take the marker entry off again.
-    // No screen may be listening when that Back arrives, so the flag clears itself: left set, it
-    // would swallow the user's next Back and break the question after it.
-    if (!leaving && !isLeavingApp() && historyState().__whUnsaved === mark) {
-      ownBack = true;
-      const clear = () => {
-        window.removeEventListener("popstate", clear);
-        // After this event's other listeners have seen the flag.
-        setTimeout(() => {
-          ownBack = false;
-        }, 0);
-      };
-      window.addEventListener("popstate", clear);
-      window.history.back();
-    }
+    if (!leaving && !isLeavingApp() && historyState().__whUnsaved === mark) takeOffMarker();
   };
 }
 

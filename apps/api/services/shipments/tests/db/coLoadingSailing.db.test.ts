@@ -515,7 +515,10 @@ describe("a sailing's Master Job (Council Outlay 14, C2)", () => {
     expect((await repo.sailingOfMasterJob(masterJob.id, companyId))?.id).toBe(s.id);
     expect(await repo.sailingOfMasterJob(masterJob.id, randomUUID())).toBeNull();
     expect((await recordOf(s.id, companyId)).map((c) => [c.kind, c.oldNote, c.newNote, c.changedByName])).toEqual([["master_job", "", "MCZLCL00000012", "Eva Malá"]]);
-    await repo.clearMasterJob(s.id, companyId, "MCZLCL00000012", JANA);
+    // Not when it has another one than the caller read (MJ31, fault 68).
+    expect(await repo.clearMasterJob(s.id, companyId, "MCZLCL00000012", JANA, randomUUID())).toBe(false);
+    expect((await sailingRow(s.id)).masterJobId).toBe(masterJob.id);
+    expect(await repo.clearMasterJob(s.id, companyId, "MCZLCL00000012", JANA, masterJob.id)).toBe(true);
     expect((await sailingRow(s.id)).masterJobId).toBeNull();
     expect(await repo.sailingOfMasterJob(masterJob.id, companyId)).toBeNull();
   });
@@ -933,6 +936,19 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     const kept = await newSailing(companyId, { stage: "closed", cutoffDate: "2026-11-20", departureDate: "2026-11-26" });
     expect(await repo.setStageRecorded(kept.id, companyId, "departed", EVA, () => stage, { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-22" })).toMatchObject({ cutoffDate: "2026-11-20" });
     expect((await recordOf(kept.id, companyId)).map((c) => c.kind)).toEqual(["departure", "stage"]);
+  });
+
+  it("gets its planned departure date and cut-off again when it is set back, recorded beside the stage (MJ31, fault 95)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { stage: "closed", cutoffDate: "2026-11-24", departureDate: "2026-11-26" });
+    const set = (stage: string, oldNote: string, newNote: string, departureOnLeaving?: string) =>
+      repo.setStageRecorded(s.id, companyId, stage, EVA, () => ({ kind: "stage", oldAmount: null, newAmount: null, oldNote, newNote }), { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving });
+    await set("departed", "Closed for cargo", "Departed", "2026-11-22");
+    expect(await set("open", "Departed", "Open")).toMatchObject({ stage: "open", departureDate: "2026-11-26", cutoffDate: "2026-11-24" });
+    expect((await recordOf(s.id, companyId)).filter((c) => c.oldNote === "2026-11-22").map((c) => [c.kind, c.newNote]).sort()).toEqual([
+      ["cutoff", "2026-11-24"],
+      ["departure", "2026-11-26"],
+    ]);
   });
 
   it("starts a link to a sailing that has left with the mark its judge gives, by the one who links (S1-07)", async () => {

@@ -49,4 +49,7 @@ it("refuses a date of a year far off, as a slip of the pen", () => {
   expect(yearRefusal("ETA", "0026-12-24", "2026-12-24")).toBe("ETA: 26 is more than 20 years from today");
 });
 
-it("names a field in words", () => expect(wordsOf("supplierPic")).toBe("Supplier Pic"));
+it("names a field as the screen does", () => {
+  expect(wordsOf("bookingNumber")).toBe("Booking Number");
+  expect(wordsOf("supplierPic")).toBe("Supplier's Contact");
+});

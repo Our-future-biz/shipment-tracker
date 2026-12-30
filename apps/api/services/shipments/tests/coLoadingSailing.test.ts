@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkSailingInput, cutoffOnLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, sailingLate, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
+import { checkSailingInput, cutoffOnLeaving, datesBeforeLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, sailingLate, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
 
 const PORTS = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" };
 // A sailing made without them has one container and no cut-off.
@@ -457,5 +457,34 @@ describe("a week that does not exist", () => {
     expect(checkSailingFacts({ vessel: "WEEK 54", pol: "Shanghai", pod: "Hamburg", hub: "Praha", containerType: "40' HC" })).toEqual({
       error: "Week 54 does not exist: write a week from 1 to 53 (WEEK 44).",
     });
+  });
+});
+
+// Test run MJ31, fault 95: Departed set by mistake kept its day as the planned Departure and Cut-off once set back to Open.
+describe("datesBeforeLeaving", () => {
+  const left = new Date("2026-12-29T09:00:00.000Z");
+  const record = [
+    { kind: "stage", oldNote: "Departed", newNote: "Arrived", changedAt: new Date("2026-12-30T09:00:00.000Z") },
+    { kind: "stage", oldNote: "Closed for cargo", newNote: "Departed · goes ahead", changedAt: left },
+    { kind: "departure", oldNote: "2027-01-08", newNote: "2026-12-29", changedAt: left },
+    { kind: "cutoff", oldNote: "2027-01-06", newNote: "2026-12-29", changedAt: left },
+    // An older change of the plan is not what leaving wrote over.
+    { kind: "departure", oldNote: "2027-01-01", newNote: "2027-01-08", changedAt: new Date("2026-12-20T09:00:00.000Z") },
+  ];
+
+  it("gives back the planned dates the latest leaving wrote over, whatever stage it has come to since", () => {
+    expect(datesBeforeLeaving(record, { departureDate: "2026-12-29", cutoffDate: "2026-12-29" })).toEqual({ departureDate: "2027-01-08", cutoffDate: "2027-01-06" });
+  });
+
+  it("keeps a date changed by hand since, and a cut-off that would then be after the departure", () => {
+    expect(datesBeforeLeaving(record, { departureDate: "2026-12-30", cutoffDate: "2026-12-29" })).toEqual({});
+    expect(datesBeforeLeaving(record, { departureDate: "2026-12-29", cutoffDate: "2026-12-28" })).toEqual({ departureDate: "2027-01-08" });
+  });
+
+  it("clears a departure date that was not planned, and changes nothing when leaving moved no date", () => {
+    const unplanned = [record[1]!, { ...record[2]!, oldNote: "" }];
+    expect(datesBeforeLeaving(unplanned, { departureDate: "2026-12-29", cutoffDate: null })).toEqual({ departureDate: null });
+    expect(datesBeforeLeaving([record[1]!, record[4]!], { departureDate: "2027-01-08", cutoffDate: null })).toEqual({});
+    expect(datesBeforeLeaving([], { departureDate: "2027-01-08", cutoffDate: null })).toEqual({});
   });
 });

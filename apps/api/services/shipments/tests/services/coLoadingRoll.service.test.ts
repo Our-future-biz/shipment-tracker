@@ -436,7 +436,7 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
     masterJobs.giveBoxFacts.mockResolvedValue("it is already invoiced, and its ATA / ATD can't change: credit the invoice first");
     expect(await service.mark(FROM, [A, B], "booked", false, USER)).toMatchObject({
       marked: 2,
-      notes: ["CZLCL00000001: the vessel, voyage, ATD and ATA of the Master Job were not written - it is already invoiced, and its ATA / ATD can't change: credit the invoice first."],
+      notes: ["CZLCL00000001: the vessel, voyage and dates of the Master Job were not written - it is already invoiced, and its ATA / ATD can't change: credit the invoice first."],
     });
     expect(masterJobs.giveBoxFacts).toHaveBeenCalledTimes(1);
   });
@@ -478,10 +478,10 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
     repo.shipmentFacts.mockResolvedValue([a, b]);
     repo.leftBehindAmong.mockImplementation(async (ids: string[]) => [a, b].filter((s) => ids.includes(s.id)).map((s) => ({ id: s.id, jobNumber: s.jobNumber })));
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: { vessel: "WEEK 51", voyage: "445W", actualDeparture: "2026-11-20" } });
+    masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: { vessel: "WEEK 51", voyage: "445W", estimatedDeparture: "2026-11-19", estimatedArrival: "2026-12-24", actualDeparture: "2026-11-20" } });
   });
 
-  it("gives back the vessel, voyage and ATD of the box it did not sail in, and says so", async () => {
+  it("gives back the vessel, voyage and dates of the box it did not sail in, and says so", async () => {
     sailings.setLoadStates.mockImplementation(async () => {
       expect(masterJobs.takeBoxFactsBack).not.toHaveBeenCalled();
       return { marked: 1 };
@@ -489,7 +489,7 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
     expect(await service.mark(FROM, [A], "short_shipped", false, USER)).toEqual({
       marked: 1,
       leftMasterJob: 0,
-      notes: ["CZLCL00000001: taken off it as the box's - Vessel WEEK 51, Voyage 445W and ATD 20.11.2026. It stays on the Master Job."],
+      notes: ["CZLCL00000001: taken off it as the box's - Vessel WEEK 51, Voyage 445W, ETD 19.11.2026, ETA 24.12.2026 and ATD 20.11.2026. It stays on the Master Job."],
     });
     expect(masterJobs.takeBoxFactsBack.mock.calls).toEqual([[A, COMPANY, EDITOR]]);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
@@ -506,8 +506,8 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
     masterJobs.takeBoxFactsBack.mockResolvedValueOnce({ why: "it is already invoiced, and its ATA / ATD can't change: credit the invoice first", was: {} }).mockRejectedValueOnce(new Error("down"));
     const { marked, notes } = await service.mark(FROM, [A, B], "short_shipped", false, USER);
     expect(marked).toBe(1);
-    expect(notes[0]).toBe("CZLCL00000001: the vessel, voyage, ATD and ATA the box gave were not taken off - it is already invoiced, and its ATA / ATD can't change: credit the invoice first.");
-    expect(notes[1]).toMatch(/^CZLCL00000002: the vessel, voyage, ATD and ATA the box gave were not taken off - /);
+    expect(notes[0]).toBe("CZLCL00000001: the vessel, voyage and dates the box gave were not taken off - it is already invoiced, and its ATA / ATD can't change: credit the invoice first.");
+    expect(notes[1]).toMatch(/^CZLCL00000002: the vessel, voyage and dates the box gave were not taken off - /);
     expect(notes).toHaveLength(2);
     repo.leftBehindAmong.mockRejectedValue(new Error("down"));
     expect((await service.mark(FROM, [A], "short_shipped", false, USER)).notes).toEqual([expect.stringMatching(/^CZLCL00000001: .* - it could not be read whether they are left behind/)]);
@@ -515,7 +515,10 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
 
   it("asks nothing before the sailing leaves, nor of a shipment on another Master Job", async () => {
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "closed", masterJobId: MCZ }));
-    await service.mark(FROM, [A], "short_shipped", false, USER);
+    // What it has stays on it and follows the Master Job no more: that is said (check before the commit).
+    expect((await service.mark(FROM, [A], "short_shipped", false, USER)).notes).toEqual([
+      "CZLCL00000001 stays on the Master Job with the vessel and dates it has now, and follows the Master Job's no more: correct them on the shipment yourself.",
+    ]);
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20", masterJobId: MCZ }));
     repo.shipmentFacts.mockResolvedValue([onIt(A, "CZLCL00000001", { masterJobId: "44444444-4444-4444-8444-444444444444" })]);
     await service.mark(FROM, [A], "short_shipped", false, USER);

@@ -119,6 +119,9 @@ export const isShownColumn = (key: string): boolean => SHOWN_COLUMNS.includes(ke
 /** `rows` (one line per job: shipment_id and what is read of the job's rows) beside each shipment. */
 const beside = (alias: string, rows: SQL) => sql`LEFT JOIN (${rows}) ${sql.raw(alias)} ON ${sql.raw(alias)}.shipment_id = ${shipmentTable.id}`;
 
+// A container's type by the name it has today (lib/containerTares containerType). No parameters: it is grouped by too.
+const shownType = sql`regexp_replace(btrim(${c.type}), '^(\\d\\d'')\\s*GP$', '\\1 DC', 'i')`;
+
 /** What the search reads beside the shipment: joins, more text of the job, and whether a word is in its cargo rows. */
 function shownRows(companyId: string, keys: ReadonlySet<string> | undefined, words: string[]) {
   const s = shipmentTable;
@@ -153,9 +156,9 @@ function shownRows(companyId: string, keys: ReadonlySet<string> | undefined, wor
         "boxes",
         sql`SELECT b.shipment_id, string_agg(concat_ws(' ', CASE WHEN b.type <> '' THEN b.boxes || '× ' || b.type END), ' ') AS types, string_agg(b.package_type, ' ') AS package_type,
           bool_or(b.has_package_type) AS has_package_type, sum(b.packages) AS packages, sum(b.teu) AS teu
-        FROM (SELECT ${c.shipmentId}, btrim(${c.type}) AS type, count(*) AS boxes, string_agg(${c.packageType}, ' ') AS package_type, bool_or(${hasText(c.packageType)}) AS has_package_type,
+        FROM (SELECT ${c.shipmentId}, ${shownType} AS type, count(*) AS boxes, string_agg(${c.packageType}, ' ') AS package_type, bool_or(${hasText(c.packageType)}) AS has_package_type,
           sum(${colli ? figure(c.packages) : sql`0`}) AS packages, sum(${teu ? figure(c.teu) : sql`0`}) AS teu
-          FROM ${live(c, companyId)} GROUP BY ${c.shipmentId}, btrim(${c.type})) b GROUP BY b.shipment_id`,
+          FROM ${live(c, companyId)} GROUP BY ${c.shipmentId}, ${shownType}) b GROUP BY b.shipment_id`,
       ),
     );
   }

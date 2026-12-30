@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { compareMczNumbers, existingMczNumbers, matchesMczSearch, newMasterJobNumber, nextMczNumber, sameMczNumber } from "./mcz";
+import { compareMczNumbers, existingMczNumbers, matchesMczSearch, newMczLetters, sameMczNumber } from "./mcz";
 
 describe("master job references with letters", () => {
-  it("goes on from the highest number, whatever its letters", () => {
-    expect(nextMczNumber([], ["MCZ00000002", "MCZCONSOL00000007", "MCZFULL00000006", "MCZPROJECT00000004"])).toBe("MCZ00000008");
-    expect(nextMczNumber([])).toBe("MCZ00000001");
-  });
-
   it("orders by number, not by letters", () => {
     const list = ["MCZCONSOL00000007", "MCZPROJECT00000004", "MCZ00000002", "MCZFULL00000006"];
     expect([...list].sort(compareMczNumbers)).toEqual(["MCZ00000002", "MCZPROJECT00000004", "MCZFULL00000006", "MCZCONSOL00000007"]);
@@ -43,17 +38,17 @@ describe("finding a master job by its reference (the Master Job dialog's Link to
   });
 });
 
-// Mock council S4-6: the dialog says the number the new master job really gets.
-describe("newMasterJobNumber", () => {
-  it("takes the letters of the Load Type the chosen shipments share", () => {
-    expect(newMasterJobNumber("MCZ00000010", ["Consolidation", "Consolidation"])).toBe("MCZCONSOL00000010");
-    expect(newMasterJobNumber("MCZ00000010", ["Full Load"])).toBe("MCZFULL00000010");
-    expect(newMasterJobNumber("MCZ00000010", ["Project Shipment"])).toBe("MCZPROJECT00000010");
+// Mock council S4-6; the number itself is the server's to give (fault 18: a deleted master job's is not given again).
+describe("newMczLetters", () => {
+  it("are those of the Load Type the chosen shipments share", () => {
+    expect(newMczLetters(["Consolidation", "Consolidation"])).toBe("CONSOL");
+    expect(newMczLetters(["Full Load"])).toBe("FULL");
+    expect(newMczLetters(["Project Shipment"])).toBe("PROJECT");
   });
 
-  it("stays plain while they differ, one has none, or none is chosen", () => {
-    expect(newMasterJobNumber("MCZ00000010", ["Consolidation", "Full Load"])).toBe("MCZ00000010");
-    expect(newMasterJobNumber("MCZ00000010", ["Consolidation", ""])).toBe("MCZ00000010");
-    expect(newMasterJobNumber("MCZ00000010", [])).toBe("MCZ00000010");
+  it("are none while they differ, one has none, or none is chosen", () => {
+    expect(newMczLetters(["Consolidation", "Full Load"])).toBe("");
+    expect(newMczLetters(["Consolidation", ""])).toBe("");
+    expect(newMczLetters([])).toBe("");
   });
 });

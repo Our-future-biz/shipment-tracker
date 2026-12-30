@@ -508,7 +508,7 @@ describe("markPaid", () => {
 
   it("does not pay a supplier deleted from the Customer Database, as it is not approved for one", async () => {
     clients.supplierFacts.mockResolvedValue({ suppliers: [] });
-    await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/was deleted from the Customer Database/) });
+    await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/was deleted from the Customer Database: take back the approval, then link/) });
     expect(repo.decide).not.toHaveBeenCalled();
   });
 
@@ -1176,7 +1176,7 @@ describe("payables (the page)", () => {
     repo.expectedMasterLines.mockResolvedValue([costLine({ id: "m1", masterJobId: "mj1", supplierInvoiceId: null, invoiceNumber: "", estAmount: "5000.00", realAmount: null, createdAt: new Date("2026-11-08T09:00:00Z") })]);
     const page = await service.payables(manager);
     expect(page.expected).toEqual([
-      expect.objectContaining({ lineId: "m1", shipmentId: "", masterJobId: "mj1", jobNumber: "MCZ00000001", estimate: 5000, currency: "EUR", realCostIn: false, mine: true }),
+      expect.objectContaining({ lineId: "m1", shipmentId: "", masterJobId: "mj1", jobNumber: "MCZ00000001", masterShipmentJobs: ["CZFCL00000023"], estimate: 5000, currency: "EUR", realCostIn: false, mine: true }),
       expect.objectContaining({ lineId: "r1", shipmentId: SHIP_A, masterJobId: null, estimate: 800, currency: "CZK", realCostIn: true }),
     ]);
     expect(page.totals.expected).toEqual(expect.arrayContaining([{ currency: "EUR", amount: 5000 }, { currency: "CZK", amount: 800 }]));
@@ -1195,8 +1195,14 @@ describe("payables (the page)", () => {
     repo.masterLinesOf.mockResolvedValue([costLine({ id: "m6", masterJobId: "mj1", supplierInvoiceId: H(6) })]);
     repo.shareShipmentsOf.mockResolvedValue(new Map([["m6", [SHIP_A, SHIP_B]]]));
     const { invoices } = await service.payables(manager);
-    expect(invoices.find((i) => i.id === H(6))).toMatchObject({ claimJobs: [{ shipmentId: SHIP_B, jobNumber: "CZFCL00000030" }], shareJobs: ["CZFCL00000023"], jobs: ["MCZ00000001"] });
+    expect(invoices.find((i) => i.id === H(6))).toMatchObject({ claimJobs: [{ shipmentId: SHIP_B, jobNumber: "CZFCL00000030" }], shareJobs: ["CZFCL00000023"], sharesSplit: true, jobs: ["MCZ00000001"] });
     expect(invoices.find((i) => i.id === H(3))!.shareJobs).toEqual([]);
+  });
+
+  it("says a master job's invoice has no share on any shipment while the split was never processed (fault 53)", async () => {
+    clients.masterJobBasics.mockResolvedValue({ masterJobs: [{ id: "mj1", mczNumber: "MCZ00000001", personInCharge: "", holidayCover: "", shipmentIds: [SHIP_B] }] });
+    repo.masterLinesOf.mockResolvedValue([costLine({ id: "m6", masterJobId: "mj1", supplierInvoiceId: H(6) })]);
+    expect((await service.payables(manager)).invoices.find((i) => i.id === H(6))).toMatchObject({ jobs: ["MCZ00000001"], sharesSplit: false });
   });
 
   it("counts neither a refused nor a paid invoice's open claim as one that holds a payment (faults 113, 135)", async () => {
