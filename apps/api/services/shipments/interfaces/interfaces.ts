@@ -1897,6 +1897,16 @@ export interface OpsCockpitRow {
   area: "tracking" | "customs" | "finance" | "details";
   /** Every signal of the job, the urgent ones first; each with its `kind`, the family the tiles filter the cards by. */
   tags: CockpitTag[];
+  /** The master job the shipment is on: the page folds the rows of one vessel into one. Left out for none, or when the master jobs could not be read. */
+  masterJob?: OpsCockpitMasterJob;
+}
+
+export interface OpsCockpitMasterJob {
+  id: string;
+  /** Its MCZ number. */
+  number: string;
+  /** "MSC ANNA 512W" by sea, once both the vessel and the voyage are typed; "" otherwise: then the master job stands for itself. */
+  vessel: string;
 }
 
 export interface OpsCockpitList {
@@ -1924,6 +1934,8 @@ export interface OpsCockpitTiles {
   /** Tax date reached, not yet in Billing — the same rule as the list's unbilled-arrivals. */
   notReleased: number;
   openClaims: number;
+  /** Master jobs not Done with a "needs a look" mark, by their own mode, direction and Handled By; null when they could not be read. */
+  masterJobsToLook: number | null;
   /**
    * Per signal family (the `kind` of a tag: owner, not_user, cutoff, booking, cargo_ready, departure, arrival,
    * free_time, customs, paperwork, dangerous, bl, arrival_notice, delivery, warehouse, road, air,
@@ -1967,6 +1979,12 @@ export interface OpsCockpitPerson {
   highLoad: boolean;
   /** Step 6 (D12): the last day of the absence they are on today (YYYY-MM-DD); null when not away, or when the absences could not be read. */
   awayUntil: string | null;
+  /** The master jobs not Done that name them in Handled By; null, as the next two, when the master jobs could not be read. */
+  masterJobs: number | null;
+  /** Of those, the ones with a "needs a look" mark. */
+  masterJobsToLook: number | null;
+  /** The master jobs not Done they are the Holiday Cover of. */
+  masterCovers: number | null;
 }
 
 /**
@@ -2413,6 +2431,10 @@ export interface HandOverJobsAnswer {
   jobs: HandOverJobItem[];
   /** How many active jobs name this person in Handled By (in the mode and direction asked): more than `jobs` holds when there are over 200. */
   total: number;
+  /** The person's master jobs that are not Done, in the same mode and direction: at most HAND_OVER_MAX_JOBS, the oldest first. */
+  masterJobs: HandOverJobItem[];
+  /** How many of those there are in all. */
+  masterJobsTotal: number;
 }
 
 /** A job of a hand-over, with its people as stored. */
@@ -2431,11 +2453,21 @@ export interface HandOverSkipped {
   why: string;
 }
 
+/** A master job a hand-over left as it was, and why. */
+export interface HandOverSkippedMasterJob {
+  masterJobId: string;
+  /** "" when it was not found. */
+  mczNumber: string;
+  why: string;
+}
+
 /** What a hand-over of many jobs did. */
 export interface HandOverResult {
   /** Jobs whose Handled By or Holiday Cover changed. */
   changed: number;
   skipped: HandOverSkipped[];
+  masterJobsChanged: number;
+  masterJobsSkipped: HandOverSkippedMasterJob[];
 }
 
 /** A missed cut-off a manager dismissed (lib/cutoffDismissals). */

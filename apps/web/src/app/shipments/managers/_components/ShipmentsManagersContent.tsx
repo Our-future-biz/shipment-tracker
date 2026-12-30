@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Select, Spin, Switch, Tabs, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { CaretDownIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { Pill } from "@/components/Pill";
 import { PillTabs } from "@/components/SectionCard";
 import { SectionBackLink } from "@/components/SectionBackLink";
@@ -36,7 +37,7 @@ import { usePeopleNames } from "@/hooks/usePeopleNames";
 import { personName } from "@/lib/personNames";
 import { BTN_PRIMARY, BTN_SM, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE, REF } from "@/styles/ui";
 import { approvalsBadge } from "../_lib/approvalsBadge";
-import { cutoffsToast, handOverJob, hasActions, type CutoffsChange, type DismissableCutoff } from "../_lib/cockpitActions";
+import { cutoffsToast, handOverJob, type CutoffsChange, type DismissableCutoff } from "../_lib/cockpitActions";
 import {
   EVERYONE,
   LIST_TILES,
@@ -45,8 +46,11 @@ import {
   OPS_DIRECTIONS,
   OPS_MODES,
   canOpenShipmentsManagers,
+  MASTER_JOB_TILE,
   directionOf,
   handledByOf,
+  masterJobHref,
+  masterJobsHref,
   modeLabel,
   modeOf,
   reportsOf,
@@ -60,6 +64,7 @@ import { HANDOVER_HINT, HANDOVER_LABEL, HANDOVER_NOT_KNOWN, handoverParts, type 
 import { MONEY_LOAD_FAILED, moneyHandledByOptions, moneySignalOf } from "../_lib/cockpitMoney";
 import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } from "../_lib/cockpitPeople";
 import { SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
+import { customersIn, foldVessels, handledByIn, isVessel, rowKey, rowsIn, sharedBy, type ShownRow, type VesselRow } from "../_lib/vesselRows";
 import { ShipmentSendAgain } from "../../_components/ShipmentSendAgain";
 import { ApprovalLinks } from "./ApprovalLinks";
 import { AuditLine } from "./AuditLine";
@@ -103,6 +108,42 @@ const CARDS = cockpitCards("jobs", "Nothing urgent in Operations.", undefined, {
 
 const isMasterJob = (r: OpsCockpitRow) => r.kind === "masterJob";
 
+const MASTER_JOB_LINK = `${REF} ${LINK}`;
+const masterJobLinks = (r: VesselRow) =>
+  r.masterJobs.map((m) => (
+    <Link key={m.id} href={masterJobHref(m.id)} className={MASTER_JOB_LINK}>
+      {/* The row is named by the number already while it stands for one master job. */}
+      {m.number === r.title ? "Open the Master Job" : m.number}
+    </Link>
+  ));
+
+/** What a vessel's row unfolds and folds back; the row itself does it on a click too. */
+function VesselTitle({ row, open, onToggle }: { row: VesselRow; open: boolean; onToggle: () => void }) {
+  const Caret = open ? CaretDownIcon : CaretRightIcon;
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="flex items-start gap-1 max-w-full p-0 border-none bg-transparent cursor-pointer text-left text-[12px] font-semibold text-slate-900 hover:underline">
+      <Caret size={12} weight="bold" className="shrink-0 mt-1 text-slate-500" />
+      <span className="min-w-0 break-words">{row.title}</span>
+    </button>
+  );
+}
+
+/** How the vessels' rows are unfolded: which are, and the change of one. */
+interface Unfolding {
+  open: readonly string[];
+  toggle: (row: VesselRow) => void;
+}
+
+const vesselTitle = (r: VesselRow, { open, toggle }: Unfolding) => <VesselTitle row={r} open={open.includes(rowKey(r))} onToggle={() => toggle(r)} />;
+const shipmentsChip = (r: VesselRow) => <Pill tone="indigo">{r.children.length} shipments</Pill>;
+const handlers = (r: VesselRow) =>
+  handledByIn(r).map((person, i) => (
+    <span key={person}>
+      {i > 0 && ", "}
+      <PersonText value={person} />
+    </span>
+  ));
+
 // A job's number opens its shipment, a Master Job's MCZ number its page in Master Jobs.
 const jobLink = (r: OpsCockpitRow) => (
   <Link href={rowHref(r)} className={`${REF} font-semibold ${LINK}`}>
@@ -122,20 +163,29 @@ const MENU_TITLE = <span className="sr-only">Actions</span>;
 
 // In a card the mode and the status sit under the job number, the customer and Handled By under
 // the signals; the dialog gives them columns. The row's actions come last in both.
-const cardColumns = (signal: SignalFamily | null, menu: RowMenuOf): ColumnsType<OpsCockpitRow> => [
+const cardColumns = (signal: SignalFamily | null, menu: RowMenuOf, unfolding: Unfolding): ColumnsType<ShownRow> => [
   {
     title: "Internal Reference",
     key: "ref",
     width: 180,
-    render: (_: unknown, r) => (
-      <div className="flex flex-col items-start gap-1 min-w-0">
-        {jobLink(r)}
-        <span className="flex flex-wrap items-center gap-1.5 max-w-full">
-          {modeChip(r)}
-          {isMasterJob(r) ? masterJobChip : r.status && <StatusBadge status={r.status} className="max-w-full !whitespace-normal" />}
-        </span>
-      </div>
-    ),
+    render: (_: unknown, r) =>
+      isVessel(r) ? (
+        <div className="flex flex-col items-start gap-1 min-w-0">
+          {vesselTitle(r, unfolding)}
+          <span className="flex flex-wrap items-center gap-1.5 max-w-full">
+            {modeChip({ mode: sharedBy(r, "mode") })}
+            {shipmentsChip(r)}
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-col items-start gap-1 min-w-0">
+          {jobLink(r)}
+          <span className="flex flex-wrap items-center gap-1.5 max-w-full">
+            {modeChip(r)}
+            {isMasterJob(r) ? masterJobChip : r.status && <StatusBadge status={r.status} className="max-w-full !whitespace-normal" />}
+          </span>
+        </div>
+      ),
   },
   {
     title: "Signals",
@@ -143,44 +193,67 @@ const cardColumns = (signal: SignalFamily | null, menu: RowMenuOf): ColumnsType<
     render: (_: unknown, r) => (
       <div className="flex flex-col gap-1 min-w-0">
         {tagList(r, signal, CARD_TAG_LIMIT)}
-        <div className="text-[12px] text-slate-500 whitespace-normal break-words">
-          {r.customer && `${r.customer} · `}
-          {/* The row's tag already says "Nobody in Handled By". */}
-          <PersonText value={r.handledBy} />
-        </div>
-      </div>
-    ),
-  },
-  { title: MENU_TITLE, key: "menu", width: 44, align: "right", render: (_: unknown, r) => menu(r) },
-];
-
-const dialogColumns = (signal: SignalFamily | null, menu: RowMenuOf): ColumnsType<OpsCockpitRow> => [
-  { title: "Internal Reference", key: "ref", width: 170, render: (_: unknown, r) => jobLink(r) },
-  // The reasons come right after the reference, so they are on screen without scrolling sideways.
-  // The dialog's table is as wide as its content: without a width of their own, a job's six or
-  // eight signals would lie in one line and push the table far to the side.
-  { title: "Signals", key: "tags", render: (_: unknown, r) => <div className="w-[460px]">{tagList(r, signal)}</div> },
-  { title: "Customer", dataIndex: "customer", width: 200, render: (v: string) => v || dash },
-  { title: "Mode", key: "mode", width: 80, render: (_: unknown, r) => modeChip(r) ?? dash },
-  { title: "Trade Direction", dataIndex: "tradeDirection", width: 130, render: (v: string) => v || dash },
-  {
-    title: "Handled By",
-    key: "handledBy",
-    width: 230,
-    render: (_: unknown, r) => (
-      <div className="min-w-0">
-        <PersonText value={r.handledBy} />
-        {r.holidayCover && (
-          <div className={HINT}>
-            Holiday Cover: <PersonText value={r.holidayCover} />
+        {isVessel(r) ? (
+          <div className="flex flex-wrap gap-x-2 text-[12px] text-slate-500">
+            {masterJobLinks(r)}
+            <span>{handlers(r)}</span>
+          </div>
+        ) : (
+          <div className="text-[12px] text-slate-500 whitespace-normal break-words">
+            {r.customer && `${r.customer} · `}
+            {/* The row's tag already says "Nobody in Handled By". */}
+            <PersonText value={r.handledBy} />
           </div>
         )}
       </div>
     ),
   },
-  { title: "Status", key: "status", width: 190, render: (_: unknown, r) => (isMasterJob(r) ? masterJobChip : r.status ? <StatusBadge status={r.status} /> : dash) },
+  { title: MENU_TITLE, key: "menu", width: 44, align: "right", render: (_: unknown, r) => (isVessel(r) ? null : menu(r)) },
+];
+
+const dialogColumns = (signal: SignalFamily | null, menu: RowMenuOf, unfolding: Unfolding): ColumnsType<ShownRow> => [
+  {
+    title: "Internal Reference",
+    key: "ref",
+    width: 200,
+    render: (_: unknown, r) =>
+      isVessel(r) ? (
+        <div className="flex flex-col items-start text-[12px]">
+          {vesselTitle(r, unfolding)}
+          {masterJobLinks(r)}
+        </div>
+      ) : (
+        jobLink(r)
+      ),
+  },
+  // The reasons come right after the reference, so they are on screen without scrolling sideways.
+  // The dialog's table is as wide as its content: without a width of their own, a job's six or
+  // eight signals would lie in one line and push the table far to the side.
+  { title: "Signals", key: "tags", render: (_: unknown, r) => <div className="w-[460px]">{tagList(r, signal)}</div> },
+  { title: "Customer", key: "customer", width: 200, render: (_: unknown, r) => (isVessel(r) ? customersIn(r).join(", ") : r.customer) || dash },
+  { title: "Mode", key: "mode", width: 80, render: (_: unknown, r) => modeChip(isVessel(r) ? { mode: sharedBy(r, "mode") } : r) ?? dash },
+  { title: "Trade Direction", key: "tradeDirection", width: 130, render: (_: unknown, r) => (isVessel(r) ? sharedBy(r, "tradeDirection") : r.tradeDirection) || dash },
+  {
+    title: "Handled By",
+    key: "handledBy",
+    width: 230,
+    render: (_: unknown, r) =>
+      isVessel(r) ? (
+        handlers(r)
+      ) : (
+        <div className="min-w-0">
+          <PersonText value={r.handledBy} />
+          {r.holidayCover && (
+            <div className={HINT}>
+              Holiday Cover: <PersonText value={r.holidayCover} />
+            </div>
+          )}
+        </div>
+      ),
+  },
+  { title: "Status", key: "status", width: 190, render: (_: unknown, r) => (isVessel(r) ? shipmentsChip(r) : isMasterJob(r) ? masterJobChip : r.status ? <StatusBadge status={r.status} /> : dash) },
   // Kept in sight while the table is scrolled sideways.
-  { title: MENU_TITLE, key: "menu", width: 48, align: "right", fixed: "right", render: (_: unknown, r) => menu(r) },
+  { title: MENU_TITLE, key: "menu", width: 48, align: "right", fixed: "right", render: (_: unknown, r) => (isVessel(r) ? null : menu(r)) },
 ];
 
 interface TilesProps {
@@ -198,28 +271,38 @@ interface TilesProps {
 // screen - "none" is an answer - but is not red.
 function Tiles({ cockpit, isLoading, isError, filter, signal, onSignal }: TilesProps) {
   const state = { isLoading, isError };
+  const hint = (text: string) =>
+    filter.reports === "mine" ? (
+      <>
+        {text}
+        <div>{NO_LIST_FOR_MY_REPORTS}</div>
+      </>
+    ) : (
+      text
+    );
   return (
     <div className="flex flex-col gap-2">
-      <TileGroup label="Lists" title={filter.reports === "mine" ? "Each counts jobs the Shipments list can show; with My reports on they do not open it" : "Each opens the Shipments list of the jobs it counts"}>
+      <TileGroup label="Lists" title={filter.reports === "mine" ? "Each counts what a list can show; with My reports on they do not open it" : "Each opens the list of what it counts: shipments, or Master Jobs"}>
         <CockpitTiles
-          tiles={LIST_TILES.map((t) => ({
-            key: t.key,
-            label: t.label,
-            value: tileValue(cockpit, state, ({ tiles }) => String(tiles[t.key])),
-            hot: t.danger && !!cockpit?.tiles[t.key],
-            // Narrowed as the page is: mode, Trade Direction, Handled By. With "My reports" on the
-            // list cannot follow, and the tile says why it leads nowhere.
-            href: tileHref(t.key, filter),
-            hint:
-              filter.reports === "mine" ? (
-                <>
-                  {t.hint}
-                  <div>{NO_LIST_FOR_MY_REPORTS}</div>
-                </>
-              ) : (
-                t.hint
-              ),
-          }))}
+          tiles={[
+            ...LIST_TILES.map((t) => ({
+              key: t.key,
+              label: t.label,
+              value: tileValue(cockpit, state, ({ tiles }) => String(tiles[t.key])),
+              hot: t.danger && !!cockpit?.tiles[t.key],
+              // Narrowed as the page is: mode, Trade Direction, Handled By. With "My reports" on the
+              // list cannot follow, and the tile says why it leads nowhere.
+              href: tileHref(t.key, filter),
+              hint: hint(t.hint),
+            })),
+            {
+              key: MASTER_JOB_TILE.key,
+              label: MASTER_JOB_TILE.label,
+              value: tileValue(cockpit, state, ({ tiles }) => String(tiles.masterJobsToLook ?? "–")),
+              href: masterJobsHref(filter, true),
+              hint: hint(MASTER_JOB_TILE.hint),
+            },
+          ]}
         />
       </TileGroup>
       <TileGroup label="Signals" title="Each shows only the jobs it counts on the two cards below">
@@ -436,15 +519,23 @@ function ShipmentsManagersCockpit() {
 
   // A row opens its shipment (a Master Job's row its Master Job); its number is a link, so the
   // keyboard reaches it too. The "⋯" menu keeps its own clicks to itself (RowMenu).
-  const rowProps = (r: OpsCockpitRow) => ({
+  // A vessel's row unfolds to its shipments, and folds them back.
+  const rowProps = (r: ShownRow) => ({
     onClick: (e: React.MouseEvent) => {
       if ((e.target as HTMLElement).closest(NOT_THE_ROW)) return;
-      router.push(rowHref(r));
+      if (isVessel(r)) unfolding.toggle(r);
+      else router.push(rowHref(r));
     },
   });
-
-  // A shipment and a Master Job are numbered apart: the kind keeps their keys apart too.
-  const rowKey = (r: OpsCockpitRow) => `${r.kind}:${r.id}`;
+  const [unfolded, setUnfolded] = useState<string[]>([]);
+  const unfolding: Unfolding = {
+    open: unfolded,
+    toggle: (r) => setUnfolded((open) => (open.includes(rowKey(r)) ? open.filter((k) => k !== rowKey(r)) : [...open, rowKey(r)])),
+  };
+  // The page draws the caret itself, in the vessel's own cell.
+  const expandable = { expandedRowKeys: unfolded, expandIcon: () => null, indentSize: 0 };
+  // The shipments under a vessel are set in from its row.
+  const rowClassName = (_: ShownRow, _index: number, level: number) => `cursor-pointer ${level > 0 ? "bg-slate-50 [&>.ant-table-cell-with-append]:!pl-7" : ""}`;
 
   // The cards as the server sent them: whole, or narrowed to the signal - not there yet while that
   // signal's answer loads. The tiles and the Team line are not narrowed: they say what there is to
@@ -459,26 +550,29 @@ function ShipmentsManagersCockpit() {
       onDismissCutoff={(row, cutoffs) => setAction({ kind: "dismiss", row, cutoffs })}
     />
   );
-  const columns = cardColumns(signal, menu);
+  const columns = cardColumns(signal, menu, unfolding);
+  const folded = (list: ShownList | undefined) => list && { total: list.total, rows: foldVessels(list.rows) };
 
   const renderCard = (key: CockpitCardKey) => (
-    <CockpitCard<OpsCockpitRow>
+    <CockpitCard<ShownRow>
       card={cardWithSignal(CARDS[key], key, signal, shown(key))}
-      list={shown(key)}
+      list={folded(shown(key))}
+      rowsIn={rowsIn}
+      expandable={expandable}
       isLoading={isLoading || cardsLoading}
       isError={isError}
       loadFailed={loadFailed}
       onShowAll={() => setOpenCard(key)}
       columns={columns}
       rowKey={rowKey}
-      rowClassName="cursor-pointer"
+      rowClassName={rowClassName}
       onRow={rowProps}
     />
   );
 
   const openList = openCard ? shown(openCard) : undefined;
   // Ticked and still listed: a job that left the card after the answer was read again is no longer handed over.
-  const tickedRows = (openList?.rows ?? []).filter((r) => hasActions(r) && ticked.includes(rowKey(r)));
+  const tickedRows = (openList?.rows ?? []).filter((r) => ticked.includes(rowKey(r)));
   const closeDialog = () => {
     setOpenCard(null);
     setTicked([]);
@@ -633,7 +727,7 @@ function ShipmentsManagersCockpit() {
               {/* Zeros everywhere would read as "my team has nothing": with nobody to count, say that instead. */}
               {filter.reports === "mine" && cockpit.people.length === 0 && (
                 <CockpitNote>
-                  <span>My reports: nobody who reports to you (Settings → Users, Reports to) handles or covers an active job here, and no job here names somebody who is no longer a user</span>
+                  <span>My reports: nobody who reports to you (Settings → Users, Reports to) handles or covers an active job or a Master Job here, and none here names somebody who is no longer a user</span>
                 </CockpitNote>
               )}
               {tab === "cockpit" && <TeamLine people={cockpit.people} filter={filter} onPick={(handledBy) => go({ handledBy })} />}
@@ -646,17 +740,18 @@ function ShipmentsManagersCockpit() {
         </>
       )}
 
-      <JobsDialog<OpsCockpitRow>
+      <JobsDialog<ShownRow>
         card={openCard ? cardWithSignal(CARDS[openCard], openCard, signal, openList) : null}
-        list={openList}
+        list={folded(openList)}
+        listed={openList?.rows.length ?? 0}
+        expandable={expandable}
         onClose={closeDialog}
-        columns={dialogColumns(signal, menu)}
+        columns={dialogColumns(signal, menu, unfolding)}
         rowKey={rowKey}
-        rowClassName="cursor-pointer"
+        rowClassName={rowClassName}
         onRow={rowProps}
         selected={ticked}
         onSelect={setTicked}
-        notSelectable={(r) => (hasActions(r) ? null : "A Master Job is not handed over from here")}
         toolbar={
           <>
             <button
@@ -668,7 +763,7 @@ function ShipmentsManagersCockpit() {
               Hand over selected ({tickedRows.length})…
             </button>
             <span className={HINT}>
-              {tickedRows.length > HAND_OVER_MAX_JOBS ? `At most ${HAND_OVER_MAX_JOBS} jobs are handed over at once.` : "Tick the jobs to give to somebody else, or to set or clear their Holiday Cover."}
+              {tickedRows.length > HAND_OVER_MAX_JOBS ? `At most ${HAND_OVER_MAX_JOBS} jobs are handed over at once.` : "Tick the jobs to give to somebody else, or to set or clear their Holiday Cover. A vessel ticks its shipments."}
             </span>
           </>
         }

@@ -12,6 +12,8 @@ const team = vi.hoisted(() => ({ cockpitUsers: vi.fn(), teamFacts: vi.fn() }));
 const dismissals = vi.hoisted(() => ({ cutoffDismissalsOf: vi.fn(), DISMISSALS_NOT_KNOWN: "dismissed cut-offs" }));
 const auditLine = vi.hoisted(() => ({ managersAuditLine: vi.fn(), AUDIT_PARTS: { all: "the audit line" } }));
 const handover = vi.hoisted(() => ({ handoverFacts: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ masterJobsForManagers: vi.fn() }));
+vi.mock("../../services/masterJobState.service", () => masterJobs);
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: async () => new Map() } }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -73,6 +75,9 @@ const person = (handledBy: string, over = {}) => ({
   coversSince: null,
   highLoad: false,
   awayUntil: null,
+  masterJobs: 0,
+  masterJobsToLook: 0,
+  masterCovers: 0,
   ...over,
 });
 
@@ -160,9 +165,17 @@ beforeEach(() => {
   dismissals.cutoffDismissalsOf.mockResolvedValue(new Map());
   auditLine.managersAuditLine.mockResolvedValue(NO_AUDIT);
   handover.handoverFacts.mockResolvedValue(QUIET_HANDOVER);
+  masterJobs.masterJobsForManagers.mockResolvedValue([]);
 });
 
 describe("Shipments → Managers' reads", () => {
+  it("says the Master Jobs are not known when they can't be read, and shows the rest", async () => {
+    masterJobs.masterJobsForManagers.mockRejectedValue(new Error("gone"));
+    const c = await managersCockpitService.cockpit(COMPANY, EVERYONE);
+    expect(c.tiles).toMatchObject({ active: 0, masterJobsToLook: null });
+    expect(c.notKnown).toEqual([NOT_KNOWN.masterJobs]);
+  });
+
   it("asks for one job more than it counts, and says capped only when there was one", async () => {
     shipments.managersCockpitRows.mockResolvedValue(Array.from({ length: COCKPIT_JOB_LIMIT }, (_, i) => row(i)));
     const all = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);

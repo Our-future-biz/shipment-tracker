@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CUTOFF_KEYS, NUDGE_NEEDS_HANDLED_BY, canNudge, handOverToast, nudgeToast } from "@/lib/managerActions";
-import { coveredCutoffs, cutoffsToast, dismissableCutoffs, dismissedNote, handOverJob, hasActions, offeredCutoffs, ticksStillListed } from "./cockpitActions";
+import { coveredCutoffs, cutoffsToast, dismissableCutoffs, dismissedNote, handOverJob, isJob, offeredCutoffs, ticksStillListed } from "./cockpitActions";
 
 const tag = (text: string, urgent = true, kind: string | undefined = "cutoff") => ({ text, urgent, kind });
 
@@ -61,10 +61,10 @@ describe("Shipments → Managers: the cut-offs a row can dismiss", () => {
 
 describe("Shipments → Managers: what a row offers", () => {
   it("has actions for a job, none for a Master Job", () => {
-    expect(hasActions({ kind: "job" })).toBe(true);
-    expect(hasActions({ kind: "masterJob" })).toBe(false);
+    expect(isJob({ kind: "job" })).toBe(true);
+    expect(isJob({ kind: "masterJob" })).toBe(false);
     // A row of an older answer says no kind: it is a job.
-    expect(hasActions({} as { kind: "job" })).toBe(true);
+    expect(isJob({} as { kind: "job" })).toBe(true);
   });
 
   it("nudges only where somebody is in Handled By, and says what to do first where nobody is", () => {
@@ -77,6 +77,7 @@ describe("Shipments → Managers: what a row offers", () => {
   it("gives the hand-over dialog the job, who handles it and who covers", () => {
     const row = { kind: "job" as const, id: "abc", jobNumber: "CZ00000053", customer: "ACME", handledBy: "jana@cto.cz", holidayCover: "", tags: [] };
     expect(handOverJob(row)).toEqual({ id: "abc", jobNumber: "CZ00000053", handledBy: "jana@cto.cz", holidayCover: "" });
+    expect(handOverJob({ ...row, kind: "masterJob" })).toMatchObject({ id: "abc", masterJob: true });
   });
 
 });

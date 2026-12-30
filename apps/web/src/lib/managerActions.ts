@@ -22,6 +22,8 @@ export const HAND_OVER_MAX_JOBS = 200;
 /** A job as the hand-over dialog gets it: its people as stored. */
 export interface HandOverJob {
   id: string;
+  /** A master job, not a shipment: `jobNumber` is its MCZ number. */
+  masterJob?: boolean;
   jobNumber: string;
   handledBy: string;
   holidayCover: string;
@@ -50,9 +52,10 @@ export function handOverTarget(choice: HandOverChoice): HandOverTarget {
 }
 
 /** Why the hand-over cannot be sent yet, or null (the reason is checked on its own: actionReasonOk). */
-export function handOverProblem(choice: HandOverChoice, jobs: number): string | null {
-  if (jobs === 0) return "No job is chosen";
+export function handOverProblem(choice: HandOverChoice, jobs: number, masterJobs = 0): string | null {
+  if (jobs + masterJobs === 0) return "No job is chosen";
   if (jobs > HAND_OVER_MAX_JOBS) return `At most ${HAND_OVER_MAX_JOBS} jobs go in one hand-over (${jobs} are chosen): choose fewer`;
+  if (masterJobs > HAND_OVER_MAX_JOBS) return `At most ${HAND_OVER_MAX_JOBS} master jobs go in one hand-over (${masterJobs} are chosen): choose fewer`;
   if (choice.cover === "set" && !personEmail(choice.holidayCover)) return "Pick who covers, or leave the Holiday Cover as it is";
   const target = handOverTarget(choice);
   if (target.handledBy === null && target.holidayCover === null) return "Choose a new Handled By, a Holiday Cover, or both";
@@ -91,8 +94,16 @@ export function handledByOfAll(jobs: readonly HandOverJob[]): string {
   return first && others.every((email) => email === first) ? first : "";
 }
 
-/** How many jobs of a preview change at all. */
-export const handOverChanging = (rows: readonly HandOverPreviewRow[]): number => rows.filter((r) => r.handledBy || r.holidayCover).length;
+/** The jobs of a preview that change at all. */
+export const handOverChanging = (rows: readonly HandOverPreviewRow[]): HandOverJob[] => rows.filter((r) => r.handledBy || r.holidayCover).map((r) => r.job);
+
+const jobsWord = (n: number) => `${n} job${n === 1 ? "" : "s"}`;
+const masterJobsWord = (n: number) => `${n} master job${n === 1 ? "" : "s"}`;
+const both = (jobs: number, masterJobs: number): string => [jobs || !masterJobs ? jobsWord(jobs) : "", masterJobs ? masterJobsWord(masterJobs) : ""].filter(Boolean).join(" and ");
+
+export const masterJobsIn = (jobs: readonly HandOverJob[]): number => jobs.filter((j) => j.masterJob).length;
+/** "12 jobs and 3 master jobs"; a kind there is none of is left out. */
+export const jobsInWords = (jobs: readonly HandOverJob[]): string => both(jobs.length - masterJobsIn(jobs), masterJobsIn(jobs));
 
 /**
  * The request: a field left alone is left out, so the server leaves it alone too. `shown` carries the people each
@@ -104,13 +115,15 @@ export function handOverRequest(
   reason: string,
 ): {
   shipmentIds: string[];
+  masterJobIds?: string[];
   handledBy?: string;
   holidayCover?: string;
   reason: string;
   shown: Record<string, { handledBy: string; holidayCover: string }>;
 } {
   return {
-    shipmentIds: jobs.map((j) => j.id),
+    shipmentIds: jobs.filter((j) => !j.masterJob).map((j) => j.id),
+    ...(masterJobsIn(jobs) ? { masterJobIds: jobs.filter((j) => j.masterJob).map((j) => j.id) } : {}),
     ...(target.handledBy !== null ? { handledBy: target.handledBy } : {}),
     ...(target.holidayCover !== null ? { holidayCover: target.holidayCover } : {}),
     reason: reason.trim(),
@@ -118,12 +131,21 @@ export function handOverRequest(
   };
 }
 
-const jobsWord = (n: number) => `${n} job${n === 1 ? "" : "s"}`;
+/** What a hand-over did (HandOverResult). */
+interface HandedOver {
+  changed: number;
+  skipped: readonly unknown[];
+  masterJobsChanged?: number;
+  masterJobsSkipped?: readonly unknown[];
+}
 
-/** The answer in one sentence: "3 jobs handed over, 1 left as it was". */
-export function handOverResultText(result: { changed: number; skipped: readonly unknown[] }): string {
-  const changed = result.changed > 0 ? `${jobsWord(result.changed)} handed over` : "No job was changed";
-  const left = result.skipped.length;
+const leftOf = (result: HandedOver): number => result.skipped.length + (result.masterJobsSkipped?.length ?? 0);
+const changedOf = (result: HandedOver): number => result.changed + (result.masterJobsChanged ?? 0);
+
+/** The answer in one sentence: "3 jobs and 1 master job handed over, 1 left as it was". */
+export function handOverResultText(result: HandedOver): string {
+  const changed = changedOf(result) > 0 ? `${both(result.changed, result.masterJobsChanged ?? 0)} handed over` : "No job was changed";
+  const left = leftOf(result);
   return left > 0 ? `${changed}, ${left} left as ${left === 1 ? "it was" : "they were"}` : changed;
 }
 
@@ -191,15 +213,14 @@ interface HandledByNamed {
   masterCovers?: number;
 }
 
-const masterJobsWord = (n: number) => `${n} master job${n === 1 ? "" : "s"}`;
 const jobsNaming = (n: number) => `${n} active job${n === 1 ? " names" : "s name"} this person`;
 
 /**
  * The warning before a user is deactivated, or null when no active job names them. The deactivation is never
  * held up by it. A job the person handles stays with them, URGENT on Shipments → Managers ("Handled By is not a
  * user"), until a manager hands it over. A job they only cover says it on Shipments → Managers too ("Holiday Cover
- * is not a user") until its cover is changed: said apart, in so many words (S16). A master job is not on Shipments →
- * Managers: it is said in a sentence of its own, with where to change it.
+ * is not a user") until its cover is changed: said apart, in so many words (S16). Master jobs give no such signal: they
+ * are said in a sentence of their own, with where they are handed over.
  */
 export function handledByWarning(count: HandledByNamed): string | null {
   const { handledBy: n, covers: m } = count;
@@ -212,17 +233,20 @@ export function handledByWarning(count: HandledByNamed): string | null {
     count.masterHandledBy ? `${masterJobsWord(count.masterHandledBy)} in Handled By` : "",
     count.masterCovers ? `${masterJobsWord(count.masterCovers)} in Holiday Cover` : "",
   ].filter(Boolean);
-  const masterJobs = onMasterJobs.length ? `This person is named on ${onMasterJobs.join(" and on ")}: a manager names somebody else there, on Master Jobs` : "";
+  const masterJobs = onMasterJobs.length ? `This person is named on ${onMasterJobs.join(" and on ")}: a manager hands them over on Shipments → Managers, Team` : "";
   return [handled, covered, masterJobs].filter(Boolean).join(". ") || null;
 }
 
 // ── Handing over all of a person's jobs (X9, K18) ──
 
-/** The Team row's action: "Hand over all 12 active jobs…" ("…the 1 active job…" for one). */
-export const handOverAllLabel = (active: number): string => (active === 1 ? "Hand over the 1 active job…" : `Hand over all ${active} active jobs…`);
+/** The Team row's action: "Hand over all 12 active jobs and 3 master jobs…" ("…the 1 active job…" for one alone). */
+export function handOverAllLabel(active: number, masterJobs = 0): string {
+  const what = [active > 0 || !masterJobs ? `${active} active job${active === 1 ? "" : "s"}` : "", masterJobs ? masterJobsWord(masterJobs) : ""].filter(Boolean).join(" and ");
+  return `Hand over ${active + masterJobs === 1 ? "the" : "all"} ${what}…`;
+}
 
-/** Whether a Team row offers to hand over all its jobs: a person (never the jobs nobody handles) with an active job here. */
-export const canHandOverAll = (row: { nobody: boolean; active: number }): boolean => !row.nobody && row.active > 0;
+/** Whether a Team row offers to hand over all its jobs: a person (never the jobs nobody handles) with an active job or a master job here. */
+export const canHandOverAll = (row: { nobody: boolean; active: number; masterJobs?: number | null }): boolean => !row.nobody && (row.active > 0 || (row.masterJobs ?? 0) > 0);
 
 /**
  * What the dialog says of the jobs the server listed for the person: all of them, or the first 200 when there are
@@ -230,11 +254,20 @@ export const canHandOverAll = (row: { nobody: boolean; active: number }): boolea
  * were listed in, "" for all.
  */
 export function handOverAllNote(
-  listed: { jobs: readonly unknown[]; total: number },
+  listed: { jobs: readonly unknown[]; total: number; masterJobs?: readonly unknown[]; masterJobsTotal?: number },
   person: string,
   scope: string,
   opts: { as?: "handledBy" | "holidayCover"; changing?: boolean } = {},
 ): string {
+  const masterJobs = listed.masterJobsTotal ?? 0;
+  if (masterJobs === 0) return jobsNote(listed, person, scope, opts);
+  const cut = masterJobs > (listed.masterJobs?.length ?? 0);
+  const which = `${masterJobsWord(masterJobs)} ${opts.as === "holidayCover" ? "they cover" : "they handle"}${opts.changing ? " that this changes" : ""}`;
+  const theirs = cut ? `${listed.masterJobs?.length ?? 0} of the ${which}: hand over the rest the same way once these are done.` : `${masterJobs === 1 ? "The" : "All"} ${which}, not Done yet.`;
+  return listed.total === 0 ? `${theirs} No active job${opts.changing ? " changes" : ` with ${person}`}.` : `${jobsNote(listed, person, scope, opts)} With them: ${theirs.charAt(0).toLowerCase()}${theirs.slice(1)}`;
+}
+
+function jobsNote(listed: { jobs: readonly unknown[]; total: number }, person: string, scope: string, opts: { as?: "handledBy" | "holidayCover"; changing?: boolean }): string {
   const role = opts.as === "holidayCover" ? "as Holiday Cover" : "in Handled By";
   // Once a new Handled By or cover is chosen, the server lists only the jobs it changes (n25).
   const of = `active job${listed.total === 1 ? "" : "s"} with ${person} ${role}${scope ? ` (${scope})` : ""}${opts.changing ? " that this changes" : ""}`;
@@ -249,20 +282,20 @@ export function handOverAllNote(
 
 // ── Replacing a person as Holiday Cover (P12) ──
 
-/** The Team row's action for the jobs the person covers: "Replace as Holiday Cover on 4 jobs…". */
-export const replaceCoverLabel = (covers: number): string => `Replace as Holiday Cover on ${covers} job${covers === 1 ? "" : "s"}…`;
+/** The Team row's action for the jobs the person covers: "Replace as Holiday Cover on 4 jobs and 1 master job…". */
+export const replaceCoverLabel = (covers: number, masterCovers = 0): string => `Replace as Holiday Cover on ${both(covers, masterCovers)}…`;
 
-/** Whether a Team row offers it: a person (never the jobs nobody handles) who covers an active job here. */
-export const canReplaceCover = (row: { nobody: boolean; covers: number }): boolean => !row.nobody && row.covers > 0;
+/** Whether a Team row offers it: a person (never the jobs nobody handles) who covers an active job or a master job here. */
+export const canReplaceCover = (row: { nobody: boolean; covers: number; masterCovers?: number | null }): boolean => !row.nobody && (row.covers > 0 || (row.masterCovers ?? 0) > 0);
 
 /**
  * Shipments → Managers' Team tab, where the person's row offers "Hand over all N active jobs…" (and "Replace as
  * Holiday Cover…" for the jobs they cover) - every active job, quiet ones too. The Cockpit narrowed to them would
- * show only the jobs with a signal (S16). Null when no active job names them: there is nothing to hand over.
+ * show only the jobs with a signal (S16). Null when no active job or master job names them: there is nothing to hand over.
  * `email` is kept for the callers; the Team tab lists everybody.
  */
-export const handledByJobsHref = (_email: string, count: { handledBy: number; covers?: number }): string | null =>
-  count.handledBy > 0 || (count.covers ?? 0) > 0 ? "/shipments/managers?tab=team" : null;
+export const handledByJobsHref = (_email: string, count: { handledBy: number; covers?: number; masterHandledBy?: number; masterCovers?: number }): string | null =>
+  count.handledBy + (count.covers ?? 0) + (count.masterHandledBy ?? 0) + (count.masterCovers ?? 0) > 0 ? "/shipments/managers?tab=team" : null;
 
 // ── What a row offers, and what is said afterwards ──
 
@@ -272,8 +305,6 @@ export const canNudge = (row: { handledBy: string }): boolean => row.handledBy.t
 /** What the menu says under a "Nudge…" it cannot offer. */
 export const NUDGE_NEEDS_HANDLED_BY = "Nobody in Handled By: hand the job over first";
 
-const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
-
 /** What is said after an action. "info" for one that changed nothing: not a failure, but not done either. */
 export interface ActionToast {
   tone: "success" | "info";
@@ -281,12 +312,12 @@ export interface ActionToast {
 }
 
 /** After a hand-over: how many jobs changed, and how many were left as they were (the dialog said why). */
-export function handOverToast(result: Pick<interfaces.HandOverResult, "changed" | "skipped"> | null | undefined): ActionToast {
+export function handOverToast(result: HandedOver | null | undefined): ActionToast {
   if (!result) return { tone: "success", text: "Handed over" };
-  const left = result.skipped.length;
+  const left = leftOf(result);
   const leftText = left === 0 ? "" : left === 1 ? "1 job left as it was" : `${left} jobs left as they were`;
-  if (result.changed === 0) return { tone: "info", text: leftText ? `No job was changed: ${leftText}` : "No job was changed" };
-  return { tone: "success", text: [`${jobs(result.changed)} handed over`, leftText].filter(Boolean).join(", ") };
+  if (changedOf(result) === 0) return { tone: "info", text: leftText ? `No job was changed: ${leftText}` : "No job was changed" };
+  return { tone: "success", text: [`${both(result.changed, result.masterJobsChanged ?? 0)} handed over`, leftText].filter(Boolean).join(", ") };
 }
 
 /** After a nudge: the to-do is on the job, and who has it under their bell. */

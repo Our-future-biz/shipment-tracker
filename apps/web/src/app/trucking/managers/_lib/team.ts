@@ -63,7 +63,7 @@ export const handOverLabel = (count: number): string => (count === 1 ? "Hand ove
 /** The jobs one hand-over takes. Once its people are chosen, only those it changes: the rest of a long list is reached by doing it again. */
 export function handOverJobs(all: readonly HandOverJob[], target: HandOverTarget | null): { jobs: HandOverJob[]; total: number } {
   if (all.length <= HAND_OVER_MAX_JOBS) return { jobs: [...all], total: all.length };
-  const changing = target ? all.filter((job) => handOverChanging(handOverPreview([job], target)) > 0) : all;
+  const changing = target ? all.filter((job) => handOverChanging(handOverPreview([job], target)).length > 0) : all;
   return { jobs: changing.slice(0, HAND_OVER_MAX_JOBS), total: changing.length };
 }
 

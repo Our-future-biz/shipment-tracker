@@ -1,5 +1,5 @@
 import type { OpsCockpitFilter, OpsCockpitPerson } from "@/hooks/useShipmentsManagersCockpit";
-import { OPS_MODES, shipmentsManagersHref } from "./cockpitAddress";
+import { OPS_MODES, masterJobsHref, shipmentsManagersHref } from "./cockpitAddress";
 import { shortDay } from "@/components/cockpit/people";
 import { NO_NAMES, personName, type PeopleNames } from "@/lib/personNames";
 import { filterValueOf, isNotUser } from "./cockpitPeople";
@@ -59,7 +59,7 @@ export interface TeamRow {
   nobody: boolean;
   /** Handled By names somebody who is no longer a user (never said while the users are not known). */
   notUser: boolean;
-  /** Stands in as a Holiday Cover only: no job of their own here. */
+  /** Stands in as a Holiday Cover only: no job and no master job of their own here. */
   coverOnly: boolean;
   highLoad: boolean;
   /** "away until 28.11."; "" when not away today (or not known). */
@@ -76,6 +76,13 @@ export interface TeamRow {
   covers: number;
   /** "4 · since 03.11." */
   coversText: string;
+  /** Master jobs not Done in their Handled By; null: not read. */
+  masterJobs: number | null;
+  /** "2 to look at · Holiday Cover on 1"; "" for neither. */
+  masterJobsNote: string;
+  masterCovers: number | null;
+  /** The Master Jobs list narrowed to theirs; null where it would be empty or cannot follow the page. */
+  masterJobsHref: string | null;
   /** The Cockpit tab narrowed to the person; null where there is nothing to narrow to. */
   href: string | null;
 }
@@ -89,7 +96,7 @@ export function teamRows(people: readonly OpsCockpitPerson[], page: TeamPage, na
       name: personName(p.handledBy, names),
       nobody,
       notUser: isNotUser(p),
-      coverOnly: !nobody && p.active <= 0,
+      coverOnly: !nobody && p.active <= 0 && !p.masterJobs,
       // Never of "nobody": the jobs nobody handles are not a load somebody carries.
       highLoad: !nobody && p.highLoad === true,
       away: awayText(p),
@@ -103,6 +110,10 @@ export function teamRows(people: readonly OpsCockpitPerson[], page: TeamPage, na
       notTouched: p.notTouched ?? null,
       covers: p.covers,
       coversText: coversText(p),
+      masterJobs: p.masterJobs,
+      masterJobsNote: [p.masterJobsToLook ? `${p.masterJobsToLook} to look at` : "", p.masterCovers ? `Holiday Cover on ${p.masterCovers}` : ""].filter(Boolean).join(" · "),
+      masterCovers: p.masterCovers,
+      masterJobsHref: p.masterJobs ? (masterJobsHref({ ...page, handledBy: filterValueOf(p) }) ?? null) : null,
       href: teamRowHref(p, page),
     };
   });

@@ -496,7 +496,7 @@ class MasterJobService {
   /** Every live master job of the company, however many: the list, its search and its export are made on what this answers. */
   async list(companyId: string): Promise<MasterJobItem[]> {
     const [rows, houses] = await Promise.all([masterJobRepository.listAll(companyId), masterJobHouseKindsRepository.ofCompany(companyId)]);
-    const standings = await masterJobStandings(rows, companyId, true);
+    const standings = await masterJobStandings(rows, companyId, { everyOne: true });
     return rows.map((r) => {
       const kinds = houses.get(r.id) ?? [];
       return toItem(r, kinds.reduce((n, k) => n + (isCancelledStatus(k.status) ? 0 : k.shipments), 0), kinds, standings.get(r.id)!);

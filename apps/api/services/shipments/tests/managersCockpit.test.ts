@@ -47,6 +47,7 @@ import {
   namesNoUser,
   type CockpitBox,
   type OpsCockpitInput,
+  type OpsMasterJob,
   type OpsCockpitJob,
   type OpsSignal,
   type TimelineEvent,
@@ -146,6 +147,7 @@ const teamOf = (byJob: Record<string, Partial<TeamJobFacts>>, known: Partial<Tea
 const cockpit = (jobs: OpsCockpitJob[], over: Partial<OpsCockpitInput> = {}) =>
   buildOpsCockpit({
     jobs,
+    masterJobs: [],
     facts: new Map(),
     timeline: new Map(),
     boxes: new Map(),
@@ -193,6 +195,9 @@ const person = (handledBy: string, counts: { isUser?: boolean | null; active?: n
   coversSince: null,
   highLoad: false,
   awayUntil: null,
+  masterJobs: 0,
+  masterJobsToLook: 0,
+  masterCovers: 0,
   ...counts,
   ...over,
 });
@@ -1571,7 +1576,7 @@ describe("the cockpit", () => {
       handledBy: null,
       reports: "all",
       signal: null,
-      tiles: { active: 0, cutoffsDue: 0, noHandledBy: 0, handledByNotUser: 0, bookingPending: 0, etdEtaMoved: 0, freeTime: 0, customsUrgent: 0, notReleased: 0, openClaims: 0, signals: NO_SIGNALS, families: NO_FAMILIES },
+      tiles: { active: 0, cutoffsDue: 0, noHandledBy: 0, handledByNotUser: 0, bookingPending: 0, etdEtaMoved: 0, freeTime: 0, customsUrgent: 0, notReleased: 0, openClaims: 0, masterJobsToLook: 0, signals: NO_SIGNALS, families: NO_FAMILIES },
       urgent: { total: 0, rows: [] },
       attention: { total: 0, rows: [] },
       people: [],
@@ -2105,6 +2110,7 @@ describe("the cockpit", () => {
         customsUrgent: 1,
         notReleased: 2,
         openClaims: 1,
+        masterJobsToLook: 0,
         signals: { ...NO_SIGNALS, cutoff: 4, owner: 1, not_user: 1, booking: 2, free_time: 1, customs: 1, billing: 2 },
         families: { ...NO_FAMILIES, cutoff: 4, not_user: 1, booking: 2, free_time: 1, customs: 1 },
       });
@@ -2936,5 +2942,59 @@ describe("a job no longer active with an open claim (X8)", () => {
     const c = cockpit([], { claimOnlyJobs: [young], claims: { byJob: new Map([[young.id, [{ ...open("y"), createdAt: new Date("2026-11-16T09:00:00Z") }]]]), limits: TIME_LIMITS_OFF } });
     expect(c.tiles.openClaims).toBe(1);
     expect(c.urgent.total + c.attention.total).toBe(0);
+  });
+});
+
+// Council Outlay 17, S7: the master jobs that are not Done beside the jobs.
+describe("the Master Jobs on the cockpit", () => {
+  const master = (over: Partial<OpsMasterJob> = {}): OpsMasterJob => ({
+    id: "mj-1",
+    number: "MCZCONSOL00000001",
+    vessel: " MSC ANNA ",
+    voyage: "512W",
+    freightMode: "Sea Freight",
+    tradeDirection: "Import",
+    handledBy: "jan@firma.cz",
+    holidayCover: "",
+    marks: 0,
+    ...over,
+  });
+  const rowOf = (masterJobs: OpsMasterJob[] | null) => cockpit([job({ masterJobId: "mj-1", closingDate: "2026-11-19" })], { masterJobs }).urgent.rows[0]!;
+
+  it("name the vessel of a shipment's row, by sea and with its voyage only", () => {
+    expect(rowOf([master()]).masterJob).toEqual({ id: "mj-1", number: "MCZCONSOL00000001", vessel: "MSC ANNA 512W" });
+    expect(rowOf([master({ voyage: " " })]).masterJob?.vessel).toBe("");
+    expect(rowOf([master({ freightMode: "Air Freight", vessel: "LH", voyage: "8401" })]).masterJob?.vessel).toBe("");
+    // One that is Done, or none that could be read: the row is as it was.
+    expect(rowOf([])).not.toHaveProperty("masterJob");
+    expect(rowOf(null)).not.toHaveProperty("masterJob");
+  });
+
+  it("count those with a mark by the page's mode, direction and Handled By - and not known is not 0", () => {
+    const all = [master({ marks: 2 }), master({ id: "2" }), master({ id: "3", marks: 1, handledBy: "", tradeDirection: "Export" }), master({ id: "4", marks: 1, freightMode: "Air Freight", handledBy: "eva@firma.cz" })];
+    const toLook = (over: Partial<OpsCockpitInput> = {}) => cockpit([], { masterJobs: all, ...over }).tiles.masterJobsToLook;
+    expect(toLook()).toBe(3);
+    expect(toLook({ mode: "air" })).toBe(1);
+    expect(toLook({ direction: "export" })).toBe(1);
+    expect(toLook({ handledBy: "nobody" })).toBe(1);
+    expect(toLook({ handledBy: "jan@firma.cz" })).toBe(1);
+    expect(toLook({ reports: "mine", reportEmails: new Set(["eva@firma.cz"]) })).toBe(1);
+    expect(toLook({ masterJobs: null })).toBeNull();
+  });
+
+  it("are on the people line, somebody with nothing else too, and never narrowed by Handled By", () => {
+    const all = [master({ marks: 1 }), master({ id: "2", handledBy: "Eva@firma.cz", holidayCover: "jan@firma.cz" }), master({ id: "3", handledBy: "" })];
+    const people = (over: Partial<OpsCockpitInput> = {}) => cockpit([job()], { masterJobs: all, ...over }).people.map((p) => [p.handledBy, p.active, p.masterJobs, p.masterJobsToLook, p.masterCovers]);
+    const expected = [
+      ["jan@firma.cz", 1, 1, 1, 1],
+      ["", 0, 1, 0, 0],
+      ["eva@firma.cz", 0, 1, 0, 0],
+    ];
+    expect(people()).toEqual(expect.arrayContaining(expected));
+    expect(people()).toHaveLength(3);
+    expect(people({ handledBy: "jan@firma.cz" })).toHaveLength(3);
+    expect(people({ mode: "air" })).toEqual([]);
+    expect(people({ reports: "mine", reportEmails: new Set(["eva@firma.cz"]) })).toEqual([["eva@firma.cz", 0, 1, 0, 0]]);
+    expect(people({ masterJobs: null })).toEqual([["jan@firma.cz", 1, null, null, null]]);
   });
 });

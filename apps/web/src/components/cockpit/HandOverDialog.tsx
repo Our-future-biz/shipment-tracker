@@ -14,6 +14,8 @@ import {
   handOverRequest,
   handOverResultText,
   handOverTarget,
+  jobsInWords,
+  masterJobsIn,
   MAX_ACTION_REASON,
   MIN_ACTION_REASON,
   type CoverChoice,
@@ -79,9 +81,10 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
 
   const choice = { handledBy, cover, holidayCover };
   const target = handOverTarget(choice);
-  const problem = handOverProblem(choice, jobs.length);
+  const problem = handOverProblem(choice, jobs.length - masterJobsIn(jobs), masterJobsIn(jobs));
   const rows = handOverPreview(jobs, target);
   const changing = handOverChanging(rows);
+  const same = jobs.length - changing.length;
   const sending = handOver.isPending;
   const handledAlready = handledByOfAll(jobs);
   // The choice as a whole, whatever the jobs (one is enough to judge it): what the jobs are listed anew for.
@@ -127,9 +130,13 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
       <span className="text-slate-400">{person(now.trim())}</span>
     );
 
-  const title = named ?? `Hand over ${jobs.length === 1 ? (jobs[0]!.jobNumber || "1 job") : `${jobs.length} jobs`}`;
+  const title = named ?? `Hand over ${jobs.length === 1 ? (jobs[0]!.jobNumber || jobsInWords(jobs)) : jobsInWords(jobs)}`;
 
   if (result) {
+    const left = [
+      ...result.skipped.map((s) => ({ id: s.shipmentId, number: s.jobNumber, why: s.why })),
+      ...result.masterJobsSkipped.map((s) => ({ id: s.masterJobId, number: s.mczNumber, why: s.why })),
+    ];
     return (
       <Modal
         open
@@ -147,7 +154,7 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
       >
         <div className="flex flex-col gap-3" aria-live="polite">
           <div className="text-[13px] font-semibold text-slate-900">{handOverResultText(result)}.</div>
-          {result.skipped.length > 0 && (
+          {left.length > 0 && (
             <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200">
               <table className="w-full border-collapse text-[13px]">
                 <thead>
@@ -157,9 +164,9 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
                   </tr>
                 </thead>
                 <tbody>
-                  {result.skipped.map((s) => (
-                    <tr key={s.shipmentId}>
-                      <td className={`${CELL} ${REF} font-semibold whitespace-nowrap`}>{s.jobNumber || "—"}</td>
+                  {left.map((s) => (
+                    <tr key={s.id}>
+                      <td className={`${CELL} ${REF} font-semibold whitespace-nowrap`}>{s.number || "—"}</td>
                       <td className={CELL}>{s.why}</td>
                     </tr>
                   ))}
@@ -167,7 +174,12 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
               </table>
             </div>
           )}
-          {result.changed > 0 && <div className={HINT}>The hand-over and its reason are in each job&apos;s history; the new Handled By or Holiday Cover is told under the bell.</div>}
+          {result.changed + result.masterJobsChanged > 0 && (
+            <div className={HINT}>
+              The hand-over and its reason are in each job&apos;s history
+              {result.changed > 0 ? `; the new Handled By or Holiday Cover is told ${result.masterJobsChanged > 0 ? "of the jobs, not of the master jobs, " : ""}under the bell.` : "."}
+            </div>
+          )}
         </div>
       </Modal>
     );
@@ -186,8 +198,8 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
           <button type="button" onClick={close} disabled={sending} className={BTN}>
             Cancel
           </button>
-          <button type="button" onClick={send} disabled={sending || relisting || !!problem || !actionReasonOk(reason) || changing === 0} className={BTN_PRIMARY}>
-            {sending ? "Handing over…" : relisting ? "Listing the jobs…" : `Hand over ${changing} job${changing === 1 ? "" : "s"}`}
+          <button type="button" onClick={send} disabled={sending || relisting || !!problem || !actionReasonOk(reason) || changing.length === 0} className={BTN_PRIMARY}>
+            {sending ? "Handing over…" : relisting ? "Listing the jobs…" : `Hand over ${jobsInWords(changing)}`}
           </button>
         </div>
       }
@@ -253,8 +265,8 @@ function Dialog({ jobs, people, note, title: named, onClose, onDone, coverOnly =
           ) : (
             <>
               <div className="text-[13px] text-slate-700 mb-2">
-                {changing} of {jobs.length} job{jobs.length === 1 ? "" : "s"} will change
-                {changing < jobs.length ? ` — ${jobs.length - changing} ${jobs.length - changing === 1 ? "is" : "are"} already so and stay${jobs.length - changing === 1 ? "s" : ""} as ${jobs.length - changing === 1 ? "it is" : "they are"}` : ""}.
+                {jobsInWords(changing)} will change
+                {same > 0 ? ` — ${same} ${same === 1 ? "is" : "are"} already so and stay${same === 1 ? "s" : ""} as ${same === 1 ? "it is" : "they are"}` : ""}.
               </div>
               <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200">
                 <table className="w-full border-collapse text-[13px]">

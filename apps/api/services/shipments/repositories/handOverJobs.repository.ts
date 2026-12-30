@@ -4,7 +4,7 @@ import { db } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import type { HandOverTarget } from "../lib/handOver";
 import { INVOICED_STATUS } from "../lib/jobNumber";
-import { masterJobTable } from "../schemas/masterJob.schema";
+import { masterJobTable, type MasterJobRecord } from "../schemas/masterJob.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { directionMatch, handledByMatch, modeMatch } from "./shipment.repository";
 
@@ -35,6 +35,12 @@ export function wouldChange(target: HandOverTarget | null): SQL | undefined {
   if (target.handledBy !== null) parts.push(sql`${personEmailOf(shipmentTable.personInCharge)} <> ${target.handledBy.trim().toLowerCase()}`);
   if (target.holidayCover !== null) parts.push(sql`${personEmailOf(shipmentTable.holidayCover)} <> ${target.holidayCover.trim().toLowerCase()}`);
   return parts.length ? or(...parts) : undefined;
+}
+
+/** The live master jobs that are not Done (lib/masterJobState): one whose shipments are all invoiced or cancelled is; one with no shipment yet is not. */
+function openMasterJobs(companyId: string): SQL | undefined {
+  const houses = sql`SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.masterJobId} = ${masterJobTable.id} AND ${shipmentTable.deletedAt} IS NULL`;
+  return and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`(NOT EXISTS (${houses}) OR EXISTS (${houses} AND ${ACTIVE}))`);
 }
 
 class HandOverJobsRepository {
@@ -69,19 +75,22 @@ class HandOverJobsRepository {
 
   /**
    * How many master jobs name the person (`email`: lower case) in Handled By, and how many in Holiday Cover, for the
-   * Users page's warning. One whose shipments are all invoiced or cancelled is done and not counted; one with no
-   * shipment yet is.
+   * Users page's warning.
    */
   async masterJobCounts(companyId: string, email: string): Promise<{ handledBy: number; covers: number }> {
-    const houses = sql`SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.masterJobId} = ${masterJobTable.id} AND ${shipmentTable.deletedAt} IS NULL`;
     const [row] = await db
       .select({
         handledBy: sql<number>`(count(*) FILTER (WHERE ${personEmailOf(masterJobTable.personInCharge)} = ${email}))::int`,
         covers: sql<number>`(count(*) FILTER (WHERE ${personEmailOf(masterJobTable.holidayCover)} = ${email}))::int`,
       })
       .from(masterJobTable)
-      .where(and(eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt), sql`(NOT EXISTS (${houses}) OR EXISTS (${houses} AND ${ACTIVE}))`));
+      .where(openMasterJobs(companyId));
     return { handledBy: row?.handledBy ?? 0, covers: row?.covers ?? 0 };
+  }
+
+  /** The company's master jobs that are not Done, the oldest first. */
+  async openMasterJobs(companyId: string): Promise<MasterJobRecord[]> {
+    return db.select().from(masterJobTable).where(openMasterJobs(companyId)).orderBy(asc(masterJobTable.createdAt), asc(masterJobTable.id));
   }
 }
 

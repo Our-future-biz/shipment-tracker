@@ -138,7 +138,7 @@ const TILE_FILTERS: Record<OpsListTileKey, Record<string, string>> = {
 export const MY_REPORTS_HINT = "Jobs handled by the people who report to you, and jobs whose Handled By is no longer a user";
 
 /** What a list tile says on hover while "My reports" is on and it leads nowhere (tileHref). */
-export const NO_LIST_FOR_MY_REPORTS = "The Shipments list cannot be narrowed to My reports: switch My reports off to open the list.";
+export const NO_LIST_FOR_MY_REPORTS = "The list cannot be narrowed to My reports: switch My reports off to open it.";
 
 /**
  * The Shipments list behind a list tile, narrowed to the page's mode, Trade Direction and Handled
@@ -165,6 +165,23 @@ export function tileHref(key: OpsListTileKey, page: OpsCockpitFilter): string | 
   return `/shipments?${params}`;
 }
 
+/**
+ * The Master Jobs list - its Active ones - narrowed as the page is, by the list's own ?mode=, ?direction= and
+ * ?handledBy=; `look`: only those with a "needs a look" mark. Undefined with "My reports" on, as for tileHref.
+ */
+export function masterJobsHref({ mode, direction, handledBy, reports }: OpsCockpitFilter, look = false): string | undefined {
+  if (reports === "mine") return undefined;
+  const params = new URLSearchParams({
+    ...(look ? { look: "1" } : {}),
+    ...(mode !== "all" ? { mode } : {}),
+    ...(direction !== "all" ? { direction } : {}),
+    ...(handledBy ? { handledBy } : {}),
+  }).toString();
+  return params ? `/master-jobs?${params}` : "/master-jobs";
+}
+
+export const MASTER_JOB_TILE = { key: "masterJobsToLook", label: "Master Jobs to look at", hint: "Master Jobs not Done with a mark under Needs a look, by their own Handled By" } as const;
+
 // The shipment page's tab (its ?tab=) where a row's first signal is worked on. Billing is worked
 // on from Costs Breakdown; "details" is the tab the page opens on, so it needs no parameter.
 const AREA_TAB: Record<OpsCockpitRow["area"], string | null> = {
@@ -184,12 +201,14 @@ export const moneyRowHref = (row: { id: string }): string => `/shipments/${encod
 // where one is linked (master-jobs MasterJobsView: ?open=<id>&tab=<key>).
 const MASTER_JOB_TAB = "shipments";
 
+export const masterJobHref = (id: string, tab?: string): string => `/master-jobs?${new URLSearchParams({ open: id, ...(tab ? { tab } : {}) })}`;
+
 /**
  * Where a row leads. A job: its shipment (the page is addressed by the shipment's id), on the tab
  * its first signal belongs to. A Master Job: its page, opened inside Master Jobs by its id.
  */
 export function rowHref(row: Pick<OpsCockpitRow, "id" | "area"> & Partial<Pick<OpsCockpitRow, "kind" | "tags">>): string {
-  if (row.kind === "masterJob") return `/master-jobs?${new URLSearchParams({ open: row.id, tab: MASTER_JOB_TAB })}`;
+  if (row.kind === "masterJob") return masterJobHref(row.id, MASTER_JOB_TAB);
   // A value the page does not know (a newer server) opens the shipment where it always opens.
   // A claim is worked on in a tab of its own, which the areas do not name.
   const tab = row.tags?.[0]?.kind === "claim" ? "claim" : (AREA_TAB[row.area] ?? null);

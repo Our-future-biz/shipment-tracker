@@ -9,6 +9,8 @@ const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalOperationsMoney: vi.fn(), _internalCreditOwedShipments: vi.fn() }));
 const trucking = vi.hoisted(() => ({ _internalTruckingJobHaulierInvoices: vi.fn() }));
 const team = vi.hoisted(() => ({ cockpitUsers: vi.fn(), teamFacts: vi.fn() }));
+// Pulled in with the cockpit's service; the Money tab reads no Master Jobs.
+vi.mock("../../services/masterJobState.service", () => ({}));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: async () => new Map() } }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));

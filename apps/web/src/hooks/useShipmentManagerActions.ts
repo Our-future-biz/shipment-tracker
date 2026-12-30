@@ -38,6 +38,7 @@ export const useHandOver = () => {
     mutationFn: (request: controllers.ShipmentHandOverRequest) => api.shipments.shipmentHandOver(request),
     onSettled: () => {
       invalidateAfterManagerAction(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["master-jobs"] });
       // Whoever now covers a job is told of its open to-dos under the bell (useShipmentNotes' cover bell).
       queryClient.invalidateQueries({ queryKey: ["cover-notes-bell"] });
     },

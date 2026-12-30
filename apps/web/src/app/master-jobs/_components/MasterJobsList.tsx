@@ -28,6 +28,7 @@ import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import { boxText, dayRange, goTo, openParams } from "../_lib/listAddress";
 import { DUE_TONES, compareNextDeadlines, nextDeadlineWords } from "../_lib/filings";
+import { isOfManagers, managersFilterWords, type ManagersFilter } from "../_lib/managersFilter";
 import { LIST_STATES, STAGE_OPTIONS, compareMarks, compareStages, holdsContainer, isMine, isOnTheWater, showsState, stageWords, thisWeek } from "../_lib/masterJobState";
 import { kgFromTons } from "../_lib/mblWeight";
 import { billedWords, compareCostStates, costStateMarks, costStateText, COST_STATES } from "../_lib/costState";
@@ -55,10 +56,11 @@ interface MasterJobsListProps {
 }
 
 // The search, Active / Done, the load type, the ETD and ETA ranges and the quick picks live in the URL (?q=, ?state=,
-// ?load=, ?etd=from,to, ?eta=from,to, ?water=1, ?mine=1); the
+// ?load=, ?etd=from,to, ?eta=from,to, ?water=1, ?mine=1, ?look=1) - and what Shipments → Managers narrows it to
+// (?mode=, ?direction=, ?handledBy=); the
 // column filters (Trade Direction, Shipping line and the rest) are the grid's own, kept for the
 // browser tab. Either way a list left for a master job comes back as it was. It opens on the Active ones (D8).
-type FilterKey = "q" | "state" | "load" | "etd" | "eta" | "water" | "mine";
+type FilterKey = "q" | "state" | "load" | "etd" | "eta" | "water" | "mine" | "look" | ManagersFilter;
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 
@@ -345,8 +347,11 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
   const eta = get("eta");
   const water = !!get("water");
   const mine = !!get("mine");
+  const look = !!get("look");
+  const [mode, direction, handledBy] = [get("mode"), get("direction"), get("handledBy")];
   const { user } = useAuth();
   const email = user?.email ?? "";
+  const names = usePeopleNames();
   const week = thisWeek(businessToday());
   // The box holds what is typed until the address has it (_lib/listAddress), then follows the address.
   const urlQuery = get("q");
@@ -387,24 +392,28 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
         (!load || loadTypeLabel(m.loadType, masterJobModeOf(m)) === load) &&
         (!water || isOnTheWater(m)) &&
         (!mine || isMine(m, email)) &&
+        (!look || m.marks.length > 0) &&
+        isOfManagers(m, { mode, direction, handledBy }) &&
         inRange(m.estimatedDeparture, etdDays) &&
         inRange(m.estimatedArrival, etaDays),
     );
-  }, [masterJobs, state, load, water, mine, email, etd, eta]);
+  }, [masterJobs, state, load, water, mine, look, mode, direction, handledBy, email, etd, eta]);
 
-  const names = usePeopleNames();
   // Of the Active, the Done or all of them, whatever else is filtered: one more filter asks for nothing again.
   const costIds = useMemo(() => masterJobs.filter((m) => showsState(state, m.state)).map((m) => m.id), [masterJobs, state]);
   const { data: costs, error: costsError } = useMasterJobCostStates(costIds);
   // The same columns from one render to the next: the grid keeps each row's text for the search by them.
   const columns = useMemo(() => masterJobColumns(lines, names, costs), [lines, names, costs]);
 
-  const filtered = !!(urlQuery.trim() || state || load || etd || eta || water || mine);
+  const filtered = !!(urlQuery.trim() || state || load || etd || eta || water || mine || look || mode || direction || handledBy);
   /** Taken from the address as it is now, as every filter is. */
-  const pickers: { key: "eta" | "water" | "mine"; value: string; on: boolean; label: string; title: string }[] = [
+  const pickers: { key: FilterKey; value: string; on: boolean; label: string; title: string }[] = [
     { key: "eta", value: week, on: eta === week, label: "This week", title: "ETA this week, Monday to Sunday" },
     { key: "water", value: "1", on: water, label: "On the water", title: "Left and not arrived yet" },
     { key: "mine", value: "1", on: mine, label: "My master jobs", title: "You are in Handled By or Holiday Cover" },
+    { key: "look", value: "1", on: look, label: "Needs a look", title: "With a mark under Needs a look" },
+    // Only from Shipments → Managers' links: there while on, a click takes it off.
+    ...managersFilterWords({ mode, direction, handledBy }, names).map((f) => ({ ...f, value: "", on: true, title: "Click to take this filter off" })),
   ];
 
   // With master jobs there, an empty list is a filtered one (the URL's or the grid's column filters).

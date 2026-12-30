@@ -26,6 +26,7 @@ const EVENTS: Readonly<Record<string, string>> = {
   freeTime: "Free time",
   schedule: "New schedule",
   filing: "Carrier filing",
+  handOver: "Handed over by a manager",
 };
 
 /** The milestones of a container, by their kinds: a rail container is unloaded, a sea one discharged. */

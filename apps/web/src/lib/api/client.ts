@@ -15996,9 +15996,14 @@ export namespace controllers {
 
     export interface ShipmentHandOverRequest {
         /**
-         * The jobs to hand over: 1 to 200 shipment ids (a list of more than 1,000 entries is refused unread).
+         * The jobs to hand over: at most 200 shipment ids (a list of more than 1,000 entries is refused unread); none when only master jobs are.
          */
         shipmentIds: string[]
+
+        /**
+         * Master jobs handed over with them, or by themselves: at most 200 ids.
+         */
+        masterJobIds?: string[]
 
         /**
          * The new Handled By: the e-mail of a user of the company. Left out (or ""), Handled By stays as it is.
@@ -16018,8 +16023,8 @@ export namespace controllers {
         /**
          * What the dialog's preview showed for each job, by shipment id (mock test S20-123). A job whose Handled By /
          * Holiday Cover (whichever the hand-over writes) is no longer so is left as it is, in `skipped` with "Changed
-         * by somebody else meanwhile". Left out, or a job missing from it, that job is not checked. Only the jobs in
-         * `shipmentIds` are read from it; more than 1,000 entries are refused, as the list is.
+         * by somebody else meanwhile". Left out, or a job missing from it, that job is not checked. A master job is in it by
+         * its own id. Only the ones handed over are read from it; more than 1,000 entries are refused, as the list is.
          */
         shown?: { [key: string]: HandOverShownPeople }
     }
@@ -25819,6 +25824,16 @@ export namespace interfaces {
          * How many active jobs name this person in Handled By (in the mode and direction asked): more than `jobs` holds when there are over 200.
          */
         total: number
+
+        /**
+         * The person's master jobs that are not Done, in the same mode and direction: at most HAND_OVER_MAX_JOBS, the oldest first.
+         */
+        masterJobs: HandOverJobItem[]
+
+        /**
+         * How many of those there are in all.
+         */
+        masterJobsTotal: number
     }
 
     /**
@@ -25831,6 +25846,8 @@ export namespace interfaces {
         changed: number
 
         skipped: HandOverSkipped[]
+        masterJobsChanged: number
+        masterJobsSkipped: HandOverSkippedMasterJob[]
     }
 
     /**
@@ -25842,6 +25859,19 @@ export namespace interfaces {
          * "" when the job was not found.
          */
         jobNumber: string
+
+        why: string
+    }
+
+    /**
+     * A master job a hand-over left as it was, and why.
+     */
+    export interface HandOverSkippedMasterJob {
+        masterJobId: string
+        /**
+         * "" when it was not found.
+         */
+        mczNumber: string
 
         why: string
     }
@@ -30129,6 +30159,19 @@ export namespace interfaces {
      */
     export type OpsCockpitMode = "all" | "sea" | "air" | "rail" | "road"
 
+    export interface OpsCockpitMasterJob {
+        id: string
+        /**
+         * Its MCZ number.
+         */
+        number: string
+
+        /**
+         * "MSC ANNA 512W" by sea, once both the vessel and the voyage are typed; "" otherwise: then the master job stands for itself.
+         */
+        vessel: string
+    }
+
     /**
      * One person named in Handled By, over the active jobs of the chosen mode and direction.
      */
@@ -30198,6 +30241,21 @@ export namespace interfaces {
          * Step 6 (D12): the last day of the absence they are on today (YYYY-MM-DD); null when not away, or when the absences could not be read.
          */
         awayUntil: string | null
+
+        /**
+         * The master jobs not Done that name them in Handled By; null, as the next two, when the master jobs could not be read.
+         */
+        masterJobs: number | null
+
+        /**
+         * Of those, the ones with a "needs a look" mark.
+         */
+        masterJobsToLook: number | null
+
+        /**
+         * The master jobs not Done they are the Holiday Cover of.
+         */
+        masterCovers: number | null
     }
 
     /**
@@ -30245,6 +30303,11 @@ export namespace interfaces {
          * Every signal of the job, the urgent ones first; each with its `kind`, the family the tiles filter the cards by.
          */
         tags: lib.CockpitTag[]
+
+        /**
+         * The master job the shipment is on: the page folds the rows of one vessel into one. Left out for none, or when the master jobs could not be read.
+         */
+        masterJob?: OpsCockpitMasterJob
     }
 
     /**
@@ -30294,6 +30357,11 @@ export namespace interfaces {
         notReleased: number
 
         openClaims: number
+        /**
+         * Master jobs not Done with a "needs a look" mark, by their own mode, direction and Handled By; null when they could not be read.
+         */
+        masterJobsToLook: number | null
+
         /**
          * Per signal family (the `kind` of a tag: owner, not_user, cutoff, booking, cargo_ready, departure, arrival,
          * free_time, customs, paperwork, dangerous, bl, arrival_notice, delivery, warehouse, road, air,

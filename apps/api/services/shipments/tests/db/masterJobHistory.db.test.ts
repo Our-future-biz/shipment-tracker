@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const USER = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a03";
 vi.mock("~encore/clients", () => ({
-  auth: { userLookup: async () => ({ users: [{ id: USER, name: "Eva", email: "eva@test.cz" }] }), companyUsers: async () => ({ users: [] }) },
+  auth: { userLookup: async () => ({ users: [{ id: USER, name: "Eva", email: "eva@test.cz" }] }), companyUsers: async () => ({ users: [] }), usersList: async () => ({ users: [{ id: USER, email: "eva@test.cz", displayName: "Eva" }] }) },
   customers: {},
   invoicing: {
     openInvoiceCount: async () => ({ count: 0 }),
@@ -25,6 +25,7 @@ import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { masterJobHistoryRepository } from "../../repositories/masterJobHistory.repository";
 import { masterJobChangeTable } from "../../schemas/masterJobChange.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { handOverService } from "../../services/handOver.service";
 import { masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
 
@@ -34,6 +35,24 @@ const linesOf = async (id: string, companyId: string, without: string[] = []) =>
   (await masterJobHistoryRepository.page(id, companyId, 50, null, without)).map((r) => [r.field, r.subject, r.oldValue, r.newValue]);
 
 describe("a master job's history", () => {
+  it("has a manager's hand-over with its reason, beside the change - and one that is Done is not listed for it", async () => {
+    const companyId = randomUUID();
+    const actor = { userID: USER, companyID: companyId, role: "manager" };
+    const [mj, done] = [await masterJobRepository.createWithMczNumber(companyId, "eva@test.cz", { personInCharge: "jan@test.cz" }, undefined, USER), await masterJobRepository.createWithMczNumber(companyId, "", { personInCharge: "jan@test.cz" })];
+    await db.insert(shipmentTable).values({ companyId, jobNumber: "CZLCL00000009", masterJobId: done.id, status: "Cancelled Shipment" });
+    const listed = await handOverService.jobsOf(companyId, "jan@test.cz");
+    expect(listed).toMatchObject({ total: 0, masterJobsTotal: 1, masterJobs: [{ id: mj.id, jobNumber: mj.mczNumber }] });
+    const asked = { shipmentIds: [], masterJobIds: [mj.id], handledBy: "eva@test.cz", reason: "Jan is ill" };
+    expect(await handOverService.handOver(actor, asked)).toEqual({ changed: 0, skipped: [], masterJobsChanged: 1, masterJobsSkipped: [] });
+    expect((await linesOf(mj.id, companyId)).slice(0, 2).sort()).toEqual([
+      ["handOver", "", null, "jan@test.cz → eva@test.cz: Jan is ill"],
+      ["personInCharge", "", "jan@test.cz", "eva@test.cz"],
+    ]);
+    expect((await handOverService.jobsOf(companyId, "jan@test.cz")).masterJobsTotal).toBe(0);
+    // Another company's manager finds no such master job.
+    expect((await handOverService.handOver({ ...actor, companyID: randomUUID() }, asked)).masterJobsSkipped).toMatchObject([{ mczNumber: "", why: "Master job not found" }]);
+  });
+
   it("has its creation, a save, its shipments and containers, and its deletion", async () => {
     const companyId = randomUUID();
     const mj = await masterJobRepository.createWithMczNumber(companyId, "eva@test.cz", {}, undefined, USER);

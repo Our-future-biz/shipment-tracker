@@ -12,8 +12,10 @@ import { nudgeService } from "../services/nudge.service";
 const managers = () => requireRole("superadmin", "admin", "manager");
 
 interface ShipmentHandOverRequest {
-  /** The jobs to hand over: 1 to 200 shipment ids (a list of more than 1,000 entries is refused unread). */
+  /** The jobs to hand over: at most 200 shipment ids (a list of more than 1,000 entries is refused unread); none when only master jobs are. */
   shipmentIds: string[] & MaxLen<1000>;
+  /** Master jobs handed over with them, or by themselves: at most 200 ids. */
+  masterJobIds?: string[] & MaxLen<1000>;
   /** The new Handled By: the e-mail of a user of the company. Left out (or ""), Handled By stays as it is. */
   handledBy?: string & MaxLen<320>;
   /** The new Holiday Cover: the e-mail of a user of the company, or "" to clear it. Left out, it stays as it is. */
@@ -23,8 +25,8 @@ interface ShipmentHandOverRequest {
   /**
    * What the dialog's preview showed for each job, by shipment id (mock test S20-123). A job whose Handled By /
    * Holiday Cover (whichever the hand-over writes) is no longer so is left as it is, in `skipped` with "Changed
-   * by somebody else meanwhile". Left out, or a job missing from it, that job is not checked. Only the jobs in
-   * `shipmentIds` are read from it; more than 1,000 entries are refused, as the list is.
+   * by somebody else meanwhile". Left out, or a job missing from it, that job is not checked. A master job is in it by
+   * its own id. Only the ones handed over are read from it; more than 1,000 entries are refused, as the list is.
    */
   shown?: Record<string, HandOverShownPeople>;
 }
@@ -63,7 +65,8 @@ interface HandOverJobsRequest {
 // the cards - for "Hand over all N active jobs…" on a Team row, or the jobs they cover for "Replace as
 // Holiday Cover…" (P12): at most 200 (as many as one hand-over takes), the oldest first, and how many there
 // are in all. Once a new Handled By or Holiday Cover is chosen, only the jobs it would change (n25), so jobs
-// past the first 200 are reached when those are already so. The hand-over itself is POST /shipments/hand-over.
+// past the first 200 are reached when those are already so. With them the person's master jobs that are not Done, by
+// the same filters. The hand-over itself is POST /shipments/hand-over.
 export const shipmentHandOverJobs = api(
   { expose: true, auth: true, method: "GET", path: "/shipments/hand-over/jobs" },
   async ({ handledBy, coveredBy, mode, direction, toHandledBy, toHolidayCover }: HandOverJobsRequest): Promise<HandOverJobsAnswer> => {

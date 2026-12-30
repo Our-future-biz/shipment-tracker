@@ -2,24 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
   actionReasonOk,
   canHandOverAll,
+  canReplaceCover,
   cutoffName,
+  dismissalTitle,
   handOverAllLabel,
   handOverAllNote,
-  canReplaceCover,
-  replaceCoverLabel,
-  dismissalTitle,
   handOverChanging,
   handOverPreview,
   handOverProblem,
   handOverRequest,
   handOverResultText,
   handOverTarget,
-  handledByOfAll,
+  handOverToast,
   handledByJobsHref,
+  handledByOfAll,
   handledByWarning,
+  jobsInWords,
   nextWorkingDay,
   nudgeProblem,
   nudgeToldText,
+  replaceCoverLabel,
   type HandOverChoice,
   type HandOverJob,
 } from "./managerActions";
@@ -70,8 +72,8 @@ describe("handOverPreview", () => {
     expect(rows[0]).toMatchObject({ handledBy: { from: "jan@firma.cz", to: "eva@firma.cz" }, holidayCover: null });
     // An old value with a name after it is that person: not rewritten. The cover is cleared.
     expect(rows[1]).toMatchObject({ handledBy: null, holidayCover: { from: "petr@firma.cz", to: "" } });
-    expect(handOverChanging(rows)).toBe(2);
-    expect(handOverChanging(handOverPreview([job()], { handledBy: "jan@firma.cz", holidayCover: null }))).toBe(0);
+    expect(handOverChanging(rows).map((j) => j.id)).toEqual(["s1", "s2"]);
+    expect(handOverChanging(handOverPreview([job()], { handledBy: "jan@firma.cz", holidayCover: null }))).toEqual([]);
   });
 });
 
@@ -165,13 +167,13 @@ describe("handledByWarning", () => {
     expect(warning).not.toContain("URGENT");
     expect(warning).not.toContain("Handled By:");
   });
-  it("says the master jobs that name them, which Shipments → Managers does not list (MJ30-0088)", () => {
+  it("says the master jobs that name them, which give no signal on Shipments → Managers (MJ30-0088)", () => {
     expect(handledByWarning({ handledBy: 0, covers: 0, masterHandledBy: 1, masterCovers: 0 })).toBe(
-      "This person is named on 1 master job in Handled By: a manager names somebody else there, on Master Jobs",
+      "This person is named on 1 master job in Handled By: a manager hands them over on Shipments → Managers, Team",
     );
     expect(handledByWarning({ handledBy: 1, covers: 0, masterHandledBy: 2, masterCovers: 1 })).toBe(
       "1 active job names this person in Handled By: it stays URGENT on Shipments → Managers until handed over. " +
-        "This person is named on 2 master jobs in Handled By and on 1 master job in Holiday Cover: a manager names somebody else there, on Master Jobs",
+        "This person is named on 2 master jobs in Handled By and on 1 master job in Holiday Cover: a manager hands them over on Shipments → Managers, Team",
     );
   });
   it("says nothing when no job names them", () => {
@@ -181,6 +183,7 @@ describe("handledByWarning", () => {
   it("links to the Team tab, where the person's row hands over all their jobs - and nowhere when no active job names them", () => {
     expect(handledByJobsHref(" Jan+ops@Firma.cz ", { handledBy: 2, covers: 0 })).toBe("/shipments/managers?tab=team");
     expect(handledByJobsHref("jan@firma.cz", { handledBy: 0, covers: 3 })).toBe("/shipments/managers?tab=team");
+    expect(handledByJobsHref("jan@firma.cz", { handledBy: 0, covers: 0, masterHandledBy: 1, masterCovers: 0 })).toBe("/shipments/managers?tab=team");
     expect(handledByJobsHref("jan@firma.cz", { handledBy: 0, covers: 0 })).toBeNull();
   });
 });
@@ -226,5 +229,51 @@ describe("replacing a person as Holiday Cover (P12)", () => {
     expect(canReplaceCover({ nobody: true, covers: 2 })).toBe(false);
     expect(replaceCoverLabel(4)).toBe("Replace as Holiday Cover on 4 jobs…");
     expect(replaceCoverLabel(1)).toBe("Replace as Holiday Cover on 1 job…");
+  });
+});
+
+describe("master jobs in a hand-over", () => {
+  const mj = (id: string) => job({ id, jobNumber: id, masterJob: true });
+  const target = { handledBy: "eva@firma.cz", holidayCover: null };
+
+  it("are sent apart from the jobs, with what was shown of both", () => {
+    const sent = handOverRequest([job(), mj("m1")], target, " ill ");
+    expect(sent).toMatchObject({ shipmentIds: ["s1"], masterJobIds: ["m1"], reason: "ill" });
+    expect(Object.keys(sent.shown)).toEqual(["s1", "m1"]);
+    expect(handOverRequest([job()], target, "ill")).not.toHaveProperty("masterJobIds");
+  });
+
+  it("are counted by themselves", () => {
+    expect(jobsInWords([job(), mj("m1"), mj("m2")])).toBe("1 job and 2 master jobs");
+    expect(jobsInWords([mj("m1")])).toBe("1 master job");
+    expect(jobsInWords([])).toBe("0 jobs");
+    const choice = { handledBy: "eva@firma.cz", cover: "leave", holidayCover: "" } as const;
+    expect(handOverProblem(choice, 0, 1)).toBeNull();
+    expect(handOverProblem(choice, 200, 200)).toBeNull();
+    expect(handOverProblem(choice, 0, 201)).toContain("At most 200 master jobs");
+  });
+
+  it("are said afterwards", () => {
+    const result = { changed: 0, skipped: [], masterJobsChanged: 2, masterJobsSkipped: [{}] };
+    expect(handOverResultText(result)).toBe("2 master jobs handed over, 1 left as it was");
+    expect(handOverToast(result)).toEqual({ tone: "success", text: "2 master jobs handed over, 1 job left as it was" });
+    expect(handOverToast({ ...result, masterJobsChanged: 0 }).tone).toBe("info");
+  });
+
+  it("are offered on a Team row, for somebody with nothing else too", () => {
+    expect(handOverAllLabel(12, 3)).toBe("Hand over all 12 active jobs and 3 master jobs…");
+    expect(handOverAllLabel(0, 1)).toBe("Hand over the 1 master job…");
+    expect(handOverAllLabel(1, 1)).toBe("Hand over all 1 active job and 1 master job…");
+    expect(canHandOverAll({ nobody: false, active: 0, masterJobs: 1 })).toBe(true);
+    expect(canHandOverAll({ nobody: true, active: 0, masterJobs: 1 })).toBe(false);
+    expect(replaceCoverLabel(0, 2)).toBe("Replace as Holiday Cover on 2 master jobs…");
+    expect(canReplaceCover({ nobody: false, covers: 0, masterCovers: 1 })).toBe(true);
+  });
+
+  it("are named in the note over the list", () => {
+    const listed = { jobs: [{}, {}], total: 2, masterJobs: [{}], masterJobsTotal: 1 };
+    expect(handOverAllNote(listed, "Jan", "")).toBe("All 2 active jobs with Jan in Handled By, quiet ones too - not only those with a signal on the cards. With them: the 1 master job they handle, not Done yet.");
+    expect(handOverAllNote({ ...listed, jobs: [], total: 0 }, "Jan", "")).toBe("The 1 master job they handle, not Done yet. No active job with Jan.");
+    expect(handOverAllNote({ jobs: [], total: 0, masterJobs: [{}], masterJobsTotal: 300 }, "Jan", "")).toContain("1 of the 300 master jobs they handle: hand over the rest");
   });
 });

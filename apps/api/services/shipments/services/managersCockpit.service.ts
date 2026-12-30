@@ -30,6 +30,7 @@ import { claimTimeLimitsService } from "./claimTimeLimits.service";
 import { companyHolidays } from "./companyHolidays";
 import { DISMISSALS_NOT_KNOWN, cutoffDismissalsOf } from "./cutoffDismissal.service";
 import { FILINGS_NOT_KNOWN, withFilingsSent } from "./masterJobFilingsSent.service";
+import { masterJobsForManagers } from "./masterJobState.service";
 import { AUDIT_PARTS, managersAuditLine } from "./managersCockpitAudit.service";
 import { extraSignals } from "./managersCockpitExtra.service";
 import { handoverFacts } from "./managersCockpitHandover.service";
@@ -58,6 +59,7 @@ export const NOT_KNOWN = {
   boxes: "containers without free time",
   // Everything services/managersCockpitExtra.service reads, when it fails as a whole.
   extra: "documents, customs, requests, Import Instructions, remeasurements and Master Jobs",
+  masterJobs: "the Master Jobs people handle and which of them need a look",
   // Everything services/managersCockpitTeam.service reads, when it fails as a whole (each of its parts is named by itself otherwise).
   team: "to-dos, @mentions, release requests, jobs nobody touched, Holiday Covers and who is away",
   // More invoiced or cancelled jobs with an open cargo claim than are read: the older ones are left
@@ -179,7 +181,7 @@ class ManagersCockpitService {
     });
     // The limits only matter for a job with an open cargo claim.
     const claimLimits = claimRows.then((rows) => (rows?.length ? part(CLAIM_PARTS.limits, () => run(() => claimTimeLimitsService.of(companyId))) : TIME_LIMITS_OFF));
-    const [facts, moved, timeline, boxes, extra, team, dismissed, audit, handover, cargoClaims, limits, claimOnlyJobs] = await Promise.all([
+    const [facts, moved, timeline, boxes, extra, team, dismissed, audit, handover, cargoClaims, limits, claimOnlyJobs, masterJobs] = await Promise.all([
       attentionFactsOf(jobs, companyId, today, clockEvents, run),
       run(() => shipmentRepository.dateMovedLately(companyId, ids)),
       events.then((rows) => rows && timelineOf(rows)),
@@ -200,6 +202,7 @@ class ManagersCockpitService {
       claimRows,
       claimLimits,
       claimOnlyKept,
+      part(NOT_KNOWN.masterJobs, () => masterJobsForManagers(companyId, run)),
     ]);
     const claimOnlyCapped = ((await claimOnlyRead)?.length ?? 0) > COCKPIT_CLAIM_ONLY_JOB_LIMIT;
     const extraByJob: ReadonlyMap<string, readonly OpsSignal[]> = extra?.byJob ?? new Map();
@@ -215,6 +218,7 @@ class ManagersCockpitService {
       holidaysKnown: uploaded !== null,
       extraByJob,
       masterJobRows,
+      masterJobs,
       team: team ?? NO_TEAM_FACTS,
       // A dismissed cut-off gives no tag while its date stands (lib/cutoffDismissals). When the
       // dismissals could not be read nothing is treated as dismissed: a tag too many, never one too few.
@@ -228,6 +232,7 @@ class ManagersCockpitService {
         ...(timeline ? [] : [NOT_KNOWN.timeline]),
         ...(boxes ? [] : [NOT_KNOWN.boxes]),
         ...(extra ? extra.notKnown : [NOT_KNOWN.extra]),
+        ...(masterJobs ? [] : [NOT_KNOWN.masterJobs]),
         ...(team ? team.notKnown : [NOT_KNOWN.team]),
         ...(dismissed ? [] : [DISMISSALS_NOT_KNOWN]),
         ...(marked ? [] : [FILINGS_NOT_KNOWN]),

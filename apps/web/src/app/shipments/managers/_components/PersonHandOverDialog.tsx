@@ -16,6 +16,7 @@ import { HandOverDialog } from "@/components/cockpit/HandOverDialog";
 // as a card row's shows what will change and asks the reason; it sends to the same POST /shipments/hand-over. Once
 // a new Handled By or cover is chosen, the jobs are listed anew - only those it changes (n25) - so the jobs past the
 // first 200 are reached when those are already so: a cover alone given to 240 jobs, 200 of which have it already.
+// Their master jobs go with them (Council Outlay 17, S7).
 
 export interface PersonHandOverDialogProps {
   /** Whose jobs: the e-mail Handled By names - or, `as: "holidayCover"`, the one Holiday Cover names; null while closed. */
@@ -47,8 +48,8 @@ function Loaded({ handledBy, as, filter, scope, people, onClose, onDone }: Omit<
 
   // Before anything is chosen: still reading, could not read, or nothing left (handed over meanwhile). Once a choice
   // is made the dialog stays, with the jobs it changes - none, when they are all so already.
-  if (!target && (!listed || listed.jobs.length === 0)) {
-    const none = cover ? `No active job has ${who} as Holiday Cover` : `No active job has ${who} in Handled By`;
+  if (!target && (!listed || listed.jobs.length + listed.masterJobs.length === 0)) {
+    const none = cover ? `No active job or master job has ${who} as Holiday Cover` : `No active job or master job has ${who} in Handled By`;
     const said = isLoading ? "Loading the jobs…" : isError ? "The jobs could not be loaded. Close and try again." : `${none}${scope ? ` (${scope})` : ""} any more.`;
     return (
       <Modal
@@ -72,12 +73,12 @@ function Loaded({ handledBy, as, filter, scope, people, onClose, onDone }: Omit<
     );
   }
 
-  const shown = listed ?? { jobs: [], total: 0 };
+  const shown = listed ?? { jobs: [], total: 0, masterJobs: [], masterJobsTotal: 0 };
   return (
     <HandOverDialog
       open
       title={title}
-      jobs={shown.jobs}
+      jobs={[...shown.jobs, ...shown.masterJobs.map((m) => ({ ...m, masterJob: true }))]}
       people={people}
       note={isError ? "The jobs this changes could not be listed. Close and try again." : handOverAllNote(shown, who, scope, { as, changing: !!target })}
       coverOnly={cover}

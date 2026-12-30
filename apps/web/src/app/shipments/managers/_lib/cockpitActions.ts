@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api";
-import { dismissalTitle, type ActionToast, type CutoffKey } from "@/lib/managerActions";
+import { dismissalTitle, type ActionToast, type CutoffKey, type HandOverJob } from "@/lib/managerActions";
 import { businessDateTime } from "@/lib/date";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
 
@@ -81,8 +81,8 @@ export function dismissedNote(answer: DismissalAnswer, sentReason: string, known
   return `${title} was dismissed already by ${answer.dismissedByName || "another manager"} (${businessDateTime(answer.dismissedAt)}): that dismissal stands, the reason you typed was not saved.`;
 }
 
-/** A row the actions are for: a job. A Master Job with no shipment has no Handled By of a job, no to-dos and no cut-offs to dismiss. */
-export const hasActions = (row: Pick<OpsCockpitRow, "kind">): boolean => row.kind !== "masterJob";
+/** A row a job's actions are for. A Master Job is only handed over: it has no to-dos and no cut-offs to dismiss. */
+export const isJob = (row: Pick<OpsCockpitRow, "kind">): boolean => row.kind !== "masterJob";
 
 /**
  * The ticks of the "show all" dialog that still stand: those of the rows listed now. The card is
@@ -97,8 +97,9 @@ export function ticksStillListed(ticked: readonly string[], listed: readonly str
 }
 
 /** A row as the hand-over dialog takes it. */
-export const handOverJob = (row: Pick<OpsCockpitRow, "id" | "jobNumber" | "handledBy" | "holidayCover">) => ({
+export const handOverJob = (row: Pick<OpsCockpitRow, "kind" | "id" | "jobNumber" | "handledBy" | "holidayCover">): HandOverJob => ({
   id: row.id,
+  ...(isJob(row) ? {} : { masterJob: true }),
   jobNumber: row.jobNumber,
   handledBy: row.handledBy,
   holidayCover: row.holidayCover,

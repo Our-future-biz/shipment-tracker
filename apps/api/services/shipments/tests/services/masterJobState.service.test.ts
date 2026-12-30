@@ -3,18 +3,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The standing of master jobs put together from its reads, run against stand-ins for the repositories.
 vi.mock("../../db/db", () => ({ db: {} }));
 vi.mock("../../repositories/masterJobState.repository", () => ({ masterJobStateRepository: { houses: vi.fn(), ownContainers: vi.fn(), houseContainers: vi.fn(), sailings: vi.fn() } }));
+vi.mock("../../repositories/handOverJobs.repository", () => ({ handOverJobsRepository: { openMasterJobs: vi.fn() } }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: vi.fn() } }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { reviewFactsByShipmentIds: vi.fn() } }));
 vi.mock("../../services/companyHolidays", () => ({ companyHolidays: vi.fn() }));
 
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
+import { handOverJobsRepository } from "../../repositories/handOverJobs.repository";
 import { masterJobFilingRepository } from "../../repositories/masterJobFiling.repository";
 import { masterJobStateRepository } from "../../repositories/masterJobState.repository";
 import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
 import type { MasterJobRecord } from "../../schemas/masterJob.schema";
 import { companyHolidays } from "../../services/companyHolidays";
-import { masterJobStandings, standingOfNew } from "../../services/masterJobState.service";
+import { masterJobStandings, masterJobsForManagers, standingOfNew } from "../../services/masterJobState.service";
 
 const repo = vi.mocked(masterJobStateRepository);
 const files = vi.mocked(shipmentAttachmentRepository.reviewFactsByShipmentIds);
@@ -42,7 +44,7 @@ describe("the standing of master jobs", () => {
     expect(repo.houses).not.toHaveBeenCalled();
     await masterJobStandings([row({})], "co");
     expect(repo.houses).toHaveBeenLastCalledWith("co", ["m1"]);
-    await masterJobStandings([row({})], "co", true);
+    await masterJobStandings([row({})], "co", { everyOne: true });
     expect(repo.sailings).toHaveBeenLastCalledWith("co", undefined);
   });
 
@@ -71,9 +73,16 @@ describe("the standing of master jobs", () => {
   it("names its sailing, and gives each master job its own", async () => {
     repo.sailings.mockResolvedValue([{ masterJobId: "m2", id: "s1", serviceId: "v1", name: "MSC Anna 445W" }]);
     repo.houses.mockResolvedValue([house("1", { actualDeliveryDate: "2026-12-29" })]);
-    const all = await masterJobStandings([row({}), row({ id: "m2" })], "co", true);
+    const all = await masterJobStandings([row({}), row({ id: "m2" })], "co", { everyOne: true });
     expect(all.get("m1")).toMatchObject({ sailing: null, state: { stage: "delivered", reached: 1, of: 1 } });
     expect(all.get("m2")).toMatchObject({ sailing: { id: "s1", serviceId: "v1", name: "MSC Anna 445W" }, state: { stage: "booked", reached: 0, of: 0 }, houseNumbers: [] });
+  });
+
+  it("gives Shipments → Managers each as it goes, with how many marks it has", async () => {
+    vi.mocked(handOverJobsRepository.openMasterJobs).mockResolvedValue([row({ mczNumber: "MCZ1", personInCharge: "" }), row({ id: "m2", mczNumber: "MCZ2" })]);
+    repo.houses.mockResolvedValue([house("1", { masterJobId: "m1" })]);
+    const got = await masterJobsForManagers("co", (read) => read());
+    expect(got.map((m) => [m.number, m.freightMode, m.tradeDirection, m.marks > 0])).toEqual([["MCZ1", "Sea Freight", "Import", true], ["MCZ2", "", "", false]]);
   });
 
   it("knows a new one without a read", () => {

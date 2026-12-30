@@ -101,3 +101,4 @@ export function asShown(job: { personInCharge: string; holidayCover: string }, s
 export const ALREADY_SO = "Already so: nothing to change";
 export const CHANGED_MEANWHILE = "Changed by somebody else meanwhile: left as they made it";
 export const JOB_NOT_FOUND = "Job not found";
+export const MASTER_JOB_NOT_FOUND = "Master job not found";

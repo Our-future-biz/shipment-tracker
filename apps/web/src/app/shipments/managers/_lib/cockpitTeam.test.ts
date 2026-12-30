@@ -8,6 +8,9 @@ import { awayText, coversText, modeSplit, teamRowHref, teamRows } from "./cockpi
 const person = (handledBy: string, over: Partial<OpsCockpitPerson> = {}): OpsCockpitPerson => ({
   handledBy,
   isUser: true,
+  masterJobs: 0,
+  masterJobsToLook: 0,
+  masterCovers: 0,
   active: 1,
   urgent: 0,
   attention: 0,
@@ -150,8 +153,25 @@ describe("Shipments → Managers, Team: the rows", () => {
       notTouched: 4,
       covers: 2,
       coversText: "2 · since 03.11.",
+      masterJobs: 0,
+      masterJobsNote: "",
+      masterCovers: 0,
+      masterJobsHref: null,
       href: "/shipments/managers?handledBy=jana%40cto.cz",
     });
+  });
+
+  it("says the Master Jobs beside the jobs, with the list of them", () => {
+    const row = (over: Partial<OpsCockpitPerson>, page: Parameters<typeof teamRows>[1] = everyone) => teamRows([person("jana@cto.cz", { active: 0, ...over })], page)[0]!;
+    expect(row({ masterJobs: 3, masterJobsToLook: 2, masterCovers: 1 }, { ...everyone, mode: "sea" })).toMatchObject({
+      coverOnly: false,
+      href: null,
+      masterJobsNote: "2 to look at · Holiday Cover on 1",
+      masterJobsHref: "/master-jobs?mode=sea&handledBy=jana%40cto.cz",
+    });
+    expect(row({ masterJobs: 1 }, { ...everyone, reports: "mine" }).masterJobsHref).toBeNull();
+    expect(row({ masterJobs: null, masterJobsToLook: null, masterCovers: null })).toMatchObject({ masterJobs: null, masterJobsNote: "", masterJobsHref: null });
+    expect(teamRows([person("", { active: 0, masterJobs: 2 })], everyone)[0]!.masterJobsHref).toBe("/master-jobs?handledBy=nobody");
   });
 
   it("marks the jobs nobody handles as nobody - not as somebody who is not a user, and never as a high load", () => {

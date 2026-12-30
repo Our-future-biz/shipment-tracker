@@ -7,6 +7,9 @@ import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } fro
 const person = (handledBy: string, over: Partial<OpsCockpitPerson> = {}): OpsCockpitPerson => ({
   handledBy,
   isUser: true,
+  masterJobs: 0,
+  masterJobsToLook: 0,
+  masterCovers: 0,
   active: 1,
   urgent: 0,
   attention: 0,

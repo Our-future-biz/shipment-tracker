@@ -37,6 +37,7 @@ import {
 } from "./cockpitThresholds";
 import { clockApplies } from "./detentionClock";
 import { isCreditApproved } from "./fieldDefaults";
+import { groupedBy } from "./groupedBy";
 import { NO_CLAIM_FACTS, claimSignals, type ClaimFacts } from "./managersCockpitClaims";
 import { shownStatus, workingDayEnd } from "./managersCockpitExtra";
 import { NO_HANDOVER_FACTS, cancelledJobSignals, handoverLine, handoverSignals, stepTwoWarehouseTagStays, truckingSaysLateDelivery, truckingSpeaksForRoad, type HandoverFacts } from "./managersCockpitHandover";
@@ -192,6 +193,20 @@ export interface OpsMasterJobRow {
   holidayCover: string;
 }
 
+/** A master job that is not Done, by the mode and direction it goes by, with how many "needs a look" marks it has (lib/masterJobState). */
+export interface OpsMasterJob {
+  id: string;
+  /** Its MCZ number. */
+  number: string;
+  vessel: string;
+  voyage: string;
+  freightMode: string;
+  tradeDirection: string;
+  handledBy: string;
+  holidayCover: string;
+  marks: number;
+}
+
 export interface OpsCockpitInput {
   /** The company's active jobs, as many as were read. */
   jobs: OpsCockpitJob[];
@@ -213,6 +228,8 @@ export interface OpsCockpitInput {
   extraByJob: ReadonlyMap<string, readonly OpsSignal[]>;
   /** The Master Jobs that are a row of their own. */
   masterJobRows: readonly OpsMasterJobRow[];
+  /** The company's master jobs that are not Done; null when they could not be read. */
+  masterJobs: readonly OpsMasterJob[] | null;
   /** What the people around the jobs left: late to-dos, unread @mentions, release requests waiting, silence, and since when a cover stands (lib/managersCockpitTeam). */
   team: TeamFacts;
   /**
@@ -1261,7 +1278,7 @@ function judged(job: OpsCockpitJob, signals: OpsSignal[], flags: TrackingAttenti
 }
 
 /** A Master Job as the filters read a job: by its own Freight Mode, Trade Direction and Handled By. */
-const masterJobAsJob = (m: OpsMasterJobRow) => ({ tradeDirection: m.tradeDirection, freightMode: m.freightMode, department: "", personInCharge: m.handledBy });
+const masterJobAsJob = (m: Pick<OpsMasterJobRow, "tradeDirection" | "freightMode" | "handledBy">) => ({ tradeDirection: m.tradeDirection, freightMode: m.freightMode, department: "", personInCharge: m.handledBy });
 
 /** A Master Job with no house as a row, with its own mode, direction and Handled By; it has no shipment status. */
 function masterJobRow(m: OpsMasterJobRow): RankedRow<OpsCockpitRow> | null {
@@ -1283,6 +1300,9 @@ function masterJobRow(m: OpsMasterJobRow): RankedRow<OpsCockpitRow> | null {
   return rankRow<OpsCockpitRow>(row, signals);
 }
 
+/** The vessel a master job's shipments are told apart by: by sea, once it and the voyage are typed. A flight number comes back every day, so by air the master job stands for itself. */
+const vesselOf = (m: OpsMasterJob): string => (freightKindOf(masterJobAsJob(m)) === "sea" && m.vessel.trim() && m.voyage.trim() ? `${m.vessel.trim()} ${m.voyage.trim()}` : "");
+
 const MODES_COUNTED = { sea: 0, air: 0, rail: 0, road: 0 } as const;
 const least = (days: readonly string[]): string | null => days.reduce<string | null>((first, day) => (first === null || day < first ? day : first), null);
 
@@ -1294,9 +1314,16 @@ const least = (days: readonly string[]): string | null => days.reduce<string | n
  * theirs whoever's job it is. Somebody who only covers has an entry too, with no active job
  * (`listed` says who may: with "My reports", the caller's reports and whoever is no user).
  *
- * A figure whose part was not read is null, never 0 (D29).
+ * A figure whose part was not read is null, never 0 (D29). `masterJobs`: those of the mode and direction; whoever is
+ * named on one has an entry too, `listed` as a cover is.
  */
-function peopleOf(team: readonly Judged[], pool: readonly Judged[], input: Pick<OpsCockpitInput, "userEmails" | "team">, listed: (email: string) => boolean): OpsCockpitPerson[] {
+function peopleOf(
+  team: readonly Judged[],
+  pool: readonly Judged[],
+  masterJobs: readonly OpsMasterJob[] | null,
+  input: Pick<OpsCockpitInput, "userEmails" | "team">,
+  listed: (email: string) => boolean,
+): OpsCockpitPerson[] {
   const { known, byJob } = input.team;
   const users = input.userEmails;
   // What a person covers, and what waits for them unread - as Handled By or as cover - over the pool.
@@ -1312,6 +1339,8 @@ function peopleOf(team: readonly Judged[], pool: readonly Judged[], input: Pick<
     if (facts?.coverSince) mine.since.push(facts.coverSince);
     covers.set(cover, mine);
   }
+  const handled = groupedBy(masterJobs ?? [], (m) => personEmail(m.handledBy));
+  const masterCovers = groupedBy((masterJobs ?? []).filter((m) => personEmail(m.holidayCover)), (m) => personEmail(m.holidayCover));
   const entry = (email: string): OpsCockpitPerson => ({
     handledBy: email,
     isUser: users ? users.has(email) : null,
@@ -1328,6 +1357,9 @@ function peopleOf(team: readonly Judged[], pool: readonly Judged[], input: Pick<
     highLoad: false,
     // Step 6 (D12): the last day of today's absence; not known (the absences unread) is null, as not away.
     awayUntil: input.team.awayUntil ? (input.team.awayUntil.get(email) ?? null) : null,
+    masterJobs: masterJobs && (handled.get(email)?.length ?? 0),
+    masterJobsToLook: masterJobs && (handled.get(email) ?? []).filter((m) => m.marks > 0).length,
+    masterCovers: masterJobs && (masterCovers.get(email)?.length ?? 0),
   });
   const people = new Map<string, OpsCockpitPerson>();
   for (const j of team) {
@@ -1340,7 +1372,7 @@ function peopleOf(team: readonly Judged[], pool: readonly Judged[], input: Pick<
     if (person.notTouched !== null && j.ranked?.row.tags.some((t) => t.kind === "not_touched")) person.notTouched += 1;
     people.set(j.email, person);
   }
-  for (const email of covers.keys()) if (!people.has(email) && listed(email)) people.set(email, entry(email));
+  for (const email of [...covers.keys(), ...handled.keys(), ...masterCovers.keys()]) if (!people.has(email) && listed(email)) people.set(email, entry(email));
   // A load that stands out among the people with jobs of their own - never "nobody", who is no person.
   const above = highLoadAbove([...people.values()].filter((p) => p.handledBy !== "").map((p) => p.active));
   for (const person of people.values()) person.highLoad = above !== null && person.handledBy !== "" && person.active > above;
@@ -1371,7 +1403,7 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
 
   // A Master Job with no house obeys the filters by what it stores itself. It is a row and a
   // count of its signal families only: no active job, and nobody's on the people line.
-  const masterJobs = input.masterJobRows
+  const looseMasterJobs = input.masterJobRows
     .filter((m) => {
       const asJob = masterJobAsJob(m);
       return inMode(asJob, mode) && inDirection(asJob, direction) && ofReports(asJob) && isHandledBy(asJob, handledBy);
@@ -1382,7 +1414,12 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
   const claimOnly = (input.claimOnlyJobs ?? [])
     .filter((job) => inMode(job, mode) && inDirection(job, direction) && ofReports(job) && isHandledBy(job, handledBy))
     .map((job) => judgeClaimOnly(job, input, day));
-  const rows = [...shown.flatMap((j) => (j.ranked ? [j.ranked] : [])), ...masterJobs, ...claimOnly.flatMap((j) => (j.ranked ? [j.ranked] : []))];
+  const masterJobOf = new Map((input.masterJobs ?? []).map((m) => [m.id, { id: m.id, number: m.number, vessel: vesselOf(m) }]));
+  const withMasterJob = (j: Judged): RankedRow<OpsCockpitRow>[] => {
+    const masterJob = j.job.masterJobId ? masterJobOf.get(j.job.masterJobId) : undefined;
+    return j.ranked ? [masterJob ? { ...j.ranked, row: { ...j.ranked.row, masterJob } } : j.ranked] : [];
+  };
+  const rows = [...shown.flatMap(withMasterJob), ...looseMasterJobs, ...claimOnly.flatMap((j) => (j.ranked ? [j.ranked] : []))];
   const withTag = (test: (tag: OpsCockpitRow["tags"][number]) => boolean) => rows.filter((r) => r.row.tags.some(test)).length;
   // Every family is in the answer, 0 for none: the page reads a tile's count without asking whether it is there.
   const signals: Record<string, number> = Object.fromEntries(SIGNAL_KINDS.map((kind) => [kind, 0]));
@@ -1400,6 +1437,7 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
   // ATTENTION, with the cut-off ahead it was found by (its other tags still say the rest).
   const urgentOnCard = signal === "cutoff" ? (r: RankedRow<OpsCockpitRow>) => r.row.tags.some(isUrgentCutoff) : (r: RankedRow<OpsCockpitRow>) => r.urgent;
 
+  const ofPage = input.masterJobs && input.masterJobs.filter((m) => inMode(masterJobAsJob(m), mode) && inDirection(m, direction));
   const users = input.userEmails;
   const tiles: OpsCockpitTiles = {
     active: shown.length,
@@ -1416,6 +1454,7 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
     notReleased: shown.filter((j) => isUnbilledArrival(j.job, day.today)).length,
     // The active jobs with a claim and those no longer active with an open cargo claim (a claim on costs alone keeps none of them): the rows the list's tile=claims opens.
     openClaims: shown.filter((j) => j.job.claim === "Yes").length + claimOnly.filter((j) => j.job.claim === "Yes").length,
+    masterJobsToLook: ofPage && ofPage.filter((m) => m.marks > 0 && ofReports(masterJobAsJob(m)) && isHandledBy(masterJobAsJob(m), handledBy)).length,
     signals,
     families,
   };
@@ -1432,7 +1471,7 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
     tiles,
     urgent: cockpitCard(carded.filter(urgentOnCard), COCKPIT_LIST_LIMIT, byJobNumber),
     attention: cockpitCard(carded.filter((r) => !urgentOnCard(r)), COCKPIT_LIST_LIMIT, byJobNumber),
-    people: peopleOf(scoped, pool, input, (email) => isReportOrNoUser(email, reports, input.reportEmails, input.userEmails)),
+    people: peopleOf(scoped, pool, ofPage, input, (email) => isReportOrNoUser(email, reports, input.reportEmails, input.userEmails)),
     audit: input.audit,
     // Over the jobs of the page, as the tiles: its mode, direction, "My reports" and Handled By.
     handover: handoverLine(input.handover ?? NO_HANDOVER_FACTS, shown.map((j) => j.job.id)),

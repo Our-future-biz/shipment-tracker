@@ -2,13 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), handledByCounts: vi.fn() }));
 const service = vi.hoisted(() => ({ update: vi.fn() }));
-const personJobs = vi.hoisted(() => ({ ofPerson: vi.fn(), masterJobCounts: vi.fn() }));
+const personJobs = vi.hoisted(() => ({ ofPerson: vi.fn(), masterJobCounts: vi.fn(), openMasterJobs: vi.fn() }));
+const masters = vi.hoisted(() => ({ getByIdForCompany: vi.fn(), update: vi.fn(), add: vi.fn(), ofMasterJobs: vi.fn() }));
 vi.mock("../../repositories/handOverJobs.repository", () => ({ handOverJobsRepository: personJobs }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ auth: { usersList: vi.fn() } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: service }));
+
+vi.mock("../../db/db", () => ({ db: {} }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: masters }));
+vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: masters }));
+vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: masters }));
+vi.mock("../../services/masterJob.service", () => ({ masterJobService: masters }));
 
 import { auth } from "~encore/clients";
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
@@ -34,12 +41,13 @@ beforeEach(() => {
   jobs = new Map([1, 2, 3].map((n) => [id(n), job(n)]));
   shipments.getByIdForCompany.mockImplementation(async (shipmentId: string) => jobs.get(shipmentId) ?? null);
   service.update.mockResolvedValue({});
+  personJobs.openMasterJobs.mockResolvedValue([]);
 });
 
 describe("handing jobs over", () => {
   it("changes each job through the shipment's own update, as the manager, with the hand-over's line in the same write", async () => {
     const result = await handOverService.handOver(manager, { shipmentIds: [id(1), id(2)], handledBy: " EVA@firma.cz ", reason: " Jan is ill " });
-    expect(result).toEqual({ changed: 2, skipped: [] });
+    expect(result).toEqual({ changed: 2, skipped: [], masterJobsChanged: 0, masterJobsSkipped: [] });
     expect(service.update).toHaveBeenCalledTimes(2);
     expect(service.update).toHaveBeenCalledWith(id(1), "c1", { personInCharge: "eva@firma.cz" }, manager.userID, "manager", undefined, expect.any(Function), {
       history: [{ field: "handOver", oldValue: null, newValue: "jan@firma.cz → eva@firma.cz: Jan is ill" }],
@@ -53,13 +61,13 @@ describe("handing jobs over", () => {
       stillHolds(turnFinds);
       return {};
     });
-    await expect(handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill" })).resolves.toEqual({ changed: 1, skipped: [] });
+    await expect(handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill" })).resolves.toEqual({ changed: 1, skipped: [], masterJobsChanged: 0, masterJobsSkipped: [] });
 
     // Handed over by somebody else meanwhile - to Eva already, or to Petr: nothing written, no line saying "jan → eva".
     for (const meanwhile of ["eva@firma.cz", "petr@firma.cz"]) {
       turnFinds = job(1, { personInCharge: meanwhile });
       const result = await handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill" });
-      expect(result).toEqual({ changed: 0, skipped: [{ shipmentId: id(1), jobNumber: "CZFCL00000001", why: "Changed by somebody else meanwhile: left as they made it" }] });
+      expect(result).toEqual({ changed: 0, skipped: [{ shipmentId: id(1), jobNumber: "CZFCL00000001", why: "Changed by somebody else meanwhile: left as they made it" }], masterJobsChanged: 0, masterJobsSkipped: [] });
     }
   });
 
@@ -88,6 +96,8 @@ describe("handing jobs over", () => {
         { shipmentId: id(9), jobNumber: "", why: "Job not found" },
         { shipmentId: "not-an-id", jobNumber: "", why: "Job not found" },
       ],
+      masterJobsChanged: 0,
+      masterJobsSkipped: [],
     });
   });
 
@@ -97,7 +107,7 @@ describe("handing jobs over", () => {
       return {};
     });
     const result = await handOverService.handOver(manager, { shipmentIds: [id(1), id(2), id(3)], handledBy: "eva@firma.cz", reason: "Jan is ill" });
-    expect(result).toEqual({ changed: 2, skipped: [{ shipmentId: id(1), jobNumber: "CZFCL00000001", why: "Could not be changed just now: try this job again" }] });
+    expect(result).toEqual({ changed: 2, skipped: [{ shipmentId: id(1), jobNumber: "CZFCL00000001", why: "Could not be changed just now: try this job again" }], masterJobsChanged: 0, masterJobsSkipped: [] });
   });
 
   it("leaves a job somebody changed after the dialog showed it as they made it - an \"already so\" one too - and hands over the rest (mock test S20-123)", async () => {
@@ -111,13 +121,13 @@ describe("handing jobs over", () => {
     };
     const meanwhile = "Changed by somebody else meanwhile: left as they made it";
     const handed = await handOverService.handOver(manager, { shipmentIds: [id(1), id(2)], handledBy: "eva@firma.cz", reason: "Jan is ill", shown });
-    expect(handed).toEqual({ changed: 1, skipped: [{ shipmentId: id(2), jobNumber: "CZFCL00000002", why: meanwhile }] });
+    expect(handed).toEqual({ changed: 1, skipped: [{ shipmentId: id(2), jobNumber: "CZFCL00000002", why: meanwhile }], masterJobsChanged: 0, masterJobsSkipped: [] });
     expect(service.update).toHaveBeenCalledTimes(1);
     expect(service.update.mock.lastCall![0]).toBe(id(1));
 
     service.update.mockClear();
     const covered = await handOverService.handOver(manager, { shipmentIds: [id(3)], holidayCover: "eva@firma.cz", reason: "Jan on holiday", shown });
-    expect(covered).toEqual({ changed: 0, skipped: [{ shipmentId: id(3), jobNumber: "CZFCL00000003", why: meanwhile }] });
+    expect(covered).toEqual({ changed: 0, skipped: [{ shipmentId: id(3), jobNumber: "CZFCL00000003", why: meanwhile }], masterJobsChanged: 0, masterJobsSkipped: [] });
     expect(service.update).not.toHaveBeenCalled();
   });
 
@@ -155,7 +165,7 @@ describe("handing jobs over", () => {
     expect(auth.usersList).not.toHaveBeenCalled();
     expect(shipments.getByIdForCompany).not.toHaveBeenCalled();
     // Up to 1,000 entries are looked at: one job named 1,000 times is one job …
-    await expect(handOverService.handOver(manager, { shipmentIds: Array.from({ length: 1000 }, () => id(1)), handledBy: "eva@firma.cz", reason: "Jan is ill" })).resolves.toEqual({ changed: 1, skipped: [] });
+    await expect(handOverService.handOver(manager, { shipmentIds: Array.from({ length: 1000 }, () => id(1)), handledBy: "eva@firma.cz", reason: "Jan is ill" })).resolves.toEqual({ changed: 1, skipped: [], masterJobsChanged: 0, masterJobsSkipped: [] });
     expect(service.update).toHaveBeenCalledTimes(1);
     // … and 201 different ones are still too many.
     await expect(handOverService.handOver(manager, { shipmentIds: Array.from({ length: 201 }, (_, n) => id(n)), handledBy: "eva@firma.cz", reason: "Jan is ill" })).rejects.toMatchObject(tooMany);
@@ -171,14 +181,14 @@ describe("handing jobs over", () => {
     expect(auth.usersList).not.toHaveBeenCalled();
     expect(shipments.getByIdForCompany).not.toHaveBeenCalled();
     // Up to 1,000 are taken; only the jobs asked for are looked at.
-    await expect(handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill", shown: shownFor(1000) })).resolves.toEqual({ changed: 1, skipped: [] });
+    await expect(handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill", shown: shownFor(1000) })).resolves.toEqual({ changed: 1, skipped: [], masterJobsChanged: 0, masterJobsSkipped: [] });
   });
 
   it("takes 200 jobs in one request", async () => {
     const many = Array.from({ length: 200 }, (_, n) => id(n + 100));
     for (const [n, shipmentId] of many.entries()) jobs.set(shipmentId, job(n + 100));
     const result = await handOverService.handOver(manager, { shipmentIds: many, handledBy: "eva@firma.cz", reason: "Jan left" });
-    expect(result).toEqual({ changed: 200, skipped: [] });
+    expect(result).toEqual({ changed: 200, skipped: [], masterJobsChanged: 0, masterJobsSkipped: [] });
     // The users are read once for the whole hand-over.
     expect(auth.usersList).toHaveBeenCalledTimes(1);
   });
@@ -202,6 +212,8 @@ describe("handing jobs over", () => {
         { id: id(2), jobNumber: "CZFCL00000002", handledBy: "Jan@firma.cz — Jan Novák", holidayCover: "eva@firma.cz" },
       ],
       total: 240,
+      masterJobs: [],
+      masterJobsTotal: 0,
     });
     expect(personJobs.ofPerson).toHaveBeenCalledExactlyOnceWith("c1", { handledBy: "jan@firma.cz" }, { mode: "sea", direction: "export" }, 200, null);
   });
@@ -225,5 +237,61 @@ describe("handing jobs over", () => {
     vi.mocked(auth.usersList).mockRejectedValue(new Error("auth is unreachable"));
     await expect(handOverService.handOver(manager, { shipmentIds: [id(1)], handledBy: "eva@firma.cz", reason: "Jan is ill" })).rejects.toMatchObject({ code: "unavailable" });
     expect(service.update).not.toHaveBeenCalled();
+  });
+});
+
+// Council Outlay 17, S7: a colleague's master jobs go with their jobs.
+describe("handing master jobs over", () => {
+  const mid = (n: number) => `1b0e4d53-08a5-4e5e-9a0b-${String(n).padStart(12, "0")}`;
+  const master = (n: number, over = {}) => ({ id: mid(n), mczNumber: `MCZ${n}`, personInCharge: "jan@firma.cz", holidayCover: "", freightMode: "Sea Freight", tradeDirection: "Import", ...over });
+  const ask = { handledBy: "eva@firma.cz", reason: "Jan is ill" };
+  let there: ReturnType<typeof master>[];
+  beforeEach(() => {
+    there = [master(1), master(2), master(3)];
+    masters.getByIdForCompany.mockImplementation(async (one: string, companyId: string) => (companyId === "c1" ? (there.find((m) => m.id === one) ?? null) : null));
+  });
+
+  it("changes each through its own update, held to the people read, with the hand-over's line in the same write", async () => {
+    masters.update.mockImplementation(async (...args: unknown[]) => (args[5] as { alsoWrite: (tx: string) => Promise<void> }).alsoWrite("tx"));
+    const result = await handOverService.handOver(manager, { shipmentIds: [id(1)], masterJobIds: [mid(1), mid(1)], ...ask });
+    expect(result).toEqual({ changed: 1, skipped: [], masterJobsChanged: 1, masterJobsSkipped: [] });
+    expect(masters.update).toHaveBeenCalledExactlyOnceWith(mid(1), "c1", { personInCharge: "eva@firma.cz" }, manager.userID, manager, { expected: { personInCharge: "jan@firma.cz" }, alsoWrite: expect.any(Function) });
+    expect(masters.add).toHaveBeenCalledExactlyOnceWith("tx", { companyId: "c1", masterJobId: mid(1), userId: manager.userID }, [{ field: "handOver", oldValue: null, newValue: "jan@firma.cz → eva@firma.cz: Jan is ill" }]);
+  });
+
+  it("goes by itself, and names each left as it was with why", async () => {
+    there[1] = master(2, { personInCharge: "eva@firma.cz" });
+    masters.update.mockImplementation(async (one: string) => {
+      if (one === mid(1)) throw APIError.aborted("MCZ1 was changed by somebody else meanwhile");
+      if (one === mid(3)) throw new Error("connection reset");
+    });
+    there.push(master(4), master(5));
+    const shown = { [mid(4)]: { handledBy: "petr@firma.cz", holidayCover: "" } };
+    const { changed, masterJobsChanged, masterJobsSkipped } = await handOverService.handOver(manager, { shipmentIds: [], masterJobIds: [1, 2, 3, 4, 5, 9].map(mid), ...ask, shown });
+    expect([changed, masterJobsChanged]).toEqual([0, 1]);
+    expect(masterJobsSkipped).toEqual([
+      { masterJobId: mid(1), mczNumber: "MCZ1", why: "Changed by somebody else meanwhile: left as they made it" },
+      { masterJobId: mid(2), mczNumber: "MCZ2", why: "Already so: nothing to change" },
+      { masterJobId: mid(3), mczNumber: "MCZ3", why: "Could not be changed just now: try this master job again" },
+      { masterJobId: mid(4), mczNumber: "MCZ4", why: "Changed by somebody else meanwhile: left as they made it" },
+      { masterJobId: mid(9), mczNumber: "", why: "Master job not found" },
+    ]);
+  });
+
+  it("takes at most 200", async () => {
+    await expect(handOverService.handOver(manager, { shipmentIds: [], masterJobIds: Array.from({ length: 201 }, (_, n) => mid(n)), ...ask })).rejects.toThrow("At most 200 master jobs can be handed over at once");
+    expect(masters.update).not.toHaveBeenCalled();
+  });
+
+  it("lists the person's, by the mode and direction they go by, and only those a chosen hand-over changes", async () => {
+    personJobs.ofPerson.mockResolvedValue({ jobs: [], total: 0 });
+    personJobs.openMasterJobs.mockResolvedValue([master(1, { personInCharge: "Jan@firma.cz — Jan Novák" }), master(2, { freightMode: "", tradeDirection: "" }), master(3, { holidayCover: "jan@firma.cz", personInCharge: "eva@firma.cz" })]);
+    masters.ofMasterJobs.mockResolvedValue(new Map([[mid(2), [{ freightMode: "Air Freight", tradeDirection: "Export", status: "" }]]]));
+    const listed = async (...args: [string, object?, object?]) => (await handOverService.jobsOf("c1", args[0], args[1] ?? {}, args[2] ?? {})).masterJobs.map((m) => m.jobNumber);
+    expect(await listed("jan@firma.cz")).toEqual(["MCZ1", "MCZ2"]);
+    expect(await listed("jan@firma.cz", { mode: "air" })).toEqual(["MCZ2"]);
+    expect(await listed("jan@firma.cz", { mode: "sea", direction: "Import" })).toEqual(["MCZ1"]);
+    expect(await listed("jan@firma.cz", {}, { as: "holidayCover" })).toEqual(["MCZ3"]);
+    expect(await listed("jan@firma.cz", {}, { to: { handledBy: "jan@firma.cz" } })).toEqual([]);
   });
 });

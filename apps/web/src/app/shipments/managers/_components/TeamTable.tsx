@@ -37,8 +37,8 @@ interface TeamTableProps {
 // click: nothing clicked in here may reach it.
 function TeamRowMenu({ row, onHandOverAll, onReplaceCover }: { row: TeamRow; onHandOverAll?: (row: TeamRow) => void; onReplaceCover?: (row: TeamRow) => void }) {
   const items = [
-    ...(onHandOverAll && canHandOverAll(row) ? [{ key: "handOverAll", label: handOverAllLabel(row.active) }] : []),
-    ...(onReplaceCover && canReplaceCover(row) ? [{ key: "replaceCover", label: replaceCoverLabel(row.covers) }] : []),
+    ...(onHandOverAll && canHandOverAll(row) ? [{ key: "handOverAll", label: handOverAllLabel(row.active, row.masterJobs ?? 0) }] : []),
+    ...(onReplaceCover && canReplaceCover(row) ? [{ key: "replaceCover", label: replaceCoverLabel(row.covers, row.masterCovers ?? 0) }] : []),
   ];
   if (items.length === 0) return null;
   return (
@@ -98,8 +98,25 @@ const COLUMNS: ColumnsType<TeamRow> = [
       </div>
     ),
   },
-  { title: head("Urgent", "Of those, the jobs on the URGENT card"), key: "urgent", width: 90, render: (_: unknown, r) => figure(r.urgent, "text-red-600") },
-  { title: head("Attention", "Of those, the jobs on the ATTENTION card"), key: "attention", width: 100, render: (_: unknown, r) => figure(r.attention, "text-amber-600") },
+  {
+    title: head("Master Jobs", "Master Jobs not Done with this person in their own Handled By; under it, those with a mark under Needs a look, and those they are the Holiday Cover of"),
+    key: "masterJobs",
+    width: 150,
+    render: (_: unknown, r) => (
+      <div>
+        {r.masterJobsHref ? (
+          <Link href={r.masterJobsHref} className={`font-semibold tabular-nums ${LINK}`} title="Open them in Master Jobs">
+            {r.masterJobs}
+          </Link>
+        ) : (
+          figure(r.masterJobs)
+        )}
+        {r.masterJobsNote && <div className={HINT}>{r.masterJobsNote}</div>}
+      </div>
+    ),
+  },
+  { title: head("Urgent", "Of the active jobs, those on the URGENT card"), key: "urgent", width: 90, render: (_: unknown, r) => figure(r.urgent, "text-red-600") },
+  { title: head("Attention", "Of the active jobs, those on the ATTENTION card"), key: "attention", width: 100, render: (_: unknown, r) => figure(r.attention, "text-amber-600") },
   { title: head("To-dos late", "Open to-dos past their day on the jobs they handle"), key: "todosLate", width: 110, render: (_: unknown, r) => figure(r.todosLate) },
   {
     title: head("@mentions unread", "@mentions of this person not read for 4 office hours or longer, on the jobs they handle or cover"),
@@ -133,7 +150,7 @@ export function TeamTable({ people, filter, scope, isLoading, isError, loadFaile
     <section aria-label="Team" className={`${CARD} overflow-clip`}>
       <div className={CARD_BAR}>
         <span className={CARD_TITLE}>Team</span>
-        <span className="text-[13px] text-slate-500">active jobs · {scope}</span>
+        <span className="text-[13px] text-slate-500">active jobs and Master Jobs · {scope}</span>
       </div>
       <Table<TeamRow>
         size="small"
@@ -145,7 +162,7 @@ export function TeamTable({ people, filter, scope, isLoading, isError, loadFaile
         scroll={{ x: "max-content" }}
         locale={{
           // A failed load is not an empty team.
-          emptyText: isError ? <span className="text-[13px] text-red-500">{loadFailed}</span> : <span className="text-[13px] text-slate-400">{isLoading ? "" : "Nobody handles an active job here."}</span>,
+          emptyText: isError ? <span className="text-[13px] text-red-500">{loadFailed}</span> : <span className="text-[13px] text-slate-400">{isLoading ? "" : "Nobody handles an active job or a Master Job here."}</span>,
         }}
         rowClassName={(r) => (r.href ? "cursor-pointer" : "")}
         onRow={(r) => ({

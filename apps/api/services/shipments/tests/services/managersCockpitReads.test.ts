@@ -14,7 +14,7 @@ const db = vi.hoisted(() => {
   /** A repository of which every method is a statement answering `answers[method]` ([] when not named). */
   const repository = (name: string, answers: Record<string, () => unknown> = {}) =>
     new Proxy(
-      {},
+      {} as Record<string, () => Promise<unknown>>,
       {
         get: (_target, method: string) => async () => {
           state.peak = Math.max(state.peak, ++state.running);
@@ -40,7 +40,7 @@ const db = vi.hoisted(() => {
     entry.statementsDoneAtEnd = state.done;
     return { shipments: [], notKnown: [], issuesRead: true, updatesRead: true };
   };
-  return { state, repository, call, jobs: [] as unknown[] };
+  return { state, repository, call, jobs: [] as unknown[], masterJobs: [{ id: "mj-1", mczNumber: "MCZ1", personInCharge: "jan@firma.cz", holidayCover: "", freightMode: "Sea Freight", tradeDirection: "Import", loadType: "Consolidation", vessel: "", voyage: "", masterBolNumber: "", masterBolType: "" }] };
 });
 const clients = vi.hoisted(() => ({
   auth: { usersList: vi.fn(), absencesList: vi.fn(async () => ({ absences: [] })) },
@@ -48,8 +48,8 @@ const clients = vi.hoisted(() => ({
   warehouse: { _internalWarehouseOperationsFacts: vi.fn(db.call("call.warehouse")) },
   trucking: { _internalTruckingOperationsFacts: vi.fn(db.call("call.trucking")) },
 }));
-vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: async () => new Map() } }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: db.repository("masterJobFiling").list } }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: db.repository("sailing", { leftBehindOfEach: () => new Map() }) }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => clients);
@@ -67,6 +67,8 @@ vi.mock("../../repositories/shipmentImportInstruction.repository", () => ({ ship
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: db.repository("history", { lastTouchedSince: () => new Map() }) }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: db.repository("masterJob") }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: db.repository("masterJobHouseKinds", { ofMasterJobs: () => new Map() }) }));
+vi.mock("../../repositories/handOverJobs.repository", () => ({ handOverJobsRepository: db.repository("handOverJobs", { openMasterJobs: () => db.masterJobs }) }));
+vi.mock("../../repositories/masterJobState.repository", () => ({ masterJobStateRepository: db.repository("masterJobState") }));
 vi.mock("../../repositories/shipmentNote.repository", () => ({ shipmentNoteRepository: db.repository("note") }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: db.repository("comment") }));
 vi.mock("../../repositories/shipmentReleaseRequest.repository", () => ({ shipmentReleaseRequestRepository: db.repository("releaseRequest") }));
@@ -175,6 +177,15 @@ const EVERY_ANSWER = [
   "history.lastTouchedSince",
   "history.latestByShipmentIds",
   "releaseRequest.waitingByShipmentIds",
+  // The Master Jobs that are not Done, and where they stand (services/masterJobState.service).
+  "handOverJobs.openMasterJobs",
+  "masterJobState.houses",
+  "masterJobState.ownContainers",
+  "masterJobState.houseContainers",
+  "masterJobState.sailings",
+  "masterJobFiling.list",
+  "sailing.leftBehindOfEach",
+  "attachment.reviewFactsByShipmentIds",
 ];
 /** The audit line, when it is read (services/managersCockpitAudit.service). */
 const AUDIT_LINE = ["history.changesSince", "releaseOverride.listSince", "attachment.ownApprovalsSince", "documentRequest.decidedSince", "officeRequest.decidedSince", "releaseRequest.decidedSince"];
@@ -209,20 +220,20 @@ beforeEach(() => {
 
 describe("one answer of Shipments → Managers, every statement of it", () => {
   it("never holds more than five connections at once - whoever sends the statement", async () => {
-    db.state.expected = 29;
+    db.state.expected = 37;
     const c = await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
 
     expect(COCKPIT_READS_AT_ONCE).toBe(5);
     // The peak counts Shipments' statements only: the calls hold none of its connections.
     expect(db.state.peak).toBe(5);
     expect([...db.state.sent].sort()).toEqual([...EVERY_ANSWER, ...AUDIT_LINE].sort());
-    expect(db.state.sent).toHaveLength(29);
+    expect(db.state.sent).toHaveLength(37);
     // And 2 calls, started first - right after the jobs were read - and outside the limiter: the
     // statements all ran while the two slow calls were out.
     expect(callsMade()).toEqual(HANDOVER_CALLS);
     for (const c of db.state.calls) {
       expect(c.statementsBefore).toBe(1);
-      expect(c.statementsDoneAtEnd).toBe(29);
+      expect(c.statementsDoneAtEnd).toBe(37);
     }
     // Each module is asked once, about every job read.
     expect(clients.warehouse._internalWarehouseOperationsFacts).toHaveBeenCalledWith({ shipmentIds: ["id-1", "id-2", "id-3"] });
@@ -236,30 +247,30 @@ describe("one answer of Shipments → Managers, every statement of it", () => {
       handover: { warehouseUpdatesWaiting: 0, warehouseUpdatesFailed: 0, truckingUpdatesWaiting: 0, truckingUpdatesFailed: 0 },
     });
     expect(c.urgent.rows.map((r) => r.tags.map((t) => t.text))).toEqual([["VGM overdue 2 days"]]);
-    expect(c.people.map((p) => [p.handledBy, p.active, p.covers])).toEqual([
-      ["jan@firma.cz", 3, 0],
-      ["eva@firma.cz", 0, 1],
+    expect(c.people.map((p) => [p.handledBy, p.active, p.covers, p.masterJobs])).toEqual([
+      ["jan@firma.cz", 3, 0, 1],
+      ["eva@firma.cz", 0, 1, 0],
     ]);
   });
 
   it("shares the five with every other answer being built: two companies' pages asking at once hold no more than five together", async () => {
     const OTHER = "0d6f5a1e-2b8c-4c3d-9e7f-1a2b3c4d5e6f";
-    db.state.expected = 58;
+    db.state.expected = 74;
     await Promise.all([managersCockpitService.cockpit(COMPANY, EVERYONE, NOW), managersCockpitService.cockpit(OTHER, EVERYONE, NOW)]);
     // Each answer whole - nothing of one company's is kept for the other's.
-    expect(db.state.sent).toHaveLength(58);
+    expect(db.state.sent).toHaveLength(74);
     expect(db.state.peak).toBe(5);
   });
 
-  it("sends six statements fewer and no call while the company's audit line and the modules' answers are kept: 23, and still five at once", async () => {
-    db.state.expected = 29;
+  it("sends six statements fewer and no call while the company's audit line and the modules' answers are kept: 31, and still five at once", async () => {
+    db.state.expected = 37;
     await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW);
     db.state.sent.length = 0;
     db.state.calls.length = 0;
     db.state.peak = 0;
     const c = await managersCockpitService.cockpit(COMPANY, { ...EVERYONE, mode: "sea" }, new Date(NOW.getTime() + 60_000));
     expect([...db.state.sent].sort()).toEqual([...EVERY_ANSWER].sort());
-    expect(db.state.sent).toHaveLength(23);
+    expect(db.state.sent).toHaveLength(31);
     expect(callsMade()).toEqual([]);
     expect(db.state.peak).toBe(5);
     expect(c.audit).toEqual({ days: 7, asOf: expect.any(String), items: expect.any(Array) });

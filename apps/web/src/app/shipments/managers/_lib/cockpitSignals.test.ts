@@ -80,6 +80,7 @@ const whole = (rows: OpsCockpitRow[]) => ({ total: rows.length, rows });
 /** The tiles of an answer: `families` - the server's count of each signal tile - and the per-kind `signals`. */
 const tiles = (families: Record<string, number>, over: Partial<OpsCockpitTiles> = {}): OpsCockpitTiles => ({
   active: 0,
+  masterJobsToLook: 0,
   cutoffsDue: 0,
   noHandledBy: 0,
   handledByNotUser: 0,

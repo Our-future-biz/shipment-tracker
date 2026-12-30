@@ -127,7 +127,9 @@ interface RowsProps<R> {
   rowKey: (row: R) => string;
   /** What a click on a row does (the page opens the record); leave out where a row leads nowhere. */
   onRow?: TableProps<R>["onRow"];
-  rowClassName?: string;
+  rowClassName?: TableProps<R>["rowClassName"];
+  /** Which rows with `children` are unfolded, for a page whose rows fold others under them. */
+  expandable?: TableProps<R>["expandable"];
 }
 
 interface CockpitCardProps<R> extends RowsProps<R> {
@@ -141,6 +143,8 @@ interface CockpitCardProps<R> extends RowsProps<R> {
   loadFailed: string;
   /** Opens the dialog with all of the card's rows (CockpitDialog). */
   onShowAll: () => void;
+  /** How many of the counted a row stands for; one each when left out. */
+  rowsIn?: (row: R) => number;
   look?: CockpitCardLook;
 }
 
@@ -155,12 +159,16 @@ export function CockpitCard<R extends object>({
   rowKey,
   onRow,
   rowClassName,
+  expandable,
+  rowsIn = () => 1,
   look = COCKPIT_CARD_LOOK,
 }: CockpitCardProps<R>) {
   const { title, window, linkLabel, empty, tone } = card;
   const total = list?.total ?? 0;
   const hot = total > 0;
   const worn = hot ? tone : null;
+  const visible = (list?.rows ?? []).slice(0, VISIBLE_ROWS);
+  const more = total - visible.reduce((n, row) => n + rowsIn(row), 0);
   return (
     <section aria-label={`${title} — ${window}`} className={look.frame(worn)}>
       <div className={look.bar(worn)}>
@@ -191,17 +199,18 @@ export function CockpitCard<R extends object>({
             ? () => (
                 <button type="button" onClick={onShowAll} className={look.showAll(tone)}>
                   {linkLabel}
-                  {total > VISIBLE_ROWS && ` (${total - VISIBLE_ROWS} more)`}
+                  {more > 0 && ` (${more} more)`}
                 </button>
               )
             : undefined
         }
-        dataSource={(list?.rows ?? []).slice(0, VISIBLE_ROWS)}
+        dataSource={visible}
         columns={columns}
         tableLayout="fixed"
         pagination={false}
         rowClassName={rowClassName}
         onRow={onRow}
+        expandable={expandable}
       />
     </section>
   );
