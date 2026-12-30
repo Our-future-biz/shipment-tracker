@@ -49,11 +49,13 @@ const clients = vi.hoisted(() => ({
   costClaims: vi.fn(),
   attachmentLink: vi.fn(),
   haulierInvoices: vi.fn(),
+  fxRatesOn: vi.fn(),
 }));
 vi.mock("~encore/clients", () => ({
   customers: { _internalSupplierFacts: clients.supplierFacts },
   shipments: { _internalShipmentBasics: clients.shipmentBasics, _internalMasterJobBasics: clients.masterJobBasics, _internalCostClaims: clients.costClaims, _internalAttachmentLink: clients.attachmentLink },
   trucking: { _internalHaulierInvoiceList: clients.haulierInvoices },
+  fx: { fxRatesOn: clients.fxRatesOn },
 }));
 const users = vi.hoisted(() => ({ companyUsersWithRoles: vi.fn(), userEmailOf: vi.fn() }));
 vi.mock("../../../../lib/companyUsers", () => users);
@@ -290,6 +292,29 @@ describe("approve", () => {
     repo.costLinesOf.mockResolvedValue([costLine({ realAmount: "100.00" })]);
     await service.approve(manager, INV, 3);
     expect(repo.decide).toHaveBeenCalledTimes(1);
+  });
+
+  // Owner's decision, 30 Dec 2026: one amount in one currency, the supplier's own.
+  it("does not approve or pay an invoice in two currencies until its own total is entered, and shows an estimate till then", async () => {
+    const two = [costLine({ realAmount: "15000.00", realCurrency: "CZK" }), costLine({ id: "l-2", realAmount: "200.00", realCurrency: "EUR" })];
+    repo.costLinesOf.mockResolvedValue(two);
+    clients.fxRatesOn.mockResolvedValue({ rates: [{ currency: "EUR", rate: 25 }] });
+    const refused = { code: "failed_precondition", message: expect.stringMatching(/^Its lines are in CZK and EUR: enter the total/) };
+    repo.byId.mockResolvedValue(header({ currency: "CZK", issueDate: "2026-11-02" }));
+    await expect(service.approve(manager, INV, 3)).rejects.toMatchObject(refused);
+    expect(repo.decide).not.toHaveBeenCalled();
+    expect((await service.detail(manager, INV)).invoice).toMatchObject({ payable: [{ currency: "CZK", amount: 20000, estimated: true }], missingAmount: refused.message });
+    expect(clients.fxRatesOn).toHaveBeenCalledWith({ date: "2026-11-02" });
+    // No rate: no amount, never two.
+    clients.fxRatesOn.mockRejectedValue(new Error("down"));
+    expect((await service.detail(manager, INV)).invoice.payable).toEqual([]);
+    repo.byId.mockResolvedValue(header({ status: "approved", currency: "CZK" }));
+    await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject(refused);
+    // Entered: that one amount is what is approved, and no rate is asked for.
+    clients.fxRatesOn.mockClear();
+    repo.byId.mockResolvedValue(header({ currency: "CZK", totalGross: "24150.00" }));
+    expect((await service.approve(manager, INV, 3)).invoice).toMatchObject({ payable: [{ currency: "CZK", amount: 24150, withVat: true }], missingAmount: "" });
+    expect(clients.fxRatesOn).not.toHaveBeenCalled();
   });
 
   it("needs the supplier linked to a company the Customer Database still has (D13)", async () => {

@@ -92,3 +92,21 @@ export const customsInvoicingSetNumber = api(
     return customsInvoicingService.setIssuedInvoiceNumber(req.shipmentId, companyId, req.issuedInvoiceNumber, req.expected);
   },
 );
+
+interface SetCustomsCurrencyRequest {
+  shipmentId: string;
+  /** The one currency the invoice's total is in */
+  currency: string & MaxLen<3>;
+  /** The currency the page showed: when it is another one by now, nothing is saved (code aborted). Not stored. */
+  expected?: string;
+}
+
+interface SetCustomsCurrencyResponse {
+  currency: string;
+}
+
+export const customsInvoicingSetCurrency = api(
+  { expose: true, auth: true, method: "PUT", path: "/customs-invoicing/:shipmentId/currency" },
+  async (req: SetCustomsCurrencyRequest): Promise<SetCustomsCurrencyResponse> =>
+    customsInvoicingService.setCurrency(req.shipmentId, getAuthData()!.companyID, req.currency, req.expected),
+);

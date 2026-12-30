@@ -247,7 +247,7 @@ export function AccountsPayableView() {
 
         {/* What the list leaves out, said so nobody takes a missing invoice for one that does not exist. */}
         <div className={HINT}>
-          Amounts are what the supplier is paid, per currency: with VAT once the invoice&apos;s total is known, else as its lines bill the jobs.
+          Amounts are what the supplier is paid, one amount in one currency: with VAT once the invoice&apos;s total is known, else as its lines bill the jobs. Lines in several currencies are an estimate until the invoice&apos;s own total is entered.
           {data && ` ${haulierBlockHint(data.haulier.status)}`}
         </div>
 

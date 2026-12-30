@@ -27,6 +27,7 @@ import {
   masterSiblingKey,
   marksOf,
   missingAmountProblem,
+  mixedCurrencyProblem,
   onOtherInvoice,
   paymentProblem,
   sumByCurrency,
@@ -94,12 +95,59 @@ describe("payableAmounts (what the supplier is paid)", () => {
     expect(payableAmounts(doc(), [])).toEqual([]);
   });
 
-  it("keeps the other currency of a document in two, and takes a total given in another currency than its lines'", () => {
+  // Owner's decision, 30 Dec 2026: an invoice is owed in one currency, whatever currencies its lines are in.
+  it("is one amount in the document's currency, also for lines in several, and for a total in another currency than its lines'", () => {
     const two = [{ currency: "EUR", amount: 1000 }, { currency: "USD", amount: 50 }];
-    expect(payableAmounts(doc(), two)).toEqual([{ currency: "EUR", amount: 1210, withVat: true }, { currency: "USD", amount: 50, withVat: false }]);
+    const all = doc({ totalNet: "1045.00", vatAmount: "219.45", totalGross: "1264.45" });
+    expect(payableAmounts(all, two)).toEqual([{ currency: "EUR", amount: 1264.45, withVat: true }]);
     expect(payableAmounts(doc({ currency: "CZK", totalGross: "30250.00" }), jobs)).toEqual([{ currency: "CZK", amount: 30250, withVat: true }]);
-    // Which of two currencies a CZK total stands for is not known: the lines' amounts stay.
-    expect(payableAmounts(doc({ currency: "CZK", totalGross: "30250.00" }), two).map((a) => a.currency)).toEqual(["EUR", "USD"]);
+    expect(payableAmounts(doc({ currency: "CZK", totalGross: "30250.00" }), two)).toEqual([{ currency: "CZK", amount: 30250, withVat: true }]);
+    expect(mixedCurrencyProblem(all, two)).toBeNull();
+  });
+
+  describe("lines in several currencies with no total that stands for them", () => {
+    const two = [{ currency: "CZK", amount: 15000 }, { currency: "EUR", amount: 200 }];
+    const rates = new Map([["EUR", 25], ["USD", 20]]);
+    const none = { totalNet: null, vatAmount: null, totalGross: null };
+
+    it("are an estimate in one currency, never two amounts, and nothing without a rate", () => {
+      expect(payableAmounts(doc({ ...none, currency: "CZK" }), two, rates)).toEqual([{ currency: "CZK", amount: 20000, withVat: false, estimated: true }]);
+      expect(payableAmounts(doc({ ...none, currency: "" }), two, rates)).toEqual([{ currency: "CZK", amount: 20000, withVat: false, estimated: true }]);
+      expect(payableAmounts(doc(none), two, rates)).toEqual([{ currency: "EUR", amount: 800, withVat: false, estimated: true }]);
+      expect(payableAmounts(doc({ ...none, kind: "credit_note" }), two.map((l) => ({ ...l, amount: -l.amount })), rates)).toEqual([{ currency: "EUR", amount: -800, withVat: false, estimated: true }]);
+      expect(payableAmounts(doc(none), two)).toEqual([]);
+      expect(payableAmounts(doc(none), [...two, { currency: "GBP", amount: 1 }], rates)).toEqual([]);
+    });
+
+    it("stop the approval and the payment until the total and its currency are entered", () => {
+      expect(mixedCurrencyProblem(doc(none), two)).toMatch(/^Its lines are in CZK and EUR: enter the total with VAT and the currency/);
+      // Without VAT it is not what is paid; without its currency it is no amount.
+      expect(mixedCurrencyProblem(doc({ vatAmount: null, totalGross: null }), two)).toMatch(/enter the total/);
+      expect(mixedCurrencyProblem(doc({ currency: "" }), two)).toMatch(/enter the total/);
+      expect(mixedCurrencyProblem(doc(none), [two[0]!])).toBeNull();
+      // A currency whose lines cancel out is none.
+      expect(mixedCurrencyProblem(doc(none), [two[0]!, { currency: "EUR", amount: 0 }])).toBeNull();
+      expect(payableAmounts(doc(none), [two[0]!, { currency: "EUR", amount: 0 }])).toEqual([{ currency: "CZK", amount: 15000, withVat: false }]);
+    });
+
+    // The check before the commit: EUR 1,000 of the document and USD 50 typed under its number would have lost the 50.
+    it("take no total that is only what the lines of its own currency come to", () => {
+      const usd = [{ currency: "EUR", amount: 1000 }, { currency: "USD", amount: 50 }];
+      expect(mixedCurrencyProblem(doc(), usd)).toMatch(/^Its total covers only its EUR lines, not those in USD: correct the job's lines, or enter/);
+      expect(payableAmounts(doc(), usd, rates)).toEqual([{ currency: "EUR", amount: 1040, withVat: false, estimated: true }]);
+      expect(mixedCurrencyProblem(doc({ totalNet: null, vatAmount: null, totalGross: "1000.00" }), usd)).toMatch(/^Its total covers only/);
+      expect(mixedCurrencyProblem(doc({ totalNet: null, vatAmount: null }), usd)).toBeNull();
+      expect(mixedCurrencyProblem(doc({ totalNet: "1040.00", vatAmount: "0.00", totalGross: null }), usd)).toBeNull();
+      expect(mixedCurrencyProblem(doc({ kind: "credit_note" }), usd.map((l) => ({ ...l, amount: -l.amount })))).toMatch(/^Its total covers only/);
+    });
+
+    it("take no total that lines of its own currency exceed, unless some lines are a minus", () => {
+      const low = doc({ currency: "CZK", totalGross: "12000.00" });
+      expect(mixedCurrencyProblem(low, two)).toMatch(/^Its total of 12000.00 CZK is less than its CZK lines alone come to/);
+      expect(payableAmounts(low, two, rates)).toEqual([{ currency: "CZK", amount: 20000, withVat: false, estimated: true }]);
+      const less = [two[0]!, { currency: "EUR", amount: -200 }];
+      expect(payableAmounts(low, less)).toEqual([{ currency: "CZK", amount: 12000, withVat: true }]);
+    });
   });
 
   it("is a minus on a credit note, its total written with one or without", () => {

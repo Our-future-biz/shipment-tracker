@@ -393,12 +393,17 @@ const NO_AMOUNT = "This invoice has no amount yet: fill in the real cost on its 
 /** Whether none of its lines has a real cost: the invoice has no amount (the list's "—", amounts are the lines'). */
 export const hasNoAmount = (i: Pick<PayableInvoice, "amounts">): boolean => i.amounts.length === 0;
 
+/** Whether its own total can still be entered: never once it is paid or refused (server setDetails). */
+export const canEnterTotal = (i: Pick<PayableInvoice, "status" | "paidOn">): boolean => i.status !== "refused" && !i.paidOn;
+
 /** Under the amount to pay: whether it is the invoice's total with VAT, or only what its lines bill, and why. */
-export function payableHint(i: Pick<PayableInvoice, "payable" | "totalNet" | "vatAmount" | "totalGross" | "status">): string {
+export function payableHint(i: Pick<PayableInvoice, "payable" | "amounts" | "missingAmount" | "paidOn" | "totalNet" | "vatAmount" | "totalGross" | "status">): string {
   if (i.status === "refused") return "Refused: nothing is paid on it";
-  if (!i.payable.length) return "No amount yet";
+  // Its jobs' lines are in several currencies: one amount is paid, the one printed on the document.
+  if (i.paidOn && i.amounts.length > 1 && !i.payable.some((a) => a.withVat)) return "Paid with no one total entered for its lines in several currencies: what was paid is not known, an estimate at the ČNB rate is shown where there is one";
+  if (i.payable.some((a) => a.estimated)) return `An estimate at the ČNB rate, not to be paid. ${i.missingAmount}`;
+  if (!i.payable.length) return i.amounts.length > 1 ? i.missingAmount || "No ČNB rate could be read to estimate it" : "No amount yet";
   if (i.payable.every((a) => a.withVat)) return "The invoice's total with VAT";
-  if (i.payable.some((a) => a.withVat)) return "With VAT where the invoice's total is known";
   if (i.totalGross !== null || (i.totalNet !== null && i.vatAmount !== null)) return "As its lines bill the jobs: the invoice's total does not fit them, check it (Edit details…)";
   return "As its lines bill the jobs: the total with VAT is not known (Edit details…)";
 }
@@ -444,7 +449,8 @@ export function currencyMismatch(i: Pick<PayableInvoice, "totalNet" | "totalGros
 
 /**
  * When the invoice's total without VAT is not what its job lines bill: both figures, for a plain warning; null when
- * they agree, no total is given, or the lines are in another currency (currencyMismatch). A credit note's total may be written without its minus. Never for a refused
+ * they agree, no total is given, or the lines are in another currency (currencyMismatch). Lines in several currencies
+ * are not added up here: a total above those of its own currency may well be all of them. A credit note's total may be written without its minus. Never for a refused
  * invoice: its lines were taken off the jobs and nothing is owed on it, so there is nothing to put right.
  */
 export function totalVsLines(i: Pick<PayableInvoice, "totalNet" | "totalGross" | "currency" | "amounts" | "kind" | "status">): { total: number; currency: string; lines: Amounts } | null {
@@ -455,6 +461,9 @@ export function totalVsLines(i: Pick<PayableInvoice, "totalNet" | "totalGross" |
   const [only, ...more] = i.amounts;
   const same = (a: number, b: number) => (i.kind === "credit_note" ? round2(Math.abs(a)) === round2(Math.abs(b)) : round2(a) === round2(b));
   if (only && !more.length && only.currency === currency && same(only.amount, total)) return null;
+  const own = i.amounts.find((a) => a.currency === currency);
+  const oneWay = i.amounts.every((a) => Math.sign(a.amount) === Math.sign(i.amounts[0]!.amount));
+  if (more.length && own && (!oneWay || round2(Math.abs(total)) > round2(Math.abs(own.amount)))) return null;
   return { total, currency, lines: i.amounts };
 }
 
@@ -591,8 +600,7 @@ export const SOURCE_LABELS: Record<PayableInvoice["source"], string> = {
 const plain = (n: number) => csvNumber(round2(n).toFixed(2));
 
 /**
- * The rows of the tab as a CSV, the list finance takes to the bank (D20). One line per invoice and currency, so a
- * spreadsheet can add the amounts up: an invoice billing in two currencies takes two lines.
+ * The rows of the tab as a CSV, the list finance takes to the bank (D20). One line per invoice, with its one amount.
  */
 export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
   const head = ["Source", "Supplier", "Invoice number", "Kind", "Jobs", "Booked on", "Issue date", "Due", "Due from", "Days overdue", "Amount", "Currency", "VAT", "Status", "Marks", "Paid on"];
@@ -605,7 +613,9 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
     }
     const i = r.invoice;
     const marks = rowMarks(i).map((m) => m.label).join("; ");
-    const amounts = i.payable.length ? i.payable : [{ currency: i.currency, amount: 0, withVat: false }];
+    // Lines in several currencies with no rate to estimate them by: no amount at all, not one of 0.
+    const unknown = !i.payable.length && i.amounts.length > 1;
+    const amounts = i.payable.length ? i.payable : [{ currency: unknown ? "" : i.currency, amount: 0, withVat: false, estimated: unknown }];
     for (const a of amounts) {
       out.push([
         "Accounts Payable",
@@ -618,9 +628,9 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
         i.due ?? "",
         i.dueSource === "none" ? "" : i.dueSource,
         String(i.daysOverdue || ""),
-        plain(a.amount),
+        unknown ? "" : plain(a.amount),
         a.currency,
-        a.withVat ? "with VAT" : "without VAT",
+        a.withVat ? "with VAT" : a.estimated ? `without VAT, ${unknown ? "no amount" : "estimate"}${canEnterTotal(i) ? ": enter the invoice's total" : ""}` : "without VAT",
         statusChip(i).label,
         marks,
         i.paidOn ?? "",

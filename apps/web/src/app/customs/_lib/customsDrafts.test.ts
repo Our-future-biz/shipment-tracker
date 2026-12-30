@@ -4,7 +4,7 @@ import { type CustomsDraft, draftKey, draftState, savedText, withoutDrafts } fro
 const saved = {
   lines: [{ id: "l1", shipmentId: "s1", category: "Duty", currency: "CZK", value: null, sortOrder: 0 }],
   issuedInvoiceNumber: "FV-1",
-  numberAlsoOn: [],
+  numberAlsoOn: [], conversion: { currency: "CZK", rates: [], rateDate: null, roePct: 100, kept: false, problem: "", warning: "" },
 };
 const value = (text: string, seen: string): CustomsDraft => ({ field: { lineId: "l1", part: "value" }, text, seen });
 const number = (text: string, seen: string): CustomsDraft => ({ field: "number", text, seen });

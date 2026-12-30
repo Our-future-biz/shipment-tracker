@@ -6,9 +6,9 @@ import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { money } from "@/lib/money";
 
-import { billTo, type CustomsInvoiceDocument, invoiceWarnings, sameDocument, totalsByCurrency } from "./_lib/customsInvoice";
+import { billTo, type CustomsInvoiceDocument, invoiceWarnings, rateNote, rateText, sameDocument } from "./_lib/customsInvoice";
 import { customsInvoiceHtml, invoiceIssueDate, invoiceRoute } from "./_lib/customsInvoiceHtml";
-import { EMPTY, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
+import { EMPTY, HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 
 // What the customer will get, before it is printed: the same look as the Quotation preview in Sales.
 interface FieldProps {
@@ -42,8 +42,8 @@ interface CustomsInvoicePreviewProps {
 export function CustomsInvoicePreview({ open, doc, readAgain, onChanged, onClose }: CustomsInvoicePreviewProps) {
   const toast = useToast();
   const [printing, setPrinting] = useState(false);
-  const { shipment, issuedNumber, lines } = doc;
-  const totals = totalsByCurrency(lines);
+  const { shipment, issuedNumber, lines, total } = doc;
+  const note = rateNote(total);
   const warnings = invoiceWarnings(doc);
 
   // Printed only as it is saved at this moment: read once more, and shown again first when someone changed it.
@@ -83,7 +83,7 @@ export function CustomsInvoicePreview({ open, doc, readAgain, onChanged, onClose
         <Button key="cancel" onClick={onClose}>
           Cancel
         </Button>,
-        <Button key="print" type="primary" loading={printing} onClick={() => void print()}>
+        <Button key="print" type="primary" loading={printing} disabled={total.amount === null} onClick={() => void print()}>
           Download / Print
         </Button>,
       ]}
@@ -129,6 +129,12 @@ export function CustomsInvoicePreview({ open, doc, readAgain, onChanged, onClose
                   <th className={`border border-slate-200 px-2.5 py-1.5 ${LABEL_TEXT}`}>Category</th>
                   <th className={`border border-slate-200 px-2.5 py-1.5 ${LABEL_TEXT}`}>Currency</th>
                   <th className={`border border-slate-200 px-2.5 py-1.5 text-right ${LABEL_TEXT}`}>Value</th>
+                  {total.converted && (
+                    <>
+                      <th className={`border border-slate-200 px-2.5 py-1.5 text-right ${LABEL_TEXT}`}>Rate</th>
+                      <th className={`border border-slate-200 px-2.5 py-1.5 text-right whitespace-nowrap ${LABEL_TEXT}`}>In {total.currency}</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -138,6 +144,12 @@ export function CustomsInvoicePreview({ open, doc, readAgain, onChanged, onClose
                       <td className="border border-slate-200 px-2.5 py-1.5 [overflow-wrap:anywhere]">{l.category || "—"}</td>
                       <td className="border border-slate-200 px-2.5 py-1.5 whitespace-nowrap">{l.currency}</td>
                       <td className="border border-slate-200 px-2.5 py-1.5 text-right whitespace-nowrap">{money(l.value)}</td>
+                      {total.converted && (
+                        <>
+                          <td className="border border-slate-200 px-2.5 py-1.5 text-right whitespace-nowrap tabular-nums">{rateText(total.lines[i]!.rate)}</td>
+                          <td className="border border-slate-200 px-2.5 py-1.5 text-right whitespace-nowrap">{money(total.lines[i]!.net)}</td>
+                        </>
+                      )}
                     </tr>
                   ))
                 ) : (
@@ -147,19 +159,20 @@ export function CustomsInvoicePreview({ open, doc, readAgain, onChanged, onClose
                     </td>
                   </tr>
                 )}
-                {totals.map(([cur, sum], i) => (
-                  <tr key={cur} className="font-semibold">
-                    <td className="border border-slate-200 px-2.5 py-1.5" colSpan={2}>
-                      {i === 0 ? "Total" : ""}
+                {lines.length > 0 && (
+                  <tr className="font-semibold">
+                    <td className="border border-slate-200 px-2.5 py-1.5" colSpan={total.converted ? 4 : 2}>
+                      Total
                     </td>
                     <td className="border border-slate-200 px-2.5 py-1.5 text-right whitespace-nowrap">
-                      {cur} {money(sum)}
+                      {total.amount === null ? <span className={EMPTY}>—</span> : `${total.currency} ${money(total.amount)}`}
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
+          {note && <p className={`${HINT} mt-2 mb-0`}>{note}</p>}
         </div>
       </div>
     </Modal>

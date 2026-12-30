@@ -248,7 +248,13 @@ describe("charges to bill of a job (database)", () => {
   });
 
   // Mock test of system-31: storage a manager waived at the gate was still offered, and one click billed it.
-  const waive = (id: string, c: string, amountCzk: number) => gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "waived", reason: "our own delay", amountCzk }, "manager");
+  // The pinned clock moves in steps of 20 ms: a second passes after the waiver, or a line added next can carry its very
+  // moment and count as one from before it.
+  const waive = async (id: string, c: string, amountCzk: number) => {
+    const waived = await gateMovementService.setReleaseGate(id, c, user, "Storage settled", true, { how: "waived", reason: "our own delay", amountCzk }, "manager");
+    vi.setSystemTime(Date.now() + 1000);
+    return waived;
+  };
   const stay = (id: string, c: string, days: number) => gateMovementRepository.update(id, c, { loadInDate: addDays(pragueDate(new Date()), -6 - days) });
   const pending = async (id: string, c: string) => {
     const m = await gateMovementService.get(id, c);

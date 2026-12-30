@@ -15,6 +15,9 @@ import {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = typeof db | Tx;
 
+/** What a customs invoice keeps from the moment it has its number: the currency and the rate its total was issued at. */
+export type CustomsInvoiceRate = { currency: string; fxDate: string; roePct: string };
+
 // Every query also matches the shipment, so a line id from one shipment can't touch another's.
 const lineOf = (id: string, companyId: string, shipmentId: string) =>
   and(
@@ -136,13 +139,38 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
 
   /**
    * The shipment's number; `check` sees the one it has now ("" for none), under the row's lock, and throws to refuse
-   * the change. The row is made first when there is none, so two first saves at once wait for each other too.
+   * the change. `rate` is kept with the number unless a rate is kept already; without a number none is.
    */
   async upsertInvoice(
     shipmentId: string,
     companyId: string,
     issuedInvoiceNumber: string,
     check: (now: string) => void,
+    rate: CustomsInvoiceRate | null = null,
+  ): Promise<CustomsInvoiceRecord> {
+    return this.write(shipmentId, companyId, (now) => {
+      check(now?.issuedInvoiceNumber ?? "");
+      if (!issuedInvoiceNumber) return { issuedInvoiceNumber, fxDate: null, roePct: null };
+      return !rate || now?.fxDate ? { issuedInvoiceNumber } : { issuedInvoiceNumber, ...rate, currency: now?.currency || rate.currency };
+    });
+  }
+
+  /** The currency of its total; `check` sees the one it has now ("" for none picked), as upsertInvoice's does the number. */
+  async setCurrency(shipmentId: string, companyId: string, currency: string, check: (now: string) => void): Promise<CustomsInvoiceRecord> {
+    return this.write(shipmentId, companyId, (now) => {
+      check(now?.currency ?? "");
+      return { currency };
+    });
+  }
+
+  /**
+   * The shipment's invoice changed to what `change` answers of the one it has now (null for none), under the row's lock.
+   * The row is made first when there is none, so two first saves at once wait for each other too. A deleted one starts anew.
+   */
+  private async write(
+    shipmentId: string,
+    companyId: string,
+    change: (now: CustomsInvoiceRecord | null) => Partial<Pick<CustomsInvoiceRecord, "issuedInvoiceNumber" | "currency" | "fxDate" | "roePct">>,
   ): Promise<CustomsInvoiceRecord> {
     const mine = and(eq(customsInvoiceTable.companyId, companyId), eq(customsInvoiceTable.shipmentId, shipmentId));
     return db.transaction(async (tx) => {
@@ -151,10 +179,11 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
         .values({ companyId, shipmentId })
         .onConflictDoNothing({ target: [customsInvoiceTable.companyId, customsInvoiceTable.shipmentId] });
       const [now] = await tx.select().from(customsInvoiceTable).where(mine).for("update");
-      check(now && !now.deletedAt ? now.issuedInvoiceNumber : "");
+      const values = change(now && !now.deletedAt ? now : null);
+      const anew = now?.deletedAt ? { issuedInvoiceNumber: "", currency: "", fxDate: null, roePct: null } : {};
       const [row] = await tx
         .update(customsInvoiceTable)
-        .set({ issuedInvoiceNumber, updatedAt: new Date(), deletedAt: null })
+        .set({ ...anew, ...values, updatedAt: new Date(), deletedAt: null })
         .where(mine)
         .returning();
       return row!;

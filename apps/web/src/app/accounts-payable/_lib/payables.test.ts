@@ -484,15 +484,37 @@ describe("CSV (D20)", () => {
   });
 });
 
+describe("an estimate in the export", () => {
+  it("is one line, said to be no amount to pay", () => {
+    const rows = invoicesCsv([apRow(invoice({ payable: [{ currency: "CZK", amount: 26, withVat: false, estimated: true }] }))]);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.slice(10, 13)).toEqual(["26,00", "CZK", "without VAT, estimate: enter the invoice's total"]);
+    const paid = invoicesCsv([apRow(invoice({ paidOn: "2026-12-01", payable: [{ currency: "CZK", amount: 26, withVat: false, estimated: true }] }))]);
+    expect(paid[1]![12]).toBe("without VAT, estimate");
+  });
+
+  it("is no amount, never 0, when there was no rate to estimate it by", () => {
+    const rows = invoicesCsv([apRow(invoice({ payable: [], amounts: [{ currency: "CZK", amount: 1 }, { currency: "EUR", amount: 1 }] }))]);
+    expect(rows[1]!.slice(10, 13)).toEqual(["", "", "without VAT, no amount: enter the invoice's total"]);
+  });
+});
+
 describe("the amount to pay (payableHint)", () => {
   it("says whether it is the invoice's total with VAT or only what the lines bill", () => {
-    const none = { status: "booked" as const, totalNet: null, vatAmount: null, totalGross: null };
+    const none = { status: "booked" as const, amounts: [{ currency: "EUR", amount: 1 }], missingAmount: "", paidOn: null, totalNet: null, vatAmount: null, totalGross: null };
     const of = (...withVat: boolean[]) => payableHint({ ...none, payable: withVat.map((v, i) => ({ currency: `C${i}`, amount: 1, withVat: v })) });
     expect(of(true)).toBe("The invoice's total with VAT");
-    expect(of(true, false)).toMatch(/where the invoice's total is known/);
     expect(of(false)).toMatch(/not known/);
     expect(of()).toBe("No amount yet");
     expect(payableHint({ ...none, status: "refused", payable: [{ currency: "CZK", amount: 1, withVat: false }] })).toMatch(/nothing is paid/);
+    // Lines in several currencies with no total entered: an estimate, and what to do about it.
+    const why = "Its lines are in CZK and EUR: enter the total";
+    const two = { ...none, amounts: [{ currency: "CZK", amount: 1 }, { currency: "EUR", amount: 1 }], missingAmount: why };
+    expect(payableHint({ ...two, payable: [{ currency: "CZK", amount: 26, withVat: false, estimated: true }] })).toBe(`An estimate at the ČNB rate, not to be paid. ${why}`);
+    expect(payableHint({ ...two, payable: [] })).toBe(why);
+    // Paid already: its total can't be entered any more, so nobody is told to.
+    for (const payable of [[], [{ currency: "CZK", amount: 26, withVat: false, estimated: true }]]) expect(payableHint({ ...two, paidOn: "2026-12-01", payable })).toMatch(/^Paid with no one total entered/);
+    expect(payableHint({ ...two, paidOn: "2026-12-01", payable: [{ currency: "CZK", amount: 26, withVat: true }] })).toBe("The invoice's total with VAT");
     // A total below its lines is known, but is not what is paid (server payableAmounts).
     const lines = [{ currency: "EUR", amount: 600, withVat: false }];
     expect(payableHint({ ...none, totalGross: "500.00", payable: lines })).toMatch(/total does not fit them/);
@@ -543,6 +565,9 @@ describe("the invoice's own totals (User Council, Anything new 2)", () => {
     expect(currencyMismatch(invoice({ totalNet: "12500" }))).toBeNull();
     expect(currencyMismatch(invoice({ currency: "USD" }))).toBeNull();
     expect(totalVsLines(invoice({ totalNet: "12500", amounts: [{ currency: "EUR", amount: 12500 }, { currency: "USD", amount: 5 }] }))).not.toBeNull();
+    // A total above the lines of its own currency may well be all of them: no false alarm.
+    expect(totalVsLines(invoice({ totalNet: "12504.60", amounts: [{ currency: "EUR", amount: 12500 }, { currency: "USD", amount: 5 }] }))).toBeNull();
+    expect(totalVsLines(invoice({ totalNet: "12000", amounts: [{ currency: "EUR", amount: 12500 }, { currency: "USD", amount: -5 }] }))).toBeNull();
     // No currency typed: the lines' one.
     expect(totalVsLines(invoice({ totalNet: "12500", currency: "" }))).toBeNull();
     // A credit note's total written without its minus.

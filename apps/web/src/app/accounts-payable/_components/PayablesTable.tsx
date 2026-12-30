@@ -12,7 +12,7 @@ import { formatAmount } from "@/lib/money";
 import { EMPTY, LINK, REF } from "@/styles/ui";
 import { PayableLines } from "./PayableLines";
 import { MarkPills } from "./MarkPills";
-import { haulierChip, haulierInvoiceHref, haulierMarks, statusChip, type PayableRow } from "../_lib/payables";
+import { canEnterTotal, haulierChip, haulierInvoiceHref, haulierMarks, statusChip, type PayableRow } from "../_lib/payables";
 import { shownColumns } from "@/lib/tableModel";
 
 // The invoices of a tab: one row per supplier invoice (D1), opened to its lines; Trucking's haulier invoices
@@ -119,13 +119,14 @@ const columns: ColumnsType<PayableRow> = [
           </div>
         </Tooltip>
       ) : (
-        // What the supplier is paid, per currency, never converted: with VAT once the invoice's total is known.
+        // What the supplier is paid, in one currency: with VAT once the invoice's total is known; lines in several currencies are an estimate until then.
         <div className="tabular-nums whitespace-nowrap font-semibold text-slate-900">
           {r.invoice.payable.length
             ? r.invoice.payable.map((a) => (
                 <div key={a.currency}>
                   {formatAmount(a.amount, a.currency)}
                   {a.withVat && <div className="text-[11px] font-normal text-slate-500">with VAT</div>}
+                  {a.estimated && <div className="text-[11px] font-normal text-amber-700">{canEnterTotal(r.invoice) ? "estimate, enter its total" : "estimate"}</div>}
                 </div>
               ))
             : <span className={EMPTY}>—</span>}

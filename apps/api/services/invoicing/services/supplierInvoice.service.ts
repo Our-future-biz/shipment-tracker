@@ -1,6 +1,6 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
-import { customers, shipments, trucking } from "~encore/clients";
+import { customers, fx, shipments, trucking } from "~encore/clients";
 import { addDays, businessDay, isRealYmd } from "../../../lib/businessDate";
 import { companyUsersWithRoles, userEmailOf } from "../../../lib/companyUsers";
 import type { Actor } from "../../../lib/rbac";
@@ -25,6 +25,7 @@ import {
   lineAmount,
   marksOf,
   missingAmountProblem,
+  mixedCurrencyProblem,
   invoiceNumberKey,
   payableAmounts,
   paymentProblem,
@@ -70,6 +71,7 @@ const CLAIM_IDS_PER_CALL = 2000;
 const BELL_DAYS = 7;
 const MIN_REASON = 3;
 const DAY = 86_400_000;
+const RATE_DAYS_AT_ONCE = 4;
 
 /** An invoice waiting for approval again: its decision is gone. */
 const NOT_DECIDED = { status: "booked" as const, decidedByUserId: null, decidedBy: "", decidedAt: null, decisionReason: "", selfDecision: false };
@@ -116,6 +118,8 @@ interface Context {
   billedOn: Map<string, string>;
   /** The shipments that carry a share of a master job's line, by the line's id */
   shareShipments: Map<string, string[]>;
+  /** The ČNB rates (CZK per 1 unit) of the days asked for: only of invoices in several currencies with no total entered */
+  rates: Map<string, Map<string, number>>;
 }
 
 type PayableClaimFact = Awaited<ReturnType<typeof shipments._internalCostClaims>>["claims"][number];
@@ -218,16 +222,47 @@ const masterLineItem = (l: MasterJobCostRecord, masters: Context["masters"]): Pa
   };
 };
 
+/** What an invoice's lines bill, per currency: a refused one's as they were when it was refused. */
+const billedOf = (h: SupplierInvoiceRecord, lines: readonly Pick<InvoiceCostRecord, "realAmount" | "realQty" | "realCurrency">[]) =>
+  sumByCurrency((h.status === "refused" ? h.refusedLines : lines.filter((l) => l.realAmount !== null)).map((l) => ({ amount: lineAmount(l.realAmount, l.realQty), currency: l.realCurrency })));
+
+/** The day whose ČNB rate an invoice in several currencies is estimated at: its issue day, else the day it was booked. */
+const rateDayOf = (h: SupplierInvoiceRecord): string => {
+  const [day, today] = [h.issueDate ?? businessDay(h.receivedAt ?? h.createdAt), businessDay(new Date())];
+  return day > today ? today : day;
+};
+
+/** The rates the estimates of these invoices need, by day, a few days at a time; a day not read is left out. */
+async function ratesFor(headers: SupplierInvoiceRecord[], lines: readonly (InvoiceCostRecord | MasterJobCostRecord)[]): Promise<Context["rates"]> {
+  const linesBy = new Map<string, (InvoiceCostRecord | MasterJobCostRecord)[]>();
+  for (const l of lines) if (l.supplierInvoiceId) linesBy.set(l.supplierInvoiceId, [...(linesBy.get(l.supplierInvoiceId) ?? []), l]);
+  const days = [...new Set(headers.filter((h) => mixedCurrencyProblem(h, billedOf(h, linesBy.get(h.id) ?? []))).map(rateDayOf))];
+  const out: Context["rates"] = new Map();
+  for (const some of chunks(days, RATE_DAYS_AT_ONCE)) {
+    await Promise.all(
+      some.map(async (date) => {
+        try {
+          out.set(date, new Map((await fx.fxRatesOn({ date })).rates.map((r) => [r.currency, r.rate])));
+        } catch (err) {
+          log.warn(err, "the ČNB rates could not be read for a supplier invoice in several currencies", { date });
+        }
+      }),
+    );
+  }
+  return out;
+}
+
 /**
  * Why an invoice can't be approved or paid for its lines' amounts, or null (mock council M2: any line with no real
- * cost). The job numbers are read only when a line is empty, to name it; when they can't be read the line is named
+ * cost; lines in several currencies with no total of the document). The job numbers are read only when a line is empty, to name it; when they can't be read the line is named
  * without one - the refusal stands either way.
  */
-async function missingAmountOf(kind: string, costLines: InvoiceCostRecord[], masterLines: MasterJobCostRecord[]): Promise<string | null> {
+async function missingAmountOf(h: SupplierInvoiceRecord, costLines: InvoiceCostRecord[], masterLines: MasterJobCostRecord[]): Promise<string | null> {
   const all = [...costLines, ...masterLines];
-  // With every amount in, a credit note's must lower the cost.
+  // With every amount in, a credit note's must lower the cost, and there must be one amount to pay.
   if (all.length && all.every((l) => l.realAmount !== null)) {
-    return creditNoteProblem(kind, sumByCurrency(all.map((l) => ({ amount: lineAmount(l.realAmount, l.realQty), currency: l.realCurrency }))));
+    const amounts = billedOf(h, all);
+    return creditNoteProblem(h.kind, amounts) ?? mixedCurrencyProblem(h, amounts);
   }
   // None with an amount reads "no amount yet", with no line to name.
   const toName = all.some((l) => l.realAmount !== null);
@@ -290,7 +325,7 @@ class SupplierInvoiceService {
     const claimShipments = [...new Set([...costLines.map((l) => l.shipmentId), ...houses])];
     const shipmentIds = [...new Set([...claimShipments, ...headers.flatMap((h) => refusedOwners(h, "invoice_cost")), ...[...shareShipments.values()].flat(), ...(extra.shipmentIds ?? [])])];
     const supplierIds = [...new Set(headers.map(supplierIdOf).filter((id): id is string => !!id))];
-    const [jobs, factsAnswer, claimsAnswer, billedOn, sameNumber, earlierNumbers] = await Promise.all([
+    const [jobs, factsAnswer, claimsAnswer, billedOn, sameNumber, earlierNumbers, rates] = await Promise.all([
       jobsOf(shipmentIds),
       factsOf(supplierIds).then(
         (facts) => ({ facts, read: true }),
@@ -309,8 +344,9 @@ class SupplierInvoiceService {
       invoiceRepository.firstBilledOn(companyId, claimShipments),
       repo.withNumbers(companyId, headers.filter((h) => h.status !== "refused").map((h) => h.numberKey)),
       repo.earlierNumbers(companyId, headers.map((h) => h.id)),
+      ratesFor(headers, [...costLines, ...masterLines]),
     ]);
-    return { jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims: claimsAnswer.claims, claimsRead: claimsAnswer.read, billedOn, sameNumber, earlierNumbers, shareShipments };
+    return { rates, jobs, masters, facts: factsAnswer.facts, factsRead: factsAnswer.read, claims: claimsAnswer.claims, claimsRead: claimsAnswer.read, billedOn, sameNumber, earlierNumbers, shareShipments };
   }
 
   /** The rows of these invoices as Accounts Payable shows them. */
@@ -341,10 +377,7 @@ class SupplierInvoiceService {
       const own = costBy.get(h.id) ?? [];
       const masters = masterBy.get(h.id) ?? [];
       const lines = [...own.map((l) => costLineItem(l, ctx.jobs)), ...masters.map((l) => masterLineItem(l, ctx.masters))];
-      const amounts =
-        h.status === "refused"
-          ? sumByCurrency(h.refusedLines.map((l) => ({ amount: lineAmount(l.realAmount, l.realQty), currency: l.realCurrency })))
-          : sumByCurrency(lines.filter((l) => l.amount !== null).map((l) => ({ amount: l.amount!, currency: l.currency })));
+      const amounts = billedOf(h, [...own, ...masters]);
       const supplierId = supplierIdOf(h);
       const facts = supplierId ? (ctx.facts.get(supplierId) ?? null) : null;
       const bookedAt = h.receivedAt ?? h.createdAt;
@@ -354,7 +387,7 @@ class SupplierInvoiceService {
       const ownMasters = [...new Set([...masters.map((l) => l.masterJobId), ...refusedOwners(h, "master_job_cost")])].flatMap((id) => ctx.masters.get(id) ?? []);
       const shipmentIds = [...new Set([...own.map((l) => l.shipmentId), ...ownMasters.flatMap((m) => m.shipmentIds)])];
       const claims = claimsOf({ id: h.id, numberKey: h.numberKey, shipmentIds, earlierNumbers: ctx.earlierNumbers.get(h.id) }, ctx.claims);
-      const payable = payableAmounts(h, amounts);
+      const payable = payableAmounts(h, amounts, ctx.rates.get(rateDayOf(h)));
       const jobs = [...new Set([...ownJobIds.map((id) => ctx.jobs.get(id)?.jobNumber ?? ""), ...ownMasters.map((m) => m.mczNumber)].filter(Boolean))].sort();
       const theirs = [...ownJobIds.flatMap((id) => ctx.jobs.get(id) ?? []), ...ownMasters];
       const mine = !!email && theirs.some((j) => sameEmail(j.personInCharge, email) || sameEmail(j.holidayCover, email));
@@ -412,7 +445,7 @@ class SupplierInvoiceService {
         claimed: holdsPayment(claims),
         mine,
         // Why Approve and Mark paid are refused for its amounts (mock council M2): a line with no real cost, or a credit note that adds cost.
-        missingAmount: h.status === "refused" ? "" : (missingAmountProblem(lines) ?? creditNoteProblem(h.kind, amounts) ?? ""),
+        missingAmount: h.status === "refused" ? "" : (missingAmountProblem(lines) ?? creditNoteProblem(h.kind, amounts) ?? mixedCurrencyProblem(h, amounts) ?? ""),
         aboveEstimate: lines.some((l) => l.difference !== null && l.difference > 0.005),
         jobBilled: billedJobs.length > 0,
         jobPartlyBilled: partlyBilled,
@@ -685,7 +718,7 @@ class SupplierInvoiceService {
     const [costLines, masterLines] = await Promise.all([repo.costLinesOf(actor.companyID, [h.id]), repo.masterLinesOf(actor.companyID, [h.id])]);
     const { problem, selfDecision } = approvalProblem({
       status: h.status,
-      missingAmount: await missingAmountOf(h.kind, costLines, masterLines),
+      missingAmount: await missingAmountOf(h, costLines, masterLines),
       // Linked: to a company the Customer Database still has.
       linked: !!supplierId && facts !== null,
       supplierGone: !!supplierId && facts === null,
@@ -798,7 +831,7 @@ class SupplierInvoiceService {
       bookedOn: paidNotBefore(h),
       openClaim: open,
       // A line with no real cost: nothing to pay yet (User Council A1; any line, mock council M2).
-      missingAmount: await missingAmountOf(h.kind, costLines, masterLines),
+      missingAmount: await missingAmountOf(h, costLines, masterLines),
       vatStop: vatStopOf(facts),
       supplierGone: !!supplierId && facts === null,
     });

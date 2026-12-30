@@ -17,7 +17,7 @@ import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { EMPTY, HINT, ICON_BTN_GHOST, INPUT, LABEL_TEXT } from "@/styles/ui";
 import { CustomsInvoicePreview } from "./CustomsInvoicePreview";
 import { amountInBox, money, normaliseAmount } from "@/lib/money";
-import { alsoOnText, customsInvoiceDocument, type CustomsInvoiceDocument, totalsByCurrency } from "./_lib/customsInvoice";
+import { alsoOnText, customsInvoiceDocument, type CustomsInvoiceDocument, customsTotal, rateNote } from "./_lib/customsInvoice";
 import { type CustomsDraft, type CustomsDrafts, draftKey, draftState, savedText, withoutDrafts } from "./_lib/customsDrafts";
 
 // Offered in the Category field; any other text can be typed in as well.
@@ -84,12 +84,12 @@ interface CustomsInvoicingProps {
 }
 
 // Invoicing tab of a shipment opened in Customs: lines of Category, Currency and Value,
-// and one Issued Invoice Number for the whole shipment. Each field saves on its own when it is left.
+// one Issued Invoice Number and one total, in one currency, for the whole shipment. Each field saves on its own when it is left.
 // What is being typed is kept as a draft over the saved lines, so a save or refetch of
 // another field never overwrites it (_lib/customsDrafts).
 export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
   const toast = useToast();
-  const { invoicing, current, loadError, refreshError, retry, isRetrying, addLine, isAdding, updateLine, deleteLine, isDeleting, setIssuedInvoiceNumber, readNow } =
+  const { invoicing, current, loadError, refreshError, retry, isRetrying, addLine, isAdding, updateLine, deleteLine, isDeleting, setIssuedInvoiceNumber, setCurrency, isSettingCurrency, readNow } =
     useCustomsInvoicing(shipment.id);
 
   const [drafts, setDrafts] = useState<CustomsDrafts>({});
@@ -228,17 +228,20 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
     [invoicing, drafts],
   );
 
-  // An amount that can't be read is left out of the totals.
-  const totals = useMemo(
+  // An amount that can't be read is left out of the total.
+  const total = useMemo(
     () =>
-      totalsByCurrency(
+      customsTotal(
         rows.flatMap((r) => {
           const v = normaliseAmount(r.value);
           return v ? [{ category: r.category, currency: r.currency, value: Number(v) }] : [];
         }),
+        invoicing?.conversion,
       ),
-    [rows],
+    [rows, invoicing?.conversion],
   );
+  const hasAmounts = rows.some((r) => normaliseAmount(r.value));
+  const totalNote = [total.problem && `${total.problem}.`, rateNote(total) && `${rateNote(total)}${total.kept ? ", kept since the invoice got its number" : ""}.`, total.warning].filter(Boolean).join(" ");
   const unreadable = rows.filter((r) => normaliseAmount(r.value) === null).length;
 
   if (loadError) {
@@ -405,15 +408,17 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
           />
           <div className="ml-auto flex items-center gap-4 flex-wrap text-[13px]">
             <span className="text-slate-500">Total:</span>
-            {totals.length === 0 ? (
-              <span className={EMPTY}>—</span>
-            ) : (
-              totals.map(([cur, sum]) => (
-                <span key={cur} className="text-slate-900 font-semibold tabular-nums">
-                  {cur} {money(sum)}
-                </span>
-              ))
-            )}
+            {/* The one currency the invoice is added up in, whatever its lines are in. */}
+            <span className="w-20">
+              <GridSelect
+                label="Invoice currency"
+                value={total.currency}
+                disabled={isSettingCurrency || !invoicing.conversion}
+                options={(CURRENCIES as readonly string[]).includes(total.currency) ? CURRENCIES : [total.currency, ...CURRENCIES]}
+                onChange={(currency) => setCurrency({ currency, seen: total.currency })}
+              />
+            </span>
+            {total.amount === null || !hasAmounts ? <span className={EMPTY}>—</span> : <span className="text-slate-900 font-semibold tabular-nums">{money(total.amount)}</span>}
             {unreadable > 0 && (
               <span className="text-red-600">
                 ({unreadable} {unreadable === 1 ? "amount" : "amounts"} not readable, left out)
@@ -421,6 +426,7 @@ export function CustomsInvoicing({ shipment }: CustomsInvoicingProps) {
             )}
           </div>
         </div>
+        {totalNote && <div className={`pt-2 text-right text-[13px] ${total.problem || total.warning ? "text-amber-700" : "text-slate-500"}`}>{totalNote}</div>}
         {noteFor("number")}
         {alsoOn.length > 0 && !drafts.number && <div className="pt-2 text-[13px] text-amber-700">{alsoOnText(alsoOn)}</div>}
       </AppCard>

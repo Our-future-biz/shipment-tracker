@@ -197,40 +197,87 @@ export function linesAboveTotal(invoice: { currency: string; totalNet: string | 
   return !!own && Math.abs(own.amount) > Math.abs(Number(invoice.totalNet)) + TOTAL_ROUNDING;
 }
 
-/** An amount to pay in one currency; `withVat`: it is the document's total with VAT, else what the job lines come to. */
+/** The amount to pay on an invoice; `withVat`: it is the document's total with VAT, else what the job lines come to. */
 export interface PayableAmount {
   currency: string;
   amount: number;
   withVat: boolean;
+  /** Its lines in several currencies turned into one at the ČNB rate, until the document's own total is entered: shown, never paid */
+  estimated?: boolean;
+}
+
+type DocumentTotals = { kind: string; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null };
+type LineAmount = { currency: string; amount: number };
+
+/** The document's total with VAT, a credit note's always a minus; null while it is not known (0 is none). */
+function documentTotal(invoice: DocumentTotals): number | null {
+  const gross =
+    invoice.totalGross !== null ? Number(invoice.totalGross) : invoice.totalNet !== null && invoice.vatAmount !== null ? Number(invoice.totalNet) + Number(invoice.vatAmount) : null;
+  if (gross === null || !Number.isFinite(gross) || gross === 0) return null;
+  return round2(invoice.kind === "credit_note" ? -Math.abs(gross) : gross);
+}
+
+/** What the lines bill, a credit note's as a minus; a currency whose lines cancel out counts only when there is no other. */
+function billedAmounts(kind: string, amounts: readonly LineAmount[]): LineAmount[] {
+  const billed = amounts.filter((a) => a.amount !== 0);
+  return (billed.length ? billed : amounts.slice(0, 1)).map((a) => ({ currency: a.currency, amount: kind === "credit_note" && a.amount > 0 ? -a.amount : a.amount }));
+}
+
+/** Whether the total can't be what these lines come to: it goes the other way, or is below those of its own currency alone. */
+const belowItsLines = (total: number, own: LineAmount): boolean => Math.sign(own.amount) !== Math.sign(total) || Math.abs(own.amount) > Math.abs(total) + TOTAL_ROUNDING;
+
+/**
+ * Why an invoice whose lines are in several currencies can't be approved or paid yet, or null (owner's decision, 30 Dec
+ * 2026): an invoice is owed in ONE currency, the one its supplier printed, so its total with VAT and its currency have
+ * to be entered. A total its own currency's lines come to by themselves, or exceed, is no total of all of them: the
+ * others would never be paid. Compared without VAT where that total is known - and not when some lines are a minus,
+ * which may well bring it below.
+ */
+export function mixedCurrencyProblem(invoice: DocumentTotals, amounts: readonly LineAmount[]): string | null {
+  const lines = billedAmounts(invoice.kind, amounts);
+  if (lines.length < 2) return null;
+  const total = documentTotal(invoice);
+  const enter = "enter the total with VAT and the currency printed on the supplier's document (Edit details…): that one amount is what is paid";
+  if (total === null || !invoice.currency) return `Its lines are in ${lines.map((l) => l.currency).sort().join(" and ")}: ${enter}`;
+  const own = lines.find((l) => l.currency === invoice.currency);
+  const oneWay = lines.every((l) => Math.sign(l.amount) === Math.sign(lines[0]!.amount));
+  if (!oneWay || !own) return null;
+  if (belowItsLines(total, own)) return `Its total of ${total.toFixed(2)} ${invoice.currency} is less than its ${own.currency} lines alone come to: ${enter}`;
+  const net = Math.abs(Number(invoice.totalNet));
+  const others = lines.filter((l) => l !== own).map((l) => l.currency).sort().join(" and ");
+  if (round2(net || Math.abs(total)) <= round2(Math.abs(own.amount))) return `Its total covers only its ${own.currency} lines, not those in ${others}: correct the job's lines, or ${enter}`;
+  return null;
 }
 
 /**
- * What is owed on an invoice, per currency (owner's decision, 23 Dec 2026): the jobs bear the cost without VAT, the
- * supplier is paid the full amount. So it is the document's total with VAT in the document's currency once that is
- * known, else what its lines bill (`amounts`). Lines in more than one currency: the total stands for its own currency
- * only, and the others stay as their lines bill them. A credit note is always a minus, its total or its lines written
- * with one or without (creditNoteProblem stops one whose lines add to the jobs' costs). An invoice with no amount on
- * its lines yet owes nothing anyone could pay (NO_AMOUNT). A total below what lines of its own currency bill can't be
- * all that is owed (a second document posted under the same number): the lines stay. Lines all in one other currency
- * are never compared with the total: it is what is owed, in the document's currency.
+ * What is owed on an invoice: one amount in one currency, or none while no line has one (owner's decisions, 23 and 30 Dec
+ * 2026). The jobs bear the cost without VAT, the supplier is paid the full amount: the document's total with VAT in the
+ * document's currency once that is known, else what its lines bill (`amounts`). A credit note is always a minus, its
+ * total or its lines written with one or without (creditNoteProblem stops one whose lines add to the jobs' costs). An
+ * invoice with no amount on its lines yet owes nothing anyone could pay (NO_AMOUNT). A total below what lines of its own
+ * currency bill can't be all that is owed (a second document posted under the same number): the lines stay. Lines all in
+ * one other currency are never compared with the total: it is what is owed, in the document's currency.
+ * Lines in several currencies are never two amounts to pay: until the document's total stands for them
+ * (mixedCurrencyProblem) they are shown as an estimate at `rates` (CZK per 1 unit), and as nothing without those.
  */
-export function payableAmounts(
-  invoice: { kind: string; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null },
-  amounts: readonly { currency: string; amount: number }[],
-): PayableAmount[] {
-  const credit = invoice.kind === "credit_note";
-  const lines = amounts.map((a) => ({ ...a, amount: credit && a.amount > 0 ? -a.amount : a.amount, withVat: false }));
-  const gross =
-    invoice.totalGross !== null ? Number(invoice.totalGross) : invoice.totalNet !== null && invoice.vatAmount !== null ? Number(invoice.totalNet) + Number(invoice.vatAmount) : null;
-  if (!lines.length || gross === null || !Number.isFinite(gross) || gross === 0) return lines;
-  const currency = invoice.currency || lines[0]!.currency;
-  const own = lines.find((a) => a.currency === currency);
-  const amount = round2(credit ? -Math.abs(gross) : gross);
-  // Which of several other currencies the total stands for is not known: the lines stay then.
-  if (!own) return lines.length === 1 ? [{ currency, amount, withVat: true }] : lines;
-  // Lines that go the other way than the document are not that document's total.
-  if (Math.sign(own.amount) !== Math.sign(amount) || Math.abs(own.amount) > Math.abs(amount) + TOTAL_ROUNDING) return lines;
-  return lines.map((a) => (a === own ? { currency, amount, withVat: true } : a));
+export function payableAmounts(invoice: DocumentTotals, amounts: readonly LineAmount[], rates?: ReadonlyMap<string, number> | null): PayableAmount[] {
+  const lines = billedAmounts(invoice.kind, amounts);
+  if (!lines.length) return [];
+  const total = documentTotal(invoice);
+  if (lines.length > 1) {
+    if (total !== null && !mixedCurrencyProblem(invoice, amounts)) return [{ currency: invoice.currency, amount: total, withVat: true }];
+    const currency = invoice.currency || "CZK";
+    const czkOf = (code: string) => (code === "CZK" ? 1 : (rates?.get(code) ?? null));
+    const [to, from] = [czkOf(currency), lines.map((l) => czkOf(l.currency))];
+    if (to === null || from.some((r) => r === null)) return [];
+    return [{ currency, amount: round2(lines.reduce((sum, l, i) => sum + (l.currency === currency ? l.amount : (l.amount * from[i]!) / to), 0)), withVat: false, estimated: true }];
+  }
+  const own = lines[0]!;
+  const asBilled = [{ ...own, withVat: false }];
+  if (total === null) return asBilled;
+  const currency = invoice.currency || own.currency;
+  if (own.currency === currency && belowItsLines(total, own)) return asBilled;
+  return [{ currency, amount: total, withVat: true }];
 }
 
 export type DueSource = "invoice" | "terms" | "none";

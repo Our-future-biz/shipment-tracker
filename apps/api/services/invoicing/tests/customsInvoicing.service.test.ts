@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const lines = vi.hoisted(() => ({
   listLines: vi.fn(),
@@ -6,7 +6,7 @@ const lines = vi.hoisted(() => ({
   updateLine: vi.fn(),
   softDeleteLine: vi.fn(),
 }));
-const invoices = vi.hoisted(() => ({ getInvoice: vi.fn(), upsertInvoice: vi.fn(), othersWithNumber: vi.fn(), jobsWithNumber: vi.fn() }));
+const invoices = vi.hoisted(() => ({ getInvoice: vi.fn(), upsertInvoice: vi.fn(), setCurrency: vi.fn(), othersWithNumber: vi.fn(), jobsWithNumber: vi.fn() }));
 vi.mock("../repositories/customsInvoice.repository", () => ({
   customsInvoiceLineRepository: lines,
   customsInvoiceRepository: invoices,
@@ -18,8 +18,11 @@ vi.mock("encore.dev/api", () => ({
   APIError: { notFound: (msg: string) => new Error(msg), invalidArgument: (msg: string) => new Error(msg), aborted: (msg: string) => new Error(msg) },
 }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
-const clients = vi.hoisted(() => ({ _internalShipmentBasics: vi.fn() }));
-vi.mock("~encore/clients", () => ({ shipments: clients }));
+const clients = vi.hoisted(() => ({ _internalShipmentBasics: vi.fn(), shipmentGet: vi.fn() }));
+const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
+vi.mock("~encore/clients", () => ({ shipments: clients, fx }));
+const settings = vi.hoisted(() => ({ getByShipmentId: vi.fn() }));
+vi.mock("../repositories/billingSettings.repository", () => ({ billingSettingsRepository: settings }));
 
 import { customsInvoicingService } from "../services/customsInvoicing.service";
 
@@ -50,7 +53,15 @@ const storedNumber = (now: string) => {
 beforeEach(() => {
   vi.resetAllMocks();
   invoices.othersWithNumber.mockResolvedValue([]);
+  vi.useFakeTimers({ now: new Date("2026-12-23T16:00:00Z"), toFake: ["Date"] });
+  settings.getByShipmentId.mockResolvedValue(null);
+  clients.shipmentGet.mockResolvedValue({ shipment: { tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: "2026-12-19" } });
+  fx.fxRatesOn.mockImplementation(async ({ date }: { date: string }) => rates(date));
 });
+afterEach(() => void vi.useRealTimers());
+
+/** The ČNB rates as fx answers them for a day. */
+const rates = (date: string, over = {}) => ({ date, fixingDate: date, provisional: false, missing: false, roePct: 102, rates: [{ currency: "EUR", rate: 25 }, { currency: "HUF", rate: 0.06 }], retired: [], ...over });
 
 describe("customsInvoicingService", () => {
   it("returns the lines and a blank number when none was issued", async () => {
@@ -60,6 +71,7 @@ describe("customsInvoicingService", () => {
       lines: [{ id: "l1", shipmentId: SHIPMENT, category: "Duty", currency: "CZK", value: "100.00", sortOrder: 0 }],
       issuedInvoiceNumber: "",
       numberAlsoOn: [],
+      conversion: { currency: "CZK", rates: [{ currency: "CZK", czk: 1 }, { currency: "EUR", czk: 25 }], rateDate: "2026-12-19", roePct: 102, kept: false, problem: "", warning: "" },
     });
     expect(invoices.othersWithNumber).not.toHaveBeenCalled();
   });
@@ -144,7 +156,7 @@ describe("customsInvoicingService", () => {
   it("trims the issued invoice number", async () => {
     storedNumber("");
     expect(await customsInvoicingService.setIssuedInvoiceNumber(SHIPMENT, COMPANY, " FV-1 ")).toEqual({ issuedInvoiceNumber: "FV-1", numberAlsoOn: [] });
-    expect(invoices.upsertInvoice).toHaveBeenCalledWith(SHIPMENT, COMPANY, "FV-1", expect.any(Function));
+    expect(invoices.upsertInvoice).toHaveBeenCalledWith(SHIPMENT, COMPANY, "FV-1", expect.any(Function), { currency: "CZK", fxDate: "2026-12-19", roePct: "102" });
   });
 
   it("does not put a number over the one someone else wrote meanwhile", async () => {
@@ -165,6 +177,71 @@ describe("customsInvoicingService", () => {
     // The look failing is no reason to fail the save.
     clients._internalShipmentBasics.mockRejectedValueOnce(new Error("down"));
     expect(await customsInvoicingService.setIssuedInvoiceNumber(SHIPMENT, COMPANY, "FV-1", "")).toEqual({ issuedInvoiceNumber: "FV-1", numberAlsoOn: [] });
+  });
+});
+
+// Owner's decision, 30 Dec 2026: the total is in one currency, at the rate of a customer invoice.
+describe("the one currency of the total", () => {
+  const conversion = async (invoice: object | null = null) => {
+    lines.listLines.mockResolvedValue([]);
+    invoices.getInvoice.mockResolvedValue(invoice && { issuedInvoiceNumber: "", currency: "", fxDate: null, roePct: null, ...invoice });
+    return (await customsInvoicingService.get(SHIPMENT, COMPANY)).conversion;
+  };
+
+  it("is the one picked, else the job's billing currency", async () => {
+    settings.getByShipmentId.mockResolvedValue({ billingCurrency: "EUR" });
+    expect((await conversion()).currency).toBe("EUR");
+    expect((await conversion({ currency: "USD" })).currency).toBe("USD");
+    expect(settings.getByShipmentId).toHaveBeenCalledWith(SHIPMENT, COMPANY);
+  });
+
+  it("uses the last rate there is, and says so, while the tax date is to come or today's rate is not in", async () => {
+    clients.shipmentGet.mockResolvedValue({ shipment: { tradeDirection: "Import", estimatedArrival: "2026-12-28", estimatedDeparture: null } });
+    expect(await conversion()).toMatchObject({ rateDate: "2026-12-23", warning: "The job's tax date (28.12.2026) is still to come: the last ČNB rate is used, of 23.12.2026." });
+    expect(fx.fxRatesOn).toHaveBeenCalledWith({ date: "2026-12-23" });
+    clients.shipmentGet.mockResolvedValue({ shipment: { tradeDirection: "Import", estimatedArrival: null, estimatedDeparture: null, actualArrival: "2026-12-23" } });
+    fx.fxRatesOn.mockResolvedValue(rates("2026-12-23", { provisional: true, fixingDate: "2026-12-22" }));
+    expect(await conversion()).toMatchObject({ rateDate: "2026-12-22", warning: "Today's ČNB rate comes at 15:00: until then the last ČNB rate is used, of 22.12.2026." });
+  });
+
+  it("keeps the day and the ROE % once the invoice has its number, whatever the tax date or the ROE is by now", async () => {
+    expect(await conversion({ issuedInvoiceNumber: "FV-1", currency: "CZK", fxDate: "2026-12-10", roePct: "101.500" })).toMatchObject({ rateDate: "2026-12-10", roePct: 101.5, kept: true });
+    expect(clients.shipmentGet).not.toHaveBeenCalled();
+    storedNumber("FV-1");
+    invoices.getInvoice.mockResolvedValue({ issuedInvoiceNumber: "FV-1", currency: "CZK", fxDate: "2026-12-10", roePct: "101.500" });
+    await customsInvoicingService.setIssuedInvoiceNumber(SHIPMENT, COMPANY, "FV-2");
+    expect(invoices.upsertInvoice.mock.lastCall![4]).toBeNull();
+    // Emptied, it is no issued invoice: nothing is asked for.
+    await customsInvoicingService.setIssuedInvoiceNumber(SHIPMENT, COMPANY, " ");
+    expect(invoices.upsertInvoice.mock.lastCall!.slice(2, 5)).toEqual(["", expect.any(Function), null]);
+  });
+
+  it("says why there is no rate, and still answers the lines and saves the number", async () => {
+    fx.fxRatesOn.mockResolvedValue(rates("2026-12-19", { missing: true }));
+    expect(await conversion()).toMatchObject({ rateDate: null, problem: expect.stringMatching(/^The ČNB rates of 19.12.2026 have not been imported/) });
+    fx.fxRatesOn.mockRejectedValue(new Error("down"));
+    expect(await conversion()).toMatchObject({ currency: "CZK", rates: [{ currency: "CZK", czk: 1 }], problem: expect.stringMatching(/could not be read just now/) });
+    storedNumber("");
+    await expect(customsInvoicingService.setIssuedInvoiceNumber(SHIPMENT, COMPANY, "FV-1")).resolves.toMatchObject({ issuedInvoiceNumber: "FV-1" });
+    expect(invoices.upsertInvoice.mock.lastCall![4]).toBeNull();
+  });
+
+  it("is saved in the caller's company, only as one the app invoices in, and not over a colleague's", async () => {
+    const holds = (now: string) =>
+      invoices.setCurrency.mockImplementation(async (_s: string, _c: string, currency: string, check: (now: string) => void) => {
+        check(now);
+        return { currency };
+      });
+    holds("");
+    expect(await customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "eur", "CZK")).toEqual({ currency: "EUR" });
+    expect(invoices.setCurrency).toHaveBeenCalledWith(SHIPMENT, COMPANY, "EUR", expect.any(Function));
+    await expect(customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "XYZ")).rejects.toThrow("XYZ is not a currency");
+    await expect(customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "")).rejects.toThrow("is not a currency");
+    holds("USD");
+    await expect(customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "EUR", "CZK")).rejects.toThrow("the invoice currency was changed meanwhile");
+    await expect(customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "USD", "CZK")).resolves.toEqual({ currency: "USD" });
+    shipments.assertShipmentExists.mockRejectedValueOnce(new Error("Shipment not found"));
+    await expect(customsInvoicingService.setCurrency(SHIPMENT, COMPANY, "EUR")).rejects.toThrow("Shipment not found");
   });
 });
 

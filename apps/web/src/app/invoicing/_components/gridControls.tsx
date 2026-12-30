@@ -37,13 +37,18 @@ export function GridSelect({
   value,
   options,
   onChange,
+  label,
+  disabled,
 }: {
   value: string;
   options: readonly string[];
   onChange: (v: string) => void;
+  /** Its name for a screen reader, where no column header gives it one. */
+  label?: string;
+  disabled?: boolean;
 }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputClass} cursor-pointer !px-1`}>
+    <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} className={`${inputClass} cursor-pointer !px-1`}>
       {options.map((o) => (
         <option key={o} value={o}>
           {o}

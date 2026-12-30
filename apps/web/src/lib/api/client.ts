@@ -1686,6 +1686,7 @@ export namespace invoicing {
             this.customsInvoicingAddLine = this.customsInvoicingAddLine.bind(this)
             this.customsInvoicingDeleteLine = this.customsInvoicingDeleteLine.bind(this)
             this.customsInvoicingGet = this.customsInvoicingGet.bind(this)
+            this.customsInvoicingSetCurrency = this.customsInvoicingSetCurrency.bind(this)
             this.customsInvoicingSetNumber = this.customsInvoicingSetNumber.bind(this)
             this.customsInvoicingUpdateLine = this.customsInvoicingUpdateLine.bind(this)
             this.invoiceChangeAsk = this.invoiceChangeAsk.bind(this)
@@ -1910,6 +1911,12 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/customs-invoicing/${encodeURIComponent(shipmentId)}`)
             return await resp.json() as interfaces.CustomsInvoicingItem
+        }
+
+        public async customsInvoicingSetCurrency(shipmentId: string, params: controllers.SetCustomsCurrencyRequest): Promise<controllers.SetCustomsCurrencyResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/customs-invoicing/${encodeURIComponent(shipmentId)}/currency`, JSON.stringify(params))
+            return await resp.json() as controllers.SetCustomsCurrencyResponse
         }
 
         public async customsInvoicingSetNumber(shipmentId: string, params: controllers.SetIssuedInvoiceNumberRequest): Promise<controllers.SetIssuedInvoiceNumberResponse> {
@@ -14999,6 +15006,21 @@ export namespace controllers {
         preview: interfaces.SupplierEmailPreview | null
     }
 
+    export interface SetCustomsCurrencyRequest {
+        /**
+         * The one currency the invoice's total is in
+         */
+        currency: string
+        /**
+         * The currency the page showed: when it is another one by now, nothing is saved (code aborted). Not stored.
+         */
+        expected?: string
+    }
+
+    export interface SetCustomsCurrencyResponse {
+        currency: string
+    }
+
     export interface SetIssuedInvoiceNumberRequest {
         issuedInvoiceNumber: string
         /**
@@ -23387,6 +23409,38 @@ export namespace interfaces {
     }
 
     /**
+     * How a customs invoice comes to a total in one currency: a line in another one is converted by its ČNB rate over the
+     * invoice currency's, times the ROE %, as on a customer invoice; a line in the invoice's own currency never is.
+     */
+    export interface CustomsConversion {
+        /**
+         * The currency of the total
+         */
+        currency: string
+        /**
+         * CZK per 1 unit, CZK itself included; a currency not listed has no rate
+         */
+        rates: { currency: string; czk: number }[]
+        /**
+         * The ČNB fixing used (yyyy-mm-dd); null when none could be read
+         */
+        rateDate: string | null
+        roePct: number
+        /**
+         * The rate stays as it was when the invoice got its number
+         */
+        kept: boolean
+        /**
+         * Why nothing can be converted; "" when it can
+         */
+        problem: string
+        /**
+         * Another day's rate than the tax date's is used, and why; "" when it is the tax date's
+         */
+        warning: string
+    }
+
+    /**
      * Line of the Invoicing tab in Customs
      */
     export interface CustomsInvoiceLineItem {
@@ -23408,6 +23462,10 @@ export namespace interfaces {
          * Job numbers of other shipments with the same Issued Invoice Number (a few of them): a warning only
          */
         numberAlsoOn: string[]
+        /**
+         * The one currency of its total, and the rates that turn its lines into it
+         */
+        conversion: CustomsConversion
     }
 
     /**
@@ -29102,12 +29160,15 @@ export namespace interfaces {
         }[]
 
         /**
-         * What the supplier is paid, per currency: the document's total with VAT once known (withVat), else as `amounts`
+         * What the supplier is paid, one amount in one currency (none while it has no amount): the document's total with VAT
+         * once known (withVat), else as `amounts`. Lines in several currencies with no total entered: an estimate at the ČNB
+         * rate (estimated), none when no rate could be read.
          */
         payable: {
             currency: string
             amount: number
             withVat: boolean
+            estimated?: boolean
         }[]
 
         /**
@@ -29259,6 +29320,7 @@ export namespace interfaces {
             currency: string
             amount: number
             withVat?: boolean
+            estimated?: boolean
         }[]
         aboveEstimate: boolean
         jobBilled: boolean

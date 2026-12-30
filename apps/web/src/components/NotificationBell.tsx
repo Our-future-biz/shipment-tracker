@@ -177,7 +177,7 @@ const handoversTitle = (n: number) => `${n} warehouse hand-over${n === 1 ? "" : 
 const payablesWaitingTitle = (n: number) => `${n} supplier invoice${n === 1 ? "" : "s"} to approve`;
 const payableBookedTitle = (b: PayableNotice) => `${b.supplier || "A supplier"} invoice ${b.invoiceNumber || "(no number)"} booked on ${b.jobs.join(", ") || "a job"}`;
 // What the supplier is owed, as Accounts Payable shows it: with VAT once the invoice's total is known.
-const payableBookedText = (b: PayableNotice) => b.amounts.map((a) => `${formatAmount(a.amount, a.currency)} ${a.withVat ? "with VAT" : "without VAT"}`).join(" + ");
+const payableBookedText = (b: PayableNotice) => b.amounts.map((a) => `${formatAmount(a.amount, a.currency)} ${a.withVat ? "with VAT" : a.estimated ? "without VAT, an estimate" : "without VAT"}`).join(" + ");
 const payableBookedFlags = (b: PayableNotice) => [b.aboveEstimate && "above estimate", b.jobBilled && "job already invoiced"].filter((f): f is string => !!f);
 // Accounts Receivable (Council Outlay 10, D18): a customer invoice of the user's jobs or customers on its first overdue
 // day, then at 14 and 30 days, and a late one paid - each until it is opened.

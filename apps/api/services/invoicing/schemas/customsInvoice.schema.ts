@@ -1,4 +1,4 @@
-import { pgTable, text, numeric, uuid, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, numeric, uuid, integer, date, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // Lines of the Invoicing tab in Customs: what customs work is billed, by category.
@@ -20,7 +20,7 @@ export const customsInvoiceLineTable = pgTable(
   ],
 );
 
-// One Issued Invoice Number per shipment, covering all of its customs lines.
+// One Issued Invoice Number and one total per shipment, covering all of its customs lines.
 export const customsInvoiceTable = pgTable(
   "customs_invoice",
   {
@@ -28,6 +28,12 @@ export const customsInvoiceTable = pgTable(
     ...tenantColumns,
     shipmentId: uuid("shipment_id").notNull(),
     issuedInvoiceNumber: text("issued_invoice_number").notNull().default(""),
+    // The one currency its total is in; "" while none was picked: the job's billing currency then.
+    currency: text("currency").notNull().default(""),
+    // The day of the ČNB rate and the ROE % its lines were converted at, kept once it has its number, so its total
+    // stays as it was issued. Null before (services/customsConversion).
+    fxDate: date("fx_date", { mode: "string" }),
+    roePct: numeric("roe_pct", { precision: 6, scale: 3 }),
   },
   (table) => [
     ...defaultTableIndexes("customs_invoice", table),

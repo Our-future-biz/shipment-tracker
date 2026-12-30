@@ -81,4 +81,27 @@ describe("the issued customs invoice number", () => {
     await customsInvoiceRepository.upsertInvoice(randomUUID(), randomUUID(), "FV2026/1", fine);
     expect(await customsInvoiceRepository.othersWithNumber(shipmentId, companyId, "FV2026/1")).toEqual([other]);
   });
+
+  it("keeps the rate it was issued at until the number is taken off, and a picked currency", async () => {
+    const { companyId, shipmentId } = ids();
+    const save = (number: string, fxDate: string) => customsInvoiceRepository.upsertInvoice(shipmentId, companyId, number, fine, { currency: "EUR", fxDate, roePct: "102.5" });
+    const now = async () => customsInvoiceRepository.getInvoice(shipmentId, companyId);
+    await save("FV-1", "2026-12-10");
+    expect(await now()).toMatchObject({ currency: "EUR", fxDate: "2026-12-10", roePct: "102.500" });
+    await save("FV-2", "2026-12-20");
+    expect(await now()).toMatchObject({ issuedInvoiceNumber: "FV-2", fxDate: "2026-12-10" });
+    const check = vi.fn();
+    await customsInvoiceRepository.setCurrency(shipmentId, companyId, "CZK", check);
+    expect(check).toHaveBeenCalledWith("EUR");
+    await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, "", fine);
+    expect(await now()).toMatchObject({ issuedInvoiceNumber: "", currency: "CZK", fxDate: null, roePct: null });
+    await save("FV-3", "2026-12-20");
+    expect(await now()).toMatchObject({ currency: "CZK", fxDate: "2026-12-20" });
+    await expect(customsInvoiceRepository.setCurrency(shipmentId, companyId, "USD", refuse)).rejects.toThrow("refused");
+    // Another company's row of the same shipment is its own; a deleted one starts anew.
+    expect(await customsInvoiceRepository.getInvoice(shipmentId, randomUUID())).toBeNull();
+    await customsInvoiceRepository.softDeleteForShipment(shipmentId, companyId);
+    await customsInvoiceRepository.setCurrency(shipmentId, companyId, "USD", fine);
+    expect(await now()).toMatchObject({ issuedInvoiceNumber: "", currency: "USD", fxDate: null });
+  });
 });

@@ -1,7 +1,7 @@
 import { businessToday, formatDate } from "@/lib/date";
 import { escapeHtml } from "@/lib/html";
 import { money } from "@/lib/money";
-import { billTo, type CustomsInvoiceDocument, type InvoicedShipment, totalsByCurrency } from "./customsInvoice";
+import { billTo, type CustomsInvoiceDocument, type InvoicedShipment, rateNote, rateText } from "./customsInvoice";
 
 export const invoiceRoute = (s: InvoicedShipment) => `${s.pol || "—"} → ${s.pod || "—"}`;
 
@@ -9,25 +9,24 @@ export const invoiceRoute = (s: InvoicedShipment) => `${s.pol || "—"} → ${s.
 export const invoiceIssueDate = () => formatDate(businessToday());
 
 /** The invoice as the page the browser prints: client-facing, the same way as the quotation. */
-export function customsInvoiceHtml({ shipment, issuedNumber, lines }: CustomsInvoiceDocument): string {
+export function customsInvoiceHtml({ shipment, issuedNumber, lines, total }: CustomsInvoiceDocument): string {
+  const right = (text: string) => `<td style="text-align:right">${escapeHtml(text)}</td>`;
   const rows = lines
     .map(
-      (l) => `<tr>
+      (l, i) => `<tr>
         <td class="category">${escapeHtml(l.category) || "—"}</td>
         <td>${escapeHtml(l.currency)}</td>
-        <td style="text-align:right">${escapeHtml(money(l.value))}</td>
+        ${right(money(l.value))}${total.converted ? right(rateText(total.lines[i]!.rate)) + right(money(total.lines[i]!.net)) : ""}
       </tr>`,
     )
     .join("");
   // In the table's body, after the lines: a <tfoot> is printed again at the foot of every page.
-  const totalRows = totalsByCurrency(lines)
-    .map(
-      ([cur, sum], i) => `<tr class="totals">
-        <td colspan="2">${i === 0 ? "Total" : ""}</td>
-        <td style="text-align:right">${escapeHtml(cur)} ${escapeHtml(money(sum))}</td>
-      </tr>`,
-    )
-    .join("");
+  const totalRow =
+    lines.length > 0 && total.amount !== null
+      ? `<tr class="totals"><td colspan="${total.converted ? 4 : 2}">Total</td>${right(`${total.currency} ${money(total.amount)}`)}</tr>`
+      : "";
+  const head = (text: string) => `<th style="text-align:right">${escapeHtml(text)}</th>`;
+  const note = rateNote(total);
   const field = (label: string, value: string) =>
     `<div><span>${label}</span><div class="value">${escapeHtml(value) || "—"}</div></div>`;
 
@@ -48,6 +47,7 @@ export function customsInvoiceHtml({ shipment, issuedNumber, lines }: CustomsInv
     /* Only the category wraps: a currency or an amount broken over two lines can be misread. */
     td.category { white-space: normal; overflow-wrap: anywhere; width: 100%; }
     th { background: #f8fafc; }
+    .note { font-size: 12px; color: #64748b; margin: 8px 0 0; }
     tr.totals td { background: #f1f5f9; font-weight: bold; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; font-size: 13px; }
     /* The label and its value side by side, so a long value wraps in its own column. */
@@ -85,8 +85,9 @@ export function customsInvoiceHtml({ shipment, issuedNumber, lines }: CustomsInv
 
     <h2>Charges</h2>
     <table>
-      <thead><tr><th>Category</th><th>Currency</th><th style="text-align:right">Value</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="3">—</td></tr>`}${totalRows}</tbody>
+      <thead><tr><th>Category</th><th>Currency</th>${head("Value")}${total.converted ? head("Rate") + head(`In ${total.currency}`) : ""}</tr></thead>
+      <tbody>${rows || `<tr><td colspan="3">—</td></tr>`}${totalRow}</tbody>
     </table>
+    ${note ? `<p class="note">${escapeHtml(note)}</p>` : ""}
   </body></html>`;
 }

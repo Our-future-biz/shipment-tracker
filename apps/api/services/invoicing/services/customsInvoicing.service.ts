@@ -4,12 +4,13 @@ import { shipments } from "~encore/clients";
 import { assertShipmentExists } from "../../../lib/shipmentRefs";
 import { definedOnly, toDecimal } from "../lib/amounts";
 import { BILLING_CURRENCIES } from "../lib/billingCurrencies";
-import { customsInvoiceLineRepository, customsInvoiceRepository } from "../repositories/customsInvoice.repository";
+import { customsInvoiceLineRepository, customsInvoiceRepository, type CustomsInvoiceRate } from "../repositories/customsInvoice.repository";
+import { customsConversion, customsCurrencyOf } from "./customsConversion";
 import type { CustomsInvoiceLineRecord } from "../schemas/customsInvoice.schema";
 import type { CustomsInvoiceLineInput, CustomsInvoiceLineItem, CustomsInvoiceLineShown, CustomsInvoicingItem } from "../interfaces/interfaces";
 
 // Invoicing tab of a shipment opened in Customs: lines of Category, Currency and Value,
-// and one Issued Invoice Number for the whole shipment.
+// one Issued Invoice Number and one total, in one currency, for the whole shipment.
 
 const toItem = (r: CustomsInvoiceLineRecord): CustomsInvoiceLineItem => ({
   id: r.id,
@@ -69,6 +70,14 @@ async function numberAlsoOn(shipmentId: string, companyId: string, issuedInvoice
   }
 }
 
+/** The rate an invoice getting its number keeps; null when it has one already, or none can be read: it follows the job's tax date then. */
+async function rateToKeep(shipmentId: string, companyId: string): Promise<CustomsInvoiceRate | null> {
+  const now = await customsInvoiceRepository.getInvoice(shipmentId, companyId);
+  if (now?.fxDate) return null;
+  const { currency, rateDate, roePct } = await customsConversion(shipmentId, companyId, now);
+  return rateDate ? { currency, fxDate: rateDate, roePct: String(roePct) } : null;
+}
+
 /** Jobs found by a customs invoice number at most: more only while a number is still being typed. */
 export const CUSTOMS_INVOICE_JOB_LIMIT = 200;
 
@@ -79,7 +88,8 @@ class CustomsInvoicingService {
       customsInvoiceRepository.getInvoice(shipmentId, companyId),
     ]);
     const issuedInvoiceNumber = invoice?.issuedInvoiceNumber ?? "";
-    return { lines: lines.map(toItem), issuedInvoiceNumber, numberAlsoOn: await numberAlsoOn(shipmentId, companyId, issuedInvoiceNumber) };
+    const [alsoOn, conversion] = await Promise.all([numberAlsoOn(shipmentId, companyId, issuedInvoiceNumber), customsConversion(shipmentId, companyId, invoice)]);
+    return { lines: lines.map(toItem), issuedInvoiceNumber, numberAlsoOn: alsoOn, conversion };
   }
 
   async addLine(shipmentId: string, companyId: string, input: CustomsInvoiceLineInput): Promise<CustomsInvoiceLineItem> {
@@ -131,8 +141,22 @@ class CustomsInvoicingService {
       if (shown !== undefined && now !== shown.trim() && now !== typed) {
         throw APIError.aborted("the number was changed meanwhile by someone else, so yours was not saved");
       }
-    });
+    }, typed ? await rateToKeep(shipmentId, companyId) : null);
     return { issuedInvoiceNumber: row.issuedInvoiceNumber, numberAlsoOn: await numberAlsoOn(shipmentId, companyId, row.issuedInvoiceNumber) };
+  }
+
+  /** The one currency of the invoice's total. `shown`: the one the page showed; when it is another one by now, it is not written over. */
+  async setCurrency(shipmentId: string, companyId: string, currency: string, shown?: string): Promise<{ currency: string }> {
+    const picked = currency.trim().toUpperCase();
+    assertCurrency(picked);
+    await assertShipmentExists(shipmentId);
+    // While none was picked the page shows the job's billing currency.
+    const unpicked = await customsCurrencyOf(shipmentId, companyId, null);
+    const row = await customsInvoiceRepository.setCurrency(shipmentId, companyId, picked, (now) => {
+      const is = now || unpicked;
+      if (shown !== undefined && is !== shown && is !== picked) throw APIError.aborted("the invoice currency was changed meanwhile by someone else, so yours was not saved");
+    });
+    return { currency: row.currency };
   }
 }
 

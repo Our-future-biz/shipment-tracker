@@ -86,6 +86,13 @@ export const useCustomsInvoicing = (shipmentId: string) => {
     onError: (e, { text }) => failed(unsavedField("Issued Invoice Number", text))(e),
   });
 
+  /** The one currency of the total, with the one the page showed. */
+  const setCurrency = useMutation({
+    mutationFn: ({ currency, seen }: { currency: string; seen: string }) => api.invoicing.customsInvoicingSetCurrency(shipmentId, { currency, expected: seen }),
+    onSuccess: ({ currency }) => patch((d) => ({ ...d, conversion: { ...d.conversion, currency } })),
+    onError: failed("Could not change the invoice currency"),
+  });
+
   /** The invoicing and its shipment as saved this moment, for the preview and the print; fails when either can't be read. */
   const readNow = async (): Promise<{ invoicing: CustomsInvoicingItem; shipment: ShipmentItem }> => {
     const [invoicing, { shipment }] = await Promise.all([api.invoicing.customsInvoicingGet(shipmentId), api.shipments.shipmentGet(shipmentId)]);
@@ -111,6 +118,8 @@ export const useCustomsInvoicing = (shipmentId: string) => {
     deleteLine: deleteLine.mutateAsync,
     isDeleting: deleteLine.isPending,
     setIssuedInvoiceNumber: setNumber.mutateAsync,
+    setCurrency: setCurrency.mutate,
+    isSettingCurrency: setCurrency.isPending,
     readNow,
   };
 };

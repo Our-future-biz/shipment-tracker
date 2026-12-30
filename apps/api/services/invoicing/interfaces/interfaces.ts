@@ -493,6 +493,28 @@ export interface CustomsInvoicingItem {
   issuedInvoiceNumber: string;
   /** Job numbers of other shipments with the same Issued Invoice Number (a few of them): a warning only */
   numberAlsoOn: string[];
+  /** The one currency of its total, and the rates that turn its lines into it */
+  conversion: CustomsConversion;
+}
+
+/**
+ * How a customs invoice comes to a total in one currency: a line in another one is converted by its ČNB rate over the
+ * invoice currency's, times the ROE %, as on a customer invoice; a line in the invoice's own currency never is.
+ */
+export interface CustomsConversion {
+  /** The currency of the total */
+  currency: string;
+  /** CZK per 1 unit, CZK itself included; a currency not listed has no rate */
+  rates: { currency: string; czk: number }[];
+  /** The ČNB fixing used (yyyy-mm-dd); null when none could be read */
+  rateDate: string | null;
+  roePct: number;
+  /** The rate stays as it was when the invoice got its number */
+  kept: boolean;
+  /** Why nothing can be converted; "" when it can */
+  problem: string;
+  /** Another day's rate than the tax date's is used, and why; "" when it is the tax date's */
+  warning: string;
 }
 
 export interface CustomsInvoiceLineInput {
@@ -1487,8 +1509,12 @@ export interface PayableInvoiceItem {
   paidNotBefore: string | null;
   /** What its lines bill the jobs, per currency, without VAT */
   amounts: { currency: string; amount: number }[];
-  /** What the supplier is paid, per currency: the document's total with VAT once known (withVat), else as `amounts` */
-  payable: { currency: string; amount: number; withVat: boolean }[];
+  /**
+   * What the supplier is paid, one amount in one currency (none while it has no amount): the document's total with VAT
+   * once known (withVat), else as `amounts`. Lines in several currencies with no total entered: an estimate at the ČNB
+   * rate (estimated), none when no rate could be read.
+   */
+  payable: { currency: string; amount: number; withVat: boolean; estimated?: boolean }[];
   /** As read from the document (null: not read) */
   totalNet: string | null;
   vatAmount: string | null;
@@ -1523,7 +1549,7 @@ export interface PayableInvoiceItem {
   mine: boolean;
   /**
    * Why it can't be approved or paid yet for its amounts: a line with no real cost, named ("" when every line has
-   * one; mock council M2). The page greys Approve and Mark paid with it.
+   * one; mock council M2), or lines in several currencies with no total of the document. The page greys Approve and Mark paid with it.
    */
   missingAmount: string;
   /** One of its lines bills more than estimated */
@@ -1666,7 +1692,7 @@ export interface PayableNoticeItem {
   invoiceNumber: string;
   jobs: string[];
   /** What the supplier is owed, as Accounts Payable has it (`payable`) */
-  amounts: { currency: string; amount: number; withVat?: boolean }[];
+  amounts: { currency: string; amount: number; withVat?: boolean; estimated?: boolean }[];
   aboveEstimate: boolean;
   jobBilled: boolean;
   bookedAt: string;
