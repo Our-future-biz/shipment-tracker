@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
+import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
 
 const mj = (over: Partial<interfaces.MasterJobItem> = {}) =>
   ({ id: "m1", vessel: "ALFA", closingDate: "2026-12-20", closingTime: "12:00", totalWeightTons: "1.5", ...over }) as interfaces.MasterJobItem;
@@ -142,17 +142,5 @@ describe("the days of a master job", () => {
   it("warn about an ATD before the Closing, as on a shipment", () => {
     expect(dayWarning(mj(), "actualDeparture", "2026-12-19")).toContain("before the cargo's Closing");
     expect(dayWarning(mj(), "actualDeparture", "2026-12-20")).toBe("");
-  });
-});
-
-describe("the original B/L in hand for the whole master job", () => {
-  it("is the last day, once every shipment not cancelled has one", () => {
-    const a = { cancelled: false, originalsReceivedDate: "2026-12-10" };
-    const b = { cancelled: false, telexReleaseReceivedDate: "2026-12-12" };
-    expect(originalsInHand([a, b])).toBe("2026-12-12");
-    expect(originalsInHand([a, { cancelled: false }])).toBe("");
-    expect(originalsInHand([a, { cancelled: true }])).toBe("2026-12-10");
-    expect(originalsInHand([{ cancelled: true }])).toBe("");
-    expect(originalsInHand([])).toBe("");
   });
 });

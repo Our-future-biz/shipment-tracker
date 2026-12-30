@@ -157,6 +157,7 @@ class BillingQueueService {
         masterBolType: s.masterBolType ?? "",
         originalsReceivedDate: s.originalsReceivedDate ?? null,
         telexReleaseReceivedDate: s.telexReleaseReceivedDate ?? null,
+        carrierBlInHand: s.masterJobRelease ? !!(s.masterJobRelease.originalsReceivedDate || s.masterJobRelease.telexReleaseReceivedDate) : null,
         tradeDirection: s.tradeDirection,
         estimatedDeparture: s.estimatedDeparture,
         estimatedArrival: s.estimatedArrival,

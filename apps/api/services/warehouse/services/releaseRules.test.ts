@@ -15,7 +15,10 @@ describe("the B/L line follows the shipment (W4)", () => {
   });
 
   it("is OK once the originals, the telex release or the delivery order is recorded there, and names which", () => {
-    expect(blLineFromShipment({})).toEqual({ g: BL_GATE, s: "Pending", note: "original, telex release or delivery order awaited — recorded in Shipments" });
+    expect(blLineFromShipment({})).toEqual({ g: BL_GATE, s: "Pending", note: "the shipment's own original, telex release or delivery order awaited — recorded in Shipments" });
+    // The carrier's release, which comes with the shipment from its Master Job, never passes it (Council Outlay 17, D6).
+    const onMasterJob = { houseBolType: "OBL", masterBolType: "OBL", masterJobRelease: { originalsReceivedDate: "2026-11-20", telexReleaseReceivedDate: "2026-11-21", deliveryOrderDate: "2026-11-22" } };
+    expect(blLineFromShipment(onMasterJob).s).toBe("Pending");
     expect(blLineFromShipment({ telexReleaseReceivedDate: "2026-11-24" })).toEqual({ g: BL_GATE, s: "OK", note: "telex release 24.11.2026 (Shipments)" });
     expect(blLineFromShipment({ originalsReceivedDate: "2026-11-20", deliveryOrderDate: "2026-11-25", telexReleaseReceivedDate: null }).note).toBe(
       "delivery order 25.11.2026 · originals received 20.11.2026 (Shipments)",

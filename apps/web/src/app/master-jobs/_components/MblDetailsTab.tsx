@@ -33,8 +33,8 @@ import {
   getRowConditionalStyle,
   joinDateTime,
 } from "@/lib/columnConfig";
-import { isCancelled, loadTypeLabel } from "@/lib/enums";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, originalsInHand, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
+import { loadTypeLabel } from "@/lib/enums";
+import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { EMPTY, HINT, LINK, REF } from "@/styles/ui";
@@ -158,6 +158,13 @@ export const MJ_ANCHORS = {
   dates: "mj-key-dates",
 } as const;
 
+/** The carrier's release of the Master B/L. The shipments keep their own release, under dates of the same names. */
+const RELEASE_ROWS = [
+  { key: "originalsReceivedDate", label: "Carrier's Originals Received" },
+  { key: "telexReleaseReceivedDate", label: "Carrier's Telex Release" },
+  { key: "deliveryOrderDate", label: "Carrier's Delivery Order" },
+] as const;
+
 /** Rows whose name here differs from the Shipments column's, for a message about them. */
 const FIELD_LABELS: Record<string, string> = {
   estimatedDeparture: "ETD Estimated",
@@ -168,6 +175,7 @@ const FIELD_LABELS: Record<string, string> = {
   masterBolNumber: "Master BoL Number",
   masterBolType: "Master BoL Type",
   totalWeightKg: "Total Weight In KG",
+  ...Object.fromEntries(RELEASE_ROWS.map(({ key, label }) => [key, label])),
 };
 
 /** The rows a date in the summary jumps to, by their names in Key Dates. */
@@ -185,8 +193,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // The same read as the page's (one cache), for the container numbers and what the shipments say of the MBL.
   const { containers, shipments } = useMasterJob(mj.id);
   const data = rowData(mj);
-  // An OBL reads red until it is in hand, which only the shipments can say (MJ30-0661).
-  data.originalsReceivedDate = originalsInHand(shipments.map((s) => ({ ...s, cancelled: isCancelled(s.status) })));
+  // An OBL reads red until the carrier's original or telex release is in hand, by the master job's own dates.
   const styleFor = makeStyleFor(data);
 
   // A Load Type picked, before it locks; a Master B/L another master job has, before it is on both.
@@ -437,6 +444,12 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
               ...(isAirFreight(mode) && !mj.masterBolType
                 ? []
                 : [{ key: "masterBolType", label: "Master BoL Type", row: <FieldRow label={named("masterBolType", "Master BoL Type")} fieldKey="masterBolType" value={mj.masterBolType} onCommit={handleCommit} styleFor={styleFor} synced clearable /> }]),
+              // The carrier's release, kept here alone (Council Outlay 17, D6): an air waybill has none, so by air only one that is there shows.
+              ...RELEASE_ROWS.filter(({ key }) => !isAirFreight(mode) || !!mj[key]).map(({ key, label }) => ({
+                key,
+                label,
+                row: <FieldRow label={label} fieldKey={key} value={mj[key]} onCommit={handleCommit} styleFor={styleFor} />,
+              })),
             ],
           ])}
         />

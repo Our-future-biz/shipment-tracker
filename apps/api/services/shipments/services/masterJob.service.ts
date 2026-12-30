@@ -43,7 +43,7 @@ import {
   type MasterContainer,
 } from "../lib/masterJobSync";
 import type { MasterJobRecord, NewMasterJobRecord } from "../schemas/masterJob.schema";
-import { isDetailsManager, isOpenToPerson, touchesDetails } from "../lib/shipmentEditRule";
+import { BL_DATES, BL_DATE_FIELDS, blDateRefusal, isDetailsManager, isOpenToPerson, touchesDetails } from "../lib/shipmentEditRule";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import type { MasterJobContainerRecord } from "../schemas/masterJobContainer.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
@@ -113,6 +113,7 @@ const DATE_FIELDS: Record<string, string> = {
   siClosing: "SI Closing",
   amsDeadline: "AMS Deadline",
   isfDeadline: "ISF Deadline",
+  ...BL_DATES,
 };
 
 /**
@@ -519,8 +520,6 @@ class MasterJobService {
           .join(", "),
         personInCharge: h.personInCharge,
         holidayCover: h.holidayCover,
-        originalsReceivedDate: h.originalsReceivedDate ?? undefined,
-        telexReleaseReceivedDate: h.telexReleaseReceivedDate ?? undefined,
         leftBehind: behind.has(h.id),
         ...cargoItemOf(houseCargo(h, of(houseContainers, h.id), of(houseItems, h.id), of(houseDimensions, h.id))),
       }));
@@ -642,6 +641,11 @@ class MasterJobService {
     }
     const future = actualDayRefusal(clean, existing, today);
     if (future) throw APIError.invalidArgument(future);
+    // The carrier's release says what has happened, as a shipment's own does.
+    for (const key of BL_DATE_FIELDS) {
+      const early = typeof clean[key] === "string" ? blDateRefusal(BL_DATES[key], clean[key], (existing as Partial<MasterJobRecord>)[key], today) : null;
+      if (early) throw APIError.invalidArgument(early);
+    }
     clearStaleTimes(clean, existing);
     return { data, clean };
   }

@@ -6,7 +6,7 @@
 // A road job leaves out the empty rows a truck has no use for the same way (user council T9).
 
 import { chargeBasis, fmtChargeBasis, isAirFreight } from "@/lib/chargeBasis";
-import { waitsForOriginalBl } from "@/lib/columnConfig";
+import { CARRIER_BL_IN_HAND, waitsForOriginalBl } from "@/lib/columnConfig";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 
 /** What says how a job travels and whether it is Trucking's; a bare string is its Freight Mode. */
@@ -200,6 +200,7 @@ export function fieldsForMode<F extends { key: string; label: string }>(
       masterBolType: text("masterBolType"),
       originalsReceivedDate: text("originalsReceivedDate"),
       telexReleaseReceivedDate: text("telexReleaseReceivedDate"),
+      [CARRIER_BL_IN_HAND]: text(CARRIER_BL_IN_HAND),
     });
     return fields.filter((f) => {
       if (f.key === "customsStatus" && !customs) return holdsValue({ customsStatus: PAPERWORK_WAITING }, f.key, valueOf(f.key));

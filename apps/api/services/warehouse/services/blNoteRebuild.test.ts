@@ -31,7 +31,7 @@ import { PICKUP_PIN_GATE } from "./pickupPin";
 const COMPANY = "c0c0c0c0-0000-4000-8000-000000000000";
 const SHIPMENT = "11111111-1111-4111-8111-111111111111";
 const MOVEMENT = "33333333-3333-4333-8333-333333333333";
-const AWAITED_FROM_SHIPMENT = "original, telex release or delivery order awaited — recorded in Shipments";
+const AWAITED_FROM_SHIPMENT = "the shipment's own original, telex release or delivery order awaited — recorded in Shipments";
 
 type Line = { g: string; s: string; note: string };
 

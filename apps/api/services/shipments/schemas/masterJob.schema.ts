@@ -79,6 +79,13 @@ export const masterJobTable = pgTable(
     vessel: text("vessel").notNull().default(""),
     voyage: text("voyage").notNull().default(""),
 
+    // Master job only: the carrier's release of the Master B/L (Council Outlay 17, D6) - the day its originals were in
+    // hand, its telex release came, the carrier's delivery order was issued. Never copied onto a shipment: the shipment's
+    // dates of the same names are its own release, which alone opens the warehouse gate.
+    originalsReceivedDate: date("originals_received_date", { mode: "string" }),
+    telexReleaseReceivedDate: date("telex_release_received_date", { mode: "string" }),
+    deliveryOrderDate: date("delivery_order_date", { mode: "string" }),
+
     // Master job only: its own people, kept by e-mail as on a shipment, and who created it.
     personInCharge: text("person_in_charge").notNull().default(""),
     holidayCover: text("holiday_cover").notNull().default(""),

@@ -359,6 +359,11 @@ describe("U10: an original Master BoL not in hand", () => {
     expect(tags(originalBlSignals(job({ ...obl, originalsReceivedDate: null, telexReleaseReceivedDate: null }), TODAY))).toEqual([["Master BoL is an OBL, not in hand · arriving tomorrow", true]]);
     expect(tags(originalBlSignals(job({ ...obl, originalsReceivedDate: " " }), TODAY))).toHaveLength(1);
   });
+
+  it("names the Master Job as the place to record it, for a job on one", () => {
+    expect(tags(originalBlSignals(job({ masterBolType: "OBL", estimatedArrival: day(1), masterJobId: "mj" }), TODAY))).toEqual([["Master BoL is an OBL, not in hand on its Master Job · arriving tomorrow", true]]);
+    expect(tags(deliveryOrderSignals(job({ actualArrival: "2026-11-20", deliveryOrderDate: null, masterJobId: "mj" }), "2026-11-25", []))).toEqual([["Arrived 20.11., no delivery order on its Master Job", true]]);
+  });
 });
 
 describe("step 6: an import that arrived with no delivery order", () => {

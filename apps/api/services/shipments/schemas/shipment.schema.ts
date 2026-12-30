@@ -36,6 +36,7 @@ export const shipmentTable = pgTable(
     // Who released the house BoL and when; empty until it is released.
     houseBolRelease: text("house_bol_release").notNull().default(""),
     masterBolType: text("master_bol_type").notNull().default(""),
+    // The shipment's own release; on a master job the carrier's is kept there (masterJob.schema, D6 of Council Outlay 17).
     // The import's B/L in hand (D31): the day the original bills arrived, the day the telex release
     // came, and the day the delivery order was issued; null until then.
     originalsReceivedDate: date("originals_received_date", { mode: "string" }),

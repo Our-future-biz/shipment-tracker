@@ -89,6 +89,15 @@ describe("an OBL row in red (K28)", () => {
     expect(getRowConditionalStyle(row({ masterBolType: "SWB" }))).toBeNull();
     expect(getRowConditionalStyle({})).toBeNull();
   });
+
+  it("on a master job, the Master B/L waits for the carrier's release and the House B/L for the shipment's own", () => {
+    const own = { originalsReceivedDate: "2026-12-16" };
+    expect(waitsForOriginalBl(row({ masterBolType: "OBL", ...own, carrierBlInHand: "no" }))).toBe(true);
+    expect(waitsForOriginalBl(row({ masterBolType: "OBL", carrierBlInHand: "yes" }))).toBe(false);
+    expect(waitsForOriginalBl(row({ houseBolType: "OBL", carrierBlInHand: "yes" }))).toBe(true);
+    expect(waitsForOriginalBl(row({ houseBolType: "OBL", ...own, carrierBlInHand: "no" }))).toBe(false);
+    expect(waitsForOriginalBl(row({ houseBolType: "OBL", masterBolType: "OBL", ...own, carrierBlInHand: "yes" }))).toBe(false);
+  });
 });
 
 // Mock council S4-5: a job's Incoterms as its quote's picker offers them.

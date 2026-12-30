@@ -13404,6 +13404,13 @@ export namespace controllers {
         amsDeadlineTime?: string
         isfDeadline?: string
         isfDeadlineTime?: string
+        /**
+         * The carrier's release of the Master B/L, each "YYYY-MM-DD"; "" clears it. Not copied onto the shipments.
+         */
+        originalsReceivedDate?: string
+
+        telexReleaseReceivedDate?: string
+        deliveryOrderDate?: string
         releaseReference?: string
         releaseDepot?: string
         redeliveryReference?: string
@@ -13528,6 +13535,13 @@ export namespace controllers {
         amsDeadlineTime?: string
         isfDeadline?: string
         isfDeadlineTime?: string
+        /**
+         * The carrier's release of the Master B/L, each "YYYY-MM-DD"; "" clears it. Not copied onto the shipments.
+         */
+        originalsReceivedDate?: string
+
+        telexReleaseReceivedDate?: string
+        deliveryOrderDate?: string
         releaseReference?: string
         releaseDepot?: string
         redeliveryReference?: string
@@ -19075,6 +19089,10 @@ export namespace interfaces {
         originalsReceivedDate: string | null
 
         telexReleaseReceivedDate: string | null
+        /**
+         * The carrier's original B/L or telex release is in hand, by the master job the shipment is on; null on none, where the two days above say it.
+         */
+        carrierBlInHand: boolean | null
         tradeDirection: string
         estimatedDeparture: string | null
         estimatedArrival: string | null
@@ -27985,7 +28003,42 @@ export namespace interfaces {
         supplierInvoiceId: string | null
     }
 
+    /**
+     * The carrier's release of a Master B/L, kept on the master job: YYYY-MM-DD each, null until it happened.
+     */
+    export interface CarrierRelease {
+        /**
+         * The day the originals of the Master B/L were in hand.
+         */
+        originalsReceivedDate: string | null
+
+        /**
+         * The day the carrier's telex release came.
+         */
+        telexReleaseReceivedDate: string | null
+
+        /**
+         * The day the carrier's delivery order was issued.
+         */
+        deliveryOrderDate: string | null
+    }
+
     export interface MasterJobItem {
+        /**
+         * The day the originals of the Master B/L were in hand.
+         */
+        originalsReceivedDate: string | null
+
+        /**
+         * The day the carrier's telex release came.
+         */
+        telexReleaseReceivedDate: string | null
+
+        /**
+         * The day the carrier's delivery order was issued.
+         */
+        deliveryOrderDate: string | null
+
         id: string
         mczNumber: string
         /**
@@ -28195,12 +28248,6 @@ export namespace interfaces {
          */
         cargoStackability: string
 
-        /**
-         * YYYY-MM-DD its original B/L, or the telex release instead of it, came in; left out while it has not.
-         */
-        originalsReceivedDate?: string
-
-        telexReleaseReceivedDate?: string
         /**
          * Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own.
          */
@@ -34262,6 +34309,10 @@ export namespace interfaces {
         masterJobId: string | null
         masterJobMczNumber: string | null
         /**
+         * The carrier's release, from the master job the shipment is on; null on none. The shipment's own dates are its own release.
+         */
+        masterJobRelease: CarrierRelease | null
+        /**
          * What happened last ("Arrived 20.10.2026 · Warehouse"); "" when nothing has yet.
          */
         lastEvent: string
@@ -34565,12 +34616,12 @@ export namespace interfaces {
         createdAt: string
         updatedAt: string
         /**
-         * The day the original B/Ls arrived, YYYY-MM-DD; null until then. Clears "Master BoL is an OBL, not in hand".
+         * The shipment's own release: the day its original B/Ls arrived, YYYY-MM-DD; null until then. On no master job it clears "Master BoL is an OBL, not in hand" too (else masterJobRelease does).
          */
         originalsReceivedDate: string | null
 
         /**
-         * The day the telex release came, YYYY-MM-DD; null until then. Clears "Master BoL is an OBL, not in hand" as well.
+         * The day the telex release came, YYYY-MM-DD; null until then. As originalsReceivedDate.
          */
         telexReleaseReceivedDate: string | null
 

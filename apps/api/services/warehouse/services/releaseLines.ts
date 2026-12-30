@@ -6,6 +6,8 @@ import { gateMovementTable, type GateReleaseLine } from "../schemas/gateMovement
 //   - The B/L line of an import record linked to a shipment follows the shipment, as Customs does:
 //     Shipments already holds the day the originals came, the telex release came and the delivery
 //     order was issued. Any of the three passes the line; none holds it. It is not ticked here.
+//     They are the shipment's own release. The carrier's release of the Master B/L is kept on its Master Job and
+//     never passes the line (Council Outlay 17, D6): a house B/L not surrendered would leave with it.
 //   - An exception hold is resolved by the record's Shipment Owner (the job's operations person)
 //     or a manager, not by whoever stands at the gate.
 // Pure but for the SQL fragment.
@@ -49,7 +51,7 @@ export function blNotAwaited(f: BlFacts): string | null {
 }
 
 const dmy = (day: string) => (/^\d{4}-\d{2}-\d{2}/.test(day) ? `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}` : day);
-const BL_AWAITED = "original, telex release or delivery order awaited — recorded in Shipments";
+const BL_AWAITED = "the shipment's own original, telex release or delivery order awaited — recorded in Shipments";
 
 /**
  * The note of a new import record's waiting B/L line. One linked to a shipment follows it, so it is born with

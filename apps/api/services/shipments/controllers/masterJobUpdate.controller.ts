@@ -49,6 +49,10 @@ export interface MasterJobFields {
   masterBolType?: string;
   vessel?: string;
   voyage?: string;
+  /** The carrier's release of the Master B/L, each "YYYY-MM-DD"; "" clears it. Not copied onto the shipments. */
+  originalsReceivedDate?: string;
+  telexReleaseReceivedDate?: string;
+  deliveryOrderDate?: string;
   /** A user of the company by e-mail, "" for nobody. */
   personInCharge?: string;
   holidayCover?: string;

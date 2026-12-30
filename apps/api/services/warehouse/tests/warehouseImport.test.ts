@@ -202,7 +202,7 @@ describe("refresh from shipment", () => {
     await gateMovementService.update(own.id, c, user, { warehouseTaskId: task.id }, "manager");
     const linked = await gateMovementService.get(own.id, c);
     expect(linked.shipmentId).toBe(task.shipmentId);
-    expect(bl(linked)).toMatchObject({ s: "Pending", note: "original, telex release or delivery order awaited — recorded in Shipments" });
+    expect(bl(linked)).toMatchObject({ s: "Pending", note: "the shipment's own original, telex release or delivery order awaited — recorded in Shipments" });
   });
 
   it("is only for records linked to a shipment", async () => {

@@ -44,6 +44,7 @@ import { changedMeanwhile, saveProblem } from "@/lib/changedMeanwhile";
 import { COLUMN_MAP, getCellConditionalStyle, getRowConditionalStyle, waitsForOriginalBl } from "@/lib/columnConfig";
 import { businessToday, formatDate } from "@/lib/date";
 import { useCardFields } from "./useCardFields";
+import { carrierReleaseText, withReleasesApart } from "./carrierRelease";
 import { CardFieldTools } from "./_components/CardFieldTools";
 import { UserPicker } from "@/components/UserPicker";
 import { UnlinkedPersonMark } from "@/app/shipments/_components/UnlinkedPersonMark";
@@ -1979,13 +1980,16 @@ export function ShipmentDetailContent() {
                   title={carrierCardTitle(shipment)}
                   cardId="carrier"
                   className="h-full"
-                  columns={[CARRIER_BOL]}
+                  columns={[withReleasesApart(CARRIER_BOL, shipment)]}
                   shipment={shipment}
                   onCommit={handleCommit}
                   styleFor={styleFor}
                   renderField={{
                     // Not a column of the Shipments table, so read straight from the shipment.
                     carrierCode: <RoRow label="Carrier code" value={shipment.carrierCode} />,
+                    carrierRelease: (
+                      <RoRow label="Carrier's Release" value={carrierReleaseText(shipment.masterJobRelease)} title="Recorded on the master job. It does not release this shipment at the warehouse: its own release does." wrap />
+                    ),
                     containerNumber: (
                       <ContainerNumberLinkRow value={shipment.containerNumber} onOpen={openContainerTab} />
                     ),

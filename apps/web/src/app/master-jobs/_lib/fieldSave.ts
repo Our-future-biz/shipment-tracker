@@ -128,12 +128,3 @@ export function syncedLock(fieldKey: string, notTheirs: readonly { jobNumber: st
 
 /** What looks wrong about a day just saved ("" for nothing); it is saved all the same. */
 export const dayWarning = (mj: MasterJob, fieldKey: string, value: string): string => dayEditWarning(fieldKey, value, mj);
-
-/**
- * The date the original B/L (or its telex release) is in hand for the whole master job: once every shipment on it
- * that is not cancelled has one. "" until then; the master job has no such date of its own.
- */
-export function originalsInHand(houses: readonly { cancelled: boolean; originalsReceivedDate?: string | null; telexReleaseReceivedDate?: string | null }[]): string {
-  const days = houses.filter((h) => !h.cancelled).map((h) => h.originalsReceivedDate || h.telexReleaseReceivedDate || "");
-  return days.length > 0 && days.every(Boolean) ? days.sort().at(-1)! : "";
-}

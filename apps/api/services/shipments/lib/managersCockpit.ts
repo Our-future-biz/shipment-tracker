@@ -132,7 +132,7 @@ export interface OpsCockpitJob extends AttentionShipment {
   customsOffice: string;
   mrn: string;
   warehouseReleasedDate: string | null;
-  /** Step 6 (D31): the day the original B/Ls arrived, the telex release came, the delivery order was issued; null until then. */
+  /** The carrier's release: the master job's dates while the job is on one, else its own (repositories/shipment.repository carrierDay). Step 6 (D31): the day the original B/Ls arrived, the telex release came, the delivery order was issued; null until then. */
   originalsReceivedDate: string | null;
   telexReleaseReceivedDate: string | null;
   deliveryOrderDate: string | null;

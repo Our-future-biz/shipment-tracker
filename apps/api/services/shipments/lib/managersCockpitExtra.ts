@@ -75,7 +75,7 @@ export interface ExtraJob {
   bolDraft: string | null;
   masterBolType: string | null;
   /**
-   * The import's B/L in hand (step 6, D31). Left out (undefined) when the row read does not carry
+   * The carrier's release (step 6, D31): the master job's dates while the job is on one, else its own. Left out (undefined) when the row read does not carry
    * them: then the original B/L counts as not in hand, as before, and the delivery order is not
    * known - no "no delivery order" tag. null: no such day.
    */
@@ -428,6 +428,9 @@ export function paperworkSignals(
   return days <= PAPERWORK_URGENT_DAYS ? [signal(true, EXTRA_RANK.paperworkUrgent, "paperwork", "customs", words)] : [signal(false, EXTRA_RANK.paperworkAhead, "paperwork", "customs", words)];
 }
 
+/** Where the carrier's release is to be recorded: on the master job, when the job is on one. */
+const onMasterJob = (job: Pick<ExtraJob, "masterJobId">): string => (job.masterJobId ? " on its Master Job" : "");
+
 /**
  * An import ORIGINAL_BL_URGENT_DAYS working days from its ETA whose Master BoL Type is still "OBL": an original
  * that is not in hand ("OMBL ok" is one that is; a Telex release or a Sea Waybill needs none).
@@ -435,7 +438,7 @@ export function paperworkSignals(
  * Received says it is in hand (step 6, D31), whatever the type still reads.
  */
 export function originalBlSignals(
-  job: Pick<ExtraJob, "tradeDirection" | "masterBolType" | "estimatedArrival" | "actualArrival" | "actualDeliveryDate" | "originalsReceivedDate" | "telexReleaseReceivedDate">,
+  job: Pick<ExtraJob, "tradeDirection" | "masterBolType" | "estimatedArrival" | "actualArrival" | "actualDeliveryDate" | "originalsReceivedDate" | "telexReleaseReceivedDate" | "masterJobId">,
   today: string,
   holidays: readonly string[] = [],
 ): ExtraSignal[] {
@@ -443,7 +446,7 @@ export function originalBlSignals(
   if (dayOf(job.originalsReceivedDate) || dayOf(job.telexReleaseReceivedDate)) return [];
   const days = arrivingIn(job, today, holidays);
   if (days === null || days > ORIGINAL_BL_URGENT_DAYS) return [];
-  return [signal(true, EXTRA_RANK.originalBl, "bl", "details", `Master BoL is an OBL, not in hand · ${arrivingWords(job, today)}`)];
+  return [signal(true, EXTRA_RANK.originalBl, "bl", "details", `Master BoL is an OBL, not in hand${onMasterJob(job)} · ${arrivingWords(job, today)}`)];
 }
 
 /**
@@ -458,7 +461,7 @@ export function originalBlSignals(
  * handled. Nothing either when the row did not carry the date (undefined): not known is no tag.
  */
 export function deliveryOrderSignals(
-  job: Pick<ExtraJob, "tradeDirection" | "freightMode" | "department" | "actualArrival" | "actualDeliveryDate" | "deliveryOrderDate" | "warehouseReceivedDate">,
+  job: Pick<ExtraJob, "tradeDirection" | "freightMode" | "department" | "actualArrival" | "actualDeliveryDate" | "deliveryOrderDate" | "warehouseReceivedDate" | "masterJobId">,
   today: string,
   holidays: readonly string[],
 ): ExtraSignal[] {
@@ -469,7 +472,7 @@ export function deliveryOrderSignals(
   if (!arrived || arrived > today || arrived < DELIVERY_ORDER_RULE_FROM || daysBetween(arrived, today) > ETA_PASSED_KEPT_DAYS) return [];
   const waited = workingDaysSince(arrived, today, holidays);
   if (waited < DELIVERY_ORDER_ATTENTION_WORKING_DAYS) return [];
-  const words = `Arrived ${dm(arrived)}, no delivery order`;
+  const words = `Arrived ${dm(arrived)}, no delivery order${onMasterJob(job)}`;
   return waited >= DELIVERY_ORDER_URGENT_WORKING_DAYS ? [signal(true, EXTRA_RANK.deliveryOrderUrgent, "bl", "details", words)] : [signal(false, EXTRA_RANK.deliveryOrder, "bl", "details", words)];
 }
 

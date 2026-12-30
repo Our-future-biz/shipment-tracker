@@ -25,6 +25,7 @@ const row = (partial: Partial<interfaces.BillingQueueItem> = {}): QueueRow => ({
   masterBolType: "",
   originalsReceivedDate: null,
   telexReleaseReceivedDate: null,
+  carrierBlInHand: null,
   tradeDirection: "Import",
   estimatedDeparture: null,
   estimatedArrival: null,
@@ -218,5 +219,8 @@ describe("the OBL row (n22)", () => {
     expect(styleOf(row({ masterBolType: "OBL", originalsReceivedDate: "2026-11-10" }))).toBeNull();
     expect(styleOf(row({ houseBolType: "OBL", telexReleaseReceivedDate: "2026-11-11" }))).toBeNull();
     expect(styleOf(row({ masterBolType: "SWB" }))).toBeNull();
+    // On a master job the Master B/L is in hand by the carrier's release alone.
+    expect(styleOf(row({ masterBolType: "OBL", originalsReceivedDate: "2026-11-10", carrierBlInHand: false }))).toEqual({ color: "#b91c1c" });
+    expect(styleOf(row({ masterBolType: "OBL", carrierBlInHand: true }))).toBeNull();
   });
 });

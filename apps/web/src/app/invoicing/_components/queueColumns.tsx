@@ -12,6 +12,8 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LINK } from "@/styles/ui";
 import {
   getCellConditionalStyle,
+  CARRIER_BL_IN_HAND,
+  carrierBlInHandText,
   getRowConditionalStyle,
   type CellStyle,
 } from "@/lib/columnConfig";
@@ -43,6 +45,7 @@ export function queueRowData(r: QueueRow): Record<string, string> {
     masterBolType: r.masterBolType,
     originalsReceivedDate: r.originalsReceivedDate ?? "",
     telexReleaseReceivedDate: r.telexReleaseReceivedDate ?? "",
+    [CARRIER_BL_IN_HAND]: carrierBlInHandText(r.carrierBlInHand),
     tradeDirection: r.tradeDirection,
     status: r.shipmentStatus,
     invoicingStatus: invoicingStatusOf(r),

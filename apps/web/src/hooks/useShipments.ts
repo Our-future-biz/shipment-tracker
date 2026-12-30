@@ -20,7 +20,7 @@ import { writeOrLookAgain } from "@/lib/masterJobLink";
 import { CONTACT_ID_FIELD, isContactField, linkHeldTo } from "@/lib/partyLinks";
 import { dayEditWarning } from "@/app/shipments/[jobNumber]/tabs/tracking/milestoneFollowUp";
 import { statusLabel } from "@/lib/shipmentStatus";
-import { COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
+import { CARRIER_BL_IN_HAND, carrierBlInHandText, COLUMNS, COLUMN_MAP, getComputedValue, COMPUTED_COLUMNS, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
 import type { interfaces, controllers } from "@/lib/api/client";
 
 export type ShipmentItem = interfaces.ShipmentItem;
@@ -38,6 +38,12 @@ export function getFieldValue(shipment: ShipmentItem, key: string): string {
 
   // The Co-Loading sailing the job is on comes with its ids: the cell shows its name.
   if (key === "sailing") return shipment.sailing?.name ?? "";
+
+  // No column: whether the carrier's release is in hand on its master job, for the red of an OBL (waitsForOriginalBl).
+  if (key === CARRIER_BL_IN_HAND) {
+    const release = shipment.masterJobRelease;
+    return carrierBlInHandText(release ? !!(release.originalsReceivedDate || release.telexReleaseReceivedDate) : null);
+  }
 
   const col = COLUMN_MAP.get(key);
   if (!col) return "";
@@ -76,6 +82,7 @@ export function buildRowData(shipment: ShipmentItem): Record<string, string> {
       else { data[col.key] = String(val); }
     }
   }
+  data[CARRIER_BL_IN_HAND] = getFieldValue(shipment, CARRIER_BL_IN_HAND);
   return data;
 }
 

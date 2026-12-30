@@ -60,6 +60,7 @@ import type {
   AdrPackingGroup,
   SearchShipmentsResponse,
   SearchContainersResponse,
+  CarrierRelease,
   CustomerJob,
   JobDates,
 } from "../interfaces/interfaces";
@@ -81,6 +82,8 @@ import {
   approvedByLockRefusal,
   BILLED_UNCHECKED,
   BILLED_WITHOUT_INVOICE,
+  BL_DATES,
+  BL_DATE_FIELDS,
   blDateRefusal,
   cancelInvoicedRefusal,
   CHARGES_UNCHECKED,
@@ -474,6 +477,7 @@ function enrich(
 
 type EnrichedShipment = ReturnType<typeof enrich> & {
   masterJobMczNumber: string | null;
+  masterJobRelease: CarrierRelease | null;
   licensePlate: string;
   documentTypes: string[];
   customsStatus: string;
@@ -717,11 +721,9 @@ function assertListedChoices(
 // The import's B/L in hand (D31): each a real day, stored trimmed - Postgres would refuse anything
 // else with an error the user can't read - and never a day still to come (lib/shipmentEditRule
 // blDateRefusal). `existing`: the job as it is, none for one being created.
-const BL_DATES = { originalsReceivedDate: "Originals Received", telexReleaseReceivedDate: "Telex Release Received", deliveryOrderDate: "Delivery Order" } as const;
-
 function assertBlDates(data: Record<string, unknown>, existing?: Partial<Record<keyof typeof BL_DATES, string | null>>): void {
   const today = businessDay(new Date());
-  for (const key of Object.keys(BL_DATES) as (keyof typeof BL_DATES)[]) {
+  for (const key of BL_DATE_FIELDS) {
     const value = data[key];
     if (typeof value !== "string") continue;
     const day = value.trim();
@@ -1129,6 +1131,7 @@ class ShipmentService {
     // The MCZ numbers of the page's master jobs, read in one query.
     const masterJobIds = [...new Set(result.data.flatMap((s) => (s.masterJobId ? [s.masterJobId] : [])))];
     const mczMap = await masterJobRepository.mczNumbersByIds(masterJobIds, companyId);
+    const releases = masterJobIds.length > 0 ? await masterJobRepository.carrierReleases(masterJobIds, companyId) : new Map<string, CarrierRelease>();
 
     // Enrich with detail rows (one query per table for the whole page, grouped by shipment)
     const shipmentIds = result.data.map((s) => s.id);
@@ -1176,6 +1179,7 @@ class ShipmentService {
           invoicesByShipment.get(s.id) ?? [],
         ),
         masterJobMczNumber: s.masterJobId ? mczMap.get(s.masterJobId) || null : null,
+        masterJobRelease: s.masterJobId ? (releases.get(s.masterJobId) ?? null) : null,
         licensePlate: platesByShipment.get(s.id) ?? "",
         documentTypes: receivedDocuments(docsByShipment.get(s.id) ?? []).map((d) => d.documentType),
         customsStatus: customsStatusFor(s.customsStatus, docsByShipment.get(s.id) ?? []),
@@ -1331,9 +1335,17 @@ class ShipmentService {
     if (!shipment) return null;
     if (shipment.bookedDimensions === null && fillBookedDimensions) await this.fillBookedDimensions(shipment, companyId);
     let masterJobMczNumber: string | null = null;
+    let masterJobRelease: CarrierRelease | null = null;
     if (shipment.masterJobId) {
       const mj = await masterJobRepository.getByIdForCompany(shipment.masterJobId, companyId);
-      if (mj) masterJobMczNumber = mj.mczNumber;
+      if (mj) {
+        masterJobMczNumber = mj.mczNumber;
+        masterJobRelease = {
+          originalsReceivedDate: mj.originalsReceivedDate ?? null,
+          telexReleaseReceivedDate: mj.telexReleaseReceivedDate ?? null,
+          deliveryOrderDate: mj.deliveryOrderDate ?? null,
+        };
+      }
     }
     const containers = (await containerRepository.listByShipmentId(id, companyId)).map(toContainerLine);
     const cargoItems = (await cargoItemRepository.listByShipmentId(id, companyId)).map(toCargoItemLine);
@@ -1344,6 +1356,7 @@ class ShipmentService {
     return toShipmentItem({
       ...enrich(shipment, containers, cargoItems, cargoDimensions, commercialInvoices),
       masterJobMczNumber,
+      masterJobRelease,
       licensePlate: plates.get(id) ?? "",
       documentTypes: receivedDocuments(documents).map((d) => d.documentType),
       customsStatus: customsStatusFor(shipment.customsStatus, documents),

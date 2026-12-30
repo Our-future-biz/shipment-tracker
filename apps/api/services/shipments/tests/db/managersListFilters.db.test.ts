@@ -10,6 +10,8 @@ import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { COCKPIT_JOB_LIMIT } from "../../lib/cockpitThresholds";
 import { freightKindOf } from "../../lib/trackingEvents";
 import { shipmentRepository } from "../../repositories/shipment.repository";
+import { masterJobTable } from "../../schemas/masterJob.schema";
+import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentClaimTable } from "../../schemas/shipmentClaim.schema";
@@ -256,5 +258,29 @@ describe("the cockpit's read of the jobs", () => {
     await db.insert(shipmentCustomerNoticeTable).values({ companyId, shipmentId: other.id, kind: "eta_change" });
     const rows = await shipmentRepository.managersCockpitRows(companyId, 10);
     expect(Object.fromEntries(rows.map((r) => [r.id, r.arrivalNoticeSent]))).toEqual({ [told.id]: true, [other.id]: false });
+  });
+});
+
+describe("the carrier's release as the cockpit reads it (Council Outlay 17, D6)", () => {
+  it("is the master job's for a job on one, whatever the job's own dates say, and the job's own for one on none", async () => {
+    const companyId = randomUUID();
+    const own = { originalsReceivedDate: "2026-12-01", telexReleaseReceivedDate: "2026-12-02", deliveryOrderDate: "2026-12-03" };
+    const none = { originalsReceivedDate: null, telexReleaseReceivedDate: null, deliveryOrderDate: null };
+    const release = { ...none, telexReleaseReceivedDate: "2026-12-10", deliveryOrderDate: "2026-12-12" };
+    const [empty, released, foreign] = await db
+      .insert(masterJobTable)
+      .values([{ companyId, mczNumber: "MCZ00000001" }, { companyId, mczNumber: "MCZ00000002", ...release }, { companyId: randomUUID(), mczNumber: "MCZ00000003", ...release }])
+      .returning();
+    const alone = await newJob(companyId, own);
+    const waiting = await newJob(companyId, { ...own, masterJobId: empty!.id });
+    const inHand = await newJob(companyId, { masterJobId: released!.id });
+    const dates = (r: typeof own | typeof none) => ({ originalsReceivedDate: r.originalsReceivedDate, telexReleaseReceivedDate: r.telexReleaseReceivedDate, deliveryOrderDate: r.deliveryOrderDate });
+    const expected = { [alone.id]: own, [waiting.id]: none, [inHand.id]: release };
+    const cockpitRows = await shipmentRepository.managersCockpitRows(companyId, 10);
+    expect(Object.fromEntries(cockpitRows.map((r) => [r.id, dates(r as typeof own)]))).toEqual(expected);
+    const moneyRows = await shipmentRepository.managersMoneyRows(companyId, day(-90), { active: 10, invoiced: 10 });
+    expect(Object.fromEntries(moneyRows.map((r) => [r.id, dates(r as typeof own)]))).toEqual(expected);
+    // The same dates for the lists, of this company's master jobs only.
+    expect(await masterJobRepository.carrierReleases([empty!.id, released!.id, foreign!.id], companyId)).toEqual(new Map<string, unknown>([[empty!.id, none], [released!.id, release]]));
   });
 });

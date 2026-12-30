@@ -325,6 +325,17 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     return { rows, total: Number(total) };
   }
 
+  /** The carrier's release dates of each of the company's live master jobs among `ids`, by id. */
+  async carrierReleases(ids: readonly string[], companyId: string): Promise<Map<string, Pick<MasterJobRecord, "originalsReceivedDate" | "telexReleaseReceivedDate" | "deliveryOrderDate">>> {
+    if (ids.length === 0) return new Map();
+    const t = masterJobTable;
+    const rows = await this.db
+      .select({ id: t.id, originalsReceivedDate: t.originalsReceivedDate, telexReleaseReceivedDate: t.telexReleaseReceivedDate, deliveryOrderDate: t.deliveryOrderDate })
+      .from(t)
+      .where(and(eq(t.companyId, companyId), inArray(t.id, [...ids]), isNull(t.deletedAt)));
+    return new Map(rows.map(({ id, ...release }) => [id, release]));
+  }
+
   /** The MCZ number of each of the company's live master jobs among `ids`, by id - one query for a whole page of shipments. */
   async mczNumbersByIds(ids: readonly string[], companyId: string, tx?: Tx): Promise<Map<string, string>> {
     if (ids.length === 0) return new Map();

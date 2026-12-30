@@ -57,6 +57,22 @@ export type ShipmentReference = Pick<
 // The business's calendar day. The database runs in UTC, where CURRENT_DATE would still
 // be yesterday for the first hours of a Prague morning.
 /**
+ * The carrier's release dates of a job, as Shipments → Managers asks for them (Council Outlay 17, D6): its master job's
+ * while it is on one - the shipment's own are then its house release alone - else its own. The shipment is named with
+ * its table: a select of one table writes a column bare, which inside the subquery would be the master job's.
+ */
+const carrierDay = (column: "originals_received_date" | "telex_release_received_date" | "delivery_order_date") => {
+  const day = sql.identifier(column);
+  return sql<string | null>`(CASE WHEN "shipment"."master_job_id" IS NULL THEN "shipment".${day}
+    ELSE (SELECT mj.${day} FROM ${masterJobTable} mj WHERE mj.id = "shipment"."master_job_id" AND mj.company_id = "shipment"."company_id") END)::text`;
+};
+const CARRIER_DAY = {
+  originalsReceivedDate: carrierDay("originals_received_date"),
+  telexReleaseReceivedDate: carrierDay("telex_release_received_date"),
+  deliveryOrderDate: carrierDay("delivery_order_date"),
+};
+
+/**
  * What the Shipments search looks in: the parties and the route, every reference a shipment is
  * known by (B/Ls, booking, customer's and sales references, MRN, warehouse and release
  * references), the transport (vessel, voyage, line, agent), the cargo, its master job's MCZ and
@@ -1707,9 +1723,9 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       closingTime: shipmentTable.closingTime,
       masterBolNumber: shipmentTable.masterBolNumber,
       masterBolType: shipmentTable.masterBolType,
-      originalsReceivedDate: shipmentTable.originalsReceivedDate,
-      telexReleaseReceivedDate: shipmentTable.telexReleaseReceivedDate,
-      deliveryOrderDate: shipmentTable.deliveryOrderDate,
+      originalsReceivedDate: CARRIER_DAY.originalsReceivedDate,
+      telexReleaseReceivedDate: CARRIER_DAY.telexReleaseReceivedDate,
+      deliveryOrderDate: CARRIER_DAY.deliveryOrderDate,
       houseBolType: shipmentTable.houseBolType,
       houseBolRelease: shipmentTable.houseBolRelease,
       bolDraft: shipmentTable.bolDraft,
@@ -1804,9 +1820,9 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       closingTime: shipmentTable.closingTime,
       masterBolNumber: shipmentTable.masterBolNumber,
       masterBolType: shipmentTable.masterBolType,
-      originalsReceivedDate: shipmentTable.originalsReceivedDate,
-      telexReleaseReceivedDate: shipmentTable.telexReleaseReceivedDate,
-      deliveryOrderDate: shipmentTable.deliveryOrderDate,
+      originalsReceivedDate: CARRIER_DAY.originalsReceivedDate,
+      telexReleaseReceivedDate: CARRIER_DAY.telexReleaseReceivedDate,
+      deliveryOrderDate: CARRIER_DAY.deliveryOrderDate,
       houseBolType: shipmentTable.houseBolType,
       houseBolRelease: shipmentTable.houseBolRelease,
       bolDraft: shipmentTable.bolDraft,

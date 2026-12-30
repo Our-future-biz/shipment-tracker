@@ -6,7 +6,7 @@ import { blLineDiffers, blLineFromShipment, blPendingNote } from "./releaseLines
 describe("the waiting B/L line of a new import record", () => {
   it("linked to a shipment: the note the shipment's facts give a waiting line, which a refresh then leaves alone", () => {
     const fromShipment = blLineFromShipment({});
-    expect(blPendingNote(true)).toBe("original, telex release or delivery order awaited — recorded in Shipments");
+    expect(blPendingNote(true)).toBe("the shipment's own original, telex release or delivery order awaited — recorded in Shipments");
     expect(blPendingNote(true)).toBe(fromShipment.note);
     expect(blLineDiffers({ s: "Pending", note: blPendingNote(true) }, fromShipment)).toBe(false);
   });

@@ -519,20 +519,26 @@ export function getShipmentUrgency(rowData: Record<string, string>): { level: Sh
   };
 }
 
+/** The carrier's original B/L or telex release, as waitsForOriginalBl reads it: "yes" or "no" on a master job, "" on none. */
+export const CARRIER_BL_IN_HAND = "carrierBlInHand";
+export const carrierBlInHandText = (inHand: boolean | null | undefined): string => (inHand == null ? "" : inHand ? "yes" : "no");
+
 /**
  * Whether a job waits for an original B/L: an import whose House or Master BoL Type is "OBL" and neither
  * Originals Received nor Telex Release Received has a day - the rule Shipments → Managers says
  * "not in hand" by (apps/api …/lib/managersCockpitExtra originalBlSignals): a day in either is the
- * B/L in hand, whatever the type still reads.
+ * B/L in hand, whatever the type still reads. A shipment on a master job has the two apart (Council Outlay 17, D6):
+ * its own dates are its House B/L's, the Master B/L's are on the master job (CARRIER_BL_IN_HAND).
  */
 export function waitsForOriginalBl(rowData: Record<string, string>): boolean {
   // An import's: on an export the forwarder issues or releases the OBL, it waits for none - and every new
   // export starts with OBL (fieldDefaults), so every export row read red (mock council S9-Q3 / R20). The
   // cockpit's "not in hand" is an import's too (originalBlSignals).
   if ((rowData["tradeDirection"] || "").trim().toLowerCase() !== "import") return false;
-  const isObl = (rowData["houseBolType"] || "").trim().toUpperCase() === "OBL" || (rowData["masterBolType"] || "").trim().toUpperCase() === "OBL";
+  const isObl = (key: string) => (rowData[key] || "").trim().toUpperCase() === "OBL";
   const inHand = !!(rowData["originalsReceivedDate"] || "").trim() || !!(rowData["telexReleaseReceivedDate"] || "").trim();
-  return isObl && !inHand;
+  const carrier = rowData[CARRIER_BL_IN_HAND];
+  return (isObl("houseBolType") && !inHand) || (isObl("masterBolType") && (carrier ? carrier !== "yes" : !inHand));
 }
 
 export function getRowConditionalStyle(rowData: Record<string, string>): CellStyle | null {

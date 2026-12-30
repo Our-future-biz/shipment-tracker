@@ -94,6 +94,8 @@ describe("queue", () => {
     );
     const r = await billingQueueService.queue(COMPANY, "all");
     expect(r.queue.map((x) => [x.originalsReceivedDate, x.telexReleaseReceivedDate])).toEqual([[null, null], ["2026-11-10", null]]);
+    // On no master job there is no carrier's release apart from the shipment's own days.
+    expect(r.queue.map((x) => x.carrierBlInHand)).toEqual([null, null]);
   });
 
   it("the check 'Invoiced, charges or credits open' lists only the invoiced jobs with a charge on no open invoice (P16) or a credit owed (M3)", async () => {

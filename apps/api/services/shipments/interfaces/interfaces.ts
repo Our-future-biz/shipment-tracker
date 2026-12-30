@@ -193,6 +193,8 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   customsStatus: string;
   masterJobId: string | null;
   masterJobMczNumber: string | null;
+  /** The carrier's release, from the master job the shipment is on; null on none. The shipment's own dates are its own release. */
+  masterJobRelease: CarrierRelease | null;
   /** What happened last ("Arrived 20.10.2026 · Warehouse"); "" when nothing has yet. */
   lastEvent: string;
   /** On the Shipments list only: the Co-Loading sailing the job is on ("WEEK 51", "MSC Anna 445W"); null when on none. */
@@ -392,7 +394,17 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   updatedAt: string;
 }
 
-export interface MasterJobItem {
+/** The carrier's release of a Master B/L, kept on the master job: YYYY-MM-DD each, null until it happened. */
+export interface CarrierRelease {
+  /** The day the originals of the Master B/L were in hand. */
+  originalsReceivedDate: string | null;
+  /** The day the carrier's telex release came. */
+  telexReleaseReceivedDate: string | null;
+  /** The day the carrier's delivery order was issued. */
+  deliveryOrderDate: string | null;
+}
+
+export interface MasterJobItem extends CarrierRelease {
   id: string;
   mczNumber: string;
 
@@ -599,9 +611,6 @@ export interface MasterJobShipmentItem {
   volumeM3Exact?: number;
   /** "Stackable / Overstowable", "Not stackable / Not overstowable" or "". */
   cargoStackability: string;
-  /** YYYY-MM-DD its original B/L, or the telex release instead of it, came in; left out while it has not. */
-  originalsReceivedDate?: string;
-  telexReleaseReceivedDate?: string;
   /** Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own. */
   leftBehind: boolean;
 }
@@ -2204,9 +2213,9 @@ export interface ShipmentsManagersMoney {
  * it was cancelled, and the users its Handled By / Holiday Cover name.
  */
 export interface ShipmentStep6Fields {
-  /** The day the original B/Ls arrived, YYYY-MM-DD; null until then. Clears "Master BoL is an OBL, not in hand". */
+  /** The shipment's own release: the day its original B/Ls arrived, YYYY-MM-DD; null until then. On no master job it clears "Master BoL is an OBL, not in hand" too (else masterJobRelease does). */
   originalsReceivedDate: string | null;
-  /** The day the telex release came, YYYY-MM-DD; null until then. Clears "Master BoL is an OBL, not in hand" as well. */
+  /** The day the telex release came, YYYY-MM-DD; null until then. As originalsReceivedDate. */
   telexReleaseReceivedDate: string | null;
   /** The day the delivery order was issued, YYYY-MM-DD; null until then. */
   deliveryOrderDate: string | null;

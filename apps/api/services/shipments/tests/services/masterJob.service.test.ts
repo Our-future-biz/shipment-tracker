@@ -707,6 +707,16 @@ describe("a master job made or written from a document reading (DR faults 10, 11
     await expect(save("medu-1234567")).resolves.toBeTruthy();
   });
 
+  it("keeps the carrier's release on the master job: no shipment is written, and no day still to come is taken (Council Outlay 17, D6)", async () => {
+    const release = { originalsReceivedDate: "2026-11-10", telexReleaseReceivedDate: "2026-11-11", deliveryOrderDate: "" };
+    await expect(update(release)).resolves.toBeTruthy();
+    expect(written()).toEqual({ ...release, deliveryOrderDate: null });
+    expect(write).not.toHaveBeenCalled();
+    expect(MASTER_JOB_SYNCED_FIELDS).not.toEqual(expect.arrayContaining(["deliveryOrderDate"]));
+    await expect(update({ deliveryOrderDate: "2036-01-01" })).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("Delivery Order can't be a day still to come") });
+    await expect(update({ originalsReceivedDate: "10.11.2026" })).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("holds the fields to the lists, lengths and days of the screen (MJ30-0346, 0752, 0756, 0945, 3277)", async () => {
     const refused = async (data: Record<string, unknown>, message: string) =>
       expect(update(data)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining(message) });

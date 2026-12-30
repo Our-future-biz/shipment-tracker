@@ -674,6 +674,8 @@ export interface BillingQueueItem {
   /** The days the original B/Ls and the telex release came (YYYY-MM-DD; null until then): an OBL is in hand from either. */
   originalsReceivedDate: string | null;
   telexReleaseReceivedDate: string | null;
+  /** The carrier's original B/L or telex release is in hand, by the master job the shipment is on; null on none, where the two days above say it. */
+  carrierBlInHand: boolean | null;
   tradeDirection: string;
   estimatedDeparture: string | null;
   estimatedArrival: string | null;

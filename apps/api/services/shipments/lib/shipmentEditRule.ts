@@ -116,6 +116,10 @@ export const leavesInvoicedStatus = (before: string | null | undefined, data: { 
 // "2026-11-19" → "19.11.2026", as the screens write a day.
 const shownDay = (day: string) => day.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3.$2.$1");
 
+/** The release dates, on a shipment (its own release) and on a master job (the carrier's), by the names a refusal gives them. */
+export const BL_DATES = { originalsReceivedDate: "Originals Received", telexReleaseReceivedDate: "Telex Release Received", deliveryOrderDate: "Delivery Order" } as const;
+export const BL_DATE_FIELDS = Object.keys(BL_DATES) as (keyof typeof BL_DATES)[];
+
 /**
  * Why this B/L date may not be saved, or null when it may (council finding m24): Originals Received,
  * Telex Release Received and the Delivery Order record what has happened, so never a day after
