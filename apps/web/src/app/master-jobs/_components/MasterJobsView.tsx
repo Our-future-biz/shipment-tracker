@@ -18,6 +18,7 @@ import { useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, ty
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
+import { ContainerPlanCard } from "./ContainerPlanCard";
 import { MasterJobContainers } from "./MasterJobContainers";
 import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { MasterJobFacts } from "./MasterJobFacts";
@@ -310,15 +311,19 @@ export function MasterJobsView() {
         <div className="px-4 md:px-6 pt-4 pb-8">
           {mj ? (
             shownTab === "containers" ? (
-              // The master job's containers, which go on to its houses (as the card used to show them on MBL Details).
-              <MasterJobContainers
-                id={MJ_ANCHORS.containers}
-                fullLoadName={mj.loadType === FULL_LOAD ? loadTypeLabel(FULL_LOAD, masterJobModeOf(mj)) : undefined}
-                containers={detail.containers}
-                shipments={detail.shipments}
-                differences={detail.containerDifferences}
-                onSave={(containers) => detail.setContainers.mutateAsync(containers)}
-              />
+              // The master job's containers, which go on to its houses (as the card used to show them on MBL Details), and
+              // the plan of those without a number yet. The plan is keyed: what is typed belongs to this master job.
+              <div className="space-y-4">
+                <MasterJobContainers
+                  id={MJ_ANCHORS.containers}
+                  fullLoadName={mj.loadType === FULL_LOAD ? loadTypeLabel(FULL_LOAD, masterJobModeOf(mj)) : undefined}
+                  containers={detail.containers}
+                  shipments={detail.shipments}
+                  differences={detail.containerDifferences}
+                  onSave={(containers) => detail.setContainers.mutateAsync(containers)}
+                />
+                <ContainerPlanCard key={mj.id} masterJob={mj} shipments={detail.shipments} numbered={detail.containers.length} />
+              </div>
             ) : shownTab === "shipments" ? (
               // The houses on this master job, with Add and Remove: who they are (Details) or where each
               // one stands (Status), switched inside the card.

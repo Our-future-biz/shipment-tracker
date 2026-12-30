@@ -2,7 +2,8 @@
 
 import { Badge } from "@/components/Badge";
 import { useRailOperator, useRailTariffActions, type RailTariffItem } from "@/hooks/useRailTariffs";
-import { DIRECTIONS, TARIFF_PORTS, portsAndDirectionsProblem, railVersionHref } from "../../_lib/railTariffs";
+import { DIRECTIONS, portsAndDirectionsProblem, railVersionHref } from "../../_lib/railTariffs";
+import { TARIFF_PORTS } from "@/lib/tariffPorts";
 import { TARIFF_PAGES } from "../../_lib/tariffPages";
 import { TariffSupplierView } from "../../_components/TariffSupplierView";
 import { RailTariffPortsFields, type PortsAndDirections } from "./RailTariffPortsFields";

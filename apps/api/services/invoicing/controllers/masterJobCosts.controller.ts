@@ -13,6 +13,7 @@ import type {
   MasterJobCostsView,
   MasterJobCostUpdate,
   MasterJobCostWas,
+  MasterJobEstimate,
   MasterJobInvoiceInput,
   MasterJobInvoiceResult,
   MasterJobResult,
@@ -89,6 +90,17 @@ export const invoicingMasterJobCostsCopy = api(
   { expose: true, auth: true, method: "POST", path: "/invoicing/master-jobs/:masterJobId/costs/copy" },
   async ({ masterJobId, fromMasterJobId }: CopyMasterJobCostsRequest): Promise<MasterJobCostsView> =>
     masterJobCostService.copyEstimates(getAuthData()!.companyID, masterJobId, fromMasterJobId),
+);
+
+interface AddMasterJobEstimatesRequest {
+  masterJobId: string;
+  lines: MasterJobEstimate[] & MaxLen<50>;
+}
+
+/** Adds estimated lines at once, all or none: the freight and surcharges of a tariff's offer. */
+export const invoicingMasterJobEstimatesAdd = api(
+  { expose: true, auth: true, method: "POST", path: "/invoicing/master-jobs/:masterJobId/costs/estimates" },
+  async ({ masterJobId, lines }: AddMasterJobEstimatesRequest): Promise<MasterJobCostsView> => masterJobCostService.addEstimates(getAuthData()!.companyID, masterJobId, lines),
 );
 
 interface UpdateMasterJobCostRequest extends MasterJobCostUpdate {

@@ -52,6 +52,15 @@ describe("classifying a pre-alert's pages", () => {
     expect(classesByPage(chunk, answer).map((c) => c.houseBols)).toEqual([["H1", "H2", "3"], undefined, undefined]);
   });
 
+  it("takes who sells, who buys and the House B/L number from an invoice or packing list only", () => {
+    const answer = [{ page: 1, type: "INVOICE", ref: "INV1", seller: " ACME ", buyer: "", hbl: "H1" }, { page: 2, type: "PACKING_LIST", buyer: "Kovo" }, { page: 3, type: "HBL", ref: "H1", seller: "ACME" }];
+    expect(classesByPage(chunk, answer)).toEqual([
+      { page: 9, type: "INVOICE", ref: "INV1", seller: "ACME", houseBol: "H1" },
+      { page: 10, type: "PACKING_LIST", ref: "", buyer: "Kovo" },
+      { page: 11, type: "HBL", ref: "H1" },
+    ]);
+  });
+
   it("knows the six kinds of page however they are worded; any other is a House B/L, to be looked over", () => {
     const kinds = ["HOUSE_BL", "Master B/L", "PACKING LIST", "Commercial Invoice", "Cargo Manifest", "cover page", "AWB"];
     const pages = kinds.map((_, i) => ({ pageNum: i + 1, base64: "", mediaType: "application/pdf" }));

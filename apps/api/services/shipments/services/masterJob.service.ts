@@ -23,6 +23,7 @@ import { masterJobNumberFor } from "../lib/masterJobNumber";
 import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
+import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { masterJobHistoryService } from "./masterJobHistory.service";
 import { masterJobTrackedBoxesService } from "./masterJobTrackedBoxes.service";
 import { masterJobStandings, standingOfNew } from "./masterJobState.service";
@@ -544,6 +545,7 @@ class MasterJobService {
         id: h.id,
         jobNumber: h.jobNumber,
         customer: h.customer,
+        houseBolNumber: h.houseBolNumber,
         shipper: h.shipper,
         consignee: h.consignee,
         tradeDirection: h.tradeDirection,
@@ -1050,6 +1052,7 @@ class MasterJobService {
       }
       // A Full Load has no list of its own (it is read from the houses), so nothing is stored.
       if (!fullLoad) await masterJobContainerRepository.replaceInTurn(tx, id, companyId, lines);
+      await masterJobPlannedContainerRepository.renumber(tx, id, companyId, wanted.renamed);
       const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
       await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, containerChanges(previous, lines, wanted.renamed, jobNumbers));
       for (const update of updates) await update.write(tx);

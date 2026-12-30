@@ -11,6 +11,7 @@ export const MASTER_JOB_EVENTS = {
   shipmentOff: "shipmentOff",
   shipmentDeleted: "shipmentDeleted",
   container: "container",
+  containerPlan: "containerPlan",
   note: "note",
   cost: "cost",
   split: "split",

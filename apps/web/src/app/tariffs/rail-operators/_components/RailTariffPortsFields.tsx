@@ -3,7 +3,8 @@
 import { Checkbox } from "antd";
 import type { interfaces } from "@/lib/api/client";
 import { LABEL_TEXT } from "@/styles/ui";
-import { DIRECTIONS, TARIFF_PORTS } from "../../_lib/railTariffs";
+import { DIRECTIONS } from "../../_lib/railTariffs";
+import { TARIFF_PORTS } from "@/lib/tariffPorts";
 
 export interface PortsAndDirections {
   ports: interfaces.TariffPortCode[];

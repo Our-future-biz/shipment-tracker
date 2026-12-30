@@ -25,6 +25,7 @@ import type {
   MasterJobCostItem,
   MasterJobCostsView,
   MasterJobCostUpdate,
+  MasterJobEstimate,
   MasterJobCostWas,
   MasterJobLineAmount,
   MasterJobShareElsewhere,
@@ -531,21 +532,55 @@ class MasterJobCostService {
     const lines = (await masterJobCostRepository.list(companyId, fromMasterJobId)).filter((l) => l.estAmount !== null);
     const values = await withLiveSuppliers(
       lines.map(({ category, description, vendor, supplierCustomerId, estQty, estAmount, estCurrency, splitMethod, inSplit, chargeOn }) =>
-        ({ category, description, vendor, supplierCustomerId, estQty, estAmount, estCurrency, splitMethod, inSplit, chargeOn })),
+        ({ category, description, vendor, supplierCustomerId, estQty, estAmount, estCurrency, realCurrency: estCurrency, splitMethod, inSplit, chargeOn })),
     );
     for (const line of values) await assertNotKeptByTruckingFor(companyId, houses, line);
     const copied = await masterJobCostRepository.createFirst(companyId, masterJobId, values);
     if (!copied) throw APIError.failedPrecondition("The master job has costs already, so none were copied");
+    return this.afterEstimates(companyId, masterJobId, copied);
+  }
+
+  /**
+   * Estimated lines at once, below those there are, as a tariff's offer makes them (Council Outlay 17, M4): the freight
+   * and its surcharges, all or none. Sent again after a lost answer, with the same line ids, they are not added twice.
+   */
+  async addEstimates(companyId: string, masterJobId: string, lines: readonly MasterJobEstimate[]): Promise<MasterJobCostsView> {
+    masterJobId = masterJobIdOf(masterJobId);
+    if (lines.length === 0) throw APIError.invalidArgument("There is no cost line to add");
+    const ids = lines.map((l) => l.lineId.toLowerCase());
+    if (!ids.every(isUuid) || new Set(ids).size !== ids.length) throw APIError.invalidArgument("lineId must be a UUID, another one for each line");
+    if (await this.addedAlready(ids[0]!, companyId, masterJobId)) return this.view(companyId, masterJobId);
+    const houses = await housesOf(masterJobId);
+    const values = lines.map(({ lineId: _id, ...line }, i) => {
+      const cost: Partial<NewMasterJobCostRecord> = { ...changesOf(line), id: ids[i]! };
+      if (cost.estAmount == null) throw APIError.invalidArgument("Each line needs its estimated amount");
+      assertLineTotals(cost, cost);
+      // The real cost is expected in the currency of the estimate, as on a line typed by hand.
+      return { ...cost, realCurrency: cost.estCurrency, chargeOn: chargedOnByDefault(cost.category ?? "") };
+    });
+    for (const id of new Set(values.map((v) => v.supplierCustomerId))) await assertSupplierCompany(id, null);
+    for (const v of values) await assertNotKeptByTruckingFor(companyId, houses, { category: v.category ?? "", splitMethod: v.splitMethod ?? "wm" });
+    const added = await masterJobCostRepository.createMany(companyId, masterJobId, values);
+    if (!added) {
+      // The same lines sent twice at once: the other request added them.
+      if (await this.addedAlready(ids[0]!, companyId, masterJobId)) return this.view(companyId, masterJobId);
+      throw APIError.alreadyExists("A line with this id is there already, so none were added");
+    }
+    return this.afterEstimates(companyId, masterJobId, added);
+  }
+
+  /** What follows estimated lines added at once: they go again when the master job was deleted meanwhile, else its history tells of them. */
+  private async afterEstimates(companyId: string, masterJobId: string, lines: readonly MasterJobCostRecord[]): Promise<MasterJobCostsView> {
     try {
       await housesOf(masterJobId);
     } catch (err) {
       // Deleted by somebody else while the costs were being added; when that can't be read, the costs stay (as add).
       if (err instanceof APIError && err.code === ErrCode.NotFound) {
-        for (const { id } of copied) await masterJobCostRepository.softDelete(id, companyId, masterJobId);
+        for (const { id } of lines) await masterJobCostRepository.softDelete(id, companyId, masterJobId);
         throw err;
       }
     }
-    await tellMasterJobCostHistory(companyId, masterJobId, copied.map((l) => ({ what: "line", before: "", after: masterJobLineText(l) })));
+    await tellMasterJobCostHistory(companyId, masterJobId, lines.map((l) => ({ what: "line", before: "", after: masterJobLineText(l) })));
     return this.view(companyId, masterJobId);
   }
 

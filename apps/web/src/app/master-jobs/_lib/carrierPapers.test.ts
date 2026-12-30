@@ -8,7 +8,7 @@ const day = (d: string) => d.split("-").reverse().join(".");
 const shipment = (id: string, over: object = {}) => ({ id, jobNumber: `CZLCL${id}`, houseBolNumber: `H${id}`, shipper: "Alfa", consignee: "Beta", tradeDirection: "Export", incotermOrigin: "", incotermDestination: "CIF", typeOfPackages: "Pallets", cargoDescription: `Goods ${id}`, hsCode: "841370", deliveryAddress: "", ...over });
 const row = (id: string, over: object = {}) =>
   ({ shipmentId: id, jobNumber: `CZLCL${id}`, colli: 10, weightKg: 1500, volumeCbm: 4, counted: true, loadState: null, dangerous: false, adr: [], notStackable: false, outOfGauge: false, temperatureControlled: false, weightMissing: false, volumeMissing: false, ...over }) as unknown as CarrierPapers["rows"][number];
-const box = (containerNumber: string, shipmentIds: string[], over: object = {}) => ({ containerNumber, sealNumber: "S1", type: "40' HC", shipmentIds, parts: [], vgm: null, ...over });
+const box = (containerNumber: string, shipmentIds: string[], over: object = {}) => ({ containerNumber, sealNumber: "S1", type: "40' HC", shipmentIds, parts: [], vgm: null, plannedVgmKg: null, ...over });
 
 const papers = (over: Partial<Omit<CarrierPapers, "masterJob">> & { masterJob?: object } = {}): CarrierPapers =>
   ({
@@ -106,5 +106,13 @@ describe("the cargo manifest", () => {
     expect(lists.map((l) => l.title)).toEqual(["Manifest MCZCONSOL00000001 — MSKU1234565", "Manifest MCZCONSOL00000001 — not on a container yet"]);
     expect(manifestLacks(p, lists)).toEqual(["On no container: CZLCL2", "CZLCL1 (HS code)"]);
     expect(manifestText(lists)).toContain("Shipment: CZLCL1\nHouse B/L: H1\nShipper: Alfa");
+  });
+});
+
+describe("the VGM of a container planned before it had a number", () => {
+  it("is taken from the plan while the warehouse sent none, and a typed one goes over both", () => {
+    const list = (over: object, kg = {}) => vgmListOf(papers({ containers: [box("MSKU1234565", ["1"], over)] }), { kg, method: "Method 1 (weighed)", person: "Eva" }, TODAY, day).paper.rows[0]![3];
+    const vgm = { kg: 24000, by: "Eva", at: "", differs: false };
+    expect([list({ plannedVgmKg: 24350 }), list({ plannedVgmKg: 24350, vgm }), list({ plannedVgmKg: 24350, vgm }, { 0: "23 900" }), list({})]).toEqual([24350, 24000, 23900, ""]);
   });
 });

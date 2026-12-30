@@ -264,6 +264,29 @@ class MasterJobCostRepository {
     });
   }
 
+  /** Lines below those the master job has, in this order, all of them; null, with nothing written, when one's id is there already. */
+  async createMany(companyId: string, masterJobId: string, lines: readonly Partial<NewMasterJobCostRecord>[]): Promise<MasterJobCostRecord[] | null> {
+    return db
+      .transaction(async (tx) => {
+        await tx.execute(lockMasterJobCosts(masterJobId));
+        const [{ next }] = await tx
+          .select({ next: sql<number>`coalesce(max(${t.sortOrder}), -1)::int + 1` })
+          .from(t)
+          .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)));
+        const made = await tx
+          .insert(t)
+          .values(lines.map((line, i) => ({ ...line, sortOrder: (next ?? 0) + i, companyId, masterJobId })))
+          .onConflictDoNothing({ target: t.id })
+          .returning();
+        if (made.length !== lines.length) throw new NoLineWritten();
+        return made.sort((a, b) => a.sortOrder - b.sortOrder);
+      })
+      .catch((err: unknown) => {
+        if (err instanceof NoLineWritten) return null;
+        throw err;
+      });
+  }
+
   /** The master job's line with the id a page gave it when it added it (add), one deleted since too. */
   async addedLine(id: string, companyId: string, masterJobId: string): Promise<MasterJobCostRecord | null> {
     const [row] = await db.select().from(t).where(and(eq(t.id, id), eq(t.companyId, companyId), eq(t.masterJobId, masterJobId))).limit(1);

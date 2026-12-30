@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { shipments as shipmentsService } from "~encore/clients";
-import { classifyPages, extractFromPages } from "./extraction.service";
+import { classifyPages, extractFromPages, type PageClass } from "./extraction.service";
 import { splitPdfToPages, detectMediaType, mergePagesToPdf, ProtectedPdfError, TooManyPagesError } from "../lib/pdf";
 import { MBL_FIELDS, SHIPMENT_DOCUMENT_FIELDS } from "../lib/fields";
 import { MASTER_JOB_PROMPT, MBL_PROMPT } from "../lib/prompts";
 import { applyTradeDirection } from "../lib/tradeDirection";
 import { groupHblPages, normalizeHblRef } from "../lib/hblGroups";
+import { groupPapers } from "../lib/paperGroups";
 import { cleanReading, settleFreightMode } from "../lib/readValues";
 import { canonicalizeRecords, readBySea } from "./places.service";
 import { chargeReading } from "../lib/readingBudget";
@@ -22,8 +23,12 @@ interface PipelinePage {
   fileName: string;
   filePageNum: number;
   type: string;
-  /** House B/L number read on an HBL page; "" when none. */
+  /** House B/L number read on an HBL page, or an invoice's or packing list's own; "" when none. */
   ref: string;
+  /** Read on an invoice or packing list (PageClass). */
+  seller?: string;
+  buyer?: string;
+  houseBol?: string;
   base64: string;
   mediaType: string;
 }
@@ -157,6 +162,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
   // counted, so a pre-alert the AI always fails on is still bounded by the hour (DR30, fault 3).
   const types: string[] = [];
   const refs: string[] = [];
+  const parties: Pick<PageClass, "seller" | "buyer" | "houseBol">[] = [];
   const manifestHouseBols: string[] = [];
   let sent = 0;
   try {
@@ -171,6 +177,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
         const found = classified.get(page.pageNum);
         types.push(found?.type || "HBL");
         refs.push(found?.ref ?? "");
+        parties.push({ seller: found?.seller, buyer: found?.buyer, houseBol: found?.houseBol });
         manifestHouseBols.push(...(found?.houseBols ?? []));
       }
     }
@@ -187,6 +194,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     filePageNum: p.filePageNum,
     type: types[i] || "HBL",
     ref: refs[i] || "",
+    ...parties[i],
     base64: p.base64,
     mediaType: p.mediaType,
   }));
@@ -214,6 +222,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     classification[page.type] = (classification[page.type] || 0) + 1;
   }
 
+  const papers = groupPapers(sessionPages).map((p) => p.paper);
   return {
     sessionId,
     pageCount: sessionPages.length,
@@ -224,6 +233,7 @@ export async function prepare(files: PipelineFile[], owner: SessionOwner): Promi
     hblCount: groupHblPages(sessionPages).length,
     fileName: files.map((f) => f.fileName).join(", "),
     ...(skippedFiles.length ? { skippedFiles } : {}),
+    ...(papers.length ? { papers } : {}),
     ...missingHouseBols(session),
   };
 }
@@ -265,6 +275,16 @@ async function madeAlready(houseBols: string[], masterBol: string): Promise<Read
     log.warn("pipeline: what the pre-alert made already could not be read", { error: err instanceof Error ? err.message : String(err) });
     return null;
   }
+}
+
+/** The pages of an invoice or packing list of the pre-alert as a file of its own. No AI reads them again. */
+export async function readPaper(sessionId: string, index: number, who: SessionOwner): Promise<HblDocument> {
+  const found = groupPapers(getSessionOrThrow(sessionId, who).pages)[index];
+  if (!found) throw APIError.notFound("The pre-alert has no such invoice or packing list");
+  const { documentType, number } = found.paper;
+  const document = await hblDocument(found.pages, number && `${documentType} ${number}`);
+  if (!document) throw APIError.failedPrecondition(`The ${documentType.toLowerCase()} could not be cut out of ${found.paper.sourceFileName}: add it on the shipment's Documents tab`);
+  return document;
 }
 
 const HOUSE_BOL = "House BoL Number";

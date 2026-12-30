@@ -1,7 +1,8 @@
 import type { controllers, interfaces } from "@/lib/api/client";
 import { containerType } from "@/lib/cargo";
 import { formatPostcode } from "@/lib/postcode";
-import { TARIFF_PORTS, portsText } from "@/app/tariffs/_lib/railTariffs";
+import { portsText } from "@/app/tariffs/_lib/railTariffs";
+import { TARIFF_PORTS } from "@/lib/tariffPorts";
 import { addressCountry, addressPostcodeDigits, placeCountry, placeTown } from "./tariffAddress";
 import { inputNumber, linesInQuoteCurrency, pickedBoxes, pickedLine } from "./tariffPick";
 import { containerFreightLines, hasTariffRef, isChargeLine, pricedCargoLines, tariffRefVersionId, TRADE_DIRECTION_FIRST, tradeDirectionOf, withTariffLines, withTariffValidity, type OfferBoxes, type TariffPick, type ToQuoteCurrency } from "./tariffQuote";

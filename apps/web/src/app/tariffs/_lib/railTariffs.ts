@@ -3,6 +3,7 @@ import { sizeOverLimit } from "@/lib/files";
 import type { interfaces } from "@/lib/api/client";
 import { formatNumber } from "@/lib/number";
 import { TARIFF_PAGES } from "./tariffPages";
+import { TARIFF_PORTS } from "@/lib/tariffPorts";
 
 // Pure helpers of the rail tariff pages: how a version, its status and its validity read, the ports
 // and directions a tariff can be for, and the check of a chosen file before it is uploaded.
@@ -35,16 +36,6 @@ export const LAYOUT_SOURCE_LABEL: Record<interfaces.LayoutSource, string> = {
   remembered: "Read by AI, guided by the last approved version",
   edited: "Layout corrected by hand",
 };
-
-/** The sea ports a tariff can be for, in the order they are offered (the API keeps the same list). */
-export const TARIFF_PORTS: { code: interfaces.TariffPortCode; name: string }[] = [
-  { code: "BEANR", name: "Antwerp" },
-  { code: "NLRTM", name: "Rotterdam" },
-  { code: "DEHAM", name: "Hamburg" },
-  { code: "DEBRV", name: "Bremerhaven" },
-  { code: "DEWVN", name: "Wilhelmshaven" },
-  { code: "SIKOP", name: "Koper" },
-];
 
 export const DIRECTIONS: { value: interfaces.RailDirection; label: string; hint: string }[] = [
   { value: "import", label: "Import", hint: "port → inland" },

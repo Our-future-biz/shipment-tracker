@@ -141,3 +141,35 @@ describe("the master jobs with costs (Job Profit)", () => {
     expect([...(await masterJobCostRepository.masterJobsWithCosts(companyId))].sort()).toEqual([one.masterJobId, three.masterJobId].sort());
   });
 });
+
+describe("the lines of a tariff's offer (M4)", () => {
+  const line = (over: object = {}) => ({ lineId: randomUUID(), category: "ocean_freight", description: "Ocean freight Hamburg → Shanghai, 40' HC", vendor: "Some Line", supplierCustomerId: "", estQty: "2", estAmount: "1200.5", estCurrency: "USD", splitMethod: "wm" as const, ...over });
+
+  it("go below the lines there are, all of them once however often they are sent, as estimates only", async () => {
+    const { companyId, masterJobId } = setUp();
+    await add(companyId, masterJobId, { category: "handling", sortOrder: 4 });
+    const lines = [line(), line({ category: "fcl_baf", estQty: "4", estAmount: "100", estCurrency: "EUR" }), line({ category: "container_demurrage", splitMethod: "shipment" as const })];
+    const view = await masterJobCostService.addEstimates(companyId, masterJobId, lines);
+    expect(view.lines.map((l) => [l.category, l.estQty, l.estAmount, l.estCurrency, l.realAmount, l.inSplit, l.chargeOn, l.splitMethod])).toEqual([
+      ["handling", null, "300.00", "EUR", null, true, false, "wm"],
+      ["ocean_freight", "2.00", "1200.50", "USD", null, true, false, "wm"],
+      ["fcl_baf", "4.00", "100.00", "EUR", null, true, false, "wm"],
+      ["container_demurrage", "2.00", "1200.50", "USD", null, true, true, "shipment"],
+    ]);
+    await masterJobCostService.addEstimates(companyId, masterJobId, lines);
+    const [again, twice] = [[line()], [line()]];
+    twice[0]!.lineId = again[0]!.lineId;
+    await Promise.all([masterJobCostService.addEstimates(companyId, masterJobId, again), masterJobCostService.addEstimates(companyId, masterJobId, twice)]);
+    expect((await masterJobCostService.view(companyId, masterJobId)).lines).toHaveLength(5);
+  });
+
+  it("are none at all when one of them can't be added", async () => {
+    const { companyId, masterJobId } = setUp();
+    const there = await add(companyId, masterJobId);
+    const same = line();
+    for (const lines of [[], [line(), line({ estAmount: "" })], [line(), line({ lineId: "1" })], [same, same], [line(), line({ estQty: "9999999999", estAmount: "999999999" })], [line(), line({ lineId: there.id })]]) {
+      await expect(masterJobCostService.addEstimates(companyId, masterJobId, lines)).rejects.toThrow();
+    }
+    expect((await masterJobCostService.view(companyId, masterJobId)).lines).toHaveLength(1);
+  });
+});

@@ -1291,6 +1291,20 @@ export interface MasterJobCostAdd extends MasterJobCostInput {
   lineId?: string;
 }
 
+/** An estimated line added with others at once (a tariff's offer). Amounts are per unit, as on any line. */
+export interface MasterJobEstimate {
+  /** The page's own id of the line (a UUID): sent again after a lost answer, it adds no second one */
+  lineId: string;
+  category: string;
+  description: string;
+  vendor: string;
+  supplierCustomerId: string;
+  estQty: string;
+  estAmount: string;
+  estCurrency: string;
+  splitMethod: "wm" | "shipment";
+}
+
 /** What the screen showed of a line ("" for none): only what a save names is compared. */
 export interface MasterJobCostWas {
   category?: string;

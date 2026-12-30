@@ -1373,6 +1373,7 @@ export namespace extraction {
             this.pipelineExtractHbl = this.pipelineExtractHbl.bind(this)
             this.pipelineExtractMbl = this.pipelineExtractMbl.bind(this)
             this.pipelinePrepare = this.pipelinePrepare.bind(this)
+            this.pipelinePaper = this.pipelinePaper.bind(this)
             this.resolvePlaces = this.resolvePlaces.bind(this)
         }
 
@@ -1441,6 +1442,15 @@ export namespace extraction {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/extraction/pipeline/extract-mbl`, JSON.stringify(params))
             return await resp.json() as interfaces.ExtractMblResult
+        }
+
+        /**
+         * The pages of one invoice or packing list of a pre-alert, as a file.
+         */
+        public async pipelinePaper(params: controllers.PipelinePaperRequest): Promise<interfaces.HblDocument> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/extraction/pipeline/paper`, JSON.stringify(params))
+            return await resp.json() as interfaces.HblDocument
         }
 
         /**
@@ -1725,6 +1735,7 @@ export namespace invoicing {
             this.invoicingMasterJobCostUpdate = this.invoicingMasterJobCostUpdate.bind(this)
             this.invoicingMasterJobCosts = this.invoicingMasterJobCosts.bind(this)
             this.invoicingMasterJobCostsCopy = this.invoicingMasterJobCostsCopy.bind(this)
+            this.invoicingMasterJobEstimatesAdd = this.invoicingMasterJobEstimatesAdd.bind(this)
             this.invoicingMasterJobInvoicePost = this.invoicingMasterJobInvoicePost.bind(this)
             this.invoicingMasterJobProcessSplit = this.invoicingMasterJobProcessSplit.bind(this)
             this.invoicingMasterJobResult = this.invoicingMasterJobResult.bind(this)
@@ -2268,6 +2279,15 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/split-standing`)
             return await resp.json() as controllers.MasterJobSplitStandingResponse
+        }
+
+        /**
+         * Adds estimated lines at once, all or none: the freight and surcharges of a tariff's offer.
+         */
+        public async invoicingMasterJobEstimatesAdd(masterJobId: string, params: controllers.AddMasterJobEstimatesRequest): Promise<interfaces.MasterJobCostsView> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/costs/estimates`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobCostsView
         }
 
         /**
@@ -3801,6 +3821,9 @@ export namespace shipments {
             this.masterJobFilingSent = this.masterJobFilingSent.bind(this)
             this.masterJobFilingTakeBack = this.masterJobFilingTakeBack.bind(this)
             this.masterJobFilings = this.masterJobFilings.bind(this)
+            this.masterJobContainerPlan = this.masterJobContainerPlan.bind(this)
+            this.masterJobContainerPlanSave = this.masterJobContainerPlanSave.bind(this)
+            this.masterJobPlannedContainerNumber = this.masterJobPlannedContainerNumber.bind(this)
             this.masterJobGet = this.masterJobGet.bind(this)
             this.masterJobHistory = this.masterJobHistory.bind(this)
             this.masterJobHouseBols = this.masterJobHouseBols.bind(this)
@@ -5233,6 +5256,33 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/filings/${encodeURIComponent(filing)}`)
             return await resp.json() as interfaces.MasterJobFilings
+        }
+
+        /**
+         * The containers planned on a master job, before they have a number and after.
+         */
+        public async masterJobContainerPlan(masterJobId: string): Promise<interfaces.MasterJobContainerPlan> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/container-plan`)
+            return await resp.json() as interfaces.MasterJobContainerPlan
+        }
+
+        /**
+         * Saves the plan; answers it as it is now.
+         */
+        public async masterJobContainerPlanSave(masterJobId: string, params: controllers.MasterJobContainerPlanSaveRequest): Promise<interfaces.MasterJobContainerPlan> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/container-plan`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobContainerPlan
+        }
+
+        /**
+         * Gives a planned container its number: it is then in Container Details and on its shipments too. Answers the plan as it is now.
+         */
+        public async masterJobPlannedContainerNumber(masterJobId: string, rowId: string, params: controllers.MasterJobPlannedContainerNumberRequest): Promise<interfaces.MasterJobContainerPlan> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/container-plan/${encodeURIComponent(rowId)}/number`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobContainerPlan
         }
 
         /**
@@ -11273,6 +11323,10 @@ export namespace controllers {
         shipmentIds: string[]
     }
 
+    export interface AddMasterJobEstimatesRequest {
+        lines: interfaces.MasterJobEstimate[]
+    }
+
     export interface CopyMasterJobCostsRequest {
         /**
          * The master job whose estimated costs are copied.
@@ -14320,6 +14374,31 @@ export namespace controllers {
 
     export interface PipelineExtractMblRequest {
         sessionId: string
+    }
+
+    export interface PipelinePaperRequest {
+        sessionId: string
+        /**
+         * Its place among the pre-alert's papers (PrepareResult.papers)
+         */
+        index: number
+    }
+
+    export interface MasterJobContainerPlanSaveRequest {
+        /**
+         * The whole plan, in order; a container left out of it goes
+         */
+        rows: interfaces.PlannedContainerInput[]
+
+        /**
+         * The plan the page started from: another one by now refuses the save
+         */
+        expected: interfaces.PlannedContainer[]
+    }
+
+    export interface MasterJobPlannedContainerNumberRequest {
+        containerNumber: string
+        sealNumber: string
     }
 
     export interface PipelinePrepareRequest {
@@ -28422,6 +28501,59 @@ export namespace interfaces {
     }
 
     /**
+     * A container planned on a master job (Council Outlay 17, E5). Days are YYYY-MM-DD, null for none.
+     */
+    export interface PlannedContainer {
+        id: string
+        /**
+         * "" until it is known; then it is one of the master job's containers too
+         */
+        containerNumber: string
+
+        type: string
+        /**
+         * The shipments that are to go in it
+         */
+        shipmentIds: string[]
+
+        emptyPickup: string | null
+        loadingDay: string | null
+        gateIn: string | null
+        tareKg: number | null
+        /**
+         * The container with its cargo
+         */
+        vgmKg: number | null
+    }
+
+    /**
+     * A row of the plan as it is saved: no id for a new one. Its number is given apart.
+     */
+    export interface PlannedContainerInput {
+        id?: string
+        type: string
+        shipmentIds: string[]
+        emptyPickup: string | null
+        loadingDay: string | null
+        gateIn: string | null
+        tareKg: number | null
+        vgmKg: number | null
+    }
+
+    export interface MasterJobContainerPlan {
+        rows: PlannedContainer[]
+        /**
+         * Numbers of the plan that are no container of the master job any more
+         */
+        missing: string[]
+
+        /**
+         * Why this person can't change it; "" when they may
+         */
+        refusal: string
+    }
+
+    /**
      * What the papers for the carrier are made from (Council Outlay 17, E2).
      */
     export interface MasterJobCarrierPapers {
@@ -28800,6 +28932,25 @@ export namespace interfaces {
     }
 
     /**
+     * An estimated line added with others at once (a tariff's offer). Amounts are per unit, as on any line.
+     */
+    export interface MasterJobEstimate {
+        /**
+         * The page's own id of the line (a UUID): sent again after a lost answer, it adds no second one
+         */
+        lineId: string
+
+        category: string
+        description: string
+        vendor: string
+        supplierCustomerId: string
+        estQty: string
+        estAmount: string
+        estCurrency: string
+        splitMethod: "wm" | "shipment"
+    }
+
+    /**
      * What the screen showed of a line ("" for none): only what a save names is compared.
      */
     export interface MasterJobCostWas {
@@ -28857,6 +29008,11 @@ export namespace interfaces {
             at: string
             differs: boolean
         } | null
+
+        /**
+         * The VGM typed for it in the container plan; null for none.
+         */
+        plannedVgmKg: number | null
     }
 
     export interface MasterJobPaperShipment {
@@ -29393,6 +29549,11 @@ export namespace interfaces {
         id: string
         jobNumber: string
         customer: string
+        /**
+         * Its House B/L number; "" for none
+         */
+        houseBolNumber: string
+
         shipper: string
         consignee: string
         tradeDirection: string
@@ -31593,6 +31754,44 @@ export namespace interfaces {
         reason: string
     }
 
+    /**
+     * An invoice or packing list of a pre-alert: whose it is, a person says. Its pages are read by pipelinePaper.
+     */
+    export interface PreAlertPaper {
+        /**
+         * Its place in the list, to ask for its pages
+         */
+        index: number
+
+        /**
+         * The document type it is saved under: "Invoice" or "Packing list"
+         */
+        documentType: string
+
+        /**
+         * As printed; "" when none was read
+         */
+        number: string
+
+        seller: string
+        buyer: string
+        /**
+         * A House B/L number printed on it; "" for none
+         */
+        houseBol: string
+
+        /**
+         * The House B/L whose pages come before it in the same file; "" for none, or where all papers follow the last of several
+         */
+        afterHouseBol: string
+
+        sourceFileName: string
+        /**
+         * Page numbers in that file
+         */
+        pages: number[]
+    }
+
     export interface PrepareResult {
         sessionId: string
         pageCount: number
@@ -31629,6 +31828,11 @@ export namespace interfaces {
          * House B/L numbers a manifest names that no House B/L page was found for; absent when none.
          */
         missingHouseBols?: string[]
+
+        /**
+         * The invoices and packing lists among the pages; absent when there are none.
+         */
+        papers?: PreAlertPaper[]
     }
 
     export interface PriceLine {

@@ -20,6 +20,7 @@ const EVENTS: Readonly<Record<string, string>> = {
   shipmentOff: "Shipment taken off:",
   shipmentDeleted: "Shipment deleted:",
   container: "Container",
+  containerPlan: "Container plan:",
   note: "Hand-over note",
   cost: "Cost line",
   split: "Split processed",

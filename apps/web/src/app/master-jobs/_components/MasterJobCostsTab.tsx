@@ -22,6 +22,8 @@ import { CopyEstimates } from "./CopyEstimates";
 import { CostInput } from "./CostInput";
 import { CostVendorCell } from "./CostVendorCell";
 import { MasterJobResultCard } from "./MasterJobResultCard";
+import { TariffEstimatesDrawer } from "./TariffEstimates";
+import { freightKindOf } from "@/lib/freightKind";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { SearchSelect } from "@/components/SearchSelect";
@@ -30,7 +32,7 @@ import { Pill } from "@/components/Pill";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { CATEGORY_SELECT, FIELD, WARNING_BANNER, WARNING_ICON, WARNING_TEXT, notAnAmount, onlyNumbers } from "@/components/costFields";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { BTN, BTN_PRIMARY, BTN_SM, CARD, EMPTY_STATE, HINT, ICON_BTN_DANGER, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD_TOTAL, TH } from "@/styles/ui";
+import { BTN, BTN_BAR, BTN_PRIMARY, BTN_SM, CARD, EMPTY_STATE, HINT, ICON_BTN_DANGER, ICON_BTN_GHOST, LABEL_TEXT, LINK, REF, TD_TOTAL, TH } from "@/styles/ui";
 import { LOCKED_CONTROL, LOCKED_INPUT, OPEN_ROW_ATTR, lockOnEnter, openOnKey, useOpenRow } from "../_lib/rowLock";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { answerLost, writeOrLookAgain } from "@/lib/masterJobLink";
@@ -319,6 +321,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   // Not while a field is saved: a box or an icon clicked straight from a field being typed in would be greyed by that
   // field's save before the mouse button is up, and the click lost (fault 47). The writes wait for one another anyway.
   const busy = useIsMutating({ mutationKey: writeKey, predicate: (m) => !isFieldSave(m.state.variables) }) > 0;
+  const [tariffs, setTariffs] = useState(false);
   // The line whose deletion is asked about, as it was shown then.
   const [removing, setRemoving] = useState<{ shown: Shown; name: string } | null>(null);
   // A box or an icon is greyed while its change is saved, which takes the focus off it: it gets it back.
@@ -514,14 +517,22 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   return (
     <div className="costs-landscape flex flex-col gap-4">
       {loadError}
+      {tariffs && <TariffEstimatesDrawer masterJob={masterJob} lines={lines} onClose={() => setTariffs(false)} />}
       <SectionCard
         title="Buying costs"
         bodyClassName="rounded-b-xl overflow-hidden"
         extra={
-          <button ref={addButton} type="button" onClick={(e) => !secondAddClick(e) && add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
-            {add.isPending ? <LoadingOutlined /> : <PlusOutlined />}
-            Add buying cost
-          </button>
+          <>
+            {freightKindOf(masterJob.tradeDirection, masterJob.freightMode) === "sea" && (
+              <button type="button" onClick={() => setTariffs(true)} className={BTN_BAR} title="The containers priced by the approved tariffs, to add as estimated costs">
+                From Tariffs
+              </button>
+            )}
+            <button ref={addButton} type="button" onClick={(e) => !secondAddClick(e) && add.mutate()} disabled={add.isPending} className={`${BTN_PRIMARY} ${BTN_SM}`}>
+              {add.isPending ? <LoadingOutlined /> : <PlusOutlined />}
+              Add buying cost
+            </button>
+          </>
         }
       >
         <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>

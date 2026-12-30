@@ -22,6 +22,7 @@ vi.mock("../../repositories/masterJob.repository", () => ({
 vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: { add: vi.fn() } }));
 vi.mock("../../services/masterJobHistory.service", () => ({ masterJobHistoryService: { noteOf: vi.fn(async () => ({ note: "", byName: "", at: null, ofSailing: false, ownNote: "" })) } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));
+vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { renumber: vi.fn() } }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofMasterJobs: vi.fn(async () => new Map()) } }));
 // Where it stands is worked out by itself (tests/services/masterJobState.service.test.ts).
 vi.mock("../../services/masterJobState.service", () => {

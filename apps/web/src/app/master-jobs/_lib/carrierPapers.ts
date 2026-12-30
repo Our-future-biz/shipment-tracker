@@ -193,11 +193,14 @@ export function typedKg(text: string): number | null {
   return text.trim() && Number.isFinite(kg) && kg > 0 ? kg : null;
 }
 
-/** The VGM list: one row per container with its verified gross mass, as the warehouse sent it or as typed here. */
+/** A container's VGM before anybody types one: what the warehouse sent, else the one typed in the container plan. */
+export const usualVgm = (c: Pick<interfaces.MasterJobPaperContainer, "vgm" | "plannedVgmKg">): number | null => c.vgm?.kg ?? c.plannedVgmKg;
+
+/** The VGM list: one row per container with its verified gross mass, as the warehouse sent it, planned or typed here. */
 export function vgmListOf(papers: CarrierPapers, typed: TypedForVgm, madeOn: string, formatDay: FormatDay): MadePaper {
   const { masterJob: mj, containers } = papers;
   const cargo = manifestOf(papers, madeOn, formatDay);
-  const weights = containers.map((c, i) => (typed.kg[i] === undefined ? (c.vgm?.kg ?? null) : typedKg(typed.kg[i])));
+  const weights = containers.map((c, i) => (typed.kg[i] === undefined ? usualVgm(c) : typedKg(typed.kg[i])));
   return {
     paper: {
       title: `VGM ${mj.mczNumber}`,

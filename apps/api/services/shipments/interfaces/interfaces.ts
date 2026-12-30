@@ -489,6 +489,42 @@ export interface MasterJobFilings {
   warehouseVgm: { sent: number; of: number } | null;
 }
 
+/** A container planned on a master job (Council Outlay 17, E5). Days are YYYY-MM-DD, null for none. */
+export interface PlannedContainer {
+  id: string;
+  /** "" until it is known; then it is one of the master job's containers too */
+  containerNumber: string;
+  type: string;
+  /** The shipments that are to go in it */
+  shipmentIds: string[];
+  emptyPickup: string | null;
+  loadingDay: string | null;
+  gateIn: string | null;
+  tareKg: number | null;
+  /** The container with its cargo */
+  vgmKg: number | null;
+}
+
+/** A row of the plan as it is saved: no id for a new one. Its number is given apart. */
+export interface PlannedContainerInput {
+  id?: string;
+  type: string;
+  shipmentIds: string[];
+  emptyPickup: string | null;
+  loadingDay: string | null;
+  gateIn: string | null;
+  tareKg: number | null;
+  vgmKg: number | null;
+}
+
+export interface MasterJobContainerPlan {
+  rows: PlannedContainer[];
+  /** Numbers of the plan that are no container of the master job any more */
+  missing: string[];
+  /** Why this person can't change it; "" when they may */
+  refusal: string;
+}
+
 /** What the papers for the carrier are made from (Council Outlay 17, E2). */
 export interface MasterJobCarrierPapers {
   masterJob: {
@@ -534,6 +570,8 @@ export interface MasterJobPaperContainer {
   parts: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[];
   /** The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since. */
   vgm: { kg: number; by: string; at: string; differs: boolean } | null;
+  /** The VGM typed for it in the container plan; null for none. */
+  plannedVgmKg: number | null;
 }
 
 export interface MasterJobPaperShipment {
@@ -858,6 +896,8 @@ export interface MasterJobShipmentItem {
   id: string;
   jobNumber: string;
   customer: string;
+  /** Its House B/L number; "" for none */
+  houseBolNumber: string;
   shipper: string;
   consignee: string;
   tradeDirection: string;

@@ -1,4 +1,4 @@
-import { APIError, ErrCode } from "encore.dev/api";
+import { APIError } from "encore.dev/api";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import type { Tx } from "../db/db";
@@ -19,7 +19,7 @@ import type { MasterJobRecord } from "../schemas/masterJob.schema";
 import type { ShipmentRecord } from "../schemas/shipment.schema";
 import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
 import { companyHolidays } from "./companyHolidays";
-import { masterJobService } from "./masterJob.service";
+import { masterJobEditRefusal } from "./masterJobEditRefusal";
 import { asItGoes } from "./masterJobState.service";
 import { countedHouses } from "./masterJobTrackedBoxes.service";
 
@@ -42,7 +42,7 @@ class MasterJobFilingsService {
       countedHouses(masterJob.id, actor.companyID),
       masterJobFilingRepository.list(actor.companyID, [masterJob.id]),
       dayAt(actor.companyID, now),
-      this.refusalFor(masterJob.id, actor),
+      masterJobEditRefusal(masterJob.id, actor.companyID, actor),
     ]);
     const numbers = new Map(all.map((h) => [h.id, h.jobNumber]));
     const filings = masterJobFilings(asItGoes(masterJob, houses), houses, sent, day, (houseId) => numbers.get(houseId) ?? "");
@@ -115,7 +115,7 @@ class MasterJobFilingsService {
   /** Runs `work` on the master job and the shipments in its box, held as they are. Whoever may change all of its shipments may mark them (D21). */
   private async write(id: string, actor: Actor, work: (tx: Tx, masterJob: MasterJobRecord, houses: ShipmentRecord[]) => Promise<void>): Promise<void> {
     const { id: masterJobId, companyId, mczNumber } = await this.require(id, actor.companyID);
-    const refusal = await this.refusalFor(masterJobId, actor);
+    const refusal = await masterJobEditRefusal(masterJobId, companyId, actor);
     if (refusal) throw APIError.permissionDenied(refusal);
     const held = new Set((await shipmentRepository.findByMasterJobId(masterJobId, companyId)).map((h) => h.id));
     await masterJobRepository.turn(masterJobId, companyId, [...held], async (tx, now) => {
@@ -124,16 +124,6 @@ class MasterJobFilingsService {
       if (houses.some((h) => !held.has(h.id))) throw APIError.aborted(changedRefusal(mczNumber));
       await work(tx, now, houses);
     });
-  }
-
-  private async refusalFor(masterJobId: string, actor: Actor): Promise<string> {
-    try {
-      await masterJobService.assertMayChangeEveryHouse(masterJobId, actor.companyID, actor);
-      return "";
-    } catch (err) {
-      if (err instanceof APIError && err.code === ErrCode.PermissionDenied) return err.message;
-      throw err;
-    }
   }
 
   private async require(id: string, companyId: string): Promise<MasterJobRecord> {

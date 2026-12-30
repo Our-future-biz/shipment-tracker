@@ -65,6 +65,27 @@ export interface PrepareResult {
   skippedFiles?: SkippedFile[];
   /** House B/L numbers a manifest names that no House B/L page was found for; absent when none. */
   missingHouseBols?: string[];
+  /** The invoices and packing lists among the pages; absent when there are none. */
+  papers?: PreAlertPaper[];
+}
+
+/** An invoice or packing list of a pre-alert: whose it is, a person says. Its pages are read by pipelinePaper. */
+export interface PreAlertPaper {
+  /** Its place in the list, to ask for its pages */
+  index: number;
+  /** The document type it is saved under: "Invoice" or "Packing list" */
+  documentType: string;
+  /** As printed; "" when none was read */
+  number: string;
+  seller: string;
+  buyer: string;
+  /** A House B/L number printed on it; "" for none */
+  houseBol: string;
+  /** The House B/L whose pages come before it in the same file; "" for none, or where all papers follow the last of several */
+  afterHouseBol: string;
+  sourceFileName: string;
+  /** Page numbers in that file */
+  pages: number[];
 }
 
 /** A shipment or master job of the company that a reading's B/L is on already. */

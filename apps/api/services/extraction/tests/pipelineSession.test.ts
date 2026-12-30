@@ -31,7 +31,7 @@ vi.mock("../services/places.service", () => ({ canonicalizeRecords: canonicalize
 const readingMatches = vi.hoisted(() => vi.fn(async (_req: { houseBols: string[]; masterBol: string }) => ({ shipments: [] as unknown[], masterJob: null as unknown })));
 vi.mock("~encore/clients", () => ({ shipments: { _internalReadingMatches: readingMatches } }));
 
-import { extractHblBatch, extractMbl, housesMasterBol, MAX_PAGES, ownsSession, prepare } from "../services/pipeline.service";
+import { extractHblBatch, extractMbl, housesMasterBol, MAX_PAGES, ownsSession, prepare, readPaper } from "../services/pipeline.service";
 import { classifyPages, extractFromPages } from "../services/extraction.service";
 import { APIError } from "../../../lib/tests/encoreApi.stub";
 import { splitPdfToPages } from "../lib/pdf";
@@ -512,5 +512,30 @@ describe("a pre-alert with something that can't be read (DR30)", () => {
     // The page without a number turned out to be H3.
     expect(batch.missingHouseBols).toEqual(["H4"]);
     expect(batch.notes).toBeUndefined();
+  });
+});
+
+describe("a pre-alert's invoices and packing lists", () => {
+  it("are listed with what their pages say, and each is cut out as a file for the one who read them", async () => {
+    vi.mocked(classifyPages).mockResolvedValueOnce([
+      { page: 1, type: "HBL", ref: "H1" },
+      { page: 2, type: "INVOICE", ref: "INV/7", seller: "ACME", buyer: "Kovo" },
+      { page: 3, type: "SKIP", ref: "" },
+      { page: 4, type: "PACKING_LIST", ref: "" },
+    ]);
+    const { sessionId, papers, classification } = await prepare([{ fileBase64: "4", fileName: "alert.pdf" }], alice);
+    expect(papers).toEqual([
+      { index: 0, documentType: "Invoice", number: "INV/7", seller: "ACME", buyer: "Kovo", houseBol: "", afterHouseBol: "H1", sourceFileName: "alert.pdf", pages: [2] },
+      { index: 1, documentType: "Packing list", number: "", seller: "", buyer: "", houseBol: "", afterHouseBol: "H1", sourceFileName: "alert.pdf", pages: [4] },
+    ]);
+    expect(classification).toMatchObject({ INVOICE: 1, PACKING_LIST: 1 });
+    expect(await readPaper(sessionId, 0, alice)).toMatchObject({ fileName: "Invoice INV-7.pdf", fileBase64: "page-1", pages: [2] });
+    expect(await readPaper(sessionId, 1, alice)).toMatchObject({ fileName: "alert p4.pdf", fileBase64: "page-3" });
+    await expect(readPaper(sessionId, 2, alice)).rejects.toMatchObject({ code: "not_found" });
+    await expect(readPaper(sessionId, 0, { companyId: "c2", userId: "u1" })).rejects.toThrow("This reading has expired");
+  });
+
+  it("are left out of the answer when there are none", async () => {
+    expect(await prepare([{ fileBase64: "1", fileName: "hbl.pdf" }], alice)).not.toHaveProperty("papers");
   });
 });

@@ -329,6 +329,20 @@ export function useDeleteMasterJob() {
   });
 }
 
+/** Adds the lines of a tariff's offer as estimated costs, all or none; each has the page's own id, so none is added twice. */
+export function useAddMasterJobEstimates(masterJobId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lines: interfaces.MasterJobEstimate[]) =>
+      writeOrLookAgain(
+        () => api.invoicing.invoicingMasterJobEstimatesAdd(masterJobId, { lines }),
+        () => api.invoicing.invoicingMasterJobCosts(masterJobId),
+        (now) => now.lines.some((l) => l.id === lines[0]?.lineId),
+      ),
+    onSettled: () => afterMasterJobWrite(qc),
+  });
+}
+
 /** Copies another master job's estimated costs onto one just made. */
 export function useCopyMasterJobCosts() {
   const qc = useQueryClient();

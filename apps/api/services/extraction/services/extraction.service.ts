@@ -369,6 +369,10 @@ export interface PageClass {
   ref: string;
   /** On a manifest page: the House B/L numbers it lists. */
   houseBols?: string[];
+  /** On an invoice or a packing list (`ref` is then its own number): who sells, who buys and the House B/L number printed on it; left out when not read. */
+  seller?: string;
+  buyer?: string;
+  houseBol?: string;
 }
 
 /** The six kinds of page, however the model words them. */
@@ -416,7 +420,14 @@ export function classesByPage(pages: Array<{ pageNum: number }>, reply: unknown)
     const entry = named.get(i + 1);
     const type = pageKind(entry?.type);
     const listed = type === "MANIFEST" && Array.isArray(entry?.refs) ? entry.refs.map(textOrNumber).filter(Boolean) : [];
-    return { page: p.pageNum, type, ref: textOrNumber(entry?.ref), ...(listed.length ? { houseBols: listed } : {}) };
+    const paper = type === "INVOICE" || type === "PACKING_LIST" ? { seller: textOrNumber(entry?.seller), buyer: textOrNumber(entry?.buyer), houseBol: textOrNumber(entry?.hbl) } : {};
+    return {
+      page: p.pageNum,
+      type,
+      ref: textOrNumber(entry?.ref),
+      ...(listed.length ? { houseBols: listed } : {}),
+      ...Object.fromEntries(Object.entries(paper).filter(([, value]) => value)),
+    };
   });
 }
 
@@ -435,7 +446,7 @@ export async function classifyPages(
         ...pageBlocks,
         {
           type: "text",
-          text: `These are ${pages.length} pages from a shipping document, in order. Classify EACH page.\n\n${fileHints(pages)}Types:\n- MANIFEST: Cargo manifest/list showing multiple shipments in blocks\n- HBL: House Bill of Lading for one shipment, issued by a freight forwarder / NVOCC on its own letterhead (often "House Bill of Lading", FIATA FBL), naming the actual exporter as shipper and the actual importer as consignee — including its continuation/rider pages and a rated or unrated copy; also a House Air Waybill (HAWB)\n- MBL: Master Bill of Lading, issued by the ocean carrier (the shipping line's name as carrier, a SCAC code, the carrier's B/L number), often a sea waybill, "data freight receipt" or express release; its shipper and consignee are usually forwarders, consolidators or agents, and it may list one cargo line or many (a consolidation) for whole containers — including its continuation pages and copies; also a Master Air Waybill (MAWB) issued by an airline. A file named as an MBL / master B/L holds MBL pages unless a page plainly is something else\n- INVOICE: Commercial invoice, pro-forma invoice\n- PACKING_LIST: Packing list, packing specification\n- SKIP: Terms & conditions, blank pages, fax/e-mail cover sheets, signatures, anything without shipment data\n\nFor every HBL page also give "ref": the House B/L number printed on it (e.g. "CHI/BRV/V01035"), exactly as printed, or "" if none is visible. A continuation page of the same HBL carries the same ref.\nFor every MANIFEST page also give "refs": the House B/L number of each shipment listed on it, exactly as printed, never the master B/L number; [] if it prints none.\n\nReturn ONLY a JSON array with one object per page, in order: [{"page": 1, "type": "HBL", "ref": "CHI/BRV/V01035"}, ...]\nNo markdown.`,
+          text: `These are ${pages.length} pages from a shipping document, in order. Classify EACH page.\n\n${fileHints(pages)}Types:\n- MANIFEST: Cargo manifest/list showing multiple shipments in blocks\n- HBL: House Bill of Lading for one shipment, issued by a freight forwarder / NVOCC on its own letterhead (often "House Bill of Lading", FIATA FBL), naming the actual exporter as shipper and the actual importer as consignee — including its continuation/rider pages and a rated or unrated copy; also a House Air Waybill (HAWB)\n- MBL: Master Bill of Lading, issued by the ocean carrier (the shipping line's name as carrier, a SCAC code, the carrier's B/L number), often a sea waybill, "data freight receipt" or express release; its shipper and consignee are usually forwarders, consolidators or agents, and it may list one cargo line or many (a consolidation) for whole containers — including its continuation pages and copies; also a Master Air Waybill (MAWB) issued by an airline. A file named as an MBL / master B/L holds MBL pages unless a page plainly is something else\n- INVOICE: Commercial invoice, pro-forma invoice\n- PACKING_LIST: Packing list, packing specification\n- SKIP: Terms & conditions, blank pages, fax/e-mail cover sheets, signatures, anything without shipment data\n\nFor every HBL page also give "ref": the House B/L number printed on it (e.g. "CHI/BRV/V01035"), exactly as printed, or "" if none is visible. A continuation page of the same HBL carries the same ref.\nFor every MANIFEST page also give "refs": the House B/L number of each shipment listed on it, exactly as printed, never the master B/L number; [] if it prints none.\nFor every INVOICE and PACKING_LIST page also give "ref": the invoice's or packing list's own number, "seller": the company that sells or sends the goods, "buyer": the company that buys or receives them, and "hbl": the House B/L number if the page prints one - each exactly as printed on that page, or "" if it is not there. Never fill them in from another page.\n\nReturn ONLY a JSON array with one object per page, in order: [{"page": 1, "type": "HBL", "ref": "CHI/BRV/V01035"}, ...]\nNo markdown.`,
         },
       ],
     }],

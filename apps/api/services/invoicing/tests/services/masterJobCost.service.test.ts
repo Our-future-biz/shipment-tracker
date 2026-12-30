@@ -372,7 +372,7 @@ describe("the estimated costs of a copied master job (Council Outlay 17, D22)", 
     await masterJobCostService.copyEstimates(COMPANY, MASTER, FROM);
     expect(costs.list.mock.calls[0]).toEqual([COMPANY, FROM]);
     expect(costs.createFirst).toHaveBeenCalledExactlyOnceWith(COMPANY, MASTER, [
-      { category: "ocean_freight", description: "", vendor: "Maersk", supplierCustomerId: "c1", estQty: null, estAmount: "300.00", estCurrency: "EUR", splitMethod: "wm", inSplit: true, chargeOn: true },
+      { category: "ocean_freight", description: "", vendor: "Maersk", supplierCustomerId: "c1", estQty: null, estAmount: "300.00", estCurrency: "EUR", realCurrency: "EUR", splitMethod: "wm", inSplit: true, chargeOn: true },
     ]);
   });
 

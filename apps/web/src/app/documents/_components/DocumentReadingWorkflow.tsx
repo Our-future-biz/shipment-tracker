@@ -44,6 +44,7 @@ import { money } from "@/lib/money";
 import { useShipment } from "@/hooks/useShipment";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { useFilePreview } from "@/hooks/useFilePreview";
+import { usePreAlertPaperFiles } from "@/hooks/usePreAlertPapers";
 import { SearchSelect } from "@/components/SearchSelect";
 import { AppCard } from "@/components/AppCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -53,6 +54,7 @@ import { PreviewButton } from "@/components/PreviewButton";
 import { SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 import { ReviewCheckAlerts } from "./ReviewCheckAlerts";
+import { PreAlertPapers } from "./PreAlertPapers";
 import { ReadingNotes } from "./ReadingNotes";
 import { FieldReviewTable } from "./FieldReviewTable";
 import { HouseBolMatchCard } from "./HouseBolMatchCard";
@@ -445,6 +447,9 @@ export function DocumentReadingWorkflow() {
   const [pipelineSessionId, setPipelineSessionId] = useState("");
   const [pipelineStep, setPipelineStep] = useState<PipelineStep>("idle");
   const [classification, setClassification] = useState<Record<string, number>>({});
+  // The pre-alert's invoices and packing lists; put on their shipments at the end (PreAlertPapers).
+  const [papers, setPapers] = useState<interfaces.PreAlertPaper[]>([]);
+  const { data: paperFiles } = usePreAlertPaperFiles(pipelineSessionId, papers);
   // Distinct House B/Ls found — continuation pages and copies of one HBL count once.
   const [hblCount, setHblCount] = useState(0);
   const [mblRead, setMblRead] = useState<Record<string, string> | null>(null);
@@ -1069,6 +1074,7 @@ export function DocumentReadingWorkflow() {
     setPipelineSessionId("");
     setPipelineStep("idle");
     setClassification({});
+    setPapers([]);
     setPreparedFiles([]);
     setBatchJob(null);
     setHouseDocSaved(new Set());
@@ -1274,6 +1280,7 @@ export function DocumentReadingWorkflow() {
         setMissingHouses(prep.missingHouseBols ?? []);
         setPipelineSessionId(prep.sessionId);
         setClassification(prep.classification);
+        setPapers(prep.papers ?? []);
         setHblCount(prep.hblCount);
         setPipelineStep("classified");
         setStep("review");
@@ -3404,6 +3411,11 @@ export function DocumentReadingWorkflow() {
                   </span>
                   <span className="text-base font-bold text-indigo-700">{hblCount}</span>
                 </div>
+                {papers.length > 0 && (
+                  <p className={`-mt-2 mb-4 ${HINT}`}>
+                    {papers.length === 1 ? `1 ${papers[0]!.documentType.toLowerCase()} was found: you say whose it is` : `${papers.length} invoices and packing lists were found: you say whose they are`} once the shipments are made.
+                  </p>
+                )}
                 {error && <Alert className="mb-3" type="error" showIcon message={error} />}
                 {mblReadError && (
                   <Alert
@@ -3791,6 +3803,7 @@ export function DocumentReadingWorkflow() {
               </Space>
             }
           />
+          {destination === "masterjob" && papers.length > 0 && filedToId && <PreAlertPapers key={pipelineSessionId} papers={papers} files={paperFiles} masterJobId={filedToId} />}
         </AppCard>
       )}
     </div>

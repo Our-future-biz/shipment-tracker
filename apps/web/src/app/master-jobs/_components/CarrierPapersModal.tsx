@@ -13,7 +13,7 @@ import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { downloadCarrierPaperPdf } from "../_lib/carrierPaperPdf";
-import { VGM_METHODS, manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, vgmListOf, type CarrierPapers, type TypedForSi, type TypedForVgm } from "../_lib/carrierPapers";
+import { VGM_METHODS, manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, usualVgm, vgmListOf, type CarrierPapers, type TypedForSi, type TypedForVgm } from "../_lib/carrierPapers";
 
 type Kind = "si" | "vgm" | "manifest";
 const KINDS: { key: Kind; label: string }[] = [
@@ -126,8 +126,8 @@ function Papers({ papers, onClose }: { papers: CarrierPapers; onClose: () => voi
             {papers.containers.map((c, i) => (
               <label key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
                 <span className="w-[150px] font-medium text-slate-900">{c.containerNumber || `Container ${i + 1}`}</span>
-                <Input className="!w-[140px]" inputMode="decimal" suffix="kg" maxLength={20} aria-label={`VGM of ${c.containerNumber || `container ${i + 1}`}`} value={vgm.kg[i] ?? (c.vgm ? String(c.vgm.kg) : "")} onChange={(e) => setVgm({ ...vgm, kg: { ...vgm.kg, [i]: e.target.value } })} />
-                <span className={HINT}>{!c.vgm ? "Not weighed in our Warehouse" : vgm.kg[i] === undefined || typedKg(vgm.kg[i]) === c.vgm.kg ? "As the Warehouse sent it" : `The Warehouse sent ${c.vgm.kg} kg`}</span>
+                <Input className="!w-[140px]" inputMode="decimal" suffix="kg" maxLength={20} aria-label={`VGM of ${c.containerNumber || `container ${i + 1}`}`} value={vgm.kg[i] ?? String(usualVgm(c) ?? "")} onChange={(e) => setVgm({ ...vgm, kg: { ...vgm.kg, [i]: e.target.value } })} />
+                <span className={HINT}>{vgmSource(c, vgm.kg[i])}</span>
               </label>
             ))}
             {!papers.warehouseRead && <Alert type="warning" showIcon message="The Warehouse could not be asked for the VGMs it sent." />}
@@ -160,6 +160,15 @@ function Papers({ papers, onClose }: { papers: CarrierPapers; onClose: () => voi
       </div>
     </AppModal>
   );
+}
+
+/** Where the VGM in the field is from. */
+function vgmSource(c: CarrierPapers["containers"][number], typed: string | undefined): string {
+  const usual = usualVgm(c);
+  if (usual === null) return "Not weighed in our Warehouse";
+  const asItIs = typed === undefined || typedKg(typed) === usual;
+  if (c.vgm) return asItIs ? "As the Warehouse sent it" : `The Warehouse sent ${usual} kg`;
+  return asItIs ? "As in the container plan" : `The container plan has ${usual} kg`;
 }
 
 function madeOf(papers: CarrierPapers, kind: Kind, si: TypedForSi, vgm: TypedForVgm): { missing: string[]; text: string; cells: string[][]; pdf: (fileName: string) => Promise<boolean> } {

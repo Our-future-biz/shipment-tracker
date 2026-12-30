@@ -5,6 +5,7 @@ import { normalizeContainerNumber, projectCargo } from "../lib/cargoProjection";
 import { isCancelledStatus } from "../lib/fieldDefaults";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
+import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
 import { containerPartsOf } from "./containerParts";
@@ -17,12 +18,13 @@ class MasterJobCarrierPapersService {
     const { masterJob: mj, containers, shipments } = await masterJobService.get(id, companyId);
     const houses = (await shipmentRepository.findByMasterJobId(id, companyId)).sort((a, b) => compareJobNumbers(a.jobNumber, b.jobNumber));
     const ids = houses.map((h) => h.id);
-    const [cargo, items, parts, vgm, behind] = await Promise.all([
+    const [cargo, items, parts, vgm, behind, plan] = await Promise.all([
       coLoadingSailingRepository.cargoOfShipments(ids, companyId),
       cargoItemRepository.listByShipmentIds(ids, companyId),
       containerPartsOf(containers, companyId),
       warehouseVgmOf(id),
       coLoadingSailingRepository.leftBehindOf(id, companyId),
+      masterJobPlannedContainerRepository.list(id, companyId),
     ]);
     // The figures a sailing's box counts a shipment by: the same manifest from either page.
     const { rows } = boxUtilization(
@@ -76,6 +78,7 @@ class MasterJobCarrierPapersService {
           shipmentIds: [...c.shipmentIds],
           parts: parts[i] ?? [],
           vgm: box?.vgmSent ? { ...box.vgmSent, differs: box.sentDiffers } : null,
+          plannedVgmKg: (number && plan.find((p) => p.containerNumber === number)?.vgmKg) || null,
         };
       }),
       shipments: houses.map((h) => {
