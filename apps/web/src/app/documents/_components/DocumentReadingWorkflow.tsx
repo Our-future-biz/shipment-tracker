@@ -31,6 +31,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { useShipments, getFieldValue, invalidateAfterMasterJobLink, type ShipmentItem } from "@/hooks/useShipments";
 import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModal";
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
+import { useHousesPapersRefresh } from "@/hooks/useHousePapers";
 import { masterJobDocumentsKey } from "@/hooks/useMasterJobDocuments";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
 import { masterJobCostsKey, refreshAfterMasterJobCosts } from "@/hooks/useProcessMasterJobSplit";
@@ -301,6 +302,7 @@ export function DocumentReadingWorkflow() {
   const toast = useToast();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const refreshHousesPapers = useHousesPapersRefresh();
   const { user } = useAuth();
   const { shipments, createShipment, updateShipment } = useShipments();
   const quoteReading = useQuoteReading();
@@ -1637,6 +1639,7 @@ export function DocumentReadingWorkflow() {
       });
       if (already) setWriteNotes((prev) => [...prev, filedAlreadyNote(name, mczNumber)]);
       queryClient.invalidateQueries({ queryKey: masterJobDocumentsKey(masterJobId) });
+      refreshHousesPapers();
       return true;
     } catch (err) {
       if (err instanceof WriteUnclearError) {

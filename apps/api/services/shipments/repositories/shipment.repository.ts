@@ -531,6 +531,33 @@ const CUSTOMS_PREDICATES = {
 
 export type CustomsFilterId = keyof typeof CUSTOMS_PREDICATES;
 
+/** What a master job is, for the shipments likely to go on it; "" where nothing says. */
+export interface LinkTarget {
+  pol: string;
+  pod: string;
+  loadType: string;
+  freightMode: string;
+}
+
+// A place by the code in its last brackets ("Shanghai (CNSHA)"), without one by its text (the web's master-jobs/_lib/linkPick placeKey).
+const PLACE_CODE = String.raw`\(([^()]+)\)\s*$`;
+const placeKey = (value: SQL): SQL => sql`upper(trim(COALESCE(substring(${value} from ${PLACE_CODE}::text), ${value}, '')))`;
+const firstWord = (value: SQL): SQL => sql`replace(split_part(lower(trim(COALESCE(${value}, ''))), ' ', 1), 'ocean', 'sea')`;
+
+/**
+ * Which shipments a master job's linking window lists first (Council Outlay 17, H6): 0 on no master job, of its Load Type
+ * and Freight Mode and on its route; 1 the same on another route; 2 not of its kind; 3 cancelled, or on another master job.
+ * Only an order: what may be linked is lib/masterJobKind's to say.
+ */
+export function likelyRank(target: LinkTarget): SQL {
+  const ports = ([[shipmentTable.pol, target.pol], [shipmentTable.pod, target.pod]] as const).filter(([, port]) => port.trim());
+  const sameRoute = ports.length > 0 ? sql.join(ports.map(([column, port]) => sql`${placeKey(sql`${column}`)} = ${placeKey(sql`${port}::text`)}`), sql` AND `) : sql`false`;
+  const fits = (own: SQL, wanted: SQL, given: string) => (given.trim() ? sql`(${own} = '' OR ${own} = ${wanted})` : sql`true`);
+  const kind = fits(sql`lower(trim(COALESCE(${shipmentTable.loadType}, '')))`, sql`lower(trim(${target.loadType}::text))`, target.loadType);
+  const mode = fits(firstWord(sql`${shipmentTable.freightMode}`), firstWord(sql`${target.freightMode}::text`), target.freightMode);
+  return sql`CASE WHEN ${shipmentTable.masterJobId} IS NOT NULL OR ${shipmentTable.status} = ${CANCELLED_STATUS} THEN 3 WHEN NOT (${kind} AND ${mode}) THEN 2 WHEN ${sameRoute} THEN 0 ELSE 1 END`;
+}
+
 export interface ShipmentListFilters {
   /** Overview tile filter: active | attention | etamoved | import | export | week | nextweek, and Shipments → Managers' claims */
   tile?: string;
@@ -556,6 +583,9 @@ export interface ShipmentListFilters {
   masterJobMcz?: string;
   /** Only the jobs not on this master job (its id). */
   notOnMasterJob?: string;
+  /** With notOnMasterJob: those likely to go on it first; the service reads what the master job is (likelyFor). */
+  likelyFirst?: boolean;
+  likelyFor?: LinkTarget;
   status?: string;
   /** UI status bucket — a coarse grouping over the many free-text status values. */
   statusBucket?: string;
@@ -1400,15 +1430,16 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
     const match = search ? orFoundIds(searchMatch(companyId, search, f.searchColumns, f.searchPeopleNames), f.foundIds) : undefined;
     const where = and(...clauses, match);
     const direction = f.sortDirection === "asc" ? asc : desc;
+    const likely = f.likelyFor ? [likelyRank(f.likelyFor)] : [];
     if (match) {
-      const order = [closestFirst(search), direction(shipmentTable.createdAt), direction(shipmentTable.id)];
+      const order = [closestFirst(search), ...likely, direction(shipmentTable.createdAt), direction(shipmentTable.id)];
       const { ids, total } = await this.searchPage(where, order, f.limit, f.offset);
       const rows = ids.length ? await this.db.select().from(shipmentTable).where(this.stillLive(companyId, ids)).orderBy(...order) : [];
       return { data: rows, total };
     }
 
     const [rows, [{ value: total }]] = await Promise.all([
-      this.db.select().from(shipmentTable).where(where).orderBy(direction(shipmentTable.createdAt), direction(shipmentTable.id)).limit(f.limit).offset(f.offset),
+      this.db.select().from(shipmentTable).where(where).orderBy(...likely, direction(shipmentTable.createdAt), direction(shipmentTable.id)).limit(f.limit).offset(f.offset),
       this.db.select({ value: count() }).from(shipmentTable).where(where),
     ]);
     return { data: rows, total: Number(total) };

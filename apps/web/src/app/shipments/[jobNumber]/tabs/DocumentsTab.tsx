@@ -13,6 +13,8 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import { useMutation, useMutationState } from "@tanstack/react-query";
+import { useShipmentMasterJobPapers } from "@/hooks/useHousePapers";
+import { MasterJobPapersCard } from "./MasterJobPapersCard";
 import { useShipmentAttachments, type AttachmentItem } from "@/hooks/useShipmentAttachments";
 import { api, apiErrorMessage, apiFileUrl } from "@/lib/api";
 import { useFilePreview } from "@/hooks/useFilePreview";
@@ -234,7 +236,15 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   // Whatever the accents, and however they are kept: a Mac's file names hold each apart from its letter.
   const filtered = useMemo(() => attachments.filter((a) => foldIncludes(a.fileName, search)), [attachments, search]);
 
-  const byType = useMemo(() => receivedDocumentsByType(attachments), [attachments]);
+  const masterPapers = useShipmentMasterJobPapers(shipment.id, shipment.masterJobId);
+  // The booking filed on the master job stands for each of its shipments (Council Outlay 17, H5).
+  const booking = masterPapers.data?.documents.find((d) => d.documentType === "Booking confirmation");
+  const mczNumber = masterPapers.data?.mczNumber;
+  const byType = useMemo(() => {
+    const own: Map<string, { fileName: string }> = new Map(receivedDocumentsByType(attachments));
+    if (booking && !own.has(booking.documentType)) own.set(booking.documentType, { fileName: `${booking.fileName} (on ${mczNumber})` });
+    return own;
+  }, [attachments, booking, mczNumber]);
 
   // Every card takes dropped files, so a drop that just misses the strip still lands. Only a drag
   // of files is taken - text dragged onto the search box goes in as usual.
@@ -448,8 +458,10 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
 
       {/* The required documents as milestones, in a card of their own (as the shipment's progress bar). */}
       <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`} {...dropProps}>
-        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead} wanted={requiredDocumentTypes(shipment, byType)} />
+        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead || masterPapers.isLoading} wanted={requiredDocumentTypes(shipment, byType)} />
       </section>
+
+      <MasterJobPapersCard papers={masterPapers} preview={filePreview} />
 
       {/* Documents: how many, the search, and one table for all the groups, so their columns line
           up; each group is a band over its files, and a group with none is just its band. */}

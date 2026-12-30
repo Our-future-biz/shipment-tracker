@@ -4,13 +4,14 @@ import { useCallback, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { useHousesPapersRefresh } from "@/hooks/useHousePapers";
 import type { PreviewSource } from "@/hooks/useFilePreview";
 
 export type MasterJobDocumentItem = interfaces.MasterJobDocumentItem;
 
 /**
  * A master job's documents. A key of its own, outside ["master-jobs"]: a save of the master job does
- * not read them again, and they are apart from the shipments' documents (no house sees them).
+ * not read them again, and they are apart from the shipments' documents (a house shows the booking and the Master B/L, read only).
  */
 export const masterJobDocumentsKey = (masterJobId: string) => ["master-job-documents", masterJobId];
 
@@ -28,10 +29,11 @@ export const useMasterJobDocuments = (masterJobId: string) => {
     refetchOnWindowFocus: true,
   });
 
-  const refresh = useCallback(
-    () => queryClient.invalidateQueries({ queryKey: masterJobDocumentsKey(masterJobId) }),
-    [queryClient, masterJobId],
-  );
+  const refreshHouses = useHousesPapersRefresh();
+  const refresh = useCallback(() => {
+    refreshHouses();
+    return queryClient.invalidateQueries({ queryKey: masterJobDocumentsKey(masterJobId) });
+  }, [queryClient, masterJobId, refreshHouses]);
 
   // A fresh link to one file, for a preview or a download whose link has expired: the list is read
   // again, every link in it with it. Null when the file is no longer there.

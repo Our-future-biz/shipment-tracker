@@ -404,6 +404,10 @@ const goesThroughCustoms = (job: Pick<ExtraJob, "tradeDirection" | "department" 
 /** Customs Procedure "C-Goods", as the web lists it: Community goods, which customs does not clear. */
 const isCommunityGoods = (procedure: string | null | undefined) => lower(procedure) === "c-goods";
 
+/** Whether customs clears the job (the web's app/shipments/_lib/requiredDocuments needsCustoms). */
+export const needsCustoms = (job: Parameters<typeof goesThroughCustoms>[0] & { customsProcedure?: string | null }): boolean =>
+  goesThroughCustoms(job) && !isCommunityGoods(job.customsProcedure);
+
 /**
  * An import that has arrived, or is about to, while its customs status still reads "Waiting For
  * Commercial Paperwork" (no Commercial Invoice or no packing list uploaded): URGENT from

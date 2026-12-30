@@ -3775,6 +3775,7 @@ export namespace shipments {
             this.masterJobGet = this.masterJobGet.bind(this)
             this.masterJobHistory = this.masterJobHistory.bind(this)
             this.masterJobHouseBols = this.masterJobHouseBols.bind(this)
+            this.masterJobHousePapers = this.masterJobHousePapers.bind(this)
             this.masterJobList = this.masterJobList.bind(this)
             this.masterJobNoteSet = this.masterJobNoteSet.bind(this)
             this.masterJobShipmentUnlink = this.masterJobShipmentUnlink.bind(this)
@@ -3814,6 +3815,7 @@ export namespace shipments {
             this.shipmentManagersAudit = this.shipmentManagersAudit.bind(this)
             this.shipmentManagersCockpit = this.shipmentManagersCockpit.bind(this)
             this.shipmentManagersMoney = this.shipmentManagersMoney.bind(this)
+            this.shipmentMasterJobPapers = this.shipmentMasterJobPapers.bind(this)
             this.shipmentNeedsAttention = this.shipmentNeedsAttention.bind(this)
             this.shipmentNextJobNumber = this.shipmentNextJobNumber.bind(this)
             this.shipmentNudge = this.shipmentNudge.bind(this)
@@ -5185,6 +5187,28 @@ export namespace shipments {
         }
 
         /**
+         * Which papers each linked shipment has and which are missing: its House B/L, commercial invoice, packing list and customs document.
+         */
+        public async masterJobHousePapers(masterJobId: string): Promise<{
+    houses: interfaces.MasterJobHousePapers[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/house-papers`)
+            return await resp.json() as {
+    houses: interfaces.MasterJobHousePapers[]
+}
+        }
+
+        /**
+         * The booking and the Master B/L of the master job a shipment is on, read only.
+         */
+        public async shipmentMasterJobPapers(shipmentId: string): Promise<interfaces.ShipmentMasterJobPapers> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/shipments/${encodeURIComponent(shipmentId)}/master-job-papers`)
+            return await resp.json() as interfaces.ShipmentMasterJobPapers
+        }
+
+        /**
          * The linked shipments' Bills of Lading in one ZIP, for the Documents tab's "Download House BLs".
          * Anyone who sees the master job may: each shipment's documents are open to the whole company.
          */
@@ -5608,6 +5632,7 @@ export namespace shipments {
                 handledBy:     params.handledBy,
                 invoicing:     params.invoicing,
                 jobsOf:       params.jobsOf,
+                likelyFirst:   params.likelyFirst === undefined ? undefined : String(params.likelyFirst),
                 limit:         params.limit === undefined ? undefined : String(params.limit),
                 masterJobMcz:  params.masterJobMcz,
                 notOnMasterJob: params.notOnMasterJob,
@@ -15779,6 +15804,11 @@ export namespace controllers {
          * A master job's id: only the shipments that are not on it
          */
         notOnMasterJob?: string
+
+        /**
+         * With notOnMasterJob: the ones likely to go on it first - on no master job, of its kind and on its route
+         */
+        likelyFirst?: boolean
 
         /**
          * Server-side filtering.
@@ -28673,6 +28703,46 @@ export namespace interfaces {
     }
 
     /**
+     * One paper of a shipment in its master job's papers grid (lib/housePapers).
+     */
+    export interface MasterJobHousePaper {
+        /**
+         * received | declined | missing | master (it travels under the Master B/L filed on it) | not_needed
+         */
+        state: "received" | "declined" | "missing" | "master" | "not_needed"
+
+        fileNames: string[]
+    }
+
+    /**
+     * The papers of one shipment on a master job.
+     */
+    export interface MasterJobHousePapers {
+        shipmentId: string
+        /**
+         * Its House B/L; by air its Air Waybill, by road its CMR.
+         */
+        bill: MasterJobHousePaper
+
+        invoice: MasterJobHousePaper
+        packingList: MasterJobHousePaper
+        customs: MasterJobHousePaper
+    }
+
+    /**
+     * The booking and the Master B/L filed on a shipment's master job, as the shipment shows them: read only, never the customer's.
+     */
+    export interface ShipmentMasterJobPapers {
+        /**
+         * Null when it is on none, or was not in its box (Short-shipped): the papers are not its own then.
+         */
+        masterJobId: string | null
+
+        mczNumber: string
+        documents: MasterJobDocumentItem[]
+    }
+
+    /**
      * A master job's containers on its Tracking tab.
      */
     export interface MasterJobTrackedBoxes {
@@ -34899,7 +34969,7 @@ export namespace interfaces {
 
         csRecvPacking: CustomsReceivedOverride
         /**
-         * Business document types present on the shipment (Invoice, Packing list, …); one customs declined is not.
+         * Business document types present on the shipment (Invoice, Packing list, …), and the booking confirmation of its master job; one customs declined is not.
          */
         documentTypes: string[]
 

@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { masterJobRepository } from "./masterJob.repository";
@@ -31,6 +31,23 @@ class MasterJobDocumentRepository extends TenantRepository<typeof masterJobDocum
         ),
       )
       .orderBy(asc(masterJobDocumentTable.createdAt));
+  }
+
+  /** Of these master jobs, those that have a document of this type. */
+  async withType(masterJobIds: string[], companyId: string, documentType: string): Promise<Set<string>> {
+    if (masterJobIds.length === 0) return new Set();
+    const rows = await this.db
+      .selectDistinct({ id: masterJobDocumentTable.masterJobId })
+      .from(masterJobDocumentTable)
+      .where(
+        and(
+          eq(masterJobDocumentTable.companyId, companyId),
+          inArray(masterJobDocumentTable.masterJobId, masterJobIds),
+          eq(masterJobDocumentTable.documentType, documentType),
+          isNull(masterJobDocumentTable.deletedAt),
+        ),
+      );
+    return new Set(rows.map((r) => r.id));
   }
 
   /** One live document of this master job in this company; null when there is none. */

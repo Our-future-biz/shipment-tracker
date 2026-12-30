@@ -14,6 +14,8 @@ import type { Tx } from "../db/db";
 import { shipmentRepository, ATTENTION_TILE, INVOICING_FILTERS_WITH_LATE_CHARGES, type NewShipmentData, type ShipmentReference } from "../repositories/shipment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
+import { BOOKING_TYPE } from "../lib/housePapers";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
@@ -34,7 +36,7 @@ import { CANCELLED_RELEASE, CANCELLED_STATUS, CANCEL_REASON_EMPTIED, emptiesCanc
 import { USER_ID_COLUMNS, USER_ID_FIELDS, linkedUser, mayNameUser } from "../lib/userLinks";
 import { quoteLinksService } from "./quoteLinks.service";
 import { needsAttentionService } from "./needsAttention.service";
-import type { NamingShipment, ShipmentListFilters } from "../repositories/shipment.repository";
+import type { LinkTarget, NamingShipment, ShipmentListFilters } from "../repositories/shipment.repository";
 import type { NewShipmentRecord, ShipmentRecord } from "../schemas/shipment.schema";
 import type { MasterJobRecord } from "../schemas/masterJob.schema";
 import type { ContainerRecord } from "../schemas/container.schema";
@@ -78,7 +80,7 @@ import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobFieldShown, jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
 import { withOpenInvoice } from "../lib/openInvoices";
-import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, reviveModeProblem } from "../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, masterJobKind, masterJobMode, reviveModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
@@ -475,6 +477,28 @@ function enrich(
     totalGrossWeightKg: p.totalGrossWeightKg,
     totalVolumeM3: p.totalVolumeM3,
   };
+}
+
+/** Of these shipments, those whose master job holds the booking confirmation: it was filed once, for all of them (Council Outlay 17, H5). Not one that was not in its box. */
+async function bookedOnMasterJob(shipments: readonly { id: string; masterJobId: string | null }[], companyId: string): Promise<Set<string>> {
+  const ids = [...new Set(shipments.flatMap((s) => (s.masterJobId ? [s.masterJobId] : [])))];
+  const booked = await masterJobDocumentRepository.withType(ids, companyId, BOOKING_TYPE);
+  const behind = await coLoadingSailingRepository.leftBehindOfEach([...booked], companyId);
+  return new Set(shipments.filter((s) => s.masterJobId && booked.has(s.masterJobId) && !behind.get(s.masterJobId)?.has(s.id)).map((s) => s.id));
+}
+
+/** The types of a shipment's own documents, and the booking confirmation when its master job has it. */
+const typesWith = (booked: boolean, documents: readonly { documentType: string }[]): string[] => {
+  const types = documents.map((d) => d.documentType);
+  return booked && !types.includes(BOOKING_TYPE) ? [...types, BOOKING_TYPE] : types;
+};
+
+/** What a master job is for the shipments likely to go on it: its own route, Load Type and Freight Mode, else the kind of those on it. */
+async function linkTargetOf(masterJobId: string, companyId: string): Promise<LinkTarget | undefined> {
+  const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
+  if (!masterJob) return undefined;
+  const houses = await shipmentRepository.findByMasterJobId(masterJobId, companyId);
+  return { pol: masterJob.pol, pod: masterJob.pod, loadType: masterJobKind(masterJob, houses)?.loadType ?? "", freightMode: masterJobMode(masterJob.freightMode, houses) };
 }
 
 type EnrichedShipment = ReturnType<typeof enrich> & {
@@ -1128,7 +1152,8 @@ class ShipmentService {
       searchPeopleNamesFor(filters),
       customsInvoiceJobIds(companyId, filters.search),
     ]);
-    const result = await shipmentRepository.listFiltered(companyId, { ...filters, attentionIds, lateChargeIds: named?.lateChargeIds, creditedJobIds: named?.creditedJobIds, searchPeopleNames, foundIds });
+    const likelyFor = filters.likelyFirst && filters.notOnMasterJob ? await linkTargetOf(filters.notOnMasterJob, companyId) : undefined;
+    const result = await shipmentRepository.listFiltered(companyId, { ...filters, likelyFor, attentionIds, lateChargeIds: named?.lateChargeIds, creditedJobIds: named?.creditedJobIds, searchPeopleNames, foundIds });
 
     // The MCZ numbers of the page's master jobs, read in one query.
     const masterJobIds = [...new Set(result.data.flatMap((s) => (s.masterJobId ? [s.masterJobId] : [])))];
@@ -1163,6 +1188,7 @@ class ShipmentService {
       docsByShipment.set(r.shipmentId, list);
     }
 
+    const booked = await bookedOnMasterJob(result.data, companyId);
     const latestEvents = await shipmentTrackingEventRepository.latestPerShipment(shipmentIds, companyId);
 
     // The Co-Loading sailing each job of the page is on, read in one query (Council Outlay 14, A1).
@@ -1183,7 +1209,7 @@ class ShipmentService {
         masterJobMczNumber: s.masterJobId ? mczMap.get(s.masterJobId) || null : null,
         masterJobRelease: s.masterJobId ? (releases.get(s.masterJobId) ?? null) : null,
         licensePlate: platesByShipment.get(s.id) ?? "",
-        documentTypes: receivedDocuments(docsByShipment.get(s.id) ?? []).map((d) => d.documentType),
+        documentTypes: typesWith(booked.has(s.id), receivedDocuments(docsByShipment.get(s.id) ?? [])),
         customsStatus: customsStatusFor(s.customsStatus, docsByShipment.get(s.id) ?? []),
         lastEvent: lastEventOf(s, latestEvents.get(s.id) ?? null),
       }),
@@ -1360,7 +1386,7 @@ class ShipmentService {
       masterJobMczNumber,
       masterJobRelease,
       licensePlate: plates.get(id) ?? "",
-      documentTypes: receivedDocuments(documents).map((d) => d.documentType),
+      documentTypes: typesWith((await bookedOnMasterJob([shipment], companyId)).has(id), receivedDocuments(documents)),
       customsStatus: customsStatusFor(shipment.customsStatus, documents),
       lastEvent: lastEventOf(shipment, (await shipmentTrackingEventRepository.latestPerShipment([id], companyId)).get(id) ?? null),
     });

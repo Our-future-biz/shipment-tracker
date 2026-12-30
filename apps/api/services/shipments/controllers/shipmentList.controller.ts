@@ -13,6 +13,8 @@ interface ShipmentListRequest {
   masterJobMcz?: string;
   /** A master job's id: only the shipments that are not on it */
   notOnMasterJob?: string & MaxLen<40>;
+  /** With notOnMasterJob: the ones likely to go on it first - on no master job, of its kind and on its route */
+  likelyFirst?: boolean;
   // Server-side filtering.
   status?: string;
   /** Coarse UI status bucket: active | in-transit | customs | delivered */
@@ -67,6 +69,7 @@ export const shipmentList = api(
       customerId: req.customerId,
       masterJobMcz: req.masterJobMcz?.trim() || undefined,
       notOnMasterJob: req.notOnMasterJob,
+      likelyFirst: req.likelyFirst,
       status: req.status,
       statusBucket: req.statusBucket,
       tile: req.tile,

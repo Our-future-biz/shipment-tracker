@@ -21,6 +21,7 @@ vi.mock("../../repositories/masterJobDocument.repository", () => ({ masterJobDoc
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: masterJobs }));
 vi.mock("../../storage/masterJobDocumentBucket", () => ({ masterJobDocumentBucket: bucket }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOf: vi.fn() } }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: attachments }));
 vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket }));
 vi.mock("../../../../lib/superadminNames", () => ({ withSuperadminNames: async (names: Map<string, string>) => names }));

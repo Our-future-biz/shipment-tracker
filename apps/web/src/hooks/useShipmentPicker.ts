@@ -27,15 +27,15 @@ const everyOne = () => true;
 /**
  * The shipments a window offers for linking, searched on the server over every shipment, the newest first and read
  * anew with each opening. Those already on `notOnMasterJob` are left out by the server, those not `offered` here,
- * and more are read until there are some to pick from.
+ * and more are read until there are some to pick from. `likelyFirst`: those likely to go on `notOnMasterJob` come first.
  */
 export function useShipmentPicker(
   search: string,
-  { enabled, notOnMasterJob, offered = everyOne }: { enabled: boolean; notOnMasterJob?: string; offered?: (s: ShipmentItem) => boolean },
+  { enabled, notOnMasterJob, likelyFirst, offered = everyOne }: { enabled: boolean; notOnMasterJob?: string; likelyFirst?: boolean; offered?: (s: ShipmentItem) => boolean },
 ) {
   const query = useInfiniteQuery({
-    queryKey: ["shipments", "picker", search, notOnMasterJob ?? null],
-    queryFn: ({ pageParam }) => api.shipments.shipmentList({ search: search || undefined, notOnMasterJob, limit: PAGE, offset: pageParam }),
+    queryKey: ["shipments", "picker", search, notOnMasterJob ?? null, !!likelyFirst],
+    queryFn: ({ pageParam }) => api.shipments.shipmentList({ search: search || undefined, notOnMasterJob, likelyFirst, limit: PAGE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (_last, pages) => nextOffset(pages),
     enabled,

@@ -444,6 +444,28 @@ class CoLoadingSailingRepository {
     return new Set(rows.map((r) => r.id));
   }
 
+  /** leftBehindOf for several Master Jobs in one query: each one's shipments. */
+  async leftBehindOfEach(masterJobIds: string[], companyId: string): Promise<Map<string, Set<string>>> {
+    const out = new Map<string, Set<string>>();
+    if (masterJobIds.length === 0) return out;
+    const rows = await db
+      .select({ id: links.shipmentId, kept: links.leftBehindMasterJobId, live: sql<string | null>`CASE WHEN ${links.deletedAt} IS NULL AND ${sailings.deletedAt} IS NULL THEN ${sailings.masterJobId}::text END` })
+      .from(links)
+      .innerJoin(sailings, eq(sailings.id, links.sailingId))
+      .where(
+        and(
+          eq(links.companyId, companyId),
+          eq(links.loadState, "short_shipped"),
+          eq(sailings.companyId, companyId),
+          or(inArray(sailings.masterJobId, masterJobIds), inArray(links.leftBehindMasterJobId, masterJobIds)),
+        ),
+      );
+    for (const r of rows) {
+      for (const masterJobId of [r.kept, r.live]) if (masterJobId) out.set(masterJobId, (out.get(masterJobId) ?? new Set()).add(r.id));
+    }
+    return out;
+  }
+
   /** Of these shipments, those that were not in the box of the Master Job they are on (leftBehindOf). */
   async leftBehindAmong(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string }[]> {
     if (shipmentIds.length === 0) return [];

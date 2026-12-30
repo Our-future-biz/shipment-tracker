@@ -29,6 +29,8 @@ export interface HouseDocsDownload {
   label: string;
   hint: string;
   words: DocsDownloadWords;
+  /** One of them, as the papers grid heads its column. */
+  paper: string;
 }
 
 /**
@@ -39,12 +41,12 @@ export interface HouseDocsDownload {
 export function houseDocsDownload(freightMode: string | null | undefined, tradeDirection = ""): HouseDocsDownload {
   const mode = (freightMode ?? "").trim();
   if (/^air/i.test(mode) && !isDeliveryDated({ tradeDirection })) {
-    return { label: "Download House AWBs", hint: "The Air Waybills of every linked shipment (filed as Bill of Lading), in one ZIP", words: HOUSE_AWB_WORDS };
+    return { label: "Download House AWBs", hint: "The Air Waybills of every linked shipment (filed as Bill of Lading), in one ZIP", words: HOUSE_AWB_WORDS, paper: "House AWB" };
   }
   if (/^road/i.test(mode)) {
-    return { label: "Download CMRs", hint: "The CMRs of every linked shipment (filed as CMR / POD), in one ZIP", words: CMR_WORDS };
+    return { label: "Download CMRs", hint: "The CMRs of every linked shipment (filed as CMR / POD), in one ZIP", words: CMR_WORDS, paper: "CMR" };
   }
-  return { label: "Download House BLs", hint: "The Bills of Lading of every linked shipment, in one ZIP", words: HOUSE_BOL_WORDS };
+  return { label: "Download House BLs", hint: "The Bills of Lading of every linked shipment, in one ZIP", words: HOUSE_BOL_WORDS, paper: "House B/L" };
 }
 
 export interface DocsDownloadNotice {

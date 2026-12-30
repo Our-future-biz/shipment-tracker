@@ -4,9 +4,11 @@ import { APIError } from "encore.dev/api";
 import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
+import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { attachmentBucket } from "../storage/attachmentBucket";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { housePapersOf, paperTypes, sharedWithHouses } from "../lib/housePapers";
 import { housesDirection, masterJobMode } from "../lib/masterJobKind";
 import {
   COMMERCIAL_PAPERWORK,
@@ -31,7 +33,7 @@ import { companyOfMasterJobDocumentToken, masterJobDocumentContentUrl } from "..
 import { iso } from "../../../lib/db/serialize";
 import { isUuid } from "../../../lib/uuid";
 import type { FileContent } from "../../../lib/fileContent";
-import type { MasterJobDocumentItem, MasterJobDocumentsZip } from "../interfaces/interfaces";
+import type { MasterJobDocumentItem, MasterJobDocumentsZip, MasterJobHousePapers, ShipmentMasterJobPapers } from "../interfaces/interfaces";
 
 // A master job's Documents tab: its own files, kept apart from the shipments' documents (their own
 // table and bucket), so linking or unlinking a house never moves one. The rules are the shipments'
@@ -64,6 +66,15 @@ export interface NewMasterJobDocument {
 }
 
 const NOT_FOUND = "Document not found";
+
+type LinkedHouse = { freightMode: string | null; tradeDirection: string | null; status: string | null };
+
+/**
+ * The transport document of the master job's shipments. One with no Freight Mode goes by the one mode of its houses (n31):
+ * air houses send their AWBs, not B/Ls. A cancelled house goes nowhere, so its mode never decides (masterJobMode).
+ */
+const transportDocsOf = (masterJob: { freightMode: string; tradeDirection: string }, linked: readonly LinkedHouse[]): ShipmentDocsDownload =>
+  houseTransportDocs(masterJobMode(masterJob.freightMode, linked), masterJob.tradeDirection.trim() || housesDirection(linked));
 
 /**
  * The bytes of a file sent as base64, or null when it is not that. Buffer.from skips what is no base64 (and
@@ -164,14 +175,31 @@ class MasterJobDocumentService {
    */
   async houseBols(masterJobId: string, companyId: string): Promise<MasterJobDocumentsZip> {
     const masterJob = await this.masterJobOf(masterJobId, companyId);
-    // A master job with no Freight Mode goes by the one mode of its houses (n31): air houses send their AWBs, not B/Ls.
-    // A cancelled house goes nowhere (its papers are left out below), so its mode never decides (masterJobMode).
-    return this.shipmentDocs(masterJob, companyId, (linked) => houseTransportDocs(masterJobMode(masterJob.freightMode, linked), masterJob.tradeDirection.trim() || housesDirection(linked)));
+    return this.shipmentDocs(masterJob, companyId, (linked) => transportDocsOf(masterJob, linked));
   }
 
   /** The linked shipments' commercial paperwork (Commercial Invoices and packing lists) in one ZIP, a folder per shipment. */
   async commercialPaperwork(masterJobId: string, companyId: string): Promise<MasterJobDocumentsZip> {
     return this.shipmentDocs(await this.masterJobOf(masterJobId, companyId), companyId, COMMERCIAL_PAPERWORK);
+  }
+
+  /** Which papers each linked shipment has, and which are missing (Council Outlay 17, H2). */
+  async housePapers(masterJobId: string, companyId: string): Promise<MasterJobHousePapers[]> {
+    const masterJob = await this.masterJobOf(masterJobId, companyId);
+    const linked = await shipmentRepository.findByMasterJobId(masterJob.id, companyId);
+    const bill = transportDocsOf(masterJob, linked);
+    const files = await shipmentAttachmentRepository.listByShipmentIdsOfTypes(linked.map((s) => s.id), companyId, paperTypes(bill));
+    return linked.map((s) => ({ shipmentId: s.id, ...housePapersOf(s, files.filter((f) => f.shipmentId === s.id), bill, masterJob.masterBolNumber) }));
+  }
+
+  /** The booking and the Master B/L of the master job a shipment is on, for its Documents tab (H5): shown there, never copied. */
+  async papersForShipment(shipmentId: string, companyId: string): Promise<ShipmentMasterJobPapers> {
+    const shipment = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, companyId) : null;
+    if (!shipment) throw APIError.notFound("Shipment not found");
+    const masterJob = shipment.masterJobId ? await masterJobRepository.getByIdForCompany(shipment.masterJobId, companyId) : null;
+    if (!masterJob || (await coLoadingSailingRepository.leftBehindOf(masterJob.id, companyId)).has(shipment.id)) return { masterJobId: null, mczNumber: "", documents: [] };
+    const documents = await this.list(masterJob.id, companyId);
+    return { masterJobId: masterJob.id, mczNumber: masterJob.mczNumber, documents: documents.filter((d) => sharedWithHouses(d, masterJob.masterBolNumber)) };
   }
 
   private async masterJobOf(masterJobId: string, companyId: string): Promise<{ id: string; mczNumber: string; freightMode: string; tradeDirection: string; masterBolNumber: string }> {
@@ -190,7 +218,7 @@ class MasterJobDocumentService {
   private async shipmentDocs(
     masterJob: { id: string; mczNumber: string; masterBolNumber: string },
     companyId: string,
-    downloadOf: ShipmentDocsDownload | ((linked: readonly { freightMode: string | null; tradeDirection: string | null; status: string | null }[]) => ShipmentDocsDownload),
+    downloadOf: ShipmentDocsDownload | ((linked: readonly LinkedHouse[]) => ShipmentDocsDownload),
   ): Promise<MasterJobDocumentsZip> {
     const linked = (await shipmentRepository.findByMasterJobId(masterJob.id, companyId)).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
     const download = typeof downloadOf === "function" ? downloadOf(linked) : downloadOf;

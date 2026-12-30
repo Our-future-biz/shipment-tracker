@@ -3,7 +3,7 @@ import type { MaxLen, MinLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { masterJobDocumentService } from "../services/masterJobDocument.service";
 import { writeFileResponse, writeNotFound } from "../../../lib/fileContent";
-import type { MasterJobDocumentItem, MasterJobDocumentsZip } from "../interfaces/interfaces";
+import type { MasterJobDocumentItem, MasterJobDocumentsZip, MasterJobHousePapers, ShipmentMasterJobPapers } from "../interfaces/interfaces";
 
 // A master job's Documents tab: its own files, apart from the shipments' documents.
 
@@ -89,6 +89,22 @@ export const masterJobCommercialPaperwork = api(
   { expose: true, auth: true, method: "GET", path: "/master-jobs/:masterJobId/commercial-paperwork" },
   async (req: MasterJobShipmentDocsRequest): Promise<MasterJobDocumentsZip> => {
     return masterJobDocumentService.commercialPaperwork(req.masterJobId, getAuthData()!.companyID);
+  },
+);
+
+/** Which papers each linked shipment has and which are missing: its House B/L, commercial invoice, packing list and customs document. */
+export const masterJobHousePapers = api(
+  { expose: true, auth: true, method: "GET", path: "/master-jobs/:masterJobId/house-papers" },
+  async (req: MasterJobShipmentDocsRequest): Promise<{ houses: MasterJobHousePapers[] }> => {
+    return { houses: await masterJobDocumentService.housePapers(req.masterJobId, getAuthData()!.companyID) };
+  },
+);
+
+/** The booking and the Master B/L of the master job a shipment is on, read only. */
+export const shipmentMasterJobPapers = api(
+  { expose: true, auth: true, method: "GET", path: "/shipments/:shipmentId/master-job-papers" },
+  async ({ shipmentId }: { shipmentId: string }): Promise<ShipmentMasterJobPapers> => {
+    return masterJobDocumentService.papersForShipment(shipmentId, getAuthData()!.companyID);
   },
 );
 

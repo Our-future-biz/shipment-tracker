@@ -70,7 +70,8 @@ describe("the Linked Shipments table (MJ31 faults 36, 91)", () => {
   it("prints whole: on the page's width, its values wrapped, without the \"+\" and the \"⋯\"", () => {
     expect(tab).toContain("border-spacing-0 print:!min-w-0");
     expect(tab).toContain('const ON_PAPER = "print:whitespace-normal print:break-words');
-    expect(tab.match(/print:hidden/g)).toHaveLength(3);
+    // The "⋯" cell of the head, the rows and each line under them.
+    expect(tab.match(/print:hidden/g)).toHaveLength(6);
   });
 });
 

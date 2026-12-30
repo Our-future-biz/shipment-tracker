@@ -316,7 +316,7 @@ export interface ShipmentItem extends ShipmentStep6Fields {
   /** Manual override of the Customs "received" ticks. */
   csRecvInvoice: CustomsReceivedOverride;
   csRecvPacking: CustomsReceivedOverride;
-  /** Business document types present on the shipment (Invoice, Packing list, …); one customs declined is not. */
+  /** Business document types present on the shipment (Invoice, Packing list, …), and the booking confirmation of its master job; one customs declined is not. */
   documentTypes: string[];
   equipmentDelivery: string;
   releaseReference: string;
@@ -754,6 +754,31 @@ export interface MasterJobShipmentItem {
   cargoStackability: string;
   /** Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own. */
   leftBehind: boolean;
+}
+
+/** One paper of a shipment in its master job's papers grid (lib/housePapers). */
+export interface MasterJobHousePaper {
+  /** received | declined | missing | master (it travels under the Master B/L filed on it) | not_needed */
+  state: "received" | "declined" | "missing" | "master" | "not_needed";
+  fileNames: string[];
+}
+
+/** The papers of one shipment on a master job. */
+export interface MasterJobHousePapers {
+  shipmentId: string;
+  /** Its House B/L; by air its Air Waybill, by road its CMR. */
+  bill: MasterJobHousePaper;
+  invoice: MasterJobHousePaper;
+  packingList: MasterJobHousePaper;
+  customs: MasterJobHousePaper;
+}
+
+/** The booking and the Master B/L filed on a shipment's master job, as the shipment shows them: read only, never the customer's. */
+export interface ShipmentMasterJobPapers {
+  /** Null when it is on none, or was not in its box (Short-shipped): the papers are not its own then. */
+  masterJobId: string | null;
+  mczNumber: string;
+  documents: MasterJobDocumentItem[];
 }
 
 /** A chat message that tags the reader and that they have not opened yet. */

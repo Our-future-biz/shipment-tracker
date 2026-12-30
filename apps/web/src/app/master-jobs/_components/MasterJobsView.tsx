@@ -313,6 +313,7 @@ export function MasterJobsView() {
                 <MasterJobShipments
                   masterJob={mj}
                   shipments={detail.shipments}
+                  bolWord={masterBolWord(masterJobNamesOf(mj))}
                   onLink={(ids) => detail.linkShipments.mutateAsync(ids)}
                   onUnlink={(id) => detail.unlinkShipment.mutateAsync(id)}
                 />
