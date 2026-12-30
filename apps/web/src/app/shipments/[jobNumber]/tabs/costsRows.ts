@@ -57,6 +57,7 @@ export const buyRowsOf = (costs: InvoicingData["costs"] | undefined): BuyingRow[
     paidAt: c.paidAt ?? null,
     supplierInvoiceId: c.supplierInvoiceId ?? null,
     lateRealCostOpen: !!c.lateRealCostOpen,
+    replacedByMasterJob: !!c.replacedByMasterJob,
   }));
 
 export const sellRowsOf = (sellingCosts: InvoicingData["sellingCosts"] | undefined): SellingRow[] =>

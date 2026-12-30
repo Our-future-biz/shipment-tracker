@@ -513,7 +513,7 @@ export interface MasterJobDetail {
 export interface MasterJobHouseItem {
   shipmentId: string;
   jobNumber: string;
-  /** W/M: the greater of tons and cbm */
+  /** W/M: the greater of tons and cbm; on an air master job (byChargeableWeight) the chargeable weight, in tonnes */
   freightTon: number;
   /** Cancelled Shipment: it gets no share of the costs */
   cancelled?: boolean;
@@ -525,6 +525,13 @@ export interface MasterJobInvoiceHouseItem extends MasterJobHouseItem {
   houseBolNumber: string;
   /** Cancelled Shipment: nothing is posted to it */
   cancelled: boolean;
+}
+
+/** A master job's shipments as its costs are split over them. */
+export interface MasterJobSplitHouses {
+  houses: MasterJobInvoiceHouseItem[];
+  /** An air master job: its costs are split by chargeable weight, not W/M */
+  byChargeableWeight: boolean;
 }
 
 /** A job of a customer and the dates that choose its ČNB rates (YYYY-MM-DD or null). */

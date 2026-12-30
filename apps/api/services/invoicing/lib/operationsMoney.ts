@@ -11,7 +11,7 @@
 import { businessDay } from "../../../lib/businessDate";
 import { chargeLabel, toChargeCode } from "../../../lib/chargeCodes";
 import { round2 } from "./invoiceCalc";
-import { filledIn, jobCostTotals, realCounts, type CostBuyRow, type CzkRates } from "./jobCostTotals";
+import { countingRows, filledIn, jobCostTotals, realCounts, type CostBuyRow, type CzkRates } from "./jobCostTotals";
 import { unbilledOf } from "./receivables";
 import { claimsOf, daysOverdue, dueDayOf, holdsPayment, lineAmount, sumByCurrency, type CostClaimLike, type EarlierNumber } from "./supplierInvoices";
 import type {
@@ -188,7 +188,7 @@ const NO_TOTALS: OperationsMoneyTotals = {
  * is; the estimate and the real cost so far are the same sum over one column each - and, to compare like with
  * like, over only the lines that have both filled in (an estimate or a real cost of 0 too). A figure whose amounts
  * have a currency with no rate is null and the currency is named - an amount is never taken at 1, and a 0 needs no
- * rate. `noRate` says why a currency has none when one is missing.
+ * rate. A quote's estimate the master job's real cost has replaced stays among the estimates and is no part of the cost. `noRate` says why a currency has none when one is missing.
  */
 export function moneyTotals(
   buying: readonly MoneyBuyRow[],
@@ -235,7 +235,7 @@ export function notRechargedOf(buying: readonly MoneyBuyRow[], selling: readonly
   const soldCodes = new Set(sold.map((s) => toChargeCode(s.category)));
   const soldFrom = new Set(sold.map((s) => s.sourceBuyId).filter((id): id is string => !!id));
   const byCode = new Map<string, { amount: number; currency: string }[]>();
-  for (const r of buying) {
+  for (const r of countingRows(buying)) {
     const code = toChargeCode(r.category);
     if (!RECHARGED.has(code) || sameChargeAs(code).some((same) => soldCodes.has(same)) || soldFrom.has(r.id)) continue;
     const line = countedOf(r);
@@ -394,7 +394,7 @@ export function operationsMoneyJobs(facts: OperationsMoneyFacts): OperationsMone
       creditOwed: all?.creditOwed ?? [],
       lateChargeSince: all?.lateSince ?? null,
       sellingLines: sells ? sells.filter(hasValue).length : null,
-      costLines: buys ? buys.filter((r) => countedOf(r).amount !== 0).length : null,
+      costLines: buys ? countingRows(buys).filter((r) => countedOf(r).amount !== 0).length : null,
       totals:
         sells && buys
           ? {

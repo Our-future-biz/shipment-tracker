@@ -44,7 +44,7 @@ export function changedNow(now: MasterJobLineAsRead, was: MasterJobLineAsRead): 
     any("estQty", "estAmount", "estCurrency") && `Est. Amount ${costText(now.estAmount, now.estQty, now.estCurrency)}`,
     any("realQty", "realAmount", "realCurrency") && `Real Cost ${costText(now.realAmount, now.realQty, now.realCurrency)}`,
     any("invoiceNumber") && `Invoice number ${quoted(now.invoiceNumber)}`,
-    any("splitMethod") && `Split ${now.splitMethod === "wm" ? "W/M" : "Per shipment"}`,
+    any("splitMethod") && `Split ${now.splitMethod === "wm" ? "by W/M or chargeable weight" : "Per shipment"}`,
     any("inSplit") && (now.inSplit ? "In split ticked" : "In split not ticked"),
     any("excluded") && "other shipments ticked in its split",
   ]

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 // The server's own job totals (invoicing lib/jobCostTotals: the customer's Shipments tab, the Money tab): pure, so they
 // run here beside the Costs tab's, and the two cannot drift apart unseen.
 import { jobCostTotals } from "../../../../../../api/services/invoicing/lib/jobCostTotals";
-import { clearsHandEstimate, computeCosts, manualEstimateClosed, qtyOrOne, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
+import { clearsHandEstimate, computeCosts, estimateReplaced, manualEstimateClosed, qtyOrOne, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
 
 const buy = (over: Partial<BuyingRow>): BuyingRow => ({
   id: "b1",
@@ -350,5 +350,41 @@ describe("a buying line added by hand once the quote's lines are in (SHP-1102)",
     expect(clearsHandEstimate(true, "  ")).toBe(true);
     expect(clearsHandEstimate(true, "5")).toBe(false);
     expect(clearsHandEstimate(false, "")).toBe(false);
+  });
+});
+
+// Council Outlay 17, R2 (owner's decision D3): 800 EUR of sea freight quoted, 914 EUR brought by the master job.
+describe("a quote's estimate the master job has brought at its real cost", () => {
+  const RATES = { EUR: 25 };
+  const quoted = buy({ id: "quoted", category: "ocean_freight", estAmount: "800", estCurrency: "EUR", realCurrency: "EUR", replacedByMasterJob: true });
+  const share = buy({ id: "share", category: "ocean_freight", realAmount: "914", estCurrency: "EUR", realCurrency: "EUR" });
+  const revenue = sell({ amount: "1000", currency: "EUR" });
+
+  it("stays in what was estimated and is no part of the cost or the profit", () => {
+    const t = computeCosts([quoted, share], [revenue], "EUR", RATES);
+    expect(t).toMatchObject({ buyTotal: 914, estTotal: 800, realStrictTotal: 914, buyCZK: 22850, profitCZK: 2150, hasRxe: false });
+    // Its row still shows its own figure, struck through.
+    expect(t.buyRowTotals).toEqual({ quoted: 800, share: 914 });
+  });
+
+  it("agrees with the server's totals of the same rows", () => {
+    const rows = [
+      { ...quoted, estQty: null, realQty: null, realAmount: null, sourceQuoteNumber: "QCZLCL1", sourceMasterJobRef: null },
+      { ...share, estQty: null, estAmount: null, realQty: null, sourceQuoteNumber: "", sourceMasterJobRef: "master:m:l" },
+    ];
+    const web = computeCosts([quoted, share], [revenue], "EUR", RATES);
+    const server = jobCostTotals(rows, [{ qty: null, amount: "1000", currency: "EUR", invoice: true }], "EUR", RATES, "EUR");
+    expect([web.buyTotal, web.buyCZK, web.profitCZK]).toEqual([server.cost, server.costCzk, server.profitCzk]);
+  });
+
+  it("without a rate leaves out only what was estimated", () => {
+    const t = computeCosts([{ ...quoted, estCurrency: "GBP" }, share], [revenue], "EUR", RATES);
+    expect(t).toMatchObject({ buyTotal: 914, estTotal: 0, missingCurrencies: [], unconvertibleRowCount: 0, estimateMissingCurrencies: ["GBP"], estimateLeftOutCount: 1 });
+  });
+
+  it("counts again once a real cost of its own is typed on it", () => {
+    expect(estimateReplaced(quoted)).toBe(true);
+    expect(estimateReplaced({ ...quoted, realAmount: "790" })).toBe(false);
+    expect(computeCosts([{ ...quoted, realAmount: "790" }, share], [], "EUR", RATES).buyTotal).toBe(1704);
   });
 });

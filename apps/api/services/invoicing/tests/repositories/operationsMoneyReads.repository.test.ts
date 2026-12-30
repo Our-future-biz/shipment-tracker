@@ -68,7 +68,10 @@ describe("the estimates of a set of jobs still waiting for an invoice", () => {
     // The tab lists a real cost typed without its invoice's number besides (fault 106), never one noted paid.
     expect(expected.sql).toContain('"invoice_cost"."real_amount" is null and "invoice_cost"."est_amount" is not null');
     expect(expected.sql).toContain('"invoice_cost"."source_trucking_ref" is null and "invoice_cost"."paid_on" is null');
-    expect(estimates.sql).toContain(`where (${rule} and "invoice_cost"."shipment_id" in ($2, $3))`);
+    expect(estimates.sql).toContain(`where (${rule} and NOT ("invoice_cost"."source_quote_number" <> '' AND `);
+    expect(estimates.sql).toContain(' and "invoice_cost"."shipment_id" in ($2, $3))');
+    // Neither lists a quote's estimate the master job has brought at its real cost (Council Outlay 17, R2).
+    for (const { sql } of [expected, estimates]) expect(sql).toContain('box.real_amount IS NOT NULL AND box.category = "invoice_cost"."category"))');
     expect(estimates.sql).not.toMatch(/ limit /);
     expect(estimates.params).toEqual([COMPANY, A, B]);
   });

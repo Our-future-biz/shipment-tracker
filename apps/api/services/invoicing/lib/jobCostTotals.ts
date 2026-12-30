@@ -4,6 +4,8 @@
 //  - a row = quantity × unit price (blank quantity = 1; a 0 typed on purpose stays 0, as on invoices)
 //  - buying counts the real cost once its amount is filled in, even when it comes to 0, and the
 //    estimate only while the real amount is blank (countedCost)
+//  - a quote's estimate no longer counts once the master job has brought the real cost of the same charge
+//    (replacedEstimates)
 //  - selling counts only rows ticked "Invoice" — that is what gets billed
 //  - everything goes through CZK with the job's ČNB rates (fx job rates)
 //  - an amount in a currency without a rate is NEVER taken at 1: the job's totals are then null
@@ -11,6 +13,7 @@
 //    needs no rate.
 // Pure, so it is unit-tested.
 
+import { toChargeCode } from "../../../lib/chargeCodes";
 import { qtyOrOne, round2 as roundCents, toNumber } from "./invoiceCalc";
 import type { ShipmentCostTotals, ShipmentListTotals } from "../interfaces/interfaces";
 
@@ -24,6 +27,10 @@ export interface CostBuyRow {
   realQty: string | null;
   realAmount: string | null;
   realCurrency: string;
+  /** Its charge, the quote it was copied from and the master job line it is a share of (replacedEstimates) */
+  category?: string;
+  sourceQuoteNumber?: string;
+  sourceMasterJobRef?: string | null;
 }
 
 export interface CostSellRow {
@@ -57,6 +64,26 @@ export function countedCost(r: CostBuyRow): { amount: number; currency: string }
     : { amount: toNumber(r.estAmount) * qtyOrOne(r.estQty), currency: r.estCurrency || "CZK" };
 }
 
+/**
+ * The rows of one job that stay visible but no longer count: a quote's estimate, with no real cost of its own, whose
+ * charge the master job has brought at its real cost (Council Outlay 17, R2; owner's decision D3, 30 Dec 2026). The
+ * box's real cost is that very cost, come: both counted, the job carried it twice. A real cost of 0 is a real cost; the
+ * box's estimate replaces nothing, and an estimate typed by hand stays. repositories/replacedEstimate asks the same of
+ * the database.
+ */
+export function replacedEstimates<T extends CostBuyRow>(rows: readonly T[]): Set<T> {
+  const brought = new Set(rows.filter((r) => r.sourceMasterJobRef && realCounts(r)).map((r) => toChargeCode(r.category ?? "")));
+  brought.delete("");
+  if (!brought.size) return new Set();
+  return new Set(rows.filter((r) => !!r.sourceQuoteNumber && !r.sourceMasterJobRef && !realCounts(r) && brought.has(toChargeCode(r.category ?? ""))));
+}
+
+/** The rows of one job its costs are added up from (without replacedEstimates). */
+export function countingRows<T extends CostBuyRow>(rows: readonly T[]): T[] {
+  const replaced = replacedEstimates(rows);
+  return rows.filter((r) => !replaced.has(r));
+}
+
 function rateOf(currency: string, rates: CzkRates): number | null {
   if (!currency || currency === "CZK") return 1;
   const r = rates[currency];
@@ -85,7 +112,7 @@ export function jobCostTotals(
   if (rateOf(billingCurrency || "CZK", rates) === null) missing.add(billingCurrency);
 
   let cost = 0;
-  for (const r of buying) {
+  for (const r of countingRows(buying)) {
     const { amount, currency: cur } = countedCost(r);
     // A cost of 0 needs no rate: a real cost of 0 in a currency without one leaves nothing out.
     if (!amount) continue;
@@ -140,7 +167,7 @@ export function quoteCardTotals(buying: CostBuyRow[], selling: CostSellRow[], bi
 
   let filled = false;
   let buyTotal = 0;
-  for (const r of buying) {
+  for (const r of countingRows(buying)) {
     const { amount, currency: cur } = countedCost(r);
     if (realCounts(r) || filledIn(r.estAmount)) filled = true;
     if (amount) buyTotal += inBilling(amount, cur);

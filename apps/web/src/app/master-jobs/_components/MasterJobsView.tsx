@@ -23,6 +23,7 @@ import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { MasterJobFacts } from "./MasterJobFacts";
 import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./MasterJobFields";
 import { MasterJobCostsTab } from "./MasterJobCostsTab";
+import { MasterJobCountedTwice } from "./MasterJobCountedTwice";
 import { MasterJobDocumentsTab } from "./MasterJobDocumentsTab";
 import { MasterJobTrackingTab } from "./MasterJobTrackingTab";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
@@ -298,7 +299,7 @@ export function MasterJobsView() {
                 />
               </MasterJobCard>
             ) : shownTab === "costs" ? (
-              <MasterJobCostsTab masterJob={mj} />
+              <MasterJobCostsTab masterJob={mj} bolWord={masterBolWord(masterJobNamesOf(mj))} />
             ) : shownTab === "documents" ? (
               // The master job's own files, apart from its houses' documents. Keyed: files waiting in the
               // box (and the search) belong to this master job and never carry over to the next one opened.
@@ -337,6 +338,7 @@ export function MasterJobsView() {
   return (
     <div className="bg-slate-50 min-h-full px-8 py-6">
       <div className="max-w-[1400px] mx-auto">
+        <MasterJobCountedTwice />
         <MasterJobsList
           masterJobs={list.masterJobs}
           isLoading={list.isLoading}

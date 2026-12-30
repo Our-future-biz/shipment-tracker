@@ -536,6 +536,19 @@ describe("the houses a vendor invoice read by B/L is checked against", () => {
       { shipmentId: "s2", jobNumber: "CZ00000002", freightTon: 2 },
     ]);
   });
+
+  it("weigh their chargeable weight on an air master job, as it says or as its shipments do (Council Outlay 17, R3)", async () => {
+    const house = (id: string, over: Record<string, unknown>) => ({ id, jobNumber: `CZ0000000${id.slice(1)}`, houseBolNumber: "", status: "Arrived", freightMode: "Air Freight", ...over });
+    vi.mocked(shipmentRepository.findByMasterJobId).mockResolvedValue([
+      house("s1", { totalWeightTons: "0.5", totalVolumeCbm: "10" }),
+      house("s2", { totalWeightTons: "2", totalVolumeCbm: "4" }),
+    ] as never);
+    for (const [freightMode, air] of [["Air Freight", true], ["", true], ["Sea Freight", false]] as const) {
+      repository.getByIdForCompany.mockResolvedValue(record({ freightMode }) as never);
+      const { houses, byChargeableWeight } = await masterJobService.splitHouses(JOB, COMPANY);
+      expect([freightMode, byChargeableWeight, houses.map((h) => h.freightTon)]).toEqual([freightMode, air, air ? [1.6667, 2] : [10, 4]]);
+    }
+  });
 });
 
 // User Council O10, owner's answer Q6: a master job made from houses starts with what they all agree on.

@@ -30,6 +30,7 @@ import {
   type SupplierOfLine,
 } from "../lib/supplierInvoices";
 import { masterJobRef } from "../lib/masterJobSplit";
+import { NOT_REPLACED } from "./replacedEstimate";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -64,10 +65,12 @@ const ENTERED_HERE = [isNull(c.sourceTruckingRef), isNull(c.sourceMasterJobRef)]
 const AWAITING_INVOICE = [isNull(c.sourceMasterJobRef)];
 // A cost waiting for its invoice on Accounts Payable's Expected tab: an estimate with no real cost and no number, or a
 // real cost typed without the invoice's number (else it would be on neither list). Not one noted paid, nor ticked
-// Received before that day was kept (it may have been paid already), nor a real cost Trucking has the invoice of.
+// Received before that day was kept (it may have been paid already), nor a real cost Trucking has the invoice of, nor a
+// quote's estimate the master job has brought at its real cost.
 const roundedOf = (amount: SQL | typeof c.estAmount, qty: SQL | typeof c.estQty) => sql`round(${amount} * coalesce(${qty}, 1), 2)`;
 const JOB_EXPECTED = and(
   sql`btrim(${c.invoiceNumber}) = ''`,
+  NOT_REPLACED,
   or(
     and(isNull(c.realAmount), isNotNull(c.estAmount), sql`${roundedOf(c.estAmount, c.estQty)} <> 0`),
     and(isNull(c.sourceTruckingRef), isNull(c.paidOn), or(eq(c.received, false), isNotNull(c.receivedAt)), sql`${roundedOf(sql`${c.realAmount}`, sql`${c.realQty}`)} <> 0`),
@@ -897,6 +900,7 @@ class SupplierInvoiceRepository {
           isNull(c.realAmount),
           sql`btrim(${c.invoiceNumber}) = ''`,
           sql`round(${c.estAmount} * coalesce(${c.estQty}, 1), 2) <> 0`,
+          NOT_REPLACED,
           inArray(c.shipmentId, ids),
         ),
       );

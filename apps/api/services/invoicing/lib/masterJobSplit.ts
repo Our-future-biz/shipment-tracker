@@ -188,7 +188,7 @@ export function billedOutOfSync(
   });
 }
 
-/** A shipment of the master job and its freight tons (W/M: the greater of tons and cbm). */
+/** A shipment of the master job and its freight tons (W/M: the greater of tons and cbm; on an air master job its chargeable weight, in tonnes). */
 export interface SplitHouse {
   shipmentId: string;
   jobNumber: string;
@@ -232,6 +232,8 @@ export interface SplitShare {
 /** The ref a shipment's row of a master job's line carries: "master:<masterJobId>:<lineId>". */
 export const masterJobRef = (masterJobId: string, lineId: string) => `master:${masterJobId}:${lineId}`;
 export const masterJobRefPrefix = (masterJobId: string) => `master:${masterJobId}:`;
+/** The master job a row's ref names; "" for a row that is no share. */
+export const masterJobIdOfRef = (ref: string | null): string => (ref?.startsWith("master:") ? (ref.split(":")[1] ?? "") : "");
 
 /** The most a line may come to, in cents: a share is stored with 12 digits before the point, and one shipment may carry it all. */
 export const MAX_LINE_CENTS = 99_999_999_999_999;

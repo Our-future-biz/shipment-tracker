@@ -11,7 +11,9 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import { ambiguousFigure, amountFilledIn, amountInBox, money, normaliseAmount } from "@/lib/money";
 import { useLatestRates } from "@/lib/fx";
+import { splitWeightWords } from "@/lib/splitWeight";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
+import { mawbGap, mawbGapText } from "../_lib/mawbWeight";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { splitStatus, unevenSplit } from "../_lib/splitWords";
 import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
@@ -31,8 +33,7 @@ import { answerLost, writeOrLookAgain } from "@/lib/masterJobLink";
 import { uuid } from "@/lib/uuid";
 import { useColumnWidths } from "@/hooks/useColumnWidths";
 import { MASTER_JOB_COSTS_WRITE_KEY } from "@/hooks/useMasterJobs";
-import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
-import { invalidateInvoicingDerived } from "@/hooks/useInvoiceQueue";
+import { masterJobCostsKey, refreshAfterMasterJobCosts } from "@/hooks/useProcessMasterJobSplit";
 import { formatDate } from "@/lib/date";
 import { apInvoiceHref, invoiceAlsoOnText } from "@/lib/accountsPayable";
 import { doubleClickGuard } from "@/lib/swallowSecondClick";
@@ -50,9 +51,6 @@ const isFieldSave = (sent: unknown) => {
   const patch = (sent as Partial<Change> | undefined)?.patch;
   return !!patch && patch.inSplit === undefined && patch.excludedShipmentIds === undefined;
 };
-
-// Under "master-jobs": linking or unlinking a shipment (which refreshes those) shows the new split too.
-const costsKey = (masterJobId: string) => ["master-jobs", masterJobId, "costs"] as const;
 
 /* The shipment Costs Breakdown's table look: 6px cells, the app's column heads at that padding,
    a thick line between the estimate and the real cost, and a grey totals row. */
@@ -77,11 +75,6 @@ const FOOT = `${TD_TOTAL} !px-[6px] text-right tabular-nums`;
 const FOOT_UNIT = `px-[6px] py-2 ${FOOT_LINE} ${HINT}`;
 /** "No buying costs yet — add the first one": a link-like button. */
 const ADD_FIRST_BTN = `${LINK} text-[13px] font-semibold border-0 bg-transparent cursor-pointer disabled:opacity-50`;
-const SPLIT_OPTIONS = [
-  { value: "wm", label: "W/M" },
-  { value: "shipment", label: "Per shipment" },
-];
-
 /**
  * What a line comes to in the split: its real cost once its amount is filled in, even when it comes to 0, and its
  * estimate only while the real amount is blank (the server's lib/jobCostTotals countedCost); null when it has neither.
@@ -102,6 +95,8 @@ function byCurrency(totals: ({ total: number; currency: string } | null)[]): [st
 
 interface Props {
   masterJob: interfaces.MasterJobItem;
+  /** What its Master B/L is called: "MAWB", "MBL" */
+  bolWord: string;
 }
 
 // A sum in EUR as the screen writes it; a currency without a ČNB rate is named instead of being left out.
@@ -110,7 +105,7 @@ const eurText = ({ eur, missing }: EurTotal) => (eur === null ? `no ČNB rate fo
 // A master job's buying costs. Each line is shared out over the master job's shipments - by W/M or
 // the same part each, as the line says. The split below always shows how that stands; a shipment
 // carries its share, as a read-only row of its own Costs Breakdown, once the split is processed.
-export function MasterJobCostsTab({ masterJob }: Props) {
+export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   // The EUR figures wait for the rates: until they are in - or when they could not be read - every
   // currency would read as one without a rate, so the figures are left out instead.
   const { rates, fixingLabel, isLoading: ratesLoading, isError: ratesError } = useLatestRates();
@@ -125,7 +120,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const categoryStays = (costSizing.widthOf("category") ?? 0) > STAYS_MAX ? "" : STAYS;
   const readCosts = () => api.invoicing.invoicingMasterJobCosts(masterJob.id);
   const { data, dataUpdatedAt, isError, isFetching, error, refetch } = useQuery({
-    queryKey: costsKey(masterJob.id),
+    queryKey: masterJobCostsKey(masterJob.id),
     queryFn: readCosts,
     // Read on every opening of the tab, as the header and the other tabs are: a shipment or a cost a colleague added is
     // in both then (fault 92).
@@ -151,22 +146,13 @@ export function MasterJobCostsTab({ masterJob }: Props) {
     }
     if (overlapped.current) {
       overlapped.current = false;
-      void queryClient.invalidateQueries({ queryKey: costsKey(masterJob.id) });
+      void queryClient.invalidateQueries({ queryKey: masterJobCostsKey(masterJob.id) });
     } else {
       // A read begun before this save would put the view from before it back.
-      void queryClient.cancelQueries({ queryKey: costsKey(masterJob.id) });
-      queryClient.setQueryData(costsKey(masterJob.id), view);
+      void queryClient.cancelQueries({ queryKey: masterJobCostsKey(masterJob.id) });
+      queryClient.setQueryData(masterJobCostsKey(masterJob.id), view);
     }
-    void queryClient.invalidateQueries({ queryKey: ["invoicing"] });
-    void queryClient.invalidateQueries({ queryKey: ["shipments"] });
-    // The shares are cost lines of the shipments: what is worked out from those refreshes too, as after a job's own
-    // cost write (Costs Breakdown) - the Invoicing queue, the invoice preview, the customer's Shipments tab figures,
-    // and the suppliers' What we owe and Open jobs.
-    invalidateInvoicingDerived(queryClient);
-    void queryClient.invalidateQueries({ queryKey: ["supplier-costs"] });
-    void queryClient.invalidateQueries({ queryKey: ["supplier-usage"] });
-    // A buying line books, moves or sends back for approval its supplier invoice on Finance → Accounts Payable.
-    void queryClient.invalidateQueries({ queryKey: supplierInvoiceKeys.all });
+    refreshAfterMasterJobCosts(queryClient);
   };
   // A failed save leaves the view as the server has it now (an answer skipped above included).
   const failed = (what: string) => (err: unknown) => {
@@ -177,7 +163,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
       return;
     }
     overlapped.current = false;
-    void queryClient.invalidateQueries({ queryKey: costsKey(masterJob.id) });
+    void queryClient.invalidateQueries({ queryKey: masterJobCostsKey(masterJob.id) });
   };
 
   // This screen's own saves of each line, for the next one not to take them for a colleague's.
@@ -193,7 +179,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   const addLine = async (copyOf: string, params: controllers.CreateMasterJobCostRequest) => {
     const before = unsure.current.get(copyOf);
     const there = (view: View | undefined, id: string) => !!view?.lines.some((l) => l.id === id);
-    const lineId = before && !there(queryClient.getQueryData<View>(costsKey(masterJob.id)), before) ? before : uuid();
+    const lineId = before && !there(queryClient.getQueryData<View>(masterJobCostsKey(masterJob.id)), before) ? before : uuid();
     unsure.current.set(copyOf, lineId);
     try {
       const view = await writeOrLookAgain(() => api.invoicing.invoicingMasterJobCostAdd(masterJob.id, { ...params, lineId }), readCosts, (now) => there(now, lineId));
@@ -369,6 +355,12 @@ export function MasterJobCostsTab({ masterJob }: Props) {
   }
 
   const { lines, houses, shares, split } = data;
+  // An air master job shares its costs by chargeable weight, any other by W/M.
+  const weight = splitWeightWords(data.byChargeableWeight);
+  const splitOptions = [
+    { value: "wm", label: weight.option },
+    { value: "shipment", label: "Per shipment" },
+  ];
   const shareOf = (lineId: string, shipmentId: string) => shares.find((s) => s.lineId === lineId && s.shipmentId === shipmentId);
   const splitLines = lines.filter((l) => l.inSplit);
   // All the split shares out, per currency.
@@ -557,7 +549,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 <ResizableTh sizing={costSizing} k="invoiceNumber" className={`${HEAD} w-[8%] min-w-[100px]`}>Invoice number</ResizableTh>
                 <ResizableTh sizing={costSizing} k="received" className={`${HEAD} !text-center w-[5%]`} title="Supplier invoice received">Received</ResizableTh>
                 <ResizableTh sizing={costSizing} k="vsEstimate" className={`${HEAD} text-right`} title="The real cost against the estimate">Vs estimate</ResizableTh>
-                <ResizableTh sizing={costSizing} k="split" className={HEAD} title="How the line is shared out: by W/M (freight tons), or the same part for each shipment.">
+                <ResizableTh sizing={costSizing} k="split" className={HEAD} title={`How the line is shared out: ${data.byChargeableWeight ? "by chargeable weight" : "by W/M (freight tons)"}, or the same part for each shipment.`}>
                   Split
                 </ResizableTh>
                 <th className={`${HEAD} w-[70px] print:hidden`} />
@@ -693,7 +685,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                         className={control}
                         value={line.splitMethod}
                         disabled={!line.inSplit}
-                        options={SPLIT_OPTIONS}
+                        options={splitOptions}
                         onChange={(v) => save(line, { splitMethod: v as Line["splitMethod"] })}
                         aria-label="Split"
                       />
@@ -793,7 +785,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                   <strong>
                     {noWm.map((h) => h.jobNumber).join(", ")} {noWm.length === 1 ? "has" : "have"} no weight or volume
                   </strong>
-                  , so {noWm.length === 1 ? "it gets" : "they get"} no share of the lines split by W/M. Fill in the cargo to include{" "}
+                  , so {noWm.length === 1 ? "it gets" : "they get"} no share of the lines split {weight.by}. Fill in the cargo to include{" "}
                   {noWm.length === 1 ? "it" : "them"}.
                 </span>
               </div>
@@ -825,16 +817,20 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                 ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with, and a cancelled one gets none."
                 : "No cost is in the split: tick In split on a buying cost to share it out."}
             </p>
+            {/* What the airline charges by beside what the customers do: the gap an air consolidation lives on (E4). */}
+            {data.byChargeableWeight && (
+              <p className="m-0 px-4 pb-2 text-[13px] tabular-nums text-slate-700">{mawbGapText(mawbGap(masterJob, counted.map((h) => h.freightTon)), bolWord)}</p>
+            )}
             <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full border-separate border-spacing-0 print:[zoom:0.6] [print-color-adjust:exact] [&_td:first-child]:!pl-4 [&_th:first-child]:!pl-4 [&_td:last-child]:!pr-4 [&_th:last-child]:!pr-4">
                 <thead>
                   <tr>
                     <ResizableTh sizing={splitSizing} k="shipment" className={HEAD}>Shipment</ResizableTh>
-                    <ResizableTh sizing={splitSizing} k="wm" className={`${HEAD} !text-right`}>W/M</ResizableTh>
+                    <ResizableTh sizing={splitSizing} k="wm" className={`${HEAD} !text-right`}>{weight.head}</ResizableTh>
                     {splitLines.map((l) => (
                       <ResizableTh key={l.id} sizing={splitSizing} k={`line:${l.id}`} className={`${HEAD} !text-right`} title={l.description}>
                         {l.category ? chargeLabel(l.category) : "Cost"}
-                        <span className="block font-normal normal-case text-slate-500">{l.splitMethod === "wm" ? "by W/M" : "per shipment"}</span>
+                        <span className="block font-normal normal-case text-slate-500">{l.splitMethod === "wm" ? weight.by : "per shipment"}</span>
                       </ResizableTh>
                     ))}
                   </tr>
@@ -851,9 +847,9 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       </td>
                       <td className={`${CELL} text-right tabular-nums`}>
                         {h.freightTon > 0 ? (
-                          h.freightTon.toFixed(3)
+                          weight.figure(h.freightTon)
                         ) : (
-                          <Tooltip title="No weight or volume — no share of the lines split by W/M">
+                          <Tooltip title={`No weight or volume — no share of the lines split ${weight.by}`}>
                             <span className="text-amber-600 cursor-help">—</span>
                           </Tooltip>
                         )}
@@ -933,7 +929,7 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                       <span className="mr-3 font-normal text-slate-500">
                         {counted.length} shipment{counted.length === 1 ? "" : "s"}
                       </span>
-                      {totalWm.toFixed(3)}
+                      {weight.figure(totalWm)}
                     </td>
                     {splitLines.map((l) => {
                       const shown = shownTotal(l);
@@ -950,15 +946,15 @@ export function MasterJobCostsTab({ masterJob }: Props) {
                               {eurText(eurTotal([[currency ?? "", total]], rates))}
                             </span>
                           )}
-                          {/* What one W/M costs on a line split by W/M, over the shipments in its split. */}
+                          {/* What one W/M (one chargeable kg) costs on a line split by it, over the shipments in its split. */}
                           {total != null && byWm && lineWm > 0 && carriedOfLine(l).length === 0 && !(split.billedKept ?? []).length && (
                             <span className="block text-[11px] font-normal text-slate-500">
-                              ({currency} {money(total / lineWm)} W/M)
+                              ({currency} {money(weight.unitPrice(total, lineWm))} {weight.priceUnit})
                             </span>
                           )}
                           {inLine.length < counted.length && (
                             <span className="block text-[11px] font-normal text-slate-500">
-                              {inLine.length} of {counted.length} shipments{byWm ? ` · ${lineWm.toFixed(3)} W/M` : ""}
+                              {inLine.length} of {counted.length} shipments{byWm ? ` · ${weight.withUnit(lineWm)}` : ""}
                             </span>
                           )}
                         </td>

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { missingWm, splitAddsToOwnPart, splitLines, splitPosts, type MasterInvoiceRow } from "./masterInvoice";
+import type { interfaces } from "@/lib/api/client";
+import { splitWeightWords } from "@/lib/splitWeight";
+import { missingWm, ontoNotes, ontoOptions, splitLines, splitMethodOptions, waitsForSplit, withOwnCost, type MasterInvoiceRow } from "./masterInvoice";
 
 const rows: MasterInvoiceRow[] = [
   { shipmentId: "a", jobNumber: "CZ1", freightTon: 2.5 },
@@ -34,38 +36,75 @@ describe("missingWm", () => {
   });
 });
 
-describe("splitPosts", () => {
-  const had = { realAmount: "10.00", realCurrency: "EUR", invoiceNumber: "OLD" };
-  const line = { shipmentId: "a", amount: "50.00", existing: null, beside: false, billed: false };
-  const posts = (over: Partial<Parameters<typeof splitPosts>[0]>, ...replaced: string[]) => splitPosts({ ...line, ...over }, new Set(replaced));
-
-  it("counts a shipment with no cost, and one whose cost is another invoice's, billed or not", () => {
-    expect(posts({})).toBe(true);
-    expect(posts({ existing: had, beside: true })).toBe(true);
-    expect(posts({ existing: had, beside: true, billed: true })).toBe(true);
-    expect(posts({ amount: null })).toBe(false);
-  });
-
-  it("counts one keeping its cost only once it is replaced, never a billed one", () => {
-    expect(posts({ existing: had })).toBe(false);
-    expect(posts({ existing: had }, "a")).toBe(true);
-    expect(posts({ existing: had, billed: true }, "a")).toBe(false);
+describe("splitMethodOptions", () => {
+  it("names what an air master job is split by", () => {
+    expect(splitMethodOptions(splitWeightWords(false)).map((o) => o.label)).toEqual(["By W/M (freight tons)", "Per shipment (equal parts)"]);
+    expect(splitMethodOptions(splitWeightWords(true)).map((o) => o.label)).toEqual(["By chargeable weight", "Per shipment (equal parts)"]);
   });
 });
 
-describe("splitAddsToOwnPart", () => {
-  const own = { realAmount: "50.00", realCurrency: "EUR", invoiceNumber: "INV-1" };
-  const line = (shipmentId: string, over = {}) => ({ shipmentId, amount: "50.00", existing: null, beside: false, billed: false, ...over });
+const line = (id: string, over: Partial<interfaces.MasterJobInvoiceLine> = {}): interfaces.MasterJobInvoiceLine => ({
+  id, description: "", vendor: "MSC", est: "1000.00", estCurrency: "EUR", real: null, realCurrency: "EUR", splitMethod: "wm", inSplit: true, excludedShipmentIds: [], ...over,
+});
+const part = (shipmentId: string, amount: string | null, over: Partial<interfaces.MasterJobInvoicePart> = {}): interfaces.MasterJobInvoicePart => ({
+  shipmentId, amount, billed: false, byTrucking: false, own: [], ...over,
+});
 
-  it("is true when the invoice's part stays on one shipment and another gets a new one", () => {
-    expect(splitAddsToOwnPart([line("a", { existing: own }), line("b")], new Set())).toBe(true);
-    expect(splitAddsToOwnPart([line("a", { existing: own, billed: true }), line("b")], new Set(["a"]))).toBe(true);
+describe("the lines an invoice for the whole master job may go onto", () => {
+  it("are told apart by what they say and cost, with a new line last", () => {
+    expect(ontoOptions([line("a"), line("b", { description: "THC part", real: "480.00", est: null }), line("c", { vendor: "", est: null })])).toEqual([
+      { value: "a", label: "MSC · estimate 1,000.00 EUR" },
+      { value: "b", label: "THC part · real cost 480.00 EUR, no invoice number" },
+      { value: "c", label: "Line without a description · no amount yet" },
+      { value: "", label: "A new line" },
+    ]);
+  });
+});
+
+describe("what is said before an invoice goes onto a master job's line", () => {
+  const notes = (over: Partial<Parameters<typeof ontoNotes>[0]> = {}, asked: Partial<Parameters<typeof ontoNotes>[1]> = {}) =>
+    ontoNotes(
+      { lines: [line("a")], ontoLineId: "a", choose: false, parts: [part("s1", "600.00"), part("s2", "600.00")], ...over },
+      { total: 1200, currency: "EUR", splitMethod: "wm", excluded: new Set(), words: splitWeightWords(false), jobOf: (id) => id.toUpperCase(), ...asked },
+    );
+
+  it("is nothing when it goes onto its estimate and out to the shipments, or while the line is to be chosen", () => {
+    expect(notes()).toEqual([]);
+    expect(notes({ lines: [], ontoLineId: null })).toEqual([]);
+    expect(notes({ choose: true, ontoLineId: null, lines: [line("a", { real: "5.00" })] })).toEqual([]);
   });
 
-  it("is false once the part is replaced, when nothing is added, or when what stays is another cost", () => {
-    expect(splitAddsToOwnPart([line("a", { existing: own }), line("b")], new Set(["a"]))).toBe(false);
-    expect(splitAddsToOwnPart([line("a", { existing: own }), line("b", { existing: own })], new Set(["b"]))).toBe(false);
-    expect(splitAddsToOwnPart([line("a", { existing: { ...own, invoiceNumber: "" } }), line("b")], new Set())).toBe(false);
-    expect(splitAddsToOwnPart([line("a", { existing: own, beside: true }), line("b")], new Set())).toBe(false);
+  it("is that a real cost typed there is replaced, and that the line is split another way", () => {
+    expect(notes({ lines: [line("a", { real: "1180.00", splitMethod: "shipment", excludedShipmentIds: ["s2"] })] })).toEqual([
+      expect.stringContaining("1,180.00 EUR, typed without an invoice number, is replaced"),
+      "The line was split per shipment: it is split by W/M from now on.",
+      expect.stringMatching(/^S2 was taken out .* it gets a part again\.$/),
+    ]);
+    // Left out here too: nothing changes.
+    expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })] }, { excluded: new Set(["s2"]) })).toEqual([]);
+  });
+
+  it("is another estimate of the charge that keeps counting", () => {
+    expect(notes({ lines: [line("a"), line("b", { est: "400.00" }), line("typed", { real: "5.00" })] })).toEqual([expect.stringMatching(/^Another estimate of this charge stays .*\(400\.00 EUR\) and counts/)]);
+    expect(notes({ lines: [line("a"), line("b")], ontoLineId: null })).toEqual([expect.stringMatching(/^2 other estimates of this charge stay/)]);
+  });
+
+  it("is what reaches no shipment, or is over the invoice", () => {
+    expect(notes({ parts: [part("s1", "600.00"), part("s2", null, { byTrucking: true })] })).toEqual([expect.stringMatching(/^600\.00 EUR of it goes to no shipment/)]);
+    expect(notes({ parts: [part("s1", "1250.00", { billed: true }), part("s2", null)] })).toEqual([expect.stringMatching(/^The shipments come to 50\.00 EUR more/)]);
+    expect(notes({ lines: [line("a", { inSplit: false })], parts: [part("s1", null), part("s2", null)] })).toEqual([expect.stringMatching(/^The line is out of the split/)]);
+  });
+});
+
+describe("the shipments' parts of it", () => {
+  const own = [{ realAmount: "300.00", realCurrency: "EUR", invoiceNumber: "" }];
+
+  it("stand beside a real cost of the shipment's own, unless it gets no new part", () => {
+    expect(withOwnCost([part("s1", "1.00", { own }), part("s2", "1.00"), part("s3", null, { own }), part("s4", "1.00", { own, billed: true })])).toEqual(["s1"]);
+  });
+
+  it("wait for the split while one is not billed", () => {
+    expect(waitsForSplit([part("s1", "1.00", { billed: true }), part("s2", "1.00")])).toBe(true);
+    expect(waitsForSplit([part("s1", "1.00", { billed: true }), part("s2", null)])).toBe(false);
   });
 });

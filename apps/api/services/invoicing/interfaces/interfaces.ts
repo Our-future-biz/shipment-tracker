@@ -48,6 +48,11 @@ export interface InvoiceCostItem extends InvoiceElsewhere {
    * paid, so it can still be put right on the job (mock council M1; lib/billedLock). Set by the job's costs read only.
    */
   lateRealCostOpen?: boolean;
+  /**
+   * A quote's estimate whose charge has come at its real cost from the master job (sourceMasterJobRef): it stays to be
+   * seen and no longer counts (lib/jobCostTotals replacedEstimates). Set by the job's costs read only.
+   */
+  replacedByMasterJob?: boolean;
   sortOrder: number;
   /** The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then. */
   sourceTruckingRef: string | null;
@@ -257,41 +262,11 @@ export interface CostSplitLine {
   weight: number;
 }
 
-/** A shipment's real cost that a split would replace. */
+/** A real cost a shipment has already under a charge. */
 export interface CostSplitExisting {
   realAmount: string;
   realCurrency: string;
   invoiceNumber: string;
-}
-
-/** One vendor invoice to split over shipments by weight (e.g. a master job's freight tons). */
-export interface CostSplitInput {
-  /** the charge code the parts are posted under */
-  category: string;
-  /** the invoice total, a decimal string ("1250.50") */
-  total: string;
-  currency: string;
-  invoiceNumber: string;
-  /** who issued the invoice, recorded on each part; left as it is when not given */
-  vendor?: string;
-  lines: CostSplitLine[];
-  /** shipments whose real cost of the code is replaced; the others keep theirs */
-  overwriteShipmentIds?: string[];
-  /** only answer the split, write nothing */
-  dryRun?: boolean;
-  /** the supplier picked from the Customer Database: every part links it, and is booked Received (Accounts Payable D6, D13) */
-  supplierCustomerId?: string;
-  /** refuse the post without a supplier picked (Document Reading's new invoices) */
-  requireSupplier?: boolean;
-  /** as read from the document as a whole (yyyy-mm-dd; a decimal string), kept on its Accounts Payable record */
-  issueDate?: string;
-  dueDate?: string;
-  /** the document's total without VAT, its VAT and its total with VAT: the jobs bear `total`, the supplier is paid totalGross */
-  totalNet?: string;
-  vatAmount?: string;
-  totalGross?: string;
-  /** post it although this supplier's invoice of the number is booked already outside the split's own lines */
-  allowRepeat?: boolean;
 }
 
 /** One line of an invoice read line by line. */
@@ -357,28 +332,6 @@ export interface InvoiceLinesRow {
   /** the real cost goes onto the shipment's estimate of the charge (one with no real cost or invoice yet), not a new row */
   ontoEstimate: boolean;
   /** the same supplier's invoice of this number is booked already on other jobs, on a Master Job or under another charge: posting it needs allowRepeat */
-  bookedElsewhere: boolean;
-}
-
-/** A shipment's part of a split cost. */
-export interface CostSplitResultLine {
-  shipmentId: string;
-  /** its part ("33.34"); null for a shipment of weight 0, which gets nothing */
-  amount: string | null;
-  /** the real cost the shipment already has under the code */
-  existing: CostSplitExisting | null;
-  /** `existing` is another invoice's cost: it stays and the part comes as a new line beside it, unless it is replaced */
-  beside: boolean;
-  /** its other real costs under the code (read line by line, a master job's share, a second line): they stay, a part is added beside them */
-  others: CostSplitExisting[];
-  /** the part was posted to the shipment */
-  written: boolean;
-  /** the shipment is billed: a real cost it has stays, Replace or not (lib/billedLock) */
-  billed: boolean;
-  /**
-   * this supplier's invoice of the number is booked already outside the split's own lines - on another job, on a Master
-   * Job, under another charge, or read line by line: posting it needs allowRepeat (the same answer on every line)
-   */
   bookedElsewhere: boolean;
 }
 
@@ -979,7 +932,7 @@ export interface MasterJobCostItem extends InvoiceElsewhere {
   realCurrency: string;
   invoiceNumber: string;
   received: boolean;
-  /** "wm": by each shipment's freight tons; "shipment": the same part for each */
+  /** "wm": by each shipment's freight tons (an air master job's by chargeable weight); "shipment": the same part for each */
   splitMethod: MasterJobSplitMethod;
   /** Whether the line is shared out: without it the cost stays on the master job and no shipment carries a part */
   inSplit: boolean;
@@ -996,7 +949,7 @@ export interface MasterJobCostItem extends InvoiceElsewhere {
 export interface MasterJobHouseItem {
   shipmentId: string;
   jobNumber: string;
-  /** W/M: the greater of tons and cbm (cargo dimensions, else the typed totals) */
+  /** W/M: the greater of tons and cbm (cargo dimensions, else the typed totals); byChargeableWeight: the chargeable weight, in tonnes */
   freightTon: number;
   /** Cancelled Shipment: it is listed, but gets no part of the costs */
   cancelled?: boolean;
@@ -1093,6 +1046,8 @@ export interface MasterJobStillCarried {
 export interface MasterJobCostsView {
   lines: MasterJobCostItem[];
   houses: MasterJobHouseItem[];
+  /** An air master job: its shipments share a cost by their chargeable weight, not by W/M */
+  byChargeableWeight: boolean;
   /** What each shipment gets when the split is processed; `split` says whether they carry it yet */
   shares: MasterJobShareItem[];
   split: MasterJobSplitState;
@@ -1117,6 +1072,109 @@ export interface MasterJobCostInput {
   splitMethod?: MasterJobSplitMethod;
   inSplit?: boolean;
   sortOrder?: number;
+}
+
+/**
+ * A supplier's invoice read for a whole master job: its real cost goes onto the master job's own cost line of the charge,
+ * and reaches the shipments as any other cost of it does, once the split is processed.
+ */
+export interface MasterJobInvoiceInput {
+  /** The charge code of the line */
+  category: string & MaxLen<200>;
+  /** What the jobs bear: the invoice's total without VAT, a decimal string above 0 */
+  total: string & MaxLen<20>;
+  currency: string & MaxLen<10>;
+  invoiceNumber: string & MaxLen<100>;
+  vendor?: string & MaxLen<200>;
+  /** How the line is shared out: by W/M (an air master job's by chargeable weight), or equally */
+  splitMethod: InvoiceLinesSplitMethod;
+  /** The shipments left out of the line's split */
+  excludedShipmentIds?: (string & MaxLen<64>)[] & MaxLen<500>;
+  /** The line it goes onto, "" for a new one; left out: the charge's line still waiting for its real cost, else a new one */
+  ontoLineId?: string & MaxLen<64>;
+  /** The supplier picked from the Customer Database: the invoice is linked to it on Accounts Payable */
+  supplierCustomerId?: string & MaxLen<64>;
+  /** Refuse the post without a supplier picked */
+  requireSupplier?: boolean;
+  /** As read from the document as a whole (yyyy-mm-dd; decimal strings), kept on its Accounts Payable record */
+  issueDate?: string & MaxLen<20>;
+  dueDate?: string & MaxLen<20>;
+  totalNet?: string & MaxLen<20>;
+  vatAmount?: string & MaxLen<20>;
+  totalGross?: string & MaxLen<20>;
+  /** Post it although this supplier's invoice of the number is booked already */
+  allowRepeat?: boolean;
+  /** Only answer what it comes to, write nothing */
+  dryRun?: boolean;
+}
+
+/** A line of the master job the invoice may go onto: of its charge, with no invoice on it yet. */
+export interface MasterJobInvoiceLine {
+  id: string;
+  description: string;
+  vendor: string;
+  /** What the line comes to, estimated and real; null for none */
+  est: string | null;
+  estCurrency: string;
+  real: string | null;
+  realCurrency: string;
+  splitMethod: InvoiceLinesSplitMethod;
+  /** False: its cost stays on the master job, no shipment carries a part */
+  inSplit: boolean;
+  excludedShipmentIds: string[];
+}
+
+/** What a shipment gets of the invoice once the split is processed. */
+export interface MasterJobInvoicePart {
+  shipmentId: string;
+  /** Its part, a billed one's as it carries it; null for none */
+  amount: string | null;
+  /** On an issued invoice not credited: it keeps the costs it was billed with */
+  billed: boolean;
+  /** Trucking keeps the shipment's cost of the charge, so it gets no part */
+  byTrucking: boolean;
+  /** Real costs of the same charge the shipment has of its own: they stay, and count beside its part */
+  own: CostSplitExisting[];
+}
+
+export interface MasterJobInvoiceResult {
+  /** The lines it may go onto */
+  lines: MasterJobInvoiceLine[];
+  /** The one it goes (went) onto; null for a new line, or while `choose` */
+  ontoLineId: string | null;
+  /** A real cost of the charge was typed without an invoice number and may be this invoice's: ontoLineId has to be given */
+  choose: boolean;
+  /** This invoice is on the master job already under the charge */
+  repeated: boolean;
+  /** This supplier's invoice of the number is booked already elsewhere: on a job, another master job or another charge */
+  bookedElsewhere: boolean;
+  parts: MasterJobInvoicePart[];
+  /** Its record on Accounts Payable; null for a dry run */
+  supplierInvoiceId: string | null;
+}
+
+/** One side of a cost that may be counted twice: an amount of the shipment's Costs Breakdown. */
+export interface CountedTwiceAmount {
+  amount: string;
+  currency: string;
+  /** Still the estimate: no real cost has come on it */
+  estimate: boolean;
+  vendor: string;
+  invoiceNumber: string;
+}
+
+/** A shipment that may carry one cost twice: its part of the master job's cost, and a real cost of its own for the same charge. */
+export interface CountedTwiceItem {
+  masterJobId: string;
+  /** "" for a master job deleted since */
+  mczNumber: string;
+  shipmentId: string;
+  jobNumber: string;
+  category: string;
+  shares: CountedTwiceAmount[];
+  own: CountedTwiceAmount[];
+  /** The shipment is billed: its buying costs are locked until its invoice is credited */
+  billed: boolean;
 }
 
 export interface MasterJobCostAdd extends MasterJobCostInput {

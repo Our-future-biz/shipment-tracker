@@ -4,7 +4,7 @@
 // on the server, from the shipment as stored and the company's users, so who is tagged is never
 // what a browser says. Pure; comment.service posts it.
 
-import { cargoNum, dimensionVolumePerPiece, type PieceSizes } from "../../../lib/cargoVolume";
+import { cargoNum, chargeableKg, dimensionVolumePerPiece, type PieceSizes } from "../../../lib/cargoVolume";
 import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 import { freightKindOf } from "./trackingEvents";
 
@@ -198,12 +198,9 @@ export function chargeKindOf(freightMode: string | null | undefined, loadType: s
   return fullLoad && (mode === "sea freight" || mode === "rail freight") ? "container" : "wm";
 }
 
-/** The air divisor: 6000 cm³ to the kg, as Sales quotes and the web's lib/chargeBasis use. */
-const AIR_DIVISOR = 6000;
-
 // The charged figure of `f`: the chargeable weight (kg, 0.1) or W/M (0.001).
 const chargedFigure = (f: CargoFigures, kind: "air" | "wm") =>
-  kind === "air" ? round(Math.max(f.weightKg, (f.volumeCbm * 1_000_000) / AIR_DIVISOR), 1) : round(Math.max(f.weightKg / 1000, f.volumeCbm), 3);
+  kind === "air" ? chargeableKg(f.weightKg, f.volumeCbm) : round(Math.max(f.weightKg / 1000, f.volumeCbm), 3);
 
 const both = (a: number, b: number) => a > 0 && b > 0;
 const KEYS = ["colli", "weightKg", "volumeCbm"] as const;

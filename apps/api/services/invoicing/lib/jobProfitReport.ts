@@ -13,7 +13,7 @@
 // needs none).
 
 import { isDeliveryDated, qtyOrOne } from "./invoiceCalc";
-import { countedCost, realCounts } from "./jobCostTotals";
+import { countedCost, countingRows, realCounts } from "./jobCostTotals";
 import { CANCELLED_STATUS } from "./supplierCosts";
 import { compareJobNumbers } from "../../../lib/jobNumber";
 import type { JobProfitRow } from "../interfaces/interfaces";
@@ -44,6 +44,9 @@ export interface ReportBuyRow {
   realQty: string | null;
   realAmount: string | null;
   realCurrency: string;
+  category?: string;
+  sourceQuoteNumber?: string;
+  sourceMasterJobRef?: string | null;
 }
 
 export interface ReportSellRow {
@@ -128,7 +131,7 @@ export function buildJobProfit(
 
     const cancelled = s.status.trim() === CANCELLED_STATUS;
     let costCzk = 0;
-    for (const b of buyBy.get(s.id) ?? []) {
+    for (const b of countingRows(buyBy.get(s.id) ?? [])) {
       if (cancelled && !realCounts(b)) continue;
       const { amount, currency } = countedCost(b);
       costCzk += toCzk(amount, currency);

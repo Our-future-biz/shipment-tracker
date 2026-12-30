@@ -172,7 +172,6 @@ const live = () => rows.filter((r) => !r.deletedAt);
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const SHIP_A = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
-const SHIP_B = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
 const INV = "5d0c7a1e-3b2f-4e6d-9a8c-1f2e3d4c5b6a";
 const actor = { companyID: COMPANY, userID: "u-clerk" };
 // What each ask was given, as it was then (the stand-in's rows are changed in place by the write after it).
@@ -332,28 +331,6 @@ describe("upsertCost (a cost posted by charge code) and the second invoice for a
     ap.beforeLineChange.mockRejectedValueOnce(Object.assign(new Error("paid"), { code: "failed_precondition" }));
     await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "970.00", invoiceNumber: "F-1" })).rejects.toMatchObject({ code: "failed_precondition" });
     expect(live()).toEqual([expect.objectContaining({ realAmount: "960.00" })]);
-  });
-
-  it("replaces the line's invoice when asked to (a split's Replace)", async () => {
-    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "950.00", realCurrency: "EUR", invoiceNumber: "F-1" });
-    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "40.00", invoiceNumber: "F-2" }, "u-clerk", { replace: true });
-    expect(live().map((r) => [r.invoiceNumber, r.realAmount])).toEqual([["F-2", "40.00"]]);
-    expect(lastAsked()).toEqual({ actor, line: expect.objectContaining({ invoiceNumber: "F-1" }), changes: expect.objectContaining({ invoiceNumber: "F-2" }) });
-  });
-
-  it("a split over shipments replaces only where Replace is asked for, else comes as a new line", async () => {
-    await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "10.00", realCurrency: "EUR", invoiceNumber: "OLD" });
-    await invoicingService.upsertCost(SHIP_B, COMPANY, "ocean_freight", { realAmount: "20.00", realCurrency: "EUR", invoiceNumber: "OLD" });
-    await invoicingService.splitCost(
-      COMPANY,
-      { category: "ocean_freight", total: "100.00", currency: "EUR", invoiceNumber: "NEW", lines: [{ shipmentId: SHIP_A, weight: 1 }, { shipmentId: SHIP_B, weight: 1 }], overwriteShipmentIds: [SHIP_A] },
-      "u-clerk",
-    );
-    expect(live().map((r) => [r.shipmentId, r.invoiceNumber, r.realAmount])).toEqual([
-      [SHIP_A, "NEW", "50.00"],
-      [SHIP_B, "OLD", "20.00"],
-      [SHIP_B, "NEW", "50.00"],
-    ]);
   });
 
   // Posted again - a corrected amount, or the same document read a second time - an invoice goes onto the line it

@@ -8,6 +8,7 @@ import type { ExpectedGroupRow, ReceivedTotalsRow, SupplierCostRow } from "../li
 import { invoiceNumberKey, isSameDocument, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
 import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
 import { importQuoteLock, replacedByLaterCopy } from "./quoteCopyLock.repository";
+import { NOT_REPLACED } from "./replacedEstimate";
 import { truckingLinesLock } from "./truckingLines.repository";
 import type { EstimateCopyRow } from "../utils/estimateCopy.utils";
 
@@ -104,7 +105,7 @@ const estAmountOf = sql`round(${t.estAmount} * coalesce(${t.estQty}, 1), 2)`;
 // A line not received yet is expected at its real cost once typed, else its estimate, each in its own currency.
 const expectedAmountOf = sql`CASE WHEN ${t.realAmount} IS NOT NULL THEN ${realAmountOf} ELSE ${estAmountOf} END`;
 const expectedCurrencyOf = sql<string>`CASE WHEN ${t.realAmount} IS NOT NULL THEN ${t.realCurrency} ELSE ${t.estCurrency} END`;
-const expectedOf = (companyId: string, supplierId: string) => and(openOf(companyId, supplierId), eq(t.received, false), sql`${expectedAmountOf} <> 0`);
+const expectedOf = (companyId: string, supplierId: string) => and(openOf(companyId, supplierId), eq(t.received, false), sql`${expectedAmountOf} <> 0`, NOT_REPLACED);
 
 // The supplier invoice a line is on, which tells its due day as Accounts Payable has it (lib/supplierInvoices dueDayOf):
 // its own, else the day it was received (Prague) + the supplier's payment days; a credit note is never due.

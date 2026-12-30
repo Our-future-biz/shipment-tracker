@@ -191,7 +191,7 @@ describe("a master job's invoice", () => {
     expect(placed([shared([{ shipmentId: OTHER, weight: 1 }])], "wm")).toEqual({ problem: expect.stringContaining("not on this master job") });
     expect(placed([shared([{ shipmentId: A, weight: 1 }, { shipmentId: A, weight: 1 }])], "wm")).toEqual({ problem: expect.stringContaining("twice") });
     const noWm = onMasterJob([shared([{ shipmentId: A, weight: 1 }])], [{ ...houses[0]!, freightTon: 0 }], "wm");
-    expect(noWm).toEqual({ problem: expect.stringContaining("W/M") });
+    expect(noWm).toEqual({ problem: expect.stringContaining("weight or volume") });
   });
 });
 

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { splitAmount, splitCents } from "../lib/costSplit";
+import { splitCents } from "../lib/costSplit";
+
+/** The split in cents, read as amounts. */
+const splitAmount = (total: string, weights: number[]) => splitCents(Math.round(Number(total) * 100), weights).map((c) => (c / 100).toFixed(2));
 
 const sum = (parts: string[]) => parts.reduce((a, p) => a + Math.round(Number(p) * 100), 0);
 
-describe("splitAmount", () => {
+describe("splitCents", () => {
   it("splits 100.00 three ways to the cent: the cent left over goes to the first part", () => {
     expect(splitAmount("100.00", [1, 1, 1])).toEqual(["33.34", "33.33", "33.33"]);
   });

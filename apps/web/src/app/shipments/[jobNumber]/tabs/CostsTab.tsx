@@ -41,7 +41,7 @@ import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
-import { clearsHandEstimate, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
+import { clearsHandEstimate, estimateReplaced, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
 import { LoadFailed } from "@/components/LoadFailed";
 import { useCostsData } from "./useCostsData";
 import { useConsignments, useTripRefs } from "@/hooks/useTruckingConsignments";
@@ -788,7 +788,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const already = new Set(sellRows.map((r) => r.sourceBuyId).filter(Boolean));
     const quotePricedIds = new Set(pricedByQuote(data?.costs ?? [], data?.sellingCosts ?? []).map((c) => c.id));
     // A master job's demurrage reaches selling through its split: a manager may have approved taking it off.
-    const copyable = buyRows.filter((r) => !already.has(r.id) && !truckingRefs.has(r.id) && !(masterJobRows.has(r.id) && r.category === "container_demurrage") && (r.category || num(r.estAmount)));
+    const copyable = buyRows.filter((r) => !already.has(r.id) && !estimateReplaced(r) && !truckingRefs.has(r.id) && !(masterJobRows.has(r.id) && r.category === "container_demurrage") && (r.category || num(r.estAmount)));
     const rows = copyable.filter((r) => !quotePricedIds.has(r.id));
     const left = leftToQuote(copyable.length - rows.length);
     if (!rows.length) {
@@ -1031,6 +1031,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 }
                 const locked = buyLocked(r);
                 const fromQuote = quoteRefs.get(r.id);
+                const replaced = estimateReplaced(r);
                 // the quote's fields look like text and do not open, whatever the rest of the row does
                 const fixed = lockedField(locked || !!fromQuote);
                 // the Estimated cells: the quote's on its lines, and nobody's on a line added by hand -
@@ -1090,6 +1091,12 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       aria-label="Description"
                       onLeave={(field, base) => (field.value === base ? undefined : saveText(saveBuy({ ...r, description: base }, { description: field.value })))}
                     />
+                    {/* A quote's estimate the master job has brought at its real cost stays to be seen (Council Outlay 17, D3). */}
+                    {replaced && (
+                      <span className="block px-[11px] pb-1 text-[11px] leading-4 text-slate-500" title="The master job's split has brought the real cost of this charge. The quote's estimate stays here to compare with and is left out of the cost and the profit.">
+                        Not counted: the real cost came with the master job
+                      </span>
+                    )}
                   </td>
                   <td className={CELL}>
                     <VendorCell row={r} locked={realLocked} paid={invoicePaid} className={real} onSave={(change, onFailed) => void saveBuy(r, change).catch(onFailed)} />
@@ -1213,7 +1220,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     </span>
                     {r.supplierInvoiceId && <ApInvoiceLink id={r.supplierInvoiceId} />}
                   </td>
-                  <td className={`${CELL} text-right text-[13px] font-semibold tabular-nums text-slate-900 ${STICKY_TOTAL}`}>{buyRowTotal(r)}</td>
+                  <td className={`${CELL} text-right text-[13px] font-semibold tabular-nums ${replaced ? "text-slate-400 line-through" : "text-slate-900"} ${STICKY_TOTAL}`}>{buyRowTotal(r)}</td>
                   <td className={`${CELL} text-center whitespace-nowrap ${STICKY_BTNS}`}>
                     <Tooltip title="Duplicate row">
                       <button

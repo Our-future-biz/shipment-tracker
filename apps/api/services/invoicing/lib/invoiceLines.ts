@@ -40,7 +40,7 @@ export interface InvoiceHouse {
   /** may hold more than one number ("A1, B2") */
   houseBolNumber: string;
   cancelled: boolean;
-  /** W/M */
+  /** W/M; on an air master job the chargeable weight, in tonnes */
   freightTon: number;
 }
 
@@ -84,7 +84,7 @@ export function invoiceLineProblem(line: InvoicePostLine): string | null {
  * job. A line placed by its B/L must name that shipment's House B/L; one a person sent to a shipment
  * only has to stay within the master job. A cancelled shipment still takes its costs (owner's decision,
  * 23 Dec 2026: the page warns, nothing is refused). A shared line is weighed here, by the master job's own
- * W/M or equally, whatever weights the browser sent.
+ * W/M (an air one's chargeable weight) or equally, whatever weights the browser sent.
  */
 export function onMasterJob(
   lines: readonly InvoicePostLine[],
@@ -124,7 +124,7 @@ export function onMasterJob(
       if (typeof house === "string") return { problem: house };
       weighed.push({ shipmentId: s.shipmentId, weight: splitMethod === "wm" ? Math.max(house.freightTon, 0) : 1 });
     }
-    if (!weighed.some((s) => s.weight > 0)) return { problem: `${label}: none of the shipments it is split over has a W/M` };
+    if (!weighed.some((s) => s.weight > 0)) return { problem: `${label}: none of the shipments it is split over has a weight or volume` };
     placed.push({ ...line, split: weighed });
   }
   return { lines: placed };

@@ -28,7 +28,7 @@ describe("where the shipments stand against the split", () => {
     const why = (none: boolean) => unevenSplit({ onNobody: [amount()] }, () => "Other", () => none)[0]!.why;
     expect(why(false)).toMatch(/is billed and keeps the part it has.*credit an invoice/);
     expect(why(true)).not.toMatch(/billed|credit/);
-    expect(why(true)).toMatch(/cancelled, taken out of its split or without a W\/M\. Link or tick one that can/);
+    expect(why(true)).toMatch(/cancelled, taken out of its split or without a weight or volume\. Link or tick one that can/);
     expect(splitStatus({ written: 2, inSync: true, onNobody: [amount()], over: [] })!.sentence).not.toMatch(/billed/);
   });
 

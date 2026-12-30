@@ -33,11 +33,13 @@ import { ShipmentPicker } from "@/app/sales/quote/[ref]/_components/CopyFromModa
 import { shipmentAttachmentsKey } from "@/hooks/useShipmentAttachments";
 import { masterJobDocumentsKey } from "@/hooks/useMasterJobDocuments";
 import { supplierInvoiceKeys } from "@/hooks/supplierInvoiceKeys";
+import { masterJobCostsKey, refreshAfterMasterJobCosts } from "@/hooks/useProcessMasterJobSplit";
 import { refreshSupplierLinesWritten } from "@/hooks/useSupplierInvoices";
 import { useAskWhileWriting } from "@/hooks/useAskWhileSaving";
 import type { SupplierValue } from "@/components/SupplierPicker";
 import { DOCUMENT_TYPES, MASTER_BILL_TYPE, isReviewedDocumentType, supplierInvoiceType } from "@/lib/documentTypes";
 import { chargeLabel, chargeOptions, toChargeCode } from "@/lib/chargeCodes";
+import { money } from "@/lib/money";
 import { useShipment } from "@/hooks/useShipment";
 import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { useFilePreview } from "@/hooks/useFilePreview";
@@ -167,12 +169,15 @@ import {
 import { BookingOnMasterJobAlert, HouseChoiceCard, SharedMasterBolAlert } from "./MasterJobQuestions";
 import { createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "../_lib/lostAnswer";
 import { customsNotRead, isDetailLabel, partyFilled, shownFromLines, withoutDetails, writeOutcome } from "../_lib/writeOutcome";
-import { missingWm, splitAddsToOwnPart, splitLines, splitPosts, type SplitMethod } from "../_lib/masterInvoice";
+import { missingWm, NEW_LINE, ontoNotes, splitLines, waitsForSplit, type SplitMethod } from "../_lib/masterInvoice";
+import { MasterInvoiceOnto, ProcessSplitButton } from "./MasterInvoiceOnto";
 import { MasterInvoiceShipments, type MasterInvoiceShipment } from "./MasterInvoiceShipments";
 import { InvoiceLinesPreview, InvoiceLinesTable } from "./InvoiceLinesTable";
 import { InvoiceHeaderFields } from "./InvoiceHeaderFields";
 import { anyToSplit, blsOfOthers, creditAmount, creditLines, invoiceDocumentDetails, invoiceLinesInvalid, invoicePostLines, lineAmount, linesIncludeVat, looksLikeCreditNote, matchLine, netProblem, namesBls, type BlShipment, type InvoiceLineDraft } from "../_lib/invoiceLines";
 import { shipmentFreight } from "@/lib/freightTons";
+import { isAirFreight } from "@/lib/chargeBasis";
+import { splitFreight, splitWeightWords } from "@/lib/splitWeight";
 import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { apInvoiceHref } from "@/lib/accountsPayable";
 import { masterJobModeOf } from "@/app/master-jobs/_lib/masterJobWords";
@@ -391,8 +396,10 @@ export function DocumentReadingWorkflow() {
   // The shipments whose tick is not the one they start with: all start ticked but the cancelled ones.
   const [invoiceFlipped, setInvoiceFlipped] = useState<Set<string>>(new Set());
   const [splitMethod, setSplitMethod] = useState<SplitMethod | null>(null);
-  const [splitOverwrite, setSplitOverwrite] = useState<Set<string>>(new Set());
-  const [splitPreview, setSplitPreview] = useState<interfaces.CostSplitResultLine[] | null>(null);
+  // An invoice for the whole master job: the cost line chosen for it (of one charge and number), and the server's answer
+  // to one asking. The answer before stays on screen while it is asked again, but nothing is posted by it.
+  const [ontoChosen, setOntoChosen] = useState<{ of: string; lineId: string } | null>(null);
+  const [masterAnswer, setMasterAnswer] = useState<{ to: MasterAsk; result: interfaces.MasterJobInvoiceResult } | null>(null);
   const [splitError, setSplitError] = useState("");
   const [splitSaving, setSplitSaving] = useState(false);
   // Counts the refused posts: what each shipment gets is asked again after one, as it may have changed.
@@ -400,10 +407,11 @@ export function DocumentReadingWorkflow() {
   // What a post came to; supplierInvoiceId is its Accounts Payable record, docFiled whether the PDF is kept there.
   const [splitDone, setSplitDone] = useState<{
     written: string[];
-    kept: string[];
     docs: number;
     supplierInvoiceId: string | null;
     docFiled: boolean;
+    /** Posted onto a cost line of the master job itself; toProcess: its shipments have parts to get by the split */
+    masterJob?: { id: string; what: string; toProcess: boolean };
   } | null>(null);
   // The invoice's charge rows, when it lists them: naming a B/L, it is sorted by them (invoiceLines).
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLineDraft[]>([]);
@@ -678,6 +686,11 @@ export function DocumentReadingWorkflow() {
   // ─── Invoice for a master job ───
   const invoiceToMaster = destination === "invoicing" && invoiceTarget === "masterjob";
   const { shipments: mczShipments } = useShipments({ masterJobMcz: invoiceMcz, enabled: invoiceToMaster && !!invoiceMcz });
+  // The server checks every line against this master job's own shipments, B/Ls and weights.
+  const invoiceMasterJob = masterJobs.find((m) => m.mczNumber === invoiceMcz);
+  const invoiceMasterJobId = invoiceMasterJob?.id ?? mczShipments.find((s) => s.masterJobId)?.masterJobId ?? "";
+  // An air one's costs are shared by chargeable weight, by its mode or, while it has none, its shipments'.
+  const invoiceByWeight = invoiceToMaster && !!invoiceMcz && isAirFreight(masterJobModeOf(invoiceMasterJob ?? {}));
   const invoiceRows = useMemo<MasterInvoiceShipment[]>(
     () =>
       // Without a master job picked there are none: the shipments with no master job are not "its" shipments.
@@ -688,9 +701,9 @@ export function DocumentReadingWorkflow() {
           jobNumber: s.jobNumber || s.id,
           party: s.shipper || s.consignee || "",
           cancelled: s.status === CANCELLED_STATUS,
-          ...shipmentFreight(s),
+          ...splitFreight(shipmentFreight(s), invoiceByWeight),
         })),
-    [mczShipments, invoiceMcz],
+    [mczShipments, invoiceMcz, invoiceByWeight],
   );
   const invoiceTicked = useMemo(
     () => new Set(invoiceRows.filter((r) => r.cancelled === invoiceFlipped.has(r.shipmentId)).map((r) => r.shipmentId)),
@@ -703,27 +716,40 @@ export function DocumentReadingWorkflow() {
   const invoiceNetProblem = netProblem(invoiceData.total_net, invoiceData.total_amount, creditNote);
   // As read, or as the user chose it: "" while there is none to post.
   const invoiceCurrency = readCurrency(invoiceData.currency);
-  // The split as the server will post it; asked as a dry run while the user reviews. Booked on Accounts
-  // Payable like an invoice posted line by line: for the supplier picked (D13), with what was read of the
-  // document as a whole (D6; its currency is the split's own). A split is never a credit note.
-  const splitRequest = useMemo((): controllers.SplitCostRequest | null => {
-    if (invoiceNetProblem || !(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && invoiceTicked.size > 0)) return null;
+  // An invoice for the whole master job (Council Outlay 17, R1): its real cost goes onto the master job's own cost line,
+  // booked on Accounts Payable for the supplier picked (D13) with what was read of the document as a whole (D6), and the
+  // shipments get their parts with "Process the split". A cancelled one gets none, so it isn't among them. Asked as a dry
+  // run while the user reviews.
+  const masterTicked = useMemo(() => new Set(invoiceRows.filter((r) => !r.cancelled && invoiceTicked.has(r.shipmentId)).map((r) => r.shipmentId)), [invoiceRows, invoiceTicked]);
+  const masterMissingWm = splitMethod ? missingWm(invoiceRows, masterTicked, splitMethod) : [];
+  const ontoOf = JSON.stringify([invoiceMasterJobId, invoiceCategory, invoiceData.invoice_number?.trim()]);
+  const ontoLineId = ontoChosen?.of === ontoOf ? ontoChosen.lineId : undefined;
+  const masterAsk = useMemo((): MasterAsk | null => {
+    if (invoiceNetProblem || !invoiceMasterJobId || !(splitMethod && invoiceCategory && invoiceTotal > 0 && invoiceCurrency && invoiceData.invoice_number?.trim() && masterTicked.size > 0)) return null;
     const read = invoiceDocumentDetails(
       { invoice_date: invoiceData.invoice_date, due_date: invoiceData.due_date, total_amount: invoiceData.total_amount, total_net: invoiceData.total_net },
       false,
     );
     return {
-      ...read,
-      category: invoiceCategory,
-      total: invoiceTotal.toFixed(2),
-      currency: invoiceCurrency,
-      invoiceNumber: invoiceData.invoice_number.trim(),
-      vendor: invoiceData.vendor?.trim() || undefined,
-      lines: splitLines(invoiceRows, invoiceTicked, splitMethod),
-      ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
+      masterJobId: invoiceMasterJobId,
+      invoice: {
+        ...read,
+        category: invoiceCategory,
+        total: invoiceTotal.toFixed(2),
+        currency: invoiceCurrency,
+        invoiceNumber: invoiceData.invoice_number.trim(),
+        vendor: invoiceData.vendor?.trim() || undefined,
+        splitMethod,
+        excludedShipmentIds: invoiceRows.filter((r) => !r.cancelled && !masterTicked.has(r.shipmentId)).map((r) => r.shipmentId),
+        ...(ontoLineId !== undefined ? { ontoLineId } : {}),
+        ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
+      },
     };
-  }, [splitMethod, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceSupplierId, invoiceRows, invoiceTicked]);
-  const splitReady = !!splitRequest && invoiceMissingWm.length === 0;
+  }, [splitMethod, invoiceMasterJobId, invoiceCategory, invoiceTotal, invoiceCurrency, invoiceData.invoice_number, invoiceData.vendor, invoiceData.invoice_date, invoiceData.due_date, invoiceData.total_amount, invoiceData.total_net, invoiceNetProblem, invoiceSupplierId, invoiceRows, masterTicked, ontoLineId]);
+  const masterReady = !!masterAsk && masterMissingWm.length === 0;
+  const masterResult = masterAnswer?.result ?? null;
+  // The answer on screen is to what is on screen: only then it is posted.
+  const masterAnswered = masterReady && masterAnswer?.to === masterAsk;
   // An invoice whose lines name a B/L goes line by line; W/M or per shipment is only for what can't be placed.
   const invoiceByBl = invoiceToMaster && namesBls(invoiceLines);
   const invoiceToShipment = destination === "invoicing" && !invoiceToMaster;
@@ -741,8 +767,6 @@ export function DocumentReadingWorkflow() {
   );
   // A cancelled shipment still takes its costs (owner's answer 23 Dec): said, never left out.
   const cancelledJobs = useMemo(() => blShipments.filter((s) => s.cancelled), [blShipments]);
-  // The server checks every line against this master job's own shipments, B/Ls and W/M.
-  const invoiceMasterJobId = masterJobs.find((m) => m.mczNumber === invoiceMcz)?.id ?? mczShipments.find((s) => s.masterJobId)?.masterJobId ?? "";
   const lineMatches = useMemo(() => {
     const masterBols = [...new Set(mczShipments.map((s) => s.masterBolNumber ?? "").filter(Boolean))];
     return invoiceLines.map((l) => matchLine(l, blShipments, masterBols));
@@ -775,7 +799,7 @@ export function DocumentReadingWorkflow() {
     if (!invoiceCategory || !invoiceCurrency || !(creditNote ? Number(amount) < 0 : Number(amount) > 0)) return null;
     const line = { category: invoiceCategory, amount, currency: invoiceCurrency, item: invoiceData.description?.trim().slice(0, 300) || undefined };
     if (!invoiceToMaster) return invoiceTargetShipmentId ? { invoiceNumber, vendor, creditNote, lines: [{ ...line, shipmentId: invoiceTargetShipmentId }], ...booking } : null;
-    // A master job's invoice without B/Ls is split by splitRequest.
+    // A master job's invoice without B/Ls goes onto its own cost line (masterAsk).
     if (!creditNote) return null;
     const split = splitMethod ? splitLines(invoiceRows, invoiceTicked, splitMethod) : [];
     return split.some((l) => l.weight > 0) ? { invoiceNumber, vendor, creditNote, lines: [{ ...line, split }], ...onMaster, ...booking } : null;
@@ -787,17 +811,15 @@ export function DocumentReadingWorkflow() {
   const linesRepeated = !!linesPreview?.some((r) => r.repeated);
   // The same supplier's invoice of this number is booked already elsewhere: maybe the same invoice read
   // twice. Like a repeat, it is posted only once the user says so (allowRepeat).
-  const linesBookedElsewhere = !!(postsLines ? linesPreview : splitPreview)?.some((r) => r.bookedElsewhere);
-  // The shipments the split really posts to, once the server has answered; one keeping its cost is not counted.
-  const splitCount = splitPreview?.filter((l) => splitPosts(l, splitOverwrite)).length;
-  // Its part stays on one shipment while another gets one: together they no longer come to the invoice's total.
-  const partStays = !postsLines && !!splitPreview && splitAddsToOwnPart(splitPreview, splitOverwrite);
-  const linesNeedAllow = linesRepeated || linesBookedElsewhere || partStays;
+  const linesBookedElsewhere = postsLines ? !!linesPreview?.some((r) => r.bookedElsewhere) : !!masterResult?.bookedElsewhere;
+  // The same, for one on the master job itself under the charge already.
+  const masterRepeated = !postsLines && !!masterResult?.repeated;
+  const linesNeedAllow = linesRepeated || linesBookedElsewhere || masterRepeated;
   // The "post anyway" is for what it was given for: another number, supplier, charge or shipment is asked again.
   const repeatKey = JSON.stringify([
     invoiceData.invoice_number?.trim(),
     invoiceSupplierId,
-    postsLines ? linesPreview?.map((r) => [r.shipmentId, r.category, r.repeated, r.bookedElsewhere]) : [invoiceCategory, splitPreview?.map((l) => [l.shipmentId, l.bookedElsewhere]), partStays],
+    postsLines ? linesPreview?.map((r) => [r.shipmentId, r.category, r.repeated, r.bookedElsewhere]) : [invoiceMasterJobId, invoiceCategory, masterRepeated, linesBookedElsewhere],
   ]);
   const allowRepeat = linesNeedAllow && allowedRepeat === repeatKey;
   // A document that deducts, read as an invoice: posted only once it is said to be a credit note.
@@ -872,7 +894,9 @@ export function DocumentReadingWorkflow() {
           ? "Booking confirmation"
           : suggestedDocumentType(docFields, docToSave?.name ?? ""));
   const docNumberLabel = documentNumber(docFields).label;
-  const docHint = invoiceToMaster
+  const docHint = invoiceToMaster && !postsLines
+    ? `Saved to each ticked shipment, named after the invoice number. The first copy is kept with it on Accounts Payable. Original file: ${fileName}`
+    : invoiceToMaster
     ? `Saved to each ticked shipment the ${docWord.toLowerCase()} is posted to, named after the invoice number. The first copy is kept with it on Accounts Payable. Original file: ${fileName}`
     : invoiceToShipment
     ? `Saved to ${invoiceShipment?.jobNumber || "the shipment"}'s documents, named after the invoice number, and kept with the ${docWord.toLowerCase()} on Accounts Payable. Original file: ${fileName}`
@@ -909,6 +933,7 @@ export function DocumentReadingWorkflow() {
       return `${masterCreatedJobs.length} shipment${masterCreatedJobs.length !== 1 ? "s" : ""} created`;
     }
     if (creditNote && splitDone) return `Credit note deducted from ${splitDone.written.join(", ")}`;
+    if (splitDone?.masterJob) return `Invoice posted to ${invoiceMcz}'s costs`;
     if (invoiceToMaster && splitDone)
       return `Invoice split over ${splitDone.written.length} shipment${splitDone.written.length !== 1 ? "s" : ""} of ${invoiceMcz}`;
     if (destination === "invoicing") return `Invoice data written to ${committedJobNumber || "shipment"}`;
@@ -951,8 +976,9 @@ export function DocumentReadingWorkflow() {
         ? `${splitDone.written.length > 1 ? "Each has a new buying row" : "It has a new buying row"} with the minus amount.${splitDone.docs > 0 ? ` The credit note is in the documents of ${splitDone.docs} shipment${splitDone.docs !== 1 ? "s" : ""}.` : ""}${payablesNote(splitDone)}`
       : destination === "invoicing" && splitDone
         ? [
+            splitDone.masterJob && splitDone.masterJob.what,
+            splitDone.masterJob?.toProcess && "The shipments get their parts once the split is processed.",
             splitDone.written.length > 0 && `Real cost posted to ${splitDone.written.join(", ")}.`,
-            splitDone.kept.length > 0 && `${splitDone.kept.join(", ")} kept the cost they had.`,
             splitDone.docs > 0 && `The invoice is in the documents of ${splitDone.docs} shipment${splitDone.docs !== 1 ? "s" : ""}.`,
             payablesNote(splitDone).trim(),
           ]
@@ -1098,8 +1124,8 @@ export function DocumentReadingWorkflow() {
     setDocNameEdit(null);
     setDocTypeEdit(null);
     setSavedDocNames([]);
-    setSplitPreview(null);
-    setSplitOverwrite(new Set());
+    setMasterAnswer(null);
+    setOntoChosen(null);
     setSplitDone(null);
     setHouseBolMatch(null);
     setNewJobForHouseBol("");
@@ -1638,24 +1664,27 @@ export function DocumentReadingWorkflow() {
     }
   };
 
-  // While the user reviews a master job's invoice: each ticked shipment's part, and the real
-  // cost it already has under the charge (asked of the server without writing anything).
+  // While the user reviews an invoice for the whole master job: the cost line it goes onto, each shipment's part and the
+  // real cost it already has under the charge (asked of the server without writing anything).
   useEffect(() => {
-    if (step !== "review" || !invoiceToMaster || postsLines || !splitReady || !splitRequest) {
-      setSplitPreview(null);
+    if (step !== "review" || !invoiceToMaster || postsLines || !masterReady || !masterAsk) {
+      setMasterAnswer(null);
       return;
     }
     let cancelled = false;
-    setSplitPreview(null);
     setSplitError("");
     api.invoicing
-      .invoicingSplitCost({ ...splitRequest, dryRun: true })
-      .then(({ lines }) => !cancelled && setSplitPreview(lines))
-      .catch((err) => !cancelled && setSplitError(apiErrorMessage(err)));
+      .invoicingMasterJobInvoicePost(masterAsk.masterJobId, { ...masterAsk.invoice, dryRun: true })
+      .then((result) => !cancelled && setMasterAnswer({ to: masterAsk, result }))
+      .catch((err) => {
+        if (cancelled) return;
+        setMasterAnswer(null);
+        setSplitError(apiErrorMessage(err));
+      });
     return () => {
       cancelled = true;
     };
-  }, [step, invoiceToMaster, postsLines, splitReady, splitRequest, refusedPosts]);
+  }, [step, invoiceToMaster, postsLines, masterReady, masterAsk, refusedPosts]);
 
   // What each shipment gets from the lines (asked of the server without writing anything). Asked before a
   // supplier is picked too (without requireSupplier), so the review shows it; the post itself requires one.
@@ -1709,7 +1738,7 @@ export function DocumentReadingWorkflow() {
         first ??= { shipmentId: id, attachmentId };
       }
       const docFiled = !!supplierInvoiceId && !!first && (await keepWithInvoice(supplierInvoiceId, first));
-      setSplitDone({ written: posted.map(jobOf), kept: [], docs, supplierInvoiceId, docFiled });
+      setSplitDone({ written: posted.map(jobOf), docs, supplierInvoiceId, docFiled });
       setStep("committed");
     } catch (err) {
       toast.error(`Failed to post the ${docWord.toLowerCase()}: ${apiErrorMessage(err)}`);
@@ -1719,44 +1748,49 @@ export function DocumentReadingWorkflow() {
     }
   };
 
-  // ─── Commit: invoice split over a master job ─────────────────────
+  // ─── Commit: invoice for a whole master job ──────────────────────
   const commitMasterInvoice = async () => {
-    if (!splitRequest || !splitReady || splitSaving) return;
+    if (!masterAsk || !masterAnswered || !masterResult || masterResult.choose || splitSaving) return;
     if (docNameMissing) return toast.warning("Enter a file name for the document, or untick saving it.");
     setSplitSaving(true);
     try {
-      // Refused without a supplier, as a post line by line is (D13); the dry run asks without requireSupplier.
-      const { lines, supplierInvoiceId } = await api.invoicing.invoicingSplitCost({
-        ...splitRequest,
-        overwriteShipmentIds: [...splitOverwrite],
+      const { masterJobId, invoice } = masterAsk;
+      // Onto the line the review shows: one changed meanwhile is refused, never another one taken. Refused without a
+      // supplier too, as a post line by line is (D13); the dry run asks without requireSupplier.
+      const { supplierInvoiceId, parts } = await api.invoicing.invoicingMasterJobInvoicePost(masterJobId, {
+        ...invoice,
+        ontoLineId: masterResult.ontoLineId ?? NEW_LINE,
         allowRepeat,
         requireSupplier: true,
       });
-      const jobOf = (id: string) => invoiceRows.find((r) => r.shipmentId === id)?.jobNumber ?? id;
-      const written = lines.filter((l) => l.written);
       // Booked on Accounts Payable as Received (D6), as a post line by line is.
-      refreshSupplierLinesWritten(queryClient, written.map((l) => l.shipmentId));
-      // The invoice goes to the documents of each shipment it was posted to, and the first copy is kept with
-      // its Accounts Payable record (D18).
+      void queryClient.invalidateQueries({ queryKey: masterJobCostsKey(masterJobId) });
+      refreshAfterMasterJobCosts(queryClient);
+      // The invoice goes to the documents of each shipment ticked, and the first copy is kept with its Accounts Payable
+      // record (D18).
       let docs = 0;
       let first: { shipmentId: string; attachmentId: string } | null = null;
-      for (const l of written) {
-        const attachmentId = await saveReadDocument(l.shipmentId, jobOf(l.shipmentId));
+      for (const shipmentId of masterTicked) {
+        const attachmentId = await saveReadDocument(shipmentId, jobOf(shipmentId));
         if (!attachmentId) continue;
         docs += 1;
-        first ??= { shipmentId: l.shipmentId, attachmentId };
+        first ??= { shipmentId, attachmentId };
       }
       const docFiled = !!supplierInvoiceId && !!first && (await keepWithInvoice(supplierInvoiceId, first));
       setSplitDone({
-        written: written.map((l) => jobOf(l.shipmentId)),
-        kept: lines.filter((l) => !l.written).map((l) => jobOf(l.shipmentId)),
+        written: [],
         docs,
         supplierInvoiceId,
         docFiled,
+        masterJob: {
+          id: masterJobId,
+          what: `The real cost ${money(Number(invoice.total))} ${invoice.currency} is on ${masterResult.ontoLineId ? "its" : "a new"} ${chargeLabel(invoice.category)} line.`,
+          toProcess: waitsForSplit(parts),
+        },
       });
       setStep("committed");
     } catch (err) {
-      toast.error(`Failed to split the invoice: ${apiErrorMessage(err)}`);
+      toast.error(`Failed to post the invoice: ${apiErrorMessage(err)}`);
       setRefusedPosts((n) => n + 1);
     } finally {
       setSplitSaving(false);
@@ -2497,8 +2531,8 @@ export function DocumentReadingWorkflow() {
     setInvoiceMcz("");
     setInvoiceFlipped(new Set());
     setSplitMethod(null);
-    setSplitOverwrite(new Set());
-    setSplitPreview(null);
+    setMasterAnswer(null);
+    setOntoChosen(null);
     setSplitError("");
     setSplitDone(null);
     setMasterMode("new");
@@ -2559,19 +2593,19 @@ export function DocumentReadingWorkflow() {
         <>
           {linesRepeated && <div>{`${docWord} ${invoiceData.invoice_number ?? ""} is already on these shipments under the same charge`}</div>}
           {linesBookedElsewhere && <div>{`This supplier's ${docWord.toLowerCase()} ${invoiceData.invoice_number ?? ""} is booked already: on another job, on a Master Job or under another charge`}</div>}
-          {partStays && <div>{`${docWord} ${invoiceData.invoice_number ?? ""} is booked on one of these jobs already and that part stays: with the new parts it comes to more than its total`}</div>}
+          {masterRepeated && <div>{`Invoice ${invoiceData.invoice_number ?? ""} is already on this master job under the same charge`}</div>}
         </>
       }
       description={
         <Checkbox checked={allowRepeat} onChange={(e) => setAllowedRepeat(e.target.checked ? repeatKey : "")}>
-          {linesRepeated ? "Post it again anyway (it would count twice)" : "Post it anyway (it is another invoice, or it is shared by the jobs)"}
+          {linesRepeated || masterRepeated ? "Post it again anyway (it would count twice)" : "Post it anyway (it is another invoice, or it is shared by the jobs)"}
         </Checkbox>
       }
     />
   );
 
   // The shipments the master job's invoice goes to: by its lines once they are placed, else the ticked ones.
-  const postedTo = new Set(postsLines ? (linesPreview ?? []).map((l) => l.shipmentId) : invoiceTicked);
+  const postedTo = new Set(postsLines ? (linesPreview ?? []).map((l) => l.shipmentId) : masterTicked);
   // Said before the document is read and again on the review.
   const closedNote = detailsClosed && (
     <Alert
@@ -2717,6 +2751,7 @@ export function DocumentReadingWorkflow() {
                       onTickAll={tickAllInvoiceShipments}
                       method={splitMethod}
                       onMethod={setSplitMethod}
+                      byChargeableWeight={invoiceByWeight}
                     />
                   )}
                 </>
@@ -3149,6 +3184,7 @@ export function DocumentReadingWorkflow() {
                     onTickAll={tickAllInvoiceShipments}
                     method={splitMethod}
                     onMethod={setSplitMethod}
+                    byChargeableWeight={invoiceByWeight}
                   />
                   <p className={`mt-1.5 mb-0 ${HINT}`}>This is only for the lines going to the split. A line matched by its B/L goes to its shipment, ticked or not.</p>
                 </div>
@@ -3175,31 +3211,35 @@ export function DocumentReadingWorkflow() {
               }))}
             />
           </div>
+          {!creditNote && masterResult && (
+            <MasterInvoiceOnto
+              result={masterResult}
+              asking={!masterAnswered}
+              onChoose={(lineId) => setOntoChosen({ of: ontoOf, lineId })}
+              notes={
+                splitMethod
+                  ? ontoNotes(masterResult, {
+                      total: invoiceTotal,
+                      currency: invoiceCurrency,
+                      splitMethod,
+                      excluded: new Set(masterAsk?.invoice.excludedShipmentIds),
+                      words: splitWeightWords(invoiceByWeight),
+                      jobOf,
+                    })
+                  : []
+              }
+            />
+          )}
           <MasterInvoiceShipments
             rows={invoiceRows}
-            ticked={invoiceTicked}
+            ticked={creditNote ? invoiceTicked : masterTicked}
             onTick={tickInvoiceShipment}
             onTickAll={tickAllInvoiceShipments}
             method={splitMethod}
             onMethod={setSplitMethod}
-            parts={
-              creditNote
-                ? Object.fromEntries((linesPreview ?? []).map((r) => [r.shipmentId, r.amount]))
-                : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.amount]))
-            }
-            existing={creditNote ? undefined : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.existing ?? null]))}
-            beside={creditNote ? undefined : new Set((splitPreview ?? []).filter((l) => l.beside).map((l) => l.shipmentId))}
-            others={creditNote ? undefined : Object.fromEntries((splitPreview ?? []).map((l) => [l.shipmentId, l.others]))}
-            billed={creditNote ? undefined : new Set((splitPreview ?? []).filter((l) => l.billed).map((l) => l.shipmentId))}
-            overwrite={splitOverwrite}
-            onOverwrite={(id, on) =>
-              setSplitOverwrite((prev) => {
-                const next = new Set(prev);
-                if (on) next.add(id);
-                else next.delete(id);
-                return next;
-              })
-            }
+            byChargeableWeight={invoiceByWeight}
+            parts={creditNote ? Object.fromEntries((linesPreview ?? []).map((r) => [r.shipmentId, r.amount])) : undefined}
+            onMasterJob={creditNote ? undefined : (masterResult?.parts ?? [])}
             currency={invoiceCurrency}
           />
           {repeatedAlert && <div className="mt-3">{repeatedAlert}</div>}
@@ -3235,11 +3275,11 @@ export function DocumentReadingWorkflow() {
             ) : (
               <Button
                 type="primary"
-                disabled={!splitReady || !splitCount || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat) || invoiceHolds}
+                disabled={!masterAnswered || !!masterResult?.choose || !!splitError || docNameMissing || supplierMissing || (linesNeedAllow && !allowRepeat) || invoiceHolds}
                 loading={splitSaving}
                 onClick={commitMasterInvoice}
               >
-                Split to {splitCount ?? invoiceTicked.size} shipment{(splitCount ?? invoiceTicked.size) !== 1 ? "s" : ""} (Real Cost)
+                Post to {invoiceMcz}&apos;s costs (Real Cost)
               </Button>
             )}
           </div>
@@ -3730,7 +3770,7 @@ export function DocumentReadingWorkflow() {
                   </Button>
                 )}
                 <Button
-                  type={destination === "invoicing" && nextInvoice ? "default" : "primary"}
+                  type={(destination === "invoicing" && nextInvoice) || splitDone?.masterJob?.toProcess ? "default" : "primary"}
                   icon={<ReloadOutlined />}
                   disabled={filingMblOnly}
                   onClick={reset}
@@ -3738,6 +3778,8 @@ export function DocumentReadingWorkflow() {
                   New Extraction
                 </Button>
                 {destination === "quote" && quoteReading.written && <QuoteOpenButton quoteNumber={quoteReading.written.quoteNumber} />}
+                {splitDone?.masterJob?.toProcess && <ProcessSplitButton masterJobId={splitDone.masterJob.id} primary={!nextInvoice} />}
+                {splitDone?.masterJob && <Button onClick={() => router.push(`/master-jobs?open=${splitDone.masterJob!.id}&tab=costs`)}>Open {invoiceMcz}&apos;s costs</Button>}
                 {destination === "invoicing" && splitDone?.supplierInvoiceId && (
                   <Button onClick={() => router.push(apInvoiceHref(splitDone.supplierInvoiceId!))}>
                     Open in Accounts Payable
@@ -3767,6 +3809,12 @@ interface ShipmentRead {
   values: Record<string, string>;
   method: string;
   notes: string[];
+}
+
+/** What an invoice for a whole master job asks the server, to see where it goes and then to post it. */
+interface MasterAsk {
+  masterJobId: string;
+  invoice: controllers.PostMasterJobInvoiceRequest;
 }
 
 interface UploadedFile {

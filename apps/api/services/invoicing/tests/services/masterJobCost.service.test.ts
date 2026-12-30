@@ -122,6 +122,18 @@ describe("processing a master job's split", () => {
   });
 });
 
+describe("an air master job's costs (Council Outlay 17, R3)", () => {
+  it("say they are split by chargeable weight, and are split by what each shipment weighs", async () => {
+    houses.mockResolvedValue({ houses: [{ ...HOUSES[0]!, freightTon: 1.6667 }, { ...HOUSES[1]!, freightTon: 2 }], byChargeableWeight: true });
+    costs.list.mockResolvedValue([line({ estAmount: null, realAmount: "4000.00" })]);
+    const view = await masterJobCostService.view(COMPANY, MASTER);
+    expect(view.byChargeableWeight).toBe(true);
+    expect(view.shares.map((s) => s.real)).toEqual(["1818.20", "2181.80"]);
+    houses.mockResolvedValue({ houses: HOUSES, byChargeableWeight: false });
+    expect((await masterJobCostService.view(COMPANY, MASTER)).byChargeableWeight).toBe(false);
+  });
+});
+
 describe("a billed shipment that left the master job (fault 91)", () => {
   const gone = { lineId: LINE, shipmentId: "gone", est: "100.00", estCurrency: "EUR", real: "30.00", realCurrency: "EUR" };
   beforeEach(() => {

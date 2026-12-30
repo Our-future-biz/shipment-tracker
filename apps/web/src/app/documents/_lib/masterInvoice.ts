@@ -1,10 +1,12 @@
 import type { interfaces } from "@/lib/api/client";
+import { money } from "@/lib/money";
+import type { SplitWeightWords } from "@/lib/splitWeight";
 
-/** How a master job's invoice is split over its ticked shipments. */
-export type SplitMethod = "wm" | "shipment";
+/** How a master job's invoice is split over its ticked shipments: by W/M (an air one's by chargeable weight), or equally. */
+export type SplitMethod = interfaces.InvoiceLinesSplitMethod;
 
-export const SPLIT_METHOD_OPTIONS: { value: SplitMethod; label: string }[] = [
-  { value: "wm", label: "By W/M (freight tons)" },
+export const splitMethodOptions = (words: SplitWeightWords): { value: SplitMethod; label: string }[] => [
+  { value: "wm", label: words.choice },
   { value: "shipment", label: "Per shipment (equal parts)" },
 ];
 
@@ -30,20 +32,65 @@ export function missingWm(rows: MasterInvoiceRow[], ticked: ReadonlySet<string>,
   return method === "wm" ? rows.filter((r) => ticked.has(r.shipmentId) && r.freightTon <= 0) : [];
 }
 
-/**
- * Whether a split posts a shipment's part, as the server decides it: with no cost there yet, beside another
- * invoice's, or over the one it has once Replace is ticked (never on a billed shipment).
- */
-export const splitPosts = (line: Pick<interfaces.CostSplitResultLine, "shipmentId" | "amount" | "existing" | "beside" | "billed">, overwrite: ReadonlySet<string>): boolean =>
-  line.amount !== null && (!line.existing || line.beside || (overwrite.has(line.shipmentId) && !line.billed));
+// An invoice for the whole master job goes onto one of the master job's own cost lines (Council Outlay 17, R1); the
+// shipments get their parts with "Process the split". What the review says of it, pure so the words have their test.
 
-/**
- * Whether the invoice's own part stays on one shipment while another gets a new one: the parts would no longer
- * come to the invoice's total, so the server posts it only once the user says so (allowRepeat).
- */
-export const splitAddsToOwnPart = (
-  lines: readonly Pick<interfaces.CostSplitResultLine, "shipmentId" | "amount" | "existing" | "beside" | "billed">[],
-  overwrite: ReadonlySet<string>,
-): boolean =>
-  lines.some((l) => !splitPosts(l, overwrite) && !l.beside && !!l.existing?.invoiceNumber.trim()) &&
-  lines.some((l) => splitPosts(l, overwrite) && (!l.existing || l.beside));
+type Line = interfaces.MasterJobInvoiceLine;
+type Result = Pick<interfaces.MasterJobInvoiceResult, "lines" | "ontoLineId" | "choose" | "parts">;
+type Parts = readonly interfaces.MasterJobInvoicePart[];
+
+/** The value of "a new line" in the choice of where the invoice goes. */
+export const NEW_LINE = "";
+
+const sum = (amount: string, currency: string) => `${money(Number(amount))} ${currency}`;
+
+/** The lines the invoice may go onto, told apart by what they say and cost, and a new one last. */
+export const ontoOptions = (lines: readonly Line[]): { value: string; label: string }[] => [
+  ...lines.map((l) => ({
+    value: l.id,
+    label: [
+      l.description || l.vendor || "Line without a description",
+      l.real !== null ? `real cost ${sum(l.real, l.realCurrency)}, no invoice number` : l.est !== null ? `estimate ${sum(l.est, l.estCurrency)}` : "no amount yet",
+    ].join(" · "),
+  })),
+  { value: NEW_LINE, label: "A new line" },
+];
+
+/** What the shipments' parts leave of the invoice, in cents: a billed one keeps what it was billed with, Trucking's gets none. */
+const leftCents = (total: number, parts: Parts) => Math.round(total * 100) - parts.reduce((n, p) => n + Math.round(Number(p.amount ?? 0) * 100), 0);
+
+/** What posting the invoice changes on the master job, or leaves, that isn't seen from the shipments' parts. */
+export function ontoNotes(
+  { lines, ontoLineId, choose, parts }: Result,
+  asked: { total: number; currency: string; splitMethod: SplitMethod; excluded: ReadonlySet<string>; words: SplitWeightWords; jobOf: (shipmentId: string) => string },
+): string[] {
+  if (choose) return [];
+  const onto = lines.find((l) => l.id === ontoLineId);
+  const notes: string[] = [];
+  if (onto?.real != null) notes.push(`Its real cost ${sum(onto.real, onto.realCurrency)}, typed without an invoice number, is replaced by this invoice's.`);
+  if (onto && onto.splitMethod !== asked.splitMethod) {
+    notes.push(`The line was split ${onto.splitMethod === "wm" ? asked.words.by : "per shipment"}: it is split ${asked.splitMethod === "wm" ? asked.words.by : "per shipment"} from now on.`);
+  }
+  const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id));
+  if (backIn.length > 0) notes.push(`${backIn.map(asked.jobOf).join(", ")} ${backIn.length === 1 ? "was" : "were"} taken out of the line's split on the master job. Ticked here, ${backIn.length === 1 ? "it gets" : "they get"} a part again.`);
+  if (onto && !onto.inSplit) {
+    notes.push("The line is out of the split, so the cost stays on the master job and no shipment gets a part. To share it out, tick In split on the master job's Costs.");
+  } else {
+    const left = leftCents(asked.total, parts);
+    if (left > 0) notes.push(`${sum((left / 100).toFixed(2), asked.currency)} of it goes to no shipment: a billed shipment keeps what it was billed with, and one with this cost from Trucking gets no part.`);
+    if (left < 0) notes.push(`The shipments come to ${sum((-left / 100).toFixed(2), asked.currency)} more than the invoice: the billed ones keep what they were billed with.`);
+  }
+  const open = lines.filter((l) => l.id !== ontoLineId && l.real === null && l.est !== null);
+  if (open.length > 0) {
+    notes.push(
+      `${open.length === 1 ? "Another estimate" : `${open.length} other estimates`} of this charge ${open.length === 1 ? "stays" : "stay"} on the master job (${open.map((l) => sum(l.est!, l.estCurrency)).join(", ")}) and ${open.length === 1 ? "counts" : "count"} until ${open.length === 1 ? "its" : "their"} own invoice comes. If this invoice covers ${open.length === 1 ? "it" : "them"} too, delete ${open.length === 1 ? "it" : "them"} there.`,
+    );
+  }
+  return notes;
+}
+
+/** The ticked shipments that have a real cost of the charge of their own: it stays, beside their part of the invoice. */
+export const withOwnCost = (parts: Parts): string[] => parts.filter((p) => p.amount !== null && !p.billed && p.own.length > 0).map((p) => p.shipmentId);
+
+/** Whether processing the split gives a shipment anything: not when every one of them is billed or gets no part. */
+export const waitsForSplit = (parts: Parts): boolean => parts.some((p) => p.amount !== null && !p.billed);

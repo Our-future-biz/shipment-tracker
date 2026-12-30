@@ -11,7 +11,7 @@ import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repos
 //    and deleted as on any shipment, and goes on the next invoice.
 //  - Buying, its estimates above all, stays as it was billed: no row is added, changed or deleted by
 //    hand, nor copied from a quote. What goes on regardless is not a change of a cost by hand: a
-//    supplier's invoice posted through document reading or a master job (upsertCost, splitCost,
+//    supplier's invoice posted through document reading (upsertCost,
 //    postInvoiceLines) - as a new row where the shipment's row of the charge has a real cost
 //    already, never over it - a Trucking push, noting that a received invoice was paid, and linking a
 //    cost to the supplier who sent it, and a supplier's invoice typed by hand on the line it bills: its

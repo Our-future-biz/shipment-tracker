@@ -85,7 +85,7 @@ describe("the master job's cost rows", () => {
 
   it("break the sum of several currencies between the amounts on a phone, and write a W/M's price as the others (faults 93, 52)", () => {
     expect(tab).not.toMatch(/"whitespace-nowrap text-\[13px\] font-semibold/);
-    expect(tab).toMatch(/\(\{currency\} \{money\(total \/ lineWm\)\} W\/M\)/);
+    expect(tab).toMatch(/\(\{currency\} \{money\(weight\.unitPrice\(total, lineWm\)\)\} \{weight\.priceUnit\}\)/);
   });
 
   it("say so when the invoice number saved is on other jobs too (28 Dec 2026, no. 19)", () => {
@@ -108,5 +108,22 @@ describe("the master job's cost rows", () => {
 
   it("offer Process the split with no shipment linked while there is something to take off (fault 129)", () => {
     expect(tab).toMatch(/split\.inSync \? stillCarriedNote && [^\n]+ : footer\}/);
+  });
+});
+
+// Past jobs that may carry one cost twice (Council Outlay 17, D5): managers go through them by hand.
+describe("the list of costs that may be counted twice", () => {
+  const list = readFileSync(join(__dirname, "MasterJobCountedTwice.tsx"), "utf8");
+
+  it("is asked for and drawn for a manager only, above the list of master jobs", () => {
+    expect(list).toMatch(/useCostsCountedTwice\(\{ enabled: manager \}\)/);
+    expect(list).toMatch(/if \(!manager\) return null;/);
+    expect(readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8")).toMatch(/<MasterJobCountedTwice \/>\s*<MasterJobsList/);
+  });
+
+  it("only opens the pages a cost is put right on, and writes nothing itself", () => {
+    expect(list).toContain("/master-jobs?open=${i.masterJobId}&tab=costs");
+    expect(list).toContain("/shipments/${i.shipmentId}?tab=costs");
+    expect(list).not.toMatch(/useMutation|api\.invoicing/);
   });
 });

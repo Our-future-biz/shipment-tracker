@@ -4,7 +4,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { invoiceCostTable, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable, type InvoiceSellingCostRecord, type NewInvoiceSellingCostRecord } from "../schemas/invoiceSellingCost.schema";
-import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
+import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import type { AfterSellingSetWrite, SellingLineWrite } from "./sellingCost.repository";
 import {
@@ -664,13 +664,11 @@ class TruckingLinesRepository {
    * billing-currency lock (shared) is held around the work too, so the work's writes take none of their
    * own: one asked for on their connection would queue behind a currency's move waiting for this one.
    * Several shipments are locked in one order, as addInvoiceRows does. `work` is given the locks' transaction:
-   * what it writes with it is written all together or not at all. `invoiceNumber`: the supplier invoice it books
-   * (supplierInvoiceNumberLock).
+   * what it writes with it is written all together or not at all.
    */
-  async withShipmentLock<T>(companyId: string, shipmentIds: string | readonly string[], work: (tx: Tx) => Promise<T>, invoiceNumber = ""): Promise<T> {
+  async withShipmentLock<T>(companyId: string, shipmentIds: string | readonly string[], work: (tx: Tx) => Promise<T>): Promise<T> {
     const ids = typeof shipmentIds === "string" ? [shipmentIds] : [...new Set(shipmentIds)].sort();
     return db.transaction(async (tx) => {
-      if (invoiceNumber) await supplierInvoiceNumberLock(tx, companyId, invoiceNumber);
       for (const id of ids) await billingCurrencyLock(tx, companyId, id, "shared");
       for (const id of ids) await truckingLinesLock(tx, id);
       return work(tx);

@@ -30,10 +30,3 @@ export function splitCents(totalCents: number, weights: number[]): number[] {
 
   return parts.map((p) => p * sign);
 }
-
-/** `total` ("100.00") split by `weights` into decimal strings ("33.34", "33.33", "33.33"). */
-export function splitAmount(total: string, weights: number[]): string[] {
-  const cents = Math.round(Number(total) * 100);
-  if (!Number.isFinite(cents)) throw new Error("the total must be a number");
-  return splitCents(cents, weights).map((c) => (c / 100).toFixed(2));
-}

@@ -55,6 +55,7 @@ import type {
   MasterJobHouseItem,
   MasterJobBasics,
   MasterJobInvoiceHouseItem,
+  MasterJobSplitHouses,
   MasterJobShipmentItem,
   MasterJobDetail,
   SearchMasterJobsResponse,
@@ -66,7 +67,8 @@ import { masterJobKindRefusal } from "../lib/coLoadingMasterJob";
 import { oddInBox } from "../lib/coLoadingSailing";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
-import { freightTons } from "../lib/freightTons";
+import { freightTons, splitTons } from "../lib/freightTons";
+import { chargeKindOf } from "../lib/remeasureNotice";
 import { compareJobNumbers, jobNumberDigits } from "../../../lib/jobNumber";
 import { referenceIsFinal } from "../lib/jobNumber";
 import { CANCELLED_STATUS, actualDayRefusal, freightModeOf, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
@@ -1370,7 +1372,12 @@ class MasterJobService {
 
   /** The same shipments with their House B/L and whether they are cancelled: what a vendor invoice read by B/L is checked against. */
   async invoiceHouses(id: string, companyId: string): Promise<MasterJobInvoiceHouseItem[]> {
-    await this.require(id, companyId);
+    return (await this.splitHouses(id, companyId)).houses;
+  }
+
+  /** The same, with what the master job's costs are split by: an air one's by chargeable weight (Council Outlay 17, D4). */
+  async splitHouses(id: string, companyId: string): Promise<MasterJobSplitHouses> {
+    const masterJob = await this.require(id, companyId);
     const rows = await shipmentRepository.findByMasterJobId(id, companyId);
     const ids = rows.map((r) => r.id);
     const [dims, containers, items] = await Promise.all([
@@ -1379,15 +1386,17 @@ class MasterJobService {
       cargoItemRepository.listByShipmentIds(ids, companyId),
     ]);
     const of = <T extends { shipmentId: string }>(list: readonly T[], id: string) => list.filter((l) => l.shipmentId === id);
-    return rows
+    const byChargeableWeight = chargeKindOf(masterJobMode(masterJob.freightMode, rows), null) === "air";
+    const houses = rows
       .map((r) => ({
         shipmentId: r.id,
         jobNumber: r.jobNumber,
-        freightTon: freightTons(of(dims, r.id), r, of(containers, r.id), of(items, r.id)).freightTon,
+        freightTon: splitTons(freightTons(of(dims, r.id), r, of(containers, r.id), of(items, r.id)), byChargeableWeight),
         houseBolNumber: r.houseBolNumber,
         cancelled: r.status === CANCELLED_STATUS,
       }))
       .sort((a, b) => compareJobNumbers(a.jobNumber, b.jobNumber));
+    return { houses, byChargeableWeight };
   }
 
   /**

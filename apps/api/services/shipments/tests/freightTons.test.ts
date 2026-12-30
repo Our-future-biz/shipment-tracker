@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freightTons } from "../lib/freightTons";
+import { freightTons, splitTons } from "../lib/freightTons";
 
 describe("freightTons (as the web's shipmentFreight)", () => {
   it("takes weight and volume from the cargo dimensions when there are any", () => {
@@ -25,5 +25,22 @@ describe("freightTons (as the web's shipmentFreight)", () => {
   it("falls back to the typed totals, W/M being the greater", () => {
     expect(freightTons([], { totalWeightTons: "12.03", totalVolumeCbm: "4" })).toEqual({ tons: 12.03, cbm: 4, freightTon: 12.03 });
     expect(freightTons([], {}).freightTon).toBe(0);
+  });
+});
+
+// Council Outlay 17, R3: an air master job's costs were split by W/M, where 1 m³ weighs a tonne; the airline charges it
+// as 166.7 kg.
+describe("splitTons (as the web's splitFreight)", () => {
+  const heavy = { tons: 2, cbm: 4, freightTon: 4 };
+  const light = { tons: 0.5, cbm: 10, freightTon: 10 };
+
+  it("is the W/M, and by air the chargeable weight in tonnes", () => {
+    expect([light, heavy].map((f) => splitTons(f, false))).toEqual([10, 4]);
+    // 10 m³ are 1,666.7 kg; 2,000 kg gross are more than 4 m³ (666.7 kg).
+    expect([light, heavy].map((f) => splitTons(f, true))).toEqual([1.6667, 2]);
+  });
+
+  it("is 0 by air too for a shipment with neither weight nor volume", () => {
+    expect(splitTons({ tons: 0, cbm: 0, freightTon: 0 }, true)).toBe(0);
   });
 });

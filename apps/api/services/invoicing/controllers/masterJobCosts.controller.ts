@@ -1,7 +1,18 @@
 import { api } from "encore.dev/api";
 import { getAuthData } from "~encore/auth";
+import { countedTwiceService } from "../services/countedTwice.service";
 import { masterJobCostService } from "../services/masterJobCost.service";
-import type { MasterJobCostAdd, MasterJobCostsView, MasterJobCostUpdate, MasterJobCostWas, MasterJobSplitStanding } from "../interfaces/interfaces";
+import { masterJobInvoiceService } from "../services/masterJobInvoice.service";
+import type {
+  CountedTwiceItem,
+  MasterJobCostAdd,
+  MasterJobCostsView,
+  MasterJobCostUpdate,
+  MasterJobCostWas,
+  MasterJobInvoiceInput,
+  MasterJobInvoiceResult,
+  MasterJobSplitStanding,
+} from "../interfaces/interfaces";
 
 // A master job's Costs Breakdown: buying lines shared out over its shipments. Every write answers
 // with the whole view: the split as it now stands, and whether the shipments carry it yet.
@@ -44,6 +55,33 @@ export const invoicingMasterJobCostUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/invoicing/master-jobs/:masterJobId/costs/:costId" },
   async ({ masterJobId, costId, ...input }: UpdateMasterJobCostRequest): Promise<MasterJobCostsView> =>
     masterJobCostService.update(getAuthData()!.companyID, masterJobId, costId, input, getAuthData()!.userID),
+);
+
+interface PostMasterJobInvoiceRequest extends MasterJobInvoiceInput {
+  masterJobId: string;
+}
+
+/**
+ * A supplier's invoice read for the whole master job: its real cost goes onto the master job's own line of the charge.
+ * The shipments get their parts once the split is processed. With `dryRun` it only answers where it goes and the parts.
+ */
+export const invoicingMasterJobInvoicePost = api(
+  { expose: true, auth: true, method: "POST", path: "/invoicing/master-jobs/:masterJobId/invoice" },
+  async ({ masterJobId, ...input }: PostMasterJobInvoiceRequest): Promise<MasterJobInvoiceResult> =>
+    masterJobInvoiceService.post(getAuthData()!.companyID, masterJobId, input, getAuthData()!.userID),
+);
+
+interface CountedTwiceResponse {
+  items: CountedTwiceItem[];
+}
+
+/** The shipments that may carry a master job's cost twice, for a manager to go through by hand. It changes nothing. */
+export const invoicingCostsCountedTwice = api(
+  { expose: true, auth: true, method: "GET", path: "/invoicing/costs-counted-twice" },
+  async (): Promise<CountedTwiceResponse> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return { items: await countedTwiceService.list({ companyID, userID, role }) };
+  },
 );
 
 /** Puts the split into the shipments' Costs Breakdowns: nothing else does. */

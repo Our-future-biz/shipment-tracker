@@ -1711,6 +1711,7 @@ export namespace invoicing {
             this.invoicingAddCharge = this.invoicingAddCharge.bind(this)
             this.invoicingAddSellingCost = this.invoicingAddSellingCost.bind(this)
             this.invoicingCopyEstimates = this.invoicingCopyEstimates.bind(this)
+            this.invoicingCostsCountedTwice = this.invoicingCostsCountedTwice.bind(this)
             this.invoicingCreditNoteRequestsOfShipment = this.invoicingCreditNoteRequestsOfShipment.bind(this)
             this.invoicingDeleteBuyingCost = this.invoicingDeleteBuyingCost.bind(this)
             this.invoicingDeleteCharge = this.invoicingDeleteCharge.bind(this)
@@ -1722,6 +1723,7 @@ export namespace invoicing {
             this.invoicingMasterJobCostDelete = this.invoicingMasterJobCostDelete.bind(this)
             this.invoicingMasterJobCostUpdate = this.invoicingMasterJobCostUpdate.bind(this)
             this.invoicingMasterJobCosts = this.invoicingMasterJobCosts.bind(this)
+            this.invoicingMasterJobInvoicePost = this.invoicingMasterJobInvoicePost.bind(this)
             this.invoicingMasterJobProcessSplit = this.invoicingMasterJobProcessSplit.bind(this)
             this.invoicingMasterJobSplitStanding = this.invoicingMasterJobSplitStanding.bind(this)
             this.invoicingPostInvoiceLines = this.invoicingPostInvoiceLines.bind(this)
@@ -1730,7 +1732,6 @@ export namespace invoicing {
             this.invoicingSellingAmountChange = this.invoicingSellingAmountChange.bind(this)
             this.invoicingSellingAmountRequestsOfShipment = this.invoicingSellingAmountRequestsOfShipment.bind(this)
             this.invoicingSellingRemovalAsk = this.invoicingSellingRemovalAsk.bind(this)
-            this.invoicingSplitCost = this.invoicingSplitCost.bind(this)
             this.invoicingSupplierCosts = this.invoicingSupplierCosts.bind(this)
             this.invoicingSupplierUsage = this.invoicingSupplierUsage.bind(this)
             this.invoicingUpdateBuyingCost = this.invoicingUpdateBuyingCost.bind(this)
@@ -2237,12 +2238,31 @@ export namespace invoicing {
         }
 
         /**
+         * The shipments that may carry a master job's cost twice, for a manager to go through by hand. It changes nothing.
+         */
+        public async invoicingCostsCountedTwice(): Promise<controllers.CountedTwiceResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/costs-counted-twice`)
+            return await resp.json() as controllers.CountedTwiceResponse
+        }
+
+        /**
          * Whether the master job's shipments carry its costs yet: asked before one of them is billed.
          */
         public async invoicingMasterJobSplitStanding(masterJobId: string): Promise<controllers.MasterJobSplitStandingResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/split-standing`)
             return await resp.json() as controllers.MasterJobSplitStandingResponse
+        }
+
+        /**
+         * A supplier's invoice read for the whole master job: its real cost goes onto the master job's own line of the charge.
+         * The shipments get their parts once the split is processed. With `dryRun` it only answers where it goes and the parts.
+         */
+        public async invoicingMasterJobInvoicePost(masterJobId: string, params: controllers.PostMasterJobInvoiceRequest): Promise<interfaces.MasterJobInvoiceResult> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/invoice`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobInvoiceResult
         }
 
         /**
@@ -2317,18 +2337,6 @@ export namespace invoicing {
             return await resp.json() as {
     request: interfaces.SellingAmountRequestItem
 }
-        }
-
-        /**
-         * Splits one vendor invoice over shipments by weight - a master job's invoice by each
-         * shipment's freight tons - so the parts add up to the total to the cent, and posts each part
-         * as the real cost of the shipment's line of the charge code. With `dryRun` it only answers the
-         * split and the real cost each shipment already has, for the review before posting.
-         */
-        public async invoicingSplitCost(params: controllers.SplitCostRequest): Promise<controllers.SplitCostResponse> {
-            // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/cost-split`, JSON.stringify(params))
-            return await resp.json() as controllers.SplitCostResponse
         }
 
         /**
@@ -11015,6 +11023,10 @@ export namespace controllers {
         shipmentIds: string[]
     }
 
+    export interface CountedTwiceResponse {
+        items: interfaces.CountedTwiceItem[]
+    }
+
     export interface MasterJobSplitStandingResponse {
         standing: interfaces.MasterJobSplitStanding
     }
@@ -14130,6 +14142,65 @@ export namespace controllers {
         declaredAsTold?: interfaces.DeclaredAsToldItem
     }
 
+    export interface PostMasterJobInvoiceRequest {
+        /**
+         * The charge code of the line
+         */
+        category: string
+
+        /**
+         * What the jobs bear: the invoice's total without VAT, a decimal string above 0
+         */
+        total: string
+
+        currency: string
+        invoiceNumber: string
+        vendor?: string
+        /**
+         * How the line is shared out: by W/M (an air master job's by chargeable weight), or equally
+         */
+        splitMethod: interfaces.InvoiceLinesSplitMethod
+
+        /**
+         * The shipments left out of the line's split
+         */
+        excludedShipmentIds?: string[]
+
+        /**
+         * The line it goes onto, "" for a new one; left out: the charge's line still waiting for its real cost, else a new one
+         */
+        ontoLineId?: string
+
+        /**
+         * The supplier picked from the Customer Database: the invoice is linked to it on Accounts Payable
+         */
+        supplierCustomerId?: string
+
+        /**
+         * Refuse the post without a supplier picked
+         */
+        requireSupplier?: boolean
+
+        /**
+         * As read from the document as a whole (yyyy-mm-dd; decimal strings), kept on its Accounts Payable record
+         */
+        issueDate?: string
+
+        dueDate?: string
+        totalNet?: string
+        vatAmount?: string
+        totalGross?: string
+        /**
+         * Post it although this supplier's invoice of the number is booked already
+         */
+        allowRepeat?: boolean
+
+        /**
+         * Only answer what it comes to, write nothing
+         */
+        dryRun?: boolean
+    }
+
     export interface PrefGetResponse {
         value: any | null
     }
@@ -16119,72 +16190,6 @@ export namespace controllers {
          * Customer Database companies with the Shipping line role, by name
          */
         lines: services.ShippingLineItem[]
-    }
-
-    export interface SplitCostRequest {
-        /**
-         * the charge code the parts are posted under
-         */
-        category: string
-
-        /**
-         * the invoice total, a decimal string ("1250.50")
-         */
-        total: string
-
-        currency: string
-        invoiceNumber: string
-        /**
-         * who issued the invoice, recorded on each part
-         */
-        vendor?: string
-
-        lines: interfaces.CostSplitLine[]
-        /**
-         * shipments whose real cost of the code is replaced; the others keep theirs, another invoice's with the part beside it
-         */
-        overwriteShipmentIds?: string[]
-
-        /**
-         * only answer the split, write nothing
-         */
-        dryRun?: boolean
-
-        /**
-         * the supplier picked from the Customer Database: every part links it and is booked Received (Accounts Payable)
-         */
-        supplierCustomerId?: string
-
-        /**
-         * refuse the post without a supplier picked
-         */
-        requireSupplier?: boolean
-
-        /**
-         * as read from the document (yyyy-mm-dd; a decimal string), kept on its Accounts Payable record
-         */
-        issueDate?: string
-
-        dueDate?: string
-        /**
-         * the document's totals: `total` (without VAT) is what the jobs bear, totalGross what the supplier is paid
-         */
-        totalNet?: string
-
-        vatAmount?: string
-        totalGross?: string
-        /**
-         * post it although this supplier's invoice of the number is booked already: elsewhere (a line's bookedElsewhere), or as a part that stays on one of these shipments
-         */
-        allowRepeat?: boolean
-    }
-
-    export interface SplitCostResponse {
-        lines: interfaces.CostSplitResultLine[]
-        /**
-         * the supplier invoice on Accounts Payable the parts are booked on; null for a dry run
-         */
-        supplierInvoiceId: string | null
     }
 
     export interface StaffListResponse {
@@ -22921,7 +22926,7 @@ export namespace interfaces {
     export type CostSplitBasis = "chargeable_weight" | "ldm" | "pallet_places"
 
     /**
-     * A shipment's real cost that a split would replace.
+     * A real cost a shipment has already.
      */
     export interface CostSplitExisting {
         realAmount: string
@@ -22935,48 +22940,6 @@ export namespace interfaces {
     export interface CostSplitLine {
         shipmentId: string
         weight: number
-    }
-
-    /**
-     * A shipment's part of a split cost.
-     */
-    export interface CostSplitResultLine {
-        shipmentId: string
-        /**
-         * its part ("33.34"); null for a shipment of weight 0, which gets nothing
-         */
-        amount: string | null
-
-        /**
-         * the real cost the shipment already has under the code
-         */
-        existing: CostSplitExisting | null
-
-        /**
-         * `existing` is another invoice's cost: it stays and the part comes as a new line beside it, unless it is replaced
-         */
-        beside: boolean
-
-        /**
-         * its other real costs under the code (read line by line, a master job's share, a second line): they stay, a part is added beside them
-         */
-        others: CostSplitExisting[]
-
-        /**
-         * the part was posted to the shipment
-         */
-        written: boolean
-
-        /**
-         * the shipment is billed: a real cost it has stays, Replace or not (lib/billedLock)
-         */
-        billed: boolean
-
-        /**
-         * this supplier's invoice of the number is booked already outside the split's own lines - on another job, on a
-         * Master Job, under another charge, or read line by line: posting it needs allowRepeat (the same answer on every line)
-         */
-        bookedElsewhere: boolean
     }
 
     /**
@@ -26531,6 +26494,12 @@ export namespace interfaces {
         lateRealCostOpen?: boolean
 
         /**
+         * A quote's estimate whose charge has come at its real cost from the master job (sourceMasterJobRef): it stays to be
+         * seen and no longer counts (lib/jobCostTotals replacedEstimates). Set by the job's costs read only.
+         */
+        replacedByMasterJob?: boolean
+
+        /**
          * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
          * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
          */
@@ -27666,7 +27635,7 @@ export namespace interfaces {
         invoiceNumber: string
         received: boolean
         /**
-         * "wm": by each shipment's freight tons; "shipment": the same part for each
+         * "wm": by each shipment's freight tons (an air master job's by chargeable weight); "shipment": the same part for each
          */
         splitMethod: MasterJobSplitMethod
 
@@ -27710,6 +27679,11 @@ export namespace interfaces {
     export interface MasterJobCostsView {
         lines: MasterJobCostItem[]
         houses: MasterJobHouseItem[]
+        /**
+         * An air master job: its shipments share a cost by their chargeable weight, not by W/M
+         */
+        byChargeableWeight: boolean
+
         /**
          * What each shipment gets when the split is processed; `split` says whether they carry it yet
          */
@@ -27837,7 +27811,7 @@ export namespace interfaces {
         shipmentId: string
         jobNumber: string
         /**
-         * W/M: the greater of tons and cbm (cargo dimensions, else the typed totals)
+         * W/M: the greater of tons and cbm (cargo dimensions, else the typed totals); byChargeableWeight: the chargeable weight, in tonnes
          */
         freightTon: number
 
@@ -27891,6 +27865,125 @@ export namespace interfaces {
      * them yet; "out_of_date" - changed since the split was processed; "processed" - the shipments carry the split.
      */
     export type MasterJobSplitStanding = "none" | "not_processed" | "out_of_date" | "processed"
+
+    /**
+     * A line of the master job the invoice may go onto: of its charge, with no invoice on it yet.
+     */
+    export interface MasterJobInvoiceLine {
+        id: string
+        description: string
+        vendor: string
+        /**
+         * What the line comes to, estimated and real; null for none
+         */
+        est: string | null
+
+        estCurrency: string
+        real: string | null
+        realCurrency: string
+        splitMethod: InvoiceLinesSplitMethod
+        /**
+         * False: its cost stays on the master job, no shipment carries a part
+         */
+        inSplit: boolean
+
+        excludedShipmentIds: string[]
+    }
+
+    /**
+     * What a shipment gets of the invoice once the split is processed.
+     */
+    export interface MasterJobInvoicePart {
+        shipmentId: string
+        /**
+         * Its part, a billed one's as it carries it; null for none
+         */
+        amount: string | null
+
+        /**
+         * On an issued invoice not credited: it keeps the costs it was billed with
+         */
+        billed: boolean
+
+        /**
+         * Trucking keeps the shipment's cost of the charge, so it gets no part
+         */
+        byTrucking: boolean
+
+        /**
+         * Real costs of the same charge the shipment has of its own: they stay, and count beside its part
+         */
+        own: CostSplitExisting[]
+    }
+
+    /**
+     * One side of a cost that may be counted twice: an amount of the shipment's Costs Breakdown.
+     */
+    export interface CountedTwiceAmount {
+        amount: string
+        currency: string
+        /**
+         * Still the estimate: no real cost has come on it
+         */
+        estimate: boolean
+
+        vendor: string
+        invoiceNumber: string
+    }
+
+    /**
+     * A shipment that may carry one cost twice: its part of the master job's cost, and a real cost of its own for the same charge.
+     */
+    export interface CountedTwiceItem {
+        masterJobId: string
+        /**
+         * "" for a master job deleted since
+         */
+        mczNumber: string
+
+        shipmentId: string
+        jobNumber: string
+        category: string
+        shares: CountedTwiceAmount[]
+        own: CountedTwiceAmount[]
+        /**
+         * The shipment is billed: its buying costs are locked until its invoice is credited
+         */
+        billed: boolean
+    }
+
+    export interface MasterJobInvoiceResult {
+        /**
+         * The lines it may go onto
+         */
+        lines: MasterJobInvoiceLine[]
+
+        /**
+         * The one it goes (went) onto; null for a new line, or while `choose`
+         */
+        ontoLineId: string | null
+
+        /**
+         * A real cost of the charge was typed without an invoice number and may be this invoice's: ontoLineId has to be given
+         */
+        choose: boolean
+
+        /**
+         * This invoice is on the master job already under the charge
+         */
+        repeated: boolean
+
+        /**
+         * This supplier's invoice of the number is booked already elsewhere: on a job, another master job or another charge
+         */
+        bookedElsewhere: boolean
+
+        parts: MasterJobInvoicePart[]
+        /**
+         * Its record on Accounts Payable; null for a dry run
+         */
+        supplierInvoiceId: string | null
+    }
 
     export interface MasterJobItem {
         id: string

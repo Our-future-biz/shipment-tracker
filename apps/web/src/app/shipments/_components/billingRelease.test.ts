@@ -67,6 +67,14 @@ describe("what the job still lacks", () => {
     ]);
   });
 
+  it("does not wait for the real cost of a quote's estimate the master job has brought", () => {
+    const line = { estQty: null, estAmount: "800", realAmount: null, invoiceNumber: "" };
+    const share = { estQty: null, estAmount: null, realAmount: "914", invoiceNumber: "MSC1" };
+    const open = (buying: BillingReleaseFacts["buying"]) => billingGaps({ ...bare, buying }).filter((g) => g.includes("buying line"));
+    expect(open([line, share])).toEqual(["1 buying line without a real cost or supplier invoice"]);
+    expect(open([{ ...line, replacedByMasterJob: true }, share])).toEqual([]);
+  });
+
   it("is empty for a job that has it all", () => {
     expect(
       billingGaps({

@@ -1,4 +1,5 @@
 import { and, asc, count, eq, inArray, isNotNull, isNull, like, ne, notInArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { invoiceCostTable, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable } from "../schemas/invoiceSellingCost.schema";
@@ -22,7 +23,7 @@ import {
   type SoldAtCostRow,
   type SplitRowValues,
 } from "../lib/masterJobSplit";
-import { billingCurrencyLock, supplierInvoicesLock } from "./billingCurrencyLock.repository";
+import { billingCurrencyLock, supplierInvoiceNumberLock, supplierInvoicesLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { sellingAmountRequestRepository } from "./sellingAmountRequest.repository";
 import { truckingLinesLock } from "./truckingLines.repository";
@@ -269,6 +270,40 @@ class MasterJobCostRepository {
     });
   }
 
+  /**
+   * A supplier invoice's real cost, onto one of the master job's lines or as a new one at the end. `plan` says which from
+   * the live lines as they are under the master job's lock and the invoice number's: two posts of one invoice wait for each
+   * other, so the second sees the first. Its `before` runs next, before the first row. Null, with nothing written, when the
+   * line was changed by hand since it was read here.
+   */
+  async postInvoice(
+    companyId: string,
+    masterJobId: string,
+    invoiceNumber: string,
+    plan: (lines: MasterJobCostRecord[]) => Promise<{ line: MasterJobCostRecord | null; values: Partial<NewMasterJobCostRecord>; before: BeforeLineWrite }>,
+  ): Promise<MasterJobCostRecord | null> {
+    return lineWrite(async (tx) => {
+      await tx.execute(lockMasterJobCosts(masterJobId));
+      await supplierInvoiceNumberLock(tx, companyId, invoiceNumber);
+      const lines = await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)))
+        .orderBy(asc(t.sortOrder), asc(t.createdAt));
+      const { line, values, before } = await plan(lines);
+      await before(tx);
+      if (line) {
+        const { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId } = line;
+        const asRead = { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId };
+        const [row] = await tx.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(line.id, companyId, masterJobId), ...stillAs(asRead))).returning();
+        return row;
+      }
+      const sortOrder = lines.reduce((last, l) => Math.max(last, l.sortOrder), -1) + 1;
+      const [row] = await tx.insert(t).values({ ...values, sortOrder, companyId, masterJobId }).returning();
+      return row;
+    });
+  }
+
   /** Deletes a line, judged on `asRead` and with `before` in its transaction as update does; false when nothing was deleted. */
   async softDelete(id: string, companyId: string, masterJobId: string, asRead: Partial<MasterJobCostRecord> = {}, before?: BeforeLineWrite): Promise<boolean> {
     return (await this.update(id, companyId, masterJobId, { deletedAt: new Date() }, asRead, before)) !== null;
@@ -317,6 +352,32 @@ class MasterJobCostRepository {
       billedKept: billedOutOfSync(billed, written, rows, { current, wanted, invoiced, noRowFor }),
       carrying: [...new Set(notBilled(written, billed).map((r) => r.shipmentId))],
     };
+  }
+
+  /**
+   * Every live share of the company's shipments beside each real cost of the shipment's own for the same charge (not
+   * Trucking's rows: the split leaves out what Trucking keeps). Which of them may be one cost is lib/countedTwice's to say.
+   */
+  async sharesBesideOwnCosts(companyId: string): Promise<{ share: InvoiceCostRecord; own: InvoiceCostRecord }[]> {
+    const share = alias(invoiceCostTable, "share");
+    const own = alias(invoiceCostTable, "own");
+    return db
+      .select({ share, own })
+      .from(share)
+      .innerJoin(
+        own,
+        and(
+          eq(own.companyId, companyId),
+          eq(own.shipmentId, share.shipmentId),
+          eq(own.category, share.category),
+          isNull(own.deletedAt),
+          isNull(own.sourceMasterJobRef),
+          isNull(own.sourceTruckingRef),
+          sql`${own.realAmount} > 0`,
+        ),
+      )
+      .where(and(eq(share.companyId, companyId), isNull(share.deletedAt), isNotNull(share.sourceMasterJobRef), ne(share.category, "")))
+      .orderBy(asc(share.shipmentId), asc(share.sortOrder), asc(own.sortOrder), asc(own.id));
   }
 
   /** The master jobs a shipment carries a share of, buying or selling: the one it is on and any it left. */

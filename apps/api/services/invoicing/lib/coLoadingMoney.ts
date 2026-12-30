@@ -12,7 +12,7 @@
 import { chargeGroup, toChargeCode } from "../../../lib/chargeCodes";
 import type { CoLoadingBoxLine, CoLoadingMoneyItem } from "../interfaces/interfaces";
 import { qtyOrOne, toNumber } from "./invoiceCalc";
-import { countedCost, realCounts, type CzkRates } from "./jobCostTotals";
+import { countedCost, countingRows, realCounts, type CzkRates } from "./jobCostTotals";
 
 /**
  * The charge codes that are inland delivery (decision D2): moving the cargo over land at
@@ -225,6 +225,8 @@ export interface MoneyBuyRow {
   realCurrency: string;
   sourceTruckingRef: string | null;
   sourceMasterJobRef: string | null;
+  /** The quote it was copied from; "" or left out for a line of its own */
+  sourceQuoteNumber?: string;
   /** The supplier invoice it is billed on (Accounts Payable): its invoice is in. Left out where it is not known. */
   supplierInvoiceId?: string | null;
 }
@@ -290,7 +292,8 @@ export function coLoadingMoney(
   let unrecognisedLines = 0;
   let handRoadLines = 0;
   const ownBox: BoxLineEntry[] = [];
-  for (const r of buying) {
+  // Not a quote's estimate the master job has brought at its real cost: nor is it on Accounts Payable's Expected list then.
+  for (const r of countingRows(buying)) {
     const { amount, currency } = countedCost(r);
     const value = czk(amount, currency);
     const basket = basketOf(r);

@@ -50,7 +50,7 @@ type ReleaseShipment = Pick<
 >;
 type Value = string | number | null | undefined;
 type SellingLine = { qty: Value; amount: Value };
-type BuyingLine = { estQty: Value; estAmount: Value; realAmount: Value; invoiceNumber: string | null | undefined };
+type BuyingLine = { estQty: Value; estAmount: Value; realAmount: Value; invoiceNumber: string | null | undefined; replacedByMasterJob?: boolean };
 
 /** What the warning is worked out from; a part left null could not be read, and nothing is said of it. */
 export interface BillingReleaseFacts {
@@ -103,8 +103,9 @@ export function billingGaps({ shipment, selling, buying, ticked }: BillingReleas
   const gaps: string[] = [];
   if (selling && !selling.some((l) => valueOf(l.qty, l.amount) !== 0)) gaps.push("No selling charge with a value on the Costs tab");
   if (buying) {
-    // A buying line with neither its real cost nor the supplier's invoice number is still an estimate.
-    const open = buying.filter((l) => blank(l.realAmount) && !(l.invoiceNumber ?? "").trim() && valueOf(l.estQty, l.estAmount) !== 0).length;
+    // A buying line with neither its real cost nor the supplier's invoice number is still an estimate - not
+    // a quote's whose real cost the master job has brought.
+    const open = buying.filter((l) => !l.replacedByMasterJob && blank(l.realAmount) && !(l.invoiceNumber ?? "").trim() && valueOf(l.estQty, l.estAmount) !== 0).length;
     if (!buying.length) gaps.push("No buying cost on the Costs tab");
     else if (open) gaps.push(`${lines(open, "buying line", "buying lines")} without a real cost or supplier invoice`);
   }

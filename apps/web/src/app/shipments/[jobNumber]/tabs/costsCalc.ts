@@ -6,6 +6,8 @@
  *  - conversions always go through CZK, with the job's ČNB rates (fx service)
  *  - buying counts the real cost once its amount is filled in, even when it comes to 0, and the
  *    estimate only while the real amount is blank (realCounts; the server's lib/jobCostTotals countedCost)
+ *  - a quote's estimate the master job has brought at its real cost no longer counts (estimateReplaced); it stays in
+ *    the Est. total, being what was estimated
  *  - "R x E" = Real − Estimated, only when both are filled in (an estimate or a real cost of 0 too)
  *
  * A currency without a rate is NEVER converted at 1 — such a row would be added silently at
@@ -52,6 +54,12 @@ export type Rates = Record<string, number>;
  */
 export const realCounts = (r: Pick<BuyingRow, "realAmount">): boolean => amountFilledIn(r.realAmount);
 
+/**
+ * Whether a buying row is only shown and no longer counts: a quote's estimate the master job has brought at its real
+ * cost (the server's lib/jobCostTotals replacedEstimates; Council Outlay 17, R2). A real cost typed on it since counts.
+ */
+export const estimateReplaced = (r: Pick<BuyingRow, "realAmount" | "replacedByMasterJob">): boolean => !!r.replacedByMasterJob && !realCounts(r);
+
 /** A currency's rate against CZK. null = no rate for this currency. */
 function rateOf(currency: string, rates: Rates): number | null {
   if (!currency || currency === "CZK") return 1;
@@ -88,6 +96,8 @@ export interface BuyingRow {
   /** On a billed shipment: its real cost came after the billing and its supplier invoice is not yet approved or
    *  paid, so it stays open to be put right (mock council M1; the server's lib/billedLock). */
   lateRealCostOpen?: boolean;
+  /** A quote's estimate whose charge has come at its real cost from the master job, as the server says. */
+  replacedByMasterJob?: boolean;
 }
 
 export interface SellingRow {
@@ -122,7 +132,7 @@ export interface RxeRow {
 }
 
 export interface CostsTotals {
-  /** The row's total in the billing currency; null = the row's currency has no rate. */
+  /** The row's total in the billing currency; null = the row's currency has no rate. One of estimateReplaced has its estimate, which no total of costs adds up. */
   buyRowTotals: Record<string, number | null>;
   /** highlight: Real above Est. (red) / below (green) */
   buyRowOver: Record<string, boolean>;
@@ -161,7 +171,7 @@ export interface CostsTotals {
    * only their estimate is left out - of the Est. total, of Real − Estimated and of the over / under marks.
    */
   estimateMissingCurrencies: string[];
-  /** Number of rows whose estimate is left out so. */
+  /** Number of rows whose estimate is left out so (one the master job has replaced too). */
   estimateLeftOutCount: number;
 }
 
@@ -212,10 +222,11 @@ export function computeCosts(
     // a row = quantity × unit price, an empty quantity = 1, a typed 0 = 0
     const est = num(r.estAmount) * qtyOrOne(r.estQty);
     const realFilled = realCounts(r);
+    const replaced = estimateReplaced(r);
     const real = realFilled ? num(r.realAmount) * qtyOrOne(r.realQty) : 0;
     // An amount of 0 needs no rate: a real cost of 0 in a currency without one keeps the row in the totals. An estimate
     // beside a real cost is not what the row counts, so its missing rate is named apart (estimateMissing).
-    const estRaw = est ? conv(est, r.estCurrency, realFilled ? estimateMissing : missing) : 0;
+    const estRaw = est ? conv(est, r.estCurrency, realFilled || replaced ? estimateMissing : missing) : 0;
     const realRaw = real ? conv(real, r.realCurrency) : 0;
     const estC = estRaw === null ? null : round2(estRaw);
     const realC = realRaw === null ? null : round2(realRaw);
@@ -223,6 +234,14 @@ export function computeCosts(
     const basis = realFilled ? realC : estC;
     buyRowOver[r.id] = false;
     buyRowUnder[r.id] = false;
+
+    // Shown, and in what was estimated; no cost of the job any more.
+    if (replaced) {
+      buyRowTotals[r.id] = estC;
+      if (estC === null) estimateLeftOutCount += 1;
+      else estTotal += estC;
+      continue;
+    }
 
     // A row whose side that counts can't be converted stays out of the totals.
     if (basis === null) {

@@ -963,6 +963,48 @@ class SupplierInvoiceService {
     return this.detail(actor, id);
   }
 
+  /**
+   * A document read for a master job and posted onto one of its lines: the invoice that line is on is linked to the
+   * supplier picked - a master job's line names it by text only (linkedMasterSiblings) - and takes what was read of the
+   * document as a whole. Answers the invoice the line is on then. Never fails the post, which is written: an invoice left
+   * unlinked says so on Accounts Payable.
+   */
+  async keepReadOfMasterLine(
+    actor: Pick<Actor, "userID" | "companyID">,
+    supplierInvoiceId: string,
+    supplier: { id: string; name: string } | null,
+    read: Parameters<typeof repo.fillFromReading>[2],
+  ): Promise<string> {
+    let id = supplierInvoiceId;
+    try {
+      if (supplier) id = await this.linkRead(actor, id, supplier);
+      await repo.fillFromReading(actor.companyID, id, read);
+    } catch (err) {
+      log.warn(err, "a read master job invoice could not be linked to its supplier, or its details kept", { invoiceId: id });
+    }
+    return id;
+  }
+
+  private async linkRead(actor: Pick<Actor, "userID" | "companyID">, id: string, supplier: { id: string; name: string }): Promise<string> {
+    const by = actor.userID ? await userEmailOf(actor.userID).catch(() => "") : "";
+    // Changed at the same moment: read once more.
+    for (let i = 0; i < 2; i++) {
+      const h = await repo.byId(actor.companyID, id);
+      if (!h || !h.supplierKey.startsWith("n:") || h.status !== "booked" || h.paidOn) return id;
+      const row = await repo.linkSupplier(actor.companyID, h, supplier, {
+        action: "details_changed",
+        fromStatus: h.status,
+        toStatus: h.status,
+        byUserId: actor.userID || null,
+        by,
+        payload: { supplierCustomerId: supplier.id, from: h.vendor },
+      });
+      if (row === "paid") return id;
+      if (row) return row.id;
+    }
+    return id;
+  }
+
   /** The read document, kept as an attachment of a shipment (D18). */
   async attachDocument(actor: Actor, id: string, doc: { shipmentId: string; attachmentId: string; name: string }): Promise<void> {
     if (!isUuid(doc.shipmentId) || !isUuid(doc.attachmentId)) throw APIError.invalidArgument("The document must be given by its shipment and attachment ids");

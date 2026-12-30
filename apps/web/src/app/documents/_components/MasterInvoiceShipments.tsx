@@ -2,12 +2,8 @@
 
 import { Alert, Checkbox, Radio } from "antd";
 import type { interfaces } from "@/lib/api/client";
-import {
-  missingWm,
-  SPLIT_METHOD_OPTIONS,
-  type MasterInvoiceRow,
-  type SplitMethod,
-} from "../_lib/masterInvoice";
+import { splitWeightWords } from "@/lib/splitWeight";
+import { missingWm, splitMethodOptions, withOwnCost, type MasterInvoiceRow, type SplitMethod } from "../_lib/masterInvoice";
 import { EMPTY, HINT, LABEL_TEXT, TD, TD_TOTAL, TH } from "@/styles/ui";
 
 const costText = (c: interfaces.CostSplitExisting) => `${c.realAmount} ${c.realCurrency}${c.invoiceNumber ? ` · ${c.invoiceNumber}` : ""}`;
@@ -18,7 +14,7 @@ export interface MasterInvoiceShipment extends MasterInvoiceRow {
   /** Shipper, else consignee, so the user can tell the shipments apart. */
   party: string;
   cancelled: boolean;
-  /** Weight in tons and volume in cbm; W/M (freightTon) is the greater of the two. */
+  /** Weight in tons and volume in cbm; W/M (freightTon) is the greater of the two, by air the chargeable weight in tonnes. */
   tons: number;
   cbm: number;
 }
@@ -30,24 +26,19 @@ interface MasterInvoiceShipmentsProps {
   onTickAll: (ticked: boolean) => void;
   method: SplitMethod | null;
   onMethod: (method: SplitMethod) => void;
-  /** After reading: each ticked shipment's part as the server splits it, and the cost it already has. */
+  /** An air master job: split by chargeable weight, not by W/M. */
+  byChargeableWeight: boolean;
+  /** After reading: each ticked shipment's part as the server splits it. */
   parts?: Record<string, string | null>;
-  existing?: Record<string, interfaces.CostSplitExisting | null>;
-  /** The shipments whose real cost is another invoice's: it stays and the part is added beside it, unless replaced. */
-  beside?: ReadonlySet<string>;
-  /** Each shipment's other real costs under the charge: they stay, and its part is added beside them. */
-  others?: Record<string, interfaces.CostSplitExisting[]>;
-  /** The billed shipments (an issued invoice not credited): a real cost they have stays, Replace or not. */
-  billed?: ReadonlySet<string>;
-  overwrite?: ReadonlySet<string>;
-  onOverwrite?: (shipmentId: string, overwrite: boolean) => void;
+  /** An invoice for the whole master job: what each shipment gets once the split is processed, and what it has already. */
+  onMasterJob?: readonly interfaces.MasterJobInvoicePart[];
   currency?: string;
 }
 
-// The shipments of the master job an invoice is read for: the user ticks the ones it covers and
-// picks how it is split over them. Once read, each ticked shipment shows its part, and one that
-// already has a real cost under the charge keeps it unless "Replace" is ticked: another invoice's with
-// the part beside it, any other (maybe the same cost) without the part.
+// The shipments of the master job an invoice is read for: the user ticks the ones it covers and picks how it is split
+// over them. Once read, each ticked shipment shows its part. One for the whole master job goes onto the master job's own
+// line, so its parts are the split's: a cancelled shipment gets none, a billed one keeps what it was billed with, and a
+// real cost a shipment has of its own is shown beside its part.
 export function MasterInvoiceShipments({
   rows,
   ticked,
@@ -55,32 +46,25 @@ export function MasterInvoiceShipments({
   onTickAll,
   method,
   onMethod,
-  parts,
-  existing,
-  beside,
-  others,
-  billed,
-  overwrite,
-  onOverwrite,
+  byChargeableWeight,
+  parts: given,
+  onMasterJob,
   currency,
 }: MasterInvoiceShipmentsProps) {
+  const words = splitWeightWords(byChargeableWeight);
+  const tickable = onMasterJob ? rows.filter((r) => !r.cancelled) : rows;
   const tickedCount = rows.filter((r) => ticked.has(r.shipmentId)).length;
   const noWm = method ? missingWm(rows, ticked, method) : [];
+  const standing = new Map((onMasterJob ?? []).map((p) => [p.shipmentId, p]));
+  const parts = onMasterJob ? Object.fromEntries(onMasterJob.map((p) => [p.shipmentId, p.amount])) : given;
   const showParts = !!parts;
-  const replaced = (id: string) => !!overwrite?.has(id) && !billed?.has(id);
-  // A credit note adds a row of its own, so what a shipment has already doesn't come into it.
-  const showExisting = showParts && !!existing;
   // Totals of the ticked shipments: what the invoice is split over.
   const tickedRows = rows.filter((r) => ticked.has(r.shipmentId));
   const sum = (pick: (r: MasterInvoiceShipment) => number) =>
     tickedRows.reduce((n, r) => n + pick(r), 0);
   const partsTotal = tickedRows.reduce((n, r) => n + (Number(parts?.[r.shipmentId] ?? 0) || 0), 0);
 
-  // The part comes beside a cost that stays: another invoice's, or one on another line.
-  const addedBeside = (id: string) => {
-    const more = (others?.[id]?.length ?? 0) > 0;
-    return beside?.has(id) ? more || !replaced(id) : more && (!existing?.[id] || replaced(id));
-  };
+  const ownBeside = withOwnCost(onMasterJob ?? []).filter((id) => ticked.has(id));
 
   return (
     <div>
@@ -88,7 +72,7 @@ export function MasterInvoiceShipments({
         Split the invoice <span className="text-red-500">*</span>
       </div>
       <Radio.Group value={method} onChange={(e) => onMethod(e.target.value)} className="mb-3">
-        {SPLIT_METHOD_OPTIONS.map((o) => (
+        {splitMethodOptions(words).map((o) => (
           <Radio key={o.value} value={o.value}>
             {o.label}
           </Radio>
@@ -98,8 +82,9 @@ export function MasterInvoiceShipments({
       <div className="border border-slate-200 rounded-lg overflow-hidden">
         <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
           <Checkbox
-            checked={rows.length > 0 && tickedCount === rows.length}
-            indeterminate={tickedCount > 0 && tickedCount < rows.length}
+            checked={tickable.length > 0 && tickedCount === tickable.length}
+            indeterminate={tickedCount > 0 && tickedCount < tickable.length}
+            disabled={tickable.length === 0}
             onChange={(e) => onTickAll(e.target.checked)}
             aria-label="Tick all shipments"
           />
@@ -119,20 +104,19 @@ export function MasterInvoiceShipments({
                   <th className={TH}>Shipper / Consignee</th>
                   <th className={`${TH} !text-right`}>Weight (t)</th>
                   <th className={`${TH} !text-right`}>Volume (cbm)</th>
-                  <th className={`${TH} !text-right`}>W/M</th>
+                  <th className={`${TH} !text-right`}>{words.head}</th>
                   {showParts && (
                     <th className={`${TH} !text-right`}>
                       Part{currency ? ` (${currency})` : ""}
                     </th>
                   )}
-                  {showExisting && <th className={TH}>Real cost now</th>}
+                  {onMasterJob && <th className={TH}>Its own real cost</th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r) => {
                   const on = ticked.has(r.shipmentId);
-                  const had = existing?.[r.shipmentId];
-                  const more = others?.[r.shipmentId] ?? [];
+                  const its = standing.get(r.shipmentId);
                   const part = parts?.[r.shipmentId];
                   // An unticked shipment is greyed out ("!": TD's own colour would win otherwise).
                   const td = on ? TD : `${TD} !text-slate-400`;
@@ -141,13 +125,14 @@ export function MasterInvoiceShipments({
                       <td className={`${td} pl-3`}>
                         <Checkbox
                           checked={on}
+                          disabled={!!onMasterJob && r.cancelled}
                           onChange={(e) => onTick(r.shipmentId, e.target.checked)}
                           aria-label={`Tick ${r.jobNumber}`}
                         />
                       </td>
                       <td className={`${td} tabular-nums`}>
                         {r.jobNumber}
-                        {r.cancelled && <span className="block text-[12px] text-amber-600">Cancelled</span>}
+                        {r.cancelled && <span className="block text-[12px] text-amber-600">{onMasterJob ? "Cancelled: gets no part" : "Cancelled"}</span>}
                       </td>
                       <td className={`${td} max-w-[220px] truncate`} title={r.party}>
                         {r.party || DASH}
@@ -157,37 +142,24 @@ export function MasterInvoiceShipments({
                       <td
                         className={`${td} text-right tabular-nums font-semibold ${on && method === "wm" && r.freightTon <= 0 ? "!text-red-600" : ""}`}
                       >
-                        {r.freightTon.toFixed(3)}
+                        {words.figure(r.freightTon)}
                       </td>
                       {showParts && (
                         <td className={`${td} text-right tabular-nums font-semibold`}>
                           {on && part ? part : DASH}
+                          {on && its?.billed && <span className="block text-[12px] font-normal text-slate-500">Billed: it stays</span>}
+                          {on && its?.byTrucking && <span className="block text-[12px] font-normal text-slate-500">From Trucking: no part</span>}
                         </td>
                       )}
-                      {showExisting && (
+                      {onMasterJob && (
                         <td className={td}>
-                          {on && had ? (
-                            <span className="flex items-center gap-2">
-                              <span className="text-amber-600">{costText(had)}</span>
-                              {billed?.has(r.shipmentId) ? (
-                                <span className={HINT}>Billed: it stays</span>
-                              ) : (
-                                <Checkbox
-                                  checked={!!overwrite?.has(r.shipmentId)}
-                                  onChange={(e) => onOverwrite?.(r.shipmentId, e.target.checked)}
-                                >
-                                  <span className="text-xs">Replace</span>
-                                </Checkbox>
-                              )}
-                            </span>
-                          ) : (
-                            on && more.length === 0 && <span className="text-slate-400">none</span>
-                          )}
-                          {on && more.map((c, i) => (
-                            <span key={i} className="block text-amber-600">
-                              {costText(c)}
-                            </span>
-                          ))}
+                          {on && !its?.own.length && <span className="text-slate-400">none</span>}
+                          {on &&
+                            its?.own.map((c, i) => (
+                              <span key={i} className="block text-amber-600">
+                                {costText(c)}
+                              </span>
+                            ))}
                         </td>
                       )}
                     </tr>
@@ -203,14 +175,14 @@ export function MasterInvoiceShipments({
                   <td className={`${TD_TOTAL} text-right tabular-nums`}>{sum((r) => r.tons).toFixed(3)}</td>
                   <td className={`${TD_TOTAL} text-right tabular-nums`}>{sum((r) => r.cbm).toFixed(3)}</td>
                   <td className={`${TD_TOTAL} text-right tabular-nums`}>
-                    {sum((r) => r.freightTon).toFixed(3)}
+                    {words.figure(sum((r) => r.freightTon))}
                   </td>
                   {showParts && (
                     <td className={`${TD_TOTAL} text-right tabular-nums`}>
                       {partsTotal !== 0 ? partsTotal.toFixed(2) : DASH}
                     </td>
                   )}
-                  {showExisting && <td className={TD_TOTAL} />}
+                  {onMasterJob && <td className={TD_TOTAL} />}
                 </tr>
               </tfoot>
             </table>
@@ -226,23 +198,13 @@ export function MasterInvoiceShipments({
           message={`No weight or volume on ${noWm.map((r) => r.jobNumber).join(", ")}: add it on the shipment, untick it, or split per shipment.`}
         />
       )}
-      {showParts &&
-        rows.some(
-          (r) =>
-            ticked.has(r.shipmentId) && existing?.[r.shipmentId] && !beside?.has(r.shipmentId) && !replaced(r.shipmentId),
-        ) && (
-          <p className={`mt-2 mb-0 ${HINT}`}>
-            A shipment whose real cost under this charge has this invoice&apos;s number, or none, keeps it and
-            is skipped, unless Replace is ticked. A billed shipment keeps it whatever is ticked.
-          </p>
-        )}
-      {showExisting && rows.some((r) => ticked.has(r.shipmentId) && addedBeside(r.shipmentId)) && (
+      {ownBeside.length > 0 && (
         <Alert
           className="mt-3"
           type="warning"
           showIcon
-          message="A ticked shipment has another real cost under this charge already"
-          description="It stays, and the part is added beside it. If it is the same cost, untick the shipment or tick Replace where it is offered."
+          message={`${rows.filter((r) => ownBeside.includes(r.shipmentId)).map((r) => r.jobNumber).join(", ")}: a real cost of this charge of its own already`}
+          description="It stays, and counts beside the part from the master job. If it is the same cost, untick the shipment here, or delete that cost on its Costs Breakdown."
         />
       )}
     </div>

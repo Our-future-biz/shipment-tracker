@@ -261,8 +261,6 @@ describe("a credit note", () => {
 
   it("is not taken for the real cost a shipment has, nor overwritten by a later invoice of the charge", async () => {
     await post({ creditNote: true, invoiceNumber: "CN-1", lines: [{ category: "ocean_freight", amount: "-100.00", currency: "USD", bl: "GLSL26060771", shipmentId: A }] });
-    const split = await invoicingService.splitCost(COMPANY, { category: "ocean_freight", total: "300.00", currency: "USD", invoiceNumber: "INV-2", lines: [{ shipmentId: A, weight: 1 }], dryRun: true });
-    expect(split[0]!.existing).toBeNull();
     await invoicingService.upsertCost(A, COMPANY, "ocean_freight", { realAmount: "300.00", realCurrency: "USD", invoiceNumber: "INV-2" });
     expect(rows.map((r) => [r.realAmount, r.invoiceNumber])).toEqual([
       ["-100.00", "CN-1"],
