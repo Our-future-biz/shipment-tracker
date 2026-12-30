@@ -232,6 +232,9 @@ const ownSaves = new Map<string, string>();
 const lastOwnAnswer = new Map<string, MasterJobItem>();
 const versionKey = (id: string, updatedAt: string) => `${id} ${updatedAt}`;
 
+/** What the server works out of the fields each time it is read: another answer of these is no colleague's change. */
+const WORKED_OUT: ReadonlySet<keyof MasterJobItem> = new Set(["updatedAt", "state", "marks", "nextDeadline"]);
+
 /**
  * Notes a save's answer, when it differs from what the page showed (`shown`), or from its own save since, only in what was
  * sent: nobody else changed it meanwhile. A Load Type gives the number other letters too.
@@ -241,7 +244,7 @@ export function noteOwnSave(shown: MasterJobItem | undefined, sent: MasterJobUpd
   const last = lastOwnAnswer.get(shown.id);
   const before = last && last.updatedAt === afterOwnSaves(shown.id, shown.updatedAt) ? last : shown;
   if (before.updatedAt === saved.updatedAt) return;
-  const others = (Object.keys(saved) as (keyof MasterJobItem)[]).filter((field) => field !== "updatedAt" && !(field in sent) && !(field === "mczNumber" && "loadType" in sent));
+  const others = (Object.keys(saved) as (keyof MasterJobItem)[]).filter((field) => !WORKED_OUT.has(field) && !(field in sent) && !(field === "mczNumber" && "loadType" in sent));
   if (!others.every((field) => JSON.stringify(saved[field]) === JSON.stringify(before[field]))) return;
   ownSaves.set(versionKey(shown.id, before.updatedAt), saved.updatedAt);
   lastOwnAnswer.set(shown.id, saved);

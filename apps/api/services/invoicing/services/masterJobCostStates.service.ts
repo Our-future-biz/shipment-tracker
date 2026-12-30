@@ -1,6 +1,7 @@
 import { shipments } from "~encore/clients";
 import type { MasterJobCostState, MasterJobLeftOver } from "../interfaces/interfaces";
 import { costStateOf, leftOverOf } from "../lib/masterJobLeftOver";
+import { quotedShares } from "../lib/quoteStanding";
 import { masterJobRefPrefix, splitStandingOf, splitStateOf, type CarriedShare } from "../lib/masterJobSplit";
 import type { InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
@@ -34,39 +35,39 @@ const carriedOf = (rows: readonly InvoiceCostRecord[], masterJobId: string): Car
 /**
  * The costs of many master jobs at once, judged by the rules of one (masterJobCostService): the same split and the same
  * look at what the shipments carry, read in a fixed number of queries for each batch. One deleted, or of another
- * company, is left out.
+ * company, is left out, and one not `wanted`.
  */
-export async function moneyOfMasterJobs(companyId: string, masterJobIds: readonly string[]): Promise<MasterJobMoney[]> {
+export async function moneyOfMasterJobs(companyId: string, masterJobIds: readonly string[], wanted: (masterJob: MasterJob) => boolean = () => true): Promise<MasterJobMoney[]> {
   const ids = [...new Set(masterJobIds.map((id) => id.toLowerCase()))];
   const out: MasterJobMoney[] = [];
-  for (let from = 0; from < ids.length; from += PER_CALL) out.push(...(await moneyOfBatch(companyId, ids.slice(from, from + PER_CALL))));
+  for (let from = 0; from < ids.length; from += PER_CALL) out.push(...(await moneyOfBatch(companyId, ids.slice(from, from + PER_CALL), wanted)));
   return out;
 }
 
-async function moneyOfBatch(companyId: string, masterJobIds: string[]): Promise<MasterJobMoney[]> {
-  const { masterJobs } = await shipments._internalMasterJobsForCosts({ masterJobIds });
+async function moneyOfBatch(companyId: string, masterJobIds: string[], wanted: (masterJob: MasterJob) => boolean): Promise<MasterJobMoney[]> {
+  const masterJobs = (await shipments._internalMasterJobsForCosts({ masterJobIds })).masterJobs.filter(wanted);
+  if (!masterJobs.length) return [];
   const ids = masterJobs.map((m) => m.id);
   const shipmentIds = masterJobs.flatMap((m) => m.houses.map((h) => h.shipmentId));
   const linesOf = await masterJobCostRepository.listMany(companyId, ids);
   const lines = [...linesOf.values()].flat();
-  const [facts, quotePriced, keptByTrucking, paidOn] = await Promise.all([
+  const [facts, quotes, keptByTrucking, paidOn] = await Promise.all([
     masterJobCostRepository.splitFactsOf(companyId, ids, shipmentIds),
-    invoiceCostRepository.quotePricedAmong(companyId, shipmentIds),
+    invoiceCostRepository.quoteStandingOf(companyId, shipmentIds),
     truckingLinesRepository.keptBuyingCodes(companyId, shipmentIds, codesOfLines(lines)),
     supplierInvoiceRepository.paidDays(companyId, [...new Set(lines.flatMap((l) => l.supplierInvoiceId ?? []))]),
   ]);
   return masterJobs.map((masterJob) => {
     const [own, now, { houses }] = [linesOf.get(masterJob.id) ?? [], facts.get(masterJob.id)!, masterJob];
     const written = carriedOf(now.written, masterJob.id);
-    const given = { carried: written.filter((c) => now.billed.has(c.shipmentId)), billed: now.billed, quotePriced, keptByTrucking };
+    const given = { carried: written.filter((c) => now.billed.has(c.shipmentId)), billed: now.billed, quotes, keptByTrucking };
     const split = splitFrom(given, own, houses);
     const standing = splitStandingOf(splitStateOf(now, splitRows(masterJob.id, own, [...split.shares, ...split.wouldGet], paidOn)));
     const lineById = new Map(own.map((l) => [l.id, l]));
     const has = fromElsewhere(given);
-    return {
-      masterJob,
-      state: costStateOf(masterJob.id, own, standing, houses, now.billed),
-      leftOver: leftOverOf(own, houses, { written, billed: now.billed, elsewhere: (lineId, shipmentId) => has(lineById.get(lineId)!, shipmentId) }),
-    };
+    const carries = new Set(written.map((c) => `${c.lineId} ${c.shipmentId}`));
+    const quoted = quotedShares(own, houses, quotes.estimates, (line, id) => carries.has(`${line.id} ${id}`) || has(line, id).real);
+    const leftOver = leftOverOf(own, houses, { written, billed: now.billed, elsewhere: (lineId, shipmentId) => has(lineById.get(lineId)!, shipmentId), quoted });
+    return { masterJob, state: costStateOf(masterJob.id, own, standing, houses, now.billed, leftOver), leftOver };
   });
 }

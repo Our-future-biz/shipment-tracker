@@ -2058,6 +2058,14 @@ describe("softDelete", () => {
     expect(shipmentAuditRepository.create).toHaveBeenCalledWith(expect.objectContaining({ shipmentId: SHIPMENT, field: "deletedAt", oldValue: null }), TX);
   });
 
+  it("writes nothing when it was deleted meanwhile, so one delete is one line in the histories", async () => {
+    stored.set(SHIPMENT, row({ salesNumber: "" }));
+    repository.getInTurn.mockResolvedValueOnce(null);
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).rejects.toMatchObject({ code: "not_found" });
+    expect(shipmentAuditRepository.create).not.toHaveBeenCalled();
+    expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
+  });
+
   it("refuses an invoiced shipment in the turn: nothing deleted, no history line, no event, nobody told", async () => {
     stored.set(SHIPMENT, row({ salesNumber: REF }));
     vi.mocked(invoicing.openInvoiceCount).mockResolvedValue({ count: 1 });

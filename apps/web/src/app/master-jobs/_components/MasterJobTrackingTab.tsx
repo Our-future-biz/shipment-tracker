@@ -23,14 +23,16 @@ const TEXT_BUTTON = `${LINK} cursor-pointer border-0 bg-transparent p-0 text-lef
 interface MasterJobTrackingTabProps {
   masterJob: MasterJobItem;
   onOpen: (tab: "containers" | "costs") => void;
+  /** Whether the page has Container Details: not for an air master job with no container. */
+  hasContainerTab: boolean;
 }
 
 /** The filings before it leaves, the containers' events, and the customers to tell about them. */
-export function MasterJobTrackingTab({ masterJob, onOpen }: MasterJobTrackingTabProps) {
+export function MasterJobTrackingTab({ masterJob, onOpen, hasContainerTab }: MasterJobTrackingTabProps) {
   return (
     <div className="space-y-3">
       <CarrierFilingsCard masterJob={masterJob} />
-      <TrackedBoxes masterJob={masterJob} onOpen={onOpen} />
+      <TrackedBoxes masterJob={masterJob} onOpen={onOpen} hasContainerTab={hasContainerTab} />
       <CustomersToTellCard masterJobId={masterJob.id} />
     </div>
   );
@@ -40,7 +42,7 @@ export function MasterJobTrackingTab({ masterJob, onOpen }: MasterJobTrackingTab
  * What happened to each container, its free time at the carrier and what the warehouse knows of it (Council Outlay 17,
  * B1-B3): recorded once here and written on every shipment in the container.
  */
-function TrackedBoxes({ masterJob, onOpen }: MasterJobTrackingTabProps) {
+function TrackedBoxes({ masterJob, onOpen, hasContainerTab }: MasterJobTrackingTabProps) {
   const { data, isPending, isError, error, refetch } = useMasterJobBoxes(masterJob.id);
   const [recording, setRecording] = useState<{ containerNumber: string; kind: string } | null>(null);
   const [timing, setTiming] = useState<string | null>(null);
@@ -71,10 +73,16 @@ function TrackedBoxes({ masterJob, onOpen }: MasterJobTrackingTabProps) {
       <SectionCard title="Containers" extra={<CountChip count={boxes.length} />} bodyClassName="p-0">
         {boxes.length === 0 ? (
           <p className={`m-0 ${EMPTY_STATE}`}>
-            No containers yet.{" "}
-            <button type="button" onClick={() => onOpen("containers")} className={TEXT_BUTTON}>
-              Open Container Details
-            </button>
+            {hasContainerTab ? (
+              <>
+                No containers yet.{" "}
+                <button type="button" onClick={() => onOpen("containers")} className={TEXT_BUTTON}>
+                  Open Container Details
+                </button>
+              </>
+            ) : (
+              "No containers: air cargo travels in none."
+            )}
           </p>
         ) : (
           <>

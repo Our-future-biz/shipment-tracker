@@ -29,6 +29,24 @@ export function kindToTell(c: CustomerToTell): NoticeKindValue {
   return "status";
 }
 
+/** A tick: what there was to tell and by which dates, as the person saw it. */
+export interface Tick {
+  kind: NoticeKindValue;
+  toTell: boolean;
+  dates: string;
+}
+export const tickOf = (c: CustomerToTell): Tick => ({ kind: kindToTell(c), toTell: isToTell(c), dates: JSON.stringify(datesOf(c)) });
+
+/**
+ * Whether a tick still says what was ticked: gone once the customer was told meanwhile or a date changed. `again`: refused
+ * as told already, so only the dates count - it may be recorded all the same.
+ */
+export function tickStands(c: CustomerToTell, tick: Tick | undefined, again: boolean): boolean {
+  if (!tick) return false;
+  const now = tickOf(c);
+  return tick.dates === now.dates && (again || (tick.kind === now.kind && tick.toTell === now.toTell));
+}
+
 /** Why the row can't be ticked, or null. */
 export function tickRefusal(c: CustomerToTell, party: Party): string | null {
   if (!(party === "consignee" ? c.consignee : c.customer)) return "No customer on the shipment";
@@ -46,10 +64,10 @@ export function nowWords(c: CustomerToTell): string {
   return words.length > 0 ? words.join(" · ") : noticeDatesText(datesOf(c)) || "No dates yet";
 }
 
-/** What one is recorded with. `seenTold`: the notice they were already told the same by, once the person was shown it. */
-export const toldInput = (c: CustomerToTell, party: Party, seenTold = ""): controllers.ToldCustomerInput => ({
+/** What one is recorded with. `seenTold`: the notice they were already told the same by, once the person was shown it; `kind`: what was ticked. */
+export const toldInput = (c: CustomerToTell, party: Party, seenTold = "", kind = kindToTell(c)): controllers.ToldCustomerInput => ({
   shipmentId: c.shipmentId,
-  kind: recordedKind(kindToTell(c)),
+  kind: recordedKind(kind),
   party,
   dates: { etaPod: c.etaPod, etaWarehouse: c.etaWarehouse, plannedDelivery: c.plannedDelivery },
   seenTold,

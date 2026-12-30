@@ -48,7 +48,7 @@ const going = (houses: readonly StateHouse[]) => houses.filter((h) => !isCancell
 /**
  * The stage its dates and its shipments put it at, the furthest first: Done once every shipment is invoiced or cancelled,
  * Delivered as soon as one is delivered (with how many are), In warehouse as soon as one is received, then its own ATA
- * and ATD. An export is received into the warehouse before it sails, so there that says nothing. A master job with no
+ * and ATD. `houses`: without those left behind (Short-shipped), which did not go with it. An export is received into the warehouse before it sails, so there that says nothing. A master job with no
  * shipments goes by its dates alone and is never Done.
  */
 export function masterJobState(mj: Pick<StateMasterJob, "tradeDirection" | "actualDeparture" | "actualArrival">, houses: readonly StateHouse[]): MasterJobState {

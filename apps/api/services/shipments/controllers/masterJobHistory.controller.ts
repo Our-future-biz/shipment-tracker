@@ -1,4 +1,5 @@
 import { api, type Query } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import type { MasterJobHistoryPage, MasterJobNote } from "../interfaces/interfaces";
 import { masterJobHistoryService } from "../services/masterJobHistory.service";
@@ -19,10 +20,10 @@ export const masterJobHistory = api(
 
 interface MasterJobNoteRequest {
   masterJobId: string;
-  /** "" clears it. */
-  note: string;
+  /** "" clears it. The limit in characters is the service's; MaxLen counts bytes. */
+  note: string & MaxLen<8000>;
   /** The note the page showed: one a colleague changed since is not written over (code aborted). */
-  expected: string;
+  expected: string & MaxLen<8000>;
 }
 
 /** Writes the hand-over note, on the Co-Loading sailing when the master job is one's. */

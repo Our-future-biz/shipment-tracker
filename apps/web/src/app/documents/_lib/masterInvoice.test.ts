@@ -44,7 +44,7 @@ describe("splitMethodOptions", () => {
 });
 
 const line = (id: string, over: Partial<interfaces.MasterJobInvoiceLine> = {}): interfaces.MasterJobInvoiceLine => ({
-  id, description: "", vendor: "MSC", est: "1000.00", estCurrency: "EUR", real: null, realCurrency: "EUR", splitMethod: "wm", inSplit: true, excludedShipmentIds: [], ...over,
+  id, description: "", vendor: "MSC", est: "1000.00", estCurrency: "EUR", real: null, realCurrency: "EUR", splitMethod: "wm", inSplit: true, excludedShipmentIds: [], containerNumber: "", ...over,
 });
 const part = (shipmentId: string, amount: string | null, over: Partial<interfaces.MasterJobInvoicePart> = {}): interfaces.MasterJobInvoicePart => ({
   shipmentId, amount, billed: false, byTrucking: false, own: [], ...over,
@@ -82,6 +82,10 @@ describe("what is said before an invoice goes onto a master job's line", () => {
     ]);
     // Left out here too: nothing changes.
     expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })] }, { excluded: new Set(["s2"]) })).toEqual([]);
+  });
+
+  it("is that a line of one container goes to the shipments in it only", () => {
+    expect(notes({ lines: [line("a", { containerNumber: "MSKU1234565" })], ontoLineId: "a" }).join()).toContain("cost of container MSKU1234565");
   });
 
   it("is another estimate of the charge that keeps counting", () => {

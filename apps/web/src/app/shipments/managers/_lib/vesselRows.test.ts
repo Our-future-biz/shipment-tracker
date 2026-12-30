@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OpsCockpitRow } from "@/hooks/useShipmentsManagersCockpit";
-import { customersIn, foldVessels, handledByIn, isVessel, rowKey, rowsIn, sharedBy, type VesselRow } from "./vesselRows";
+import { customersIn, foldVessels, handledByIn, isVessel, jobKeys, rowKey, rowsIn, sharedBy, type VesselRow } from "./vesselRows";
 
 const tag = (text: string, urgent = true, over = {}) => ({ text, urgent, kind: "cutoff", ...over });
 const row = (id: string, masterJob?: OpsCockpitRow["masterJob"], over: Partial<OpsCockpitRow> = {}): OpsCockpitRow => ({
@@ -29,6 +29,14 @@ describe("one row per vessel", () => {
     expect(vessel.children.map((r) => r.id)).toEqual(["2", "4", "5"]);
     expect(vessel.masterJobs.map((m) => m.number)).toEqual(["MCZ-m1", "MCZ-m2"]);
     expect(rows.reduce((n, r) => n + rowsIn(r), 0)).toBe(5);
+  });
+
+  // Checked on 30 Dec 2026: a shipment that came under a ticked vessel looked ticked, and was not handed over.
+  it("is ticked by its shipments alone", () => {
+    const rows = foldVessels([row("1"), row("2", anna()), row("4", anna()), row("5", undefined, { kind: "masterJob" })]);
+    const all = rows.flatMap((r) => [r, ...(isVessel(r) ? r.children : [])]).map(rowKey);
+    expect(all).toHaveLength(5);
+    expect(jobKeys(all)).toEqual(["job:1", "job:2", "job:4", "masterJob:5"]);
   });
 
   it("goes by the master job while its vessel is not typed, and leaves one alone as it is", () => {

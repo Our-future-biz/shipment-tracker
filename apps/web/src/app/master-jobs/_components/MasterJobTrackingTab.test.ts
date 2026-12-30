@@ -23,11 +23,11 @@ const box = (over: Partial<MasterJobTrackedBox> = {}): MasterJobTrackedBox => ({
 });
 
 /** The tab as drawn from what the server answered, and the costs when they were read. */
-function tab(over: Partial<MasterJobTrackedBoxes> = {}, lines?: { category: string; description: string }[]) {
+function tab(over: Partial<MasterJobTrackedBoxes> = {}, lines?: { category: string; description: string }[], hasContainerTab = true) {
   const client = new QueryClient();
   client.setQueryData(["master-jobs", "boxes", "m1"], { import: true, refusal: "", boxes: [box()], otherWarehouseBoxes: [], warehouseRead: true, ...over });
   if (lines) client.setQueryData(["master-jobs", "m1", "costs"], { lines });
-  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MasterJobTrackingTab, { masterJob: { id: "m1" } as MasterJobItem, onOpen: () => {} })));
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MasterJobTrackingTab, { masterJob: { id: "m1" } as MasterJobItem, onOpen: () => {}, hasContainerTab })));
 }
 
 describe("a master job's Tracking tab", () => {
@@ -59,6 +59,9 @@ describe("a master job's Tracking tab", () => {
     const html = tab({ import: false, boxes: [box({ milestones: [], clock: { state: "unknown", lastFreeDay: "", daysLeft: null, chargeableDays: 0 } })], warehouseRead: false });
     expect(html).not.toContain("Free time</th>");
     expect(html).toContain("The Warehouse could not be asked");
-    expect(tab({ boxes: [] })).toContain("No containers yet.");
+    expect(tab({ boxes: [] })).toContain("Open Container Details");
+    // An air master job has no Container Details to open.
+    expect(tab({ boxes: [] }, undefined, false)).toContain("No containers: air cargo travels in none.");
+    expect(tab({ boxes: [] }, undefined, false)).not.toContain("Open Container Details");
   });
 });

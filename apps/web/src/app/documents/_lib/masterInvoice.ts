@@ -71,6 +71,7 @@ export function ontoNotes(
   if (onto && onto.splitMethod !== asked.splitMethod) {
     notes.push(`The line was split ${onto.splitMethod === "wm" ? asked.words.by : "per shipment"}: it is split ${asked.splitMethod === "wm" ? asked.words.by : "per shipment"} from now on.`);
   }
+  if (onto?.containerNumber) notes.push(`The line is a cost of container ${onto.containerNumber}: only the shipments in it get a part.`);
   const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id));
   if (backIn.length > 0) notes.push(`${backIn.map(asked.jobOf).join(", ")} ${backIn.length === 1 ? "was" : "were"} taken out of the line's split on the master job. Ticked here, ${backIn.length === 1 ? "it gets" : "they get"} a part again.`);
   if (onto && !onto.inSplit) {

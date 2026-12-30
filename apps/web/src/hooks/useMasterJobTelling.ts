@@ -1,8 +1,11 @@
 "use client";
 
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
+import { isCancelled } from "@/lib/enums";
+import { answerLost } from "@/lib/masterJobLink";
 import { BELL_KEY, afterCustomerNotice } from "./useShipmentTracking";
 import { masterJobDocumentsKey } from "./useMasterJobDocuments";
 import { afterMasterJobWrite } from "./useMasterJobs";
@@ -36,11 +39,37 @@ export function useRecordCustomersTold(masterJobId: string) {
   });
 }
 
+type ScheduleSave = controllers.MasterJobScheduleRequest & { masterJobId: string };
+
+/** A save whose answer was lost, looked up on the master job: as if answered when all it sent is there, else null. */
+async function scheduleLanded({ masterJobId, fields, rolled }: ScheduleSave): Promise<interfaces.MasterJobScheduleSaved | null> {
+  const now = await api.shipments.masterJobGet(masterJobId).catch(() => null);
+  const there = !!now && Object.entries(fields).every(([key, value]) => (now.masterJob[key as keyof typeof fields] ?? "") === value);
+  return there ? { changed: true, rolled: rolled ? now.shipments.filter((s) => !isCancelled(s.status) && !s.leftBehind).length : 0 } : null;
+}
+
+/**
+ * Saves one schedule. `unclear`: the master jobs an earlier save of the same window may have reached without an answer - sent
+ * again there, it is refused as changed meanwhile, so what stands is looked up before it counts as refused.
+ */
+export async function saveSchedule(save: ScheduleSave, unclear: Set<string>): Promise<interfaces.MasterJobScheduleSaved> {
+  const { masterJobId, ...request } = save;
+  try {
+    return await api.shipments.masterJobScheduleSave(masterJobId, request);
+  } catch (err) {
+    if (answerLost(err)) unclear.add(masterJobId);
+    const landed = unclear.has(masterJobId) ? await scheduleLanded(save) : null;
+    if (!landed) throw err;
+    return landed;
+  }
+}
+
 /** Saves a new schedule on one master job; the window saves the others on the vessel the same way, each by itself. */
 export function useSaveSchedule() {
   const queryClient = useQueryClient();
+  const unclear = useRef(new Set<string>());
   return useMutation({
-    mutationFn: ({ masterJobId, ...request }: controllers.MasterJobScheduleRequest & { masterJobId: string }) => api.shipments.masterJobScheduleSave(masterJobId, request),
+    mutationFn: (save: ScheduleSave) => saveSchedule(save, unclear.current),
     onSettled: () => afterHousesWrite(queryClient),
   });
 }

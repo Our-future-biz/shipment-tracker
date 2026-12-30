@@ -17,7 +17,9 @@ import type { ShipmentRecord } from "../schemas/shipment.schema";
 import { commentService } from "./comment.service";
 import { masterJobService, type MasterJobUpdate } from "./masterJob.service";
 import { masterJobDocumentService } from "./masterJobDocument.service";
-import { countedHouses, masterJobTrackedBoxesService } from "./masterJobTrackedBoxes.service";
+import { countedHouses } from "./masterJobBoxFollow";
+import { masterJobEditRefusal } from "./masterJobEditRefusal";
+import { masterJobTrackedBoxesService } from "./masterJobTrackedBoxes.service";
 import type { KeptFile } from "./tracking.service";
 
 const CARRIER_NOTICE = "Carrier notice";
@@ -27,6 +29,9 @@ interface Actor {
   companyID: string;
   role: string;
 }
+
+/** Far more than any notice says (characters of all it holds): beyond it the reading is no notice. */
+const EXTRACTED_MAX = 200_000;
 
 /** The kinds of events a notice keeps on the shipments themselves (lib/masterJobReading). */
 const EVENT_KINDS = ["loaded", "ts_arrived", "ts_departed", "discharged", "terminal_out", "empty_returned", "hold", "note"];
@@ -102,15 +107,17 @@ class MasterJobReadingService {
   }
 
   private async read(id: string, actor: Actor, extracted: Record<string, string>, now: Date) {
+    if (Object.entries(extracted).reduce((n, [key, value]) => n + key.length + value.length, 0) > EXTRACTED_MAX) throw APIError.invalidArgument("The notice holds too much to be read for a master job");
     const companyId = actor.companyID;
     const masterJob = isUuid(id) ? await masterJobRepository.getByIdForCompany(id, companyId) : null;
     if (!masterJob) throw APIError.notFound("Master job not found");
     const houses = await countedHouses(masterJob.id, companyId);
     const ids = houses.map((h) => h.id);
-    const [tracked, rows, events] = await Promise.all([
+    const [tracked, rows, events, refusalForAll] = await Promise.all([
       masterJobTrackedBoxesService.get(masterJob.id, actor, now),
       containerRepository.listByShipmentIds(ids, companyId),
       shipmentTrackingEventRepository.ofKinds(ids, companyId, EVENT_KINDS),
+      masterJobEditRefusal(masterJob.id, companyId, actor),
     ]);
     const mode = { ...masterJob, freightMode: masterJobMode(masterJob.freightMode, houses), tradeDirection: masterJob.tradeDirection.trim() || housesDirection(houses) };
     const reading = masterJobReading(
@@ -119,6 +126,7 @@ class MasterJobReadingService {
       {
         import: tracked.import,
         refusal: tracked.refusal,
+        refusalForAll,
         boxes: tracked.boxes,
         houses: houses.map((h) => ({
           id: h.id,

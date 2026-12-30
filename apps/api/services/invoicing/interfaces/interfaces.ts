@@ -1101,6 +1101,8 @@ export interface MasterJobCostState {
   /** Those of them whose supplier's invoice is not in: no number, or no real cost yet */
   invoicesMissing: number;
   split: MasterJobSplitStanding;
+  /** Processing the split puts nothing more right, but its shipments' parts don't come to the costs (leftOver nobody, over, deleted) */
+  notShared: boolean;
   /** Its shipments, the cancelled ones not counted, and how many of them are billed (an issued invoice not credited) */
   shipments: number;
   billed: number;
@@ -1222,12 +1224,14 @@ export interface MasterJobInvoiceLine {
   /** False: its cost stays on the master job, no shipment carries a part */
   inSplit: boolean;
   excludedShipmentIds: string[];
+  /** The one container it is the cost of: only the shipments in it get a part; "" for the whole master job */
+  containerNumber: string;
 }
 
 /** What a shipment gets of the invoice once the split is processed. */
 export interface MasterJobInvoicePart {
   shipmentId: string;
-  /** Its part, a billed one's as it carries it; null for none */
+  /** Its part, a billed one's as it carries it or has it by its quote's estimate; null for none */
   amount: string | null;
   /** On an issued invoice not credited: it keeps the costs it was billed with */
   billed: boolean;
@@ -1294,14 +1298,14 @@ export interface MasterJobCostAdd extends MasterJobCostInput {
 /** An estimated line added with others at once (a tariff's offer). Amounts are per unit, as on any line. */
 export interface MasterJobEstimate {
   /** The page's own id of the line (a UUID): sent again after a lost answer, it adds no second one */
-  lineId: string;
-  category: string;
-  description: string;
-  vendor: string;
-  supplierCustomerId: string;
-  estQty: string;
-  estAmount: string;
-  estCurrency: string;
+  lineId: string & MaxLen<100>;
+  category: string & MaxLen<200>;
+  description: string & MaxLen<4000>; // bytes
+  vendor: string & MaxLen<1000>;
+  supplierCustomerId: string & MaxLen<100>;
+  estQty: string & MaxLen<100>;
+  estAmount: string & MaxLen<100>;
+  estCurrency: string & MaxLen<20>;
   splitMethod: "wm" | "shipment";
 }
 

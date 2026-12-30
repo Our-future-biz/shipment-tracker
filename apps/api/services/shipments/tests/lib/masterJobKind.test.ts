@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goingModesOf, reviveModeProblem, houseLoadTypeProblem, houseModeProblem, kindShipments, linkModeProblem, masterModeProblem, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
+import { housesDirection, goingModesOf, reviveModeProblem, houseLoadTypeProblem, houseModeProblem, kindShipments, linkModeProblem, masterModeProblem, linkKindProblem, loadTypeKindProblem, loadTypesOf, masterJobKind, masterJobMode } from "../../lib/masterJobKind";
 
 const consol = { mczNumber: "MCZCONSOL00000003", loadType: "Consolidation" };
 const full = { mczNumber: "MCZFULL00000006", loadType: "Full Load" };
@@ -240,5 +240,14 @@ describe("freight modes in both spellings", () => {
     expect(masterJobMode("", [sea, { ...seaShort, freightMode: "Ocean Freight" }])).toBe("Sea Freight");
     // Sea Break Bulk stays its own mode.
     expect(linkModeProblem(seaMaster, [], [{ ...sea, freightMode: "Sea Break Bulk" }])).toMatch(/is Sea Break Bulk and can't go on/);
+  });
+});
+
+describe("the direction a master job's shipments share", () => {
+  it("is one however it is written, of those that go", () => {
+    expect(housesDirection([{ tradeDirection: "Import" }, { tradeDirection: " import " }, { tradeDirection: "" }])).toBe("Import");
+    expect(housesDirection([{ tradeDirection: "Import" }, { tradeDirection: "Export" }])).toBe("");
+    expect(housesDirection([{ tradeDirection: "Import" }, { tradeDirection: "Export", status: "Cancelled Shipment" }])).toBe("Import");
+    expect(housesDirection([])).toBe("");
   });
 });

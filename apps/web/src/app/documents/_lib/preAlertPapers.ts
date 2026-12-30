@@ -28,6 +28,15 @@ export function companyWords(party: string): string {
     .replace(/( s)? r ?o$| a s$/, "");
 }
 
+/** What stands on a paper in place of a company: "TO ORDER OF KOMERCNI BANKA", "SAME AS CONSIGNEE". */
+const NO_COMPANY = /^(to (the )?order|same as)\b/;
+
+/** Whether a name read on a paper is the shipment's: null while either has no company's name there. */
+function fits(read: string, has: string): boolean | null {
+  const known = [read, has].every((party) => companyWords(party).length >= 3 && !NO_COMPANY.test(companyWords(party)));
+  return known ? sameCompany(read, has) : null;
+}
+
 /** Whether two parties are one company: the same name, or one that goes on where the other stops ("ACME" and "ACME Praha"). */
 export function sameCompany(a: string, b: string): boolean {
   const [x, y] = [companyWords(a), companyWords(b)].sort((p, q) => p.length - q.length) as [string, string];
@@ -40,17 +49,20 @@ export function suggestShipment(paper: PreAlertPaper, all: readonly Shipment[]):
   const only = (matching: readonly Shipment[], why: string): PaperSuggestion | null => (matching.length === 1 ? { shipmentId: matching[0]!.id, why } : null);
   // A House B/L printed on it settles it, also when none here has it.
   if (paper.houseBol) return only(shipments.filter((s) => sameNumber(s.houseBolNumber, paper.houseBol)), `House B/L ${paper.houseBol} is printed on it`);
-  const sells = shipments.filter((s) => sameCompany(paper.seller, s.shipper));
-  const buys = shipments.filter((s) => sameCompany(paper.buyer, s.consignee));
+  const sells = shipments.filter((s) => fits(paper.seller, s.shipper));
+  const buys = shipments.filter((s) => fits(paper.buyer, s.consignee));
   const both = sells.filter((s) => buys.includes(s));
   const named = new Set((both.length > 0 ? both : [...sells, ...buys]).map((s) => s.id));
   const before = shipments.filter((s) => sameNumber(s.houseBolNumber, paper.afterHouseBol));
+  // What another buyer is printed on is not theirs, whoever sells it and wherever it stands.
+  const notOfAnother = (matching: readonly Shipment[]) => matching.filter((s) => fits(paper.buyer, s.consignee) !== false);
   if (both.length === 1) return only(both, "Shipper and consignee fit");
   // The names fit several, or a seller one and a buyer another: the House B/L before it may tell which.
-  if (named.size > 1) return only(before.filter((s) => named.has(s.id)), `It comes after House B/L ${paper.afterHouseBol}, and the names fit`);
-  if (named.size === 1 && !before.some((s) => !named.has(s.id))) return only(shipments.filter((s) => named.has(s.id)), sells.length > 0 ? "The shipper fits" : "The consignee fits");
+  if (named.size > 1) return only(notOfAnother(before.filter((s) => named.has(s.id))), `It comes after House B/L ${paper.afterHouseBol}, and the names fit`);
+  if (named.size === 1 && !before.some((s) => !named.has(s.id))) return only(notOfAnother(shipments.filter((s) => named.has(s.id))), sells.length > 0 ? "The shipper fits" : "The consignee fits");
   if (named.size === 1) return null;
-  return only(before, `It comes after House B/L ${paper.afterHouseBol}`);
+  // Where it stands counts only while no name read on it says otherwise.
+  return only(notOfAnother(before).filter((s) => fits(paper.seller, s.shipper) !== false), `It comes after House B/L ${paper.afterHouseBol}`);
 }
 
 /** Why a paper has no suggestion, in words. */

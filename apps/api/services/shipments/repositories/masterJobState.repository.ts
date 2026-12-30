@@ -23,6 +23,7 @@ class MasterJobStateRepository {
         id: s.id,
         masterJobId: s.masterJobId,
         jobNumber: s.jobNumber,
+        loadType: s.loadType,
         status: s.status,
         invoicingStatus: s.invoicingStatus,
         tradeDirection: s.tradeDirection,

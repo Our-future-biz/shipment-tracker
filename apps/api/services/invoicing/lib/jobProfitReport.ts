@@ -58,6 +58,7 @@ export interface ReportBuyRow {
   realAmount: string | null;
   realCurrency: string;
   category?: string;
+  description?: string;
   sourceQuoteNumber?: string;
   sourceMasterJobRef?: string | null;
 }
@@ -118,6 +119,12 @@ function atAverages(rates: Record<string, number>) {
     return amount * r;
   };
   return { toCzk, unconverted };
+}
+
+/** Whether a master job is in a month of the report, or in none for want of a date (it is counted then). */
+export function inReport(m: Parameters<typeof jobPeriod>[0], fromMonth: string, toMonth: string): boolean {
+  const month = jobPeriod(m)?.date.slice(0, 7);
+  return !month || (month >= fromMonth && month <= toMonth);
 }
 
 /**

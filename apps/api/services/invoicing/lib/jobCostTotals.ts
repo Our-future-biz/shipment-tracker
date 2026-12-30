@@ -29,6 +29,7 @@ export interface CostBuyRow {
   realCurrency: string;
   /** Its charge, the quote it was copied from and the master job line it is a share of (replacedEstimates) */
   category?: string;
+  description?: string;
   sourceQuoteNumber?: string;
   sourceMasterJobRef?: string | null;
 }
@@ -64,18 +65,27 @@ export function countedCost(r: CostBuyRow): { amount: number; currency: string }
     : { amount: toNumber(r.estAmount) * qtyOrOne(r.estQty), currency: r.estCurrency || "CZK" };
 }
 
+/** What a cost is told apart by: its charge, and one without a code of its own ("other") by its description too. */
+export function chargeKey(category: string | null | undefined, description: string | null | undefined): string {
+  const code = toChargeCode(category ?? "");
+  return code === "other" ? `other ${(description ?? "").trim().toLowerCase()}` : code;
+}
+
+/** Whether a master job's share brings its charge: with its real cost, a real one of 0 too. A credit is no cost come. */
+export const bringsCharge = (r: Pick<CostBuyRow, "sourceMasterJobRef" | "realAmount">): boolean => !!r.sourceMasterJobRef && realCounts(r) && toNumber(r.realAmount) >= 0;
+
 /**
  * The rows of one job that stay visible but no longer count: a quote's estimate, with no real cost of its own, whose
  * charge the master job has brought at its real cost (Council Outlay 17, R2; owner's decision D3, 30 Dec 2026). The
- * box's real cost is that very cost, come: both counted, the job carried it twice. A real cost of 0 is a real cost; the
- * box's estimate replaces nothing, and an estimate typed by hand stays. repositories/replacedEstimate asks the same of
- * the database.
+ * box's real cost is that very cost, come: both counted, the job carried it twice. The box's estimate replaces nothing,
+ * and an estimate typed by hand stays. Of a charge the box has in several lines the job gets the ones still estimated
+ * too from then on (lib/quoteStanding). repositories/replacedEstimate asks the same of the database.
  */
 export function replacedEstimates<T extends CostBuyRow>(rows: readonly T[]): Set<T> {
-  const brought = new Set(rows.filter((r) => r.sourceMasterJobRef && realCounts(r)).map((r) => toChargeCode(r.category ?? "")));
+  const brought = new Set(rows.filter(bringsCharge).map((r) => chargeKey(r.category, r.description)));
   brought.delete("");
   if (!brought.size) return new Set();
-  return new Set(rows.filter((r) => !!r.sourceQuoteNumber && !r.sourceMasterJobRef && !realCounts(r) && brought.has(toChargeCode(r.category ?? ""))));
+  return new Set(rows.filter((r) => !!r.sourceQuoteNumber && !r.sourceMasterJobRef && !realCounts(r) && brought.has(chargeKey(r.category, r.description))));
 }
 
 /** The rows of one job its costs are added up from (without replacedEstimates). */

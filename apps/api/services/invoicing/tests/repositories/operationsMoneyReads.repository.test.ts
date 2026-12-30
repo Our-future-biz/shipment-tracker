@@ -71,7 +71,7 @@ describe("the estimates of a set of jobs still waiting for an invoice", () => {
     expect(estimates.sql).toContain(`where (${rule} and NOT ("invoice_cost"."source_quote_number" <> '' AND `);
     expect(estimates.sql).toContain(' and "invoice_cost"."shipment_id" in ($2, $3))');
     // Neither lists a quote's estimate the master job has brought at its real cost (Council Outlay 17, R2).
-    for (const { sql } of [expected, estimates]) expect(sql).toContain('box.real_amount IS NOT NULL AND box.category = "invoice_cost"."category"))');
+    for (const { sql } of [expected, estimates]) expect(sql).toContain('box.real_amount >= 0 AND box.category = "invoice_cost"."category"');
     expect(estimates.sql).not.toMatch(/ limit /);
     expect(estimates.params).toEqual([COMPANY, A, B]);
   });

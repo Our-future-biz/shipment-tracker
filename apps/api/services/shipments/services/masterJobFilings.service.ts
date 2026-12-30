@@ -21,7 +21,7 @@ import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
 import { companyHolidays } from "./companyHolidays";
 import { masterJobEditRefusal } from "./masterJobEditRefusal";
 import { asItGoes } from "./masterJobState.service";
-import { countedHouses } from "./masterJobTrackedBoxes.service";
+import { countedHouses } from "./masterJobBoxFollow";
 
 interface Actor {
   userID: string;
@@ -30,6 +30,9 @@ interface Actor {
 }
 
 const dayAt = async (companyId: string, now: Date) => opsDay(now, (await companyHolidays(companyId, businessDay(now))) ?? []);
+
+/** Whether a tick set at `at` can be the mark's own: one a person set after it is theirs. */
+const isTickOf = (mark: { createdAt: Date }, at: Date | null | undefined): boolean => !!at && at <= mark.createdAt;
 
 // The filings of a master job marked as sent, once for every shipment in its box (Council Outlay 17, E1). The app files
 // nothing: it keeps somebody's word, ticks the shipments' checklists and quiets their alerts. A shipment's own statuses
@@ -66,10 +69,10 @@ class MasterJobFilingsService {
         const taskKey = taskOfFiling(filing, h);
         return taskKey ? [{ house: h, taskKey }] : [];
       });
-      const ticked = tasks.length > 0 ? await shipmentTaskRepository.tickedAmong(tasks.map((t) => t.house.id), companyId, tasks[0]!.taskKey, tx) : new Set<string>();
+      const ticked = tasks.length > 0 ? await shipmentTaskRepository.tickedAmong(tasks.map((t) => t.house.id), companyId, tasks[0]!.taskKey, tx) : new Map<string, Date | null>();
       const toTick = tasks.filter((t) => !ticked.has(t.house.id));
       for (const { house, taskKey } of toTick) {
-        await shipmentTaskRepository.upsert(house.id, companyId, taskKey, true, actor.userID, tx);
+        await shipmentTaskRepository.upsert(house.id, companyId, taskKey, true, actor.userID, tx, now);
         await shipmentAuditRepository.create({ companyId, shipmentId: house.id, userId: actor.userID, field: `task:${taskKey}`, oldValue: null, newValue: `ticked: ${name} marked as sent on ${masterJob.mczNumber}` }, tx);
       }
       await masterJobFilingRepository.put(tx, {
@@ -81,8 +84,8 @@ class MasterJobFilingsService {
         vessel: masterJob.vessel,
         voyage: masterJob.voyage,
         shipmentIds: houses.map((h) => h.id),
-        // Sent again, it answers for the ticks of the time before too.
-        tickedIds: [...new Set([...before.flatMap((f) => f.tickedIds), ...toTick.map((t) => t.house.id)])],
+        // Sent again, it answers for the ticks of the time before too, but for one a person took back and set again.
+        tickedIds: [...new Set([...before.flatMap((f) => f.tickedIds.filter((h) => !ticked.has(h) || isTickOf(f, ticked.get(h)))), ...toTick.map((t) => t.house.id)])],
         sentById: actor.userID,
         sentByName,
         createdAt: now,
@@ -102,7 +105,7 @@ class MasterJobFilingsService {
       if (mark?.id !== markId) throw APIError.aborted(changedRefusal(masterJob.mczNumber));
       for (const house of await shipmentRepository.findByMasterJobId(masterJob.id, companyId, tx)) {
         const taskKey = mark.tickedIds.includes(house.id) ? taskOfFiling(filing, { ...house, vgm: "", ams: "pending" }) : null;
-        if (!taskKey || !(await shipmentTaskRepository.reopen(house.id, companyId, taskKey, tx))) continue;
+        if (!taskKey || !isTickOf(mark, (await shipmentTaskRepository.tickedAmong([house.id], companyId, taskKey, tx)).get(house.id)) || !(await shipmentTaskRepository.reopen(house.id, companyId, taskKey, tx))) continue;
         await shipmentAuditRepository.create({ companyId, shipmentId: house.id, userId: actor.userID, field: `task:${taskKey}`, oldValue: "ticked", newValue: `taken back: ${name} not sent on ${masterJob.mczNumber}` }, tx);
       }
       await masterJobFilingRepository.takeOff(tx, companyId, masterJob.id, filing);

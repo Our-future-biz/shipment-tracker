@@ -114,7 +114,84 @@ describe("what a master job earned (M2, M3)", () => {
   });
 });
 
+// The figures of the check of 30 Dec 2026: a cost is in the result once, whole, wherever it stands.
+describe("a master job whose shipments are priced from quotes", () => {
+  const quoted = (companyId: string, shipmentId: string, estAmount: string) => db.insert(c).values({ companyId, shipmentId, category: "ocean_freight", estAmount, estCurrency: "EUR", realCurrency: "EUR", sourceQuoteNumber: "Q-1" });
+  const costsOf = async (companyId: string, masterJobId: string) => {
+    const { houses, leftOver } = await masterJobResultService.get(manager(companyId), masterJobId);
+    const onHouses = houses.reduce((sum, h) => sum + h.ownCostsCzk! + h.shareCzk!, 0) / 25;
+    return { onHouses, left: leftOver.map((l) => [l.amount, l.why]) };
+  };
+
+  it("counts the carrier's invoice once, before the split and when every one is billed", async () => {
+    for (const billed of [false, true]) {
+      const { companyId, masterJobId, houses } = setUp([1, 1]);
+      for (const h of houses) await quoted(companyId, h.shipmentId, "500.00");
+      if (billed) for (const h of houses) await bill(companyId, h.shipmentId);
+      const l = await add(companyId, masterJobId, { estAmount: "1000.00", realAmount: "1000.00", invoiceNumber: "MSC-1" });
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual({ onHouses: 1000, left: [] });
+      await db.update(m).set({ realAmount: "1100.00" }).where(eq(m.id, l.id));
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual({ onHouses: 1000, left: [["100.00", billed ? "nobody" : "not_processed"]] });
+      await masterJobCostService.process(companyId, masterJobId);
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual(billed ? { onHouses: 1000, left: [["100.00", "nobody"]] } : { onHouses: 1100, left: [] });
+    }
+  });
+
+  it("gives the one not billed the rest of it", async () => {
+    const { companyId, masterJobId, houses } = setUp([1, 1]);
+    for (const h of houses) await quoted(companyId, h.shipmentId, "500.00");
+    await bill(companyId, houses[0]!.shipmentId);
+    await add(companyId, masterJobId, { estAmount: "1000.00", realAmount: "1200.00", invoiceNumber: "MSC-1" });
+    await masterJobCostService.process(companyId, masterJobId);
+    expect(await costsOf(companyId, masterJobId)).toEqual({ onHouses: 1200, left: [] });
+  });
+
+  it("keeps the whole cost while only the first of two invoices of a charge is in", async () => {
+    for (const billed of [false, true]) {
+      const { companyId, masterJobId, houses } = setUp([1, 1]);
+      for (const h of houses) await quoted(companyId, h.shipmentId, "2500.00");
+      if (billed) for (const h of houses) await bill(companyId, h.shipmentId);
+      await add(companyId, masterJobId, { estAmount: "2000.00", realAmount: "2000.00", invoiceNumber: "MSC-1" });
+      const second = await add(companyId, masterJobId, { estAmount: "3000.00" });
+      const whole = { onHouses: 5000, left: [] };
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual(whole);
+      await masterJobCostService.process(companyId, masterJobId);
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual(whole);
+      expect((await masterJobCostService.splitStanding(companyId, masterJobId)).standing).toBe(billed ? "none" : "processed");
+      await db.update(m).set({ realAmount: "3000.00", invoiceNumber: "MSC-2" }).where(eq(m.id, second.id));
+      await masterJobCostService.process(companyId, masterJobId);
+      expect(await costsOf(companyId, masterJobId), String(billed)).toEqual(whole);
+    }
+  });
+
+  it("keeps the part of a shipment cancelled after it was billed", async () => {
+    const { companyId, masterJobId, houses } = setUp([1, 1]);
+    const l = await add(companyId, masterJobId, { estAmount: "1000.00" });
+    await masterJobCostService.process(companyId, masterJobId);
+    for (const h of houses) await bill(companyId, h.shipmentId);
+    houses[1]!.cancelled = true;
+    await db.update(m).set({ realAmount: "1000.00", invoiceNumber: "MSC-1" }).where(eq(m.id, l.id));
+    expect(await costsOf(companyId, masterJobId)).toEqual({ onHouses: 500, left: [["500.00", "nobody"]] });
+    expect((await moneyOfMasterJobs(companyId, [masterJobId]))[0]!.state).toMatchObject({ split: "processed", invoicesMissing: 0, notShared: true });
+  });
+});
+
 describe("a cost charged on to the customers (M5)", () => {
+  it("is taken off their billing by a manager only, once the split has put it there", async () => {
+    const { companyId, masterJobId, houses } = setUp();
+    const l = await add(companyId, masterJobId, { category: "container_demurrage", realAmount: "30.00", chargeOn: true });
+    const change = (input: object, role: string) => masterJobCostService.update(companyId, masterJobId, l.id, input, randomUUID(), role);
+    await change({ chargeOn: false }, "user");
+    await change({ chargeOn: true }, "user");
+    await masterJobCostService.process(companyId, masterJobId);
+    for (const input of [{ chargeOn: false }, { inSplit: false }, { excludedShipmentIds: [houses[0]!.shipmentId] }]) {
+      await expect(change(input, "user"), JSON.stringify(input)).rejects.toMatchObject({ code: "permission_denied" });
+    }
+    await expect(masterJobCostService.remove(companyId, masterJobId, l.id, randomUUID(), {}, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await change({ description: "Demurrage of 5 days" }, "user");
+    await change({ chargeOn: false }, "manager");
+  });
+
   it("has a selling line at cost on each shipment, and none once it is no longer charged on", async () => {
     const { companyId, masterJobId, houses } = setUp();
     const l = await add(companyId, masterJobId, { category: "seal_fee", realAmount: "30.00", chargeOn: true });

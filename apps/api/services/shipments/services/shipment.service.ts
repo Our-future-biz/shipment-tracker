@@ -5,6 +5,7 @@ import { canManageSales, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shi
 import { isSalesReference, plainSalesReference, sameSalesReference } from "../../../lib/salesReference";
 import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
+import { followBoxesInTurn } from "./masterJobBoxFollow";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
 import { auth, customers, invoicing, quotes, warehouse } from "~encore/clients";
@@ -17,7 +18,7 @@ import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
 import { BOOKING_TYPE } from "../lib/housePapers";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
-import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
+import { MASTER_JOB_EVENTS, containerChanges } from "../lib/masterJobHistory";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRefCounterRepository } from "../repositories/shipmentRefCounter.repository";
 import { containerRepository } from "../repositories/container.repository";
@@ -27,7 +28,7 @@ import { commercialInvoiceRepository } from "../repositories/commercialInvoice.r
 import { customsOfficeRequestRepository } from "../repositories/customsOfficeRequest.repository";
 import { carrierCodeOf } from "../lib/carriers";
 import { changedByOthers, changedRefusal, changedSince, shipmentMrn, tidyText } from "../lib/writtenValues";
-import { linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/masterJobSync";
+import { FULL_LOAD, containersFromHouses, linkedHouseData, syncedShipmentData, withWholeVessel } from "../lib/masterJobSync";
 import { CUSTOMS_CLEARED, EXCEPTIONS_CLOSED_BY, eventsFromChanges, heldFieldChanges, lastEventOf, ticksFromChanges, unticksFromChanges, type TrackingKind, type TrackingSource } from "../lib/trackingEvents";
 import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
@@ -2135,6 +2136,18 @@ class ShipmentService {
     const officeChangedBy = movesOffice ? ((await userNamesOf([userId])).get(userId) ?? "") : "";
 
     let pushesOwed = false;
+    // The numbers of the containers it had, when a person's save of its own page changed them; the master job's own saves see to it themselves.
+    let hadBoxes: ContainerLine[] | undefined;
+    // Its Load Type is chosen once, so it is read before the turn.
+    const onFullLoad = containers !== undefined && role !== undefined && !!existing.masterJobId && (await masterJobRepository.getByIdForCompany(existing.masterJobId, companyId))?.loadType === FULL_LOAD;
+    // What its master job recorded of its containers follows them (masterJobBoxFollow); also onto one that counts again.
+    const followBoxes = async (tx: Tx, row: ShipmentRecord): Promise<void> => {
+      const revived = isCancelledStatus(existing.status) && !isCancelledStatus(row.status);
+      if (!row.masterJobId || (!hadBoxes && !revived)) return;
+      const had = hadBoxes ?? (await containerRepository.listByShipmentId(id, companyId, tx));
+      await followBoxesInTurn(tx, row.masterJobId, companyId, new Map([[id, had.map((c) => c.containerNumber)]]), userId, revived);
+      if (hadBoxes && onFullLoad) await this.recordContainersOfFullLoad(tx, row, row.masterJobId, hadBoxes, userId);
+    };
     // The cargo lines before and after, when this write filled in the UN number and class of dangerous goods (cargoChanged).
     let detailsFilled: CargoLinesSave | undefined;
     const inTurn = async (tx: Tx): Promise<ShipmentRecord | null> => {
@@ -2217,12 +2230,18 @@ class ShipmentService {
         for (const change of detailRowChanges(listsBefore, listsAfter)) {
           await audit(change.field, change.oldValue, change.newValue);
         }
+        if (containers !== undefined && role !== undefined) hadBoxes = listsBefore.containers;
         const cargoLines = { before: listsBefore.cargoDimensions, after: listsAfter.cargoDimensions };
         if (goodsCompleted(cargoLines).length > 0) detailsFilled = cargoLines;
       }
       await this.writeTrackingFacts(tx, existing, shipmentData, userId, role !== undefined, origin);
-      if (Object.keys(shipmentData).length === 0) return null;
+      if (Object.keys(shipmentData).length === 0) {
+        const current = hadBoxes && (await shipmentRepository.getInTurn(tx, id, companyId));
+        if (current) await followBoxes(tx, current);
+        return null;
+      }
       const saved = await shipmentRepository.updateForCompany(id, companyId, shipmentData, tx);
+      if (saved) await followBoxes(tx, saved);
       if (saved && movesOffice) await customsOfficeRequestRepository.closeOvertaken(saved, { id: userId, name: officeChangedBy }, tx);
       if (saved && extras.houseBolOverride) await this.recordOverride(tx, saved, "house_bol", extras.houseBolOverride, userId, overrideBy);
       // A request to a manager still waiting for a release this write makes - by whoever, the app too - has
@@ -2551,6 +2570,15 @@ class ShipmentService {
     return had;
   }
 
+  /** A Full Load master job's containers are its shipments' own: what a person changes of them on the shipment's page is in its History too. */
+  private async recordContainersOfFullLoad(tx: Tx, { id, companyId }: ShipmentRecord, masterJobId: string, had: readonly ContainerLine[], userId: string): Promise<void> {
+    const houses = await shipmentRepository.findByMasterJobId(masterJobId, companyId, tx);
+    const rows = await containerRepository.listByShipmentIds(houses.map((h) => h.id), companyId, tx);
+    const before = [...rows.filter((r) => r.shipmentId !== id), ...had.map((c) => ({ shipmentId: id, containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type }))];
+    const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
+    await masterJobHistoryRepository.add(tx, { companyId, masterJobId, userId }, containerChanges(containersFromHouses(before), containersFromHouses(rows), new Map(), jobNumbers));
+  }
+
   async softDelete(id: string, companyId: string, userId?: string, role?: string): Promise<void> {
     const existing = await shipmentRepository.getByIdForCompany(id, companyId);
     if (!existing) throw APIError.notFound("Shipment not found");
@@ -2579,6 +2607,9 @@ class ShipmentService {
     // The event is published once the delete is committed, and retried by the event outbox cron
     // when that fails, so the services that keep rows for the shipment always hear of it.
     const deleted = await shipmentRepository.writeTurn(id, companyId, async (tx) => {
+      // As it is now: of two deletes at once the second writes nothing, and one moved meanwhile is said on the master job it is on.
+      const now = await shipmentRepository.getInTurn(tx, id, companyId);
+      if (!now) return null;
       // Its invoices would stay open in the queue and the customer's balance with no job.
       if (await this.isInvoiced(id)) {
         throw APIError.failedPrecondition("An invoiced shipment can't be deleted — credit its invoices first");
@@ -2589,10 +2620,10 @@ class ShipmentService {
           tx,
         );
       }
-      if (existing.masterJobId) {
-        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: existing.masterJobId, userId: userId ?? null }, [{ field: MASTER_JOB_EVENTS.shipmentDeleted, subject: existing.jobNumber, oldValue: null, newValue: null }]);
+      if (now.masterJobId) {
+        await masterJobHistoryRepository.add(tx, { companyId, masterJobId: now.masterJobId, userId: userId ?? null }, [{ field: MASTER_JOB_EVENTS.shipmentDeleted, subject: now.jobNumber, oldValue: null, newValue: null }]);
       }
-      return shipmentRepository.softDeleteWithEvent(id, companyId, { userId: userId ?? "", role: role ?? "" }, tx);
+      return (await shipmentRepository.softDeleteWithEvent(id, companyId, { userId: userId ?? "", role: role ?? "" }, tx)) ? now : null;
     });
     if (!deleted) throw APIError.notFound("Shipment not found");
     await deliverShipmentEvents(id);
@@ -2606,7 +2637,7 @@ class ShipmentService {
     // The quote the shipment named loses it - and with its last shipment a Won it owed to one.
     await this.tellQuote(companyId, existing.salesNumber.trim());
     // It carries nothing of its master job any more; the others keep theirs until the split is processed.
-    if (existing.masterJobId) await dropSharesOfLeftShipments([existing.masterJobId]);
+    if (deleted.masterJobId) await dropSharesOfLeftShipments([deleted.masterJobId]);
   }
 
   // Release the house bill of lading, recording who released it and when. A release is a one-off

@@ -32,7 +32,7 @@ export const supplierInvoiceTable = pgTable(
     ...defaultTableColumns,
     ...tenantColumns,
     // Who the invoice is from, as its lines are matched: "c:<company>" (a Customer Database supplier),
-    // "h:<company>" (a haulier), or "n:<name>" (a typed vendor, lib/supplierCosts nameKey).
+    // "h:<company>" (a haulier), or "n:<name>" (a typed vendor, nameKey in the shared lib/companyName).
     supplierKey: text("supplier_key").notNull(),
     supplierCustomerId: uuid("supplier_customer_id"),
     haulierId: uuid("haulier_id"),

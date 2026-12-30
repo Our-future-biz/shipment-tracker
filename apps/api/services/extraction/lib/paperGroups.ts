@@ -1,3 +1,4 @@
+import { sameCompanyName } from "../../../lib/companyName";
 import type { PreAlertPaper } from "../interfaces/interfaces";
 import { normalizeHblRef } from "./hblGroups";
 
@@ -18,35 +19,47 @@ export interface PaperPage {
 
 const DOCUMENT_TYPES: Readonly<Record<string, string>> = { INVOICE: "Invoice", PACKING_LIST: "Packing list" };
 
+const differs = (a: string, b: string, same: (a: string, b: string) => boolean): boolean => !!a && !!b && !same(a, b);
+const sameNumber = (a: string, b: string): boolean => normalizeHblRef(a) === normalizeHblRef(b);
+
 /**
- * Whether a file has several House B/Ls first and all its papers after the last one: standing there says nothing of whose they are.
+ * Whether a page of the same kind right after a paper is of another one: it names another number, House B/L or buyer. A
+ * seller alone does not tell: a following page may have the bank's name in its place.
  */
-function allAfterTheLast(fileName: string, pages: readonly PaperPage[], papers: readonly { paper: PreAlertPaper }[]): boolean {
-  const houses = new Set(pages.flatMap((p) => (p.fileName === fileName && p.type === "HBL" && p.ref ? [normalizeHblRef(p.ref)] : [])));
-  const after = new Set(papers.flatMap(({ paper }) => (paper.sourceFileName === fileName && paper.afterHouseBol ? [normalizeHblRef(paper.afterHouseBol)] : [])));
-  return houses.size > 1 && after.size === 1;
-}
+const isAnother = (paper: PreAlertPaper, { ref, houseBol = "", buyer = "" }: PaperPage): boolean =>
+  differs(paper.number, ref, sameNumber) || differs(paper.houseBol, houseBol, sameNumber) || differs(paper.buyer, buyer, sameCompanyName);
+
+/** What stands for a House B/L whose number was not read: another one than any that was. */
+const UNREAD = "?";
 
 /**
  * One entry per invoice or packing list, in the order of the pages. A page goes on with the paper right before it in the
- * same file when it is of the same kind and does not name another number.
+ * same file when it is of the same kind and does not name another number, House B/L or buyer. The House B/L before a paper
+ * is told only where a single one stands between it and the papers before.
  */
 export function groupPapers<T extends PaperPage>(pages: readonly T[]): { paper: PreAlertPaper; pages: T[] }[] {
   const papers: { paper: PreAlertPaper; pages: T[] }[] = [];
-  let open: { paper: PreAlertPaper; pages: T[]; type: string } | null = null;
-  let house = { fileName: "", ref: "" };
+  let open: { paper: PreAlertPaper; pages: T[] } | null = null;
+  // The House B/Ls last met in this file with no paper between them, by their compared number.
+  let houses = new Map<string, string>();
+  let last: T | null = null;
   for (const page of pages) {
-    if (page.type === "HBL") house = { fileName: page.fileName, ref: page.ref || (house.fileName === page.fileName ? house.ref : "") };
+    // Two files of one name have their pages counted from 1 each.
+    if (last?.fileName !== page.fileName || page.filePageNum <= last.filePageNum) [open, houses] = [null, new Map()];
     const documentType = DOCUMENT_TYPES[page.type];
+    if (page.type === "HBL") {
+      const [follows, afterPaper] = [last?.fileName === page.fileName && last.type === "HBL", !!last && !!DOCUMENT_TYPES[last.type]];
+      if (afterPaper) houses = new Map();
+      // A page without a number right after a House B/L's is its next one (as groupHblPages).
+      if (page.ref || !follows || houses.size === 0) houses.set(page.ref ? normalizeHblRef(page.ref) : UNREAD, page.ref);
+    }
+    last = page;
     if (!documentType) {
       open = null;
       continue;
     }
-    const [seller, buyer, houseBol] = [page.seller ?? "", page.buyer ?? "", page.houseBol ?? ""];
-    const number = page.ref;
-    const goesOn: boolean =
-      !!open && open.type === page.type && open.paper.sourceFileName === page.fileName && (!number || !open.paper.number || normalizeHblRef(number) === normalizeHblRef(open.paper.number));
-    if (open && goesOn) {
+    const { ref: number, seller = "", buyer = "", houseBol = "" } = page;
+    if (open && open.paper.documentType === documentType && !isAnother(open.paper, page)) {
       open.pages.push(page);
       open.paper.pages.push(page.filePageNum);
       open.paper.number ||= number;
@@ -55,14 +68,12 @@ export function groupPapers<T extends PaperPage>(pages: readonly T[]): { paper: 
       open.paper.houseBol ||= houseBol;
       continue;
     }
-    const afterHouseBol = house.fileName === page.fileName ? house.ref : "";
+    const afterHouseBol = houses.size === 1 ? [...houses.values()][0]! : "";
     open = {
-      type: page.type,
       pages: [page],
       paper: { index: papers.length, documentType, number, seller, buyer, houseBol, afterHouseBol, sourceFileName: page.fileName, pages: [page.filePageNum] },
     };
     papers.push(open);
   }
-  for (const { paper } of papers) if (allAfterTheLast(paper.sourceFileName, pages, papers)) paper.afterHouseBol = "";
-  return papers.map(({ paper, pages: own }) => ({ paper, pages: own }));
+  return papers;
 }

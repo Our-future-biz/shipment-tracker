@@ -384,6 +384,8 @@ export interface SplitStanding {
    * its quote, or the haulier's cost Trucking keeps. That part is not the others' to carry: they get theirs as before.
    */
   covered?: (shipmentId: string) => { est: boolean; real: boolean };
+  /** What the billed ones have of the line's real cost by the estimates of their quotes (lib/quoteStanding quotedShares) */
+  quoted?: readonly CarriedShare[];
 }
 
 /** A line shared out: the parts of the shipments not billed, and what doesn't come out, in cents of the cost that counts. */
@@ -402,9 +404,9 @@ const NONE_BILLED: SplitStanding = { carried: [], billed: new Set() };
 /**
  * The one split of a line (the preview, processing it, and whether the shipments carry it all read this).
  *
- * A billed shipment keeps the part it carries, so that comes off the line first and the rest is shared out over the
- * shipments not billed: all the parts add up to the line's total to the cent. A billed one that carries nothing of it
- * (a line added after the billing) gets nothing, and the others carry it all. What nobody is left to carry, and what
+ * A billed shipment keeps the part it carries, or has by its quote's estimate, so that comes off the line first and the
+ * rest is shared out over the shipments not billed: all the parts add up to the line's total to the cent. A billed one
+ * that has nothing of it (a line added after the billing) gets nothing, and the others carry it all. What nobody is left to carry, and what
  * the billed ones carry above the line's cost, is told (onNobody, over), not lost.
  *
  * A cancelled shipment, one taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
@@ -420,9 +422,9 @@ export function shareLine(line: SplitLineInput & { estCurrency?: string; realCur
   const inSplit = housesInSplit(line, houses);
   const weights = splitWeights(line.splitMethod, inSplit);
 
-  const side = (total: number | null, key: "est" | "real", worth: (c: CarriedShare) => number) => {
+  const side = (total: number | null, key: "est" | "real", carriers: readonly CarriedShare[], worth: (c: CarriedShare) => number) => {
     const sum = (list: readonly CarriedShare[]) => list.reduce((cents, c) => cents + worth(c), 0);
-    const carried = sum(standing.carried);
+    const carried = sum(carriers);
     const over = total == null || total >= 0 ? Math.max(0, carried - (total ?? 0)) : Math.max(0, total - carried);
     if (total == null) return { parts: null, onNobody: 0, over };
     const takes = inSplit.map((h) => !standing.billed.has(h.shipmentId) || !!standing.covered?.(h.shipmentId)[key]);
@@ -432,12 +434,12 @@ export function shareLine(line: SplitLineInput & { estCurrency?: string; realCur
     // While the billed ones carry just their part of it, the others' parts are the whole split's: billing one moves
     // no cent on another (the rest split by itself could round otherwise).
     const inIds = new Set(inSplit.map((h) => h.shipmentId));
-    const whole = splitCents(lessCarried(total, sum(standing.carried.filter((c) => !inIds.has(c.shipmentId)))), weights);
-    const asBilled = inSplit.every((h, i) => takes[i] || whole[i] === sum(standing.carried.filter((c) => c.shipmentId === h.shipmentId)));
+    const whole = splitCents(lessCarried(total, sum(carriers.filter((c) => !inIds.has(c.shipmentId)))), weights);
+    const asBilled = inSplit.every((h, i) => takes[i] || whole[i] === sum(carriers.filter((c) => c.shipmentId === h.shipmentId)));
     return { parts: asBilled ? whole : splitCents(left, open), onNobody: 0, over };
   };
-  const est = side(estTotal, "est", (c) => carriedEst(line, c));
-  const real = side(realTotal, "real", (c) => carriedReal(line, c));
+  const est = side(estTotal, "est", standing.carried, (c) => carriedEst(line, c));
+  const real = side(realTotal, "real", [...standing.carried, ...(standing.quoted ?? [])], (c) => carriedReal(line, c));
   const text = (parts: number[] | null, i: number) => (parts ? (parts[i]! / 100).toFixed(2) : null);
   const counted = realTotal != null ? real : est;
   return {

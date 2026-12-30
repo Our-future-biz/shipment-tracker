@@ -50,6 +50,8 @@ export interface ReadEvent {
 export type ReadItem = MasterJobReadItem & { events: ReadEvent[] };
 
 const BOX_FIELDS: Readonly<Record<string, BoxKind>> = { Discharged: "discharged", "Gate Out": "terminal_out", "Empty Returned": "empty_returned" };
+/** What goes onto every shipment, so it is refused to who may not change them all. */
+const FOR_ALL: ReadonlySet<ReadItem["group"]> = new Set(["vessel", "date", "actual", "event"]);
 const EVENT_FIELDS: Readonly<Record<string, TrackingKind>> = { "Loaded On Board": "loaded", "Transhipment Arrived": "ts_arrived", "Transhipment Departed": "ts_departed" };
 
 /** Grouped by what `key` gives, in the order they come. */
@@ -77,7 +79,8 @@ export function readOrderRefusal(items: readonly Pick<MasterJobReadItem, "group"
 export function masterJobReading(
   extracted: Record<string, string>,
   masterJob: ReadMasterJob,
-  { import: isImport, boxes, houses, refusal }: { import: boolean; boxes: readonly MasterJobTrackedBox[]; houses: readonly ReadHouse[]; refusal: string },
+  // `refusal`: why a container's own days may not be recorded; `refusalForAll`: why what goes onto every shipment may not.
+  { import: isImport, boxes, houses, refusal, refusalForAll }: { import: boolean; boxes: readonly MasterJobTrackedBox[]; houses: readonly ReadHouse[]; refusal: string; refusalForAll: string },
   today: string,
 ): Omit<MasterJobReading, "items"> & { items: ReadItem[] } {
   const value = (field: string) => (extracted[field] ?? "").trim();
@@ -90,6 +93,7 @@ export function masterJobReading(
   const items: ReadItem[] = [];
   const add = (item: Pick<ReadItem, "group" | "kind" | "label" | "day"> & Partial<ReadItem>) => {
     const full = { containers: [], text: "", replaces: "", refusal: "", note: "", events: [], ...item };
+    if (!full.refusal && FOR_ALL.has(full.group)) full.refusal = refusalForAll;
     const key = [full.group, full.kind, full.day, full.text, full.replaces, ...full.containers].join("|");
     items.push({ key, ticked: !otherMasterJob && !full.refusal && full.group !== "actual", ...full });
   };
@@ -118,23 +122,29 @@ export function masterJobReading(
     if (read && read !== held) add({ group: "actual", kind: field, label, day: read, replaces: held ?? "", refusal: actualDayRefusal({ [field]: read }, { ...masterJob }, today) ?? "" });
   }
 
+  // A notice of some of the containers is not about the shipments in the others.
+  const namedBoxes = containersFound.filter((c) => ours.has(c));
+  const partly = namedBoxes.length > 0 && namedBoxes.length < ours.size;
   const inBox = (containerNumber: string) => houses.filter((h) => h.containers.includes(containerNumber)).map((h) => h.id);
   const vessel = [named.vessel, named.voyage].filter(Boolean).join(" ");
   const event = (kind: TrackingKind, label: string, occurredOn: string, place: string, note: string, containers: string[] = []) => {
     const about: ReadEvent = { kind, occurredOn, note, place, vessel: kind === "ts_departed" ? vessel : "", containerNumber: "", shipmentIds: [] };
-    const all = containers.length > 0 ? containers.map((containerNumber) => ({ ...about, containerNumber, shipmentIds: inBox(containerNumber) })) : [{ ...about, shipmentIds: houses.map((h) => h.id) }];
+    const ofBoxes = (numbers: readonly string[], ids: (containerNumber: string) => string[] = inBox) => numbers.map((containerNumber) => ({ ...about, containerNumber, shipmentIds: ids(containerNumber) }));
+    // Said of a whole shipment once: of one with another container too, by the container named.
+    const whole = houses.filter((h) => !partly || (h.containers.length > 0 && h.containers.every((c) => namedBoxes.includes(c)))).map((h) => h.id);
+    const all = containers.length > 0 ? ofBoxes(containers) : [{ ...about, shipmentIds: whole }, ...(partly ? ofBoxes(namedBoxes, (c) => inBox(c).filter((id) => !whole.includes(id))) : [])];
     const events = all
       .map((e) => ({ ...e, shipmentIds: e.shipmentIds.filter((id) => !houses.find((h) => h.id === id)!.kept.has(readingExternalId(e))) }))
       .filter((e) => e.shipmentIds.length > 0);
     if (events.length === 0) return;
-    add({ group: "event", kind, label, day: occurredOn, text: note, note, containers: events.flatMap((e) => e.containerNumber || []), events, refusal: recordRefusal({ kind, occurredOn, note }, masterJob, today) ?? "" });
+    add({ group: "event", kind, label, day: occurredOn, text: note, note, containers: partly && containers.length === 0 ? namedBoxes : events.flatMap((e) => e.containerNumber || []), events, refusal: recordRefusal({ kind, occurredOn, note }, masterJob, today) ?? "" });
   };
 
   // The containers a day of a notice is about: the ones it names; all of the master job's when it names none.
   const daysOf = (field: string): [containerNumber: string, day: string][] => {
     const own = dates.get(field) ?? new Map<string, string>();
     const general = day(field);
-    const about = containersFound.length > 0 ? containersFound.filter((c) => ours.has(c)) : [...ours];
+    const about = containersFound.length > 0 ? namedBoxes : [...ours];
     return about.flatMap((c): [string, string][] => (own.get(c) || general ? [[c, own.get(c) || general]] : []));
   };
 

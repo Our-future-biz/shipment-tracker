@@ -63,6 +63,13 @@ describe("jobProfitReportService.build", () => {
     expect(all.months[0]).toMatchObject({ costCzk: 0, profitCzk: 0, masterCostCzk: 1500 });
   });
 
+  it("works out the master jobs of the months asked only, and those without a date", async () => {
+    await report("manager");
+    const wanted = masters.money.mock.calls[0]![2] as (m: object) => boolean;
+    const at = (day: string | null) => ({ tradeDirection: "Import", estimatedDeparture: null, actualDeparture: null, estimatedArrival: null, actualArrival: day });
+    expect(["2026-11-05", "2020-01-05", null].map((day) => wanted(at(day)))).toEqual([true, false, true]);
+  });
+
   it("has a month for what no shipment carries though no job falls in it", async () => {
     clients.shipmentList.mockResolvedValue({ data: [], pagination: { total: 0 } });
     expect((await report("manager")).months).toEqual([expect.objectContaining({ month: "2026-11", jobs: 0, masterCostCzk: 1500 })]);

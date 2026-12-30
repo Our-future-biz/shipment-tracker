@@ -15,7 +15,7 @@ import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackin
 import type { MasterJobRecord } from "../schemas/masterJob.schema";
 import { commentService } from "./comment.service";
 import { masterJobService } from "./masterJob.service";
-import { countedHouses } from "./masterJobTrackedBoxes.service";
+import { countedHouses } from "./masterJobBoxFollow";
 
 /** What a new schedule may set, each as "YYYY-MM-DD" (a time "HH:MM"), "" to clear it. */
 export const SCHEDULE_FIELDS = [

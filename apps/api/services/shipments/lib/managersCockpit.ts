@@ -205,6 +205,8 @@ export interface OpsMasterJob {
   handledBy: string;
   holidayCover: string;
   marks: number;
+  /** Its shipments that did not go with it (Short-shipped). */
+  leftBehind: ReadonlySet<string>;
 }
 
 export interface OpsCockpitInput {
@@ -1414,9 +1416,11 @@ export function buildOpsCockpit(input: OpsCockpitInput): ShipmentsManagersCockpi
   const claimOnly = (input.claimOnlyJobs ?? [])
     .filter((job) => inMode(job, mode) && inDirection(job, direction) && ofReports(job) && isHandledBy(job, handledBy))
     .map((job) => judgeClaimOnly(job, input, day));
-  const masterJobOf = new Map((input.masterJobs ?? []).map((m) => [m.id, { id: m.id, number: m.number, vessel: vesselOf(m) }]));
+  const masterJobOf = new Map((input.masterJobs ?? []).map((m) => [m.id, { leftBehind: m.leftBehind, shown: { id: m.id, number: m.number, vessel: vesselOf(m) } }]));
   const withMasterJob = (j: Judged): RankedRow<OpsCockpitRow>[] => {
-    const masterJob = j.job.masterJobId ? masterJobOf.get(j.job.masterJobId) : undefined;
+    const its = j.job.masterJobId ? masterJobOf.get(j.job.masterJobId) : undefined;
+    // Left behind, it is not on that vessel: a row by itself.
+    const masterJob = its && !its.leftBehind.has(j.job.id) ? its.shown : undefined;
     return j.ranked ? [masterJob ? { ...j.ranked, row: { ...j.ranked.row, masterJob } } : j.ranked] : [];
   };
   const rows = [...shown.flatMap(withMasterJob), ...looseMasterJobs, ...claimOnly.flatMap((j) => (j.ranked ? [j.ranked] : []))];

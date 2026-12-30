@@ -30,15 +30,19 @@ function Filings({ masterJobId }: { masterJobId: string }) {
   const message = useMessages();
   const [writing, setWriting] = useState(false);
 
-  const save = (f: MasterJobFiling, markId?: string) =>
-    mark.mutate(
-      { filing: f.filing, markId },
-      {
-        onSuccess: () => message.success(markId ? `${f.name}: the mark is taken back` : `${f.name} marked as sent`),
-        onError: (err) => message.error(apiErrorMessage(err)),
-      },
-    );
-  const saving = (f: MasterJobFiling) => mark.isPending && mark.variables.filing === f.filing;
+  // Each says how it went, also when the next one is marked before it is answered.
+  const [saving, setSaving] = useState<readonly MasterJobFiling["filing"][]>([]);
+  const save = async (f: MasterJobFiling, markId?: string) => {
+    setSaving((was) => [...was, f.filing]);
+    try {
+      await mark.mutateAsync({ filing: f.filing, markId });
+      message.success(markId ? `${f.name}: the mark is taken back` : `${f.name} marked as sent`);
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    } finally {
+      setSaving((was) => was.filter((filing) => filing !== f.filing));
+    }
+  };
   const vgm = data?.warehouseVgm;
 
   return (
@@ -102,13 +106,13 @@ function Filings({ masterJobId }: { masterJobId: string }) {
                       <td className={`${TD} text-right`}>
                         <span className="inline-flex flex-wrap justify-end gap-1">
                           {mayMark && (
-                            <Button size="small" type={f.state === "open" || f.state === "again" ? "primary" : "default"} disabled={!!data.refusal} loading={saving(f)} onClick={() => save(f)}>
+                            <Button size="small" type={f.state === "open" || f.state === "again" ? "primary" : "default"} disabled={!!data.refusal} loading={saving.includes(f.filing)} onClick={() => save(f)}>
                               Mark as sent
                             </Button>
                           )}
                           {f.sent && (
                             <Popconfirm title={`${f.name} was not sent?`} description="The ticks it made on the shipments' checklists are taken back too." okText="Take back" cancelText="Keep" onConfirm={() => save(f, f.sent!.id)}>
-                              <Button size="small" type="text" disabled={!!data.refusal || mark.isPending}>
+                              <Button size="small" type="text" disabled={!!data.refusal || saving.length > 0}>
                                 Take back
                               </Button>
                             </Popconfirm>

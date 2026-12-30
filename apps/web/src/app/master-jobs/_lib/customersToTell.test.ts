@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickRefusal, toldInput, usualParty, type CustomerToTell } from "./customersToTell";
+import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickOf, tickRefusal, tickStands, toldInput, usualParty, type CustomerToTell } from "./customersToTell";
 
 const told = { id: "n1", kind: "arrival_notice", label: "Arrival notice", channel: "email", toldTo: "Jana", subject: "", note: "", etaPod: "2027-01-02", etaWarehouse: null, plannedDelivery: null, by: "Eva", at: "2026-12-22T09:00:00Z" };
 const c = (over: Partial<CustomerToTell> = {}): CustomerToTell => ({
@@ -39,6 +39,33 @@ describe("who is told", () => {
   it("can't be ticked with nobody to tell", () => {
     expect(tickRefusal(c({ customer: "" }), "customer")).toMatch(/No customer/);
     expect(tickRefusal(c(), "customer")).toBeNull();
+  });
+});
+
+// Checked on 30 Dec 2026: a tick outlived the notice written meanwhile, and recorded a second one.
+describe("a tick", () => {
+  const seen = c({ told, moved: moved("ETA") });
+  const tick = tickOf(seen);
+
+  it("stands while there is the same to tell by the same dates", () => {
+    expect(tickStands(seen, undefined, false)).toBe(false);
+    expect(tickStands({ ...seen }, tick, false)).toBe(true);
+    // One ticked to be recorded once more, with nothing new to tell, stands too.
+    const known = c({ told });
+    expect(tickStands(known, tickOf(known), false)).toBe(true);
+  });
+
+  it("goes once they were told, a date moved or it was rolled", () => {
+    expect(tickStands({ ...seen, moved: [], told: { ...told, id: "n2" } }, tick, false)).toBe(false);
+    expect(tickStands({ ...seen, etaPod: "2027-01-09" }, tick, false)).toBe(false);
+    expect(tickStands({ ...seen, rolled: true }, tick, false)).toBe(false);
+  });
+
+  it("stays on one refused as told already, by the same dates only, and records what was ticked", () => {
+    const already = { ...seen, moved: [], told: { ...told, id: "n2" } };
+    expect(tickStands(already, tick, true)).toBe(true);
+    expect(tickStands({ ...already, etaPod: "2027-01-09" }, tick, true)).toBe(false);
+    expect(toldInput(already, "customer", "n2", tick.kind)).toMatchObject({ kind: "eta_change", seenTold: "n2" });
   });
 });
 

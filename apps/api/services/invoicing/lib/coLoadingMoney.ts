@@ -217,6 +217,7 @@ export interface MoneyBuyRow {
   /** The row's id: a selling row copied from it names it (sourceBuyId). Left out where it is not known. */
   id?: string;
   category: string;
+  description?: string;
   estQty: string | null;
   estAmount: string | null;
   estCurrency: string;
@@ -310,19 +311,19 @@ export function coLoadingMoney(
 
   // Selling that passes a Master Job's extra on to the shipment (Owl Council 2, F2; Test Council S2-02):
   // what the box estimate never stands for - demurrage, detention, storage, waiting, an inspection,
-  // customs (isBoxExtra). Such a row is the one written with a sold-at-cost share (it names the master
-  // job's line), or one copied from a share of an extra. Its buying share is left out with every master
+  // customs (isBoxExtra). Such a row is the one written with a charged-on share of an extra (it names the
+  // master job's line), or one copied from it. Its buying share is left out with every master
   // job share, so the row counts by what it earns over that share's cost: 800 EUR of demurrage passed on
   // at cost earns nothing, raised to 1,000 EUR it earns 200, approved down to 600 it loses 200. Every
-  // other copy of a share - ocean freight, THC, CFS, the delivery order - is freight selling and counts
-  // in full: the box estimate stands for its cost.
+  // other - ocean freight, THC, CFS, the delivery order, charged on or copied - is freight selling and
+  // counts in full: the box estimate stands for its cost.
   const shareOf = (r: MoneySellRow): MoneyBuyRow | null => {
     if (r.sourceMasterJobRef) return buying.find((b) => b.sourceMasterJobRef === r.sourceMasterJobRef) ?? null;
     return r.sourceBuyId ? (buying.find((b) => b.id === r.sourceBuyId && !!b.sourceMasterJobRef) ?? null) : null;
   };
   const passedOn = (r: MoneySellRow): { share: MoneyBuyRow | null } | null => {
     const share = shareOf(r);
-    return r.sourceMasterJobRef || (share && isBoxExtra(share.category)) ? { share } : null;
+    return share ? (isBoxExtra(share.category) ? { share } : null) : r.sourceMasterJobRef ? { share } : null;
   };
   // A share's cost is taken off once: two rows passing one share on would take it off twice.
   const costTaken = new Set<MoneyBuyRow>();

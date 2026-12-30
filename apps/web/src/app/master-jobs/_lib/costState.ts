@@ -5,7 +5,7 @@ import type { PillTone } from "@/components/Pill";
 
 type State = interfaces.MasterJobCostState;
 
-export const COST_STATES = ["Invoices missing", "Split not processed", "Changed since split", "No costs yet", "Complete"];
+export const COST_STATES = ["Invoices missing", "Split not processed", "Changed since split", "Not all shared out", "No costs yet", "Complete"];
 
 /** Each thing still open, else that there is none. */
 export function costStateMarks(s: State): { text: string; tone: PillTone }[] {
@@ -14,6 +14,8 @@ export function costStateMarks(s: State): { text: string; tone: PillTone }[] {
   if (s.invoicesMissing) open.push({ text: `Invoices missing ${s.invoicesMissing} of ${s.costs}`, tone: "amber" });
   if (s.split === "not_processed") open.push({ text: "Split not processed", tone: "amber" });
   if (s.split === "out_of_date") open.push({ text: "Changed since split", tone: "amber" });
+  // Until the split is processed as it is now, what is on no shipment only waits for that.
+  else if (s.split !== "not_processed" && s.notShared) open.push({ text: "Not all shared out", tone: "amber" });
   return open.length ? open : [{ text: "Complete", tone: "green" }];
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useCallback, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Select, Spin, Switch, Tabs, Tooltip } from "antd";
@@ -64,7 +64,7 @@ import { HANDOVER_HINT, HANDOVER_LABEL, HANDOVER_NOT_KNOWN, handoverParts, type 
 import { MONEY_LOAD_FAILED, moneyHandledByOptions, moneySignalOf } from "../_lib/cockpitMoney";
 import { filterValueOf, handledByOptions, isNotUser, personFigures, teamOf } from "../_lib/cockpitPeople";
 import { SIGNAL_FAMILIES, cardWithSignal, figureText, loadFailedText, serverCard, signalFigure, signalOf, type ShownList, type SignalFamily } from "../_lib/cockpitSignals";
-import { customersIn, foldVessels, handledByIn, isVessel, rowKey, rowsIn, sharedBy, type ShownRow, type VesselRow } from "../_lib/vesselRows";
+import { customersIn, foldVessels, handledByIn, isVessel, jobKeys, rowKey, rowsIn, sharedBy, type ShownRow, type VesselRow } from "../_lib/vesselRows";
 import { ShipmentSendAgain } from "../../_components/ShipmentSendAgain";
 import { ApprovalLinks } from "./ApprovalLinks";
 import { AuditLine } from "./AuditLine";
@@ -516,6 +516,7 @@ function ShipmentsManagersCockpit() {
   const names = usePeopleNames();
   // The rows ticked in the open dialog, by their keys.
   const [ticked, setTicked] = useState<string[]>([]);
+  const selectJobs = useCallback((keys: string[]) => setTicked(jobKeys(keys)), []);
 
   // A row opens its shipment (a Master Job's row its Master Job); its number is a link, so the
   // keyboard reaches it too. The "⋯" menu keeps its own clicks to itself (RowMenu).
@@ -751,7 +752,7 @@ function ShipmentsManagersCockpit() {
         rowClassName={rowClassName}
         onRow={rowProps}
         selected={ticked}
-        onSelect={setTicked}
+        onSelect={selectJobs}
         toolbar={
           <>
             <button

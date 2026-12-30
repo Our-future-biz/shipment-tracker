@@ -19,7 +19,7 @@ const box = (containerNumber: string, days: Record<string, string> = {}, over: o
   }) as unknown as MasterJobTrackedBox;
 const [B1, B2] = ["MSKU1234565", "TCLU1234568"];
 const read = (extracted: Record<string, string>, over: Partial<ReadMasterJob> = {}, boxes = [box(B1), box(B2)], more: object = {}) =>
-  masterJobReading(extracted, { ...mj, ...over }, { import: true, refusal: "", boxes, houses: [{ id: "a", kept: new Set(), containers: [B1, B2] }], ...more }, TODAY);
+  masterJobReading(extracted, { ...mj, ...over }, { import: true, refusal: "", refusalForAll: "", boxes, houses: [{ id: "a", kept: new Set(), containers: [B1, B2] }], ...more }, TODAY);
 
 describe("a carrier's notice for a whole master job", () => {
   it("says nothing of what the master job has already", () => {
@@ -48,11 +48,27 @@ describe("a carrier's notice for a whole master job", () => {
     expect(milestones({ Discharged: "2026-12-21", "Container Numbers": B2! })).toEqual([["discharged", [B2]]]);
   });
 
+  // Checked on 30 Dec 2026: one container's customs hold went onto every shipment, already ticked.
+  it("gives what happened to some of the containers to the shipments in those only", () => {
+    const houses = [{ id: "a", kept: new Set<string>(), containers: [B1!] }, { id: "ab", kept: new Set<string>(), containers: [B1!, B2!] }, { id: "b", kept: new Set<string>(), containers: [B2!] }];
+    const about = (numbers: string) =>
+      read({ "Customs Hold": "X-ray", "Loaded On Board": "2026-12-02", "Available From": "2026-12-28", "Container Numbers": numbers }, {}, undefined, { houses }).items.map((i) => [i.kind, i.containers, i.events.map((e) => [e.containerNumber, e.shipmentIds])]);
+    const some = [B1, [["", ["a"]], [B1, ["ab"]]]] as const;
+    expect(about(B1!)).toEqual(["loaded", "hold", "note"].map((kind) => [kind, [some[0]], some[1]]));
+    // All of them named, or none, it is the whole master job's.
+    for (const numbers of [`${B1}, ${B2}`, ""]) expect(about(numbers), numbers).toEqual(["loaded", "hold", "note"].map((kind) => [kind, [], [["", ["a", "ab", "b"]]]]));
+  });
+
   it("ticks nothing of another master job's notice, and nothing the person may not record", () => {
     const other = read({ "Container Numbers": "TGHU7654329", "New ETA": "2027-01-06" });
     expect([other.otherMasterJob, other.items.map((i) => i.ticked)]).toEqual([true, [false]]);
     const barred = read({ Discharged: "2026-12-21" }, {}, [box(B1!, {}, { mayRecord: false })], { refusal: "Only the user in Handled By" });
     expect(barred.items).toMatchObject([{ refusal: "Only the user in Handled By", ticked: false }]);
+  });
+
+  it("offers what goes onto every shipment, with the reason, to who may not change them all", () => {
+    const { items } = read({ Vessel: "MSC BELLA", "New ETA": "2027-01-06", ATD: "2026-12-02", "Customs Hold": "X-ray", Discharged: "2026-12-21" }, {}, undefined, { refusalForAll: "Only a manager" });
+    expect(items.map((i) => [i.group, i.refusal, i.ticked])).toEqual([["vessel", "Only a manager", false], ["date", "Only a manager", false], ["actual", "Only a manager", false], ["milestone", "", true], ["event", "Only a manager", false]]);
   });
 
   it("refuses days out of their order, and a delivery, which each shipment has of its own", () => {

@@ -27,7 +27,6 @@ vi.mock("../repositories/masterJobCost.repository", () => ({ masterJobCostReposi
 import {
   haulierInvoiceLine,
   masterJobOwedLine,
-  nameKey,
   summarizeHaulierInvoices,
   supplierCostLine,
   supplierCostLists,
@@ -38,6 +37,7 @@ import {
   type SupplierCostRow,
   type UnpaidHaulierInvoiceRow,
 } from "../lib/supplierCosts";
+import { nameKey } from "../../../lib/companyName";
 import { supplierCostsService } from "../services/supplierCosts.service";
 
 const SUPPLIER = "3d55a500-d6f8-4def-8e95-82e77493cabb";

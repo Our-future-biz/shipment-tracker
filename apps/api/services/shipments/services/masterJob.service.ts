@@ -25,7 +25,7 @@ import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { masterJobHistoryService } from "./masterJobHistory.service";
-import { masterJobTrackedBoxesService } from "./masterJobTrackedBoxes.service";
+import { followBoxesInTurn, numbersByHouse, type HadContainers } from "./masterJobBoxFollow";
 import { masterJobStandings, standingOfNew } from "./masterJobState.service";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
@@ -264,6 +264,12 @@ interface ContainersWrite {
 
 /** What a container's seals are on some of its shipments, where another than the master job's line has. */
 export type ShipmentSeals = readonly { shipmentId: string; seal: string }[];
+
+/** The numbers of the containers these shipments have; `renamed`: as the write corrects them, the new one to the old. */
+function hadContainers(shipmentIds: readonly string[], rows: readonly ContainerRecord[], renamed: ReadonlyMap<string, string> = new Map()): HadContainers {
+  const [numbers, now] = [numbersByHouse(rows), new Map([...renamed].map(([to, from]) => [from, to]))];
+  return new Map(shipmentIds.map((id) => [id, (numbers.get(id) ?? []).map((n) => now.get(normalizeContainerNumber(n)) ?? n)]));
+}
 
 /** A container list with its corrected numbers: the new one to the one it was. */
 interface ContainerChange {
@@ -1056,7 +1062,7 @@ class MasterJobService {
       const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
       await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, containerChanges(previous, lines, wanted.renamed, jobNumbers));
       for (const update of updates) await update.write(tx);
-      await masterJobTrackedBoxesService.shareInTurn(tx, id, companyId, houseIds, userId);
+      await followBoxesInTurn(tx, id, companyId, hadContainers(houseIds, houseRows, wanted.renamed), userId);
       return updates;
     });
   }
@@ -1135,6 +1141,7 @@ class MasterJobService {
     const joining: Joining[] = [];
     // Before their updates are worked out from them, to be compared under the lock.
     const cargo = await this.cargoStateOf(ids, companyId);
+    const had = hadContainers(ids, await containerRepository.listByShipmentIds(ids, companyId));
     const hadInvoice = await this.askedHadInvoice(shipments, syncedOf);
     for (const shipment of [...shipments].sort(byId)) joining.push({ shipment, update: await this.joiningUpdate(shipment, masterJob, syncedOf(shipment), containers, companyId, userId, prepared, hadInvoice(shipment)) });
     return masterJobRepository.turn(id, companyId, shipments.map((s) => s.id), async (tx, now) => {
@@ -1156,7 +1163,10 @@ class MasterJobService {
         await shipmentService.setMasterJobInTurn(tx, shipment, now, userId);
         await update?.write(tx);
       }
-      await masterJobTrackedBoxesService.shareInTurn(tx, id, companyId, ids, userId);
+      // One that was on it already keeps what was struck there.
+      for (const [newHere, of] of [[true, joins], [false, shipments.filter((s) => s.masterJobId === id)]] as const) {
+        await followBoxesInTurn(tx, id, companyId, new Map(of.map((s) => [s.id, had.get(s.id)!])), userId, newHere);
+      }
       return joining;
     });
   }
@@ -1166,6 +1176,7 @@ class MasterJobService {
    * voyage, ETD, ETA, ATD and ATA, all of them in one write with its history, or none. Why not, for a person; null once it has them.
    */
   async giveBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<string | null> {
+    await this.followItsBoxes(shipmentId, companyId, editor.userID);
     return (await this.writeBoxFacts(shipmentId, companyId, editor, boxFactsOf)).why;
   }
 
@@ -1175,7 +1186,20 @@ class MasterJobService {
    * taken off it, by field; `why` not, for a person.
    */
   async takeBoxFactsBack(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<{ why: string | null; was: BoxFacts }> {
+    await this.followItsBoxes(shipmentId, companyId, editor.userID);
     return this.writeBoxFacts(shipmentId, companyId, editor, (masterJob, house) => (isCancelledStatus(house.status) ? {} : boxFactsTakenBack(masterJob, house)));
+  }
+
+  /** Whether it sailed in its master job's containers changed: their milestones and free time go onto it, or off it. */
+  private async followItsBoxes(shipmentId: string, companyId: string, userId: string): Promise<void> {
+    const masterJobId = (await shipmentRepository.getByIdForCompany(shipmentId, companyId))?.masterJobId;
+    if (!masterJobId) return;
+    await masterJobRepository.turn(masterJobId, companyId, [shipmentId], async (tx) => {
+      const now = await shipmentRepository.getInTurn(tx, shipmentId, companyId);
+      // Put elsewhere meanwhile: that link saw to it.
+      if (now?.masterJobId !== masterJobId) return;
+      await followBoxesInTurn(tx, masterJobId, companyId, hadContainers([shipmentId], await containerRepository.listByShipmentId(shipmentId, companyId, tx)), userId, true);
+    });
   }
 
   /** Writes the vessel and days `factsOf` gives of the shipment's master job onto it: all or none. `was`: what the written fields held. */
@@ -1373,6 +1397,7 @@ class MasterJobService {
         if (!same || JSON.stringify(given) !== JSON.stringify(await this.containersGivenTo(from, companyId, current, { tx, masterJob: now }))) return current;
         await shipmentService.setMasterJobInTurn(tx, current, null, author);
         await update?.write(tx);
+        await followBoxesInTurn(tx, null, companyId, new Map([[shipment.id, own.map((c) => normalizeContainerNumber(c.containerNumber))]]), author);
         await masterJobContainerRepository.unassignShipment(from, companyId, shipment.id, tx);
         return true;
       });

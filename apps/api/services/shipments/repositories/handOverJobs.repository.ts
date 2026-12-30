@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -88,9 +88,11 @@ class HandOverJobsRepository {
     return { handledBy: row?.handledBy ?? 0, covers: row?.covers ?? 0 };
   }
 
-  /** The company's master jobs that are not Done, the oldest first. */
-  async openMasterJobs(companyId: string): Promise<MasterJobRecord[]> {
-    return db.select().from(masterJobTable).where(openMasterJobs(companyId)).orderBy(asc(masterJobTable.createdAt), asc(masterJobTable.id));
+  /** The company's master jobs that are not Done, the oldest first; only the `newest` so many when that is given. */
+  async openMasterJobs(companyId: string, newest?: number): Promise<MasterJobRecord[]> {
+    const open = db.select().from(masterJobTable).where(openMasterJobs(companyId)).$dynamic();
+    if (newest === undefined) return open.orderBy(asc(masterJobTable.createdAt), asc(masterJobTable.id));
+    return (await open.orderBy(desc(masterJobTable.createdAt), desc(masterJobTable.id)).limit(newest)).reverse();
   }
 }
 

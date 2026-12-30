@@ -29,6 +29,33 @@ describe("groupPapers", () => {
     expect(shown(pages(["HBL", "H1"], ["INVOICE", "1"], ["HBL", "H2"], ["INVOICE", "2"], ["PACKING_LIST"])).map((p) => p[2])).toEqual(["H1", "H2", "H2"]);
   });
 
+  // Review of the build, 30 Dec 2026: two customers' invoices were one paper, to be saved on one shipment.
+  it("starts another paper where the page names another House B/L or buyer, not where only the seller differs", () => {
+    const of = (first: Partial<PaperPage>, second: Partial<PaperPage>) => shown(pages(["INVOICE", "", first], ["INVOICE", "", second])).length;
+    expect(of({ houseBol: "H1" }, { houseBol: "H2" })).toBe(2);
+    expect(of({ houseBol: "CHI/1" }, { houseBol: "chi1" })).toBe(1);
+    expect(of({ buyer: "Hračky Novák s.r.o." }, { buyer: "Kovo a.s." })).toBe(2);
+    expect(of({ buyer: "Kovo, a. s.\nBrno" }, { buyer: "KOVO" })).toBe(1);
+    expect(of({ buyer: "Kovo" }, { buyer: "Kovosvit" })).toBe(2);
+    expect(of({ seller: "ACME", buyer: "Kovo" }, { seller: "Bank" })).toBe(1);
+  });
+
+  it("keeps two files of one name apart", () => {
+    const list = pages(["HBL", "H1"], ["INVOICE"], ["INVOICE", "", { filePageNum: 1 }]);
+    expect(shown(list)).toEqual([["Invoice", "", "H1", [2]], ["Invoice", "", "", [1]]]);
+  });
+
+  it("does not pass on the House B/L before one whose number was not read", () => {
+    expect(shown(pages(["HBL", "H1"], ["INVOICE", "1"], ["HBL"], ["INVOICE", "2"])).map((p) => p[2])).toEqual(["H1", ""]);
+    // Its own next page has no number, and a copy of it has the same.
+    expect(shown(pages(["HBL", "H/1"], ["HBL"], ["HBL", "H1"], ["INVOICE", "1"], ["MBL"], ["PACKING_LIST"])).map((p) => p[2])).toEqual(["H1", "H1"]);
+  });
+
+  it("says nothing of it after two House B/Ls in a row, whatever stood before", () => {
+    const list = pages(["HBL", "H1"], ["INVOICE", "1"], ["HBL", "H2"], ["HBL", "H3"], ["INVOICE", "2"], ["INVOICE", "3"], ["HBL", "H4"], ["INVOICE", "4"]);
+    expect(shown(list).map((p) => p[2])).toEqual(["H1", "", "", "H4"]);
+  });
+
   it("takes who sells, who buys and the House B/L from the first page that has each", () => {
     const paper = groupPapers(pages(["INVOICE", "1", { seller: "ACME" }], ["INVOICE", "", { seller: "Bank", buyer: "Kovo", houseBol: "H7" }]))[0]!.paper;
     expect(paper).toMatchObject({ index: 0, seller: "ACME", buyer: "Kovo", houseBol: "H7", sourceFileName: "a.pdf" });

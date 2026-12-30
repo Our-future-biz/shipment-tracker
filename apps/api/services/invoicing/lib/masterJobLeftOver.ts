@@ -19,6 +19,8 @@ interface CarriedNow {
   billed: ReadonlySet<string>;
   /** Which sides of a line a shipment has from elsewhere: that part is on it already (its quote, or Trucking) */
   elsewhere: (lineId: string, shipmentId: string) => { est: boolean; real: boolean };
+  /** What the shipments have of a real cost by the estimates of their quotes, which count until a share replaces them */
+  quoted?: readonly CarriedShare[];
 }
 
 const amountOf = (cents: number) => (cents / 100).toFixed(2);
@@ -49,18 +51,28 @@ function coveredCents(line: LeftOverLine, houses: SplitHouse[], ofLine: readonly
  */
 export function leftOverOf(lines: readonly LeftOverLine[], houses: SplitHouse[], now: CarriedNow): MasterJobLeftOver[] {
   const out: MasterJobLeftOver[] = [];
+  const cancelled = new Set(houses.filter((h) => h.cancelled).map((h) => h.shipmentId));
+  // A cancelled shipment counts with its real costs only, so an estimated part of it is in no other figure.
+  const uncounted = (c: CarriedShare) => c.real == null && cancelled.has(c.shipmentId);
   for (const line of lines) {
     const total = countedCents(line);
-    const ofLine = now.written.filter((c) => c.lineId === line.id);
-    const carried = ofLine.reduce((sum, c) => sum + carriedOff(line, c), 0);
-    const left = total === null ? -carried : total - carried - coveredCents(line, houses, ofLine, now);
-    if (!left) continue;
     const real = lineTotalCents(line.realAmount, line.realQty) != null;
+    const ofLine = now.written.filter((c) => c.lineId === line.id);
+    const byQuote = real ? (now.quoted ?? []).filter((c) => c.lineId === line.id) : [];
+    const worth = (list: readonly CarriedShare[]) => list.reduce((sum, c) => sum + carriedOff(line, c), 0);
+    const lost = worth(ofLine.filter(uncounted));
+    const carried = worth([...ofLine, ...byQuote]) - lost;
+    // Those with the cost by their quote's estimate take no other part of it now, as a billed one.
+    const asBilled = { ...now, billed: new Set([...now.billed, ...byQuote.map((c) => c.shipmentId)]) };
+    const left = total === null ? -carried : total - carried - coveredCents(line, houses, [...ofLine, ...byQuote], asBilled);
+    if (!left) continue;
     const billed = ofLine.filter((c) => now.billed.has(c.shipmentId));
     const why = (): MasterJobLeftOver["why"] => {
       if (total === null || Math.sign(left) !== Math.sign(total)) return "over";
       if (line.inSplit === false) return "not_in_split";
-      return shareLine(line, houses, { carried: billed, billed: now.billed }).onNobody > 0 ? "nobody" : "not_processed";
+      // Processing the split takes nothing off a billed shipment, a cancelled one either.
+      if (left === worth(billed.filter(uncounted))) return "nobody";
+      return shareLine(line, houses, { carried: billed, billed: now.billed, quoted: byQuote.filter((c) => now.billed.has(c.shipmentId)) }).onNobody > 0 ? "nobody" : "not_processed";
     };
     out.push({ lineId: line.id, category: line.category, description: line.description, amount: amountOf(left), currency: real ? line.realCurrency : line.estCurrency, estimate: !real, why: why() });
   }
@@ -68,7 +80,7 @@ export function leftOverOf(lines: readonly LeftOverLine[], houses: SplitHouse[],
   const known = new Set(lines.map((l) => l.id));
   const gone = new Map<string, MasterJobLeftOver & { cents: number }>();
   for (const c of now.written) {
-    if (known.has(c.lineId)) continue;
+    if (known.has(c.lineId) || uncounted(c)) continue;
     const { amount, currency } = carriedCost(c);
     const key = `${c.lineId} ${currency}`;
     const cents = (gone.get(key)?.cents ?? 0) - (lineTotalCents(amount, null) ?? 0);
@@ -81,13 +93,17 @@ export function leftOverOf(lines: readonly LeftOverLine[], houses: SplitHouse[],
 /** A cost whose supplier's invoice is in: it has the number and its real amount. */
 const invoiced = (line: LeftOverLine): boolean => !!line.invoiceNumber.trim() && lineTotalCents(line.realAmount, line.realQty) !== null;
 
-/** How far a master job's costs are. A line with nothing filled in yet is no cost that waits for an invoice. */
+/**
+ * How far a master job's costs are. A line with nothing filled in yet is no cost that waits for an invoice. `leftOver`:
+ * what no shipment carries (leftOverOf); an estimate without shipments yet only waits for them.
+ */
 export function costStateOf(
   masterJobId: string,
   lines: readonly LeftOverLine[],
   split: MasterJobSplitStanding,
   houses: readonly SplitHouse[],
   billed: ReadonlySet<string>,
+  leftOver: readonly Pick<MasterJobLeftOver, "why" | "estimate">[],
 ): MasterJobCostState {
   const costs = lines.filter((l) => !!l.invoiceNumber.trim() || !!countedCents(l));
   const counted = houses.filter((h) => !h.cancelled);
@@ -96,6 +112,7 @@ export function costStateOf(
     costs: costs.length,
     invoicesMissing: costs.filter((l) => !invoiced(l)).length,
     split,
+    notShared: leftOver.some((l) => (l.why === "nobody" && (counted.length > 0 || !l.estimate)) || l.why === "over" || l.why === "deleted"),
     shipments: counted.length,
     billed: counted.filter((h) => billed.has(h.shipmentId)).length,
   };

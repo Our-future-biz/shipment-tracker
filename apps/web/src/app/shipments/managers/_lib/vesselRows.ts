@@ -28,6 +28,9 @@ export const isVessel = (row: ShownRow): row is VesselRow => row.kind === "vesse
 /** A shipment and a Master Job are numbered apart: the kind keeps their keys apart too. */
 export const rowKey = (row: ShownRow): string => `${row.kind}:${row.id}`;
 
+/** The keys of the jobs among ticked rows: a vessel's tick is its shipments' own, so one that comes under it later is not ticked by it. */
+export const jobKeys = (keys: readonly string[]): string[] => keys.filter((key) => !key.startsWith("vessel:"));
+
 /** How many of the card's rows a shown one stands for. */
 export const rowsIn = (row: ShownRow): number => (isVessel(row) ? row.children.length : 1);
 

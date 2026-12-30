@@ -8,7 +8,7 @@ import { supplierInvoiceTable as si } from "../schemas/supplierInvoice.schema";
 import type { MasterJobOwedRow } from "../lib/supplierCosts";
 import {
   masterJobIdOfRef,
-  masterJobRefPrefix,
+  masterJobRef, masterJobRefPrefix,
   notBilled,
   planSoldAtCost,
   soldAtCostRows,
@@ -457,6 +457,18 @@ class MasterJobCostRepository {
         ];
       }),
     );
+  }
+
+  /** Whether the line is on the customers' billing: a selling row of it on one of the shipments, or on one of `among`. */
+  async isChargedOn(companyId: string, masterJobId: string, lineId: string, among?: readonly string[]): Promise<boolean> {
+    if (among && !among.length) return false;
+    const s = invoiceSellingCostTable;
+    const [row] = await db
+      .select({ id: s.id })
+      .from(s)
+      .where(and(eq(s.companyId, companyId), eq(s.sourceMasterJobRef, masterJobRef(masterJobId, lineId)), isNull(s.deletedAt), among ? inArray(s.shipmentId, [...among]) : undefined))
+      .limit(1);
+    return !!row;
   }
 
   /**

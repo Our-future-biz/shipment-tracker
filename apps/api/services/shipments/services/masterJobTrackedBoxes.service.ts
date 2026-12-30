@@ -11,39 +11,32 @@ import type { Tx } from "../db/db";
 import type { MasterJobBoxFreeTime, MasterJobTrackedBoxes, MasterJobWarehouseBox } from "../interfaces/interfaces";
 import { normalizeContainerNumber } from "../lib/cargoProjection";
 import { FREE_TIME_FROM, clockApplies, detentionClock } from "../lib/detentionClock";
-import { isCancelledStatus } from "../lib/fieldDefaults";
 import {
   BOX_KINDS,
   boxFreeTime,
   boxMilestone,
   eventsOfBox,
-  everyBoxHas,
   freeTimeText,
-  hasFreeTime,
   isBoxKind,
   orderRefusal,
   sameFreeTime,
-  type BoxHouse,
 } from "../lib/masterJobBoxes";
 import { housesDirection, masterJobMode } from "../lib/masterJobKind";
 import { MASTER_JOB_EVENTS, type MasterJobChange } from "../lib/masterJobHistory";
 import { FULL_LOAD, containersFromHouses } from "../lib/masterJobSync";
 import { isDetailsManager, isOpenToPerson } from "../lib/shipmentEditRule";
-import { czDay, isTruckingJob, recordRefusal, ticksOfEvent } from "../lib/trackingEvents";
+import { czDay, isTruckingJob, recordRefusal } from "../lib/trackingEvents";
 import { changedRefusal } from "../lib/writtenValues";
-import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
-import { shipmentTaskRepository } from "../repositories/shipmentTask.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
-import type { ContainerRecord } from "../schemas/container.schema";
 import type { MasterJobRecord } from "../schemas/masterJob.schema";
-import type { ShipmentRecord } from "../schemas/shipment.schema";
 import type { ShipmentTrackingEventRecord } from "../schemas/shipmentTrackingEvent.schema";
+import { boxesOf, countedHouses, giveFreeTime, numbersByHouse, settleTicks, type Box, type House } from "./masterJobBoxFollow";
 import { shipmentService } from "./shipment.service";
 
 interface Actor {
@@ -71,13 +64,6 @@ export interface BoxFreeTimeInput {
   boxes: { containerNumber: string; seen: MasterJobBoxFreeTime }[];
 }
 
-type House = ShipmentRecord & BoxHouse;
-interface Box {
-  containerNumber: string;
-  type: string;
-  houses: House[];
-  rows: (ContainerRecord & { jobNumber: string })[];
-}
 interface Facts {
   masterJob: MasterJobRecord;
   mode: { tradeDirection: string; freightMode: string };
@@ -93,31 +79,6 @@ const refusalOf = (refused: readonly string[]): string =>
   refused.length === 0
     ? ""
     : `Only the user in this master job's Handled By or Holiday Cover, or a manager, can record on a container with ${refused.join(", ")}: you can't change ${refused.length === 1 ? "that shipment" : "those shipments"}`;
-
-/** The shipments a container's milestones are kept on: not a cancelled one, one that did not sail in it (Short-shipped) or a Trucking job. */
-export async function countedHouses(masterJobId: string, companyId: string, tx?: Tx): Promise<ShipmentRecord[]> {
-  const [houses, behind] = [await shipmentRepository.findByMasterJobId(masterJobId, companyId, tx), await coLoadingSailingRepository.leftBehindOf(masterJobId, companyId, tx)];
-  return houses.filter((h) => !isCancelledStatus(h.status) && !behind.has(h.id) && !isTruckingJob(h)).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
-}
-
-function boxesOf(lines: readonly { containerNumber: string; type: string }[], houses: readonly ShipmentRecord[], rows: readonly ContainerRecord[]): Box[] {
-  const numbered = rows.filter((r) => r.containerNumber);
-  const whole = houses.map((h): House => ({ ...h, containerCount: numbered.filter((r) => r.shipmentId === h.id).length }));
-  return lines
-    .map((l) => ({ containerNumber: normalizeContainerNumber(l.containerNumber), type: l.type }))
-    .filter((l) => l.containerNumber)
-    .map((l) => {
-      const own = numbered.filter((r) => normalizeContainerNumber(r.containerNumber) === l.containerNumber);
-      const inIt = whole.filter((h) => own.some((r) => r.shipmentId === h.id));
-      return { ...l, houses: inIt, rows: own.flatMap((r) => inIt.filter((h) => h.id === r.shipmentId).map((h) => ({ ...r, jobNumber: h.jobNumber }))) };
-    });
-}
-
-const numbersByHouse = (rows: readonly ContainerRecord[]): Map<string, string[]> => {
-  const out = new Map<string, string[]>();
-  for (const r of rows) if (r.containerNumber) out.set(r.shipmentId, [...(out.get(r.shipmentId) ?? []), r.containerNumber]);
-  return out;
-};
 
 // A master job's containers on its Tracking tab (Council Outlay 17, B1-B3): each milestone and the free time recorded
 // once and written on every shipment in the container.
@@ -208,7 +169,7 @@ class MasterJobTrackedBoxesService {
         const was = [had.day && (had.differs.length ? czDay(had.day) : had.day), ...had.differs.filter(() => had.day).map((d) => `${d.jobNumber}: ${d.day ? czDay(d.day) : "none"}`)].filter(Boolean).join(" · ");
         lines.push({ field: kind, subject: containerNumber, oldValue: was || null, newValue: day || `Taken back: ${reason}` });
       }
-      await this.settleTicks(tx, facts, [...touched.values()], kind, actor);
+      await settleTicks(tx, facts, facts.numbersOf, [...touched.values()], kind, actor);
       return lines;
     });
   }
@@ -225,85 +186,13 @@ class MasterJobTrackedBoxesService {
       for (const { box, seen } of chosen) {
         const { freeTime, differs } = boxFreeTime(box.rows);
         if (!sameFreeTime(freeTime, seen)) throw APIError.aborted(changedRefusal(box.containerNumber));
-        const changed = await this.giveFreeTime(tx, actor.companyID, actor.userID, box.rows, values);
+        const changed = await giveFreeTime(tx, actor.companyID, actor.userID, box.rows, values);
         if (!changed) continue;
         const was = [freeTimeText({ ...freeTime, lastFreeDay: freeTime.lastFreeDayStated || null }), differs.length ? `another on ${differs.join(", ")}` : ""].filter(Boolean).join(" · ");
         lines.push({ field: MASTER_JOB_EVENTS.freeTime, subject: box.containerNumber, oldValue: was || null, newValue: freeTimeText(values) || null });
       }
       return lines;
     });
-  }
-
-  /**
-   * In the turn that put containers on shipments: what is recorded of a container on the others in it reaches those
-   * that have nothing of it yet (`shipmentIds`, held by the turn). What the master job recorded of a container a
-   * shipment is no longer in goes off it: it was never that shipment's.
-   */
-  async shareInTurn(tx: Tx, masterJobId: string, companyId: string, shipmentIds: readonly string[], userId: string): Promise<void> {
-    const houses = await countedHouses(masterJobId, companyId, tx);
-    const held = new Set(shipmentIds);
-    if (!houses.some((h) => held.has(h.id))) return;
-    const ids = houses.map((h) => h.id);
-    const rows = await containerRepository.listByShipmentIds(ids, companyId, tx);
-    const stored = await shipmentTrackingEventRepository.ofKinds(ids, companyId, BOX_KINDS, tx);
-    const numbersOf = numbersByHouse(rows);
-    const gone = stored.filter((e) => held.has(e.shipmentId) && e.source === "master_job" && e.containerNumber && !numbersOf.get(e.shipmentId)?.includes(e.containerNumber));
-    await shipmentTrackingEventRepository.takeOff(gone.map((e) => e.id), companyId, tx);
-    for (const e of gone) {
-      await shipmentAuditRepository.create({ companyId, shipmentId: e.shipmentId, userId, field: `trackingEvent:${e.kind}`, oldValue: e.occurredOn, newValue: `struck: the shipment is not in ${e.containerNumber}` }, tx);
-    }
-    const events = stored.filter((e) => !gone.includes(e));
-    for (const box of boxesOf(containersFromHouses(rows), houses, rows)) {
-      for (const kind of BOX_KINDS) {
-        const [recorded] = events
-          .filter((e) => e.kind === kind && e.source === "master_job" && e.containerNumber === box.containerNumber && ids.includes(e.shipmentId))
-          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-        if (!recorded) continue;
-        const without = box.houses.filter((h) => held.has(h.id) && !events.some((e) => e.shipmentId === h.id && e.kind === kind && (!e.containerNumber || e.containerNumber === box.containerNumber)));
-        for (const house of without) {
-          await shipmentTrackingEventRepository.add(
-            { companyId, shipmentId: house.id, kind, containerNumber: box.containerNumber, occurredOn: recorded.occurredOn, source: "master_job", recordedById: recorded.recordedById },
-            tx,
-          );
-        }
-        await this.settleTicks(tx, { events, numbersOf }, without, kind, { companyID: companyId, userID: userId });
-      }
-      const [given, missing] = [box.rows.filter(hasFreeTime), box.rows.filter((r) => !hasFreeTime(r) && held.has(r.shipmentId) && clockApplies(houses.find((h) => h.id === r.shipmentId)!))];
-      if (given.length === 0 || missing.length === 0) continue;
-      const { freeTime } = boxFreeTime(given);
-      await this.giveFreeTime(tx, companyId, userId, missing, { freeTimeDays: freeTime.freeTimeDays, freeTimeFrom: freeTime.freeTimeFrom, lastFreeDay: freeTime.lastFreeDayStated || null });
-    }
-  }
-
-  /** Writes the free time on the rows that have another, with a line in each shipment's log. Whether any had. */
-  private async giveFreeTime(tx: Tx, companyId: string, userId: string, rows: readonly ContainerRecord[], values: Pick<ContainerRecord, "freeTimeDays" | "freeTimeFrom" | "lastFreeDay">): Promise<boolean> {
-    let changed = false;
-    for (const row of rows) {
-      if (row.freeTimeDays === values.freeTimeDays && row.freeTimeFrom === values.freeTimeFrom && (row.lastFreeDay ?? null) === values.lastFreeDay) continue;
-      await containerRepository.setFreeTime(row.shipmentId, companyId, [row.id], values, tx);
-      const [before, after] = [freeTimeText(row), freeTimeText(values)];
-      if (before === after) continue;
-      changed = true;
-      await shipmentAuditRepository.create(
-        { companyId, shipmentId: row.shipmentId, userId, field: "freeTime", oldValue: `${row.containerNumber}: ${before || "none"}`, newValue: `${row.containerNumber}: ${after || "none"} (from the master job)` },
-        tx,
-      );
-    }
-    return changed;
-  }
-
-  /** A shipment's checklist tick of the milestone is true once each of its containers has it, and goes when that is no longer so. */
-  private async settleTicks(tx: Tx, before: Pick<Facts, "events" | "numbersOf">, houses: readonly House[], kind: string, actor: Pick<Actor, "companyID" | "userID">): Promise<void> {
-    if (houses.length === 0 || !isBoxKind(kind)) return;
-    const after = await shipmentTrackingEventRepository.ofKinds(houses.map((h) => h.id), actor.companyID, [kind], tx);
-    for (const house of houses) {
-      const numbers = before.numbersOf.get(house.id) ?? [];
-      const [had, has] = [everyBoxHas(numbers, before.events, house.id, kind), everyBoxHas(numbers, after, house.id, kind)];
-      for (const taskKey of ticksOfEvent(kind, house)) {
-        if (has) await shipmentTaskRepository.upsert(house.id, actor.companyID, taskKey, true, actor.userID, tx);
-        else if (had) await shipmentTaskRepository.reopen(house.id, actor.companyID, taskKey, tx);
-      }
-    }
   }
 
   /** Runs `work` on the chosen containers as they are under the lock of the master job and its shipments, and keeps the lines it answers in the history. */

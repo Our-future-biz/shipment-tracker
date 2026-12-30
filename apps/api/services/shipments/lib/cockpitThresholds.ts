@@ -13,6 +13,8 @@ type PerMode<T> = Readonly<Record<FreightKind, T>>;
 export const COCKPIT_LIST_LIMIT = 200;
 /** Active jobs the cockpit reads at most, the newest first; the answer says when the company has more. */
 export const COCKPIT_JOB_LIMIT = 2000;
+/** At most this many master jobs that are not Done are read for it, the newest first, each with all its shipments; that more were left out is named. */
+export const COCKPIT_MASTER_JOB_LIMIT = 1000;
 /** Jobs no longer active (Invoiced, cancelled) with an open claim the cockpit reads at most, the newest first: their claims' tags (X8). */
 export const COCKPIT_CLAIM_ONLY_JOB_LIMIT = 500;
 /** Days before and after today the company's own holidays are read for: far more than any working-day count here reaches. */

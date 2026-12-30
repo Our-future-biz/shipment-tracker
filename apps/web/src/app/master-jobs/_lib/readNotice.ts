@@ -13,6 +13,10 @@ const GOES_TO: Record<interfaces.MasterJobReadItem["group"], string> = {
   notKept: "",
 };
 
+/** After a refusal, the ticks beside the notice as it is now: what the person ticked and is still there as it was. What changed, or is new, is theirs to tick. */
+export const ticksLeft = (ticked: ReadonlySet<string>, items: readonly Pick<interfaces.MasterJobReadItem, "key" | "refusal">[]): Set<string> =>
+  new Set(items.flatMap((i) => (ticked.has(i.key) && !i.refusal ? [i.key] : [])));
+
 /** What it is about, what it replaces and where it goes; a line each. */
 export function readItemWords(item: interfaces.MasterJobReadItem): string[] {
   const replaced = /^\d{4}-\d{2}-\d{2}$/.test(item.replaces) ? formatDate(item.replaces) : item.replaces;

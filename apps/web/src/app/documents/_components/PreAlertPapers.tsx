@@ -21,6 +21,9 @@ interface PreAlertPapersProps {
   papers: readonly PreAlertPaper[];
   /** Their pages, by their place in the list; undefined while they are on their way. */
   files: readonly PaperFile[] | undefined;
+  /** Fetches the pages of those that failed again. */
+  onRetry: () => void;
+  retrying: boolean;
   masterJobId: string;
 }
 
@@ -28,7 +31,7 @@ interface PreAlertPapersProps {
  * The invoices and packing lists of a pre-alert, each with the shipment it seems to belong to (Council Outlay 17, H7). A
  * person confirms or changes it; only then the pages go to that shipment's documents.
  */
-export function PreAlertPapers({ papers, files, masterJobId }: PreAlertPapersProps) {
+export function PreAlertPapers({ papers, files, onRetry, retrying, masterJobId }: PreAlertPapersProps) {
   const { shipments, isLoading, error } = useMasterJob(masterJobId);
   const preview = useFilePreview();
   const fileIt = useFilePreAlertPaper();
@@ -113,7 +116,12 @@ export function PreAlertPapers({ papers, files, masterJobId }: PreAlertPapersPro
                           </Link>
                         </span>
                       ) : unread ? (
-                        <span className="text-[12px] text-red-700">{unread}</span>
+                        <>
+                          <span className="block text-[12px] text-red-700">{unread}</span>
+                          <Button size="small" className="mt-1" loading={retrying} onClick={onRetry}>
+                            Try again
+                          </Button>
+                        </>
                       ) : (
                         <>
                           <Select

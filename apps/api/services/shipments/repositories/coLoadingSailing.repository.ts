@@ -444,10 +444,10 @@ class CoLoadingSailingRepository {
     return new Set(rows.map((r) => r.id));
   }
 
-  /** leftBehindOf for several Master Jobs in one query: each one's shipments. */
-  async leftBehindOfEach(masterJobIds: string[], companyId: string): Promise<Map<string, Set<string>>> {
+  /** leftBehindOf for several Master Jobs in one query: each one's shipments. Every one of the company's when `masterJobIds` is left out. */
+  async leftBehindOfEach(masterJobIds: string[] | undefined, companyId: string): Promise<Map<string, Set<string>>> {
     const out = new Map<string, Set<string>>();
-    if (masterJobIds.length === 0) return out;
+    if (masterJobIds?.length === 0) return out;
     const rows = await db
       .select({ id: links.shipmentId, kept: links.leftBehindMasterJobId, live: sql<string | null>`CASE WHEN ${links.deletedAt} IS NULL AND ${sailings.deletedAt} IS NULL THEN ${sailings.masterJobId}::text END` })
       .from(links)
@@ -457,7 +457,7 @@ class CoLoadingSailingRepository {
           eq(links.companyId, companyId),
           eq(links.loadState, "short_shipped"),
           eq(sailings.companyId, companyId),
-          or(inArray(sailings.masterJobId, masterJobIds), inArray(links.leftBehindMasterJobId, masterJobIds)),
+          masterJobIds && or(inArray(sailings.masterJobId, masterJobIds), inArray(links.leftBehindMasterJobId, masterJobIds)),
         ),
       );
     for (const r of rows) {

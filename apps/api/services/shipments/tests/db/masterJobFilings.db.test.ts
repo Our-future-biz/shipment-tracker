@@ -108,6 +108,19 @@ describe("marking a filing as sent", () => {
     await expect(service.takeBack(mj.id, me, "siClosing", mark.id)).rejects.toThrow();
   });
 
+  // Checked on 30 Dec 2026: a tick somebody set again by hand went with the mark.
+  it("leaves the tick a person took off and set again after it, also when it was sent again meanwhile", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    await service.markSent(mj.id, me, "siClosing", NOW);
+    const later = new Date(NOW.getTime() + 60_000);
+    await db.update(shipmentTaskTable).set({ completedAt: later }).where(eq(shipmentTaskTable.shipmentId, a.id));
+    const c = await house(companyId, "CZLCL00000003");
+    await masterJobService.linkShipments(mj.id, companyId, [c.id], EVA, { editor: { userID: EVA, role: "manager" } });
+    await service.markSent(mj.id, me, "siClosing", new Date(NOW.getTime() + 120_000));
+    await service.takeBack(mj.id, me, "siClosing", (await si(mj.id, me)).sent!.id);
+    expect([await ticks(a.id), await ticks(b.id), await ticks(c.id)]).toEqual([["exp_si_filed"], [], []]);
+  });
+
   it("has to be sent again once another shipment comes on or the ship is another, and keeps the ticks to take back", async () => {
     const { companyId, mj, a, me } = await setUp();
     await service.markSent(mj.id, me, "siClosing", NOW);

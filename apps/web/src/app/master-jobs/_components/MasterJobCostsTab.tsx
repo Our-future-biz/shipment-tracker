@@ -11,6 +11,7 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import { ambiguousFigure, amountFilledIn, amountInBox, money, normaliseAmount } from "@/lib/money";
 import { useLatestRates } from "@/lib/fx";
+import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { splitWeightWords } from "@/lib/splitWeight";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { mawbGap, mawbGapText } from "../_lib/mawbWeight";
@@ -747,6 +748,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                   <td className={`${CELL} text-center`}>
                     <Checkbox
                       className={control}
+                      title={line.chargeOn && !isDetailsManager(user?.role ?? "") ? "Once the split is processed, only a manager can take it off the customers' billing" : undefined}
                       tabIndex={locked ? -1 : undefined}
                       checked={line.chargeOn}
                       disabled={busy || !line.inSplit}
@@ -960,7 +962,9 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                                   <Tooltip
                                     title={
                                       from === "quote"
-                                        ? "Its estimate comes from its quote, so the split gives it none"
+                                        ? billedHere.has(h.shipmentId)
+                                          ? "Billed with the estimate of its quote: it keeps that, and the split gives it no part"
+                                          : "Its estimate comes from its quote, so the split gives it none"
                                         : "Trucking keeps this cost on the shipment, so the split gives it none: it would count twice"
                                     }
                                   >
@@ -1051,7 +1055,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
           </>
         )}
       </SectionCard>
-      <MasterJobResultCard masterJobId={masterJob.id} />
+      <MasterJobResultCard masterJobId={masterJob.id} vsEstimate={totalVs} />
       <ConfirmModal
         open={!!removing}
         onClose={() => setRemoving(null)}

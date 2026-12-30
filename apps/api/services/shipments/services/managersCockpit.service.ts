@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { businessDay } from "../../../lib/businessDate";
 import type { OpsCockpitDirection, OpsCockpitMode, OpsCockpitReports, OpsCockpitSignal, ShipmentsManagersCockpit } from "../interfaces/interfaces";
-import { COCKPIT_CLAIM_ONLY_JOB_LIMIT, COCKPIT_JOB_LIMIT, COCKPIT_READS_AT_ONCE } from "../lib/cockpitThresholds";
+import { COCKPIT_CLAIM_ONLY_JOB_LIMIT, COCKPIT_JOB_LIMIT, COCKPIT_MASTER_JOB_LIMIT, COCKPIT_READS_AT_ONCE } from "../lib/cockpitThresholds";
 import { closingDatesDismissed, jobsWithMissedCutoffOrLateCargo, withoutDismissed } from "../lib/cutoffDismissals";
 import {
   COCKPIT_EVENT_KINDS,
@@ -60,6 +60,7 @@ export const NOT_KNOWN = {
   // Everything services/managersCockpitExtra.service reads, when it fails as a whole.
   extra: "documents, customs, requests, Import Instructions, remeasurements and Master Jobs",
   masterJobs: "the Master Jobs people handle and which of them need a look",
+  masterJobsCapped: `Master Jobs older than the newest ${COCKPIT_MASTER_JOB_LIMIT} that are not Done`,
   // Everything services/managersCockpitTeam.service reads, when it fails as a whole (each of its parts is named by itself otherwise).
   team: "to-dos, @mentions, release requests, jobs nobody touched, Holiday Covers and who is away",
   // More invoiced or cancelled jobs with an open cargo claim than are read: the older ones are left
@@ -218,7 +219,7 @@ class ManagersCockpitService {
       holidaysKnown: uploaded !== null,
       extraByJob,
       masterJobRows,
-      masterJobs,
+      masterJobs: masterJobs && masterJobs.masterJobs,
       team: team ?? NO_TEAM_FACTS,
       // A dismissed cut-off gives no tag while its date stands (lib/cutoffDismissals). When the
       // dismissals could not be read nothing is treated as dismissed: a tag too many, never one too few.
@@ -233,6 +234,7 @@ class ManagersCockpitService {
         ...(boxes ? [] : [NOT_KNOWN.boxes]),
         ...(extra ? extra.notKnown : [NOT_KNOWN.extra]),
         ...(masterJobs ? [] : [NOT_KNOWN.masterJobs]),
+        ...(masterJobs?.capped ? [NOT_KNOWN.masterJobsCapped] : []),
         ...(team ? team.notKnown : [NOT_KNOWN.team]),
         ...(dismissed ? [] : [DISMISSALS_NOT_KNOWN]),
         ...(marked ? [] : [FILINGS_NOT_KNOWN]),

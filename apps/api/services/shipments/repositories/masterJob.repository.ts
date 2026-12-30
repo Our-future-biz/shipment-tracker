@@ -355,9 +355,10 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
    */
   async onSameVessel(masterJob: Pick<MasterJobRecord, "id" | "vessel" | "voyage" | "estimatedDeparture">, companyId: string): Promise<MasterJobRecord[]> {
     const t = masterJobTable;
-    const [vessel, voyage] = [masterJob.vessel, masterJob.voyage].map((v) => v.trim().toLowerCase()) as [string, string];
+    const [vessel, voyage] = [masterJob.vessel, masterJob.voyage].map((v) => v.trim().replace(/\s+/g, " ").toLowerCase()) as [string, string];
     if (!vessel) return [];
-    const theirs = sql`lower(trim(${t.voyage}))`;
+    const words = (column: typeof t.vessel | typeof t.voyage) => sql`lower(regexp_replace(trim(${column}), '\\s+', ' ', 'g'))`;
+    const theirs = words(t.voyage);
     const sameDay = masterJob.estimatedDeparture ? eq(t.estimatedDeparture, masterJob.estimatedDeparture) : sql`false`;
     return this.db
       .select()
@@ -368,7 +369,7 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
           isNull(t.deletedAt),
           isNull(t.actualDeparture),
           ne(t.id, masterJob.id),
-          sql`lower(trim(${t.vessel})) = ${vessel}`,
+          sql`${words(t.vessel)} = ${vessel}`,
           voyage ? or(sql`${theirs} = ${voyage}`, and(sql`${theirs} = ''`, sameDay)) : sameDay,
         ),
       )

@@ -10,7 +10,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { NOTICE_KIND_OPTIONS } from "@/lib/customerDraft";
 import { useMessages } from "@/lib/toast";
 import { BTN_BAR, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickRefusal, toldInput, usualParty, type CustomerToTell, type Party } from "../_lib/customersToTell";
+import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickOf, tickRefusal, tickStands, toldInput, usualParty, type CustomerToTell, type Party, type Tick } from "../_lib/customersToTell";
 import { HouseNoticeModal } from "./HouseNoticeModal";
 
 const CHANNELS = [
@@ -28,7 +28,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
   const { data, isPending, isError, error, refetch } = useMasterJobCustomers(masterJobId);
   const record = useRecordCustomersTold(masterJobId);
   const message = useMessages();
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [ticked, setTicked] = useState<ReadonlyMap<string, Tick>>(new Map());
   const [parties, setParties] = useState<Readonly<Record<string, Party>>>({});
   const [channel, setChannel] = useState("email");
   const [note, setNote] = useState("");
@@ -62,19 +62,20 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
   const { customers } = data;
   const partyOf = (c: CustomerToTell): Party => (offersParty(c) ? (parties[c.shipmentId] ?? usualParty(c)) : "customer");
   const mayTick = (c: CustomerToTell) => !tickRefusal(c, partyOf(c));
-  // A row that left the list, or can no longer be ticked, takes its tick with it.
-  const chosen = customers.filter((c) => ticked.has(c.shipmentId) && mayTick(c));
+  // A row that left the list, can no longer be ticked, was told meanwhile or has other dates now takes its tick with it.
+  const isTicked = (c: CustomerToTell) => mayTick(c) && tickStands(c, ticked.get(c.shipmentId), !!refused.get(c.shipmentId)?.alreadyTold);
+  const chosen = customers.filter(isTicked);
   const toTell = customers.filter(isToTell);
   const tickable = toTell.filter(mayTick);
-  const allTicked = tickable.length > 0 && tickable.every((c) => ticked.has(c.shipmentId));
+  const allTicked = tickable.length > 0 && tickable.every(isTicked);
   const again = chosen.length > 0 && chosen.every((c) => refused.get(c.shipmentId)?.alreadyTold);
 
-  const tick = (ids: readonly string[], on: boolean) =>
+  const tick = (rows: readonly CustomerToTell[], on: boolean) =>
     setTicked((was) => {
-      const next = new Set(was);
-      for (const id of ids) {
-        if (on) next.add(id);
-        else next.delete(id);
+      const next = new Map(was);
+      for (const c of rows) {
+        if (on) next.set(c.shipmentId, tickOf(c));
+        else next.delete(c.shipmentId);
       }
       return next;
     });
@@ -86,7 +87,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
       const { recorded, notRecorded, notLogged } = await record.mutateAsync({
         channel,
         note: note.trim() || undefined,
-        told: chosen.map((c) => toldInput(c, partyOf(c), refused.get(c.shipmentId)?.alreadyTold)),
+        told: chosen.map((c) => toldInput(c, partyOf(c), refused.get(c.shipmentId)?.alreadyTold, ticked.get(c.shipmentId)?.kind)),
       });
       if (recorded > 0) {
         message.success(recorded === 1 ? "1 customer recorded as told" : `${recorded} customers recorded as told`);
@@ -94,7 +95,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
       }
       for (const jobNumber of notLogged) message.warning(noticeNotLoggedWords(jobNumber));
       setRefused(new Map(notRecorded.map(({ shipmentId, why, alreadyTold }) => [shipmentId, { why, alreadyTold }])));
-      setTicked(new Set(notRecorded.map((r) => r.shipmentId)));
+      setTicked((was) => new Map([...was].filter(([id]) => notRecorded.some((r) => r.shipmentId === id))));
     } catch (err) {
       message.error(apiErrorMessage(err));
     } finally {
@@ -128,7 +129,7 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
                       checked={allTicked}
                       indeterminate={chosen.length > 0 && !allTicked}
                       disabled={tickable.length === 0}
-                      onChange={(e) => tick((e.target.checked ? tickable : customers).map((c) => c.shipmentId), e.target.checked)}
+                      onChange={(e) => tick(e.target.checked ? tickable : customers, e.target.checked)}
                     />
                   </th>
                   <th scope="col" className={`${TH} w-[150px]`}>Shipment</th>
@@ -144,9 +145,9 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
                   const why = tickRefusal(c, party);
                   const problem = refused.get(c.shipmentId)?.why;
                   return (
-                    <tr key={c.shipmentId} className={`align-top ${ticked.has(c.shipmentId) && !why ? "bg-indigo-50/60" : ""}`}>
+                    <tr key={c.shipmentId} className={`align-top ${isTicked(c) ? "bg-indigo-50/60" : ""}`}>
                       <td className={TD}>
-                        <Checkbox aria-label={`Tick ${c.jobNumber}`} title={why ?? undefined} disabled={!!why} checked={!why && ticked.has(c.shipmentId)} onChange={(e) => tick([c.shipmentId], e.target.checked)} />
+                        <Checkbox aria-label={`Tick ${c.jobNumber}`} title={why ?? undefined} disabled={!!why} checked={isTicked(c)} onChange={(e) => tick([c], e.target.checked)} />
                       </td>
                       <td className={TD}>
                         <Link href={`/shipments/${c.shipmentId}?tab=tracking`} className={`${REF} ${LINK} font-medium`}>

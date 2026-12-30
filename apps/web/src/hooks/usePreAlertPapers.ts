@@ -14,18 +14,24 @@ export type PaperFile = { file: interfaces.HblDocument } | { error: string };
 
 /**
  * The files of a pre-alert's invoices and packing lists, by their place in the list. Fetched one after another as soon as
- * the pre-alert is read: the server keeps its pages for half an hour, and they are filed only at the end.
+ * the pre-alert is read: the server keeps its pages for half an hour, and they are filed only at the end. Asked again, it
+ * fetches only those that failed.
  */
 export function usePreAlertPaperFiles(sessionId: string, papers: readonly PreAlertPaper[]) {
+  const queryClient = useQueryClient();
+  const queryKey = ["pre-alert-papers", sessionId];
   return useQuery({
-    queryKey: ["pre-alert-papers", sessionId],
+    queryKey,
     enabled: !!sessionId && papers.length > 0,
     staleTime: Infinity,
     refetchOnReconnect: false,
     queryFn: async () => {
+      const had = queryClient.getQueryData<PaperFile[]>(queryKey);
       const files: PaperFile[] = [];
       for (const { index } of papers) {
-        files.push(await api.extraction.pipelinePaper({ sessionId, index }).then((file) => ({ file }), (err: unknown) => ({ error: apiErrorMessage(err) })));
+        const before = had?.[index];
+        if (before && "file" in before) files.push(before);
+        else files.push(await api.extraction.pipelinePaper({ sessionId, index }).then((file) => ({ file }), (err: unknown) => ({ error: apiErrorMessage(err) })));
       }
       return files;
     },

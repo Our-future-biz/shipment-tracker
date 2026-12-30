@@ -3,6 +3,7 @@ import log from "encore.dev/log";
 import { fx, shipments } from "~encore/clients";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { compareJobNumbers } from "../../../lib/jobNumber";
+import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobCostRepository, type BeforeLineWrite, type SplitRowValues } from "../repositories/masterJobCost.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
@@ -17,6 +18,8 @@ import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import { carriedCost, carriedUncounted, chargedOnByDefault, chargeOnAfter, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitStandingOf, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
 import { asReadNow, changedNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
+import { chargeKey } from "../lib/jobCostTotals";
+import { chargeOn, chargesToBring, quotedShares, type QuoteStanding } from "../lib/quoteStanding";
 import { lineVsEstimate, totalVsEstimate, type LineVsEstimate } from "../lib/masterJobVsEstimate";
 import type { MasterJobCostRecord, MasterJobSplitMethod, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import type {
@@ -113,6 +116,16 @@ const notDeleted = (now: MasterJobCostRecord, shown: MasterJobLineAsRead) => {
     `this line was changed meanwhile by someone else, so it was not deleted.${what ? ` It has now: ${what}.` : ""} Delete it again if it should still go`,
   );
 };
+
+/**
+ * A cost charged on is a manager's to take off the customers' billing, as its selling row on a shipment is: the line no
+ * longer charged on, out of the split or deleted, or some shipments taken out of it. A call from inside the app (no role) may.
+ */
+async function assertMayStopCharging(companyId: string, line: MasterJobCostRecord, role: string | undefined, leftOut?: readonly string[]): Promise<void> {
+  if (role === undefined || canDecideQuoteInquiry(role) || !line.chargeOn || !line.inSplit) return;
+  if (!(await masterJobCostRepository.isChargedOn(companyId, line.masterJobId, line.id, leftOut))) return;
+  throw APIError.permissionDenied("This cost is charged on to the customers already: only a manager can take it off their billing");
+}
 
 const TOO_HIGH = "quantity × amount comes to more than 999,999,999,999.99";
 
@@ -237,6 +250,8 @@ interface Split {
   wouldGet: MasterJobShareItem[];
   /** Every share a billed shipment carries, on the master job or not */
   carried: CarriedShare[];
+  /** What the billed ones have of a line's real cost by their quotes' estimates */
+  quoted: CarriedShare[];
   /** The billed shipments on the master job */
   billed: string[];
   onNobody: MasterJobLineAmount[];
@@ -251,8 +266,8 @@ const amountOf = (cents: number) => (cents / 100).toFixed(2);
 export interface SplitGiven {
   carried: CarriedShare[];
   billed: ReadonlySet<string>;
-  /** The shipments priced from a quote */
-  quotePriced: ReadonlySet<string>;
+  /** What the shipments have from their quotes */
+  quotes: QuoteStanding;
   /** The charges Trucking keeps on a shipment (truckingLinesRepository keptBuyingCodes) */
   keptByTrucking: ReadonlySet<string>;
 }
@@ -260,44 +275,63 @@ export interface SplitGiven {
 /** Every code the lines' charges go by, for keptBuyingCodes. */
 export const codesOfLines = (lines: readonly MasterJobCostRecord[]): string[] => [...new Set(lines.flatMap((l) => (l.category ? sameCostCodes(l.category) : [])))];
 
-/** Which sides of a line a shipment has from elsewhere: its estimate from its quote, or all of it kept by Trucking. */
+type FromElsewhere = Pick<SplitGiven, "quotes" | "keptByTrucking">;
+
+const keepsLine = ({ keptByTrucking }: FromElsewhere, line: MasterJobCostRecord, shipmentId: string): boolean =>
+  !!line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(shipmentId, code)));
+
+/**
+ * Which sides of a line a shipment has from elsewhere as it is now: its estimate from its quote, until a share has
+ * brought the charge at its real cost, or all of it kept by Trucking.
+ */
 export const fromElsewhere =
-  ({ quotePriced, keptByTrucking }: Pick<SplitGiven, "quotePriced" | "keptByTrucking">) =>
+  (given: FromElsewhere) =>
   (line: MasterJobCostRecord, shipmentId: string): { est: boolean; real: boolean } => {
-    const trucking = !!line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(shipmentId, code)));
-    return { est: trucking || quotePriced.has(shipmentId), real: trucking };
+    const trucking = keepsLine(given, line, shipmentId);
+    const { priced, brought } = given.quotes;
+    return { est: trucking || (priced.has(shipmentId) && !brought.has(chargeOn(shipmentId, chargeKey(line.category, line.description)))), real: trucking };
   };
 
 /**
  * The split every reader takes - the preview, processing it, and whether the shipments carry it.
  *
  * The shares are as the shipments carry them: a shipment priced from a quote takes its estimate from
- * the quote alone, so it gets the real part of a line only; a shipment whose cost of the line's
+ * the quote alone, so it gets the real part of a line only - and, once that is there for one line of a charge, the
+ * quote's estimate no longer counts and it gets the lines of the charge still estimated too; a shipment whose cost of the line's
  * code Trucking keeps gets no part (the haulier's cost is there from the trip and would count twice). A billed
  * shipment keeps the shares it carries, and the others split the rest (lib/masterJobSplit shareLine).
  */
 export async function splitOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<Split> {
   const ids = houses.map((h) => h.shipmentId);
-  const [{ carried, billed }, quotePriced, keptByTrucking] = await Promise.all([
+  const [{ carried, billed }, quotes, keptByTrucking] = await Promise.all([
     masterJobCostRepository.billedStanding(companyId, masterJobId, ids),
-    invoiceCostRepository.quotePricedAmong(companyId, ids),
+    invoiceCostRepository.quoteStandingOf(companyId, ids),
     truckingLinesRepository.keptBuyingCodes(companyId, ids, codesOfLines(lines)),
   ]);
-  return splitFrom({ carried, billed, quotePriced, keptByTrucking }, lines, houses);
+  return splitFrom({ carried, billed, quotes, keptByTrucking }, lines, houses);
 }
 
 /** splitOf, from what was read already. */
 export function splitFrom(given: SplitGiven, lines: MasterJobCostRecord[], houses: SplitHouse[]): Split {
-  const { carried, billed } = given;
+  const { carried, billed, quotes } = given;
   const ids = houses.map((h) => h.shipmentId);
-  const elsewhere = fromElsewhere(given);
+  const keeps = (line: MasterJobCostRecord, shipmentId: string) => keepsLine(given, line, shipmentId);
+  // Once processed: the quote's estimate goes with the first real cost of its charge, and stays on a billed shipment.
+  const now = fromElsewhere(given);
+  const toBring = chargesToBring(lines, houses, keeps);
+  const processed = fromElsewhere({ ...given, quotes: { ...quotes, brought: toBring } });
+  const elsewhere = (line: MasterJobCostRecord, shipmentId: string, free = !billed.has(shipmentId)) => {
+    const has = (free ? processed : now)(line, shipmentId);
+    return { ...has, est: has.est || (quotes.priced.has(shipmentId) && lineTotalCents(line.realAmount, line.realQty) != null) };
+  };
+  const quoted = quotedShares(lines, houses, quotes.estimates.filter((e) => billed.has(e.shipmentId)), (line, id) => keeps(line, id) || carried.some((c) => c.lineId === line.id && c.shipmentId === id));
   const sharesOf = (line: MasterJobCostRecord, split: LineSplit): MasterJobShareItem[] =>
     split.shares.flatMap((s) => {
-      const has = elsewhere(line, s.shipmentId);
+      const has = elsewhere(line, s.shipmentId, true);
       const share = { lineId: line.id, shipmentId: s.shipmentId, est: has.est ? null : s.est, real: has.real ? null : s.real };
       return share.est == null && share.real == null ? [] : [share];
     });
-  const out: Split = { shares: [], wouldGet: [], carried, billed: ids.filter((id) => billed.has(id)), onNobody: [], over: [], elsewhere: [] };
+  const out: Split = { shares: [], wouldGet: [], carried, quoted, billed: ids.filter((id) => billed.has(id)), onNobody: [], over: [], elsewhere: [] };
   for (const line of lines) {
     const ofLine = carried.filter((c) => c.lineId === line.id);
     const covered = (shipmentId: string) => {
@@ -305,7 +339,8 @@ export function splitFrom(given: SplitGiven, lines: MasterJobCostRecord[], house
       const own = ofLine.filter((c) => c.shipmentId === shipmentId);
       return { est: has.est && !own.some((c) => c.est != null), real: has.real && !own.some((c) => c.real != null || c.est != null) };
     };
-    const split = shareLine(line, houses, { carried: ofLine, billed, covered });
+    const byQuote = quoted.filter((c) => c.lineId === line.id);
+    const split = shareLine(line, houses, { carried: ofLine, billed, covered, quoted: byQuote });
     out.shares.push(...sharesOf(line, split));
     if (out.billed.length) {
       // What one that takes no part keeps all the same (it left, is cancelled or was taken out of the line) is off the line.
@@ -321,7 +356,8 @@ export function splitFrom(given: SplitGiven, lines: MasterJobCostRecord[], house
     if (line.inSplit) {
       out.over.push(...carriedByLine(ofLine.filter((c) => carriedUncounted(line, c))));
       // A billed one that carries nothing of the line is told too: its cost comes from elsewhere all the same (fault 48).
-      out.elsewhere.push(...elsewhereOf(line, houses, elsewhere, (id) => (billed.has(id) ? covered(id) : elsewhere(line, id))));
+      const missing = (id: string) => (billed.has(id) ? covered(id) : elsewhere(line, id));
+      out.elsewhere.push(...elsewhereOf(line, houses, elsewhere, (id) => (byQuote.some((c) => c.shipmentId === id) ? { est: true, real: true } : missing(id))));
     } else {
       // Taken out of the split since they were billed: all they carry of it is told (fault 137).
       out.over.push(...carriedByLine(ofLine).map((a) => ({ ...a, outOfSplit: true })));
@@ -350,7 +386,7 @@ function elsewhereOf(
   return inSplit.flatMap(({ shipmentId }, i): MasterJobShareElsewhere[] => {
     const none = missing(shipmentId);
     if (!(weights[i]! > 0) || !(real ? none.real : none.est)) return [];
-    // What Trucking keeps is off both sides; a quote gives the estimate only.
+    // What Trucking keeps is off both sides; a quote gives the estimate only (a billed one keeps it beside a real cost).
     return [{ lineId: line.id, shipmentId, by: has(line, shipmentId).real ? "trucking" : "quote" }];
   });
 }
@@ -584,7 +620,8 @@ class MasterJobCostService {
     return this.view(companyId, masterJobId);
   }
 
-  async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = ""): Promise<MasterJobCostsView> {
+  /** `role`: of the person who changes it (assertMayStopCharging). */
+  async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = "", role?: string): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const { excludedShipmentIds, was, ...fields } = input;
@@ -605,6 +642,8 @@ class MasterJobCostService {
     const newCodeOrSplit = changes.category !== undefined || changes.splitMethod !== undefined || !!changes.containerNumber;
     const houses = excludedShipmentIds !== undefined || newCodeOrSplit ? await housesOf(masterJobId) : [];
     if (excludedShipmentIds !== undefined) changes.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod, changes.containerNumber ?? current.containerNumber);
+    if (changes.chargeOn === false || changes.inSplit === false) await assertMayStopCharging(companyId, current, role);
+    else if (changes.excludedShipmentIds) await assertMayStopCharging(companyId, current, role, changes.excludedShipmentIds.filter((h) => !current.excludedShipmentIds.includes(h)));
     // A new charge code or split is checked against Trucking (a line out of the split has no shares to check). A share
     // Trucking keeps is left out of the split (splitOf) and marked so on the screen, so the line's other fields, taking a
     // shipment out and in again, and putting a line back in the split as it was taken out (fault 132), stay possible.
@@ -632,13 +671,14 @@ class MasterJobCostService {
   }
 
   /** `was`: what the screen showed of the line; one a colleague changed since is not deleted unseen (decision 1, fault 5). */
-  async remove(companyId: string, masterJobId: string, id: string, actorUserId = "", was: MasterJobCostWas = {}): Promise<MasterJobCostsView> {
+  async remove(companyId: string, masterJobId: string, id: string, actorUserId = "", was: MasterJobCostWas = {}, role?: string): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const current = await masterJobCostRepository.get(id, companyId, masterJobId);
     if (!current) throw APIError.notFound("Master job cost not found");
     const shown = was as MasterJobLineAsRead;
     if (lineMovedOn(current, shown, {})) throw notDeleted(current, shown);
+    await assertMayStopCharging(companyId, current, role);
     // An approval it takes back goes with the delete, and stays when the line was changed meanwhile, as in update.
     const deleted = await masterJobCostRepository.softDelete(id, companyId, masterJobId, asReadNow(current, shown), (tx) =>
       supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete", {}, tx),

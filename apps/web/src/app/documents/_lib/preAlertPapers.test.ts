@@ -37,8 +37,18 @@ describe("the shipment a paper is suggested for", () => {
     ["the printed House B/L is not here", { houseBol: "H9", seller: "Shenzhen Tools", afterHouseBol: "H1" }],
     ["the names fit several", { buyer: "Kovo" }],
     ["the names say one and the House B/L before it another", { seller: "Shenzhen Tools", afterHouseBol: "H1" }],
+    ["the names read fit nobody, wherever it stands", { seller: "Third Party", buyer: "Somebody Else", afterHouseBol: "H2" }],
+    ["another buyer is printed on it, though the shipper fits", { seller: "Shenzhen Tools", buyer: "Somebody Else" }],
+    ["another buyer is printed on it, though the shipper and the House B/L before it fit", { seller: "Shenzhen Tools", buyer: "Hracky Novak", afterHouseBol: "H3" }],
   ])("is none when %s", (_what, over) => {
     expect(suggestShipment(paper(over), ALL)).toBeNull();
+  });
+
+  it("takes no words that stand in place of a company for one", () => {
+    const toOrder = [ship("1", { consignee: "TO ORDER OF KOMERCNI BANKA" }), ship("2", { consignee: "Kovo a.s." })];
+    expect(suggestShipment(paper({ buyer: "To order" }), toOrder)).toBeNull();
+    expect(suggestShipment(paper({ buyer: "To order", afterHouseBol: "H2" }), toOrder)?.shipmentId).toBe("2");
+    expect(suggestShipment(paper({ buyer: "Hracky Novak", afterHouseBol: "H1" }), toOrder)?.shipmentId).toBe("1");
   });
 
   it("is never a cancelled one, nor one of two with the same House B/L", () => {

@@ -162,6 +162,18 @@ describe("an invoice read for a master job", () => {
     expect(await lines()).toEqual([]);
   });
 
+  it("onto the line of one container goes to its shipments, at least one of them", async () => {
+    const box = { containerNumber: "MSKU1234565", freightTon: 1 };
+    houses.mockResolvedValue({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1, containers: [box] }, { shipmentId: b, jobNumber: "CZ00000002", freightTon: 1, containers: [] }], byChargeableWeight: false });
+    await addLine({ containerNumber: box.containerNumber });
+    const seen = await post({ dryRun: true });
+    expect(seen.lines).toMatchObject([{ containerNumber: box.containerNumber }]);
+    expect(seen.parts.map((p) => p.amount)).toEqual(["1200.00", null]);
+    for (const dryRun of [true, false]) await expect(post({ excludedShipmentIds: [a], dryRun })).rejects.toMatchObject({ code: "failed_precondition" });
+    await post({ excludedShipmentIds: [b] });
+    expect(await lines()).toEqual([["1000.00", "1200.00", "MSC-77"]]);
+  });
+
   it("leaves no line on a master job deleted while it was posted", async () => {
     houses.mockResolvedValueOnce({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1 }], byChargeableWeight: false });
     const { APIError } = await import("encore.dev/api");

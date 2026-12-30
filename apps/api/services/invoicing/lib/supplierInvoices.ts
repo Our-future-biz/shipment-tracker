@@ -1,9 +1,9 @@
 import { addDays, businessDay, daysOverdue } from "../../../lib/businessDate";
 import { chargeLabel } from "../../../lib/chargeCodes";
+import { legalFormOf, nameKey } from "../../../lib/companyName";
 import { invoiceNumberKey, isCreditNoteRow, isSameDocument, looseNumberKey } from "./invoiceLines";
 import { qtyOrOne, round2 } from "./invoiceCalc";
 import { dayText } from "./issueWarnings";
-import { legalFormOf, nameKey } from "./supplierCosts";
 
 /**
  * Accounts Payable's rules for a supplier invoice (Council Outlay 9, 17 Nov 2026), kept pure so they can be

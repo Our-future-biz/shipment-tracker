@@ -12,7 +12,7 @@ import { formatDate } from "@/lib/date";
 import { fileToBase64 } from "@/lib/files";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT } from "@/styles/ui";
-import { readItemWords } from "../_lib/readNotice";
+import { readItemWords, ticksLeft } from "../_lib/readNotice";
 
 interface MasterJobReadNoticeModalProps {
   masterJob: MasterJobItem;
@@ -32,16 +32,17 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
-  const show = (notice: MasterJobNotice) => {
+  const show = (notice: MasterJobNotice, ticks: Set<string>) => {
     setRead(notice);
-    setTicked(new Set(notice.items.flatMap((i) => (i.ticked ? [i.key] : []))));
+    setTicked(ticks);
   };
 
   const startReading = async () => {
     setError(null);
     setReading(true);
     try {
-      show(await readMasterJobNotice(masterJob.id, file ? { fileBase64: await fileToBase64(file), fileName: file.name } : { text: text.trim() }));
+      const notice = await readMasterJobNotice(masterJob.id, file ? { fileBase64: await fileToBase64(file), fileName: file.name } : { text: text.trim() });
+      show(notice, new Set(notice.items.flatMap((i) => (i.ticked ? [i.key] : []))));
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
@@ -63,7 +64,7 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
     } catch (err) {
       setError(apiErrorMessage(err));
       // Refused, or stopped part of the way: what is still left of the notice, beside the master job as it is now.
-      await masterJobNoticeAsNow(masterJob.id, read).then(show, () => {});
+      await masterJobNoticeAsNow(masterJob.id, read).then((now) => show(now, ticksLeft(ticked, now.items)), () => {});
     }
   };
 

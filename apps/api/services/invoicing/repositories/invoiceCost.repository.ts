@@ -8,6 +8,7 @@ import type { ExpectedGroupRow, ReceivedTotalsRow, SupplierCostRow } from "../li
 import { invoiceNumberKey, isSameDocument, ontoEstimates, type OpenEstimateRow } from "../lib/invoiceLines";
 import { billingCurrencyLock, supplierInvoiceNumberLock } from "./billingCurrencyLock.repository";
 import { importQuoteLock, replacedByLaterCopy } from "./quoteCopyLock.repository";
+import { quoteStandingOf, type QuoteStanding } from "../lib/quoteStanding";
 import { NOT_REPLACED } from "./replacedEstimate";
 import { truckingLinesLock } from "./truckingLines.repository";
 import type { EstimateCopyRow } from "../utils/estimateCopy.utils";
@@ -266,14 +267,17 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return !!row;
   }
 
-  /** Of these shipments, the ones with a live buying line copied from a quote (hasQuoteRows for many at once). */
-  async quotePricedAmong(companyId: string, shipmentIds: string[]): Promise<Set<string>> {
-    if (!shipmentIds.length) return new Set();
+  /** What these shipments have from their quotes, beside the charges a master job's shares have brought (lib/quoteStanding). */
+  async quoteStandingOf(companyId: string, shipmentIds: string[]): Promise<QuoteStanding> {
+    if (!shipmentIds.length) return quoteStandingOf([]);
     const rows = await this.db
-      .selectDistinct({ shipmentId: t.shipmentId })
+      .select({
+        shipmentId: t.shipmentId, category: t.category, description: t.description, sourceQuoteNumber: t.sourceQuoteNumber, sourceMasterJobRef: t.sourceMasterJobRef,
+        estQty: t.estQty, estAmount: t.estAmount, estCurrency: t.estCurrency, realQty: t.realQty, realAmount: t.realAmount, realCurrency: t.realCurrency,
+      })
       .from(t)
-      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), isNull(t.deletedAt), ne(t.sourceQuoteNumber, "")));
-    return new Set(rows.map((r) => r.shipmentId));
+      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), isNull(t.deletedAt), or(ne(t.sourceQuoteNumber, ""), and(isNotNull(t.sourceMasterJobRef), isNotNull(t.realAmount)))));
+    return quoteStandingOf(rows);
   }
 
   /**

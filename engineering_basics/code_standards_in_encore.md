@@ -44,7 +44,7 @@ Known exceptions:
 - A few small internal reads call a repository straight from the controller, with no service in between: `quotes/_internalQuoteReferenceNow`, `quotes/salesGuardrails`, `tariffs/_quoteTariffs`, `trucking/_internalTruckingVersionsValid`.
 - Many services in trucking and warehouse (and two in shipments) import their own `db` to open a transaction (`db.transaction`, or trucking's `inTx`), and pass `tx` to repository methods. A few warehouse services also run a statement on `tx` themselves, mostly to take an advisory lock (`pg_advisory_xact_lock`).
 - Some subscription handlers update their own tables directly (for example `customers/subscriptions/quoteRenamed.subscription.ts`).
-- Two service files read `getAuthData()` themselves: `invoicing/services/invoiceDocument.service.ts` and `warehouse/services/offline.ts`.
+- Five service files read `getAuthData()` themselves: `invoicing/services/costHistory.service.ts`, `invoicing/services/invoiceDocument.service.ts`, `invoicing/services/sellingStatusFollow.ts`, `warehouse/services/offline.ts` and `warehouse/services/shipmentReader.ts`.
 
 ---
 

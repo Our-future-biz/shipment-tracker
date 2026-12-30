@@ -158,6 +158,15 @@ export function DeletedMasterJob({ id }: { id: string }) {
         <Spin size="large" />
       </div>
     );
+  if (!mczNumber && history.isError && !history.notFound)
+    return (
+      <div className="p-10 text-center text-slate-500" role="alert">
+        There is no such master job now, and whether it was deleted could not be read - {apiErrorMessage(history.error)}.{" "}
+        <Button size="small" onClick={() => void history.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
   if (!mczNumber) return <div className="p-10 text-center text-slate-500">Master job not found.</div>;
   return (
     <div className="flex flex-col gap-4">

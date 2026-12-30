@@ -110,8 +110,10 @@ interface UpdateMasterJobCostRequest extends MasterJobCostUpdate {
 
 export const invoicingMasterJobCostUpdate = api(
   { expose: true, auth: true, method: "PATCH", path: "/invoicing/master-jobs/:masterJobId/costs/:costId" },
-  async ({ masterJobId, costId, ...input }: UpdateMasterJobCostRequest): Promise<MasterJobCostsView> =>
-    masterJobCostService.update(getAuthData()!.companyID, masterJobId, costId, input, getAuthData()!.userID),
+  async ({ masterJobId, costId, ...input }: UpdateMasterJobCostRequest): Promise<MasterJobCostsView> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return masterJobCostService.update(companyID, masterJobId, costId, input, userID, role);
+  },
 );
 
 interface PostMasterJobInvoiceRequest extends MasterJobInvoiceInput {
@@ -175,10 +177,13 @@ interface DeleteMasterJobCostRequest {
 
 export const invoicingMasterJobCostDelete = api(
   { expose: true, auth: true, method: "DELETE", path: "/invoicing/master-jobs/:masterJobId/costs/:costId" },
-  async ({ masterJobId, costId, splitMethod, excludedShipmentIds, ...was }: DeleteMasterJobCostRequest): Promise<MasterJobCostsView> =>
-    masterJobCostService.remove(getAuthData()!.companyID, masterJobId, costId, getAuthData()!.userID, {
+  async ({ masterJobId, costId, splitMethod, excludedShipmentIds, ...was }: DeleteMasterJobCostRequest): Promise<MasterJobCostsView> => {
+    const { companyID, userID, role } = getAuthData()!;
+    const shown = {
       ...was,
       ...(splitMethod === undefined ? {} : { splitMethod: splitMethod as MasterJobCostWas["splitMethod"] }),
       ...(excludedShipmentIds === undefined ? {} : { excludedShipmentIds: excludedShipmentIds.split(",").filter(Boolean) }),
-    }),
+    };
+    return masterJobCostService.remove(companyID, masterJobId, costId, userID, shown, role);
+  },
 );

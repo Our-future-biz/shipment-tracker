@@ -66,6 +66,13 @@ describe("the master job a delete is held to", () => {
     expect(afterOwnSaves("m4", "t1")).toBe("t4");
   });
 
+  // Checked on 30 Dec 2026: an ATD saved by the page moved its state too, and Delete was then refused as somebody else's change.
+  it("is moved on when only what the server works out differs beside what was sent", () => {
+    const mine = { ...shown, id: "m5", state: { stage: "booked" }, marks: [], nextDeadline: { key: "siClosing" } } as unknown as MasterJobItem;
+    noteOwnSave(mine, { actualDeparture: "2026-12-30" }, { ...mine, actualDeparture: "2026-12-30", state: { stage: "sailed" }, marks: [{ key: "nobody" }], nextDeadline: null, updatedAt: "t2" } as unknown as MasterJobItem);
+    expect(afterOwnSaves("m5", "t1")).toBe("t2");
+  });
+
   it("stays the one shown when the save's answer brings a colleague's change too", () => {
     const other = { ...shown, id: "m3" };
     noteOwnSave(other, { vessel: "TEST Sigma" }, { ...other, vessel: "TEST Sigma", pol: "DEHAM", updatedAt: "t2" });

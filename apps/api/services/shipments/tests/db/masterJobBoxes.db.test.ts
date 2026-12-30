@@ -39,8 +39,11 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { shipmentTaskTable } from "../../schemas/shipmentTask.schema";
 import { shipmentTrackingEventTable as events } from "../../schemas/shipmentTrackingEvent.schema";
+import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable } from "../../schemas/coLoadingSailingShipment.schema";
 import { masterJobService } from "../../services/masterJob.service";
 import { masterJobTrackedBoxesService as service } from "../../services/masterJobTrackedBoxes.service";
+import { shipmentService } from "../../services/shipment.service";
 import { trackingService } from "../../services/tracking.service";
 
 // A master job's containers on its Tracking tab against the shipments database (Council Outlay 17, step 5).
@@ -228,6 +231,98 @@ describe("struck on one shipment", () => {
     expect(await ticksOf(b.id)).not.toContain("imp_arrived_hub");
     expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
     expect((await service.get(mj.id, me, NOW)).boxes[0]!.milestones[2]).toMatchObject({ day: "2026-12-20", differs: [{ jobNumber: "CZLCL00000002", day: "" }] });
+  });
+});
+
+// Checked on 30 Dec 2026: what was struck came back with the next save, and what went with the container stayed behind.
+describe("a container's milestones follow the container, and only it", () => {
+  const editor = { userID: EVA, role: "manager" };
+  const set = (mjId: string, companyId: string, ...lines: ReturnType<typeof line>[]) => masterJobService.setContainers(mjId, companyId, lines, EVA, editor);
+
+  it("do not come back on a shipment they were struck on, nor a free time cleared there, when the containers are saved again", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    await service.setFreeTime(mj.id, me, { freeTimeDays: 7, freeTimeFrom: "discharge", lastFreeDayStated: "", boxes: [{ containerNumber: BOX, seen: { freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDayStated: "" } }] });
+    const [e] = await db.select().from(events).where(eq(events.shipmentId, b.id));
+    await trackingService.strike(b.id, e!.id, "it was not in it", me);
+    await db.update(containerTable).set({ freeTimeDays: null }).where(eq(containerTable.shipmentId, b.id));
+    await set(mj.id, companyId, { ...line(BOX, [a.id, b.id]), sealNumber: "S2" });
+    // Its number corrected changes nothing either.
+    await masterJobService.setContainers(mj.id, companyId, [{ ...line(OTHER, [a.id, b.id]), sealNumber: "S2" }], EVA, editor, undefined, [{ from: BOX, to: OTHER }]);
+    expect(await eventsOf(b.id)).toEqual([]);
+    expect(await ticksOf(b.id)).not.toContain("imp_arrived_hub");
+    expect(await freeTimeOf(b.id)).toEqual([[OTHER, null, null]]);
+    expect(await eventsOf(a.id)).toEqual([["hub_arrived", OTHER, "2026-12-20", "master_job"]]);
+  });
+
+  it("go off a shipment taken off the master job, with their ticks; what it said itself stays", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    await trackingService.record(b.id, me, { kind: "discharged", occurredOn: "2026-12-10" });
+    await record(mj, me, "discharged", "2026-12-10", "2026-12-10");
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    await masterJobService.unlinkShipment(mj.id, companyId, b.id, EVA);
+    expect(await eventsOf(b.id)).toEqual([["discharged", "", "2026-12-10", "user"]]);
+    expect(await ticksOf(b.id)).not.toContain("imp_arrived_hub");
+    expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+  });
+
+  it("go with a shipment to the other container: its tick is true only when that one arrived", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    await set(mj.id, companyId, line(BOX, [a.id]), line(OTHER, [b.id]));
+    expect([await eventsOf(b.id), await ticksOf(b.id)]).toEqual([[], []]);
+    // Two shipments that change places in one save: each container keeps its days.
+    await set(mj.id, companyId, line(BOX, [b.id]), line(OTHER, [a.id]));
+    expect([await eventsOf(a.id), await ticksOf(a.id)]).toEqual([[], []]);
+    expect(await eventsOf(b.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+    expect(await ticksOf(b.id)).toContain("imp_arrived_hub");
+  });
+
+  it("follow a container put in and taken out on the shipment's own page too", async () => {
+    const { companyId, mj, a, b, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    const late = await house(companyId, "CZFCL00000003", { loadType: "Full Load" });
+    await masterJobService.linkShipments(mj.id, companyId, [late.id], EVA, { editor });
+    const save = (containers: object[]) => shipmentService.update(late.id, companyId, { containers } as never, EVA, "manager");
+    await save([{ containerNumber: BOX, sealNumber: "", type: "40' HC" }]);
+    expect(await eventsOf(late.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+    expect(await ticksOf(late.id)).toContain("imp_arrived_hub");
+    await save([]);
+    expect([await eventsOf(late.id), await ticksOf(late.id)]).toEqual([[], []]);
+    expect([await eventsOf(a.id), await eventsOf(b.id)].map((e) => e.length)).toEqual([1, 1]);
+  });
+
+  it("reach a cancelled shipment that counts again", async () => {
+    const { companyId, mj, b, me } = await setUp();
+    await shipmentService.update(b.id, companyId, { status: CANCELLED_STATUS, cancelReason: "TEST" } as never, EVA, "manager");
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    expect(await eventsOf(b.id)).toEqual([]);
+    await shipmentService.update(b.id, companyId, { status: "Booked For Further Transport [IMP]" } as never, EVA, "manager");
+    expect(await eventsOf(b.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+  });
+
+  it("go off one marked Short-shipped, and onto it again once that is taken back", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    const [sailing] = await db.insert(coLoadingSailingTable).values({ companyId, serviceId: randomUUID(), vessel: "MSC ANNA", pol: "Shanghai", pod: "Hamburg", hub: "Hamburg", containerType: "40' HC", masterJobId: mj.id }).returning();
+    const [link] = await db.insert(coLoadingSailingShipmentTable).values({ companyId, sailingId: sailing!.id, shipmentId: b.id, loadState: "short_shipped" }).returning();
+    await masterJobService.takeBoxFactsBack(b.id, companyId, editor);
+    expect([await eventsOf(b.id), await ticksOf(b.id)]).toEqual([[], []]);
+    expect(await eventsOf(a.id)).toHaveLength(1);
+    await db.update(coLoadingSailingShipmentTable).set({ loadState: "loaded" }).where(eq(coLoadingSailingShipmentTable.id, link!.id));
+    await masterJobService.giveBoxFacts(b.id, companyId, editor);
+    expect(await eventsOf(b.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+    expect(await ticksOf(b.id)).toContain("imp_arrived_hub");
+  });
+});
+
+describe("the other master jobs on the same vessel", () => {
+  it("are found whatever the spaces and letters in its name", async () => {
+    const companyId = randomUUID();
+    const on = (vessel: string, voyage: string) => masterJobRepository.createWithMczNumber(companyId, "", { ...SEA, vessel, voyage });
+    const [one, two] = [await on("MSC  ANNA ", "445 W"), await on("msc anna", "445  w")];
+    await on("MSC ANNABELLA", "445 W");
+    expect((await masterJobRepository.onSameVessel(one, companyId)).map((m) => m.id)).toEqual([two.id]);
   });
 });
 

@@ -5,10 +5,12 @@ import { Button, Spin } from "antd";
 import { WarningOutlined } from "@ant-design/icons";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
+import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { SectionCard } from "@/components/SectionCard";
 import { WARNING_BANNER, WARNING_ICON, WARNING_TEXT } from "@/components/costFields";
 import { useMasterJobResult } from "@/hooks/useMasterJobMoney";
 import { apiErrorMessage } from "@/lib/api";
+import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { LEFT_OVER_WHY } from "@/lib/masterJobLeftOver";
@@ -27,8 +29,14 @@ const Profit = ({ value }: { value: number | null }) =>
 /** The sum, or null when one of them is not known. */
 const sumOf = (values: (number | null)[]): number | null => (values.includes(null) ? null : roundCents(values.reduce<number>((sum, v) => sum + (v ?? 0), 0)));
 
+interface MasterJobResultCardProps {
+  masterJobId: string;
+  /** The real costs come so far against their estimates (the Costs view's totalVsEstimate); null while none has both */
+  vsEstimate: interfaces.MasterJobVsEstimateItem | null;
+}
+
 /** What the master job earned (Council Outlay 17, M2): for managers, each shipment, then what no shipment carries. */
-export function MasterJobResultCard({ masterJobId }: { masterJobId: string }) {
+export function MasterJobResultCard({ masterJobId, vsEstimate }: MasterJobResultCardProps) {
   const { user } = useAuth();
   const manager = isDetailsManager(user?.role ?? "");
   const { data, error, isFetching, refetch } = useMasterJobResult(masterJobId, { enabled: manager });
@@ -54,6 +62,10 @@ export function MasterJobResultCard({ masterJobId }: { masterJobId: string }) {
             In CZK. Each shipment at its own ČNB rates, a real cost before its estimate; the costs on no shipment at today&apos;s rate. A cancelled shipment counts only what is invoiced
             and its real costs.
             {missing.length > 0 && ` No ČNB rate for ${missing.join(", ")}: the shipments with it have no figures.`}
+          </p>
+          <p className="m-0 px-4 pb-2 text-[13px] text-slate-700">
+            Real costs against their estimates:{" "}
+            {vsEstimate ? <ProfitVsEstimate delta={vsEstimate.delta} currency={vsEstimate.currency} /> : "no cost has both yet"}
           </p>
           <div className="overflow-x-auto print:overflow-visible">
             <table className="w-full min-w-[720px] border-separate border-spacing-0">

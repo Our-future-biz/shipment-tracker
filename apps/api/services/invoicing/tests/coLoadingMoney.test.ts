@@ -145,6 +145,8 @@ describe("a master job's cost passed on to the shipment (Owl Council 2, F2)", ()
     const ownCost = buy("customs_clearance", "60", { id: "b2" });
     const m = coLoadingMoney([share, thc, ownCost], [sell("650", { sourceBuyId: "b1" }), sell("110", { sourceBuyId: "b3" }), sell("90", { sourceBuyId: "b2" })], RATES, new Set());
     expect(m).toMatchObject({ sellingCzk: (650 + 110 + 90) * 25, passedOnCzk: 0, passedOnCostCzk: 0, otherCzk: 1500, sellingLines: 3 });
+    // Charged on by the split, it is the same selling (checked 30 Dec 2026): the box costs hold its cost already.
+    expect(coLoadingMoney([thc], [sell("80", { sourceMasterJobRef: "mj-line-3" })], RATES, new Set())).toMatchObject({ sellingCzk: 2000, passedOnCzk: 0, sellingLines: 1 });
     // Left at cost, the copies earn the house nothing over its box share - they are not a loss either.
     expect(coLoadingMoney([share], [sell("500", { sourceBuyId: "b1" })], RATES, new Set())).toMatchObject({ sellingCzk: 12500, sellingLines: 1 });
   });

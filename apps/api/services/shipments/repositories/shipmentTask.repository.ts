@@ -22,14 +22,14 @@ class ShipmentTaskRepository extends TenantRepository<typeof shipmentTaskTable> 
   }
 
   /** Which of these shipments have the task ticked. */
-  async tickedAmong(shipmentIds: readonly string[], companyId: string, taskKey: string, tx?: Tx): Promise<Set<string>> {
-    if (shipmentIds.length === 0) return new Set();
+  async tickedAmong(shipmentIds: readonly string[], companyId: string, taskKey: string, tx?: Tx): Promise<Map<string, Date | null>> {
+    if (shipmentIds.length === 0) return new Map();
     const t = shipmentTaskTable;
     const rows = await (tx ?? this.db)
-      .select({ id: t.shipmentId })
+      .select({ id: t.shipmentId, at: t.completedAt })
       .from(t)
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), eq(t.taskKey, taskKey), eq(t.completed, true), isNull(t.deletedAt)));
-    return new Set(rows.map((r) => r.id));
+    return new Map(rows.map((r) => [r.id, r.at]));
   }
 
   // One statement, so two clicks at once can't create the task twice. A completed task
@@ -41,9 +41,9 @@ class ShipmentTaskRepository extends TenantRepository<typeof shipmentTaskTable> 
     completed: boolean,
     completedById?: string,
     tx?: Tx,
+    now = new Date(),
   ): Promise<ShipmentTaskRecord> {
     const database = tx ?? this.db;
-    const now = new Date();
     const values = {
       completed,
       completedAt: completed ? now : null,

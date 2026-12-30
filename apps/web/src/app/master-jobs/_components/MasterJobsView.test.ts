@@ -48,6 +48,22 @@ describe("the steps of the page", () => {
     expect(view).toContain("if (stillOn(id)) pastMarker(() => replaceQuery(pathname, listParamsOf(window.location.search)));");
   });
 
+  // Checked on 30 Dec 2026: offered to everybody, and refused by the server only after the window was filled in.
+  it("close New schedule, with the reason, to one who may not change every shipment that sails", () => {
+    expect(view).toContain('syncedLock("vessel", detail.shipments.filter((s) => !canChangeShipmentDetails(user, s)))');
+    expect(view).toMatch(/disabled=\{!!scheduleLock\} title=\{scheduleLock \|\|/);
+  });
+
+  it("say that a deleted master job's history could not be read, with Retry, not that there was none", () => {
+    expect(read("MasterJobHistoryTab.tsx")).toMatch(/if \(!mczNumber && history\.isError && !history\.notFound\)[\s\S]*?Retry[\s\S]*?if \(!mczNumber\) return .*Master job not found\./);
+  });
+
+  it("say how each of two filings marked at once went", () => {
+    const card = read("CarrierFilingsCard.tsx");
+    expect(card).toContain("await mark.mutateAsync({ filing: f.filing, markId });");
+    expect(card).not.toMatch(/mark\.mutate\(|mark\.variables/);
+  });
+
   it("print neither the way back, Delete nor the tabs (MJ31-3807)", () => {
     expect(view).toContain("flex-wrap min-h-8 print:hidden");
     expect(view).toMatch(/aria-label="Master job sections" className="[^"]*print:hidden"/);

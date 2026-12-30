@@ -8,7 +8,7 @@ import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
 import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
-import { buildJobProfit, buildMasterCosts, type MonthAverages, type ReportMasterJob, type ReportShipment } from "../lib/jobProfitReport";
+import { buildJobProfit, buildMasterCosts, inReport, type MonthAverages, type ReportMasterJob, type ReportShipment } from "../lib/jobProfitReport";
 import type { JobProfitReport, MonthSummary } from "../interfaces/interfaces";
 import { moneyOfMasterJobs } from "./masterJobCostStates.service";
 
@@ -59,9 +59,9 @@ async function monthAverages(from: string, to: string): Promise<{ map: MonthAver
   return { map, final };
 }
 
-/** The company's master jobs with what no shipment carries of their costs. */
-async function masterCosts(companyId: string): Promise<ReportMasterJob[]> {
-  const money = await moneyOfMasterJobs(companyId, await masterJobCostRepository.masterJobsWithCosts(companyId));
+/** The company's master jobs of the report's months with what no shipment carries of their costs. */
+async function masterCosts(companyId: string, from: string, to: string): Promise<ReportMasterJob[]> {
+  const money = await moneyOfMasterJobs(companyId, await masterJobCostRepository.masterJobsWithCosts(companyId), (m) => inReport(m, from, to));
   return money.map(({ masterJob, leftOver }) => ({ ...masterJob, leftOver }));
 }
 
@@ -86,7 +86,7 @@ class JobProfitReportService {
       invoiceRepository.documentedSellingRows(ids, companyId),
       monthAverages(from, to),
       // Whose costs they are is nobody's of Sales: only a report of every job has them.
-      scope === "own" ? [] : masterCosts(companyId),
+      scope === "own" ? [] : masterCosts(companyId, from, to),
     ]);
 
     const { rows, undated } = buildJobProfit(ships, buys, sells, documented, avg.map, from, to);

@@ -46,8 +46,9 @@ describe("a quote's estimate the master job has brought at its real cost", () =>
     const companyId = randomUUID();
     const shares: Partial<typeof c.$inferInsert>[] = [
       { realAmount: "914.00" }, { realAmount: "0.00" }, { estAmount: "900.00" }, { realAmount: "914.00", category: "customs" }, { realAmount: "914.00", deletedAt: new Date() }, { realAmount: "914.00", category: "" },
+      { realAmount: "-50.00" }, { realAmount: "914.00", category: "other", description: "Seal Fee " },
     ];
-    const lines: Partial<typeof c.$inferInsert>[] = [quote, { ...quote, realAmount: "790.00" }, { ...quote, category: "" }, { estAmount: "60.00" }, { ...quote, category: "customs" }];
+    const lines: Partial<typeof c.$inferInsert>[] = [quote, { ...quote, realAmount: "790.00" }, { ...quote, category: "" }, { estAmount: "60.00" }, { ...quote, category: "customs" }, { ...quote, category: "other", description: "seal fee" }, { ...quote, category: "other", description: "Fumigation" }];
     for (const s of shares) {
       const job = randomUUID();
       await cost(companyId, job, { ...s, sourceMasterJobRef: REF() });

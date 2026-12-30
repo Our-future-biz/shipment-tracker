@@ -2957,6 +2957,7 @@ describe("the Master Jobs on the cockpit", () => {
     handledBy: "jan@firma.cz",
     holidayCover: "",
     marks: 0,
+    leftBehind: new Set(),
     ...over,
   });
   const rowOf = (masterJobs: OpsMasterJob[] | null) => cockpit([job({ masterJobId: "mj-1", closingDate: "2026-11-19" })], { masterJobs }).urgent.rows[0]!;
@@ -2965,6 +2966,10 @@ describe("the Master Jobs on the cockpit", () => {
     expect(rowOf([master()]).masterJob).toEqual({ id: "mj-1", number: "MCZCONSOL00000001", vessel: "MSC ANNA 512W" });
     expect(rowOf([master({ voyage: " " })]).masterJob?.vessel).toBe("");
     expect(rowOf([master({ freightMode: "Air Freight", vessel: "LH", voyage: "8401" })]).masterJob?.vessel).toBe("");
+    // Left behind (Short-shipped), it is not on that vessel.
+    const [left, other] = [job({ masterJobId: "mj-1", closingDate: "2026-11-19" }), job({ masterJobId: "mj-1", closingDate: "2026-11-19" })];
+    const rows = cockpit([left, other], { masterJobs: [master({ leftBehind: new Set([left.id]) })] }).urgent.rows;
+    expect(new Map(rows.map((r) => [r.id, r.masterJob?.id]))).toEqual(new Map([[left.id, undefined], [other.id, "mj-1"]]));
     // One that is Done, or none that could be read: the row is as it was.
     expect(rowOf([])).not.toHaveProperty("masterJob");
     expect(rowOf(null)).not.toHaveProperty("masterJob");

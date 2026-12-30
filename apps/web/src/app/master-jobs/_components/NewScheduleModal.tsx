@@ -8,6 +8,7 @@ import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { useMasterJobsOnVessel, useSaveSchedule } from "@/hooks/useMasterJobTelling";
 import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
+import { answerLost } from "@/lib/masterJobLink";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { masterJobFieldLabel } from "../_lib/fieldLabels";
@@ -29,11 +30,14 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
   const names = masterJobNamesOf(masterJob);
   const label = (key: ScheduleKey) => masterJobFieldLabel(key, names);
   const saveSchedule = useSaveSchedule();
-  const { data: others = [], isError: othersFailed } = useMasterJobsOnVessel(masterJob.id);
+  const { data: onVessel = [], isError: othersFailed } = useMasterJobsOnVessel(masterJob.id);
+  // As they were when it was sent: once the new vessel may be saved here, those still on the old one are no longer read.
+  const [sentWith, setSentWith] = useState<typeof onVessel | null>(null);
   // As it was when the window opened; once a save is refused as changed meanwhile, as it is now.
   const [opened] = useState(() => scheduleOf(masterJob));
   const [refused, setRefused] = useState(false);
   const shown = refused ? scheduleOf(masterJob) : opened;
+  const others = sentWith ?? onVessel;
   const [edits, setEdits] = useState<Partial<Schedule>>({});
   const form: Schedule = { ...shown, ...edits };
   const changes = scheduleChanges(shown, edits);
@@ -64,6 +68,7 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
     if (sending.current || why) return;
     sending.current = true;
     setSaving(true);
+    setSentWith(others);
     setError(null);
     ask.stay();
     try {
@@ -89,6 +94,7 @@ export function NewScheduleModal({ masterJob, onClose, onSaved }: NewScheduleMod
       else onSaved();
     } catch (err) {
       setError(apiErrorMessage(err));
+      if (!answerLost(err)) setSentWith(null);
       if (isAPIError(err) && err.code === ErrCode.Aborted) setRefused(true);
     } finally {
       sending.current = false;

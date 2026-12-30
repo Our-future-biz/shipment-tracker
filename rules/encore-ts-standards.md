@@ -136,8 +136,8 @@ also check that every `encore.service.ts` registers its guard.
 
 The actor is read in the controller and passed down explicitly: `companyId`, `role` and `userId`,
 or the `Actor` from `lib/rbac`. Services and repositories do not call `getAuthData()`. Five service
-files still do (`invoicing/services/invoiceDocument.service.ts`, `invoicing/services/sellingStatusFollow.ts`,
-`shipments/services/shipment.service.ts`, `warehouse/services/offline.ts` and
+files still do (`invoicing/services/costHistory.service.ts`, `invoicing/services/invoiceDocument.service.ts`,
+`invoicing/services/sellingStatusFollow.ts`, `warehouse/services/offline.ts` and
 `warehouse/services/shipmentReader.ts`).
 
 Queries live in repositories. A few services (some of the warehouse gate services and

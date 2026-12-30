@@ -165,7 +165,7 @@ beforeEach(() => {
   dismissals.cutoffDismissalsOf.mockResolvedValue(new Map());
   auditLine.managersAuditLine.mockResolvedValue(NO_AUDIT);
   handover.handoverFacts.mockResolvedValue(QUIET_HANDOVER);
-  masterJobs.masterJobsForManagers.mockResolvedValue([]);
+  masterJobs.masterJobsForManagers.mockResolvedValue({ masterJobs: [], capped: false });
 });
 
 describe("Shipments → Managers' reads", () => {
@@ -174,6 +174,8 @@ describe("Shipments → Managers' reads", () => {
     const c = await managersCockpitService.cockpit(COMPANY, EVERYONE);
     expect(c.tiles).toMatchObject({ active: 0, masterJobsToLook: null });
     expect(c.notKnown).toEqual([NOT_KNOWN.masterJobs]);
+    masterJobs.masterJobsForManagers.mockResolvedValue({ masterJobs: [], capped: true });
+    expect((await managersCockpitService.cockpit(COMPANY, EVERYONE, NOW)).notKnown).toEqual([NOT_KNOWN.masterJobsCapped]);
   });
 
   it("asks for one job more than it counts, and says capped only when there was one", async () => {

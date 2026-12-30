@@ -28852,6 +28852,11 @@ export namespace interfaces {
 
         split: MasterJobSplitStanding
         /**
+         * Processing the split puts nothing more right, but its shipments' parts don't come to the costs (leftOver nobody, over, deleted)
+         */
+        notShared: boolean
+
+        /**
          * Its shipments, the cancelled ones not counted, and how many of them are billed (an issued invoice not credited)
          */
         shipments: number
@@ -29158,6 +29163,10 @@ export namespace interfaces {
         inSplit: boolean
 
         excludedShipmentIds: string[]
+        /**
+         * The one container it is the cost of: only the shipments in it get a part; "" for the whole master job
+         */
+        containerNumber: string
     }
 
     /**
@@ -29166,7 +29175,7 @@ export namespace interfaces {
     export interface MasterJobInvoicePart {
         shipmentId: string
         /**
-         * Its part, a billed one's as it carries it; null for none
+         * Its part, a billed one's as it carries it or has it by its quote's estimate; null for none
          */
         amount: string | null
 

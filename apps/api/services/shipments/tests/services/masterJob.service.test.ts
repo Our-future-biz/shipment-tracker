@@ -10,7 +10,7 @@ vi.mock("~encore/clients", () => ({
   warehouse: { _internalContainersOfMasterJobs: vi.fn() },
 }));
 // The line asking to process the split again goes into the leaving house's chat.
-vi.mock("../../services/masterJobTrackedBoxes.service", () => ({ masterJobTrackedBoxesService: { shareInTurn: vi.fn() } }));
+vi.mock("../../services/masterJobBoxFollow", () => ({ followBoxesInTurn: vi.fn(), numbersByHouse: () => new Map() }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));

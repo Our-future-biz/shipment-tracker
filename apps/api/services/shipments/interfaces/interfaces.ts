@@ -496,7 +496,7 @@ export interface PlannedContainer {
   containerNumber: string;
   type: string;
   /** The shipments that are to go in it */
-  shipmentIds: string[];
+  shipmentIds: string[] & MaxLen<500>;
   emptyPickup: string | null;
   loadingDay: string | null;
   gateIn: string | null;
@@ -509,7 +509,7 @@ export interface PlannedContainer {
 export interface PlannedContainerInput {
   id?: string;
   type: string;
-  shipmentIds: string[];
+  shipmentIds: string[] & MaxLen<500>;
   emptyPickup: string | null;
   loadingDay: string | null;
   gateIn: string | null;

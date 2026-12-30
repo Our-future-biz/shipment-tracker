@@ -19,7 +19,9 @@ const costs = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), createAfter: v
 const told = vi.hoisted(() => vi.fn());
 vi.mock("../../services/costHistory.service", () => ({ tellMasterJobCostHistory: told }));
 vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: costs }));
-const lines = vi.hoisted(() => ({ quotePricedAmong: vi.fn() }));
+const lines = vi.hoisted(() => ({ quoteStandingOf: vi.fn() }));
+/** The shipments priced from a quote, no charge of theirs brought by a share yet. */
+const pricedFromQuote = (...ids: string[]) => lines.quoteStandingOf.mockResolvedValue({ priced: new Set(ids), estimates: [], brought: new Set() });
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: lines }));
 const trucking = vi.hoisted(() => ({ keptBuyingCodes: vi.fn() }));
 vi.mock("../../repositories/truckingLines.repository", () => ({ truckingLinesRepository: trucking }));
@@ -83,7 +85,7 @@ beforeEach(() => {
   });
   costs.splitState.mockResolvedValue({ written: 0, inSync: false });
   costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set() });
-  lines.quotePricedAmong.mockResolvedValue(new Set());
+  pricedFromQuote();
   trucking.keptBuyingCodes.mockResolvedValue(new Set());
   ratesOn.mockResolvedValue({ rates: [{ currency: "EUR", rate: 25 }] });
   vi.mocked(supplierInvoiceRepository.paidDays).mockResolvedValue(new Map());
@@ -104,14 +106,22 @@ describe("processing a master job's split", () => {
   });
 
   it("gives a shipment priced from a quote the real part only, and nothing of a line that has only an estimate", async () => {
-    lines.quotePricedAmong.mockResolvedValue(new Set(["s2"]));
-    costs.list.mockResolvedValue([line(), line({ id: "estimate-only", realAmount: null, sortOrder: 1 })]);
+    pricedFromQuote("s2");
+    costs.list.mockResolvedValue([line(), line({ id: "estimate-only", category: "seal_fee", realAmount: null, sortOrder: 1 })]);
     await masterJobCostService.process(COMPANY, MASTER);
     expect(written.map((r) => [r.shipmentId, r.sourceMasterJobRef?.endsWith(LINE) ? "line" : "estimate-only", r.estAmount, r.realAmount])).toEqual([
       ["s1", "line", "200.00", "220.00"],
       ["s2", "line", null, "110.00"],
       ["s1", "estimate-only", "200.00", null],
     ]);
+  });
+
+  // The quote's estimate no longer counts once a part of its charge is real, so the rest of the charge is the master job's.
+  it("gives it the lines of a charge still estimated too, once one of them has its real cost", async () => {
+    pricedFromQuote("s2");
+    costs.list.mockResolvedValue([line(), line({ id: "second-box", realAmount: null, sortOrder: 1 })]);
+    await masterJobCostService.process(COMPANY, MASTER);
+    expect(written.filter((r) => r.shipmentId === "s2").map((r) => [r.estAmount, r.realAmount])).toEqual([[null, "110.00"], ["100.00", null]]);
   });
 
   it("leaves out the share of a shipment whose cost of that code Trucking keeps (the haulier's cost would count twice)", async () => {
@@ -234,7 +244,7 @@ describe("a billed shipment still on the master job (W2)", () => {
   it("doesn't pass its quote's estimate on to the others by being billed", async () => {
     costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set(["s1"]) });
     costs.list.mockResolvedValue([line({ realAmount: null })]);
-    lines.quotePricedAmong.mockResolvedValue(new Set(["s1"]));
+    pricedFromQuote("s1");
     await masterJobCostService.process(COMPANY, MASTER);
     expect(written.map((r) => [r.shipmentId, r.estAmount])).toEqual([["s2", "100.00"], ["s3", "100.00"]]);
   });
@@ -826,7 +836,7 @@ describe("choosing which of the costs go through the split", () => {
   });
 
   it("names a shipment priced from a quote only while the estimate counts (fault 136)", async () => {
-    lines.quotePricedAmong.mockResolvedValue(new Set(["s1"]));
+    pricedFromQuote("s1");
     costs.list.mockResolvedValue([line({ realAmount: null })]);
     expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([{ lineId: LINE, shipmentId: "s1", by: "quote" }]);
     costs.list.mockResolvedValue([line()]);
@@ -834,7 +844,7 @@ describe("choosing which of the costs go through the split", () => {
   });
 
   it("names a billed shipment too that has the cost from elsewhere, not one that carries its part (fault 48)", async () => {
-    lines.quotePricedAmong.mockResolvedValue(new Set(["s1", "s2"]));
+    pricedFromQuote("s1", "s2");
     costs.list.mockResolvedValue([line({ realAmount: null })]);
     costs.billedStanding.mockResolvedValue({ carried: [], billed: new Set(["s1"]) });
     expect((await masterJobCostService.view(COMPANY, MASTER)).split.elsewhere).toEqual([{ lineId: LINE, shipmentId: "s1", by: "quote" }, { lineId: LINE, shipmentId: "s2", by: "quote" }]);

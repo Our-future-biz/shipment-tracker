@@ -9,7 +9,8 @@ import { trackingBellRepository } from "../repositories/trackingBell.repository"
 import { shipmentService } from "./shipment.service";
 
 const DAY_MS = 86_400_000;
-const LIMIT = 200;
+/** Read before a master job's shipments are made one line: one new ETA of a large one must not push out everything else. */
+const LIMIT = 2000;
 const SHOWN = 100;
 
 class TrackingBellService {

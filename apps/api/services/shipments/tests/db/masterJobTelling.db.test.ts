@@ -214,4 +214,22 @@ describe("the bell", () => {
     await trackingBellService.markManyRead([a.id, b.id], companyId, EVA);
     expect((await moved())[0]!.unread).toBe(false);
   });
+
+  // Checked on 30 Dec 2026: one new ETA of a master job with 200 shipments pushed every older notice out of the bell.
+  it("keeps what is older than one new ETA of a large master job", async () => {
+    const mine = { personInCharge: "eva@test.cz" };
+    const { companyId, mj } = await setUp();
+    const older = await house(companyId, "CZLCL00000900", mine);
+    const many = await db
+      .insert(shipmentTable)
+      .values(Array.from({ length: 205 }, (_, i) => ({ companyId, jobNumber: `CZLCL0000${1000 + i}`, customer: "Alfa", ...SEA, ...mine, masterJobId: mj.id })))
+      .returning({ id: shipmentTable.id });
+    const move = { companyId, userId: randomUUID(), field: "estimatedArrival", oldValue: "2027-01-02", newValue: "2027-01-06" };
+    await db.insert(shipmentAuditTable).values([{ ...move, shipmentId: older.id, changedAt: new Date(Date.now() - 3_600_000) }, ...many.map((s) => ({ ...move, shipmentId: s.id, changedAt: new Date() }))]);
+    const moved = (await trackingBellService.notices(companyId, EVA)).filter((n) => n.title === "ETA moved");
+    expect(moved.map((n) => [n.jobNumber, n.text])).toEqual([
+      [mj.mczNumber, "02.01.2027 → 06.01.2027 · 205 shipments"],
+      ["CZLCL00000900", "02.01.2027 → 06.01.2027"],
+    ]);
+  });
 });

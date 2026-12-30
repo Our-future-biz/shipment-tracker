@@ -45,6 +45,26 @@ describe("what of a master job's costs no shipment carries (Council Outlay 17, M
     expect(leftOverOf([line({ realAmount: "300.00" })], houses, now([], [], quoted))).toMatchObject([{ amount: "300.00" }]);
   });
 
+  it("is what a real cost comes to over the quotes' estimates that still count (checked 30 Dec 2026)", () => {
+    const byQuote = ["a", "b"].map((id) => share(id, { est: "150.00" }));
+    const quoted = (_: string) => ({ est: true, real: false });
+    const of = (realAmount: string, billed: string[]) => leftOverOf([line({ realAmount })], houses, { ...now([], billed, quoted), quoted: byQuote });
+    for (const billed of [[], ["a", "b"]]) expect(of("300.00", billed)).toEqual([]);
+    expect(of("340.00", ["a", "b"])).toMatchObject([{ amount: "40.00", why: "nobody" }]);
+    expect(of("340.00", ["a"])).toMatchObject([{ amount: "40.00", why: "not_processed" }]);
+    expect(of("250.00", ["a", "b"])).toMatchObject([{ amount: "-50.00", why: "over" }]);
+  });
+
+  it("is the estimated part of a cancelled shipment: no figure counts it there", () => {
+    const [a, b] = houses as [SplitHouse, SplitHouse];
+    const one = [{ ...a, freightTon: 1 }, { ...b, cancelled: true }];
+    const parts = [share("a", { est: "150.00" }), share("b", { est: "150.00" })];
+    expect(leftOverOf([line()], one, now(parts))).toMatchObject([{ amount: "150.00", estimate: true, why: "not_processed" }]);
+    expect(leftOverOf([line({ realAmount: "300.00" })], one, now(parts, ["a", "b"]))).toMatchObject([{ amount: "150.00", estimate: false, why: "nobody" }]);
+    // Billed with its real cost, it counts there.
+    expect(leftOverOf([line({ realAmount: "300.00" })], one, now(parts.map((p) => ({ ...p, real: "150.00" })), ["a", "b"]))).toEqual([]);
+  });
+
   it("is what a shipment still carries of a deleted line, taken off", () => {
     expect(leftOverOf([], houses, now(full))).toEqual([{ lineId: "l", category: "", description: "", amount: "-300.00", currency: "EUR", estimate: true, why: "deleted" }]);
   });
@@ -60,7 +80,9 @@ describe("what of a master job's costs no shipment carries (Council Outlay 17, M
 });
 
 describe("how far a master job's costs are (Council Outlay 17, M1)", () => {
-  const state = (lines: ReturnType<typeof line>[], billed: string[] = []) => costStateOf("m", lines, "processed", [...houses, { shipmentId: "x", jobNumber: "CZ3", freightTon: 1, cancelled: true }], new Set(billed));
+  type Left = Parameters<typeof costStateOf>[5];
+  const state = (lines: ReturnType<typeof line>[], billed: string[] = [], left: Left = [], of: SplitHouse[] = houses) =>
+    costStateOf("m", lines, "processed", [...of, { shipmentId: "x", jobNumber: "CZ3", freightTon: 1, cancelled: true }], new Set(billed), left);
 
   it("counts an invoice as in with its number and its real cost, and no line with nothing filled in", () => {
     const lines = [line({ realAmount: "300.00", invoiceNumber: "MSC-1" }), line({ realAmount: "300.00" }), line({ invoiceNumber: "MSC-2" }), line({ estAmount: null }), line({ estAmount: "0" })];
@@ -69,5 +91,12 @@ describe("how far a master job's costs are (Council Outlay 17, M1)", () => {
 
   it("counts the billed among the shipments not cancelled", () => {
     expect(state([], ["a", "x"])).toMatchObject({ shipments: 2, billed: 1, costs: 0, invoicesMissing: 0 });
+  });
+
+  it("says when a part of a cost is on no shipment though the split is processed; not one only waiting for the split, or for shipments", () => {
+    for (const why of ["nobody", "over", "deleted"] as const) expect(state([], [], [{ why, estimate: false }]).notShared, why).toBe(true);
+    for (const why of ["not_in_split", "not_processed"] as const) expect(state([], [], [{ why, estimate: false }]).notShared, why).toBe(false);
+    expect(state([], [], [{ why: "nobody", estimate: true }], []).notShared).toBe(false);
+    expect(state([], [], [{ why: "nobody", estimate: false }], []).notShared).toBe(true);
   });
 });

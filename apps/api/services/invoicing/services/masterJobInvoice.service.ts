@@ -4,7 +4,7 @@ import { toChargeCode } from "../../../lib/chargeCodes";
 import { isUuid } from "../../../lib/uuid";
 import { toDecimal } from "../lib/amounts";
 import { linesForInvoice, placeForInvoice } from "../lib/masterJobInvoice";
-import { chargedOnByDefault, lineTotalCents, type SplitHouse } from "../lib/masterJobSplit";
+import { carriedOff, chargedOnByDefault, lineTotalCents, type SplitHouse } from "../lib/masterJobSplit";
 import { bookedWhere, lineAmount, sameInvoiceLines } from "../lib/supplierInvoices";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
@@ -39,6 +39,7 @@ const toLine = (l: MasterJobCostRecord): MasterJobInvoiceLine => ({
   splitMethod: l.splitMethod,
   inSplit: l.inSplit,
   excludedShipmentIds: l.excludedShipmentIds,
+  containerNumber: l.containerNumber,
 });
 
 /** A new line of the master job, before the invoice's values are on it. */
@@ -67,14 +68,19 @@ const blankLine = (companyId: string, masterJobId: string): Partial<MasterJobCos
   supplierInvoiceId: null,
 });
 
-/** What each shipment gets of the line once the split is processed, as the split works it out. */
-async function partsOf(companyId: string, masterJobId: string, line: MasterJobCostRecord, houses: SplitHouse[]): Promise<MasterJobInvoicePart[]> {
-  const split = await splitOf(companyId, masterJobId, [line], houses);
+/** What each shipment gets of the line once the split is processed, as the split works it out beside the master job's other `lines`. */
+async function partsOf(companyId: string, masterJobId: string, line: MasterJobCostRecord, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<MasterJobInvoicePart[]> {
+  const split = await splitOf(companyId, masterJobId, [...lines.filter((l) => l.id !== line.id), line], houses);
+  const kept = [...split.carried, ...split.quoted].filter((c) => c.lineId === line.id);
+  const keptBy = (shipmentId: string) => {
+    const own = kept.filter((c) => c.shipmentId === shipmentId);
+    return own.length ? (own.reduce((cents, c) => cents + carriedOff(line, c), 0) / 100).toFixed(2) : null;
+  };
   const codes = sameCostCodes(line.category);
   return Promise.all(
     houses.map(async ({ shipmentId }) => {
       const billed = split.billed.includes(shipmentId);
-      const amount = (billed ? split.carried : split.shares).find((s) => s.shipmentId === shipmentId && s.lineId === line.id)?.real ?? null;
+      const amount = billed ? keptBy(shipmentId) : (split.shares.find((s) => s.shipmentId === shipmentId && s.lineId === line.id)?.real ?? null);
       const rows = amount === null ? [] : (await Promise.all(codes.map((code) => invoiceCostRepository.realCostsOfCategory(shipmentId, companyId, code)))).flat();
       return {
         shipmentId,
@@ -116,10 +122,11 @@ class MasterJobInvoiceService {
     const { houses } = await splitHousesOf(masterJobId);
     const values: Partial<NewMasterJobCostRecord> = {
       ...changesOf({ realQty: "", realAmount: total, realCurrency: input.currency, invoiceNumber, received: true, splitMethod: input.splitMethod, ...(vendor ? { vendor } : {}), ...(supplierCustomerId ? { supplierCustomerId } : {}) }),
-      excludedShipmentIds: excludedAmong(input.excludedShipmentIds ?? [], houses, input.splitMethod),
     };
+    // Of a line of one container, at least one of its own shipments stays in the split.
+    const valuesOnto = (line: MasterJobCostRecord | null) => ({ ...values, excludedShipmentIds: excludedAmong(input.excludedShipmentIds ?? [], houses, input.splitMethod, line?.containerNumber) });
     assertLineTotals(values, values);
-    const fresh = { ...values, category: code, chargeOn: chargedOnByDefault(code) };
+    const fresh = () => ({ ...valuesOnto(null), category: code, chargeOn: chargedOnByDefault(code) });
 
     // The same supplier's invoice of the number booked already: on this master job under the charge, or anywhere else.
     const booked = async () => {
@@ -132,18 +139,19 @@ class MasterJobInvoiceService {
     };
 
     if (input.dryRun) {
-      const free = linesForInvoice(await masterJobCostRepository.list(companyId, masterJobId), code, invoiceNumber);
+      const lines = await masterJobCostRepository.list(companyId, masterJobId);
+      const free = linesForInvoice(lines, code, invoiceNumber);
       const place = placeForInvoice(free, input.ontoLineId);
       const line = "line" in place ? place.line : null;
       const { here, elsewhere } = await booked();
-      const as = { ...(line ?? blankLine(companyId, masterJobId)), ...(line ? values : fresh) } as MasterJobCostRecord;
+      const as = { ...(line ?? blankLine(companyId, masterJobId)), ...(line ? valuesOnto(line) : fresh()) } as MasterJobCostRecord;
       return {
         lines: free.map(toLine),
         ontoLineId: line?.id ?? null,
         choose: !("line" in place),
         repeated: here.length > 0,
         bookedElsewhere: elsewhere.length > 0,
-        parts: await partsOf(companyId, masterJobId, as, houses),
+        parts: await partsOf(companyId, masterJobId, as, lines, houses),
         supplierInvoiceId: null,
       };
     }
@@ -158,7 +166,7 @@ class MasterJobInvoiceService {
       if ("ask" in place) throw APIError.failedPrecondition("A real cost of this charge has no invoice number on the master job: say whether this invoice is that cost, or a new line");
       if ("gone" in place) throw APIError.aborted("The line chosen was changed meanwhile by someone else: choose again where the invoice goes");
       onto = place.line;
-      const write = onto ? { ...values, ...unlinkOnVendorChange(onto, values) } : fresh;
+      const write = onto ? { ...valuesOnto(onto), ...unlinkOnVendorChange(onto, values) } : fresh();
       // As a line added or split another way by hand (masterJobCostService): Trucking's own cost would count beside it.
       if (!onto || onto.splitMethod !== values.splitMethod) await assertNotKeptByTruckingFor(companyId, houses, { ...(onto ?? {}), ...write } as MasterJobCostRecord);
       return {
@@ -191,7 +199,7 @@ class MasterJobInvoiceService {
       choose: false,
       repeated: false,
       bookedElsewhere: false,
-      parts: await partsOf(companyId, masterJobId, row ?? written, houses),
+      parts: await partsOf(companyId, masterJobId, row ?? written, await masterJobCostRepository.list(companyId, masterJobId), houses),
       supplierInvoiceId,
     };
   }

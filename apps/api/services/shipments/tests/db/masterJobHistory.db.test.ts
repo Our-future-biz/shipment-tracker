@@ -53,6 +53,26 @@ describe("a master job's history", () => {
     expect((await handOverService.handOver({ ...actor, companyID: randomUUID() }, asked)).masterJobsSkipped).toMatchObject([{ mczNumber: "", why: "Master job not found" }]);
   });
 
+  it("has the containers of a Full Load changed on a shipment's own page, and one line for a shipment deleted twice at once", async () => {
+    const companyId = randomUUID();
+    const mj = await masterJobRepository.createWithMczNumber(companyId, "", { loadType: "Full Load" }, undefined, USER);
+    const [s] = await db.insert(shipmentTable).values({ companyId, jobNumber: "CZFCL00000001", loadType: "Full Load", masterJobId: mj.id }).returning();
+    const save = (containers: object[]) => shipmentService.update(s!.id, companyId, { containers } as never, USER, "manager");
+    const box = { containerNumber: "MSKU1234565", sealNumber: "S1", type: "40' HC" };
+    await save([box]);
+    await save([box]);
+    await save([{ ...box, sealNumber: "S2" }]);
+    await save([]);
+    const gone = await Promise.allSettled([shipmentService.softDelete(s!.id, companyId, USER, "manager"), shipmentService.softDelete(s!.id, companyId, USER, "manager")]);
+    expect(gone.map((g) => g.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await linesOf(mj.id, companyId)).slice(0, -1)).toEqual([
+      ["shipmentDeleted", "CZFCL00000001", null, null],
+      ["container", "MSKU1234565", "40' HC · seal S2 · CZFCL00000001", null],
+      ["container", "MSKU1234565", "40' HC · seal S1 · CZFCL00000001", "40' HC · seal S2 · CZFCL00000001"],
+      ["container", "MSKU1234565", null, "40' HC · seal S1 · CZFCL00000001"],
+    ]);
+  });
+
   it("has its creation, a save, its shipments and containers, and its deletion", async () => {
     const companyId = randomUUID();
     const mj = await masterJobRepository.createWithMczNumber(companyId, "eva@test.cz", {}, undefined, USER);

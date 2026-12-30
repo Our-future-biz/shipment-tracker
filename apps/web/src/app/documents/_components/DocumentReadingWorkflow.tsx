@@ -55,6 +55,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { BTN, BTN_PRIMARY, CARD, CARD_BAR, CARD_ICON, CARD_TITLE, HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 import { ReviewCheckAlerts } from "./ReviewCheckAlerts";
 import { PreAlertPapers } from "./PreAlertPapers";
+import { paperName } from "../_lib/preAlertPapers";
 import { ReadingNotes } from "./ReadingNotes";
 import { FieldReviewTable } from "./FieldReviewTable";
 import { HouseBolMatchCard } from "./HouseBolMatchCard";
@@ -449,7 +450,7 @@ export function DocumentReadingWorkflow() {
   const [classification, setClassification] = useState<Record<string, number>>({});
   // The pre-alert's invoices and packing lists; put on their shipments at the end (PreAlertPapers).
   const [papers, setPapers] = useState<interfaces.PreAlertPaper[]>([]);
-  const { data: paperFiles } = usePreAlertPaperFiles(pipelineSessionId, papers);
+  const { data: paperFiles, refetch: fetchPapersAgain, isFetching: papersFetching } = usePreAlertPaperFiles(pipelineSessionId, papers);
   // Distinct House B/Ls found — continuation pages and copies of one HBL count once.
   const [hblCount, setHblCount] = useState(0);
   const [mblRead, setMblRead] = useState<Record<string, string> | null>(null);
@@ -3803,7 +3804,18 @@ export function DocumentReadingWorkflow() {
               </Space>
             }
           />
-          {destination === "masterjob" && papers.length > 0 && filedToId && <PreAlertPapers key={pipelineSessionId} papers={papers} files={paperFiles} masterJobId={filedToId} />}
+          {destination === "masterjob" &&
+            papers.length > 0 &&
+            (filedToId ? (
+              <PreAlertPapers key={pipelineSessionId} papers={papers} files={paperFiles} onRetry={() => void fetchPapersAgain()} retrying={papersFetching} masterJobId={filedToId} />
+            ) : (
+              <Alert
+                type="warning"
+                showIcon
+                message={`Not saved: ${papers.map(paperName).join(", ")}`}
+                description="No master job was made, so there is no shipment to put them on. Add them on the shipment's Documents tab."
+              />
+            ))}
         </AppCard>
       )}
     </div>

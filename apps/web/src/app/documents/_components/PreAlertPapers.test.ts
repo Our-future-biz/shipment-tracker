@@ -11,7 +11,7 @@ import { PreAlertPapers } from "./PreAlertPapers";
 const paper = (index: number, over: object = {}) => ({ index, documentType: "Invoice", number: `INV${index}`, seller: "ACME", buyer: "Kovo", houseBol: "", afterHouseBol: "", sourceFileName: "a.pdf", pages: [index + 2], ...over });
 const file: PaperFile = { file: { fileName: "Invoice.pdf", fileType: "application/pdf", fileSize: 3, fileBase64: "YWJj", sourceFileName: "a.pdf", pages: [2] } };
 const shown = (papers: ReturnType<typeof paper>[], files: PaperFile[] | undefined) =>
-  renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(PreAlertPapers, { papers, files, masterJobId: "m1" })));
+  renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(PreAlertPapers, { papers, files, onRetry: () => {}, retrying: false, masterJobId: "m1" })));
 
 describe("a pre-alert's invoices and packing lists at the end of the reading", () => {
   beforeEach(() => Object.assign(master, { error: null, shipments: [{ id: "s1", jobNumber: "CZLCL1", status: "Booked", houseBolNumber: "H1", shipper: "ACME Ltd", consignee: "Kovo a.s." }] }));
@@ -25,7 +25,9 @@ describe("a pre-alert's invoices and packing lists at the end of the reading", (
   });
 
   it("say when their pages or the shipments could not be read", () => {
-    expect(shown([paper(0)], [{ error: "This reading has expired" }])).toContain("This reading has expired");
+    const failed = shown([paper(0)], [{ error: "This reading has expired" }]);
+    expect(failed).toContain("This reading has expired");
+    expect(failed).toContain("Try again");
     master.error = "no connection";
     expect(shown([paper(0)], [file])).toContain("no connection");
   });

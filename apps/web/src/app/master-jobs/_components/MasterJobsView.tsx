@@ -10,6 +10,7 @@ import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import type { KeptGridView } from "@/components/AppGrid";
 import { apiErrorMessage } from "@/lib/api";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { confirmLeave } from "@/lib/confirmLeave";
 import { answerLost } from "@/lib/masterJobLink";
 import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
@@ -21,6 +22,7 @@ import { MasterJobShipments } from "./MasterJobShipments";
 import { ContainerPlanCard } from "./ContainerPlanCard";
 import { MasterJobContainers } from "./MasterJobContainers";
 import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
+import { canChangeShipmentDetails } from "@/lib/shipmentEditRule";
 import { MasterJobFacts } from "./MasterJobFacts";
 import { MasterJobStatusLine } from "./MasterJobMarks";
 import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./MasterJobFields";
@@ -33,6 +35,7 @@ import { MasterJobReadNoticeModal } from "./MasterJobReadNoticeModal";
 import { NewMasterJobDialog } from "./NewMasterJobDialog";
 import { NewScheduleModal } from "./NewScheduleModal";
 import { masterBolWord, showsContainerTab } from "@/app/shipments/[jobNumber]/freightModeFields";
+import { syncedLock } from "../_lib/fieldSave";
 import { goTo, listParamsOf, openParams } from "../_lib/listAddress";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 
@@ -136,6 +139,9 @@ export function MasterJobsView() {
   );
 
   const mj = detail.masterJob;
+  const { user } = useAuth();
+  // The new schedule goes onto every shipment that sails: the server refuses it over one the user may not change.
+  const scheduleLock = syncedLock("vessel", detail.shipments.filter((s) => !canChangeShipmentDetails(user, s)));
 
   // The window of a new schedule or of a carrier's notice, on the master job it was opened on. Then on to its customers.
   const [carrier, setCarrier] = useState<{ on: string; window: "schedule" | "notice" } | null>(null);
@@ -219,7 +225,7 @@ export function MasterJobsView() {
             <BackLink href={listHref} onBack={() => goTo(listParamsOf(window.location.search))}>Master Jobs</BackLink>
             {mj && (
               <div className="flex flex-wrap items-center gap-2">
-                <button type="button" className={BTN} title="The carrier's new vessel, dates and closings in one save, also when it was rolled" onClick={() => setCarrier({ on: mj.id, window: "schedule" })}>
+                <button type="button" className={BTN} disabled={!!scheduleLock} title={scheduleLock || "The carrier's new vessel, dates and closings in one save, also when it was rolled"} onClick={() => setCarrier({ on: mj.id, window: "schedule" })}>
                   <CalendarOutlined />
                   New schedule
                 </button>
@@ -348,7 +354,7 @@ export function MasterJobsView() {
               // box (and the search) belong to this master job and never carry over to the next one opened.
               <MasterJobDocumentsTab key={mj.id} masterJob={mj} />
             ) : shownTab === "tracking" ? (
-              <MasterJobTrackingTab key={mj.id} masterJob={mj} onOpen={setDetailTab} />
+              <MasterJobTrackingTab key={mj.id} masterJob={mj} onOpen={setDetailTab} hasContainerTab={tabs.some((t) => t.key === "containers")} />
             ) : shownTab === "history" ? (
               // Keyed: a note typed here belongs to this master job.
               <MasterJobHistoryTab
