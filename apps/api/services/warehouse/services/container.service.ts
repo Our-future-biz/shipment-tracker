@@ -26,6 +26,7 @@ import type {
   MasterJobContainer,
   WarehouseContainerHouse,
   WarehouseContainerItem,
+  MasterJobBoxStanding,
   WarehouseMasterJobBox,
 } from "../interfaces/records.interfaces";
 import { isUuid } from "../../../lib/uuid";
@@ -584,6 +585,33 @@ class ContainerService {
       return { masterJobId: c.masterJobId!, number: c.number, vgmSent: vgm.sent, sentDiffers: vgm.sentDiffers, gateOutAt: iso(c.gateOutAt) };
     });
     return { boxes };
+  }
+
+  /** Where the containers made from a Master Job stand (Council Outlay 17, B3). Read only. */
+  async boxesStanding(companyId: string, masterJobId: string): Promise<MasterJobBoxStanding[]> {
+    if (!isUuid(masterJobId)) return [];
+    const rows = await containerRepository.rowsOfMasterJob(companyId, masterJobId);
+    const [links, { boxes }] = await Promise.all([containerPositionRepository.listForContainers(rows.map((c) => c.id), companyId), this.masterJobBoxes(companyId, [masterJobId])]);
+    return rows.map((c) => {
+      const own = links.filter((l) => l.containerId === c.id);
+      const kind = containerKind(c.direction);
+      const vgm = kind === "export" ? boxes.find((b) => b.number === c.number) : undefined;
+      const differs = sealDiffers(papersSealOf(c), c.sealArrived);
+      return {
+        id: c.id,
+        number: c.number,
+        kind,
+        status: containerStatus(c, own),
+        gateInAt: iso(c.gateInAt),
+        gateOutAt: iso(c.gateOutAt),
+        houses: kind === "export" ? own.length : tallyLinks(own).length,
+        housesDone: kind === "export" ? own.filter((l) => l.stuffedAt).length : tallyLinks(own).filter((l) => l.tallyOutcome).length,
+        vgmSentAt: vgm?.vgmSent?.at ?? null,
+        vgmDiffers: vgm?.sentDiffers ?? false,
+        sealOnPapers: differs ? papersSealOf(c) : "",
+        sealArrived: differs ? c.sealArrived : "",
+      };
+    });
   }
 
   /** The containers made from these Master Jobs, for Shipments to refuse deleting one of them. Read only. */

@@ -324,7 +324,7 @@ export function MasterJobsView() {
               // box (and the search) belong to this master job and never carry over to the next one opened.
               <MasterJobDocumentsTab key={mj.id} masterJob={mj} />
             ) : shownTab === "tracking" ? (
-              <MasterJobTrackingTab />
+              <MasterJobTrackingTab key={mj.id} masterJob={mj} onOpen={setDetailTab} />
             ) : shownTab === "history" ? (
               // Keyed: a note typed here belongs to this master job.
               <MasterJobHistoryTab

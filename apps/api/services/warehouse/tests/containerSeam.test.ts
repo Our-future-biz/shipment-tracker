@@ -340,6 +340,12 @@ describe("the seam in the warehouse (database)", () => {
     // What says which containers were made from a master job (the refusal to delete it).
     expect((await containerService.containersOfMasterJobs(c, [mj.id])).containers).toEqual([{ id: box.id, masterJobId: mj.id, number: "MSCU6119027", gateOutAt: null }]);
     expect((await containerService.containersOfMasterJobs(randomUUID(), [mj.id])).containers).toEqual([]);
+    // Where it stands, for the master job's Tracking tab (Council Outlay 17, B3).
+    expect(await containerService.boxesStanding(c, mj.id)).toEqual([
+      expect.objectContaining({ id: box.id, number: "MSCU6119027", kind: "export", status: "Closed", gateOutAt: null, sealOnPapers: "", sealArrived: "" }),
+    ]);
+    expect(await containerService.boxesStanding(randomUUID(), mj.id)).toEqual([]);
+    expect(await containerService.boxesStanding(c, "not an id")).toEqual([]);
 
     // The close voided: the seal last sent comes off the master job (fault 230). Not reached, the notice says what to do.
     boxes.sealBack.mockRejectedValueOnce(new Error("shipments down"));

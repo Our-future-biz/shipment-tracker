@@ -1,0 +1,52 @@
+import type { interfaces } from "@/lib/api/client";
+import { businessDayOf, formatDate } from "@/lib/date";
+
+// The words of a master job's Tracking tab (Council Outlay 17, B1-B3). Pure.
+
+type Box = interfaces.MasterJobTrackedBox;
+type Milestone = interfaces.MasterJobBoxMilestone;
+type AtWarehouse = interfaces.MasterJobWarehouseBox;
+
+/** The shipments that say otherwise than the container: "CZLCL00000138: 12.12.2026, CZLCL00000139: none"; "" when none does. */
+export const differsWords = ({ differs }: Pick<Milestone, "differs">): string => differs.map((d) => `${d.jobNumber}: ${d.day ? formatDate(d.day) : "none"}`).join(", ");
+
+const dayWords = (at: string | null) => formatDate(businessDayOf(at));
+
+/** Where the container stands in the warehouse. */
+export function warehouseWords(w: AtWarehouse): string {
+  if (w.gateOutAt) return `Gone out ${dayWords(w.gateOutAt)}`;
+  const count = `${w.housesDone} of ${w.houses}`;
+  switch (w.status) {
+    case "Arrived":
+      return `In the yard since ${dayWords(w.gateInAt)}`;
+    case "Stripping":
+    case "Stripped":
+    case "Stuffing":
+      return `${w.status} ${count}`;
+    default:
+      return w.status;
+  }
+}
+
+/** What of it needs a look, beside its state. */
+export function warehouseWarnings(w: AtWarehouse): { tone: "red" | "amber"; text: string }[] {
+  const out: { tone: "red" | "amber"; text: string }[] = [];
+  if (w.sealArrived) out.push({ tone: "red", text: `Seal differs: ${w.sealOnPapers || "none"} on the papers, ${w.sealArrived} on the door` });
+  if (w.kind === "export" && w.status === "Closed" && !w.vgmSentAt) out.push({ tone: "amber", text: "VGM not sent" });
+  if (w.vgmDiffers) out.push({ tone: "amber", text: "The weight changed since the VGM was sent" });
+  return out;
+}
+
+export const vgmWords = (w: AtWarehouse): string => (w.vgmSentAt ? `VGM sent ${dayWords(w.vgmSentAt)}` : "");
+
+/** The containers a save can go to: with a shipment to keep it on, all of them the person's to change. */
+export const recordable = (boxes: readonly Box[]): Box[] => boxes.filter((b) => b.mayRecord);
+
+/** What a save for these containers writes over, a container a line: those that have another day than the one typed. */
+export const replacedDays = (boxes: readonly Box[], kind: string, day: string): string[] =>
+  boxes.flatMap((b) => {
+    const m = b.milestones.find((x) => x.kind === kind);
+    if (!m || !day) return [];
+    const words = [m.day && m.day !== day ? formatDate(m.day) : "", ...m.differs.filter((d) => d.day && d.day !== day).map((d) => `${d.jobNumber}: ${formatDate(d.day)}`)].filter(Boolean);
+    return words.length > 0 ? [`${b.containerNumber}: ${words.join(", ")}`] : [];
+  });

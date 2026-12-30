@@ -7,13 +7,8 @@ import { AppModal } from "@/components/AppModal";
 import type { ShipmentItem } from "@/hooks/useShipments";
 import { useTrackingActions, type TrackingContainerClock } from "@/hooks/useShipmentTracking";
 import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
+import { FREE_TIME_FROM_OPTIONS, freeTimeNow } from "@/lib/freeTime";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { freeTimeNow } from "./trackingText";
-
-const FROM_OPTIONS = [
-  { value: "discharge", label: "Discharge" },
-  { value: "gate_out", label: "Leaving the terminal" },
-];
 
 interface FreeTimeModalProps {
   shipment: ShipmentItem;
@@ -91,7 +86,7 @@ export function FreeTimeModal({ shipment, clock, clocks, onClose }: FreeTimeModa
           </div>
           <div>
             <label htmlFor="free-from" className={LABEL_TEXT}>Counted from</label>
-            <Select id="free-from" className="w-full mt-1" value={from} onChange={(v: string) => setTyped((t) => ({ ...t, from: v }))} options={FROM_OPTIONS} />
+            <Select id="free-from" className="w-full mt-1" value={from} onChange={(v: string) => setTyped((t) => ({ ...t, from: v }))} options={FREE_TIME_FROM_OPTIONS} />
           </div>
         </div>
         <div>

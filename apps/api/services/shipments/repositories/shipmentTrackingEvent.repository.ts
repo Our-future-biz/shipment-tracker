@@ -161,9 +161,9 @@ class ShipmentTrackingEventRepository extends TenantRepository<typeof t> {
   }
 
   /** The live events of these kinds on these shipments. */
-  async ofKinds(shipmentIds: readonly string[], companyId: string, kinds: readonly string[]): Promise<ShipmentTrackingEventRecord[]> {
+  async ofKinds(shipmentIds: readonly string[], companyId: string, kinds: readonly string[], tx?: Tx): Promise<ShipmentTrackingEventRecord[]> {
     if (shipmentIds.length === 0) return [];
-    return this.db
+    return (tx ?? this.db)
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), inArray(t.kind, [...kinds]), isNull(t.deletedAt)));
@@ -196,6 +196,12 @@ class ShipmentTrackingEventRepository extends TenantRepository<typeof t> {
       .update(t)
       .set({ deletedAt: new Date(), updatedAt: new Date() })
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.source, source), eq(t.externalId, externalId), isNull(t.deletedAt)));
+  }
+
+  /** Takes these events off, in the transaction of what takes them back. */
+  async takeOff(ids: readonly string[], companyId: string, tx: Tx): Promise<void> {
+    if (ids.length === 0) return;
+    await tx.update(t).set({ deletedAt: new Date(), updatedAt: new Date() }).where(and(eq(t.companyId, companyId), inArray(t.id, [...ids]), isNull(t.deletedAt)));
   }
 
   async change(id: string, companyId: string, data: Partial<NewShipmentTrackingEventRecord>, tx?: Tx): Promise<ShipmentTrackingEventRecord | null> {

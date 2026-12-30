@@ -554,6 +554,76 @@ export interface MasterJobDetail {
   handoverNote: MasterJobNote;
 }
 
+/** A milestone of a master job's container, read from the shipments in it (Council Outlay 17, B1). */
+export interface MasterJobBoxMilestone {
+  kind: "discharged" | "terminal_out" | "hub_arrived" | "empty_returned";
+  label: string;
+  /** YYYY-MM-DD; "" while no shipment in the container has it. */
+  day: string;
+  /** Who recorded it; "" when that can't be told. */
+  by: string;
+  /** The shipments in the container that say otherwise; `day` "" for one that has none. */
+  differs: { jobNumber: string; day: string }[];
+}
+
+export interface MasterJobBoxFreeTime {
+  freeTimeDays: number | null;
+  /** discharge | gate_out */
+  freeTimeFrom: string;
+  /** The last free day the carrier stated; "" when it is only counted. */
+  lastFreeDayStated: string;
+}
+
+export interface MasterJobTrackedBox {
+  containerNumber: string;
+  type: string;
+  /** The shipments its milestones are kept on: those in it, without cancelled and Short-shipped ones. */
+  shipments: { id: string; jobNumber: string }[];
+  /** Whether this person may record on it; never while it has no shipment. */
+  mayRecord: boolean;
+  milestones: MasterJobBoxMilestone[];
+  freeTime: MasterJobBoxFreeTime;
+  /** The job numbers of the shipments whose free time is another. */
+  freeTimeDiffers: string[];
+  clock: {
+    state: "unknown" | "not_started" | "running" | "ending" | "chargeable" | "returned";
+    /** YYYY-MM-DD; "" while it can't be told. */
+    lastFreeDay: string;
+    daysLeft: number | null;
+    chargeableDays: number;
+  };
+  /** The warehouse's container made from the master job with this number; null for none. */
+  warehouse: MasterJobWarehouseBox | null;
+}
+
+export interface MasterJobWarehouseBox {
+  id: string;
+  number: string;
+  kind: "import" | "export";
+  status: string;
+  gateInAt: string | null;
+  gateOutAt: string | null;
+  houses: number;
+  housesDone: number;
+  vgmSentAt: string | null;
+  vgmDiffers: boolean;
+  sealOnPapers: string;
+  sealArrived: string;
+}
+
+/** A master job's containers on its Tracking tab. */
+export interface MasterJobTrackedBoxes {
+  /** An import by sea or rail: milestones and free time are kept of its containers. */
+  import: boolean;
+  /** Why this person can't record on some of the containers; "" when they may on all. */
+  refusal: string;
+  boxes: MasterJobTrackedBox[];
+  /** The warehouse's containers made from it whose number is none of `boxes`. */
+  otherWarehouseBoxes: MasterJobWarehouseBox[];
+  /** False when the Warehouse could not be asked. */
+  warehouseRead: boolean;
+}
+
 /** A master job's hand-over note, with who wrote it last and when (ISO). */
 export interface MasterJobNote {
   note: string;

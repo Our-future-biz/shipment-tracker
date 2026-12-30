@@ -127,6 +127,10 @@ export const isExceptionKind = (kind: string): boolean => isTrackingKind(kind) &
 /** May this kind be recorded by someone who can't change the shipment's details? */
 export const isDepartmentKind = (kind: TrackingKind): boolean => !!kindDef(kind).department;
 
+/** What a person recorded is struck on the shipment - a container's milestone of its master job too; a date the master job carries is changed there. */
+export const mayStrike = (e: { source: string; containerNumber: string; effect: string }): boolean =>
+  e.source === "user" || e.source === "document" || (e.source === "master_job" && !!e.containerNumber && e.effect === "none");
+
 /** What an event of this kind closes. */
 export const EXCEPTIONS_CLOSED_BY: Partial<Record<TrackingKind, TrackingKind[]>> = {
   arrived: ["delayed", "rolled"],

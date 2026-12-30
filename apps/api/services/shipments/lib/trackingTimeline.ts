@@ -28,7 +28,7 @@ import { NOTICE_KINDS, isNoticeKind, toldDifferences } from "./customerNotice";
 import { clockApplies, clockOf } from "./detentionClock";
 import type { ContainerRecord } from "../schemas/container.schema";
 import type { TrackingContainerClock } from "../interfaces/interfaces";
-import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, recordableKinds, replacedBy, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
+import { CUSTOMS_CLEARED, SOURCE_LABELS, TRACKING_KINDS, freightKindOf, isExceptionKind, isTrackingKind, isTruckingJob, labelOfKind, mayStrike, recordableKinds, replacedBy, setsWord, type TrackingKind, type TrackingSource } from "./trackingEvents";
 import { PAPERWORK_PENDING, PAPERWORK_VERIFIED, PAPERWORK_WAITING } from "./managersCockpitExtra";
 import { ARRIVAL_LATE_AFTER_DAYS, DATE_MOVED_WINDOW_DAYS, EXPORT_DEPARTURE_LATE_AFTER_DAYS } from "./trackingThresholds";
 
@@ -404,7 +404,7 @@ const toEventItem = (nameOf: (id: string | null) => string, sourceLabel: (source
   effectValue: e.effectValue,
   sets: setsWord(e.effectField),
   replaces: replacedBy(e, shipment),
-  strikeable: e.source === "user" || e.source === "document",
+  strikeable: mayStrike(e),
   resolvedAt: e.resolvedAt ? e.resolvedAt.toISOString() : null,
 });
 

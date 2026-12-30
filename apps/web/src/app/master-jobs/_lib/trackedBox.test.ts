@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import type { interfaces } from "@/lib/api/client";
+import { differsWords, recordable, replacedDays, vgmWords, warehouseWarnings, warehouseWords } from "./trackedBox";
+
+const w = (over: Partial<interfaces.MasterJobWarehouseBox> = {}): interfaces.MasterJobWarehouseBox => ({
+  id: "w1", number: "MSKU1234565", kind: "import", status: "Arrived", gateInAt: "2026-12-20T08:00:00Z", gateOutAt: null, houses: 4, housesDone: 3, vgmSentAt: null, vgmDiffers: false, sealOnPapers: "", sealArrived: "", ...over,
+});
+
+describe("where the container stands in the warehouse", () => {
+  it("is said with its day or its count", () => {
+    expect(warehouseWords(w())).toBe("In the yard since 20.12.2026");
+    expect(warehouseWords(w({ status: "Stripping" }))).toBe("Stripping 3 of 4");
+    expect(warehouseWords(w({ status: "Expected", gateInAt: null }))).toBe("Expected");
+    // Prague's day, not UTC's.
+    expect(warehouseWords(w({ status: "Gone out", gateOutAt: "2026-12-21T23:30:00Z" }))).toBe("Gone out 22.12.2026");
+  });
+
+  it("warns of another seal, a VGM not sent for a closed box, and a weight changed since", () => {
+    expect(warehouseWarnings(w())).toEqual([]);
+    expect(warehouseWarnings(w({ sealOnPapers: "S1", sealArrived: "S2" }))).toEqual([{ tone: "red", text: "Seal differs: S1 on the papers, S2 on the door" }]);
+    expect(warehouseWarnings(w({ kind: "export", status: "Closed" })).map((x) => x.text)).toEqual(["VGM not sent"]);
+    const sent = w({ kind: "export", status: "Closed", vgmSentAt: "2026-12-20T08:00:00Z", vgmDiffers: true });
+    expect(warehouseWarnings(sent)).toHaveLength(1);
+    expect(vgmWords(sent)).toBe("VGM sent 20.12.2026");
+  });
+});
+
+describe("what a save writes over", () => {
+  const box = (containerNumber: string, day: string, differs: { jobNumber: string; day: string }[] = [], shipments = [{ id: "a", jobNumber: "CZLCL1" }]) =>
+    ({ containerNumber, shipments, mayRecord: shipments.length > 0, milestones: [{ kind: "discharged", label: "Discharged", day, by: "", differs }] }) as unknown as interfaces.MasterJobTrackedBox;
+
+  it("is each other day there is, not the same one nor an empty one", () => {
+    const boxes = [box("A", "2026-12-10"), box("B", ""), box("C", "2026-12-12", [{ jobNumber: "CZLCL2", day: "2026-12-11" }, { jobNumber: "CZLCL3", day: "" }])];
+    expect(replacedDays(boxes, "discharged", "2026-12-12")).toEqual(["A: 10.12.2026", "C: CZLCL2: 11.12.2026"]);
+    expect(replacedDays(boxes, "discharged", "")).toEqual([]);
+    expect(differsWords(boxes[2]!.milestones[0]!)).toBe("CZLCL2: 11.12.2026, CZLCL3: none");
+  });
+
+  it("goes to no container without a shipment", () => {
+    expect(recordable([box("A", ""), box("B", "", [], [])]).map((b) => b.containerNumber)).toEqual(["A"]);
+  });
+});

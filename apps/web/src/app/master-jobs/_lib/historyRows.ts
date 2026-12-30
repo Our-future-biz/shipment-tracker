@@ -2,6 +2,7 @@ import type { JobMode } from "@/lib/jobMode";
 import type { interfaces } from "@/lib/api/client";
 import { businessDateTime, formatDate } from "@/lib/date";
 import { loadTypeLabel } from "@/lib/enums";
+import { freightKindOf } from "@/lib/freightKind";
 import { isPersonField } from "@/lib/personFields";
 import { personShown, type PeopleNames } from "@/lib/personNames";
 import { masterJobFieldLabel } from "./fieldLabels";
@@ -22,7 +23,11 @@ const EVENTS: Readonly<Record<string, string>> = {
   note: "Hand-over note",
   cost: "Cost line",
   split: "Split processed",
+  freeTime: "Free time",
 };
+
+/** The milestones of a container, by their kinds: a rail container is unloaded, a sea one discharged. */
+const MILESTONES: Readonly<Record<string, string>> = { discharged: "Discharged", terminal_out: "Left the terminal", hub_arrived: "Arrived at HUB", empty_returned: "Empty returned" };
 
 /** A closing's or deadline's hour is kept beside its day. */
 const TIME_OF: Readonly<Record<string, string>> = {
@@ -34,7 +39,7 @@ const TIME_OF: Readonly<Record<string, string>> = {
 };
 
 export function historyLabel({ field, subject }: Pick<Entry, "field" | "subject">, names: JobMode): string {
-  const event = EVENTS[field];
+  const event = EVENTS[field] ?? (field === "discharged" && freightKindOf(names.tradeDirection, names.freightMode) === "rail" ? "Unloaded" : MILESTONES[field]);
   if (event) return [event, subject].filter(Boolean).join(" ");
   if (TIME_OF[field]) return `${masterJobFieldLabel(TIME_OF[field], names)}, time`;
   // Kept in tons, shown in kg, as on the page.
@@ -46,6 +51,7 @@ export function historyValue(field: string, value: string | null, names: JobMode
   if (isPersonField(field)) return personShown(v, people).text;
   if (field === "loadType") return loadTypeLabel(v, names.freightMode);
   if (field === "totalWeightTons") return kgFromTons(v);
+  if (field === "freeTime") return v.replace(/\d{4}-\d{2}-\d{2}/g, formatDate);
   return /^\d{4}-\d{2}-\d{2}$/.test(v) ? formatDate(v) : v;
 }
 

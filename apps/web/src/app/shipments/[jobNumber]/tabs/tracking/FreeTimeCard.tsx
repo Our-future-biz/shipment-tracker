@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -9,13 +10,11 @@ import { useCustomerSaving, type ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingContainerClock } from "@/hooks/useShipmentTracking";
 import { api, apiErrorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/date";
+import { DETENTION_CODE, clockStatus, detentionLineOn, detentionLineText, freeTimeWords } from "@/lib/freeTime";
 import { useToast } from "@/lib/toast";
 import { BTN_BAR, EMPTY, LINK, REF, TD, TH } from "@/styles/ui";
 import { CELL_TEXT, DATE_TEXT, MAIN_TEXT, TABLE, TABLE_BOX, TBODY, TROW } from "./trackingUi";
 import { FreeTimeModal } from "./FreeTimeModal";
-import { clockStatus, detentionLineOn, freeTimeWords } from "./trackingText";
-
-const DETENTION_CODE = "container_detention";
 
 interface FreeTimeCardProps {
   shipment: ShipmentItem;
@@ -43,7 +42,7 @@ export function FreeTimeCard({ shipment, clocks, mayChangeDetails, onOpen }: Fre
       const currency = await billingCurrencyNow(queryClient, shipment.id);
       return api.invoicing.invoicingAddBuyingCost(shipment.id, {
         category: DETENTION_CODE,
-        description: `Detention ${clock.containerNumber}: ${clock.chargeableDays} days after ${formatDate(clock.lastFreeDay)}`,
+        description: detentionLineText(clock.containerNumber, clock.chargeableDays, clock.lastFreeDay),
         realQty: String(clock.chargeableDays),
         realCurrency: currency,
         estCurrency: currency,
@@ -95,6 +94,11 @@ export function FreeTimeCard({ shipment, clocks, mayChangeDetails, onOpen }: Fre
                           <button type="button" onClick={() => onOpen("costs")} className={`${LINK} cursor-pointer bg-transparent border-none p-0 text-[12px]`}>
                             On Costs
                           </button>
+                        ) : shipment.masterJobId ? (
+                          // Added here by each of its shipments, one container's detention would be booked several times.
+                          <Link href={`/master-jobs?open=${shipment.masterJobId}&tab=tracking`} className={`${LINK} text-[12px]`} title="The detention is added once, on the master job, and split among its shipments">
+                            Add on the master job
+                          </Link>
                         ) : (
                           <button
                             type="button"

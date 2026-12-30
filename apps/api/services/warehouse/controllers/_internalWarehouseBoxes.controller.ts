@@ -2,7 +2,7 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { containerService } from "../services/container.service";
-import type { MasterJobContainer, WarehouseMasterJobBox } from "../interfaces/records.interfaces";
+import type { MasterJobBoxStanding, MasterJobContainer, WarehouseMasterJobBox } from "../interfaces/records.interfaces";
 
 interface WarehouseBoxesRequest {
   /** The Master Jobs asked about; ids that are not uuids are left out. */
@@ -40,4 +40,13 @@ export const _internalContainersOfMasterJobs = api(
   async ({ masterJobIds }: ContainersOfMasterJobsRequest): Promise<ContainersOfMasterJobsResponse> => {
     return containerService.containersOfMasterJobs(getAuthData()!.companyID, masterJobIds);
   },
+);
+
+// Internal API of the warehouse for a Master Job's Tracking tab (Council Outlay 17, B3): where each container made
+// from it stands. READ ONLY. The company is the caller's.
+export const _internalMasterJobBoxesStanding = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/warehouse/master-job-boxes-standing" },
+  async ({ masterJobId }: { masterJobId: string }): Promise<{ boxes: MasterJobBoxStanding[] }> => ({
+    boxes: await containerService.boxesStanding(getAuthData()!.companyID, masterJobId),
+  }),
 );

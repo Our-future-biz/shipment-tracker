@@ -24,6 +24,7 @@ import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTy
 import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
 import { masterJobHistoryService } from "./masterJobHistory.service";
+import { masterJobTrackedBoxesService } from "./masterJobTrackedBoxes.service";
 import { masterJobStandings, standingOfNew } from "./masterJobState.service";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
@@ -1044,6 +1045,7 @@ class MasterJobService {
       const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
       await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, containerChanges(previous, lines, wanted.renamed, jobNumbers));
       for (const update of updates) await update.write(tx);
+      await masterJobTrackedBoxesService.shareInTurn(tx, id, companyId, houseIds, userId);
       return updates;
     });
   }
@@ -1143,6 +1145,7 @@ class MasterJobService {
         await shipmentService.setMasterJobInTurn(tx, shipment, now, userId);
         await update?.write(tx);
       }
+      await masterJobTrackedBoxesService.shareInTurn(tx, id, companyId, ids, userId);
       return joining;
     });
   }

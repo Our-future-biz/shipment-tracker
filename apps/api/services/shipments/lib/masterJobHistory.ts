@@ -14,6 +14,11 @@ export const MASTER_JOB_EVENTS = {
   note: "note",
   cost: "cost",
   split: "split",
+  freeTime: "freeTime",
+  discharged: "discharged",
+  terminalOut: "terminal_out",
+  hubArrived: "hub_arrived",
+  emptyReturned: "empty_returned",
 } as const;
 
 /** Lines about money, which only managers read (D11). */

@@ -27,6 +27,7 @@ import {
   isTrackingKind,
   isTruckingJob,
   lastEventOf,
+  mayStrike,
   recordRefusal,
   replacedBy,
   setsWord,
@@ -35,6 +36,7 @@ import {
 } from "../lib/trackingEvents";
 import { buildTracking, TRACKING_AUDIT_FIELDS } from "../lib/trackingTimeline";
 import { CLOCK_EVENT_KINDS, FREE_TIME_FROM, clockApplies, clockOf } from "../lib/detentionClock";
+import { everyBoxHas, freeTimeText } from "../lib/masterJobBoxes";
 import { documentEffect, heldBy, lastFreeDayChangesOf, readingExternalId, readingPreview } from "../lib/trackingReading";
 import type { ContainerRecord } from "../schemas/container.schema";
 import { DETAILS_REFUSAL } from "../lib/shipmentEditRule";
@@ -119,9 +121,6 @@ export interface FreeTimeSeen {
 }
 
 type FreeTimeValues = Partial<Pick<ContainerRecord, "freeTimeDays" | "freeTimeFrom" | "lastFreeDay">>;
-
-const freeTimeText = (b: Pick<ContainerRecord, "freeTimeDays" | "freeTimeFrom" | "lastFreeDay">): string =>
-  [b.freeTimeDays != null ? `${b.freeTimeDays} d from ${b.freeTimeFrom === "gate_out" ? "leaving the terminal" : "discharge"}` : "", b.lastFreeDay ? `carrier's date ${b.lastFreeDay}` : ""].filter(Boolean).join(", ");
 
 export interface RecordEventInput {
   kind: string;
@@ -556,7 +555,7 @@ class TrackingService {
     const why = reason.trim();
     if (!why) throw APIError.invalidArgument("Say why it is struck");
     assertMaxChars(why, 500, "The reason");
-    if (event.source !== "user" && event.source !== "document") throw APIError.failedPrecondition("This came from another module: change it there");
+    if (!mayStrike(event)) throw APIError.failedPrecondition("This came from another module: change it there");
     if (!isTrackingKind(event.kind)) throw APIError.failedPrecondition("This event can't be struck");
     await this.assertMayRecord(shipment, event.kind, actor);
     const setActual = event.effect === "applied" && event.effectValue && event.effectField.startsWith("actual");
@@ -568,6 +567,8 @@ class TrackingService {
     // Its tick goes with it once no such event is left; one that sets a field is taken back with the field (unticksFromChanges).
     // One of a single container ticked nothing (ticksOfEvent): it takes no tick back, and keeps none up either.
     const ticks = event.effectField ? [] : ticksOfEvent(event.kind, shipment, event.containerNumber);
+    // One the master job recorded ticked it once each container of the shipment had it (masterJobTrackedBoxes): so does its strike take it back.
+    if (event.source === "master_job") ticks.push(...(await this.ticksOfMasterJob(event, shipment)));
     if (ticks.length > 0 && !(await shipmentTrackingEventRepository.ofKinds([shipmentId], actor.companyID, [event.kind])).some((e) => !e.containerNumber)) {
       for (const taskKey of ticks) await shipmentTaskRepository.reopen(shipmentId, actor.companyID, taskKey);
     }
@@ -580,6 +581,16 @@ class TrackingService {
       newValue: `struck: ${why}`,
     });
     return { customsKept };
+  }
+
+  private async ticksOfMasterJob(struck: ShipmentTrackingEventRecord, shipment: ShipmentRecord): Promise<string[]> {
+    const [containers, left] = await Promise.all([
+      containerRepository.listByShipmentId(shipment.id, shipment.companyId),
+      shipmentTrackingEventRepository.ofKinds([shipment.id], shipment.companyId, [struck.kind]),
+    ]);
+    const numbers = containers.map((c) => c.containerNumber).filter(Boolean);
+    const had = everyBoxHas(numbers, [...left, struck], shipment.id, struck.kind);
+    return had && !everyBoxHas(numbers, left, shipment.id, struck.kind) ? ticksOfEvent(struck.kind as TrackingKind, shipment) : [];
   }
 
   /** The customs status put back with a "Customs cleared" that is struck (lib/trackingEvents customsAfterStrike). Whether it was left cleared for a person to look at. */

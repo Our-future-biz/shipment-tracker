@@ -29,6 +29,13 @@ describe("a master job's history", () => {
     expect(row({ field: "container", subject: "TGHU9890350" }).label).toBe("Container TGHU9890350");
   });
 
+  it("says a container's milestone and free time in the page's words", () => {
+    expect(row({ field: "discharged", subject: "TGHU9890350", newValue: "2026-12-10" })).toMatchObject({ label: "Discharged TGHU9890350", to: "10.12.2026" });
+    expect(row({ field: "discharged", subject: "TGHU9890350" }, { freightMode: "Rail Freight", tradeDirection: "Import" }).label).toBe("Unloaded TGHU9890350");
+    expect(row({ field: "empty_returned", subject: "TGHU9890350", oldValue: "2026-12-10", newValue: "Taken back: wrong box" })).toMatchObject({ label: "Empty returned TGHU9890350", from: "10.12.2026", to: "Taken back: wrong box" });
+    expect(row({ field: "freeTime", subject: "TGHU9890350", newValue: "7 d from discharge, carrier's date 2026-12-28" })).toMatchObject({ label: "Free time TGHU9890350", to: "7 d from discharge, carrier's date 28.12.2026" });
+  });
+
   it("says who and when, on Prague's clock", () => {
     expect(row({})).toMatchObject({ who: "Eva Malá", email: "eva@firm.cz", when: "30.12.2026 11:05" });
     expect(row({ userName: "", userEmail: "" }).who).toBe("The name could not be read");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TrackingTaxDate } from "@/hooks/useShipmentTracking";
-import { clockStatus, composePlace, customerStateName, customerStates, detentionLineOn, freeTimeNow, freeTimeWords, mayLieAhead, mayRecordKind, movedDaysLabel, nothingPlanned, noticeKindOfMoved, noticeWords, readFactWords, strikeWords, taxDateParts } from "./trackingText";
+import { clockStatus, detentionLineOn, freeTimeNow, freeTimeWords } from "@/lib/freeTime";
+import { composePlace, customerStateName, customerStates, mayLieAhead, mayRecordKind, movedDaysLabel, nothingPlanned, noticeKindOfMoved, noticeWords, readFactWords, strikeWords, taxDateParts } from "./trackingText";
 
 describe("a moved date's mark", () => {
   it("is signed", () => {

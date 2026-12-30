@@ -608,6 +608,28 @@ export interface WarehouseMasterJobBox {
   gateOutAt: string | null;
 }
 
+/** Where a warehouse container made from a Master Job stands, for the Master Job's Tracking tab (Council Outlay 17, B3). */
+export interface MasterJobBoxStanding {
+  id: string;
+  /** The container's number as the warehouse holds it. */
+  number: string;
+  kind: "import" | "export";
+  /** The words of the Containers tab: Expected, Arrived, Stripping ... Gone out */
+  status: string;
+  /** ISO; null while it has not come, has not left. */
+  gateInAt: string | null;
+  gateOutAt: string | null;
+  /** Its shipments, and those accounted for: tallied out of an import box, stuffed into an export one. */
+  houses: number;
+  housesDone: number;
+  /** Export: ISO, null while not sent. `vgmDiffers`: the box weighs another figure since. */
+  vgmSentAt: string | null;
+  vgmDiffers: boolean;
+  /** Import: the seal on the door was another than on the papers; both "" when not. */
+  sealOnPapers: string;
+  sealArrived: string;
+}
+
 /** A warehouse container made from a Master Job, as Shipments names it when the Master Job is to be deleted. */
 export interface MasterJobContainer {
   id: string;

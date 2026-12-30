@@ -108,6 +108,11 @@ class WarehouseContainerRepository extends TenantRepository<typeof warehouseCont
       .orderBy(ct.createdAt);
   }
 
+  /** The live containers made from a Master Job, whole; oldest first. */
+  async rowsOfMasterJob(companyId: string, masterJobId: string) {
+    return this.db.select().from(ct).where(and(eq(ct.companyId, companyId), isNull(ct.deletedAt), eq(ct.masterJobId, masterJobId))).orderBy(ct.createdAt);
+  }
+
   // The register form's writes, in its transaction (with the container's house written in the same one).
   async insertTx(tx: Tx, companyId: string, values: Omit<typeof ct.$inferInsert, "companyId">) {
     const [row] = await tx.insert(ct).values({ ...values, companyId }).returning();

@@ -3762,6 +3762,9 @@ export namespace shipments {
             this.importInstructionsReject = this.importInstructionsReject.bind(this)
             this.importInstructionsWaiting = this.importInstructionsWaiting.bind(this)
             this.masterJobCommercialPaperwork = this.masterJobCommercialPaperwork.bind(this)
+            this.masterJobBoxFreeTimeSet = this.masterJobBoxFreeTimeSet.bind(this)
+            this.masterJobBoxMilestoneSet = this.masterJobBoxMilestoneSet.bind(this)
+            this.masterJobBoxes = this.masterJobBoxes.bind(this)
             this.masterJobContainersUpdate = this.masterJobContainersUpdate.bind(this)
             this.masterJobCreate = this.masterJobCreate.bind(this)
             this.masterJobDelete = this.masterJobDelete.bind(this)
@@ -5071,6 +5074,33 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/commercial-paperwork`)
             return await resp.json() as interfaces.MasterJobDocumentsZip
+        }
+
+        /**
+         * Sets the free time of containers, one for all the shipments in each; answers the containers as they are now.
+         */
+        public async masterJobBoxFreeTimeSet(masterJobId: string, params: controllers.MasterJobBoxFreeTimeRequest): Promise<interfaces.MasterJobTrackedBoxes> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/boxes/free-time`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobTrackedBoxes
+        }
+
+        /**
+         * Records a milestone of containers on every shipment in them; answers the containers as they are now.
+         */
+        public async masterJobBoxMilestoneSet(masterJobId: string, params: controllers.MasterJobBoxMilestoneRequest): Promise<interfaces.MasterJobTrackedBoxes> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/boxes/milestone`, JSON.stringify(params))
+            return await resp.json() as interfaces.MasterJobTrackedBoxes
+        }
+
+        /**
+         * A master job's containers with their milestones, free time and what the warehouse knows of them.
+         */
+        public async masterJobBoxes(masterJobId: string): Promise<interfaces.MasterJobTrackedBoxes> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/boxes`)
+            return await resp.json() as interfaces.MasterJobTrackedBoxes
         }
 
         /**
@@ -10225,6 +10255,22 @@ export namespace controllers {
         dischargeRef?: string
     }
 
+    export interface BoxSeenDay {
+        containerNumber: string
+        /**
+         * The day the page showed, "" for none: another one by now refuses the save (aborted).
+         */
+        seen: string
+    }
+
+    export interface BoxSeenFreeTime {
+        containerNumber: string
+        /**
+         * The free time the page showed: another one by now refuses the save (aborted).
+         */
+        seen: interfaces.MasterJobBoxFreeTime
+    }
+
     export interface BranchCreateRequest {
         name: string
         countryCode: string
@@ -13349,6 +13395,40 @@ export namespace controllers {
     export interface MailLogRequest {
         customerId?: string
         invoiceId?: string
+    }
+
+    export interface MasterJobBoxFreeTimeRequest {
+        /**
+         * null: not known.
+         */
+        freeTimeDays: number | null
+
+        freeTimeFrom: string
+        /**
+         * YYYY-MM-DD; "" when the carrier stated none.
+         */
+        lastFreeDayStated: string
+
+        boxes: BoxSeenFreeTime[]
+    }
+
+    export interface MasterJobBoxMilestoneRequest {
+        /**
+         * discharged | terminal_out | hub_arrived | empty_returned
+         */
+        kind: string
+
+        /**
+         * YYYY-MM-DD; "" takes it back, with a reason.
+         */
+        day: string
+
+        /**
+         * MaxLen counts bytes and a Czech letter takes two: the limit in characters is the service's.
+         */
+        reason?: string
+
+        boxes: BoxSeenDay[]
     }
 
     export interface MasterJobContainersUpdateRequest {
@@ -27811,6 +27891,31 @@ export namespace interfaces {
     }
 
     /**
+     * A milestone of a master job's container, read from the shipments in it (Council Outlay 17, B1).
+     */
+    export interface MasterJobBoxMilestone {
+        kind: "discharged" | "terminal_out" | "hub_arrived" | "empty_returned"
+        label: string
+        /**
+         * YYYY-MM-DD; "" while no shipment in the container has it.
+         */
+        day: string
+
+        /**
+         * Who recorded it; "" when that can't be told.
+         */
+        by: string
+
+        /**
+         * The shipments in the container that say otherwise; `day` "" for one that has none.
+         */
+        differs: {
+            jobNumber: string
+            day: string
+        }[]
+    }
+
+    /**
      * A value of a container that is another one on the shipment than on the master job; "" is none there.
      */
     export interface MasterJobContainerChange {
@@ -28528,6 +28633,71 @@ export namespace interfaces {
         }[]
     }
 
+    export interface MasterJobTrackedBox {
+        containerNumber: string
+        type: string
+        /**
+         * The shipments its milestones are kept on: those in it, without cancelled and Short-shipped ones.
+         */
+        shipments: {
+            id: string
+            jobNumber: string
+        }[]
+
+        /**
+         * Whether this person may record on it; never while it has no shipment.
+         */
+        mayRecord: boolean
+
+        milestones: MasterJobBoxMilestone[]
+        freeTime: MasterJobBoxFreeTime
+        /**
+         * The job numbers of the shipments whose free time is another.
+         */
+        freeTimeDiffers: string[]
+
+        clock: {
+            state: "unknown" | "not_started" | "running" | "ending" | "chargeable" | "returned"
+            /**
+             * YYYY-MM-DD; "" while it can't be told.
+             */
+            lastFreeDay: string
+
+            daysLeft: number | null
+            chargeableDays: number
+        }
+        /**
+         * The warehouse's container made from the master job with this number; null for none.
+         */
+        warehouse: MasterJobWarehouseBox | null
+    }
+
+    /**
+     * A master job's containers on its Tracking tab.
+     */
+    export interface MasterJobTrackedBoxes {
+        /**
+         * An import by sea or rail: milestones and free time are kept of its containers.
+         */
+        import: boolean
+
+        /**
+         * Why this person can't record on some of the containers; "" when they may on all.
+         */
+        refusal: string
+
+        boxes: MasterJobTrackedBox[]
+        /**
+         * The warehouse's containers made from it whose number is none of `boxes`.
+         */
+        otherWarehouseBoxes: MasterJobWarehouseBox[]
+
+        /**
+         * False when the Warehouse could not be asked.
+         */
+        warehouseRead: boolean
+    }
+
     /**
      * One house of a master job on the master job's Tracking tab.
      */
@@ -28553,6 +28723,21 @@ export namespace interfaces {
          * The line's currency, or CZK (at today's ČNB rate) when its estimate and real cost differ in it
          */
         currency: string
+    }
+
+    export interface MasterJobWarehouseBox {
+        id: string
+        number: string
+        kind: "import" | "export"
+        status: string
+        gateInAt: string | null
+        gateOutAt: string | null
+        houses: number
+        housesDone: number
+        vgmSentAt: string | null
+        vgmDiffers: boolean
+        sealOnPapers: string
+        sealArrived: string
     }
 
     /**
@@ -38184,6 +38369,19 @@ export namespace interfaces {
             lastDeparture: string
             notSeen: boolean
         }[]
+    }
+
+    export interface MasterJobBoxFreeTime {
+        freeTimeDays: number | null
+        /**
+         * discharge | gate_out
+         */
+        freeTimeFrom: string
+
+        /**
+         * The last free day the carrier stated; "" when it is only counted.
+         */
+        lastFreeDayStated: string
     }
 
     /**
