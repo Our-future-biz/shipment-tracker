@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ liveByShipmentIds: vi.fn(), listForShipment: vi.fn(), findLive: vi.fn(), createWithHistory: vi.fn(), takeBack: vi.fn() }));
 const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const events = vi.hoisted(() => ({ factsOfKinds: vi.fn() }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: async () => new Map() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));

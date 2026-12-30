@@ -2,19 +2,16 @@ import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import type { SailingMasterJob } from "../interfaces/interfaces";
-import { normalizeContainerNumber } from "../lib/cargoProjection";
-import { containerPart, factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, oddOnMasterJobRefusal, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
+import { factsForMasterJob, masterJobFactsDiff, masterJobKindRefusal, masterJobRows, oddOnMasterJobRefusal, putOnRefusal, sameChanges } from "../lib/coLoadingMasterJob";
 import { hubDayOf } from "../lib/coLoadingSettings";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { linkKindProblem, linkModeProblem } from "../lib/masterJobKind";
 import { userNameOf } from "../lib/userName";
-import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
-import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
-import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { containerPartsOf } from "./containerParts";
 import { masterJobService } from "./masterJob.service";
 import { shipmentService } from "./shipment.service";
 import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
@@ -49,32 +46,6 @@ class CoLoadingMasterJobService {
     return masterJobRows(shipments.map((s) => ({ shipmentId: s.id, jobNumber: s.jobNumber, customer: s.customer, masterJobId: s.masterJobId, loadState: s.loadState })), masterJobId);
   }
 
-  /**
-   * The shipments on more than one of the Master Job's containers, with what of each is in which (lib containerPart): the
-   * manifest counts such a shipment with that container's figures only. By container number; one with no number yet, or
-   * that the shipment does not carry, gives none.
-   */
-  private async partsOf(containers: readonly { containerNumber: string; shipmentIds: readonly string[] }[], companyId: string) {
-    const all = containers.flatMap((c) => [...new Set(c.shipmentIds)]);
-    const split = [...new Set(all.filter((id, i) => all.indexOf(id) !== i))];
-    if (split.length === 0) return containers.map(() => []);
-    const [boxes, items, dimensions] = await Promise.all([
-      containerRepository.listByShipmentIds(split, companyId),
-      cargoItemRepository.listByShipmentIds(split, companyId),
-      cargoDimensionRepository.listByShipmentIds(split, companyId),
-    ]);
-    return containers.map((c) => {
-      const number = normalizeContainerNumber(c.containerNumber);
-      return split.flatMap((shipmentId) => {
-        if (!number || !c.shipmentIds.includes(shipmentId)) return [];
-        const box = boxes.find((b) => b.shipmentId === shipmentId && normalizeContainerNumber(b.containerNumber) === number);
-        if (!box) return [];
-        const inBox = <T extends { containerId: string | null }>(lines: readonly T[]) => lines.filter((l) => l.containerId === box.id);
-        return [{ shipmentId, ...containerPart(box, inBox(items), inBox(dimensions)) }];
-      });
-    });
-  }
-
   /** The sailing's Master Job for its card and its manifest. */
   async get(id: string, companyId: string): Promise<SailingMasterJob> {
     const sailing = await this.sailing(id, companyId);
@@ -101,7 +72,7 @@ class CoLoadingMasterJobService {
     const hubDays = arrival ? (service?.hubDays ?? null) : null;
     // "VGM sent" as the warehouse marked it on the boxes it made from the Master Job (Test Council S5-Q4 (b)), read with
     // the card: only an export box has one.
-    const parts = detail ? await this.partsOf(detail.containers, companyId) : [];
+    const parts = detail ? await containerPartsOf(detail.containers, companyId) : [];
     const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id) : null;
     return {
       masterJob: detail && {

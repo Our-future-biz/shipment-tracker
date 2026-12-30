@@ -44,6 +44,7 @@ const HAPPENED: Partial<Record<PlainDateField, (job: DueJob) => boolean>> = {
 export interface DueJob extends CutoffJob, Record<PlainDateField, string | null> {
   id: string;
   jobNumber: string;
+  masterJobId?: string | null;
   customerId: string | null;
   customer: string;
   tradeDirection: string;

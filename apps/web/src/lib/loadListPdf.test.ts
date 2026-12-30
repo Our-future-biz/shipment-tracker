@@ -58,7 +58,7 @@ describe("the load list PDF (Council Outlay 14, A8)", () => {
 
   it("prints a total of over a thousand cbm on one line of its column", () => {
     const doc = new jsPDF({ unit: "mm" });
-    doc.addFileToVFS("DejaVuSans-Bold.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans-Bold.ttf", import.meta.url)).toString("base64"));
+    doc.addFileToVFS("DejaVuSans-Bold.ttf", readFileSync(new URL("../../public/fonts/DejaVuSans-Bold.ttf", import.meta.url)).toString("base64"));
     doc.addFont("DejaVuSans-Bold.ttf", "DejaVuSans", "bold");
     doc.setFont("DejaVuSans", "bold");
     doc.setFontSize(7.5);
@@ -99,7 +99,7 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
 
   it("prints a whole job number on one line, in the face it is printed in too, and fills the page's width", () => {
     const doc = new jsPDF({ unit: "mm" });
-    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
+    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
     doc.addFont("DejaVuSans.ttf", "DejaVuSans", "normal");
     doc.setFont("DejaVuSans", "normal");
     doc.setFontSize(7.5);
@@ -110,7 +110,7 @@ describe("the load list PDF's headings and facts (COL-1824, COL-1873)", () => {
 
   it("breaks no mark inside a word (the co-loading run saw \"Temperatur/e\")", () => {
     const doc = new jsPDF({ unit: "mm" });
-    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
+    doc.addFileToVFS("DejaVuSans.ttf", readFileSync(new URL("../../public/fonts/DejaVuSans.ttf", import.meta.url)).toString("base64"));
     doc.addFont("DejaVuSans.ttf", "DejaVuSans", "normal");
     doc.setFont("DejaVuSans", "normal");
     doc.setFontSize(7.5);

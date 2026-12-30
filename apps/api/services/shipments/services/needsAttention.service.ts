@@ -8,6 +8,7 @@ import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import { companyHolidays } from "./companyHolidays";
 import { DISMISSALS_NOT_KNOWN, cutoffDismissalsOf } from "./cutoffDismissal.service";
+import { FILINGS_NOT_KNOWN, withFilingsSent } from "./masterJobFilingsSent.service";
 
 /** What the page shows after "Not known right now:" when the jobs' tracking events could not be read. */
 export const CLOSING_NOT_KNOWN = "tracking events (whether the cargo made its Closing)";
@@ -41,7 +42,8 @@ async function timelineOf(ids: readonly string[], companyId: string): Promise<Ma
 // Managers), none when no job has one. The holidays, the events and the dismissals may fail on
 // their own, and the answer says so: working days then skip weekends and the statutory holidays
 // only; a Closing still ahead is listed by its date and "Closing missed" is not said; nothing is
-// treated as dismissed.
+// treated as dismissed. A filing marked as sent on the job's master job is done: one more narrow query
+// for the jobs on one, which may fail the same way.
 //
 // Callers of one company that arrive while its computation is pending share it - a page load asks
 // for the cards and for the tile's count at once, and gets one. Nothing is kept once it is
@@ -75,14 +77,26 @@ class NeedsAttentionService {
     const day = opsDay(now, uploaded ?? []);
     // One more than judged, so "capped" means some were left out.
     const rows = await shipmentRepository.needsAttentionCandidates(companyId, candidateRange(day), NEEDS_ATTENTION_JOB_LIMIT + 1);
-    const jobs: DueJob[] = rows.slice(0, NEEDS_ATTENTION_JOB_LIMIT);
+    const read = rows.slice(0, NEEDS_ATTENTION_JOB_LIMIT);
+    const marked = await this.filings(read, companyId);
+    const jobs: DueJob[] = marked ?? read;
     const [timeline, dismissals] = await Promise.all([this.timeline(closingToCheck(jobs, day), companyId), this.dismissals(jobsWithMissedCutoff(jobs, day), companyId)]);
     return {
       ...needsAttentionOf(jobs, timeline, day, dismissals ?? undefined),
       capped: rows.length > NEEDS_ATTENTION_JOB_LIMIT,
       holidaysKnown: uploaded !== null,
-      notKnown: [...(timeline ? [] : [CLOSING_NOT_KNOWN]), ...(dismissals ? [] : [DISMISSALS_NOT_KNOWN])],
+      notKnown: [...(timeline ? [] : [CLOSING_NOT_KNOWN]), ...(dismissals ? [] : [DISMISSALS_NOT_KNOWN]), ...(marked ? [] : [FILINGS_NOT_KNOWN])],
     };
+  }
+
+  /** The jobs with the filings sent on their master jobs; null when those could not be read (D29: it is named, and none is treated as sent). */
+  private async filings(jobs: readonly DueJob[], companyId: string): Promise<DueJob[] | null> {
+    try {
+      return await withFilingsSent(companyId, jobs);
+    } catch (err) {
+      log.warn(err, "Needs Attention could not read the filings sent on master jobs: none is treated as sent");
+      return null;
+    }
   }
 
   /** The dismissed cut-offs of the jobs with a missed one; null when they could not be read (D29: it is named, and nothing is treated as dismissed). */

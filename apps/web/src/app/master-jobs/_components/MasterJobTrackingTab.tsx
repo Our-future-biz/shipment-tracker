@@ -14,6 +14,7 @@ import { BTN_BAR, CARD, EMPTY, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/st
 import { differsWords, vgmWords, warehouseWarnings, warehouseWords } from "../_lib/trackedBox";
 import { BoxFreeTimeModal } from "./BoxFreeTimeModal";
 import { BoxMilestoneModal } from "./BoxMilestoneModal";
+import { CarrierFilingsCard } from "./CarrierFilingsCard";
 import { CustomersToTellCard } from "./CustomersToTellCard";
 
 const WARNING = "text-[12px] text-amber-700";
@@ -24,10 +25,11 @@ interface MasterJobTrackingTabProps {
   onOpen: (tab: "containers" | "costs") => void;
 }
 
-/** The containers' events, and the customers to tell about them. */
+/** The filings before it leaves, the containers' events, and the customers to tell about them. */
 export function MasterJobTrackingTab({ masterJob, onOpen }: MasterJobTrackingTabProps) {
   return (
     <div className="space-y-3">
+      <CarrierFilingsCard masterJob={masterJob} />
       <TrackedBoxes masterJob={masterJob} onOpen={onOpen} />
       <CustomersToTellCard masterJobId={masterJob.id} />
     </div>

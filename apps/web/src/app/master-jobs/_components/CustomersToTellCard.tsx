@@ -172,8 +172,8 @@ export function CustomersToTellCard({ masterJobId }: { masterJobId: string }) {
                         )}
                       </td>
                       <td className={`${TD} break-words`}>{c.told ? lastToldWords(c) : <span className={c.delivered ? "text-slate-500" : "font-medium text-amber-700"}>Never told</span>}</td>
-                      <td className={`${TD} break-words tabular-nums ${isToTell(c) && c.told ? "font-medium text-amber-700" : ""}`}>
-                        {nowWords(c)}
+                      <td className={`${TD} break-words tabular-nums`}>
+                        <span className={isToTell(c) && c.told ? "font-medium text-amber-700" : ""}>{nowWords(c)}</span>
                         {problem && <span className="block text-[12px] font-normal text-amber-700" role="alert">{problem}</span>}
                       </td>
                       <td className={TD}>

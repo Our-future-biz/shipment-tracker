@@ -85,6 +85,8 @@ export interface ExtraJob {
   /** "Yes" for dangerous goods. */
   dangerous: string | null;
   masterJobId: string | null;
+  /** The filings its master job was marked as sent for (lib/masterJobFilings). */
+  filed?: readonly string[];
   customsProcedure: string | null;
   customsOffice: string | null;
   mrn: string | null;
@@ -764,14 +766,14 @@ const has = (value: string | null | undefined, fragment: string) => lower(value)
 
 /**
  * An export house of a Master Job that closes within MASTER_JOB_CLOSING_DAYS working days
- * (workingDaysAhead, D6), while the house is out of step: its Shipping Instructions not Confirmed,
- * its BoL draft not Approved, or its cargo not received (no Warehouse Received date). Those are an
+ * (workingDaysAhead, D6), while the house is out of step: its Shipping Instructions not Confirmed
+ * (and the SI not marked as sent on the Master Job), its BoL draft not Approved, or its cargo not received (no Warehouse Received date). Those are an
  * export's duties before the vessel: an import house owes none of them. Neither the Master Job nor
  * the house may have left (hasLeft). The Closing is the Master Job's own - the house's copy
  * follows it, but it is the Master Job that sails.
  */
 export function masterJobHouseSignals(
-  job: Pick<ExtraJob, "tradeDirection" | "shippingInstructions" | "bolDraft" | "warehouseReceivedDate" | "actualDeparture" | "actualArrival" | "actualDeliveryDate">,
+  job: Pick<ExtraJob, "tradeDirection" | "shippingInstructions" | "filed" | "bolDraft" | "warehouseReceivedDate" | "actualDeparture" | "actualArrival" | "actualDeliveryDate">,
   master: MasterJobFact | null,
   today: string,
   holidays: readonly string[] = [],
@@ -780,7 +782,7 @@ export function masterJobHouseSignals(
   if (!master || !closing || lower(job.tradeDirection) !== "export" || hasLeft(master) || hasLeft(job)) return [];
   if (closing < today || workingDaysAhead(today, closing, holidays) > MASTER_JOB_CLOSING_DAYS) return [];
   const behind = [
-    ...(has(job.shippingInstructions, "confirmed") ? [] : ["SI not confirmed"]),
+    ...(has(job.shippingInstructions, "confirmed") || job.filed?.includes("siClosing") ? [] : ["SI not confirmed"]),
     ...(has(job.bolDraft, "approved") ? [] : ["BoL draft not approved"]),
     ...(dayOf(job.warehouseReceivedDate) ? [] : ["cargo not received"]),
   ];

@@ -7,7 +7,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, TD, TH } from "@/styles/ui";
-import { NO_FONT_WORDS } from "../_lib/loadListPdf";
+import { NO_FONT_WORDS } from "@/lib/loadListPdf";
 import { missingDaysWords, scheduleFileName, scheduleOf, scheduleText, scheduleView } from "../_lib/schedule";
 import { downloadSchedulePdf } from "../_lib/schedulePdf";
 

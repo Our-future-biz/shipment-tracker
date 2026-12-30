@@ -14,6 +14,7 @@ import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackingEvent.repository";
 import type { ShipmentCutoffDismissalRecord } from "../schemas/shipmentCutoffDismissal.schema";
 import { companyHolidays } from "./companyHolidays";
+import { withFilingsSent } from "./masterJobFilingsSent.service";
 
 const MIN_REASON = 3;
 const MAX_REASON = 500;
@@ -49,8 +50,9 @@ class CutoffDismissalActionsService {
     if (reason.length < MIN_REASON) throw APIError.invalidArgument("Say why the missed cut-off is dismissed");
     if (reason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is too long (at most ${MAX_REASON} characters)`);
     const cutoff = input.cutoff;
-    const job = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, actor.companyID) : null;
-    if (!job) throw APIError.notFound("Shipment not found");
+    const found = isUuid(shipmentId) ? await shipmentRepository.getByIdForCompany(shipmentId, actor.companyID) : null;
+    if (!found) throw APIError.notFound("Shipment not found");
+    const [job = found] = await withFilingsSent(actor.companyID, [found]);
 
     // A typed cut-off is missed by today and the time alone. An AMS / ISF with no deadline typed is due so many working
     // days before the ETD: counted with the company's holidays, as both pages do, so the date stored is the one they show.

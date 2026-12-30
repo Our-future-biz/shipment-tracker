@@ -1586,6 +1586,7 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
         freightMode: shipmentTable.freightMode,
         department: shipmentTable.department,
         status: shipmentTable.status,
+        masterJobId: shipmentTable.masterJobId,
         cargoReadinessDate: shipmentTable.cargoReadinessDate,
         pickupDate: shipmentTable.pickupDate,
         estimatedDeparture: shipmentTable.estimatedDeparture,

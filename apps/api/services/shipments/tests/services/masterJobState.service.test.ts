@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // The standing of master jobs put together from its reads, run against stand-ins for the repositories.
 vi.mock("../../db/db", () => ({ db: {} }));
 vi.mock("../../repositories/masterJobState.repository", () => ({ masterJobStateRepository: { houses: vi.fn(), ownContainers: vi.fn(), houseContainers: vi.fn(), sailings: vi.fn() } }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: vi.fn() } }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: vi.fn() } }));
 vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { reviewFactsByShipmentIds: vi.fn() } }));
 vi.mock("../../services/companyHolidays", () => ({ companyHolidays: vi.fn() }));
 
+import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
+import { masterJobFilingRepository } from "../../repositories/masterJobFiling.repository";
 import { masterJobStateRepository } from "../../repositories/masterJobState.repository";
 import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
 import type { MasterJobRecord } from "../../schemas/masterJob.schema";
@@ -17,12 +21,14 @@ const files = vi.mocked(shipmentAttachmentRepository.reviewFactsByShipmentIds);
 const row = (over: Partial<MasterJobRecord>) =>
   ({ id: "m1", loadType: "Consolidation", freightMode: "", tradeDirection: "", masterBolNumber: "B1", masterBolType: "", personInCharge: "eva@firma.cz", ...over }) as MasterJobRecord;
 const house = (id: string, over: object = {}) =>
-  ({ id, masterJobId: "m1", jobNumber: `CZLCL${id}`, status: "", invoicingStatus: "", tradeDirection: "Import", freightMode: "Sea Freight", department: "", estimatedArrival: "2026-12-31", actualArrival: null, actualDeliveryDate: null, warehouseReceivedDate: null, mrn: "", customsDeadline: "", customsProcedure: "", ...over }) as never;
+  ({ id, masterJobId: "m1", jobNumber: `CZLCL${id}`, status: "", invoicingStatus: "", tradeDirection: "Import", freightMode: "Sea Freight", department: "", estimatedArrival: "2026-12-31", actualArrival: null, actualDeliveryDate: null, warehouseReceivedDate: null, mrn: "", customsDeadline: "", customsProcedure: "", vgm: "", ams: "", isf: "", ...over }) as never;
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-12-30T10:00:00Z") });
   for (const read of Object.values(repo)) if (vi.isMockFunction(read)) read.mockResolvedValue([]);
   files.mockResolvedValue([]);
+  vi.mocked(masterJobFilingRepository.list).mockResolvedValue([]);
+  vi.mocked(coLoadingSailingRepository.leftBehindOfEach).mockResolvedValue(new Map());
   vi.mocked(companyHolidays).mockResolvedValue(null);
 });
 afterEach(() => {

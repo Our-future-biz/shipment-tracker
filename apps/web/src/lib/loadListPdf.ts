@@ -126,24 +126,37 @@ const cellsOf = (r: LoadListRow): string[] => [
   r.delivery,
 ];
 
-/** The load list as a PDF document - or several (a manifest per container), each starting on a page of its own. */
-export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: PdfFonts): jsPDF {
-  const all = Array.isArray(lists) ? (lists as readonly LoadList[]) : [lists as LoadList];
-  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
-  let face = "helvetica";
+/** Sets a document in the face with Czech letters when its files are there, else in its own Helvetica: `clean` gives a text as that face can print it. */
+export function pdfPen(doc: jsPDF, fonts?: PdfFonts) {
+  const face = fonts ? UNICODE_FACE : "helvetica";
   if (fonts) {
     doc.addFileToVFS("DejaVuSans.ttf", fonts.regular);
     doc.addFont("DejaVuSans.ttf", UNICODE_FACE, "normal");
     doc.addFileToVFS("DejaVuSans-Bold.ttf", fonts.bold);
     doc.addFont("DejaVuSans-Bold.ttf", UNICODE_FACE, "bold");
-    face = UNICODE_FACE;
   }
-  const clean = (v: string) => (face === UNICODE_FACE ? v.replace(/\s/g, " ") : toHelvetica(v.replace(/\s/g, " ")));
-  const font = (style: "normal" | "bold", size: number, colour = INK) => {
-    doc.setFont(face, style);
-    doc.setFontSize(size);
-    doc.setTextColor(colour);
+  return {
+    clean: (v: string) => (fonts ? v.replace(/\s/g, " ") : toHelvetica(v.replace(/\s/g, " "))),
+    font: (style: "normal" | "bold", size: number, colour = INK) => {
+      doc.setFont(face, style);
+      doc.setFontSize(size);
+      doc.setTextColor(colour);
+    },
   };
+}
+
+/** The face's files; undefined when they could not be loaded. */
+export const pdfFonts = (): Promise<PdfFonts | undefined> =>
+  Promise.all([fontFile("/fonts/DejaVuSans.ttf"), fontFile("/fonts/DejaVuSans-Bold.ttf")]).then(
+    ([regular, bold]) => ({ regular, bold }),
+    () => undefined,
+  );
+
+/** The load list as a PDF document - or several (a manifest per container), each starting on a page of its own. */
+export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: PdfFonts): jsPDF {
+  const all = Array.isArray(lists) ? (lists as readonly LoadList[]) : [lists as LoadList];
+  const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "landscape", compress: true });
+  const { clean, font } = pdfPen(doc, fonts);
   doc.setProperties({ title: toHelvetica(all[0]?.title ?? "Load list") });
   all.forEach((list, n) => {
   if (n > 0) doc.addPage();
@@ -231,7 +244,7 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
     y += 2 + 4 * lines.length;
   };
   font("normal", 7.5, MUTED);
-  if (list.cancelled > 0) note(`${list.cancelled} cancelled ${list.cancelled === 1 ? "shipment is" : "shipments are"} linked to the sailing and left off this list.`);
+  if (list.cancelled > 0) note(`${list.cancelled} cancelled ${list.cancelled === 1 ? "shipment is" : "shipments are"} left off this list.`);
   // Left behind: named, so nobody looks for them in the box.
   if (list.shortShipped.length > 0) note(`Short-shipped, not on this list: ${list.shortShipped.join(", ")}.`);
   // On the Master Job but not linked to the sailing: named, never left off unsaid (Test Council S2-06).
@@ -272,10 +285,7 @@ export const NO_FONT_WORDS = "The font could not be loaded, so accents are missi
 
 /** Makes the load list's PDF in the browser and hands it to the user as a download. Without the font files it is still made, in Helvetica; false then, for the message to say so (NO_FONT_WORDS). */
 export async function downloadLoadListPdf(list: LoadList | readonly LoadList[], fileName?: string): Promise<boolean> {
-  const fonts = await Promise.all([fontFile("/fonts/DejaVuSans.ttf"), fontFile("/fonts/DejaVuSans-Bold.ttf")]).then(
-    ([regular, bold]) => ({ regular, bold }),
-    () => undefined,
-  );
+  const fonts = await pdfFonts();
   const first = Array.isArray(list) ? (list as readonly LoadList[])[0] : (list as LoadList);
   buildLoadListPdf(list, fonts).save(fileName ?? `${loadListFileName(first?.title ?? "Load list")}.pdf`);
   return !!fonts;

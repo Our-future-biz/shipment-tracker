@@ -25,6 +25,7 @@ const EVENTS: Readonly<Record<string, string>> = {
   split: "Split processed",
   freeTime: "Free time",
   schedule: "New schedule",
+  filing: "Carrier filing",
 };
 
 /** The milestones of a container, by their kinds: a rail container is unloaded, a sea one discharged. */

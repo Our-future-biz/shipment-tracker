@@ -967,6 +967,8 @@ describe("what Needs Attention reads", () => {
       freightMode: shipmentTable.freightMode,
       department: shipmentTable.department,
       status: shipmentTable.status,
+      // The filings sent on its master job are done for it.
+      masterJobId: shipmentTable.masterJobId,
       cargoReadinessDate: shipmentTable.cargoReadinessDate,
       pickupDate: shipmentTable.pickupDate,
       estimatedDeparture: shipmentTable.estimatedDeparture,

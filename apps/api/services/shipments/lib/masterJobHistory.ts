@@ -16,6 +16,7 @@ export const MASTER_JOB_EVENTS = {
   split: "split",
   freeTime: "freeTime",
   schedule: "schedule",
+  filing: "filing",
   discharged: "discharged",
   terminalOut: "terminal_out",
   hubArrived: "hub_arrived",

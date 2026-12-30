@@ -77,6 +77,13 @@ describe("the master jobs list's columns", () => {
     expect(found(consol, "CZLCL00000138")).toBe(false);
   });
 
+  it("show the next deadline, the earliest first and none last (E3)", () => {
+    expect(column("nextDeadline").defaultVisible).not.toBe(false);
+    const due = (over: object) => ({ nextDeadline: { key: "siClosing", date: "2026-12-31", time: "12:00", days: 1, state: "urgent", ...over } }) as Partial<MasterJobItem>;
+    expect(column("nextDeadline").text(job(due({})))).toBe("SI closing tomorrow 12:00");
+    expect(sorted("nextDeadline", [{ nextDeadline: null }, due({}), due({ time: "" }), due({ key: "vgmClosing", time: "09:00" })])).toEqual(["VGM closing tomorrow 09:00", "SI closing tomorrow 12:00", "SI closing tomorrow", ""]);
+  });
+
   it("search several thousand master jobs without reading them again for every letter (MJ30-0283)", () => {
     const jobs = Array.from({ length: 5000 }, (_, i) => job({ mczNumber: `MCZCONSOL${String(i + 1).padStart(8, "0")}`, vessel: "MSC ANNA" }));
     const found = rowSearch(columns);

@@ -1,6 +1,6 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
-import { oneLine, twoLines } from "./loadListPdf";
+import { oneLine, twoLines } from "@/lib/loadListPdf";
 import { SCHEDULE_NOTE, type Schedule } from "./schedule";
 
 // The schedule to send as a PDF (Owl Council 2, S11): A4 upright, the service and route on top, one

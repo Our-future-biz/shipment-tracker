@@ -432,6 +432,123 @@ export interface MasterJobStanding {
   houseNumbers: string[];
   /** The Co-Loading sailing it is the Master Job of ("MSC Anna 445W"); null when of none. */
   sailing: { id: string; serviceId: string; name: string } | null;
+  /** What is due next before it leaves (lib/masterJobFilings); null when nothing is. */
+  nextDeadline: MasterJobNextDeadline | null;
+}
+
+/** A closing or a filing's deadline still to be met (Council Outlay 17, E3). */
+export interface MasterJobNextDeadline {
+  /** closingDate | vgmClosing | siClosing | amsDeadline | isfDeadline */
+  key: "closingDate" | "vgmClosing" | "siClosing" | "amsDeadline" | "isfDeadline";
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:MM, "" for the date only */
+  time: string;
+  /** Calendar days from today; negative once it passed */
+  days: number;
+  /** missed: a filing not sent in time; urgent: by the next working day; attention: in the two after */
+  state: "missed" | "urgent" | "attention" | "ahead";
+}
+
+/** A filing sent once for the whole master job (Council Outlay 17, E1). */
+export interface MasterJobFiling {
+  filing: "vgmClosing" | "siClosing" | "amsDeadline" | "isfDeadline";
+  /** VGM, SI, AMS, ISF */
+  name: string;
+  /** Its deadline, YYYY-MM-DD; null for none */
+  date: string | null;
+  time: string;
+  /** No deadline is typed: counted from the ETD */
+  workedOut: boolean;
+  days: number | null;
+  due: "missed" | "urgent" | "attention" | "ahead" | null;
+  /** On its last day with a time of day; null otherwise */
+  minutesLeft: number | null;
+  /** again: sent, and the box or the vessel is another since; not_needed: the shipments' statuses say so; left: not marked and the cargo has left */
+  state: "open" | "sent" | "again" | "not_needed" | "left";
+  /** Why it has to be sent again; "" otherwise */
+  why: string;
+  sent: {
+    id: string;
+    byName: string;
+    /** ISO */
+    at: string;
+    /** After the deadline it had then */
+    late: boolean;
+    /** How many shipments were in the box */
+    shipments: number;
+  } | null;
+}
+
+/** A master job's filings, on its Tracking tab. */
+export interface MasterJobFilings {
+  filings: MasterJobFiling[];
+  /** Why this person can't mark them; "" when they may. */
+  refusal: string;
+  /** The VGMs our warehouse sent for the containers it stuffed; null when it has none of them or could not be asked. */
+  warehouseVgm: { sent: number; of: number } | null;
+}
+
+/** What the papers for the carrier are made from (Council Outlay 17, E2). */
+export interface MasterJobCarrierPapers {
+  masterJob: {
+    mczNumber: string;
+    masterBolNumber: string;
+    masterBolType: string;
+    bookingNumber: string;
+    shippingLine: string;
+    serviceName: string;
+    tradeDirection: string;
+    freightMode: string;
+    incotermOrigin: string;
+    incotermDestination: string;
+    shipper: string;
+    consignee: string;
+    vessel: string;
+    voyage: string;
+    pol: string;
+    pod: string;
+    hub: string;
+    destination: string;
+    estimatedDeparture: string | null;
+    closingDate: string | null;
+    vgmClosing: string | null;
+    vgmClosingTime: string;
+    siClosing: string | null;
+    siClosingTime: string;
+  };
+  containers: MasterJobPaperContainer[];
+  shipments: MasterJobPaperShipment[];
+  /** What each shipment counts in the box, as Box utilization has it: cancelled and Short-shipped ones too, marked so. */
+  rows: BoxUtilizationRow[];
+  /** False when the Warehouse could not be asked for its VGMs. */
+  warehouseRead: boolean;
+}
+
+export interface MasterJobPaperContainer {
+  containerNumber: string;
+  sealNumber: string;
+  type: string;
+  shipmentIds: string[];
+  /** Of the shipments that are on more than one container, what this one holds. */
+  parts: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[];
+  /** The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since. */
+  vgm: { kg: number; by: string; at: string; differs: boolean } | null;
+}
+
+export interface MasterJobPaperShipment {
+  id: string;
+  jobNumber: string;
+  houseBolNumber: string;
+  shipper: string;
+  consignee: string;
+  tradeDirection: string;
+  incotermOrigin: string;
+  incotermDestination: string;
+  typeOfPackages: string;
+  cargoDescription: string;
+  hsCode: string;
+  deliveryAddress: string;
 }
 
 export interface MasterJobItem extends CarrierRelease, MasterJobStanding {

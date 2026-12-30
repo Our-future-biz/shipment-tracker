@@ -126,6 +126,8 @@ export interface OpsCockpitJob extends AttentionShipment {
   dangerous: string;
   loadType: string;
   masterJobId: string | null;
+  /** The filings its master job was marked as sent for (lib/masterJobFilings), this job with it. */
+  filed?: readonly FilingKey[];
   /** SCP, JSD, T1, C-Goods. */
   customsProcedure: string;
   /** The office of a T1 procedure; "" under any other. */
@@ -633,9 +635,9 @@ export function cargoIn(job: Pick<OpsCockpitJob, "warehouseReceivedDate">, timel
 //   Closing    the cargo closing date, until the cargo is in.
 // Each has a time of day beside its date ("HH:mm" on Prague's clock, "" for the date only): due
 // today, it is missed or overdue once that time has passed. The 4 working days before the ETD have none.
-const statusHas = (status: string, fragment: string) => status.toLowerCase().includes(fragment);
+export const statusHas = (status: string, fragment: string) => status.toLowerCase().includes(fragment);
 /** A VGM that is not ours to file: done (Confirmed), not needed (Not Applicable) or the shipper's own (Customer). */
-const vgmNotOurs = (vgm: string) => statusHas(vgm, "confirmed") || statusHas(vgm, "not applicable") || vgm.trim().toLowerCase() === "customer";
+export const vgmNotOurs = (vgm: string) => statusHas(vgm, "confirmed") || statusHas(vgm, "not applicable") || vgm.trim().toLowerCase() === "customer";
 
 /** The columns a job's cut-offs are read from; how it travels says how long a missed one stays (stillBeforeDeparture). */
 export type CutoffJob = Pick<
@@ -661,20 +663,23 @@ export type CutoffJob = Pick<
   | "actualDeparture"
   | "actualArrival"
   | "actualDeliveryDate"
+  | "filed"
 >;
 
 /** How many working days before the ETD an AMS / ISF with no deadline typed is due. */
 export const FILED_BEFORE_ETD_WORKING_DAYS = 4;
 
 /** That day: weekends, the Czech holidays and the company's own days off are not counted (SHP-0186), as in every other window here. */
-function filedBeforeDeparture(job: CutoffJob, holidays: readonly string[]): string | null {
+export function filedBeforeDeparture(job: Pick<CutoffJob, "estimatedDeparture">, holidays: readonly string[]): string | null {
   if (!job.estimatedDeparture) return null;
   let day = job.estimatedDeparture;
   for (let i = 0; i < FILED_BEFORE_ETD_WORKING_DAYS; i++) day = previousWorkingDay(day, holidays);
   return day;
 }
 
-export type CutoffKey = "vgmClosing" | "siClosing" | "amsDeadline" | "isfDeadline" | "closingDate";
+/** What is filed with the carrier or the customs of the destination: each once for a whole master job. */
+export type FilingKey = "vgmClosing" | "siClosing" | "amsDeadline" | "isfDeadline";
+export type CutoffKey = FilingKey | "closingDate";
 
 interface CutoffDef {
   key: CutoffKey;
@@ -712,6 +717,16 @@ export interface CutoffDue {
   state: "missed" | "urgent" | "attention";
 }
 
+/** Where a date due by, with its time of day, stands on `day`; "ahead" when it is past both windows. */
+export function dueState(due: { date: string; time: string }, day: OpsDay): Pick<CutoffDue, "date" | "time" | "days"> & { state: CutoffDue["state"] | "ahead" } {
+  const { date } = due;
+  const minutes = minutesOf(due.time);
+  const time = minutes === null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  const days = daysBetween(day.today, date);
+  if (days < 0 || (days === 0 && minutes !== null && day.minutes > minutes)) return { date, time, days, state: "missed" };
+  return { date, time, days, state: date <= day.urgentUntil ? "urgent" : date <= day.attentionUntil ? "attention" : "ahead" };
+}
+
 /**
  * Whether the job is on its way or further, by its own dates: an ATD, an ATA or an actual
  * delivery. An import that arrived is gone though nobody typed its ATD.
@@ -731,13 +746,14 @@ const etdPassedFrom = (job: Pick<OpsCockpitJob, "tradeDirection" | "freightMode"
  * job on its ETD. A job with no ETD keeps it PASSED_DATE_KEPT_DAYS after `date` itself, not for
  * ever. (That the job has not left is asked apart: hasLeft.)
  */
-const stillBeforeDeparture = (job: Pick<OpsCockpitJob, "estimatedDeparture" | "tradeDirection" | "freightMode" | "department">, date: string, today: string) =>
+export const stillBeforeDeparture = (job: Pick<OpsCockpitJob, "estimatedDeparture" | "tradeDirection" | "freightMode" | "department">, date: string, today: string) =>
   job.estimatedDeparture ? today < etdPassedFrom(job, job.estimatedDeparture) : date >= addDays(today, -PASSED_DATE_KEPT_DAYS);
 
 /**
  * The job's cut-offs that count on `day`: those in the two windows, and the missed ones.
  *
  *   A job that has left (hasLeft) has none: nothing can be filed or missed any more.
+ *   A filing its master job was marked as sent for is done, whatever the job's own statuses say.
  *   A missed cut-off stays URGENT (D7) until "ETD passed, no ATD" takes over; with no ETD, for
  *   PASSED_DATE_KEPT_DAYS after its own date (stillBeforeDeparture).
  *   Closing counts until the cargo is in (`cargoIsIn`, see cargoIn): true drops it. Null - the
@@ -747,21 +763,15 @@ const stillBeforeDeparture = (job: Pick<OpsCockpitJob, "estimatedDeparture" | "t
 export function cutoffsOf(job: CutoffJob, day: OpsDay, cargoIsIn: boolean | null): CutoffDue[] {
   if (hasLeft(job)) return [];
   return CUTOFFS.flatMap((def): CutoffDue[] => {
-    const due = def.at(job, day.holidays);
-    if (!due) return [];
-    const { date } = due;
+    if (def.key !== "closingDate" && job.filed?.includes(def.key)) return [];
+    const at = def.at(job, day.holidays);
+    if (!at) return [];
     const isClosing = def.key === "closingDate";
     if (isClosing && cargoIsIn === true) return [];
-    const minutes = minutesOf(due.time);
-    const time = minutes === null ? "" : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-    const days = daysBetween(day.today, date);
-    const missed = days < 0 || (days === 0 && minutes !== null && day.minutes > minutes);
-    if (missed) {
-      if (isClosing && cargoIsIn === null) return [];
-      return stillBeforeDeparture(job, date, day.today) ? [{ key: def.key, date, time, days, state: "missed" }] : [];
-    }
-    if (date <= day.urgentUntil) return [{ key: def.key, date, time, days, state: "urgent" }];
-    return date <= day.attentionUntil ? [{ key: def.key, date, time, days, state: "attention" }] : [];
+    const { state, ...due } = dueState(at, day);
+    if (state === "ahead") return [];
+    if (state === "missed" && ((isClosing && cargoIsIn === null) || !stillBeforeDeparture(job, due.date, day.today))) return [];
+    return [{ key: def.key, ...due, state }];
   });
 }
 

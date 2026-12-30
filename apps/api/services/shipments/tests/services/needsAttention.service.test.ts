@@ -4,6 +4,10 @@ const shipments = vi.hoisted(() => ({ needsAttentionCandidates: vi.fn() }));
 const events = vi.hoisted(() => ({ factsOfKinds: vi.fn() }));
 const holidays = vi.hoisted(() => ({ _internalHolidaysNational: vi.fn() }));
 const dismissed = vi.hoisted(() => ({ liveByShipmentIds: vi.fn() }));
+const filings = vi.hoisted(() => ({ withVessels: vi.fn() }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: filings }));
+const sailings = vi.hoisted(() => ({ leftBehindOfEach: vi.fn() }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ holidays }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
@@ -12,6 +16,7 @@ vi.mock("../../repositories/shipmentCutoffDismissal.repository", () => ({ shipme
 
 import { CARGO_IN_EVENT_KINDS, NEEDS_ATTENTION_JOB_LIMIT } from "../../lib/needsAttention";
 import { DISMISSALS_NOT_KNOWN } from "../../services/cutoffDismissal.service";
+import { FILINGS_NOT_KNOWN } from "../../services/masterJobFilingsSent.service";
 import { CLOSING_NOT_KNOWN, needsAttentionService } from "../../services/needsAttention.service";
 
 // The reads of the Shipments list's Needs Attention, against stand-ins for the repositories: what
@@ -65,6 +70,8 @@ beforeEach(() => {
   shipments.needsAttentionCandidates.mockResolvedValue([]);
   events.factsOfKinds.mockResolvedValue([]);
   dismissed.liveByShipmentIds.mockResolvedValue([]);
+  filings.withVessels.mockResolvedValue([]);
+  sailings.leftBehindOfEach.mockResolvedValue(new Map());
   holidays._internalHolidaysNational.mockResolvedValue({ dates: [] });
 });
 
@@ -172,6 +179,25 @@ describe("Needs Attention's reads", () => {
     ]);
     expect(lists.notKnown).toEqual([]);
     expect(await needsAttentionService.urgentIds(COMPANY, NOW)).toEqual(["id-2", "id-4", "id-3"]);
+  });
+
+  it("leaves out a filing marked as sent on the job's master job, and names what is not known when those could not be read (Council Outlay 17, E1)", async () => {
+    const si = { siClosing: "2026-11-20", masterJobId: "m1" };
+    shipments.needsAttentionCandidates.mockResolvedValue([row(1, si), row(2, si), row(3, { ...si, masterJobId: null })]);
+    const ship = { vessel: "MSC Anna", voyage: "445W" };
+    filings.withVessels.mockResolvedValue([{ masterJobId: "m1", filing: "siClosing", ...ship, shipmentIds: ["id-1"], now: ship }]);
+    const lists = await needsAttentionService.lists(COMPANY, NOW);
+    expect(filings.withVessels).toHaveBeenCalledWith(COMPANY, ["m1"]);
+    // Another came onto the master job after it was sent: its SI is still to send.
+    expect(ids(lists.within24h).sort()).toEqual(["id-2", "id-3"]);
+    expect(lists.notKnown).toEqual([]);
+    // One left behind goes on another ship: what was sent for this one does not speak for it.
+    sailings.leftBehindOfEach.mockResolvedValue(new Map([["m1", new Set(["id-1"])]]));
+    expect(ids((await needsAttentionService.lists(COMPANY, NOW)).within24h).sort()).toEqual(["id-1", "id-2", "id-3"]);
+    filings.withVessels.mockRejectedValue(new Error("away"));
+    const unread = await needsAttentionService.lists(COMPANY, NOW);
+    expect(ids(unread.within24h).sort()).toEqual(["id-1", "id-2", "id-3"]);
+    expect(unread.notKnown).toEqual([FILINGS_NOT_KNOWN]);
   });
 
   it("treats nothing as dismissed and names what is not known when the dismissals could not be read", async () => {

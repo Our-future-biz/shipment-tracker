@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { BoxRow } from "./boxUtilization";
+import type { interfaces } from "@/lib/api/client";
 import { freightTermsOf, listFailedWords, listUnready, loadListCells, loadListFileName, loadListMarks, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, saleIncotermOf } from "./loadList";
 import { buildLoadListPdf } from "./loadListPdf";
+
+type BoxRow = interfaces.BoxUtilizationRow;
 
 const sailing = { vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-03", departureDate: null };
 const row = (more: Partial<BoxRow> = {}): BoxRow => ({

@@ -3,8 +3,11 @@
 // money on it. Pure, so it is tested without the browser; the PDF and the file for Excel are both
 // made from the one model.
 
-import type { BoxRow } from "./boxUtilization";
+import type { interfaces } from "@/lib/api/client";
 import { csvNumber } from "@/lib/csv";
+
+/** What a shipment counts in a box, as Box utilization has it. */
+type BoxRow = interfaces.BoxUtilizationRow;
 
 /** A linked shipment as the load list reads it (a shipments-list row). */
 export interface LoadListShipment {

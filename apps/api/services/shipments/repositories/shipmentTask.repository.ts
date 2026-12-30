@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db, type Tx } from "../db/db";
 import { shipmentTaskTable, type ShipmentTaskRecord } from "../schemas/shipmentTask.schema";
@@ -19,6 +19,17 @@ class ShipmentTaskRepository extends TenantRepository<typeof shipmentTaskTable> 
           isNull(shipmentTaskTable.deletedAt),
         ),
       );
+  }
+
+  /** Which of these shipments have the task ticked. */
+  async tickedAmong(shipmentIds: readonly string[], companyId: string, taskKey: string, tx?: Tx): Promise<Set<string>> {
+    if (shipmentIds.length === 0) return new Set();
+    const t = shipmentTaskTable;
+    const rows = await (tx ?? this.db)
+      .select({ id: t.shipmentId })
+      .from(t)
+      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), eq(t.taskKey, taskKey), eq(t.completed, true), isNull(t.deletedAt)));
+    return new Set(rows.map((r) => r.id));
   }
 
   // One statement, so two clicks at once can't create the task twice. A completed task

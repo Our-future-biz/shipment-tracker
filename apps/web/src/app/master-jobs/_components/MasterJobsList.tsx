@@ -25,6 +25,7 @@ import { PillTabs } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, EMPTY, HINT, LINK, REF } from "@/styles/ui";
 import { boxText, dayRange, goTo, openParams } from "../_lib/listAddress";
+import { DUE_TONES, compareNextDeadlines, nextDeadlineWords } from "../_lib/filings";
 import { LIST_STATES, STAGE_OPTIONS, compareMarks, compareStages, holdsContainer, isMine, isOnTheWater, showsState, stageWords, thisWeek } from "../_lib/masterJobState";
 import { kgFromTons } from "../_lib/mblWeight";
 import { MasterJobMarks, MasterJobStage } from "./MasterJobMarks";
@@ -215,6 +216,21 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
       sorter: compareMarks,
       render: (_, m) =>
         m.marks.length > 0 ? <MasterJobMarks marks={m.marks} most={1} onOpen={(mark) => goTo(openParams(window.location.search, m.id, mark.tab))} /> : orDash(""),
+    },
+    {
+      key: "nextDeadline",
+      title: "Next deadline",
+      width: 220,
+      text: (m) => nextDeadlineWords(m.nextDeadline),
+      sorter: compareNextDeadlines,
+      render: (_, m) =>
+        m.nextDeadline ? (
+          <Pill tone={DUE_TONES[m.nextDeadline.state]} title={[formatDate(m.nextDeadline.date), m.nextDeadline.time].filter(Boolean).join(" ")}>
+            {nextDeadlineWords(m.nextDeadline)}
+          </Pill>
+        ) : (
+          orDash("")
+        ),
     },
     textColumn("masterBolNumber", (m) => m.masterBolNumber, { code: true }),
     // By air a Full Load reads Single Shipment (and is filtered as one). A category, so a pill.

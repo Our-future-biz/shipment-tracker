@@ -13,7 +13,7 @@ import { TRACKING_ATTENTION_KEY } from "./useTrackingAttention";
 // 17, step 7). None says anything on failure: the window or the card shows why.
 
 /** What reaches the shipments of a master job: their dates, events and notices, wherever they are shown. */
-function afterHousesWrite(queryClient: QueryClient) {
+export function afterHousesWrite(queryClient: QueryClient) {
   afterMasterJobWrite(queryClient);
   void queryClient.invalidateQueries({ queryKey: ["shipment-tracking"] });
   void queryClient.invalidateQueries({ queryKey: ["shipment-tasks"] });

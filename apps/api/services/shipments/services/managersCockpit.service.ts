@@ -29,6 +29,7 @@ import { shipmentTrackingEventRepository } from "../repositories/shipmentTrackin
 import { claimTimeLimitsService } from "./claimTimeLimits.service";
 import { companyHolidays } from "./companyHolidays";
 import { DISMISSALS_NOT_KNOWN, cutoffDismissalsOf } from "./cutoffDismissal.service";
+import { FILINGS_NOT_KNOWN, withFilingsSent } from "./masterJobFilingsSent.service";
 import { AUDIT_PARTS, managersAuditLine } from "./managersCockpitAudit.service";
 import { extraSignals } from "./managersCockpitExtra.service";
 import { handoverFacts } from "./managersCockpitHandover.service";
@@ -149,7 +150,10 @@ class ManagersCockpitService {
       companyHolidays(companyId, today),
     ]);
     if (filters.reports === "mine" && !users) throw APIError.unavailable(REPORTS_NOT_KNOWN);
-    const jobs: OpsCockpitJob[] = rows.slice(0, COCKPIT_JOB_LIMIT);
+    const read: OpsCockpitJob[] = rows.slice(0, COCKPIT_JOB_LIMIT);
+    // A filing marked as sent on the job's master job is done for it (lib/managersCockpit cutoffsOf).
+    const marked = await part(FILINGS_NOT_KNOWN, () => cockpitReads(() => withFilingsSent(companyId, read)));
+    const jobs = marked ?? read;
     const ids = jobs.map((j) => j.id);
     const extraHolidays = uploaded ?? [];
     const emailOf = users && new Map(users.map((u) => [u.id, u.email]));
@@ -226,6 +230,7 @@ class ManagersCockpitService {
         ...(extra ? extra.notKnown : [NOT_KNOWN.extra]),
         ...(team ? team.notKnown : [NOT_KNOWN.team]),
         ...(dismissed ? [] : [DISMISSALS_NOT_KNOWN]),
+        ...(marked ? [] : [FILINGS_NOT_KNOWN]),
         ...audit.notKnown,
         ...handover.notKnown,
         ...(cargoClaims ? [] : [CLAIM_PARTS.claims]),

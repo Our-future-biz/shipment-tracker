@@ -35,6 +35,9 @@ class MasterJobStateRepository {
         mrn: s.mrn,
         customsDeadline: s.customsDeadline,
         customsProcedure: s.customsProcedure,
+        vgm: s.vgm,
+        ams: s.ams,
+        isf: s.isf,
       })
       .from(s)
       .where(and(eq(s.companyId, companyId), ofThese(s.masterJobId, ids), isNull(s.deletedAt)))

@@ -48,6 +48,8 @@ const clients = vi.hoisted(() => ({
   warehouse: { _internalWarehouseOperationsFacts: vi.fn(db.call("call.warehouse")) },
   trucking: { _internalTruckingOperationsFacts: vi.fn(db.call("call.trucking")) },
 }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOfEach: async () => new Map() } }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => clients);
