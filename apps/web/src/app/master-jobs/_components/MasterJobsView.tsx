@@ -14,13 +14,14 @@ import { confirmLeave } from "@/lib/confirmLeave";
 import { answerLost } from "@/lib/masterJobLink";
 import { replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { pastMarker } from "@/hooks/useUnsavedGuard";
-import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob } from "@/hooks/useMasterJobs";
+import { useCreateMasterJob, useDeleteMasterJob, useMasterJob, useMasterJobs, useUpdateMasterJob, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { MasterJobsList } from "./MasterJobsList";
 import { MJ_ANCHORS, MJ_DATE_ROWS, MblDetailsTab } from "./MblDetailsTab";
 import { MasterJobShipments } from "./MasterJobShipments";
 import { MasterJobContainers } from "./MasterJobContainers";
 import { FULL_LOAD, isCancelled, loadTypeLabel } from "@/lib/enums";
 import { MasterJobFacts } from "./MasterJobFacts";
+import { MasterJobStatusLine } from "./MasterJobMarks";
 import { CARD_BODY_PADDED, MasterJobCard, jumpTo, useCardsSettled } from "./MasterJobFields";
 import { MasterJobCostsTab } from "./MasterJobCostsTab";
 import { MasterJobCountedTwice } from "./MasterJobCountedTwice";
@@ -194,6 +195,12 @@ export function MasterJobsView() {
     if (shownTab === "mbl" || setDetailTab("mbl")) setPendingJump({ on: openId, target });
   };
 
+  // What needs a look opens where it is put right: a late date at its row, the rest on their tab.
+  const openMark = (mark: MasterJobItem["marks"][number]) => {
+    if (mark.key === "eta_passed" || mark.key === "etd_passed") jumpFromFacts(mark.key === "eta_passed" ? MJ_ANCHORS.eta : MJ_ANCHORS.etd);
+    else setDetailTab(mark.tab);
+  };
+
   // An opened master job: the shipment detail page's shape - a white header band with the
   // actions row, the summary card and the tab strip, then the tab content.
   if (openId) {
@@ -237,6 +244,7 @@ export function MasterJobsView() {
               {/* The master job at a glance - its number first - above the tabs, on every tab */}
               <div className={`${CARD} mt-3 px-5 pt-3 pb-2.5`}>
                 <MasterJobFacts masterJob={mj} shipments={detail.shipments} onJump={jumpFromFacts} />
+                <MasterJobStatusLine masterJob={mj} warehouseContainers={detail.warehouseContainers} onOpen={openMark} />
               </div>
 
               {/* Tabs, in the shipment header's look */}

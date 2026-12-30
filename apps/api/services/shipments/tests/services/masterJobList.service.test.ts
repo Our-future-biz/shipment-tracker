@@ -11,6 +11,10 @@ vi.mock("../../db/db", () => ({ db: {} }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: {} }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { listAll: vi.fn() } }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofCompany: vi.fn() } }));
+vi.mock("../../services/masterJobState.service", () => {
+  const standing = { state: { stage: "booked", reached: 0, of: 0 }, marks: [], containerNumbers: [], houseNumbers: [], sailing: null };
+  return { standingOfNew: () => standing, masterJobStandings: async (rows: { id: string }[]) => new Map(rows.map((r) => [r.id, standing])) };
+});
 
 import { masterJobRepository } from "../../repositories/masterJob.repository";
 import { masterJobHouseKindsRepository } from "../../repositories/masterJobHouseKinds.repository";

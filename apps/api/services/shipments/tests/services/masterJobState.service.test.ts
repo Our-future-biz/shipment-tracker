@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The standing of master jobs put together from its reads, run against stand-ins for the repositories.
+vi.mock("../../db/db", () => ({ db: {} }));
+vi.mock("../../repositories/masterJobState.repository", () => ({ masterJobStateRepository: { houses: vi.fn(), ownContainers: vi.fn(), houseContainers: vi.fn(), sailings: vi.fn() } }));
+vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { reviewFactsByShipmentIds: vi.fn() } }));
+vi.mock("../../services/companyHolidays", () => ({ companyHolidays: vi.fn() }));
+
+import { masterJobStateRepository } from "../../repositories/masterJobState.repository";
+import { shipmentAttachmentRepository } from "../../repositories/shipmentAttachment.repository";
+import type { MasterJobRecord } from "../../schemas/masterJob.schema";
+import { companyHolidays } from "../../services/companyHolidays";
+import { masterJobStandings, standingOfNew } from "../../services/masterJobState.service";
+
+const repo = vi.mocked(masterJobStateRepository);
+const files = vi.mocked(shipmentAttachmentRepository.reviewFactsByShipmentIds);
+const row = (over: Partial<MasterJobRecord>) =>
+  ({ id: "m1", loadType: "Consolidation", freightMode: "", tradeDirection: "", masterBolNumber: "B1", masterBolType: "", personInCharge: "eva@firma.cz", ...over }) as MasterJobRecord;
+const house = (id: string, over: object = {}) =>
+  ({ id, masterJobId: "m1", jobNumber: `CZLCL${id}`, status: "", invoicingStatus: "", tradeDirection: "Import", freightMode: "Sea Freight", department: "", estimatedArrival: "2026-12-31", actualArrival: null, actualDeliveryDate: null, warehouseReceivedDate: null, mrn: "", customsDeadline: "", customsProcedure: "", ...over }) as never;
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-12-30T10:00:00Z") });
+  for (const read of Object.values(repo)) if (vi.isMockFunction(read)) read.mockResolvedValue([]);
+  files.mockResolvedValue([]);
+  vi.mocked(companyHolidays).mockResolvedValue(null);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+describe("the standing of master jobs", () => {
+  it("reads nothing for none, names the ones asked about, and the whole company's at once", async () => {
+    expect(await masterJobStandings([], "co")).toEqual(new Map());
+    expect(repo.houses).not.toHaveBeenCalled();
+    await masterJobStandings([row({})], "co");
+    expect(repo.houses).toHaveBeenLastCalledWith("co", ["m1"]);
+    await masterJobStandings([row({})], "co", true);
+    expect(repo.sailings).toHaveBeenLastCalledWith("co", undefined);
+  });
+
+  it("goes by its shipments' mode and direction while it has none, and reads the files of those asked about only", async () => {
+    repo.houses.mockResolvedValue([house("1"), house("2", { estimatedArrival: "2027-03-01" })]);
+    const got = (await masterJobStandings([row({ estimatedArrival: "2026-12-31" })], "co")).get("m1")!;
+    expect(files).toHaveBeenCalledWith(["1"], "co");
+    expect(got.marks.map((m) => m.text)).toEqual(["ETA tomorrow · no container number", "ETA tomorrow · 1 of 2 without customs paperwork"]);
+    expect(got.houseNumbers).toEqual(["CZLCL1", "CZLCL2"]);
+  });
+
+  it("takes a Full Load's containers from its shipments that go, and finds it by every number", async () => {
+    repo.houses.mockResolvedValue([house("1"), house("2", { status: "Cancelled Shipment" })]);
+    repo.houseContainers.mockResolvedValue([
+      { masterJobId: "m1", shipmentId: "1", containerNumber: "TESU2061527" },
+      { masterJobId: "m1", shipmentId: "2", containerNumber: "" },
+    ]);
+    const missing = async (loadType: string) => (await masterJobStandings([row({ loadType, estimatedArrival: "2026-12-31" })], "co")).get("m1")!;
+    const full = await missing("Full Load");
+    expect(full.containerNumbers).toEqual(["TESU2061527"]);
+    expect(full.marks.some((m) => m.key === "no_container")).toBe(false);
+    // A consolidation's box is on the master job itself.
+    expect((await missing("Consolidation")).marks.some((m) => m.key === "no_container")).toBe(true);
+  });
+
+  it("names its sailing, and gives each master job its own", async () => {
+    repo.sailings.mockResolvedValue([{ masterJobId: "m2", id: "s1", serviceId: "v1", name: "MSC Anna 445W" }]);
+    repo.houses.mockResolvedValue([house("1", { actualDeliveryDate: "2026-12-29" })]);
+    const all = await masterJobStandings([row({}), row({ id: "m2" })], "co", true);
+    expect(all.get("m1")).toMatchObject({ sailing: null, state: { stage: "delivered", reached: 1, of: 1 } });
+    expect(all.get("m2")).toMatchObject({ sailing: { id: "s1", serviceId: "v1", name: "MSC Anna 445W" }, state: { stage: "booked", reached: 0, of: 0 }, houseNumbers: [] });
+  });
+
+  it("knows a new one without a read", () => {
+    expect(standingOfNew(row({ personInCharge: "" }))).toMatchObject({ state: { stage: "booked", reached: 0, of: 0 }, marks: [{ key: "nobody" }], sailing: null });
+    expect(repo.houses).not.toHaveBeenCalled();
+  });
+});

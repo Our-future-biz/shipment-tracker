@@ -12,6 +12,7 @@ import { CO_LOADING_KEY } from "./useCoLoadingServices";
 import { invalidateAfterMasterJobLink, queuedWrite } from "./useShipments";
 
 export type MasterJobItem = interfaces.MasterJobItem;
+export type MasterJobDetail = interfaces.MasterJobDetail;
 export type MasterJobContainerLine = interfaces.MasterJobContainerLine;
 export type MasterJobShipmentItem = interfaces.MasterJobShipmentItem;
 export type MasterJobContainerDifference = interfaces.MasterJobContainerDifference;
@@ -164,6 +165,8 @@ export function useMasterJob(id: string | null) {
     containers: query.data?.containers ?? [],
     shipments: query.data?.shipments ?? [],
     containerDifferences: query.data?.containerDifferences ?? [],
+    /** The warehouse's containers made from it; null when the Warehouse could not be asked. */
+    warehouseContainers: query.data?.warehouseContainers ?? null,
     isLoading: isId && !masterJob && !notFound && query.isPending,
     notFound,
     isError: failed,

@@ -11,7 +11,7 @@ import { StaleNotice } from "@/components/finance/StaleNotice";
 import { LoadFailed } from "@/components/LoadFailed";
 import { TOOLBAR_BUTTON_CLASS } from "@/components/gridFilters";
 import { COLUMN_MAP, DROPDOWN_OPTIONS, joinDateTime } from "@/lib/columnConfig";
-import { SHORT_DATE_FORMATS, formatDate, formatDateTime } from "@/lib/date";
+import { SHORT_DATE_FORMATS, businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { LOAD_TYPE_FILTER_OPTIONS, loadTypeLabel } from "@/lib/enums";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { compareMczNumbers, matchesMczSearch } from "@/lib/mcz";
@@ -20,17 +20,20 @@ import { emailBehind, nameOf, personText, type PeopleNames } from "@/lib/personN
 import { isPlainClick, replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { PillTabs } from "@/components/SectionCard";
 import { Pill } from "@/components/Pill";
 import { BTN_PRIMARY, EMPTY, HINT, LINK, REF } from "@/styles/ui";
-import { boxText, etdRange, goTo, openParams } from "../_lib/listAddress";
+import { boxText, dayRange, goTo, openParams } from "../_lib/listAddress";
+import { LIST_STATES, STAGE_OPTIONS, compareMarks, compareStages, holdsContainer, isMine, isOnTheWater, showsState, stageWords, thisWeek } from "../_lib/masterJobState";
 import { kgFromTons } from "../_lib/mblWeight";
+import { MasterJobMarks, MasterJobStage } from "./MasterJobMarks";
 
 // An empty cell reads "—", as in every list of the app.
 const orDash = (v: string | null | undefined) => (v ? v : <span className={EMPTY}>—</span>);
 
 // The load types as the title row's pills (the same ?load= filter the list always had).
-const LOAD_PILLS = [{ key: "", label: "All" }, ...LOAD_TYPE_FILTER_OPTIONS.map((v) => ({ key: v, label: v }))];
+const LOAD_PILLS = [{ key: "", label: "All load types" }, ...LOAD_TYPE_FILTER_OPTIONS.map((v) => ({ key: v, label: v }))];
 
 interface MasterJobsListProps {
   masterJobs: MasterJobItem[];
@@ -48,16 +51,16 @@ interface MasterJobsListProps {
   gridView: KeptGridView;
 }
 
-// The search, the load type and the ETD range live in the URL (?q=, ?load=, ?etd=from,to); the
+// The search, Active / Done, the load type, the ETD and ETA ranges and the quick picks live in the URL (?q=, ?state=,
+// ?load=, ?etd=from,to, ?eta=from,to, ?water=1, ?mine=1); the
 // column filters (Trade Direction, Shipping line and the rest) are the grid's own, kept for the
-// browser tab. Either way a list left for a master job comes back as it was. As on Shipments, the
-// toolbar holds one quick filter (the ETD range); the others are under Filters.
-type FilterKey = "q" | "load" | "etd";
+// browser tab. Either way a list left for a master job comes back as it was. It opens on the Active ones (D8).
+type FilterKey = "q" | "state" | "load" | "etd" | "eta" | "water" | "mine";
 
 const byText = (a: string, b: string) => a.localeCompare(b);
 
-/** An ETD typed in the range: as it is shown, or without the zeros (1.1.2027). */
-const ETD_FORMATS = ["DD.MM.YYYY", ...SHORT_DATE_FORMATS];
+/** A day typed in a range: as it is shown, or without the zeros (1.1.2027). */
+const RANGE_FORMATS = ["DD.MM.YYYY", ...SHORT_DATE_FORMATS];
 
 /** The Shipments grid's title and width for a field; one only the master job has takes `ownTitle`. */
 const asShipments = (key: string, ownTitle?: string) => {
@@ -121,12 +124,34 @@ function dateColumn(
   };
 }
 
+const inRange = (day: string | null, [from, to]: [from: string, to: string]): boolean => (!from || (!!day && day >= from)) && (!to || (!!day && day <= to));
+
+interface RangeFilterProps {
+  /** "ETD", "ETA". */
+  name: string;
+  range: [from: string, to: string];
+  onChange: (param: string) => void;
+}
+
+function RangeFilter({ name, range: [from, to], onChange }: RangeFilterProps) {
+  return (
+    <DatePicker.RangePicker
+      className="w-56"
+      placeholder={[`${name} from`, `${name} to`]}
+      format={RANGE_FORMATS}
+      aria-label={name}
+      value={from || to ? [from ? dayjs(from) : null, to ? dayjs(to) : null] : null}
+      onChange={(range) => onChange(range && (range[0] || range[1]) ? `${range[0]?.format("YYYY-MM-DD") ?? ""},${range[1]?.format("YYYY-MM-DD") ?? ""}` : "")}
+    />
+  );
+}
+
 /** One of the master job's people, as the Shipments grid has them: shown by name, found by the name or the e-mail. */
-function personColumn(key: string, get: (m: MasterJobItem) => string, names: PeopleNames): AppGridColumn<MasterJobItem> {
+function personColumn(key: string, get: (m: MasterJobItem) => string, names: PeopleNames, shown = false): AppGridColumn<MasterJobItem> {
   return {
     key,
     ...asShipments(key),
-    defaultVisible: false,
+    defaultVisible: shown,
     text: (m) => personText(get(m), names),
     sorter: (a, b) => byText(nameOf(get(a), names), nameOf(get(b), names)),
     render: (_, m) => <span title={emailBehind(get(m), names) || undefined}>{orDash(nameOf(get(m), names))}</span>,
@@ -174,6 +199,24 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
       sorter: (a, b) => compareMczNumbers(a.mczNumber, b.mczNumber),
       render: (_, m) => <MasterJobLink masterJob={m} />,
     },
+    {
+      key: "state",
+      title: "Status",
+      width: 140,
+      text: stageWords,
+      filterOptions: STAGE_OPTIONS,
+      sorter: compareStages,
+      render: (_, m) => <MasterJobStage masterJob={m} />,
+    },
+    {
+      key: "marks",
+      title: "Needs a look",
+      width: 300,
+      text: (m) => m.marks.map((k) => k.text).join("; "),
+      sorter: compareMarks,
+      render: (_, m) =>
+        m.marks.length > 0 ? <MasterJobMarks marks={m.marks} most={1} onOpen={(mark) => goTo(openParams(window.location.search, m.id, mark.tab))} /> : orDash(""),
+    },
     textColumn("masterBolNumber", (m) => m.masterBolNumber, { code: true }),
     // By air a Full Load reads Single Shipment (and is filtered as one). A category, so a pill.
     {
@@ -196,6 +239,8 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
     dateColumn("actualDeparture", (m) => m.actualDeparture),
     dateColumn("estimatedArrival", (m) => m.estimatedArrival),
     dateColumn("actualArrival", (m) => m.actualArrival),
+    dateColumn("etaWarehouse", (m) => m.etaWarehouse),
+    personColumn("personInCharge", (m) => m.personInCharge, names, true),
     {
       key: "shipmentCount",
       title: "Shipments",
@@ -206,6 +251,9 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
       render: (_, m) => <span className="tabular-nums">{m.shipmentCount}</span>,
     },
     // Every other field of the master job, shown when picked under Columns (and searched always).
+    // Found by the search too: the containers on it and on its shipments, and the shipments' job numbers.
+    { ...textColumn("containerNumber", (m) => m.containerNumbers.join(", "), { hidden: true, code: true }), matches: (m, typed) => holdsContainer(m.containerNumbers, typed) },
+    textColumn("houseNumbers", (m) => m.houseNumbers.join(", "), { hidden: true, title: "Shipment Numbers", code: true }),
     textColumn("bookingNumber", (m) => m.bookingNumber, { hidden: true, code: true }),
     textColumn("shipper", (m) => m.shipper, { hidden: true }),
     textColumn("consignee", (m) => m.consignee, { hidden: true }),
@@ -220,7 +268,6 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
     dateColumn("originalsReceivedDate", (m) => m.originalsReceivedDate, { hidden: true }),
     dateColumn("telexReleaseReceivedDate", (m) => m.telexReleaseReceivedDate, { hidden: true }),
     dateColumn("deliveryOrderDate", (m) => m.deliveryOrderDate, { hidden: true }),
-    dateColumn("etaWarehouse", (m) => m.etaWarehouse, { hidden: true }),
     dateColumn("closingDate", (m) => m.closingDate, { hidden: true, time: (m) => m.closingTime }),
     dateColumn("vgmClosing", (m) => m.vgmClosing, { hidden: true, time: (m) => m.vgmClosingTime }),
     dateColumn("siClosing", (m) => m.siClosing, { hidden: true, time: (m) => m.siClosingTime }),
@@ -237,7 +284,6 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
     // In kg, as the Shipments grid shows it; the master job keeps tons.
     textColumn("totalWeightTons", (m) => kgFromTons(m.totalWeightTons), { hidden: true, number: normalizeMoneyInput }),
     textColumn("totalVolumeCbm", (m) => m.totalVolumeCbm, { hidden: true, number: volumeInputText }),
-    personColumn("personInCharge", (m) => m.personInCharge, names),
     personColumn("holidayCover", (m) => m.holidayCover, names),
     personColumn("createdBy", (m) => m.createdBy, names),
     {
@@ -256,7 +302,14 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
   const searchParams = useSearchParams();
   const get = (key: FilterKey) => searchParams.get(key) ?? "";
   const load = get("load");
-  const [etdFrom, etdTo] = etdRange(get("etd"));
+  const state = get("state");
+  const etd = get("etd");
+  const eta = get("eta");
+  const water = !!get("water");
+  const mine = !!get("mine");
+  const { user } = useAuth();
+  const email = user?.email ?? "";
+  const week = thisWeek(businessToday());
   // The box holds what is typed until the address has it (_lib/listAddress), then follows the address.
   const urlQuery = get("q");
   const [typed, setTyped] = useState<string | null>(null);
@@ -269,7 +322,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
   // server is (MJ30-0144).
   const setFilter = (key: FilterKey, value: string) => replaceSearchParams(pathname, { [key]: value });
 
-  // "Clear filters" starts the ETD picker afresh: a range typed in it, with the cursor still there, was otherwise
+  // "Clear filters" starts the pickers afresh: a range typed in it, with the cursor still there, was otherwise
   // handed in by the picker as it lost focus, after the clear, and the filter came back (SHP-2605). A change from a
   // picker that was cleared away is not taken.
   const pickerGeneration = useRef(0);
@@ -286,27 +339,45 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
     [masterJobs],
   );
 
-  const rows = useMemo(
-    () =>
-      // The search itself is the grid's (it reads every column, the hidden ones too); the page
-      // keeps its text in the URL.
-      masterJobs.filter((m) => {
-        if (load && loadTypeLabel(m.loadType, masterJobModeOf(m)) !== load) return false;
-        if (etdFrom && (!m.estimatedDeparture || m.estimatedDeparture < etdFrom)) return false;
-        if (etdTo && (!m.estimatedDeparture || m.estimatedDeparture > etdTo)) return false;
-        return true;
-      }),
-    [masterJobs, load, etdFrom, etdTo],
-  );
+  const rows = useMemo(() => {
+    const [etdDays, etaDays] = [dayRange(etd), dayRange(eta)];
+    // The search itself is the grid's (it reads every column, the hidden ones too); the page
+    // keeps its text in the URL.
+    return masterJobs.filter(
+      (m) =>
+        showsState(state, m.state) &&
+        (!load || loadTypeLabel(m.loadType, masterJobModeOf(m)) === load) &&
+        (!water || isOnTheWater(m)) &&
+        (!mine || isMine(m, email)) &&
+        inRange(m.estimatedDeparture, etdDays) &&
+        inRange(m.estimatedArrival, etaDays),
+    );
+  }, [masterJobs, state, load, water, mine, email, etd, eta]);
 
   const names = usePeopleNames();
   // The same columns from one render to the next: the grid keeps each row's text for the search by them.
   const columns = useMemo(() => masterJobColumns(lines, names), [lines, names]);
 
-  const filtered = !!(urlQuery.trim() || load || etdFrom || etdTo);
+  const filtered = !!(urlQuery.trim() || state || load || etd || eta || water || mine);
+  /** Taken from the address as it is now, as every filter is. */
+  const pickers: { key: "eta" | "water" | "mine"; value: string; on: boolean; label: string; title: string }[] = [
+    { key: "eta", value: week, on: eta === week, label: "This week", title: "ETA this week, Monday to Sunday" },
+    { key: "water", value: "1", on: water, label: "On the water", title: "Left and not arrived yet" },
+    { key: "mine", value: "1", on: mine, label: "My master jobs", title: "You are in Handled By or Holiday Cover" },
+  ];
 
   // With master jobs there, an empty list is a filtered one (the URL's or the grid's column filters).
   let emptyText: ReactNode = masterJobs.length > 0 ? "No master jobs match these filters." : "No master jobs yet - create the first one with New Master Job.";
+  if (masterJobs.length > 0 && state !== "all") {
+    emptyText = (
+      <>
+        No {state === "done" ? "Done" : "Active"} master jobs match these filters.{" "}
+        <button type="button" className={`${LINK} bg-transparent border-0 p-0 cursor-pointer`} onClick={() => setFilter("state", "all")}>
+          Look in all of them
+        </button>
+      </>
+    );
+  }
   // A list that is still being read is not an empty one, and neither is one that could not be read.
   if (isLoading) emptyText = "Loading master jobs…";
   if (isError && masterJobs.length === 0) emptyText = <LoadFailed what="the master jobs" error={loadError} onRetry={onReload} />;
@@ -327,8 +398,18 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
     <AppGrid<MasterJobItem>
       title="Master Jobs"
       headerExtra={
-        <div role="group" aria-label="Filter by load type">
-          <PillTabs tabs={LOAD_PILLS} active={load} onChange={(v) => setFilter("load", v)} />
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <div role="group" aria-label="Active or done">
+            <PillTabs tabs={LIST_STATES} active={LIST_STATES.find((s) => s.key === state)?.key ?? ""} onChange={(v) => setFilter("state", v)} />
+          </div>
+          <div role="group" aria-label="Filter by load type">
+            <PillTabs tabs={LOAD_PILLS} active={load} onChange={(v) => setFilter("load", v)} />
+          </div>
+          <div role="group" aria-label="Quick picks" className="flex flex-wrap items-center gap-2">
+            {pickers.map((p) => (
+              <PillTabs key={p.key} tabs={[p]} active={p.on ? p.key : ("" as typeof p.key)} onChange={() => setFilter(p.key, p.on ? "" : p.value)} />
+            ))}
+          </div>
         </div>
       }
       actions={
@@ -345,23 +426,17 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
       }}
       filters={
         <>
-          <DatePicker.RangePicker
-            key={picker}
-            className="w-56"
-            placeholder={["ETD from", "ETD to"]}
-            format={ETD_FORMATS}
-            aria-label="ETD"
-            value={etdFrom || etdTo ? [etdFrom ? dayjs(etdFrom) : null, etdTo ? dayjs(etdTo) : null] : null}
-            onChange={(range) => {
-              if (picker !== pickerGeneration.current) return;
-              setFilter(
-                "etd",
-                range && (range[0] || range[1])
-                  ? `${range[0]?.format("YYYY-MM-DD") ?? ""},${range[1]?.format("YYYY-MM-DD") ?? ""}`
-                  : "",
-              );
-            }}
-          />
+          {/* A change from a picker that was cleared away is not taken. */}
+          {(["etd", "eta"] as const).map((key) => (
+            <RangeFilter
+              key={`${key}-${picker}`}
+              name={key.toUpperCase()}
+              range={dayRange(get(key))}
+              onChange={(param) => {
+                if (picker === pickerGeneration.current) setFilter(key, param);
+              }}
+            />
+          ))}
           {/* A square button, as on Invoicing, so setting a filter keeps the bar on one row. */}
           {filtered && (
             <Tooltip title="Clear filters">

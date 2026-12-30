@@ -20,6 +20,11 @@ vi.mock("../../repositories/masterJob.repository", () => ({
 }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofMasterJobs: vi.fn(async () => new Map()) } }));
+// Where it stands is worked out by itself (tests/services/masterJobState.service.test.ts).
+vi.mock("../../services/masterJobState.service", () => {
+  const standing = { state: { stage: "booked", reached: 0, of: 0 }, marks: [], containerNumbers: [], houseNumbers: [], sailing: null };
+  return { standingOfNew: () => standing, masterJobStandings: async (rows: { id: string }[]) => new Map(rows.map((r) => [r.id, standing])) };
+});
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { findByMasterJobId: vi.fn(), getInTurn: vi.fn(), jobNumbersEvenDeleted: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { leftBehindOf: vi.fn(), sailingOfMasterJob: vi.fn() } }));
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: { get: vi.fn() } }));

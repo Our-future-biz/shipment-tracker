@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxText, etdRange, listParamsOf, openParams } from "./listAddress";
+import { boxText, dayRange, listParamsOf, openParams } from "./listAddress";
 
 describe("a master job opened over the list", () => {
   it("keeps the list's search and filters, and gives them back exactly on the way back", () => {
@@ -34,14 +34,14 @@ describe("the search box's own text", () => {
 
 describe("the ETD range of the address", () => {
   it("reads both days, or one", () => {
-    expect(etdRange("2027-01-01,2027-01-31")).toEqual(["2027-01-01", "2027-01-31"]);
-    expect(etdRange(",2027-01-31")).toEqual(["", "2027-01-31"]);
-    expect(etdRange("2027-01-01,")).toEqual(["2027-01-01", ""]);
-    expect(etdRange("")).toEqual(["", ""]);
+    expect(dayRange("2027-01-01,2027-01-31")).toEqual(["2027-01-01", "2027-01-31"]);
+    expect(dayRange(",2027-01-31")).toEqual(["", "2027-01-31"]);
+    expect(dayRange("2027-01-01,")).toEqual(["2027-01-01", ""]);
+    expect(dayRange("")).toEqual(["", ""]);
   });
 
   it("leaves out what is no real day (MJ30-0180)", () => {
-    expect(etdRange("abc,def")).toEqual(["", ""]);
-    expect(etdRange("2027-02-30,2027-03-01")).toEqual(["", "2027-03-01"]);
+    expect(dayRange("abc,def")).toEqual(["", ""]);
+    expect(dayRange("2027-02-30,2027-03-01")).toEqual(["", "2027-03-01"]);
   });
 });

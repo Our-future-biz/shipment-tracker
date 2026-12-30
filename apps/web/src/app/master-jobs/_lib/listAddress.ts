@@ -4,7 +4,7 @@ import { pushQuery } from "@/lib/urlParams";
 
 dayjs.extend(customParseFormat);
 
-// What the master jobs list reads from its address: ?q= (the search) and ?etd=from,to.
+// What the master jobs list reads from its address: ?q= (the search), ?etd=from,to and ?eta=from,to.
 
 /**
  * The search box holds its own text only until the address has caught up with it; from then on it shows the address,
@@ -16,11 +16,13 @@ export const boxText = (typed: string | null, shown: string, address: string): s
 
 const realDay = (day: string | undefined): string => (day && dayjs(day, "YYYY-MM-DD", true).isValid() ? day : "");
 
-/** The address of a master job over the list as it is: its search and filters stay, and it opens on its first tab. */
-export function openParams(listParams: string, id: string): URLSearchParams {
+/** The address of a master job over the list as it is: its search and filters stay, and it opens on this tab, else its first. */
+export function openParams(listParams: string, id: string, tab?: string): URLSearchParams {
   const params = new URLSearchParams(listParams);
   params.set("open", id);
-  params.delete("tab");
+  // The first tab goes without a name in the address.
+  if (tab && tab !== "mbl") params.set("tab", tab);
+  else params.delete("tab");
   return params;
 }
 
@@ -38,8 +40,8 @@ export function goTo(params: URLSearchParams): void {
   window.scrollTo(0, 0);
 }
 
-/** The ETD range of ?etd=from,to; a part that is no real day narrows nothing (MJ30-0180: it read "Invalid Date"). */
-export function etdRange(param: string): [from: string, to: string] {
+/** The range of ?etd=from,to and ?eta=from,to; a part that is no real day narrows nothing (MJ30-0180: it read "Invalid Date"). */
+export function dayRange(param: string): [from: string, to: string] {
   const [from, to] = param.split(",");
   return [realDay(from), realDay(to)];
 }

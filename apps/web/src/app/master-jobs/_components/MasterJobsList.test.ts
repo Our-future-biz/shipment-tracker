@@ -10,7 +10,8 @@ const names = namesOf([{ email: "eva@firma.cz", displayName: "Eva Malá" }, { em
 const columns = masterJobColumns(["TEST Rejdar", "TEST Rejdar Sever"], names);
 const column = (key: string) => columns.find((c) => c.key === key)!;
 const job = (over: Partial<MasterJobItem>) => {
-  const blank = new Proxy({}, { get: (_, key) => (over as Record<string | symbol, unknown>)[key] ?? "" });
+  const filled: Record<string | symbol, unknown> = { state: { stage: "booked", reached: 0, of: 0 }, marks: [], containerNumbers: [], houseNumbers: [], ...over };
+  const blank = new Proxy({}, { get: (_, key) => filled[key] ?? "" });
   return blank as MasterJobItem;
 };
 /** The rows' values of `key` with the column sorted from the bottom up. */
@@ -53,14 +54,27 @@ describe("the master jobs list's columns", () => {
     expect(sorted("loadType", [{ loadType: "Full Load" }, { loadType: "" }, { loadType: "Consolidation" }])).toEqual(["", "Consolidation", "Full Load"]);
   });
 
-  it("have the people and the day it was made, hidden at first, found by name or e-mail (MJ30-0210)", () => {
+  it("have the people and the day it was made, only Handled By shown at first, found by name or e-mail (MJ30-0210)", () => {
     const titles = ["personInCharge", "holidayCover", "createdBy", "createdOn"].map((k) => [column(k).title.toLowerCase(), column(k).defaultVisible]);
-    expect(titles).toEqual([["handled by", false], ["holiday cover", false], ["created by", false], ["created on", false]]);
+    expect(titles).toEqual([["handled by", true], ["holiday cover", false], ["created by", false], ["created on", false]]);
     const found = rowSearch(columns);
     const hers = job({ personInCharge: "eva@firma.cz" });
     expect(found(hers, "eva mala") && found(hers, "eva@firma")).toBe(true);
     expect(column("createdOn").text(job({ createdAt: "2026-12-25T10:00:00.000Z" }))).toBe(formatDateTime("2026-12-25T10:00:00.000Z"));
     expect(sorted("personInCharge", [{ personInCharge: "adam@firma.cz" }, { personInCharge: "eva@firma.cz" }])).toEqual(["Eva Malá (eva@firma.cz)", "Zdeněk Adam (adam@firma.cz)"]);
+  });
+
+  it("show the state, what needs a look and the ETA to the warehouse, and find by a container or a shipment number (S1-S3)", () => {
+    for (const key of ["state", "marks", "etaWarehouse"]) expect(column(key).defaultVisible).not.toBe(false);
+    const found = rowSearch(columns);
+    const consol = job({
+      containerNumbers: ["TESU2061527"],
+      houseNumbers: ["CZLCL00000137"],
+      state: { stage: "in_warehouse", reached: 4, of: 6 },
+      marks: [{ key: "nobody", tone: "red", text: "Nobody in Handled By", tab: "mbl" }],
+    });
+    for (const typed of ["tesu2061527", "TESU206152-7", "CZLCL00000137", "in warehouse 4/6", "nobody in"]) expect(found(consol, typed)).toBe(true);
+    expect(found(consol, "CZLCL00000138")).toBe(false);
   });
 
   it("search several thousand master jobs without reading them again for every letter (MJ30-0283)", () => {

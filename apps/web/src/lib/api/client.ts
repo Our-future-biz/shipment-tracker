@@ -27730,6 +27730,15 @@ export namespace interfaces {
          * Empty on a Full Load, whose containers are the shipments' own.
          */
         containerDifferences: MasterJobContainerDifference[]
+
+        /**
+         * The warehouse's containers made from it (gateOutAt: ISO, null while there); null when the Warehouse could not be asked.
+         */
+        warehouseContainers: {
+            id: string
+            number: string
+            gateOutAt: string | null
+        }[] | null
     }
 
     /**
@@ -28148,8 +28157,60 @@ export namespace interfaces {
         /** The one Trade Direction they share, read as houseFreightMode is; "" for none or several. */
         houseTradeDirection: string
 
+        state: MasterJobState
+        marks: MasterJobMark[]
+
+        /**
+         * The numbers of its containers, on the master job and on its shipments, each once: the list finds it by them.
+         */
+        containerNumbers: string[]
+
+        /**
+         * The job numbers of its shipments, cancelled ones too: the list finds it by them.
+         */
+        houseNumbers: string[]
+
+        /**
+         * The Co-Loading sailing it is the Master Job of ("MSC Anna 445W"); null when of none.
+         */
+        sailing: {
+            id: string
+            serviceId: string
+            name: string
+        } | null
+
         createdAt: string
         updatedAt: string
+    }
+
+    /**
+     * Something on a master job that needs a look (D10), in words, with the tab that shows it.
+     */
+    export interface MasterJobMark {
+        key: "etd_passed" | "eta_passed" | "no_master_bol" | "no_container" | "papers" | "original" | "nobody"
+        tone: "red" | "amber"
+        text: string
+        tab: "mbl" | "containers" | "shipments"
+    }
+
+    /**
+     * Where a master job stands (Council Outlay 17, D7), worked out from its dates and its shipments (lib/masterJobState): never set by hand.
+     */
+    export interface MasterJobState {
+        /**
+         * Everything but "done" is active: done once every shipment is invoiced or cancelled.
+         */
+        stage: "booked" | "sailed" | "arrived" | "in_warehouse" | "delivered" | "done"
+
+        /**
+         * On "in_warehouse" and "delivered", how many of its shipments are there; 0 on the others.
+         */
+        reached: number
+
+        /**
+         * Its shipments that are not cancelled.
+         */
+        of: number
     }
 
     /**

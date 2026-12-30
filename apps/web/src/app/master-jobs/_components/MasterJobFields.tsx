@@ -71,6 +71,8 @@ interface FieldCardProps {
   /** The rows, by column: two columns side by side, or one. */
   columns: MasterJobCardField[][];
   className?: string;
+  /** Rows left to "Show all": they fit the stage no more (S9). A card whose fields the user picked shows what they picked. */
+  folded?: readonly string[];
   /** The card's anchor (jumpTo), e.g. for a jump to one of its rows that the field choice hides. */
   id?: string;
 }
@@ -80,10 +82,11 @@ interface FieldCardProps {
  * (CardFieldTools): the user picks which rows the card shows, as on Shipment Details, and the
  * choice is kept the same way (useCardFields). With nothing chosen every row shows.
  */
-export function MasterJobFieldCard({ cardId, icon, title, columns, className, id }: FieldCardProps) {
-  const { visibleKeys } = useCardFields();
+export function MasterJobFieldCard({ cardId, icon, title, columns, className, id, folded = [] }: FieldCardProps) {
+  const { visibleKeys, isCustomised } = useCardFields();
   const fields = columns.flat();
-  const shown = shownColumns(columns, visibleKeys(cardId, fields.map((f) => f.key)));
+  const visible = visibleKeys(cardId, fields.map((f) => f.key));
+  const shown = shownColumns(columns, isCustomised(cardId) ? visible : visible.filter((key) => !folded.includes(key)));
   const rows = (col: MasterJobCardField[]) => col.map((f) => <Fragment key={f.key}>{f.row}</Fragment>);
   return (
     <MasterJobCard

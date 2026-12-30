@@ -21,6 +21,7 @@ import { houseCargo, isValidContainerNumber, normalizeContainerNumber } from "..
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { masterJobNumberFor } from "../lib/masterJobNumber";
 import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
+import { masterJobStandings, standingOfNew } from "./masterJobState.service";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
 import {
@@ -56,6 +57,7 @@ import type {
   MasterJobBasics,
   MasterJobInvoiceHouseItem,
   MasterJobSplitHouses,
+  MasterJobStanding,
   MasterJobShipmentItem,
   MasterJobDetail,
   SearchMasterJobsResponse,
@@ -133,7 +135,8 @@ type HouseKind = { loadType: string | null; freightMode: string | null; tradeDir
 function toItem(
   { companyId: _companyId, deletedAt: _deletedAt, absenceCover: _absenceCover, ...fields }: MasterJobRecord,
   shipmentCount: number,
-  houses: readonly HouseKind[] = [],
+  houses: readonly HouseKind[],
+  standing: MasterJobStanding,
 ): MasterJobItem {
   const houseFreightMode = masterJobMode("", houses);
   const mode = fields.freightMode || houseFreightMode;
@@ -149,9 +152,24 @@ function toItem(
     houseFreightMode,
     houseGoingModes: goingModesOf(houses),
     houseTradeDirection: housesDirection(houses),
+    ...standing,
     createdAt: fields.createdAt.toISOString(),
     updatedAt: fields.updatedAt.toISOString(),
   };
+}
+
+/** A master job just made: no shipment is on it yet. */
+const newItem = (row: MasterJobRecord): MasterJobItem => toItem(row, 0, [], standingOfNew(row));
+
+/** The warehouse's containers made from the master job, for the link to them. The Warehouse not answering takes only the link away. */
+async function warehouseContainersOf({ id }: MasterJobRecord): Promise<MasterJobDetail["warehouseContainers"]> {
+  try {
+    const { containers } = await warehouse._internalContainersOfMasterJobs({ masterJobIds: [id] });
+    return containers.map((c) => ({ id: c.id, number: c.number, gateOutAt: c.gateOutAt }));
+  } catch (err) {
+    log.warn(err, "master job: its warehouse containers could not be asked", { masterJobId: id });
+    return null;
+  }
 }
 
 function toContainerLine(row: ContainerRecord): ContainerLine {
@@ -468,24 +486,31 @@ class MasterJobService {
   /** Every live master job of the company, however many: the list, its search and its export are made on what this answers. */
   async list(companyId: string): Promise<MasterJobItem[]> {
     const [rows, houses] = await Promise.all([masterJobRepository.listAll(companyId), masterJobHouseKindsRepository.ofCompany(companyId)]);
+    const standings = await masterJobStandings(rows, companyId, true);
     return rows.map((r) => {
       const kinds = houses.get(r.id) ?? [];
-      return toItem(r, kinds.reduce((n, k) => n + (isCancelledStatus(k.status) ? 0 : k.shipments), 0), kinds);
+      return toItem(r, kinds.reduce((n, k) => n + (isCancelledStatus(k.status) ? 0 : k.shipments), 0), kinds, standings.get(r.id)!);
     });
   }
 
   // A master job's item with its houses' Load Types and Freight Mode, read for it alone.
   private async itemOf(row: MasterJobRecord, companyId: string): Promise<MasterJobItem> {
-    const [count, kinds] = await Promise.all([this.countShipments(row.id, companyId), masterJobHouseKindsRepository.ofMasterJobs([row.id], companyId)]);
-    return toItem(row, count, kinds.get(row.id) ?? []);
+    const [count, kinds, standings] = await Promise.all([
+      this.countShipments(row.id, companyId),
+      masterJobHouseKindsRepository.ofMasterJobs([row.id], companyId),
+      masterJobStandings([row], companyId),
+    ]);
+    return toItem(row, count, kinds.get(row.id) ?? [], standings.get(row.id)!);
   }
 
   async get(id: string, companyId: string): Promise<MasterJobDetail> {
     const row = await this.require(id, companyId);
-    const [houses, containers, behind] = await Promise.all([
+    const [houses, containers, behind, standings, warehouseContainers] = await Promise.all([
       shipmentRepository.findByMasterJobId(id, companyId),
       masterJobContainerRepository.listByMasterJobId(id, companyId),
       coLoadingSailingRepository.leftBehindOf(id, companyId),
+      masterJobStandings([row], companyId),
+      warehouseContainersOf(row),
     ]);
     const houseIds = houses.map((h) => h.id);
     const [houseContainers, houseItems, houseDimensions] = await Promise.all([
@@ -534,10 +559,11 @@ class MasterJobService {
             }),
           );
     return {
-      masterJob: toItem(row, houses.filter((h) => !isCancelledStatus(h.status)).length, houses),
+      masterJob: toItem(row, houses.filter((h) => !isCancelledStatus(h.status)).length, houses, standings.get(row.id)!),
       containers: masterContainers,
       shipments,
       containerDifferences: differences.flat(),
+      warehouseContainers,
     };
   }
 
@@ -566,7 +592,7 @@ class MasterJobService {
     this.askAboutCancelled(houses, "the new master job", options);
     // A cancelled one has no say in it, unless there is no other.
     const going = houses.filter((h) => !isCancelledStatus(h.status));
-    return toItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(going.length ? going : houses), ...values }, tx), 0);
+    return newItem(await masterJobRepository.createWithMczNumber(companyId, createdBy, { ...agreedHouseValues(going.length ? going : houses), ...values }, tx));
   }
 
   /**
@@ -594,7 +620,7 @@ class MasterJobService {
     const values = await this.startingValues(start);
     const createdBy = userId ? await userEmailOf(userId) : "";
     const { row, reused } = await masterJobRepository.findOrCreateForMasterBol(companyId, masterBol, createdBy, values);
-    return { masterJob: reused ? await this.itemOf(row, companyId) : toItem(row, 0), reused };
+    return { masterJob: reused ? await this.itemOf(row, companyId) : newItem(row), reused };
   }
 
   // A new master job's fields, checked by a save's own rules before a number is used.

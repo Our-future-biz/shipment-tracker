@@ -35,6 +35,7 @@ import {
 } from "@/lib/columnConfig";
 import { loadTypeLabel } from "@/lib/enums";
 import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
+import { stageFromShipments } from "../_lib/masterJobState";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
 import { LABEL, WRAP_NARROW } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { EMPTY, HINT, LINK, REF } from "@/styles/ui";
@@ -164,6 +165,9 @@ const RELEASE_ROWS = [
   { key: "telexReleaseReceivedDate", label: "Carrier's Telex Release" },
   { key: "deliveryOrderDate", label: "Carrier's Delivery Order" },
 ] as const;
+
+/** What is asked for before a departure only: the closings, the filings and the empty container's release. */
+const BEFORE_DEPARTURE = ["closingDate", "vgmClosing", "siClosing", "amsDeadline", "isfDeadline", "releaseReference", "releaseDepot"] as const;
 
 /** Rows whose name here differs from the Shipments column's, for a message about them. */
 const FIELD_LABELS: Record<string, string> = {
@@ -305,12 +309,14 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
   // Laid out like the Shipment Details tab's main column: the overview (with the parties) and the
   // Key Dates in two columns, then Carrier & Bill of Lading beside References & Routing and
   // Equipment & Depot beside MBL Cargo once the column is wide enough, and Basic Information last.
-  // The stages, as the shipment's progress bar shows them. A master job has no task ticks, customs
-  // status or delivery (those are its shipments'), so its own dates move it, by the shipment's
-  // rule: departed = In transit, arrived = past Arrive at Port of Discharge.
+  // The stages, as the shipment's progress bar shows them. Its own dates move it, by the shipment's rule: departed = In
+  // transit, arrived = past Arrive at Port of Discharge - and so do its shipments: in the warehouse, delivered (its state).
   // Without a direction of its own it goes by the one its shipments share, as by their freight mode (MJ31-0618).
   const direction = names.tradeDirection;
-  const stage = getStageFromFacts({ tradeDirection: direction, actualDeparture: mj.actualDeparture, actualArrival: mj.actualArrival });
+  const stage = Math.max(getStageFromFacts({ tradeDirection: direction, actualDeparture: mj.actualDeparture, actualArrival: mj.actualArrival }), stageFromShipments(mj.state));
+  // An import that has left closes nothing any more, and its empty container was released abroad: those rows, while
+  // empty, are left to the cards' Show all.
+  const folded = direction.toLowerCase() === "import" && stage >= 2 ? BEFORE_DEPARTURE.filter((key) => !mj[key]) : [];
   // The stages by its freight mode, as a shipment's bar: an air master job arrives at its airport (user council T9), and
   // a domestic truck goes through no customs, as its shipments (MJ30-0499).
   const stages = progressStagesFor({ freightMode: mode, tradeDirection: direction });
@@ -403,6 +409,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
       <MasterJobFieldCard
         id={MJ_ANCHORS.dates}
         cardId="masterJob.dates"
+        folded={folded}
         icon={<CalendarOutlined />}
         title="Key Dates"
         columns={byMode([
@@ -473,7 +480,7 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
       {/* EQUIPMENT & DEPOT  |  MBL CARGO (an air master job's MAWB Cargo) */}
       <div className="grid grid-cols-1 @min-[760px]:grid-cols-2 gap-4">
         {showsEquip && (
-          <MasterJobFieldCard cardId="masterJob.equip" icon={<ContainerOutlined />} title="Equipment & Depot" className="h-full" columns={equipColumns} />
+          <MasterJobFieldCard cardId="masterJob.equip" icon={<ContainerOutlined />} title="Equipment & Depot" className="h-full" folded={folded} columns={equipColumns} />
         )}
         {/* Totals of the whole MBL; each house keeps its own cargo, so these are not copied. */}
         <MasterJobFieldCard
