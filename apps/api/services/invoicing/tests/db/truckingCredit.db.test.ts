@@ -996,7 +996,7 @@ describe("a house leaving its master job (n9)", () => {
         shipmentIds: on,
         rows: async () =>
           splitLine(line, on.map((shipmentId) => ({ shipmentId, jobNumber: "CZ1", freightTon: 1 })), await carried()).map((s) => ({
-            shipmentId: s.shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: s.est, estCurrency: "CZK", realAmount: s.real, realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0,
+            shipmentId: s.shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: s.est, estCurrency: "CZK", realAmount: s.real, realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0, chargeOn: true,
           })),
       }));
     const buying = async () =>
@@ -1028,7 +1028,7 @@ describe("a house leaving its master job (n9)", () => {
     const ref = `master:${masterJobId}:${randomUUID()}`;
     const ids = [randomUUID(), randomUUID()].sort();
     const row = (shipmentId: string, est: string) => ({
-      shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: est, estCurrency: "CZK", realAmount: "10.00", realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0,
+      shipmentId, category: "container_demurrage", description: "", vendor: "", estAmount: est, estCurrency: "CZK", realAmount: "10.00", realCurrency: "CZK", invoiceNumber: "", received: false, sourceMasterJobRef: ref, lineSort: 0, chargeOn: true,
     });
     const split = (est: string) => masterJobCostRepository.replaceSplitRows(companyId, masterJobId, async () => ({ shipmentIds: ids, rows: async () => ids.map((id) => row(id, est)) }));
     const quote = { category: "ocean_freight", estAmount: "100.00", estCurrency: "EUR" };

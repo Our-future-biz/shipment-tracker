@@ -6,6 +6,7 @@ import { housesDirection, masterJobMode } from "../lib/masterJobKind";
 import { housesAwaitingPapers, masterJobMarks, masterJobState, type MarkFacts, type StateHouse } from "../lib/masterJobState";
 import { FULL_LOAD } from "../lib/masterJobSync";
 import { isCancelledStatus } from "../lib/fieldDefaults";
+import { groupedBy } from "../lib/groupedBy";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { masterJobFilingRepository } from "../repositories/masterJobFiling.repository";
 import { masterJobStateRepository } from "../repositories/masterJobState.repository";
@@ -17,16 +18,6 @@ import { companyHolidays } from "./companyHolidays";
 // of them however many master jobs there are.
 
 type HouseOfMasterJob = StateHouse & FilingHouse;
-
-function groupedBy<T, K extends string>(rows: readonly T[], keyOf: (row: T) => K): Map<K, T[]> {
-  const out = new Map<K, T[]>();
-  for (const row of rows) {
-    const list = out.get(keyOf(row));
-    if (list) list.push(row);
-    else out.set(keyOf(row), [row]);
-  }
-  return out;
-}
 
 /** The master job as it goes by its mode and direction: its own, else the one its shipments share. */
 export const asItGoes = (row: MasterJobRecord, houses: readonly { freightMode: string; tradeDirection: string }[]): MasterJobRecord => ({

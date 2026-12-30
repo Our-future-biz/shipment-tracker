@@ -60,11 +60,12 @@ describe("telling the shipment's History", () => {
 });
 
 describe("a master job's costs (Council Outlay 17, S4)", () => {
-  const line = { category: "Typed charge", estAmount: "300.00", estCurrency: "EUR", splitMethod: "wm" as const, inSplit: true, excludedShipmentIds: [] as string[] };
+  const line = { category: "Typed charge", estAmount: "300.00", estCurrency: "EUR", splitMethod: "wm" as const, inSplit: true, excludedShipmentIds: [] as string[], containerNumber: "", chargeOn: false };
 
   it("say how a line is shared out, and which shipments carry none of it", () => {
     expect(masterJobLineText(line)).toBe("Typed charge · estimate 300.00 EUR · split by weight or volume");
     expect(masterJobLineText({ ...line, splitMethod: "shipment", excludedShipmentIds: ["s1"] }, new Map([["s1", "CZLCL00000137"]]))).toMatch(/ · split equally · without CZLCL00000137$/);
+    expect(masterJobLineText({ ...line, containerNumber: "MSKU1234565", chargeOn: true })).toMatch(/container MSKU1234565.*charged on to the customers/);
     expect(masterJobLineText({ ...line, inSplit: false, excludedShipmentIds: ["s1"] })).toMatch(/ · not in the split$/);
   });
 

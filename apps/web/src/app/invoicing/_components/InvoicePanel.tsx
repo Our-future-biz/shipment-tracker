@@ -489,7 +489,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   );
   // Rows Trucking pushed are kept by Trucking: read-only here, as in Costs Breakdown.
   const isReadOnly = (t: TableRow) => isTruckingCost(sellingRows.find((r) => r.id === t.sellingId)?.sourceTruckingRef);
-  // A master job's demurrage taken off the invoice is sold for nothing: only a manager may (the
+  // A master job's cost charged on, taken off the invoice, is sold for nothing: only a manager may (the
   // server refuses anyone else, who asks for the row's deletion in Costs Breakdown).
   const untickLocked = (t: TableRow) =>
     t.ticked && !isDetailsManager(user?.role ?? "") && !!sellingRows.find((r) => r.id === t.sellingId)?.sourceMasterJobRef;
@@ -845,7 +845,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                                   isReadOnly(t)
                                     ? "Kept by Trucking — change it there"
                                     : untickLocked(t)
-                                      ? "A master job's demurrage: only a manager takes it off the invoice"
+                                      ? "A master job's cost charged on at cost: only a manager takes it off the invoice"
                                       : undefined
                                 }
                                 onChange={(e) => lineTick.mutate({ sellingIds: [t.sellingId!], invoice: e.target.checked })}

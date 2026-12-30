@@ -127,3 +127,16 @@ describe("the list of costs that may be counted twice", () => {
     expect(list).not.toMatch(/useMutation|api\.invoicing/);
   });
 });
+
+describe("the money step (Council Outlay 17, step 9)", () => {
+  const tab = readFileSync(join(__dirname, "MasterJobCostsTab.tsx"), "utf8");
+
+  it("picks the vendor from the Customer Database, copies another's estimates and shows managers the result", () => {
+    for (const part of ["<CostVendorCell", "<CopyEstimates", "<MasterJobResultCard", "housesInContainer("]) expect(tab).toContain(part);
+  });
+
+  it("leaves a share its split sells on out of Copy from buying on the shipment", () => {
+    const costs = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/CostsTab.tsx"), "utf8");
+    expect(costs).toMatch(/chargedOn/);
+  });
+});

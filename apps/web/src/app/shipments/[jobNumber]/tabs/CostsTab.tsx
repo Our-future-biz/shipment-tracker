@@ -304,7 +304,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const tripRefs = useTripRefs(tripIds);
   // A master job's share of its own costs (Master Jobs → Costs Breakdown), and the selling row of a
   // share sold on at cost, are read-only here too, tagged with the master job and linked to it, where they change.
-  // A master job's demurrage taken off the invoice is sold for nothing: only a manager may (the
+  // A master job's cost charged on, taken off the invoice, is sold for nothing: only a manager may (the
   // server refuses anyone else, who asks for the row's deletion instead).
   const { user } = useAuth();
   const mayUntickSplit = isDetailsManager(user?.role ?? "");
@@ -787,8 +787,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const copyFromBuying = async () => {
     const already = new Set(sellRows.map((r) => r.sourceBuyId).filter(Boolean));
     const quotePricedIds = new Set(pricedByQuote(data?.costs ?? [], data?.sellingCosts ?? []).map((c) => c.id));
-    // A master job's demurrage reaches selling through its split: a manager may have approved taking it off.
-    const copyable = buyRows.filter((r) => !already.has(r.id) && !estimateReplaced(r) && !truckingRefs.has(r.id) && !(masterJobRows.has(r.id) && r.category === "container_demurrage") && (r.category || num(r.estAmount)));
+    // A master job's cost charged on reaches selling through its split: a manager may have approved taking it off.
+    const copyable = buyRows.filter((r) => !already.has(r.id) && !estimateReplaced(r) && !truckingRefs.has(r.id) && !r.chargedOn && (r.category || num(r.estAmount)));
     const rows = copyable.filter((r) => !quotePricedIds.has(r.id));
     const left = leftToQuote(copyable.length - rows.length);
     if (!rows.length) {

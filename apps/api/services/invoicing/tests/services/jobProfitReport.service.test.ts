@@ -17,6 +17,11 @@ vi.mock("~encore/clients", () => ({
   fx: { fxAverages: clients.fxAverages },
 }));
 
+// What no shipment carries of the master jobs' costs has its own tests (masterJobMoney.db.test.ts); here, who sees it.
+const masters = vi.hoisted(() => ({ withCosts: vi.fn(), money: vi.fn() }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: { masterJobsWithCosts: masters.withCosts } }));
+vi.mock("../../services/masterJobCostStates.service", () => ({ moneyOfMasterJobs: masters.money }));
+
 import { jobProfitReportService } from "../../services/jobProfitReport.service";
 
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
@@ -37,6 +42,13 @@ beforeEach(() => {
   selling.listByShipmentIds.mockResolvedValue([]);
   invoices.documentedSellingRows.mockResolvedValue({ billed: new Set(), credited: new Set() });
   inDepartment(null);
+  masters.withCosts.mockResolvedValue(["mj"]);
+  masters.money.mockResolvedValue([
+    {
+      masterJob: { id: "mj", mczNumber: "MCZ00000001", tradeDirection: "Import", estimatedDeparture: null, actualDeparture: null, estimatedArrival: null, actualArrival: "2026-11-20", houses: [] },
+      leftOver: [{ lineId: "l", category: "ocean_freight", description: "", amount: "1500.00", currency: "CZK", estimate: false, why: "nobody" }],
+    },
+  ]);
 });
 
 describe("jobProfitReportService.build", () => {
@@ -46,12 +58,22 @@ describe("jobProfitReportService.build", () => {
     expect(all.rows.map((r) => r.jobNumber).sort()).toEqual(["CANCELLED", "MINE", "NOBODY", "OLD", "PETR"]);
     expect(all.months.map((m) => m.jobs)).toEqual([4]);
     expect(clients.usersList).not.toHaveBeenCalled();
+    expect(all.masterCosts).toEqual([expect.objectContaining({ masterJobId: "mj", month: "2026-11", costCzk: 1500, why: ["nobody"] })]);
+    // Beside the jobs' own figures, never in them.
+    expect(all.months[0]).toMatchObject({ costCzk: 0, profitCzk: 0, masterCostCzk: 1500 });
+  });
+
+  it("has a month for what no shipment carries though no job falls in it", async () => {
+    clients.shipmentList.mockResolvedValue({ data: [], pagination: { total: 0 } });
+    expect((await report("manager")).months).toEqual([expect.objectContaining({ month: "2026-11", jobs: 0, masterCostCzk: 1500 })]);
   });
 
   it("gives Sales only the jobs naming them as Sales Person, and reads the money of no other", async () => {
     inDepartment("Sales");
     const own = await report("user");
     expect(own.scope).toBe("own");
+    expect(own).toMatchObject({ masterCosts: [], masterCostsUndated: 0 });
+    expect(masters.withCosts).not.toHaveBeenCalled();
     expect(own.rows.map((r) => r.jobNumber).sort()).toEqual(["MINE", "OLD"]);
     for (const read of [costs.listByShipmentIds, selling.listByShipmentIds]) expect(read).toHaveBeenCalledWith(COMPANY, ["MINE", "OLD"]);
   });

@@ -8,8 +8,8 @@ import { movedOn } from "./lineWas";
 
 /** What a save can say it showed of a line. */
 export const WAS_FIELDS = [
-  "category", "description", "vendor", "estQty", "estAmount", "estCurrency", "realQty", "realAmount", "realCurrency", "invoiceNumber",
-  "splitMethod", "inSplit", "excludedShipmentIds",
+  "category", "description", "vendor", "supplierCustomerId", "estQty", "estAmount", "estCurrency", "realQty", "realAmount", "realCurrency", "invoiceNumber",
+  "splitMethod", "inSplit", "excludedShipmentIds", "containerNumber", "chargeOn",
 ] as const;
 
 export type MasterJobLineAsRead = Partial<Pick<MasterJobCostRecord, (typeof WAS_FIELDS)[number]>>;
@@ -40,12 +40,14 @@ export function changedNow(now: MasterJobLineAsRead, was: MasterJobLineAsRead): 
   return [
     any("category") && `Category ${now.category ? chargeLabel(now.category) : "none"}`,
     any("description") && `Description ${quoted(now.description)}`,
-    any("vendor") && `Vendor ${quoted(now.vendor)}`,
+    any("vendor", "supplierCustomerId") && `Vendor ${quoted(now.vendor)}`,
     any("estQty", "estAmount", "estCurrency") && `Est. Amount ${costText(now.estAmount, now.estQty, now.estCurrency)}`,
     any("realQty", "realAmount", "realCurrency") && `Real Cost ${costText(now.realAmount, now.realQty, now.realCurrency)}`,
     any("invoiceNumber") && `Invoice number ${quoted(now.invoiceNumber)}`,
     any("splitMethod") && `Split ${now.splitMethod === "wm" ? "by W/M or chargeable weight" : "Per shipment"}`,
     any("inSplit") && (now.inSplit ? "In split ticked" : "In split not ticked"),
+    any("containerNumber") && `Container ${now.containerNumber || "none"}`,
+    any("chargeOn") && (now.chargeOn ? "Charge on to customers ticked" : "Charge on to customers not ticked"),
     any("excluded") && "other shipments ticked in its split",
   ]
     .filter((part) => typeof part === "string")

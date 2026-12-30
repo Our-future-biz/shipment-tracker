@@ -4,14 +4,14 @@ import { toChargeCode } from "../../../lib/chargeCodes";
 import { isUuid } from "../../../lib/uuid";
 import { toDecimal } from "../lib/amounts";
 import { linesForInvoice, placeForInvoice } from "../lib/masterJobInvoice";
-import { lineTotalCents, type SplitHouse } from "../lib/masterJobSplit";
+import { chargedOnByDefault, lineTotalCents, type SplitHouse } from "../lib/masterJobSplit";
 import { bookedWhere, lineAmount, sameInvoiceLines } from "../lib/supplierInvoices";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import type { MasterJobCostRecord, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import { sameCostCodes } from "../utils/truckingLines.utils";
-import { assertSupplierCompany, bookedAlready, companyIdOf, readDetails } from "./invoicing.service";
+import { assertSupplierCompany, bookedAlready, companyIdOf, readDetails, unlinkOnVendorChange } from "./invoicing.service";
 import { assertLineTotals, assertNotKeptByTruckingFor, changesOf, excludedAmong, masterJobIdOf, splitHousesOf, splitOf } from "./masterJobCost.service";
 import { masterJobLineText } from "../lib/costHistory";
 import { tellMasterJobCostHistory } from "./costHistory.service";
@@ -49,6 +49,7 @@ const blankLine = (companyId: string, masterJobId: string): Partial<MasterJobCos
   category: "",
   description: "",
   vendor: "",
+  supplierCustomerId: null,
   estQty: null,
   estAmount: null,
   estCurrency: "CZK",
@@ -60,6 +61,8 @@ const blankLine = (companyId: string, masterJobId: string): Partial<MasterJobCos
   splitMethod: "wm",
   inSplit: true,
   excludedShipmentIds: [],
+  containerNumber: "",
+  chargeOn: false,
   sortOrder: 0,
   supplierInvoiceId: null,
 });
@@ -112,11 +115,11 @@ class MasterJobInvoiceService {
     // Refuses a master job that is not the company's.
     const { houses } = await splitHousesOf(masterJobId);
     const values: Partial<NewMasterJobCostRecord> = {
-      ...changesOf({ realQty: "", realAmount: total, realCurrency: input.currency, invoiceNumber, received: true, splitMethod: input.splitMethod, ...(vendor ? { vendor } : {}) }),
+      ...changesOf({ realQty: "", realAmount: total, realCurrency: input.currency, invoiceNumber, received: true, splitMethod: input.splitMethod, ...(vendor ? { vendor } : {}), ...(supplierCustomerId ? { supplierCustomerId } : {}) }),
       excludedShipmentIds: excludedAmong(input.excludedShipmentIds ?? [], houses, input.splitMethod),
     };
     assertLineTotals(values, values);
-    const fresh = { ...values, category: code };
+    const fresh = { ...values, category: code, chargeOn: chargedOnByDefault(code) };
 
     // The same supplier's invoice of the number booked already: on this master job under the charge, or anywhere else.
     const booked = async () => {
@@ -155,7 +158,7 @@ class MasterJobInvoiceService {
       if ("ask" in place) throw APIError.failedPrecondition("A real cost of this charge has no invoice number on the master job: say whether this invoice is that cost, or a new line");
       if ("gone" in place) throw APIError.aborted("The line chosen was changed meanwhile by someone else: choose again where the invoice goes");
       onto = place.line;
-      const write = onto ? values : fresh;
+      const write = onto ? { ...values, ...unlinkOnVendorChange(onto, values) } : fresh;
       // As a line added or split another way by hand (masterJobCostService): Trucking's own cost would count beside it.
       if (!onto || onto.splitMethod !== values.splitMethod) await assertNotKeptByTruckingFor(companyId, houses, { ...(onto ?? {}), ...write } as MasterJobCostRecord);
       return {

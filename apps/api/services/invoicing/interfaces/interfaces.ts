@@ -53,6 +53,11 @@ export interface InvoiceCostItem extends InvoiceElsewhere {
    * seen and no longer counts (lib/jobCostTotals replacedEstimates). Set by the job's costs read only.
    */
   replacedByMasterJob?: boolean;
+  /**
+   * A master job's share the split sells on to the customer by itself (its line's chargeOn): Copy from buying leaves it.
+   * Set by the job's costs read only.
+   */
+  chargedOn?: boolean;
   sortOrder: number;
   /** The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then. */
   sourceTruckingRef: string | null;
@@ -750,10 +755,27 @@ export interface MonthSummary {
   revenueCzk: number;
   costCzk: number;
   profitCzk: number;
+  /** What no shipment carries of the month's master jobs (masterCosts): not in the cost and the profit above */
+  masterCostCzk: number;
   /** The month's average is final (month ended); else provisional */
   final: boolean;
   /** EUR and USD averages, for reference */
   averages: { currency: string; average: number }[];
+}
+
+/** What no shipment carries of a master job's costs, in CZK at the average of the month the master job falls in */
+export interface JobProfitMasterCost {
+  masterJobId: string;
+  mczNumber: string;
+  basis: "ata" | "atd" | "eta" | "etd";
+  date: string;
+  month: string;
+  provisional: boolean; // dated by ETA / ETD
+  /** Below 0: its shipments carry more than its costs come to */
+  costCzk: number;
+  /** Why no shipment carries it, each reason once */
+  why: MasterJobLeftOver["why"][];
+  unconverted: string[]; // currencies left out (no average for that month)
 }
 
 /** Job revenue, cost and profit in CZK per month (Shipment Reports) */
@@ -766,6 +788,10 @@ export interface JobProfitReport {
   months: MonthSummary[];
   /** Jobs with neither ATA/ATD nor ETA/ETD — not in any period */
   undated: number;
+  /** The master jobs' costs that no shipment carries, so that no job above has them; none in a report of one's own jobs */
+  masterCosts: JobProfitMasterCost[];
+  /** The master jobs with such a cost and no date: in no period */
+  masterCostsUndated: number;
 }
 
 /** Which side of the Costs Breakdown gets a quote's lines. */
@@ -926,6 +952,8 @@ export interface MasterJobCostItem extends InvoiceElsewhere {
   category: string;
   description: string;
   vendor: string;
+  /** The supplier `vendor` names when it was picked from the Customer Database; null for one only typed */
+  supplierCustomerId: string | null;
   estQty: string | null;
   estAmount: string | null;
   estCurrency: string;
@@ -934,6 +962,10 @@ export interface MasterJobCostItem extends InvoiceElsewhere {
   realCurrency: string;
   invoiceNumber: string;
   received: boolean;
+  /** The one container the cost is of: only its shipments share it, by what of them is in it; "" for the whole master job */
+  containerNumber: string;
+  /** Charged on to the customers at cost: each share gets a selling row of the same amount */
+  chargeOn: boolean;
   /** "wm": by each shipment's freight tons (an air master job's by chargeable weight); "shipment": the same part for each */
   splitMethod: MasterJobSplitMethod;
   /** Whether the line is shared out: without it the cost stays on the master job and no shipment carries a part */
@@ -955,6 +987,8 @@ export interface MasterJobHouseItem {
   freightTon: number;
   /** Cancelled Shipment: it is listed, but gets no part of the costs */
   cancelled?: boolean;
+  /** Its containers by number, each with what of it weighs there */
+  containers?: { containerNumber: string; freightTon: number }[];
 }
 
 /**
@@ -1059,10 +1093,70 @@ export interface MasterJobCostsView {
   totalVsEstimate: MasterJobVsEstimateItem | null;
 }
 
+/** How far a master job's costs are, for its row on the list. */
+export interface MasterJobCostState {
+  masterJobId: string;
+  /** Its cost lines with an amount or an invoice number */
+  costs: number;
+  /** Those of them whose supplier's invoice is not in: no number, or no real cost yet */
+  invoicesMissing: number;
+  split: MasterJobSplitStanding;
+  /** Its shipments, the cancelled ones not counted, and how many of them are billed (an issued invoice not credited) */
+  shipments: number;
+  billed: number;
+}
+
+/** What of a master job's cost line is on no shipment now. */
+export interface MasterJobLeftOver {
+  lineId: string;
+  /** "" with an empty description for a line deleted since */
+  category: string;
+  description: string;
+  /** Below 0: the shipments carry more than the line costs */
+  amount: string;
+  currency: string;
+  /** No real cost yet: its estimate */
+  estimate: boolean;
+  /** Not in the split; the split not processed since; every shipment that could carry it is billed or none can; carried above the cost; the line deleted */
+  why: "not_in_split" | "not_processed" | "nobody" | "over" | "deleted";
+}
+
+/** A shipment's part of its master job's result, in CZK at its own ČNB rates; the figures are null when a currency has no rate. */
+export interface MasterJobResultHouse {
+  shipmentId: string;
+  jobNumber: string;
+  /** Cancelled Shipment: only what is on an invoice now and its real costs count */
+  cancelled: boolean;
+  billed: boolean;
+  sellingCzk: number | null;
+  /** Its costs that are no share of this master job's */
+  ownCostsCzk: number | null;
+  /** What it carries of this master job's costs */
+  shareCzk: number | null;
+  profitCzk: number | null;
+  missingCurrencies: string[];
+}
+
+/** What of a cost line no shipment carries, with its amount in CZK at today's ČNB rate (null without one). */
+export interface MasterJobResultLeftOver extends MasterJobLeftOver {
+  czk: number | null;
+}
+
+/** What a master job earned over all its shipments (managers only). */
+export interface MasterJobResult {
+  houses: MasterJobResultHouse[];
+  /** What no shipment carries */
+  leftOver: MasterJobResultLeftOver[];
+  /** The sum of the shipments' profits less what no shipment carries; null when a figure is not known */
+  profitCzk: number | null;
+}
+
 export interface MasterJobCostInput {
   category?: string;
   description?: string;
   vendor?: string;
+  /** The supplier picked from the Customer Database ("" for none); a vendor sent without it is one only typed */
+  supplierCustomerId?: string;
   estQty?: string;
   estAmount?: string;
   estCurrency?: string;
@@ -1073,6 +1167,10 @@ export interface MasterJobCostInput {
   received?: boolean;
   splitMethod?: MasterJobSplitMethod;
   inSplit?: boolean;
+  /** The one container the cost is of ("" for the whole master job) */
+  containerNumber?: string;
+  /** Left out, it goes by the category: demurrage and detention are charged on */
+  chargeOn?: boolean;
   sortOrder?: number;
 }
 
@@ -1198,6 +1296,7 @@ export interface MasterJobCostWas {
   category?: string;
   description?: string;
   vendor?: string;
+  supplierCustomerId?: string;
   estQty?: string;
   estAmount?: string;
   estCurrency?: string;
@@ -1207,6 +1306,8 @@ export interface MasterJobCostWas {
   invoiceNumber?: string;
   splitMethod?: MasterJobSplitMethod;
   inSplit?: boolean;
+  containerNumber?: string;
+  chargeOn?: boolean;
   excludedShipmentIds?: string[];
 }
 

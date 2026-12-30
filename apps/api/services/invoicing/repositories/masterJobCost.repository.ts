@@ -7,20 +7,20 @@ import { masterJobCostTable as t, type MasterJobCostRecord, type NewMasterJobCos
 import { supplierInvoiceTable as si } from "../schemas/supplierInvoice.schema";
 import type { MasterJobOwedRow } from "../lib/supplierCosts";
 import {
-  billedOutOfSync,
+  masterJobIdOfRef,
   masterJobRefPrefix,
   notBilled,
   planSoldAtCost,
-  soldAtCostInSync,
   soldAtCostRows,
   splitRowColumns,
-  splitRowsInSync,
   splitRowUnchanged,
+  splitStateOf,
   SPLIT_SORT_BASE,
   waivedShares,
   type CarriedShare,
   type SoldAtCostPlan,
   type SoldAtCostRow,
+  type SplitFacts,
   type SplitRowValues,
 } from "../lib/masterJobSplit";
 import { billingCurrencyLock, supplierInvoiceNumberLock, supplierInvoicesLock } from "./billingCurrencyLock.repository";
@@ -93,6 +93,20 @@ const stillAs = (asRead: Partial<MasterJobCostRecord>) =>
     return value == null ? isNull(t[k]) : eq(t[k], value);
   });
 
+/** The master job a share's ref names ("master:<id>:<line>"). */
+const masterJobOfRef = (ref: typeof invoiceCostTable.sourceMasterJobRef | typeof invoiceSellingCostTable.sourceMasterJobRef) => sql<string>`split_part(${ref}, ':', 2)`;
+
+/** The rows of each master job, in their order. */
+function byMasterJob<T>(rows: readonly T[], idOf: (row: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const row of rows) {
+    const list = out.get(idOf(row));
+    if (list) list.push(row);
+    else out.set(idOf(row), [row]);
+  }
+  return out;
+}
+
 /** The live selling rows a master job's split keeps. */
 const liveSoldAtCostRows = (companyId: string, masterJobId: string) =>
   and(
@@ -134,14 +148,13 @@ async function buyingSharesOf(reader: Reader, companyId: string, masterJobId: st
   return { idOf, copied: new Set(buying.filter((b) => copiedIds.has(b.id)).map((b) => `${b.shipmentId} ${b.ref}`)) };
 }
 
-/** The shares that get no selling row: copied by hand already, or taken off with a manager's approval at this cost. */
-async function sharesWithoutRow(reader: Reader, companyId: string, masterJobId: string, wanted: SoldAtCostRow[], copied: Set<string>): Promise<Set<string>> {
+/** The shares a manager approved taking off the selling, each at its cost then. */
+async function waivedOf(reader: Reader, companyId: string, masterJobId: string) {
   const s = invoiceSellingCostTable;
-  const waived = await reader
+  return reader
     .select({ shipmentId: s.shipmentId, sourceMasterJobRef: s.sourceMasterJobRef, currency: s.currency, amountOverrideCost: s.amountOverrideCost })
     .from(s)
     .where(and(eq(s.companyId, companyId), like(s.sourceMasterJobRef, `${masterJobRefPrefix(masterJobId)}%`), isNotNull(s.waivedAt)));
-  return new Set([...copied, ...waivedShares(waived, wanted)]);
 }
 
 class MasterJobCostRepository {
@@ -349,20 +362,78 @@ class MasterJobCostRepository {
     rows: SplitRowValues[],
   ): Promise<{ written: number; inSync: boolean; sellingOnInvoices: number; billedKept: string[]; carrying: string[] }> {
     const written = await db.select().from(invoiceCostTable).where(liveSplitRows(companyId, masterJobId));
-    const wanted = soldAtCostRows(rows);
     const current = await currentSoldAtCost(db, companyId, masterJobId);
     const billed = await invoiceRepository.billedShipmentIds([...written, ...rows, ...current].map((r) => r.shipmentId), companyId);
     const invoiced = await invoicedAmong(db, companyId, new Set(current.map((r) => r.shipmentId)));
     const { copied } = await buyingSharesOf(db, companyId, masterJobId);
-    const noRowFor = await sharesWithoutRow(db, companyId, masterJobId, wanted, copied);
-    const plan = planSoldAtCost(notBilled(current, billed), notBilled(wanted, billed), invoiced, noRowFor);
-    return {
-      written: written.length,
-      inSync: splitRowsInSync(notBilled(written, billed), notBilled(rows, billed)) && soldAtCostInSync(plan),
-      sellingOnInvoices: plan.onInvoices,
-      billedKept: billedOutOfSync(billed, written, rows, { current, wanted, invoiced, noRowFor }),
-      carrying: [...new Set(notBilled(written, billed).map((r) => r.shipmentId))],
-    };
+    return splitStateOf({ written, current, billed, invoiced, copied, waived: await waivedOf(db, companyId, masterJobId) }, rows);
+  }
+
+  /** Of these lines, those charged on to the customers. */
+  async chargedOn(companyId: string, ids: string[]): Promise<Set<string>> {
+    if (!ids.length) return new Set();
+    const rows = await db.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), inArray(t.id, ids), eq(t.chargeOn, true), isNull(t.deletedAt)));
+    return new Set(rows.map((r) => r.id));
+  }
+
+  /** The lines of many master jobs, by master job. */
+  async listMany(companyId: string, masterJobIds: string[]): Promise<Map<string, MasterJobCostRecord[]>> {
+    if (!masterJobIds.length) return new Map();
+    const rows = await db
+      .select()
+      .from(t)
+      .where(and(eq(t.companyId, companyId), inArray(t.masterJobId, masterJobIds), isNull(t.deletedAt)))
+      .orderBy(asc(t.sortOrder), asc(t.createdAt));
+    return byMasterJob(rows, (r) => r.masterJobId);
+  }
+
+  /** The company's master jobs with a cost of their own, or a share of one still on a shipment. */
+  async masterJobsWithCosts(companyId: string): Promise<string[]> {
+    const c = invoiceCostTable;
+    const [lines, shares] = await Promise.all([
+      db.selectDistinct({ id: t.masterJobId }).from(t).where(and(eq(t.companyId, companyId), isNull(t.deletedAt))),
+      db.selectDistinct({ id: masterJobOfRef(c.sourceMasterJobRef) }).from(c).where(and(eq(c.companyId, companyId), isNotNull(c.sourceMasterJobRef), isNull(c.deletedAt))),
+    ]);
+    return [...new Set([...lines, ...shares].map((r) => r.id))];
+  }
+
+  /** What splitState reads, for many master jobs in a fixed number of queries. `shipmentIds`: their shipments, asked besides those that carry a share. */
+  async splitFactsOf(companyId: string, masterJobIds: string[], shipmentIds: string[]): Promise<Map<string, SplitFacts>> {
+    if (!masterJobIds.length) return new Map();
+    const c = invoiceCostTable;
+    const s = invoiceSellingCostTable;
+    const ofThese = (ref: typeof c.sourceMasterJobRef | typeof s.sourceMasterJobRef) => and(isNotNull(ref), inArray(masterJobOfRef(ref), masterJobIds));
+    const [written, selling] = await Promise.all([
+      db.select().from(c).where(and(eq(c.companyId, companyId), ofThese(c.sourceMasterJobRef), isNull(c.deletedAt))).orderBy(asc(c.shipmentId), asc(c.sortOrder)),
+      // A row a manager took off is deleted, and still told apart by its approval.
+      db.select().from(s).where(and(eq(s.companyId, companyId), ofThese(s.sourceMasterJobRef), or(isNull(s.deletedAt), isNotNull(s.waivedAt)))),
+    ]);
+    const live = selling.filter((r) => !r.deletedAt);
+    const [billed, documented, handCopies] = await Promise.all([
+      invoiceRepository.billedShipmentIds([...shipmentIds, ...[...written, ...live].map((r) => r.shipmentId)], companyId),
+      invoiceRepository.documentedSellingRows([...new Set(live.map((r) => r.shipmentId))], companyId),
+      written.length
+        ? db.select({ buyId: s.sourceBuyId }).from(s).where(and(eq(s.companyId, companyId), isNull(s.deletedAt), isNull(s.sourceMasterJobRef), inArray(s.sourceBuyId, written.map((r) => r.id))))
+        : [],
+    ]);
+    const copiedIds = new Set(handCopies.map((r) => r.buyId));
+    const [writtenOf, sellingOf] = [byMasterJob(written, (r) => masterJobIdOfRef(r.sourceMasterJobRef)), byMasterJob(selling, (r) => masterJobIdOfRef(r.sourceMasterJobRef))];
+    return new Map(
+      masterJobIds.map((id) => {
+        const [shares, sold] = [writtenOf.get(id) ?? [], sellingOf.get(id) ?? []];
+        return [
+          id,
+          {
+            written: shares,
+            current: sold.filter((r) => !r.deletedAt),
+            billed,
+            invoiced: documented.billed,
+            copied: new Set(shares.filter((r) => copiedIds.has(r.id)).map((r) => `${r.shipmentId} ${r.sourceMasterJobRef}`)),
+            waived: sold.filter((r) => r.waivedAt),
+          },
+        ];
+      }),
+    );
   }
 
   /**
@@ -454,7 +525,7 @@ class MasterJobCostRepository {
     if (!wanted.length && !current.length) return;
     const invoiced = await invoicedAmong(tx, companyId, new Set(current.map((r) => r.shipmentId)));
     const { idOf, copied } = await buyingSharesOf(tx, companyId, masterJobId);
-    const plan: SoldAtCostPlan = planSoldAtCost(current, wanted, invoiced, await sharesWithoutRow(tx, companyId, masterJobId, wanted, copied));
+    const plan: SoldAtCostPlan = planSoldAtCost(current, wanted, invoiced, new Set([...copied, ...waivedShares(await waivedOf(tx, companyId, masterJobId), wanted)]));
     const s = invoiceSellingCostTable;
     const now = new Date();
     const sortOf = new Map(rows.map((r) => [`${r.shipmentId} ${r.sourceMasterJobRef}`, SPLIT_SORT_BASE + r.lineSort]));

@@ -1,16 +1,21 @@
 import { api } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { countedTwiceService } from "../services/countedTwice.service";
 import { masterJobCostService } from "../services/masterJobCost.service";
+import { moneyOfMasterJobs } from "../services/masterJobCostStates.service";
 import { masterJobInvoiceService } from "../services/masterJobInvoice.service";
+import { masterJobResultService } from "../services/masterJobResult.service";
 import type {
   CountedTwiceItem,
   MasterJobCostAdd,
+  MasterJobCostState,
   MasterJobCostsView,
   MasterJobCostUpdate,
   MasterJobCostWas,
   MasterJobInvoiceInput,
   MasterJobInvoiceResult,
+  MasterJobResult,
   MasterJobSplitStanding,
 } from "../interfaces/interfaces";
 
@@ -34,6 +39,33 @@ interface MasterJobSplitStandingResponse {
 export const invoicingMasterJobSplitStanding = api(
   { expose: true, auth: true, method: "GET", path: "/invoicing/master-jobs/:masterJobId/split-standing" },
   async ({ masterJobId }: GetMasterJobCostsRequest): Promise<MasterJobSplitStandingResponse> => masterJobCostService.splitStanding(getAuthData()!.companyID, masterJobId),
+);
+
+interface MasterJobCostStatesRequest {
+  /** The master jobs of the list */
+  masterJobIds: string[] & MaxLen<500>;
+}
+
+interface MasterJobCostStatesResponse {
+  /** The live master jobs among the ids */
+  states: MasterJobCostState[];
+}
+
+/** How far the costs of the listed master jobs are: invoices missing, the split, and how many shipments are billed. No amounts. */
+export const invoicingMasterJobCostStates = api(
+  { expose: true, auth: true, method: "POST", path: "/invoicing/master-job-cost-states" },
+  async ({ masterJobIds }: MasterJobCostStatesRequest): Promise<MasterJobCostStatesResponse> => ({
+    states: (await moneyOfMasterJobs(getAuthData()!.companyID, masterJobIds)).map((m) => m.state),
+  }),
+);
+
+/** What the master job earned over all its shipments, for a manager. */
+export const invoicingMasterJobResult = api(
+  { expose: true, auth: true, method: "GET", path: "/invoicing/master-jobs/:masterJobId/result" },
+  async ({ masterJobId }: GetMasterJobCostsRequest): Promise<MasterJobResult> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return masterJobResultService.get({ companyID, userID, role }, masterJobId);
+  },
 );
 
 interface CreateMasterJobCostRequest extends MasterJobCostAdd {
@@ -113,6 +145,7 @@ interface DeleteMasterJobCostRequest {
   category?: string;
   description?: string;
   vendor?: string;
+  supplierCustomerId?: string;
   estQty?: string;
   estAmount?: string;
   estCurrency?: string;
@@ -122,6 +155,8 @@ interface DeleteMasterJobCostRequest {
   invoiceNumber?: string;
   splitMethod?: string;
   inSplit?: boolean;
+  containerNumber?: string;
+  chargeOn?: boolean;
   /** Their ids, separated by commas */
   excludedShipmentIds?: string;
 }

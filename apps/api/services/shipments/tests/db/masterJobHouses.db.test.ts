@@ -31,6 +31,7 @@ import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 import { containerTable } from "../../schemas/container.schema";
+import { masterJobTable } from "../../schemas/masterJob.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import type { ContainerLine } from "../../interfaces/interfaces";
@@ -419,5 +420,22 @@ describe("a shipment marked Loaded while a colleague sets its sailing to Departe
     expect(await coLoadingRollService.mark(sailing!.id, [id.toUpperCase()], "loaded", false, { userID: USER, companyID: companyId, role: "manager" })).toEqual({ marked: 1, leftMasterJob: 0, notes: [] });
     spy.mockRestore();
     expect((await shipmentNow(companyId, id)).actualDeparture).toBe("2026-11-10");
+  });
+});
+
+describe("many master jobs as their costs are looked at together (Council Outlay 17, M1)", () => {
+  it("have each its own shipments, as one asked alone; a deleted one or another company's is left out", async () => {
+    const [companyId, other] = [randomUUID(), randomUUID()];
+    const [one, two, gone, theirs] = [await newJob(companyId), await newJob(companyId), await newJob(companyId), await newJob(other)];
+    const a = await newShipment(companyId, { masterJobId: one!.id, totalWeightTons: "2" });
+    const b = await newShipment(companyId, { masterJobId: two!.id, totalWeightTons: "5" });
+    await newShipment(other, { masterJobId: theirs!.id });
+    await db.insert(containerTable).values({ companyId, shipmentId: b.id, containerNumber: "MSKU1234565", position: 0 });
+    await db.update(masterJobTable).set({ deletedAt: new Date() }).where(eq(masterJobTable.id, gone!.id));
+    const found = await masterJobService.forCosts([one!.id, two!.id, gone!.id, theirs!.id], companyId);
+    expect(new Map(found.map((m) => [m.id, m.houses.map((h) => [h.shipmentId, h.freightTon, h.containers])]))).toEqual(
+      new Map([[one!.id, [[a.id, 2, []]]], [two!.id, [[b.id, 5, [{ containerNumber: "MSKU1234565", freightTon: 5 }]]]]]),
+    );
+    for (const m of found) expect((await masterJobService.splitHouses(m.id, companyId)).houses).toMatchObject(m.houses);
   });
 });

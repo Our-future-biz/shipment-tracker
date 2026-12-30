@@ -155,7 +155,7 @@ export const masterSiblingKey = (l: { masterJobId: string; vendor: string; invoi
 
 /**
  * The invoices a master job's lines are on once linked to a supplier, by masterSiblingKey. A master job's line
- * names its supplier by text only: a new line of the same master job, supplier text and number joins that invoice,
+ * may name its supplier by text only: a new such line of the same master job, supplier text and number joins that invoice,
  * instead of being booked as a second record by the text (one supplier bill, one row on Accounts Payable). `kind`:
  * whether the invoices or the credit notes of the numbers are asked for.
  */

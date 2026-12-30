@@ -59,6 +59,7 @@ import type {
   MasterJobItem,
   MasterJobHouseItem,
   MasterJobBasics,
+  MasterJobForCosts,
   MasterJobInvoiceHouseItem,
   MasterJobSplitHouses,
   MasterJobStanding,
@@ -73,11 +74,11 @@ import { masterJobKindRefusal } from "../lib/coLoadingMasterJob";
 import { oddInBox } from "../lib/coLoadingSailing";
 import { dropSharesOfLeftShipments } from "../lib/masterJobCosts";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
-import { freightTons, splitTons } from "../lib/freightTons";
-import { chargeKindOf } from "../lib/remeasureNotice";
+import { groupedBy } from "../lib/groupedBy";
+import { splitHousesFrom } from "../lib/masterJobSplitHouses";
 import { compareJobNumbers, jobNumberDigits } from "../../../lib/jobNumber";
 import { referenceIsFinal } from "../lib/jobNumber";
-import { CANCELLED_STATUS, actualDayRefusal, freightModeOf, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
+import { actualDayRefusal, freightModeOf, isCancelledStatus, listedChoice } from "../lib/fieldDefaults";
 import { companyUsers, storedEmail, userEmailOf, type CompanyUser } from "../../../lib/companyUsers";
 import { requireUserEmail } from "../../../lib/personPick";
 import { billOfLadingKey } from "../../../lib/billOfLading";
@@ -1440,18 +1441,27 @@ class MasterJobService {
       containerRepository.listByShipmentIds(ids, companyId),
       cargoItemRepository.listByShipmentIds(ids, companyId),
     ]);
-    const of = <T extends { shipmentId: string }>(list: readonly T[], id: string) => list.filter((l) => l.shipmentId === id);
-    const byChargeableWeight = chargeKindOf(masterJobMode(masterJob.freightMode, rows), null) === "air";
-    const houses = rows
-      .map((r) => ({
-        shipmentId: r.id,
-        jobNumber: r.jobNumber,
-        freightTon: splitTons(freightTons(of(dims, r.id), r, of(containers, r.id), of(items, r.id)), byChargeableWeight),
-        houseBolNumber: r.houseBolNumber,
-        cancelled: r.status === CANCELLED_STATUS,
-      }))
-      .sort((a, b) => compareJobNumbers(a.jobNumber, b.jobNumber));
-    return { houses, byChargeableWeight };
+    return splitHousesFrom(masterJob, rows, { dims, containers, items });
+  }
+
+  /** Many master jobs of the company at once, with their days and shipments, for what their costs come to; a deleted or unknown one is left out. */
+  async forCosts(ids: string[], companyId: string): Promise<MasterJobForCosts[]> {
+    const wanted = [...new Set(ids.filter(isUuid).map((v) => v.toLowerCase()))];
+    const { masterJobs, houses } = await masterJobRepository.forCosts(wanted, companyId);
+    const houseIds = houses.map((h) => h.id);
+    const [dims, containers, items] = await Promise.all([
+      cargoDimensionRepository.listByShipmentIds(houseIds, companyId),
+      containerRepository.listByShipmentIds(houseIds, companyId),
+      cargoItemRepository.listByShipmentIds(houseIds, companyId),
+    ]);
+    const housesOf = groupedBy(houses, (h) => h.masterJobId!);
+    const cargo = { dims: groupedBy(dims, (d) => d.shipmentId), containers: groupedBy(containers, (c) => c.shipmentId), items: groupedBy(items, (i) => i.shipmentId) };
+    return masterJobs.map(({ freightMode, tradeDirection, ...masterJob }) => {
+      const rows = housesOf.get(masterJob.id) ?? [];
+      const of = <T>(lines: Map<string, T[]>) => rows.flatMap((r) => lines.get(r.id) ?? []);
+      const split = splitHousesFrom({ freightMode }, rows, { dims: of(cargo.dims), containers: of(cargo.containers), items: of(cargo.items) });
+      return { ...masterJob, tradeDirection: tradeDirection.trim() || housesDirection(rows), houses: split.houses.map(({ houseBolNumber: _bl, ...house }) => house) };
+    });
   }
 
   /**

@@ -7,8 +7,10 @@ import { JOB_PROFIT_REFUSAL } from "../../../lib/salesPolicy";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
-import { buildJobProfit, type MonthAverages, type ReportShipment } from "../lib/jobProfitReport";
+import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
+import { buildJobProfit, buildMasterCosts, type MonthAverages, type ReportMasterJob, type ReportShipment } from "../lib/jobProfitReport";
 import type { JobProfitReport, MonthSummary } from "../interfaces/interfaces";
+import { moneyOfMasterJobs } from "./masterJobCostStates.service";
 
 const PAGE = 200;
 
@@ -57,6 +59,12 @@ async function monthAverages(from: string, to: string): Promise<{ map: MonthAver
   return { map, final };
 }
 
+/** The company's master jobs with what no shipment carries of their costs. */
+async function masterCosts(companyId: string): Promise<ReportMasterJob[]> {
+  const money = await moneyOfMasterJobs(companyId, await masterJobCostRepository.masterJobsWithCosts(companyId));
+  return money.map(({ masterJob, leftOver }) => ({ ...masterJob, leftOver }));
+}
+
 const cents = (v: number) => Math.round(v * 100) / 100;
 
 class JobProfitReportService {
@@ -72,39 +80,50 @@ class JobProfitReportService {
     if (from > to) throw APIError.invalidArgument("The first month must not be after the last one");
     const ships = await allShipments(scope === "own" ? personEmail(email) : null);
     const ids = ships.map((s) => s.id);
-    const [buys, sells, documented, avg] = await Promise.all([
+    const [buys, sells, documented, avg, masterJobs] = await Promise.all([
       invoiceCostRepository.listByShipmentIds(companyId, ids),
       sellingCostRepository.listByShipmentIds(companyId, ids),
       invoiceRepository.documentedSellingRows(ids, companyId),
       monthAverages(from, to),
+      // Whose costs they are is nobody's of Sales: only a report of every job has them.
+      scope === "own" ? [] : masterCosts(companyId),
     ]);
 
     const { rows, undated } = buildJobProfit(ships, buys, sells, documented, avg.map, from, to);
+    const uncarried = buildMasterCosts(masterJobs, avg.map, from, to);
 
     const byMonth = new Map<string, MonthSummary>();
-    for (const r of rows) {
-      const m = byMonth.get(r.month) ?? {
-        month: r.month,
+    const summaryOf = (month: string): MonthSummary =>
+      byMonth.get(month) ?? {
+        month,
         jobs: 0,
         revenueCzk: 0,
         costCzk: 0,
         profitCzk: 0,
-        final: avg.final.get(r.month) ?? false,
+        masterCostCzk: 0,
+        final: avg.final.get(month) ?? false,
         averages: ["EUR", "USD"].flatMap((c) => {
-          const a = avg.map.get(r.month)?.[c];
+          const a = avg.map.get(month)?.[c];
           return a ? [{ currency: c, average: a }] : [];
         }),
       };
+    for (const r of rows) {
+      const m = summaryOf(r.month);
       if (!r.cancelled) m.jobs += 1;
       m.revenueCzk += r.revenueCzk;
       m.costCzk += r.costCzk;
       m.profitCzk += r.profitCzk;
       byMonth.set(r.month, m);
     }
+    for (const r of uncarried.rows) {
+      const m = summaryOf(r.month);
+      m.masterCostCzk += r.costCzk;
+      byMonth.set(r.month, m);
+    }
     const months = [...byMonth.values()]
-      .map((m) => ({ ...m, revenueCzk: cents(m.revenueCzk), costCzk: cents(m.costCzk), profitCzk: cents(m.profitCzk) }))
+      .map((m) => ({ ...m, revenueCzk: cents(m.revenueCzk), costCzk: cents(m.costCzk), profitCzk: cents(m.profitCzk), masterCostCzk: cents(m.masterCostCzk) }))
       .sort((a, b) => b.month.localeCompare(a.month));
-    return { from, to, scope: scope === "own" ? "own" : "all", rows, months, undated };
+    return { from, to, scope: scope === "own" ? "own" : "all", rows, months, undated, masterCosts: uncarried.rows, masterCostsUndated: uncarried.undated };
   }
 }
 

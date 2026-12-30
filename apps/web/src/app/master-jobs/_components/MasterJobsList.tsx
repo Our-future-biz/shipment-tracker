@@ -10,6 +10,7 @@ import { AppGrid, type AppGridColumn, type KeptGridView } from "@/components/App
 import { StaleNotice } from "@/components/finance/StaleNotice";
 import { LoadFailed } from "@/components/LoadFailed";
 import { TOOLBAR_BUTTON_CLASS } from "@/components/gridFilters";
+import { apiErrorMessage } from "@/lib/api";
 import { COLUMN_MAP, DROPDOWN_OPTIONS, joinDateTime } from "@/lib/columnConfig";
 import { SHORT_DATE_FORMATS, businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { LOAD_TYPE_FILTER_OPTIONS, loadTypeLabel } from "@/lib/enums";
@@ -19,6 +20,7 @@ import { normalizeMoneyInput, volumeInputText } from "@/lib/money";
 import { emailBehind, nameOf, personText, type PeopleNames } from "@/lib/personNames";
 import { isPlainClick, replaceQuery, replaceSearchParams } from "@/lib/urlParams";
 import { usePeopleNames } from "@/hooks/usePeopleNames";
+import { useMasterJobCostStates, type MasterJobCostState } from "@/hooks/useMasterJobMoney";
 import type { MasterJobItem } from "@/hooks/useMasterJobs";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { PillTabs } from "@/components/SectionCard";
@@ -28,6 +30,7 @@ import { boxText, dayRange, goTo, openParams } from "../_lib/listAddress";
 import { DUE_TONES, compareNextDeadlines, nextDeadlineWords } from "../_lib/filings";
 import { LIST_STATES, STAGE_OPTIONS, compareMarks, compareStages, holdsContainer, isMine, isOnTheWater, showsState, stageWords, thisWeek } from "../_lib/masterJobState";
 import { kgFromTons } from "../_lib/mblWeight";
+import { billedWords, compareCostStates, costStateMarks, costStateText, COST_STATES } from "../_lib/costState";
 import { MasterJobMarks, MasterJobStage } from "./MasterJobMarks";
 
 // An empty cell reads "—", as in every list of the app.
@@ -184,9 +187,9 @@ function MasterJobLink({ masterJob }: { masterJob: MasterJobItem }) {
  * The Shipments grid's columns (AppGrid): one line each, a plain-text value for search,
  * column filters and export, and "—" for an empty cell. A field the shipments have too takes its
  * title and width from the Shipments grid's own column (lib/columnConfig), so both lists name it
- * the same way. `lines`: the shipping lines the master jobs have.
+ * the same way. `lines`: the shipping lines the master jobs have. `costs`: how far each one's costs are, once read.
  */
-export function masterJobColumns(lines: string[], names: PeopleNames): AppGridColumn<MasterJobItem>[] {
+export function masterJobColumns(lines: string[], names: PeopleNames, costs?: ReadonlyMap<string, MasterJobCostState>): AppGridColumn<MasterJobItem>[] {
   return [
     {
       key: "mczNumber",
@@ -207,6 +210,26 @@ export function masterJobColumns(lines: string[], names: PeopleNames): AppGridCo
       filterOptions: STAGE_OPTIONS,
       sorter: compareStages,
       render: (_, m) => <MasterJobStage masterJob={m} />,
+    },
+    {
+      key: "costs",
+      title: "Costs",
+      width: 230,
+      text: (m) => costStateText(costs?.get(m.id)),
+      filterOptions: COST_STATES,
+      sorter: (a, b) => compareCostStates(costs?.get(a.id), costs?.get(b.id)),
+      render: (_, m) => {
+        const state = costs?.get(m.id);
+        if (!state) return orDash("");
+        return (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            {costStateMarks(state).map((mark) => (
+              <Pill key={mark.text} tone={mark.tone}>{mark.text}</Pill>
+            ))}
+            <span className="text-[12px] text-slate-500">{billedWords(state)}</span>
+          </span>
+        );
+      },
     },
     {
       key: "marks",
@@ -370,8 +393,11 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
   }, [masterJobs, state, load, water, mine, email, etd, eta]);
 
   const names = usePeopleNames();
+  // Of the Active, the Done or all of them, whatever else is filtered: one more filter asks for nothing again.
+  const costIds = useMemo(() => masterJobs.filter((m) => showsState(state, m.state)).map((m) => m.id), [masterJobs, state]);
+  const { data: costs, error: costsError } = useMasterJobCostStates(costIds);
   // The same columns from one render to the next: the grid keeps each row's text for the search by them.
-  const columns = useMemo(() => masterJobColumns(lines, names), [lines, names]);
+  const columns = useMemo(() => masterJobColumns(lines, names, costs), [lines, names, costs]);
 
   const filtered = !!(urlQuery.trim() || state || load || etd || eta || water || mine);
   /** Taken from the address as it is now, as every filter is. */
@@ -408,6 +434,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
         <StaleNotice since={staleSince} onRetry={onReload} retrying={isFetching} />
       </div>
     )}
+    {costsError && <p className={`mt-0 mb-3 ${HINT}`}>The Costs column could not be read: {apiErrorMessage(costsError)}</p>}
     {/* The grid is wider than any paper, which cut it off without a word. */}
     <p className={`hidden print:block mt-0 mb-3 ${HINT}`}>Only the columns that fit on the page are printed. For all of them use Export.</p>
     <AppGrid<MasterJobItem>

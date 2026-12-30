@@ -1721,11 +1721,13 @@ export namespace invoicing {
             this.invoicingInvoiceChangeRequestsOfShipment = this.invoicingInvoiceChangeRequestsOfShipment.bind(this)
             this.invoicingMasterJobCostAdd = this.invoicingMasterJobCostAdd.bind(this)
             this.invoicingMasterJobCostDelete = this.invoicingMasterJobCostDelete.bind(this)
+            this.invoicingMasterJobCostStates = this.invoicingMasterJobCostStates.bind(this)
             this.invoicingMasterJobCostUpdate = this.invoicingMasterJobCostUpdate.bind(this)
             this.invoicingMasterJobCosts = this.invoicingMasterJobCosts.bind(this)
             this.invoicingMasterJobCostsCopy = this.invoicingMasterJobCostsCopy.bind(this)
             this.invoicingMasterJobInvoicePost = this.invoicingMasterJobInvoicePost.bind(this)
             this.invoicingMasterJobProcessSplit = this.invoicingMasterJobProcessSplit.bind(this)
+            this.invoicingMasterJobResult = this.invoicingMasterJobResult.bind(this)
             this.invoicingMasterJobSplitStanding = this.invoicingMasterJobSplitStanding.bind(this)
             this.invoicingPostInvoiceLines = this.invoicingPostInvoiceLines.bind(this)
             this.invoicingRestoreBuyingCost = this.invoicingRestoreBuyingCost.bind(this)
@@ -2207,6 +2209,8 @@ export namespace invoicing {
             // Convert our params into the objects we need for the request
             const query = makeRecord<string, string | string[]>({
                 category:            params.category,
+                chargeOn:            params.chargeOn === undefined ? undefined : String(params.chargeOn),
+                containerNumber:     params.containerNumber,
                 description:         params.description,
                 estAmount:           params.estAmount,
                 estCurrency:         params.estCurrency,
@@ -2218,12 +2222,22 @@ export namespace invoicing {
                 realCurrency:        params.realCurrency,
                 realQty:             params.realQty,
                 splitMethod:         params.splitMethod,
+                supplierCustomerId:  params.supplierCustomerId,
                 vendor:              params.vendor,
             })
 
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("DELETE", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/costs/${encodeURIComponent(costId)}`, undefined, {query})
             return await resp.json() as interfaces.MasterJobCostsView
+        }
+
+        /**
+         * How far the costs of the listed master jobs are: invoices missing, the split, and how many shipments are billed. No amounts.
+         */
+        public async invoicingMasterJobCostStates(params: controllers.MasterJobCostStatesRequest): Promise<controllers.MasterJobCostStatesResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/master-job-cost-states`, JSON.stringify(params))
+            return await resp.json() as controllers.MasterJobCostStatesResponse
         }
 
         public async invoicingMasterJobCostUpdate(masterJobId: string, costId: string, params: controllers.UpdateMasterJobCostRequest): Promise<interfaces.MasterJobCostsView> {
@@ -2282,6 +2296,15 @@ export namespace invoicing {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/process-split`)
             return await resp.json() as interfaces.MasterJobCostsView
+        }
+
+        /**
+         * What the master job earned over all its shipments, for a manager.
+         */
+        public async invoicingMasterJobResult(masterJobId: string): Promise<interfaces.MasterJobResult> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/invoicing/master-jobs/${encodeURIComponent(masterJobId)}/result`)
+            return await resp.json() as interfaces.MasterJobResult
         }
 
         /**
@@ -11265,6 +11288,20 @@ export namespace controllers {
         standing: interfaces.MasterJobSplitStanding
     }
 
+    export interface MasterJobCostStatesRequest {
+        /**
+         * The master jobs of the list
+         */
+        masterJobIds: string[]
+    }
+
+    export interface MasterJobCostStatesResponse {
+        /**
+         * The live master jobs among the ids
+         */
+        states: interfaces.MasterJobCostState[]
+    }
+
     export interface CreateMasterJobCostRequest {
         /**
          * The shipments to leave out of the line's split (a copy keeps those of its line)
@@ -11277,18 +11314,24 @@ export namespace controllers {
         afterCostId?: string
 
         /**
-         * A copy of the line `afterCostId`, as it is stored: its amounts and split, not its invoice number. The fields below are then not used.
+         * With `afterCostId`: the new line is a copy of that one as it is stored now - what it costs, how it is split and who
+         * is left out, not its invoice number or Received. The fields sent are then not used.
          */
         copy?: boolean
 
         /**
-         * The new line's id, a UUID made by the page: sent again with it (a lost answer), the line is not added twice.
+         * The page's own id of the line (a UUID): sent again after a lost answer, it adds no second one
          */
         lineId?: string
 
         category?: string
         description?: string
         vendor?: string
+        /**
+         * The supplier picked from the Customer Database ("" for none); a vendor sent without it is one only typed
+         */
+        supplierCustomerId?: string
+
         estQty?: string
         estAmount?: string
         estCurrency?: string
@@ -11299,6 +11342,16 @@ export namespace controllers {
         received?: boolean
         splitMethod?: interfaces.MasterJobSplitMethod
         inSplit?: boolean
+        /**
+         * The one container the cost is of ("" for the whole master job)
+         */
+        containerNumber?: string
+
+        /**
+         * Left out, it goes by the category: demurrage and detention are charged on
+         */
+        chargeOn?: boolean
+
         sortOrder?: number
     }
 
@@ -11817,13 +11870,14 @@ export namespace controllers {
     }
 
     /**
-     * What the screen showed of the line ("" for none): somebody else having changed one of these since, the line is not
-     * deleted (code aborted). Left out: not checked. Flat, as a DELETE is sent in the address.
+     * What the screen showed of the line ("" for none), beside its id: somebody else having changed one of these since, the
+     * line is not deleted (code aborted). Left out: not checked. Flat, as a DELETE is sent in the address.
      */
     export interface DeleteMasterJobCostRequest {
         category?: string
         description?: string
         vendor?: string
+        supplierCustomerId?: string
         estQty?: string
         estAmount?: string
         estCurrency?: string
@@ -11833,6 +11887,8 @@ export namespace controllers {
         invoiceNumber?: string
         splitMethod?: string
         inSplit?: boolean
+        containerNumber?: string
+        chargeOn?: boolean
         /**
          * Their ids, separated by commas
          */
@@ -18235,6 +18291,11 @@ export namespace controllers {
         category?: string
         description?: string
         vendor?: string
+        /**
+         * The supplier picked from the Customer Database ("" for none); a vendor sent without it is one only typed
+         */
+        supplierCustomerId?: string
+
         estQty?: string
         estAmount?: string
         estCurrency?: string
@@ -18245,6 +18306,16 @@ export namespace controllers {
         received?: boolean
         splitMethod?: interfaces.MasterJobSplitMethod
         inSplit?: boolean
+        /**
+         * The one container the cost is of ("" for the whole master job)
+         */
+        containerNumber?: string
+
+        /**
+         * Left out, it goes by the category: demurrage and detention are charged on
+         */
+        chargeOn?: boolean
+
         sortOrder?: number
     }
 
@@ -26934,6 +27005,12 @@ export namespace interfaces {
         replacedByMasterJob?: boolean
 
         /**
+         * A master job's share the split sells on to the customer by itself (its line's chargeOn): Copy from buying leaves it.
+         * Set by the job's costs read only.
+         */
+        chargedOn?: boolean
+
+        /**
          * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
          * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
          */
@@ -27482,6 +27559,29 @@ export namespace interfaces {
     }
 
     /**
+     * What no shipment carries of a master job's costs, in CZK at the average of the month the master job falls in
+     */
+    export interface JobProfitMasterCost {
+        masterJobId: string
+        mczNumber: string
+        basis: "ata" | "atd" | "eta" | "etd"
+        date: string
+        month: string
+        provisional: boolean
+        /**
+         * Below 0: its shipments carry more than its costs come to
+         */
+        costCzk: number
+
+        /**
+         * Why no shipment carries it, each reason once
+         */
+        why: ("not_in_split" | "not_processed" | "nobody" | "over" | "deleted")[]
+
+        unconverted: string[]
+    }
+
+    /**
      * Job revenue, cost and profit in CZK per month (Shipment Reports)
      */
     export interface JobProfitReport {
@@ -27498,6 +27598,16 @@ export namespace interfaces {
          * Jobs with neither ATA/ATD nor ETA/ETD — not in any period
          */
         undated: number
+
+        /**
+         * The master jobs' costs that no shipment carries, so that no job above has them; none in a report of one's own jobs
+         */
+        masterCosts: JobProfitMasterCost[]
+
+        /**
+         * The master jobs with such a cost and no date: in no period
+         */
+        masterCostsUndated: number
     }
 
     /**
@@ -28060,6 +28170,11 @@ export namespace interfaces {
         category: string
         description: string
         vendor: string
+        /**
+         * The supplier `vendor` names when it was picked from the Customer Database; null for one only typed
+         */
+        supplierCustomerId: string | null
+
         estQty: string | null
         estAmount: string | null
         estCurrency: string
@@ -28068,6 +28183,16 @@ export namespace interfaces {
         realCurrency: string
         invoiceNumber: string
         received: boolean
+        /**
+         * The one container the cost is of: only its shipments share it, by what of them is in it; "" for the whole master job
+         */
+        containerNumber: string
+
+        /**
+         * Charged on to the customers at cost: each share gets a selling row of the same amount
+         */
+        chargeOn: boolean
+
         /**
          * "wm": by each shipment's freight tons (an air master job's by chargeable weight); "shipment": the same part for each
          */
@@ -28095,14 +28220,14 @@ export namespace interfaces {
         invoicePaidOn: string | null
 
         /**
-         * Where else the supplier invoice is that this save put the line on: numbers of jobs and of other master jobs. Two
-         * different invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
+         * The other jobs and master jobs on it: job numbers, and a master job's number, or "a Master Job" from a job. Two
+         * different invoices given one number by mistake would be approved and paid as one.
          */
         invoiceAlsoOn?: string[]
 
         /**
-         * The same of the supplier's other invoice of this number, when one is linked to the supplier and the other is
-         * under a name typed by hand: one invoice may be booked twice. Set by a line's save only.
+         * The same of the supplier's other invoice of this number, when one is linked to the supplier and the other is under a
+         * name typed by hand: one invoice may be booked twice.
          */
         invoiceTwiceOn?: string[]
     }
@@ -28538,6 +28663,110 @@ export namespace interfaces {
          * Cancelled Shipment: it is listed, but gets no part of the costs
          */
         cancelled?: boolean
+
+        /**
+         * Its containers by number, each with what of it weighs there
+         */
+        containers?: {
+            containerNumber: string
+            freightTon: number
+        }[]
+    }
+
+    /**
+     * How far a master job's costs are, for its row on the list.
+     */
+    export interface MasterJobCostState {
+        masterJobId: string
+        /**
+         * Its cost lines with an amount or an invoice number
+         */
+        costs: number
+
+        /**
+         * Those of them whose supplier's invoice is not in: no number, or no real cost yet
+         */
+        invoicesMissing: number
+
+        split: MasterJobSplitStanding
+        /**
+         * Its shipments, the cancelled ones not counted, and how many of them are billed (an issued invoice not credited)
+         */
+        shipments: number
+
+        billed: number
+    }
+
+    /**
+     * What a master job earned over all its shipments (managers only).
+     */
+    export interface MasterJobResult {
+        houses: MasterJobResultHouse[]
+        /**
+         * What no shipment carries
+         */
+        leftOver: MasterJobResultLeftOver[]
+
+        /**
+         * The sum of the shipments' profits less what no shipment carries; null when a figure is not known
+         */
+        profitCzk: number | null
+    }
+
+    /**
+     * A shipment's part of its master job's result, in CZK at its own ČNB rates; the figures are null when a currency has no rate.
+     */
+    export interface MasterJobResultHouse {
+        shipmentId: string
+        jobNumber: string
+        /**
+         * Cancelled Shipment: only what is on an invoice now and its real costs count
+         */
+        cancelled: boolean
+
+        billed: boolean
+        sellingCzk: number | null
+        /**
+         * Its costs that are no share of this master job's
+         */
+        ownCostsCzk: number | null
+
+        /**
+         * What it carries of this master job's costs
+         */
+        shareCzk: number | null
+
+        profitCzk: number | null
+        missingCurrencies: string[]
+    }
+
+    /**
+     * What of a cost line no shipment carries, with its amount in CZK at today's ČNB rate (null without one).
+     */
+    export interface MasterJobResultLeftOver {
+        czk: number | null
+        lineId: string
+        /**
+         * "" with an empty description for a line deleted since
+         */
+        category: string
+
+        description: string
+        /**
+         * Below 0: the shipments carry more than the line costs
+         */
+        amount: string
+
+        currency: string
+        /**
+         * No real cost yet: its estimate
+         */
+        estimate: boolean
+
+        /**
+         * Not in the split; the split not processed since; every shipment that could carry it is billed or none can; carried above the cost; the line deleted
+         */
+        why: "not_in_split" | "not_processed" | "nobody" | "over" | "deleted"
     }
 
     /**
@@ -28547,6 +28776,7 @@ export namespace interfaces {
         category?: string
         description?: string
         vendor?: string
+        supplierCustomerId?: string
         estQty?: string
         estAmount?: string
         estCurrency?: string
@@ -28556,6 +28786,8 @@ export namespace interfaces {
         invoiceNumber?: string
         splitMethod?: MasterJobSplitMethod
         inSplit?: boolean
+        containerNumber?: string
+        chargeOn?: boolean
         excludedShipmentIds?: string[]
     }
 
@@ -29436,9 +29668,15 @@ export namespace interfaces {
          * The month's jobs, the cancelled ones not counted
          */
         jobs: number
+
         revenueCzk: number
         costCzk: number
         profitCzk: number
+        /**
+         * What no shipment carries of the month's master jobs (masterCosts): not in the cost and the profit above
+         */
+        masterCostCzk: number
+
         /**
          * The month's average is final (month ended); else provisional
          */

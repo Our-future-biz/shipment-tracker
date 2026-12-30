@@ -23,6 +23,7 @@ const repos = vi.hoisted(() => ({
 }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: repos.cost }));
 vi.mock("../../repositories/sellingCost.repository", () => ({ sellingCostRepository: repos.selling }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: {} }));
 vi.mock("../../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: repos.charge }));
 vi.mock("../../repositories/billingSettings.repository", () => ({ billingSettingsRepository: repos.settings }));
 vi.mock("../../repositories/billingOverride.repository", () => ({ billingOverrideRepository: repos.override }));

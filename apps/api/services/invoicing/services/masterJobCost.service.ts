@@ -1,20 +1,21 @@
 import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { fx, shipments } from "~encore/clients";
+import { normalizeContainerNumber } from "../../../lib/containerNumber";
 import { compareJobNumbers } from "../../../lib/jobNumber";
 import { isUuid } from "../../../lib/uuid";
 import { masterJobCostRepository, type BeforeLineWrite, type SplitRowValues } from "../repositories/masterJobCost.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { truckingLinesRepository } from "../repositories/truckingLines.repository";
 import { sameCostCodes } from "../utils/truckingLines.utils";
-import { assertNotKeptByTrucking, buyingChanges } from "./invoicing.service";
+import { assertNotKeptByTrucking, assertSupplierCompany, buyingChanges, unlinkOnVendorChange, withLiveSuppliers } from "./invoicing.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
 import { masterJobLineText } from "../lib/costHistory";
 import { tellMasterJobCostHistory } from "./costHistory.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
-import { carriedCost, carriedUncounted, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
+import { carriedCost, carriedUncounted, chargedOnByDefault, chargeOnAfter, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitStandingOf, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
 import { asReadNow, changedNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
 import { lineVsEstimate, totalVsEstimate, type LineVsEstimate } from "../lib/masterJobVsEstimate";
 import type { MasterJobCostRecord, MasterJobSplitMethod, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
@@ -37,6 +38,9 @@ import type {
 // but a shipment carries its share, as a read-only row of its own Costs Breakdown, only once someone
 // processes the split (process). Only a shipment that leaves loses its share by itself.
 
+/** More than any container number has. */
+const CONTAINER_CHARS = 20;
+
 const SPLIT_METHODS: readonly MasterJobSplitMethod[] = ["wm", "shipment"];
 
 const toItem = (r: MasterJobCostRecord, paidOn: ReadonlyMap<string, string> = new Map()): MasterJobCostItem => ({
@@ -45,6 +49,7 @@ const toItem = (r: MasterJobCostRecord, paidOn: ReadonlyMap<string, string> = ne
   category: r.category,
   description: r.description,
   vendor: r.vendor,
+  supplierCustomerId: r.supplierCustomerId,
   estQty: r.estQty,
   estAmount: r.estAmount,
   estCurrency: r.estCurrency,
@@ -53,6 +58,8 @@ const toItem = (r: MasterJobCostRecord, paidOn: ReadonlyMap<string, string> = ne
   realCurrency: r.realCurrency,
   invoiceNumber: r.invoiceNumber,
   received: r.received,
+  containerNumber: r.containerNumber,
+  chargeOn: r.chargeOn,
   splitMethod: r.splitMethod,
   inSplit: r.inSplit,
   excludedShipmentIds: r.excludedShipmentIds,
@@ -67,7 +74,11 @@ export function changesOf(input: MasterJobCostInput): Partial<NewMasterJobCostRe
   }
   // The same cleaning as a shipment's buying line (charge code, decimal amounts).
   const { haulierId: _h, unit: _u, ...line } = buyingChanges(input);
-  return { ...line, ...(input.splitMethod !== undefined ? { splitMethod: input.splitMethod } : {}) } as Partial<NewMasterJobCostRecord>;
+  return {
+    ...line,
+    ...(input.splitMethod !== undefined ? { splitMethod: input.splitMethod } : {}),
+    ...(input.containerNumber !== undefined ? { containerNumber: normalizeContainerNumber(input.containerNumber).slice(0, CONTAINER_CHARS) } : {}),
+  } as Partial<NewMasterJobCostRecord>;
 }
 
 /**
@@ -75,11 +86,11 @@ export function changesOf(input: MasterJobCostInput): Partial<NewMasterJobCostRe
  * shipment that would carry it: a cancelled one carries nothing, and a line split by W/M (an air one's by chargeable
  * weight) is carried only by the shipments with a weight or volume, so the last of those stays in too.
  */
-export function excludedAmong(ids: string[], houses: SplitHouse[], splitMethod: string): string[] {
+export function excludedAmong(ids: string[], houses: SplitHouse[], splitMethod: string, containerNumber = ""): string[] {
   if (!Array.isArray(ids)) throw APIError.invalidArgument("excludedShipmentIds must be a list of shipments");
   const out = new Set(ids.map((id) => String(id).toLowerCase()));
   const excluded = houses.filter((h) => out.has(h.shipmentId)).map((h) => h.shipmentId);
-  const carriers = houses.filter((h) => !h.cancelled && (splitMethod !== "wm" || h.freightTon > 0));
+  const carriers = housesInContainer(containerNumber, houses).filter((h) => !h.cancelled && (splitMethod !== "wm" || h.freightTon > 0));
   if (carriers.length > 0 && carriers.every((h) => excluded.includes(h.shipmentId))) {
     throw APIError.failedPrecondition(splitMethod === "wm" ? "At least one shipment with a weight or volume stays in the split" : "At least one shipment stays in the split");
   }
@@ -111,6 +122,7 @@ const copyOf = (line: MasterJobCostRecord, houses: SplitHouse[]): Partial<NewMas
   category: line.category,
   description: line.description,
   vendor: line.vendor,
+  supplierCustomerId: line.supplierCustomerId,
   estQty: line.estQty,
   estAmount: line.estAmount,
   estCurrency: line.estCurrency,
@@ -119,7 +131,9 @@ const copyOf = (line: MasterJobCostRecord, houses: SplitHouse[]): Partial<NewMas
   realCurrency: line.realCurrency,
   splitMethod: line.splitMethod,
   inSplit: line.inSplit,
-  excludedShipmentIds: excludedAmong(line.excludedShipmentIds, houses, line.splitMethod),
+  containerNumber: line.containerNumber,
+  chargeOn: line.chargeOn,
+  excludedShipmentIds: excludedAmong(line.excludedShipmentIds, houses, line.splitMethod, line.containerNumber),
 });
 
 /** Refuses a quantity and an amount that together come to more than a share can hold (faults 130, 134): only a side being changed. */
@@ -166,7 +180,7 @@ const paidDaysOf = (companyId: string, lines: MasterJobCostRecord[]): Promise<Ma
  * The shares as rows of the shipments' Costs Breakdowns. A share of a line whose supplier invoice is paid is received,
  * whatever the line says: the database keeps no paid share that is not (fault 143).
  */
-function splitRows(masterJobId: string, lines: MasterJobCostRecord[], shares: MasterJobShareItem[], paidOn: ReadonlyMap<string, string>): SplitRowValues[] {
+export function splitRows(masterJobId: string, lines: MasterJobCostRecord[], shares: MasterJobShareItem[], paidOn: ReadonlyMap<string, string>): SplitRowValues[] {
   const byId = new Map(lines.map((l) => [l.id, l]));
   return shares.map((s) => {
     const line = byId.get(s.lineId)!;
@@ -183,13 +197,14 @@ function splitRows(masterJobId: string, lines: MasterJobCostRecord[], shares: Ma
       received: line.received || (!!line.supplierInvoiceId && paidOn.has(line.supplierInvoiceId)),
       sourceMasterJobRef: masterJobRef(masterJobId, line.id),
       lineSort: line.sortOrder,
+      chargeOn: line.chargeOn,
     };
   });
 }
 
 // CZK per 1 unit of a currency at today's ČNB fixing. Without the rates (fx can't be read) only
 // lines in one currency are compared.
-async function czkRatesToday(): Promise<(currency: string) => number | null> {
+export async function czkRatesToday(): Promise<(currency: string) => number | null> {
   let rates = new Map<string, number>();
   try {
     rates = new Map((await fx.fxRatesOn({})).rates.map((r) => [r.currency, r.rate]));
@@ -231,6 +246,27 @@ interface Split {
 
 const amountOf = (cents: number) => (cents / 100).toFixed(2);
 
+/** What splitting the lines is judged on beside the lines and the shipments themselves. */
+export interface SplitGiven {
+  carried: CarriedShare[];
+  billed: ReadonlySet<string>;
+  /** The shipments priced from a quote */
+  quotePriced: ReadonlySet<string>;
+  /** The charges Trucking keeps on a shipment (truckingLinesRepository keptBuyingCodes) */
+  keptByTrucking: ReadonlySet<string>;
+}
+
+/** Every code the lines' charges go by, for keptBuyingCodes. */
+export const codesOfLines = (lines: readonly MasterJobCostRecord[]): string[] => [...new Set(lines.flatMap((l) => (l.category ? sameCostCodes(l.category) : [])))];
+
+/** Which sides of a line a shipment has from elsewhere: its estimate from its quote, or all of it kept by Trucking. */
+export const fromElsewhere =
+  ({ quotePriced, keptByTrucking }: Pick<SplitGiven, "quotePriced" | "keptByTrucking">) =>
+  (line: MasterJobCostRecord, shipmentId: string): { est: boolean; real: boolean } => {
+    const trucking = !!line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(shipmentId, code)));
+    return { est: trucking || quotePriced.has(shipmentId), real: trucking };
+  };
+
 /**
  * The split every reader takes - the preview, processing it, and whether the shipments carry it.
  *
@@ -241,16 +277,19 @@ const amountOf = (cents: number) => (cents / 100).toFixed(2);
  */
 export async function splitOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<Split> {
   const ids = houses.map((h) => h.shipmentId);
-  const codes = [...new Set(lines.flatMap((l) => (l.category ? sameCostCodes(l.category) : [])))];
   const [{ carried, billed }, quotePriced, keptByTrucking] = await Promise.all([
     masterJobCostRepository.billedStanding(companyId, masterJobId, ids),
     invoiceCostRepository.quotePricedAmong(companyId, ids),
-    truckingLinesRepository.keptBuyingCodes(companyId, ids, codes),
+    truckingLinesRepository.keptBuyingCodes(companyId, ids, codesOfLines(lines)),
   ]);
-  const elsewhere = (line: MasterJobCostRecord, shipmentId: string) => {
-    const trucking = !!line.category && sameCostCodes(line.category).some((code) => keptByTrucking.has(truckingKey(shipmentId, code)));
-    return { est: trucking || quotePriced.has(shipmentId), real: trucking };
-  };
+  return splitFrom({ carried, billed, quotePriced, keptByTrucking }, lines, houses);
+}
+
+/** splitOf, from what was read already. */
+export function splitFrom(given: SplitGiven, lines: MasterJobCostRecord[], houses: SplitHouse[]): Split {
+  const { carried, billed } = given;
+  const ids = houses.map((h) => h.shipmentId);
+  const elsewhere = fromElsewhere(given);
   const sharesOf = (line: MasterJobCostRecord, split: LineSplit): MasterJobShareItem[] =>
     split.shares.flatMap((s) => {
       const has = elsewhere(line, s.shipmentId);
@@ -367,7 +406,7 @@ async function stillCarriedOf(carried: CarriedShare[]): Promise<MasterJobStillCa
 export async function assertNotKeptByTruckingFor(
   companyId: string,
   houses: SplitHouse[],
-  line: Pick<MasterJobCostRecord, "category" | "splitMethod"> & Partial<Pick<MasterJobCostRecord, "inSplit" | "excludedShipmentIds">>,
+  line: Pick<MasterJobCostRecord, "category" | "splitMethod"> & Partial<Pick<MasterJobCostRecord, "inSplit" | "excludedShipmentIds" | "containerNumber">>,
 ): Promise<void> {
   if (!line.category || line.inSplit === false) return;
   const inSplit = housesInSplit(line, houses);
@@ -413,9 +452,8 @@ class MasterJobCostService {
   async splitStanding(companyId: string, masterJobId: string): Promise<{ standing: MasterJobSplitStanding }> {
     masterJobId = masterJobIdOf(masterJobId);
     const [houses, lines] = await Promise.all([housesOf(masterJobId), masterJobCostRepository.list(companyId, masterJobId)]);
-    const { written, inSync } = await standingOf(companyId, masterJobId, lines, await splitOf(companyId, masterJobId, lines, houses), await paidDaysOf(companyId, lines));
-    if (inSync) return { standing: written > 0 ? "processed" : "none" };
-    return { standing: written > 0 ? "out_of_date" : "not_processed" };
+    const state = await standingOf(companyId, masterJobId, lines, await splitOf(companyId, masterJobId, lines, houses), await paidDaysOf(companyId, lines));
+    return { standing: splitStandingOf(state) };
   }
 
   /** How many costs the master job has, a deleted one too: Shipments looks once more right after deleting it (add looks at the master job after its own write). */
@@ -440,8 +478,10 @@ class MasterJobCostService {
     const values: Partial<NewMasterJobCostRecord> = copy && above ? copyOf(above, houses) : { category: "", ...changesOf(fields) };
     assertLineTotals(values, values);
     const splitMethod = values.splitMethod ?? "wm";
-    if (!copy && excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod);
-    await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds });
+    values.chargeOn ??= chargedOnByDefault(values.category ?? "");
+    if (!copy) await assertSupplierCompany(values.supplierCustomerId, null);
+    if (!copy && excludedShipmentIds !== undefined) values.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, splitMethod, values.containerNumber);
+    await assertNotKeptByTruckingFor(companyId, houses, { category: values.category ?? "", splitMethod, inSplit: values.inSplit, excludedShipmentIds: values.excludedShipmentIds, containerNumber: values.containerNumber });
     const withId = id ? { id } : {};
     // The invoice the line comes to, approved, is approved again: taken back in the line's own write, so a copy refused
     // there keeps the approval.
@@ -481,14 +521,18 @@ class MasterJobCostService {
 
   /**
    * The estimated lines of another master job, onto one that has no costs yet (Council Outlay 17, D22): what each cost
-   * was estimated at and how it is split, never a real cost, an invoice or the shipments left out of it. All or none.
+   * was estimated at, its supplier and how it is split, never a real cost, an invoice, a container or the shipments left
+   * out of it. All or none.
    */
   async copyEstimates(companyId: string, masterJobId: string, fromMasterJobId: string): Promise<MasterJobCostsView> {
     [masterJobId, fromMasterJobId] = [masterJobIdOf(masterJobId), masterJobIdOf(fromMasterJobId)];
     // Both refused when they are not the company's.
     const [houses] = await Promise.all([housesOf(masterJobId), housesOf(fromMasterJobId)]);
     const lines = (await masterJobCostRepository.list(companyId, fromMasterJobId)).filter((l) => l.estAmount !== null);
-    const values = lines.map(({ category, description, vendor, estQty, estAmount, estCurrency, splitMethod, inSplit }) => ({ category, description, vendor, estQty, estAmount, estCurrency, splitMethod, inSplit }));
+    const values = await withLiveSuppliers(
+      lines.map(({ category, description, vendor, supplierCustomerId, estQty, estAmount, estCurrency, splitMethod, inSplit, chargeOn }) =>
+        ({ category, description, vendor, supplierCustomerId, estQty, estAmount, estCurrency, splitMethod, inSplit, chargeOn })),
+    );
     for (const line of values) await assertNotKeptByTruckingFor(companyId, houses, line);
     const copied = await masterJobCostRepository.createFirst(companyId, masterJobId, values);
     if (!copied) throw APIError.failedPrecondition("The master job has costs already, so none were copied");
@@ -509,17 +553,23 @@ class MasterJobCostService {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const { excludedShipmentIds, was, ...fields } = input;
-    const changes = changesOf(fields);
+    const sent = changesOf(fields);
     const current = await masterJobCostRepository.get(id, companyId, masterJobId);
     if (!current) throw APIError.notFound("Master job cost not found");
+    const changes: Partial<NewMasterJobCostRecord> = { ...sent, ...unlinkOnVendorChange(current, sent) };
+    if (changes.category !== undefined && changes.chargeOn === undefined) {
+      const chargeOn = chargeOnAfter(current, changes.category);
+      if (chargeOn !== current.chargeOn) changes.chargeOn = chargeOn;
+    }
     // Saved from a screen that showed something else than the line has now: refused, not written over a colleague's
     // change (decision 1). Before any other rule, which would judge the change against values the person never saw.
     const shown = (was ?? {}) as MasterJobLineAsRead;
     if (lineMovedOn(current, shown, { ...changes, excludedShipmentIds } as MasterJobLineAsRead)) throw APIError.aborted(LINE_CHANGED);
+    await assertSupplierCompany(changes.supplierCustomerId, current.supplierCustomerId);
     assertLineTotals({ ...current, ...changes }, changes);
-    const newCodeOrSplit = changes.category !== undefined || changes.splitMethod !== undefined;
+    const newCodeOrSplit = changes.category !== undefined || changes.splitMethod !== undefined || !!changes.containerNumber;
     const houses = excludedShipmentIds !== undefined || newCodeOrSplit ? await housesOf(masterJobId) : [];
-    if (excludedShipmentIds !== undefined) changes.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod);
+    if (excludedShipmentIds !== undefined) changes.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod, changes.containerNumber ?? current.containerNumber);
     // A new charge code or split is checked against Trucking (a line out of the split has no shares to check). A share
     // Trucking keeps is left out of the split (splitOf) and marked so on the screen, so the line's other fields, taking a
     // shipment out and in again, and putting a line back in the split as it was taken out (fault 132), stay possible.

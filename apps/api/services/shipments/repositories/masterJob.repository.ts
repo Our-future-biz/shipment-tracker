@@ -401,6 +401,43 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     return masters.map((m) => ({ ...m, shipmentIds: houses.filter((h) => h.masterJobId === m.id).map((h) => h.id) }));
   }
 
+  /** The company's live master jobs among `ids` and their live shipments, as their costs are split over them (cancelled ones too). */
+  async forCosts(ids: string[], companyId: string) {
+    if (!ids.length) return { masterJobs: [], houses: [] };
+    const m = masterJobTable;
+    const s = shipmentTable;
+    const [masterJobs, houses] = await Promise.all([
+      this.db
+        .select({
+          id: m.id,
+          mczNumber: m.mczNumber,
+          freightMode: m.freightMode,
+          tradeDirection: m.tradeDirection,
+          estimatedDeparture: m.estimatedDeparture,
+          actualDeparture: m.actualDeparture,
+          estimatedArrival: m.estimatedArrival,
+          actualArrival: m.actualArrival,
+        })
+        .from(m)
+        .where(and(eq(m.companyId, companyId), inArray(m.id, ids), isNull(m.deletedAt))),
+      this.db
+        .select({
+          id: s.id,
+          masterJobId: s.masterJobId,
+          jobNumber: s.jobNumber,
+          houseBolNumber: s.houseBolNumber,
+          status: s.status,
+          freightMode: s.freightMode,
+          tradeDirection: s.tradeDirection,
+          totalWeightTons: s.totalWeightTons,
+          totalVolumeCbm: s.totalVolumeCbm,
+        })
+        .from(s)
+        .where(and(eq(s.companyId, companyId), inArray(s.masterJobId, ids), isNull(s.deletedAt))),
+    ]);
+    return { masterJobs, houses };
+  }
+
   /** Live shipments per master job, for the given ids; cancelled ones do not count (owner's decision, 24 Dec 2026) - what keeps one from being deleted is heldBy's. */
   async shipmentCounts(masterJobIds: string[], companyId: string): Promise<Map<string, number>> {
     if (masterJobIds.length === 0) return new Map();

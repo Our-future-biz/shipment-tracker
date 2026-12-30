@@ -26,6 +26,8 @@ const houses = vi.hoisted(() => vi.fn());
 vi.mock("~encore/clients", () => ({ shipments: { _internalMasterJobInvoiceHouses: houses }, quotes: { salesQuoteGet: vi.fn() }, customers: { customerGet: vi.fn() } }));
 vi.mock("../../repositories/customsInvoice.repository", () => ({ customsInvoiceLineRepository: {}, customsInvoiceRepository: {} }));
 vi.mock("../../../../lib/shipmentRefs", () => ({ assertShipmentExists: vi.fn(async () => ({ jobNumber: "CZ00000001" })) }));
+const chargedOn = vi.hoisted(() => vi.fn(async () => new Set<string>()));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: { chargedOn } }));
 vi.mock("../../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: {} }));
 vi.mock("../../repositories/billingSettings.repository", () => ({ billingSettingsRepository: {} }));
 vi.mock("../../repositories/billingOverride.repository", () => ({ billingOverrideRepository: {} }));

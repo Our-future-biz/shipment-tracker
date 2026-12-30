@@ -22,6 +22,8 @@ export const masterJobCostTable = pgTable(
     category: text("category").notNull().default(""),
     description: text("description").notNull().default(""),
     vendor: text("vendor").notNull().default(""),
+    /** The supplier `vendor` names when it was picked from the Customer Database (customers service); null for a vendor only typed. */
+    supplierCustomerId: uuid("supplier_customer_id"),
     estQty: numeric("est_qty", { precision: 14, scale: 2 }),
     estAmount: numeric("est_amount", { precision: 14, scale: 2 }),
     estCurrency: text("est_currency").notNull().default("CZK"),
@@ -35,6 +37,10 @@ export const masterJobCostTable = pgTable(
     inSplit: boolean("in_split").notNull().default(true),
     /** The shipments taken out of this line's split; one linked later is in it until someone takes it out. */
     excludedShipmentIds: text("excluded_shipment_ids").array().notNull().default(sql`'{}'::text[]`),
+    /** The one container the cost is of, as normalizeContainerNumber writes it: only its shipments share it. "" = the whole master job. */
+    containerNumber: text("container_number").notNull().default(""),
+    /** Charged on to the customers at cost: each share gets a selling row of the same amount. */
+    chargeOn: boolean("charge_on").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),
     /** The supplier invoice the line is billed on (Accounts Payable): one row there for the master job's bill, paid once. */
     supplierInvoiceId: uuid("supplier_invoice_id"),

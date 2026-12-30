@@ -6,6 +6,8 @@ import type { MasterJobItem } from "@/hooks/useMasterJobs";
 const query = vi.hoisted(() => ({ text: "" }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/master-jobs", useSearchParams: () => new URLSearchParams(query.text) }));
 vi.mock("@/lib/auth/AuthContext", () => ({ useAuth: () => ({ user: null }) }));
+const states = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/hooks/useMasterJobMoney", () => ({ useMasterJobCostStates: () => ({ data: states }) }));
 vi.mock("@/hooks/usePeopleNames", () => ({ usePeopleNames: () => new Map() }));
 
 import { MasterJobsList } from "./MasterJobsList";
@@ -58,6 +60,16 @@ describe("the list of master jobs that could not be read (MJ31 faults 13, 14)", 
     expect(html).toContain("No Active master jobs match these filters.");
     expect(shown({ masterJobs: [one] }, "state=all&etd=2030-01-01,2030-01-02").html).toContain("No master jobs match these filters.");
     expect(html).not.toContain("Could not load");
+  });
+});
+
+describe("the state of the costs on the list (Council Outlay 17, M1)", () => {
+  it("shows what is missing and how many shipments are billed", () => {
+    states.set("m1", { masterJobId: "m1", costs: 3, invoicesMissing: 2, split: "not_processed", shipments: 6, billed: 3 });
+    const { html } = shown({ masterJobs: [one] });
+    states.clear();
+    for (const text of ["Invoices missing 2 of 3", "Split not processed", "3 of 6 billed"]) expect(html).toContain(text);
+    expect(shown({ masterJobs: [one] }).html).not.toContain("billed");
   });
 });
 

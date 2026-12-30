@@ -20,6 +20,8 @@ vi.mock("../../services/sellingStatusFollow", () => ({ statusesFollow: () => fol
 vi.mock("../../repositories/customsInvoice.repository", () => ({ customsInvoiceLineRepository: {}, customsInvoiceRepository: {} }));
 vi.mock("../../../../lib/shipmentRefs", () => ({ assertShipmentExists: vi.fn(async () => ({ jobNumber: "CZ00000001" })) }));
 vi.mock("../../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: {} }));
+const chargedOn = vi.hoisted(() => vi.fn(async () => new Set<string>()));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: { chargedOn } }));
 vi.mock("../../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: {} }));
 vi.mock("../../repositories/billingSettings.repository", () => ({ billingSettingsRepository: {} }));
 vi.mock("../../repositories/billingOverride.repository", () => ({ billingOverrideRepository: {} }));

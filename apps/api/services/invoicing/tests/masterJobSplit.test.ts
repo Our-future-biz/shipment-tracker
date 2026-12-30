@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   billedOutOfSync,
+  chargeOnAfter,
+  housesInContainer,
   lineTooHigh,
   lineTotalCents,
   notBilled,
@@ -229,7 +231,7 @@ describe("master job cost split", () => {
 describe("whether the shipments carry the split", () => {
   const row = (over: Partial<SplitRowValues> = {}): SplitRowValues => ({
     shipmentId: "a", category: "ocean_freight", description: "", vendor: "Cosco", estAmount: "100.00", estCurrency: "EUR", realAmount: null,
-    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, ...over,
+    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, chargeOn: false, ...over,
   });
   const written = (over: Partial<SplitRowValues> = {}) => splitRowColumns(row(over)) as Parameters<typeof splitRowsInSync>[0][number];
 
@@ -261,7 +263,7 @@ describe("whether the shipments carry the split", () => {
 describe("demurrage sold on at cost", () => {
   const share = (over: Partial<SplitRowValues> = {}): SplitRowValues => ({
     shipmentId: "a", category: "container_demurrage", description: "", vendor: "Cosco", estAmount: "100.00", estCurrency: "EUR", realAmount: "120.00",
-    realCurrency: "USD", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, ...over,
+    realCurrency: "USD", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, chargeOn: true, ...over,
   });
   const wanted = (over: Partial<SplitRowValues> = {}) => soldAtCostRows([share(over)])[0]!;
   const current = (over: Record<string, unknown> = {}) => ({ id: "s1", ...wanted(), ...over });
@@ -276,8 +278,9 @@ describe("demurrage sold on at cost", () => {
     expect(wanted({ realAmount: null })).toMatchObject({ amount: "100.00", currency: "EUR" });
   });
 
-  it("calls for nothing for other costs, or a share with no amount", () => {
-    expect(soldAtCostRows([share({ category: "ocean_freight" }), share({ category: "container_detention" })])).toEqual([]);
+  it("calls for a row by the line's tick, whatever the charge, and for nothing for a share with no amount", () => {
+    expect(soldAtCostRows([share({ category: "ocean_freight", chargeOn: false }), share({ chargeOn: false })])).toEqual([]);
+    expect(soldAtCostRows([share({ category: "ocean_freight" })])).toMatchObject([{ category: "ocean_freight", amount: "120.00" }]);
     expect(soldAtCostRows([share({ realAmount: null, estAmount: null })])).toEqual([]);
   });
 
@@ -336,7 +339,7 @@ describe("demurrage sold on at cost", () => {
 describe("a selling row with a number of its own, when the split is processed again", () => {
   const share = (over: Partial<SplitRowValues> = {}): SplitRowValues => ({
     shipmentId: "a", category: "container_demurrage", description: "", vendor: "", estAmount: null, estCurrency: "EUR", realAmount: "100.00",
-    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, ...over,
+    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, chargeOn: true, ...over,
   });
   const wanted = (over: Partial<SplitRowValues> = {}) => soldAtCostRows([share(over)])[0]!;
   const current = (amount: string, amountOverrideCost: string | null) => ({ id: "s1", ...wanted(), amount, amountOverrideCost });
@@ -383,7 +386,7 @@ describe("a selling row with a number of its own, when the split is processed ag
 describe("a selling row a manager approved taking off", () => {
   const share = (over: Partial<SplitRowValues> = {}): SplitRowValues => ({
     shipmentId: "a", category: "container_demurrage", description: "", vendor: "", estAmount: null, estCurrency: "EUR", realAmount: "100.00",
-    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, ...over,
+    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, chargeOn: true, ...over,
   });
   const wanted = (over: Partial<SplitRowValues> = {}) => soldAtCostRows([share(over)])[0]!;
   const waived = { shipmentId: "a", sourceMasterJobRef: "master:m:l", currency: "EUR", amountOverrideCost: "100.00" };
@@ -415,7 +418,7 @@ describe("a selling row a manager approved taking off", () => {
 describe("a billed shipment in the split", () => {
   const share = (over: Partial<SplitRowValues> = {}): SplitRowValues => ({
     shipmentId: "a", category: "container_demurrage", description: "", vendor: "Cosco", estAmount: null, estCurrency: "EUR", realAmount: "120.00",
-    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, ...over,
+    realCurrency: "EUR", invoiceNumber: "", received: false, sourceMasterJobRef: "master:m:l", lineSort: 0, chargeOn: true, ...over,
   });
   const written = (over: Partial<SplitRowValues> = {}) => splitRowColumns(share(over)) as Parameters<typeof splitRowsInSync>[0][number];
   const sold = (over: Partial<SplitRowValues> = {}, id = "sell-1") => ({ id, ...soldAtCostRows([share(over)])[0]! });
@@ -444,5 +447,33 @@ describe("a billed shipment in the split", () => {
     expect(billedOutOfSync(new Set(), [], rows, { current: [], wanted: soldAtCostRows(rows), invoiced: new Set() })).toEqual([]);
     // Its place only: a line copied above it and deleted again moved it down.
     expect(billedOutOfSync(billed, [written({ shipmentId: "b", lineSort: 3 })], rows, { current: [sold({ shipmentId: "b" })], wanted: soldAtCostRows(rows), invoiced: new Set() })).toEqual([]);
+  });
+});
+
+describe("a cost of one container (Council Outlay 17, M5)", () => {
+  const inBoxes: SplitHouse[] = [
+    { ...houses[0]!, containers: [{ containerNumber: "MSKU1234565", freightTon: 0.5 }, { containerNumber: "TCLU1234568", freightTon: 1.5 }] },
+    { ...houses[1]!, containers: [{ containerNumber: "MSKU1234565", freightTon: 1 }] },
+    { ...houses[2]! },
+  ];
+  const line = { splitMethod: "wm" as const, estQty: null, estAmount: "300.00", realQty: null, realAmount: null, containerNumber: "MSKU1234565" };
+
+  it("is shared by the shipments in it, by what of each is there", () => {
+    expect(splitLine(line, inBoxes).map((s) => [s.shipmentId, s.est])).toEqual([["a", "100.00"], ["b", "200.00"]]);
+    expect(splitLine({ ...line, splitMethod: "shipment" }, inBoxes).map((s) => [s.shipmentId, s.est])).toEqual([["a", "150.00"], ["b", "150.00"]]);
+  });
+
+  it("lands on nobody while no shipment is in it", () => {
+    expect(shareLine({ ...line, containerNumber: "CAIU9876540" }, inBoxes)).toMatchObject({ shares: [], onNobody: 30000 });
+    expect(housesInContainer("", inBoxes)).toEqual(inBoxes);
+  });
+});
+
+describe("charging a cost on (Council Outlay 17, D25)", () => {
+  it("starts ticked for demurrage and detention, and follows the charge until somebody chooses", () => {
+    expect(chargeOnAfter({ category: "", chargeOn: false }, "container_detention")).toBe(true);
+    expect(chargeOnAfter({ category: "container_demurrage", chargeOn: true }, "ocean_freight")).toBe(false);
+    expect(chargeOnAfter({ category: "ocean_freight", chargeOn: true }, "seal_fee")).toBe(true);
+    expect(chargeOnAfter({ category: "container_demurrage", chargeOn: false }, "seal_fee")).toBe(false);
   });
 });

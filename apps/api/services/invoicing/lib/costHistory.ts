@@ -39,14 +39,16 @@ export function sellingLineText(line: SellingLine): string {
   ]);
 }
 
-type MasterJobLine = BuyingLine & Pick<MasterJobCostRecord, "splitMethod" | "inSplit" | "excludedShipmentIds">;
+type MasterJobLine = BuyingLine & Pick<MasterJobCostRecord, "splitMethod" | "inSplit" | "excludedShipmentIds" | "containerNumber" | "chargeOn">;
 
 /** A master job's line as its history keeps it: a buying line, and how it is shared out. `jobNumbers`: its shipments' numbers by id. */
 export function masterJobLineText(line: MasterJobLine, jobNumbers: ReadonlyMap<string, string> = new Map()): string {
   const without = line.excludedShipmentIds.map((id) => jobNumbers.get(id) ?? "a shipment").sort().join(", ");
   return join([
     buyingLineText(line),
+    !!line.containerNumber && `container ${line.containerNumber}`,
     !line.inSplit ? "not in the split" : line.splitMethod === "shipment" ? "split equally" : "split by weight or volume",
     line.inSplit && !!without && `without ${without}`,
+    line.chargeOn && "charged on to the customers",
   ]);
 }

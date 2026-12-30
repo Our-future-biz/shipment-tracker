@@ -787,6 +787,21 @@ export interface MasterJobHouseItem {
   freightTon: number;
   /** Cancelled Shipment: it gets no share of the costs */
   cancelled?: boolean;
+  /** Its containers by number, each with what of it weighs there: a cost of one container is split by it */
+  containers?: { containerNumber: string; freightTon: number }[];
+}
+
+/** A master job as its money is read together with many others': its days, and its shipments as its costs are split over them. */
+export interface MasterJobForCosts {
+  id: string;
+  mczNumber: string;
+  /** Its own, else the one its shipments share; "" for neither */
+  tradeDirection: string;
+  estimatedDeparture: string | null;
+  actualDeparture: string | null;
+  estimatedArrival: string | null;
+  actualArrival: string | null;
+  houses: MasterJobHouseItem[];
 }
 
 /** A house shipment as an invoice read line by line is checked against: its B/L says which lines are its. */

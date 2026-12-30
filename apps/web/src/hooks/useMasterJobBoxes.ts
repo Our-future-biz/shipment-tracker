@@ -71,6 +71,7 @@ export function useAddMasterJobDetention(masterJobId: string) {
             description: detentionLineText(containerNumber, clock.chargeableDays, clock.lastFreeDay),
             realQty: String(clock.chargeableDays),
             splitMethod: "wm",
+            containerNumber,
           }),
         () => api.invoicing.invoicingMasterJobCosts(masterJobId),
         (now) => now.lines.some((l) => l.id === lineId),

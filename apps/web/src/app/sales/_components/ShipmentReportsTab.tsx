@@ -16,6 +16,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import type { interfaces } from "@/lib/api/client";
 import { periodBasisLabel, provisionalText } from "../_lib/jobPeriod";
 import { CARD, LINK, REF } from "@/styles/ui";
+import { MasterCostsTable } from "./MasterCostsTable";
 import { MonthBreakdownDialog } from "./MonthBreakdownDialog";
 
 type Report = interfaces.JobProfitReport;
@@ -65,7 +66,8 @@ export function ShipmentReportsTab() {
     return { count: rows.length - cancelled, revenue, profit, provisional, cancelled, margin: revenue ? Math.round((profit / revenue) * 100) : 0 };
   }, [rows]);
 
-  const unconverted = useMemo(() => [...new Set(rows.flatMap((r) => r.unconverted))].sort(), [rows]);
+  const unconverted = useMemo(() => [...new Set([...rows, ...(data?.masterCosts ?? [])].flatMap((r) => r.unconverted))].sort(), [rows, data]);
+  const jobsProfit = useMemo(() => (data?.rows ?? []).reduce((sum, r) => sum + r.profitCzk, 0), [data]);
 
   const columns: ColumnsType<Row> = [
     {
@@ -126,6 +128,9 @@ export function ShipmentReportsTab() {
     { title: "Revenue (CZK)", dataIndex: "revenueCzk", align: "right", render: (v: number) => czk(v) },
     { title: "Costs (CZK)", dataIndex: "costCzk", align: "right", render: (v: number) => czk(v) },
     { title: "Profit (CZK)", dataIndex: "profitCzk", align: "right", render: (v: number) => <span className={tone(v)}>{czk(v)}</span> },
+    ...(data?.masterCosts.length
+      ? [{ title: "On no shipment (CZK)", dataIndex: "masterCostCzk", align: "right" as const, render: (v: number) => (v ? czk(v) : <span className="text-slate-300">—</span>) }]
+      : []),
     {
       title: "ČNB average used",
       key: "avg",
@@ -212,6 +217,8 @@ export function ShipmentReportsTab() {
         </div>
       )}
 
+      {data && <MasterCostsTable rows={data.masterCosts} jobsProfitCzk={jobsProfit} undated={data.masterCostsUndated} />}
+
       <DataTable<Row>
         resizeKey="sales:shipment-reports"
         dataSource={rows}
@@ -222,7 +229,7 @@ export function ShipmentReportsTab() {
         resetKey={`${search}|${range?.join("-") ?? ""}`}
       />
 
-      <MonthBreakdownDialog month={openMonth} rows={data?.rows ?? []} onClose={() => setOpenMonth(null)} />
+      <MonthBreakdownDialog month={openMonth} rows={data?.rows ?? []} masterCosts={data?.masterCosts ?? []} onClose={() => setOpenMonth(null)} />
     </div>
   );
 }

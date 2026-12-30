@@ -17,6 +17,7 @@ vi.mock("../../services/sellingStatusFollow", () => ({ statusesFollow: () => ({ 
 vi.mock("~encore/clients", () => ({ quotes: { salesQuoteGet: vi.fn() }, customers: { customerGet: vi.fn() }, auth: { userLookup: vi.fn(async () => ({ users: [] })) } }));
 vi.mock("../../repositories/customsInvoice.repository", () => ({ customsInvoiceLineRepository: {}, customsInvoiceRepository: {} }));
 vi.mock("../../../../lib/shipmentRefs", () => ({ assertShipmentExists: vi.fn(async () => ({ jobNumber: "CZ00000001" })) }));
+vi.mock("../../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: {} }));
 vi.mock("../../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: {} }));
 vi.mock("../../repositories/billingSettings.repository", () => ({ billingSettingsRepository: {} }));
 vi.mock("../../repositories/billingOverride.repository", () => ({ billingOverrideRepository: {} }));

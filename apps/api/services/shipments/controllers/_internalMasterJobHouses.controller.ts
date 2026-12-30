@@ -19,6 +19,6 @@ export const _internalMasterJobHouses = api(
   { expose: false, auth: true, method: "GET", path: "/internal/shipments/master-jobs/:masterJobId/houses" },
   async ({ masterJobId }: MasterJobHousesRequest): Promise<MasterJobHousesResponse> => {
     const { houses, byChargeableWeight } = await masterJobService.splitHouses(masterJobId, getAuthData()!.companyID);
-    return { houses: houses.map(({ shipmentId, jobNumber, freightTon, cancelled }) => ({ shipmentId, jobNumber, freightTon, cancelled })), byChargeableWeight };
+    return { houses: houses.map(({ houseBolNumber: _bl, ...house }) => house), byChargeableWeight };
   },
 );

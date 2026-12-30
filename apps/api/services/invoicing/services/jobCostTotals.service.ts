@@ -5,8 +5,9 @@ import { billingSettingsRepository } from "../repositories/billingSettings.repos
 import { invoiceRepository } from "../repositories/invoice.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { sellingCostRepository } from "../repositories/sellingCost.repository";
-import { jobCostTotals, quoteCardTotals, type CzkRates } from "../lib/jobCostTotals";
-import type { CustomerJobInput, JobCostInput, OperationsMoneyJobDates, ShipmentCostTotals, ShipmentListTotals } from "../interfaces/interfaces";
+import { countingRows, jobCostTotals, quoteCardTotals, realCounts, type CzkRates } from "../lib/jobCostTotals";
+import { masterJobIdOfRef } from "../lib/masterJobSplit";
+import type { CustomerJobInput, JobCostInput, MasterJobResultHouse, OperationsMoneyJobDates, ShipmentCostTotals, ShipmentListTotals } from "../interfaces/interfaces";
 
 /** The rows of each shipment. */
 function byShipment<T extends { shipmentId: string }>(rows: T[]): Map<string, T[]> {
@@ -18,6 +19,8 @@ function byShipment<T extends { shipmentId: string }>(rows: T[]): Map<string, T[
   }
   return out;
 }
+
+type MasterJobHouseMoney = Omit<MasterJobResultHouse, "jobNumber" | "cancelled" | "billed">;
 
 class JobCostTotalsService {
   /**
@@ -47,6 +50,32 @@ class JobCostTotalsService {
       shipmentId,
       ...quoteCardTotals(buysOf.get(shipmentId) ?? [], sellsOf.get(shipmentId) ?? [], billingOf.get(shipmentId) || "CZK", rates.get(shipmentId) ?? {}),
     }));
+  }
+
+  /**
+   * Each shipment of a master job: what it sells, what its own costs come to and what it carries of the master job's,
+   * in CZK. A cancelled one counts as in Job Profit: what is on an invoice now, and its real costs.
+   */
+  async forMasterJobHouses(companyId: string, masterJobId: string, jobs: OperationsMoneyJobDates[], cancelled: ReadonlySet<string>): Promise<MasterJobHouseMoney[]> {
+    const { buysOf, sellsOf, rates } = await this.linesAndRates(companyId, jobs);
+    const { billed } = await invoiceRepository.documentedSellingRows([...cancelled], companyId);
+    return jobs.map(({ shipmentId }) => {
+      const off = cancelled.has(shipmentId);
+      const buying = countingRows(buysOf.get(shipmentId) ?? []).filter((r) => !off || realCounts(r));
+      const selling = (sellsOf.get(shipmentId) ?? []).filter((r) => !off || billed.has(r.id));
+      const isShare = (r: { sourceMasterJobRef: string | null }) => masterJobIdOfRef(r.sourceMasterJobRef) === masterJobId;
+      const of = (rows: typeof buying) => jobCostTotals(rows, [], "CZK", rates.get(shipmentId) ?? {}, "CZK");
+      const all = jobCostTotals(buying, selling, "CZK", rates.get(shipmentId) ?? {}, "CZK");
+      const known = !all.missingCurrencies.length;
+      return {
+        shipmentId,
+        sellingCzk: all.revenueCzk,
+        ownCostsCzk: known ? of(buying.filter((r) => !isShare(r))).costCzk : null,
+        shareCzk: known ? of(buying.filter(isShare)).costCzk : null,
+        profitCzk: all.profitCzk,
+        missingCurrencies: all.missingCurrencies,
+      };
+    });
   }
 
   /** The jobs' lines and billing currencies, three queries for all of them, and the rates of those that need one (`shownIn`: the currency a job is shown in besides). */

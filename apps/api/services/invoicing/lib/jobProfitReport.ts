@@ -16,7 +16,7 @@ import { isDeliveryDated, qtyOrOne } from "./invoiceCalc";
 import { countedCost, countingRows, realCounts } from "./jobCostTotals";
 import { CANCELLED_STATUS } from "./supplierCosts";
 import { compareJobNumbers } from "../../../lib/jobNumber";
-import type { JobProfitRow } from "../interfaces/interfaces";
+import type { JobProfitMasterCost, JobProfitRow, MasterJobLeftOver } from "../interfaces/interfaces";
 
 export type { JobProfitRow };
 
@@ -34,6 +34,19 @@ export interface ReportShipment {
   department?: string | null;
   actualDeliveryDate?: string | null;
   plannedDeliveryDate?: string | null;
+}
+
+/** What chooses the month a job falls in. */
+type PeriodDates = Pick<
+  ReportShipment,
+  "tradeDirection" | "estimatedArrival" | "estimatedDeparture" | "actualArrival" | "actualDeparture" | "department" | "actualDeliveryDate" | "plannedDeliveryDate"
+>;
+
+/** A master job with what no shipment carries of its costs. */
+export interface ReportMasterJob extends Pick<PeriodDates, "tradeDirection" | "estimatedArrival" | "estimatedDeparture" | "actualArrival" | "actualDeparture"> {
+  id: string;
+  mczNumber: string;
+  leftOver: readonly MasterJobLeftOver[];
 }
 
 export interface ReportBuyRow {
@@ -75,7 +88,7 @@ const n = (v: string | null | undefined) => {
   return Number.isFinite(x) ? x : 0;
 };
 
-export function jobPeriod(s: ReportShipment): { basis: JobProfitRow["basis"]; date: string; provisional: boolean } | null {
+export function jobPeriod(s: PeriodDates): { basis: JobProfitRow["basis"]; date: string; provisional: boolean } | null {
   // Domestic and Road Department jobs fall in the month of their delivery (planned until delivered).
   if (isDeliveryDated(s)) {
     if (s.actualDeliveryDate) return { basis: "delivery", date: s.actualDeliveryDate.slice(0, 10), provisional: false };
@@ -88,6 +101,48 @@ export function jobPeriod(s: ReportShipment): { basis: JobProfitRow["basis"]; da
   const est = exp ? s.estimatedDeparture : s.estimatedArrival;
   if (est) return { basis: exp ? "etd" : "eta", date: est.slice(0, 10), provisional: true };
   return null;
+}
+
+/** Amounts in CZK at a month's averages; a currency without one is left out and named in `unconverted`. */
+function atAverages(rates: Record<string, number>) {
+  const unconverted = new Set<string>();
+  const toCzk = (amount: number, currency: string): number => {
+    if (!amount) return 0;
+    const cur = (currency || "CZK").toUpperCase();
+    if (cur === "CZK") return amount;
+    const r = rates[cur];
+    if (!r) {
+      unconverted.add(cur);
+      return 0;
+    }
+    return amount * r;
+  };
+  return { toCzk, unconverted };
+}
+
+/**
+ * The master jobs' costs that no shipment carries, so that no job of the report has them (Council Outlay 17, M3): each in
+ * the month of its master job, by the rule its shipments go by.
+ */
+export function buildMasterCosts(masterJobs: readonly ReportMasterJob[], averages: MonthAverages, fromMonth: string, toMonth: string): { rows: JobProfitMasterCost[]; undated: number } {
+  const rows: JobProfitMasterCost[] = [];
+  let undated = 0;
+  for (const m of masterJobs) {
+    if (!m.leftOver.length) continue;
+    const period = jobPeriod(m);
+    if (!period) {
+      undated += 1;
+      continue;
+    }
+    const month = period.date.slice(0, 7);
+    if (month < fromMonth || month > toMonth) continue;
+    const { toCzk, unconverted } = atAverages(averages.get(month) ?? {});
+    const costCzk = Math.round(m.leftOver.reduce((sum, l) => sum + toCzk(n(l.amount), l.currency), 0) * 100) / 100;
+    const basis = period.basis as JobProfitMasterCost["basis"];
+    rows.push({ masterJobId: m.id, mczNumber: m.mczNumber, basis, date: period.date, month, provisional: period.provisional, costCzk, why: [...new Set(m.leftOver.map((l) => l.why))], unconverted: [...unconverted].sort() });
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date) || b.mczNumber.localeCompare(a.mczNumber));
+  return { rows, undated };
 }
 
 export function buildJobProfit(
@@ -115,19 +170,7 @@ export function buildJobProfit(
     const month = period.date.slice(0, 7);
     if (month < fromMonth || month > toMonth) continue;
 
-    const rates = averages.get(month) ?? {};
-    const unconverted = new Set<string>();
-    const toCzk = (amount: number, currency: string): number => {
-      if (!amount) return 0;
-      const cur = (currency || "CZK").toUpperCase();
-      if (cur === "CZK") return amount;
-      const r = rates[cur];
-      if (!r) {
-        unconverted.add(cur);
-        return 0;
-      }
-      return amount * r;
-    };
+    const { toCzk, unconverted } = atAverages(averages.get(month) ?? {});
 
     const cancelled = s.status.trim() === CANCELLED_STATUS;
     let costCzk = 0;

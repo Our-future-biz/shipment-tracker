@@ -1,3 +1,4 @@
+import { toChargeCode } from "../../../lib/chargeCodes";
 import { splitCents } from "./costSplit";
 import { round2 } from "./invoiceCalc";
 import type { InvoiceCostRecord, NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
@@ -9,7 +10,11 @@ import type { MasterJobSplitMethod } from "../schemas/masterJobCost.schema";
 export type SplitRowValues = Pick<
   NewInvoiceCostRecord,
   "shipmentId" | "category" | "description" | "vendor" | "estAmount" | "estCurrency" | "realAmount" | "realCurrency" | "invoiceNumber" | "received" | "sourceMasterJobRef"
-> & { lineSort: number };
+> & {
+  lineSort: number;
+  /** Its line is charged on to the customers: the share calls for a selling row (soldAtCostRows) */
+  chargeOn: boolean;
+};
 
 // Split rows go after a shipment's own lines.
 export const SPLIT_SORT_BASE = 100_000;
@@ -20,7 +25,7 @@ export const SPLIT_FIELDS = [
 ] as const;
 
 /** The columns a share is written with: its line's, and its place after the shipment's own lines. */
-export function splitRowColumns({ lineSort, ...row }: SplitRowValues) {
+export function splitRowColumns({ lineSort, chargeOn: _chargeOn, ...row }: SplitRowValues) {
   return { ...row, sortOrder: SPLIT_SORT_BASE + lineSort };
 }
 
@@ -47,8 +52,14 @@ export function splitRowsInSync(
   });
 }
 
-// The costs a shipment sells on at what they cost: a share of one gets a selling row of the same amount.
-const SOLD_AT_COST = new Set(["container_demurrage"]);
+// The charges a master job's line charges on to the customers unless somebody unticks it (Council Outlay 17, D25).
+const CHARGED_ON = new Set(["container_demurrage", "container_detention"]);
+
+export const chargedOnByDefault = (category: string): boolean => CHARGED_ON.has(toChargeCode(category));
+
+/** Whether a line whose charge changes is still charged on: as the new charge starts, unless somebody chose otherwise on it. */
+export const chargeOnAfter = (line: { category: string; chargeOn: boolean }, category: string): boolean =>
+  line.chargeOn === chargedOnByDefault(line.category) ? chargedOnByDefault(category) : line.chargeOn;
 
 /** A selling row a share of a sold-at-cost line calls for. */
 export interface SoldAtCostRow {
@@ -84,13 +95,13 @@ const soldAtCostKey = (row: { shipmentId: string; sourceMasterJobRef: string | n
 /** The selling rows these shares call for: the same amount as the share, its real cost or else its estimate. */
 export function soldAtCostRows(rows: SplitRowValues[]): SoldAtCostRow[] {
   return rows.flatMap((row) => {
-    if (!SOLD_AT_COST.has(row.category ?? "") || !row.sourceMasterJobRef) return [];
+    if (!row.chargeOn || !row.sourceMasterJobRef) return [];
     const real = row.realAmount != null;
     const amount = real ? row.realAmount : row.estAmount;
     if (amount == null) return [];
     return [{
       shipmentId: row.shipmentId,
-      category: row.category!,
+      category: row.category ?? "",
       description: row.description ?? "",
       amount,
       currency: (real ? row.realCurrency : row.estCurrency) ?? "CZK",
@@ -188,6 +199,40 @@ export function billedOutOfSync(
   });
 }
 
+/** What the shipments carry of a master job's split now, read from the database. */
+export interface SplitFacts {
+  /** The live share rows in the shipments' Costs Breakdowns */
+  written: InvoiceCostRecord[];
+  /** The selling rows the split keeps */
+  current: CurrentSoldAtCostRow[];
+  /** The billed shipments */
+  billed: ReadonlySet<string>;
+  /** The selling rows on an issued invoice, by id */
+  invoiced: Set<string>;
+  /** The shares someone copied with Copy from buying, by shipment and ref */
+  copied: ReadonlySet<string>;
+  /** The shares a manager approved taking off the selling */
+  waived: Parameters<typeof waivedShares>[0];
+}
+
+/** Whether the shipments carry exactly these shares and the selling rows they call for (masterJobCostRepository splitState). */
+export function splitStateOf({ written, current, billed, invoiced, copied, waived }: SplitFacts, rows: SplitRowValues[]) {
+  const wanted = soldAtCostRows(rows);
+  const noRowFor = new Set([...copied, ...waivedShares(waived, wanted)]);
+  const plan = planSoldAtCost(notBilled(current, billed), notBilled(wanted, billed), invoiced, noRowFor);
+  return {
+    written: written.length,
+    inSync: splitRowsInSync(notBilled(written, billed), notBilled(rows, billed)) && soldAtCostInSync(plan),
+    sellingOnInvoices: plan.onInvoices,
+    billedKept: billedOutOfSync(billed, written, rows, { current, wanted, invoiced, noRowFor }),
+    carrying: [...new Set(notBilled(written, billed).map((r) => r.shipmentId))],
+  };
+}
+
+/** Where a split stands in one word (interfaces MasterJobSplitStanding). */
+export const splitStandingOf = ({ written, inSync }: { written: number; inSync: boolean }) =>
+  inSync ? (written > 0 ? "processed" : "none") : written > 0 ? "out_of_date" : "not_processed";
+
 /** A shipment of the master job and its freight tons (W/M: the greater of tons and cbm; on an air master job its chargeable weight, in tonnes). */
 export interface SplitHouse {
   shipmentId: string;
@@ -195,6 +240,8 @@ export interface SplitHouse {
   freightTon: number;
   /** Cancelled Shipment: shown, but it gets no part of a line. */
   cancelled?: boolean;
+  /** Its containers, each with what of it weighs there. */
+  containers?: { containerNumber: string; freightTon: number }[];
 }
 
 export interface SplitLineInput {
@@ -207,6 +254,8 @@ export interface SplitLineInput {
   inSplit?: boolean;
   /** The shipments taken out of this line's split. */
   excludedShipmentIds?: string[];
+  /** The one container the cost is of; "" = the whole master job. */
+  containerNumber?: string;
 }
 
 /**
@@ -288,6 +337,9 @@ function carriedReal(line: SplitTotals, c: CarriedShare): number {
   return real && est ? Math.round((real * estOf(line, c)) / est) : 0;
 }
 
+/** What a carried share takes off the line, in cents of the cost that counts. */
+export const carriedOff = (line: SplitTotals, c: CarriedShare): number => (lineTotalCents(line.realAmount, line.realQty) != null ? carriedReal(line, c) : carriedEst(line, c));
+
 /**
  * Whether a carried share takes nothing off the line though it costs something: it is in another currency than the line
  * now counts in, with no estimate to compare it by (one cleared since). The others get the whole line, so all of the
@@ -295,7 +347,7 @@ function carriedReal(line: SplitTotals, c: CarriedShare): number {
  */
 export function carriedUncounted(line: SplitTotals, c: CarriedShare): boolean {
   if (!Number(carriedCost(c).amount ?? 0)) return false;
-  return (lineTotalCents(line.realAmount, line.realQty) != null ? carriedReal(line, c) : carriedEst(line, c)) === 0;
+  return carriedOff(line, c) === 0;
 }
 
 /** What each shipment weighs in a line's split: its freight tons, or 1 each for "per shipment". */
@@ -303,10 +355,22 @@ export function splitWeights(method: MasterJobSplitMethod, houses: SplitHouse[])
   return houses.map((h) => (method === "shipment" ? 1 : Math.max(0, Number.isFinite(h.freightTon) ? h.freightTon : 0)));
 }
 
-/** The shipments a line is shared out over: the master job's, without the cancelled ones and those taken out of its split. */
-export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds">, houses: SplitHouse[]): SplitHouse[] {
+/** The shipments in a container, each weighing what of it is there; all of them, whole, without one. */
+export function housesInContainer(containerNumber: string | undefined, houses: SplitHouse[]): SplitHouse[] {
+  if (!containerNumber) return houses;
+  return houses.flatMap((h) => {
+    const part = h.containers?.find((c) => c.containerNumber === containerNumber);
+    return part ? [{ ...h, freightTon: part.freightTon }] : [];
+  });
+}
+
+/**
+ * The shipments a line is shared out over: the master job's - of a cost of one container, those in it - without the
+ * cancelled ones and those taken out of its split.
+ */
+export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds" | "containerNumber">, houses: SplitHouse[]): SplitHouse[] {
   const out = new Set(line.excludedShipmentIds ?? []);
-  return houses.filter((h) => !h.cancelled && !out.has(h.shipmentId));
+  return housesInContainer(line.containerNumber, houses).filter((h) => !h.cancelled && !out.has(h.shipmentId));
 }
 
 /** How the billed shipments stand in the split. */

@@ -562,7 +562,7 @@ class SupplierInvoiceService {
         category: l.category,
         description: l.description,
         vendor: l.vendor,
-        supplierCustomerId: null,
+        supplierCustomerId: l.supplierCustomerId,
         ...costOf(l),
         jobStatus: "",
         createdOn: businessDay(l.createdAt),
@@ -975,7 +975,7 @@ class SupplierInvoiceService {
 
   /**
    * A document read for a master job and posted onto one of its lines: the invoice that line is on is linked to the
-   * supplier picked - a master job's line names it by text only (linkedMasterSiblings) - and takes what was read of the
+   * supplier picked, when it was booked by the typed name, and takes what was read of the
    * document as a whole. Answers the invoice the line is on then. Never fails the post, which is written: an invoice left
    * unlinked says so on Accounts Payable.
    */
@@ -1196,7 +1196,7 @@ class SupplierInvoiceService {
     if (!numberKey) return null;
     const isCost = "shipmentId" in next;
     const supplierOf = (l: Record<string, unknown>): SupplierOfLine => ({
-      supplierCustomerId: isCost ? ((l.supplierCustomerId as string | null) ?? null) : null,
+      supplierCustomerId: (l.supplierCustomerId as string | null) ?? null,
       haulierId: isCost ? ((l.haulierId as string | null) ?? null) : null,
       vendor: String(l.vendor ?? ""),
       ownerId: (next[isCost ? "shipmentId" : "masterJobId"] as string | null | undefined) ?? null,
@@ -1205,13 +1205,13 @@ class SupplierInvoiceService {
     const sameSupplier = supplierKeyOf(was) === supplierKeyOf(will) && (!supplierKeyOf(will).startsWith("n:") || !otherLegalForm(was.vendor, will.vendor));
     const sameNumber = invoiceNumberKey(String(line.invoiceNumber ?? "")) === numberKey;
     // A line keeps its invoice while its number and its supplier stay: nothing joins anything then. A master job's line
-    // names its supplier by text only, so one on an invoice linked to a supplier stays whatever the text says.
+    // that names its supplier by text only stays on an invoice linked to one, whatever the text says.
     if (line.supplierInvoiceId && sameNumber) {
       if (sameSupplier) return null;
-      if (!isCost && !(await repo.byId(companyId, line.supplierInvoiceId))?.supplierKey.startsWith("n:")) return null;
+      if (!isCost && !will.supplierCustomerId && !(await repo.byId(companyId, line.supplierInvoiceId))?.supplierKey.startsWith("n:")) return null;
     }
-    // A master job's line joins the linked invoice its siblings are on first, as the sync matches it.
-    const masterJobId = !isCost && typeof next.masterJobId === "string" ? next.masterJobId : "";
+    // A master job's line with a typed supplier joins the linked invoice its siblings are on first, as the sync matches it.
+    const masterJobId = !isCost && !will.supplierCustomerId && typeof next.masterJobId === "string" ? next.masterJobId : "";
     const idOfKind = async (kind: "invoice" | "credit_note") =>
       (masterJobId ? await repo.idOfMasterSibling(companyId, masterJobId, String(next.vendor ?? ""), numberKey, kind) : null) ??
       (await repo.idOf(companyId, will, numberKey, kind));

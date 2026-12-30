@@ -41,6 +41,7 @@ import { supplierInvoiceRepository, type NumberedLine } from "../repositories/su
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
 import { invoiceCostRepository, type BeforeLineWrite, type RealCostAsRead } from "../repositories/invoiceCost.repository";
+import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
 import { additionalChargeRepository } from "../repositories/additionalCharge.repository";
 import { billingSettingsRepository } from "../repositories/billingSettings.repository";
 import { billingOverrideRepository } from "../repositories/billingOverride.repository";
@@ -354,7 +355,7 @@ export async function assertSupplierCompany(id: string | null | undefined, curre
  * A vendor written without a link names no company any more: the line's link goes with the old text (C-7), as
  * typing over a picked name unlinks it in Costs Breakdown. The same text sent again keeps it.
  */
-function unlinkOnVendorChange(current: { vendor: string } | null, changes: Partial<NewInvoiceCostRecord>): Partial<NewInvoiceCostRecord> {
+export function unlinkOnVendorChange(current: { vendor: string } | null, changes: Partial<NewInvoiceCostRecord>): Partial<NewInvoiceCostRecord> {
   if (changes.vendor === undefined || changes.supplierCustomerId !== undefined || changes.vendor === current?.vendor) return {};
   return { supplierCustomerId: null };
 }
@@ -532,8 +533,11 @@ class InvoicingService {
     // A billed line's late real cost not yet approved stays open on the job (mock council M1).
     const lateOpen = await billedLateRealCosts(shipmentId, companyId, costs);
     const replaced = replacedEstimates(costs);
+    const lineOf = (r: InvoiceCostRecord) => r.sourceMasterJobRef?.split(":")[2] ?? "";
+    const lineIds = [...new Set(costs.map(lineOf).filter(Boolean))];
+    const chargedOn = lineIds.length ? await masterJobCostRepository.chargedOn(companyId, lineIds) : new Set<string>();
     return {
-      costs: costs.map((r) => ({ ...toCostItem(r), ...(lateOpen.has(r.id) ? { lateRealCostOpen: true } : {}), ...(replaced.has(r) ? { replacedByMasterJob: true } : {}) })),
+      costs: costs.map((r) => ({ ...toCostItem(r), ...(lateOpen.has(r.id) ? { lateRealCostOpen: true } : {}), ...(replaced.has(r) ? { replacedByMasterJob: true } : {}), ...(chargedOn.has(lineOf(r)) ? { chargedOn: true } : {}) })),
       // A consignment's quote-anchor marker (n8, B1) bills nothing and is no line of Costs Breakdown.
       sellingCosts: sellingCosts.filter((r) => !isQuoteAnchor(r.sourceTruckingRef)).map(toSellingItem),
       additionalCharges: additionalCharges.map(toChargeItem),
@@ -936,11 +940,11 @@ class InvoicingService {
   }
 
   async updateSellingCost(id: string, companyId: string, shipmentId: string, input: SellingCostInput, role?: string, was?: SellingWas): Promise<SellingCostItem> {
-    // A master job's demurrage taken off the invoice is sold for nothing: a manager's to do, as its
+    // A master job's cost charged on, taken off the invoice, is sold for nothing: a manager's to do, as its
     // deletion is (asked for, then approved). A call from inside the app (no role) may.
     const mayUntickSplit = role === undefined || canDecideQuoteInquiry(role);
     if (input.invoice === false && !mayUntickSplit && (await sellingCostRepository.isSplitRow(id, companyId, shipmentId))) {
-      throw APIError.permissionDenied("Only a manager can take a master job's demurrage off the invoice — ask for the row's deletion instead");
+      throw APIError.permissionDenied("Only a manager can take a master job's cost charged on at cost off the invoice — ask for the row's deletion instead");
     }
     // A selling row on an issued invoice (not credited) is part of a tax document: it stays as it
     // was invoiced until the invoice is credited. Only its place in the list may move.

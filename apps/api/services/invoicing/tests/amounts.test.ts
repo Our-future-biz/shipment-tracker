@@ -13,6 +13,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../services/sellingStatusFollow", () => ({ statusesFollow: () => ({ after: async () => undefined, deliver: async () => undefined }) }));
 vi.mock("../repositories/invoiceCost.repository", () => ({ invoiceCostRepository: {} }));
 vi.mock("../repositories/truckingLines.repository", () => ({ truckingLinesRepository: {} }));
+vi.mock("../repositories/masterJobCost.repository", () => ({ masterJobCostRepository: {} }));
 vi.mock("../repositories/additionalCharge.repository", () => ({ additionalChargeRepository: {} }));
 vi.mock("../repositories/billingSettings.repository", () => ({ billingSettingsRepository: {} }));
 vi.mock("../repositories/billingOverride.repository", () => ({ billingOverrideRepository: {} }));

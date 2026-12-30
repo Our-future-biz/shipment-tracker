@@ -536,8 +536,8 @@ describe("the houses a vendor invoice read by B/L is checked against", () => {
       { id: "s1", jobNumber: "CZ00000001", houseBolNumber: "GLSL26060771", status: "Arrived", totalWeightTons: "3", totalVolumeCbm: "1" },
     ] as never);
     await expect(masterJobService.invoiceHouses(JOB, COMPANY)).resolves.toEqual([
-      { shipmentId: "s1", jobNumber: "CZ00000001", houseBolNumber: "GLSL26060771", cancelled: false, freightTon: 3 },
-      { shipmentId: "s2", jobNumber: "CZ00000002", houseBolNumber: "GLSL26060963", cancelled: true, freightTon: 2 },
+      { shipmentId: "s1", jobNumber: "CZ00000001", houseBolNumber: "GLSL26060771", cancelled: false, freightTon: 3, containers: [] },
+      { shipmentId: "s2", jobNumber: "CZ00000002", houseBolNumber: "GLSL26060963", cancelled: true, freightTon: 2, containers: [] },
     ]);
     // What a master job's costs are split over stays as it was.
     await expect(masterJobService.houses(JOB, COMPANY)).resolves.toEqual([

@@ -98,6 +98,8 @@ export interface BuyingRow {
   lateRealCostOpen?: boolean;
   /** A quote's estimate whose charge has come at its real cost from the master job, as the server says. */
   replacedByMasterJob?: boolean;
+  /** A master job's share its split sells on by itself. */
+  chargedOn?: boolean;
 }
 
 export interface SellingRow {

@@ -18,7 +18,7 @@ export function lineTotal(amount: string | null, qty: string | null): number | n
 
 const REAL = ["realQty", "realAmount", "realCurrency"] as const;
 const ESTIMATE = ["estQty", "estAmount", "estCurrency"] as const;
-const OTHER = ["category", "description", "vendor", "invoiceNumber", "splitMethod", "inSplit", "excludedShipmentIds"] as const;
+const OTHER = ["category", "description", "vendor", "supplierCustomerId", "invoiceNumber", "splitMethod", "inSplit", "containerNumber", "chargeOn", "excludedShipmentIds"] as const;
 type Field = (typeof REAL)[number] | (typeof ESTIMATE)[number] | (typeof OTHER)[number];
 
 /**

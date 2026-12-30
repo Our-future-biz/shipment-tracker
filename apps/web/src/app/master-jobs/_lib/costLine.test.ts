@@ -5,7 +5,7 @@ import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, ty
 
 const line = {
   id: "l1", category: "ocean_freight", description: "", vendor: "Maersk", estQty: "1.00", estAmount: null, estCurrency: "EUR",
-  realQty: "1.00", realAmount: "1100.00", realCurrency: "EUR", invoiceNumber: "", splitMethod: "wm", inSplit: true, excludedShipmentIds: ["s1"],
+  realQty: "1.00", realAmount: "1100.00", realCurrency: "EUR", invoiceNumber: "", splitMethod: "wm", inSplit: true, excludedShipmentIds: ["s1"], supplierCustomerId: null, containerNumber: "", chargeOn: false,
 } as unknown as interfaces.MasterJobCostItem;
 
 describe("a line's total", () => {
@@ -28,6 +28,9 @@ describe("what a save says the screen showed", () => {
     expect(wasOf(line, { vendor: "MSC" })).toEqual({ vendor: "Maersk" });
     expect(wasOf(line, { excludedShipmentIds: [] })).toEqual({ excludedShipmentIds: ["s1"] });
     expect(wasOf(line, { inSplit: false })).toEqual({ inSplit: true });
+    expect(wasOf(line, { vendor: "MSC", supplierCustomerId: "c1" })).toEqual({ vendor: "Maersk", supplierCustomerId: "" });
+    expect(wasOf(line, { containerNumber: "MSKU1234565" })).toEqual({ containerNumber: "" });
+    expect(wasOf(line, { chargeOn: true })).toEqual({ chargeOn: false });
   });
 
   it("counts this screen's own save that is not on screen yet, not one the screen already shows", () => {

@@ -156,6 +156,49 @@ describe("matching lines to supplier invoices (sync)", () => {
     expect((await invoice(other!)).supplierKey).toBe("n:msc");
     expect(await invoicesOf(a)).toHaveLength(2);
   });
+
+  it("matches a master-job line by the supplier it was picked with, a job's own line of it included (Council Outlay 17, M5)", async () => {
+    const a = randomUUID();
+    const supplier = randomUUID();
+    const picked = await masterLine(a, { invoiceNumber: "FV 9", vendor: "MSC", supplierCustomerId: supplier });
+    const own = await costLine(a, { invoiceNumber: "fv9", vendor: "MSC Czech", supplierCustomerId: supplier });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const [one, ...more] = await invoicesOf(a);
+    expect(more).toEqual([]);
+    expect(one!.supplierKey).toBe(`c:${supplier}`);
+    expect([(await master(picked.id)).supplierInvoiceId, (await line(own.id)).supplierInvoiceId]).toEqual([one!.id, one!.id]);
+    expect((await repo.sync(a, { all: true }, ORIGIN)).gained).toEqual([]);
+  });
+
+  it("keeps one invoice when only one of a master job's lines of it is picked from the Customer Database", async () => {
+    const a = randomUUID();
+    const masterJobId = randomUUID();
+    const supplier = randomUUID();
+    const freight = await masterLine(a, { masterJobId, invoiceNumber: "FV 9", vendor: "MSC" });
+    await repo.sync(a, { masterJobIds: [masterJobId] }, { source: "master_job" });
+    const booked = (await invoicesOf(a))[0]!;
+    await db.update(m).set({ supplierCustomerId: supplier }).where(eq(m.id, freight.id));
+    await repo.sync(a, { masterJobIds: [masterJobId] }, { source: "master_job" });
+    const now = await invoicesOf(a);
+    expect(now).toHaveLength(1);
+    expect(now[0]!.supplierKey).toBe(`c:${supplier}`);
+    const thc = await masterLine(a, { masterJobId, category: "thc", invoiceNumber: "fv9", vendor: "msc" });
+    await repo.sync(a, { masterJobIds: [masterJobId] }, { source: "master_job" });
+    expect((await master(thc.id)).supplierInvoiceId).toBe((await master(freight.id)).supplierInvoiceId);
+    expect(await invoicesOf(a)).toHaveLength(1);
+    expect(booked.companyId).toBe(a);
+  });
+
+  it("puts the supplier an invoice is linked to on its master-job lines too", async () => {
+    const a = randomUUID();
+    const supplier = randomUUID();
+    const l = await masterLine(a, { invoiceNumber: "L-1", vendor: "MSC" });
+    await repo.sync(a, { all: true }, ORIGIN);
+    const linked = await repo.linkSupplier(a, (await invoicesOf(a))[0]!, { id: supplier, name: "MSC Czech" }, EVENT);
+    expect(await master(l.id)).toMatchObject({ supplierCustomerId: supplier, supplierInvoiceId: (linked as { id: string }).id });
+    await repo.sync(a, { all: true }, ORIGIN);
+    expect(await invoicesOf(a)).toHaveLength(1);
+  });
 });
 
 describe("an invoice and a credit note of one number", () => {

@@ -205,10 +205,10 @@ class SupplierInvoiceRepository {
         .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), ...ENTERED_HERE, numbered(c.invoiceNumber, c.supplierInvoiceId), costScope));
       const masterLines: SyncLine[] = (
         await tx
-          .select({ id: m.id, masterJobId: m.masterJobId, invoiceNumber: m.invoiceNumber, vendor: m.vendor, supplierInvoiceId: m.supplierInvoiceId, currency: m.realCurrency, realAmount: m.realAmount, description: m.description })
+          .select({ id: m.id, masterJobId: m.masterJobId, invoiceNumber: m.invoiceNumber, vendor: m.vendor, supplierCustomerId: m.supplierCustomerId, supplierInvoiceId: m.supplierInvoiceId, currency: m.realCurrency, realAmount: m.realAmount, description: m.description })
           .from(m)
           .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), numbered(m.invoiceNumber, m.supplierInvoiceId), masterScope))
-      ).map((l) => ({ ...l, ownerId: l.masterJobId, supplierCustomerId: null, haulierId: null, receivedAt: null, postedFromLines: false }));
+      ).map((l) => ({ ...l, ownerId: l.masterJobId, haulierId: null, receivedAt: null, postedFromLines: false }));
 
       // The live invoices those lines could belong to, by supplier and number, and the credit notes (few: all of them).
       const keys = [...costLines, ...masterLines].filter((l) => invoiceNumberKey(l.invoiceNumber)).map((l) => invoiceNumberKey(l.invoiceNumber));
@@ -219,7 +219,7 @@ class SupplierInvoiceRepository {
             .where(and(LIVE(companyId), ne(t.status, "refused"), or(inArray(t.numberKey, [...new Set(keys)]), eq(t.kind, "credit_note"))))
         : [];
       const byKey = new Map(existing.map((h) => [`${h.supplierKey}|${h.numberKey}`, h]));
-      // A master job's line names its supplier by text only: once its invoice is linked to a supplier it keeps
+      // A master job's line that names its supplier by text only: once its invoice is linked to a supplier it keeps
       // that invoice while the number is the same, instead of being matched again by the text. A job's line stays on
       // its record too while its supplier and number are the same: that is what tells an invoice from its credit note.
       const linkedIds = [...new Set([...costLines, ...masterLines].map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))];
@@ -304,8 +304,8 @@ class SupplierInvoiceRepository {
       const moveRecord = async (table: "cost" | "master", kept: SupplierInvoiceRecord, line: SyncLine, sameSupplier: boolean): Promise<boolean> => {
         if (origin.source === "reading" || kept.status !== "booked" || kept.paidOn) return false;
         const place = placeOf(line);
-        // A master job's line names its supplier by text only: the invoice keeps the one it was linked to.
-        const linked = table === "master" && !kept.supplierKey.startsWith("n:");
+        // A master job's line with a typed supplier: the invoice keeps the one it was linked to.
+        const linked = table === "master" && !line.supplierCustomerId && !kept.supplierKey.startsWith("n:");
         if (!linked && byKey.has(`${place.supplierKey}|${place.numberKey}`)) return false;
         const own = keysFor(line, recordNumberKey(invoiceNumberKey(line.invoiceNumber), kept.kind));
         // One a manager approved, waiting again only for a line change, keeps its number until a manager decides (decision 6).
@@ -348,13 +348,13 @@ class SupplierInvoiceRepository {
         const numbered = !!invoiceNumberKey(line.invoiceNumber);
         const kept = line.supplierInvoiceId ? linkedById.get(line.supplierInvoiceId) : undefined;
         // A decided invoice keeps its lines while its supplier's name is the same, whatever legal form each is typed with.
-        // A master job's line names its supplier by text only: it stays on an invoice linked to a supplier, and on a
+        // A master job's line that names its supplier by text only stays on an invoice linked to a supplier, and on a
         // decided one, whatever the text says; on one known by the name only, a name put right moves the record.
-        const masterStays = table === "master" && !!kept && (!kept.supplierKey.startsWith("n:") || kept.status !== "booked" || !!kept.paidOn);
+        const masterStays = table === "master" && !line.supplierCustomerId && !!kept && (!kept.supplierKey.startsWith("n:") || kept.status !== "booked" || !!kept.paidOn);
         const sameSupplier = masterStays || (!!kept && (staysWithSupplier(kept, line) || (kept.status !== "booked" && kept.supplierKey === supplierKeyOf(line))));
         const sameNumber = !!kept && baseNumberKey(kept.numberKey) === invoiceNumberKey(line.invoiceNumber);
         if (kept && numbered && sameSupplier && sameNumber) return;
-        const siblingKey = table === "master" && numbered && line.masterJobId ? masterSiblingKey({ ...line, masterJobId: line.masterJobId }) : "";
+        const siblingKey = table === "master" && numbered && line.masterJobId && !line.supplierCustomerId ? masterSiblingKey({ ...line, masterJobId: line.masterJobId }) : "";
         const sibling = (Number(line.realAmount ?? 0) < 0 ? creditSiblings.get(siblingKey) : undefined) ?? masterSiblings.get(siblingKey);
         if (kept && numbered && !sibling && (sameSupplier || sameNumber || table === "master") && (await moveRecord(table, kept, line, sameSupplier))) return;
         const header = numbered ? (sibling ?? (await headerFor(line, table === "master" ? "master_job" : origin.source))) : null;
@@ -754,7 +754,7 @@ class SupplierInvoiceRepository {
       .leftJoin(t, eq(t.id, c.supplierInvoiceId))
       .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), ...ENTERED_HERE, isNumber(c.invoiceNumber)));
     const masterLines = await db
-      .select({ masterJobId: m.masterJobId, category: m.category, vendor: m.vendor, supplierCustomerId: t.supplierCustomerId, realAmount: m.realAmount, description: m.description })
+      .select({ masterJobId: m.masterJobId, category: m.category, vendor: m.vendor, supplierCustomerId: sql<string | null>`coalesce(${m.supplierCustomerId}, ${t.supplierCustomerId})`, realAmount: m.realAmount, description: m.description })
       .from(m)
       .leftJoin(t, eq(t.id, m.supplierInvoiceId))
       .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), isNumber(m.invoiceNumber)));
@@ -1076,6 +1076,10 @@ class SupplierInvoiceRepository {
         .update(c)
         .set({ supplierCustomerId: supplier.id, updatedAt: now })
         .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), eq(c.supplierInvoiceId, row.id)));
+      await tx
+        .update(m)
+        .set({ supplierCustomerId: supplier.id, updatedAt: now })
+        .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, row.id)));
       if (other) {
         await tx.update(c).set({ supplierInvoiceId: other.id, updatedAt: now }).where(and(eq(c.companyId, companyId), eq(c.supplierInvoiceId, row.id)));
         await tx.update(m).set({ supplierInvoiceId: other.id, updatedAt: now }).where(and(eq(m.companyId, companyId), eq(m.supplierInvoiceId, row.id)));

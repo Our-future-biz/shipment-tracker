@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Alert, Checkbox, Segmented, Spin, Tooltip } from "antd";
+import { Alert, Checkbox, Segmented, Select, Spin, Tooltip } from "antd";
 import { useMessages } from "@/lib/toast";
 import { CopyOutlined, DeleteOutlined, LoadingOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,7 +17,11 @@ import { mawbGap, mawbGapText } from "../_lib/mawbWeight";
 import { masterJobModeOf } from "../_lib/masterJobWords";
 import { splitStatus, unevenSplit } from "../_lib/splitWords";
 import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
+import { containerChoices, housesInContainer } from "../_lib/lineContainer";
+import { CopyEstimates } from "./CopyEstimates";
 import { CostInput } from "./CostInput";
+import { CostVendorCell } from "./CostVendorCell";
+import { MasterJobResultCard } from "./MasterJobResultCard";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { ProfitVsEstimate } from "@/components/ProfitVsEstimate";
 import { SearchSelect } from "@/components/SearchSelect";
@@ -46,10 +50,13 @@ type Patch = Omit<controllers.UpdateMasterJobCostRequest, "was">;
 type Shown = { line: Line; at: number };
 type Change = { shown: Shown; patch: Patch };
 
+/** The lines' container for the whole master job, in the picker. */
+const WHOLE = "";
+
 /** A save of a field typed or picked, not of a tick: nothing else on the tab is greyed for it. */
 const isFieldSave = (sent: unknown) => {
   const patch = (sent as Partial<Change> | undefined)?.patch;
-  return !!patch && patch.inSplit === undefined && patch.excludedShipmentIds === undefined;
+  return !!patch && patch.inSplit === undefined && patch.chargeOn === undefined && patch.excludedShipmentIds === undefined;
 };
 
 /* The shipment Costs Breakdown's table look: 6px cells, the app's column heads at that padding,
@@ -220,6 +227,8 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
       const own: OwnSaves = ownSaves.current.get(shown.line.id) ?? new Map();
       // As the server stored it, which may be less than was sent: a shipment no longer linked is dropped from those taken out.
       noteOwnSave(own, saved ? wasOf(saved, patch) : patch, Date.now());
+      // Another charge may be charged on or not by itself: that is this screen's own change too.
+      if (saved && patch.category !== undefined) noteOwnSave(own, { chargeOn: saved.chargeOn }, Date.now());
       ownSaves.current.set(shown.line.id, own);
       const alsoOn = saved ? invoiceAlsoOnText(saved) : "";
       if (alsoOn) message.warning(alsoOn);
@@ -287,7 +296,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
     const now = shown.line[field];
     return !again && value === (now == null ? "" : String(Number(now))) ? undefined : saveTyped(shown, { [field]: value });
   };
-  const saveText = (field: "description" | "vendor") => (text: string, shown: Shown, again: boolean) =>
+  const saveText = (field: "description") => (text: string, shown: Shown, again: boolean) =>
     !again && text.trim() === shown.line[field] ? undefined : saveTyped(shown, { [field]: text.trim() });
   // Received follows the invoice number being filled in; it can't be ticked by hand. Only a changed
   // number is saved, as on a shipment's Costs Breakdown: leaving the field as it was changes nothing.
@@ -391,13 +400,17 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   const allInEur = eurTotal(allIn, rates);
   // A cancelled shipment is listed and marked, but gets no part and isn't counted.
   const counted = houses.filter((h) => !h.cancelled);
+  // Of a cost of one container, the shipments in it, each with what of it is there.
+  const countedOf = (l: Line) => housesInContainer(l.containerNumber, counted);
   const allCancelled = houses.length > 0 && counted.length === 0;
-  const housesInLine = (l: Line) => counted.filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
+  const housesInLine = (l: Line) => countedOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // The shipments that would carry a part of the line: by W/M, only those with a W/M.
-  const carriersOf = (l: Line) => counted.filter((h) => l.splitMethod !== "wm" || h.freightTon > 0);
+  const carriersOf = (l: Line) => countedOf(l).filter((h) => l.splitMethod !== "wm" || h.freightTon > 0);
   const carriersInLine = (l: Line) => carriersOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // Only a shipment still in a W/M line's split is missing a share by having no W/M.
-  const noWm = counted.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId)));
+  const noWm = counted.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId) && countedOf(l).some((c) => c.shipmentId === h.shipmentId)));
+  // A cost of a container no shipment is in: nobody can carry it.
+  const emptyContainers = splitLines.filter((l) => l.containerNumber && counted.length > 0 && countedOf(l).length === 0);
   const totalWm = counted.reduce((sum, h) => sum + h.freightTon, 0);
   // Every shipment still in the line's split unlinked since (or, by W/M, left with no W/M): its cost
   // lands on nobody. A W/M line no shipment has a W/M for is the "no W/M" warning's.
@@ -440,12 +453,15 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   );
   const footer = (
     <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 px-4 py-3">
-      {splitLines.some((l) => l.category === "container_demurrage") && (
-        <span className={`${HINT} mr-auto`}>Container demurrage also goes to each shipment&apos;s selling, at the same amount.</span>
+      {splitLines.some((l) => l.chargeOn) && (
+        <span className={`${HINT} mr-auto`}>
+          {splitLines.filter((l) => l.chargeOn).map((l) => (l.category ? chargeLabel(l.category) : "A cost")).join(", ")}: charged on, so each shipment&apos;s part also goes to its selling, at the same
+          amount.
+        </span>
       )}
       {split.sellingOnInvoices > 0 && (
         <span className="text-[12px] text-amber-700">
-          {split.sellingOnInvoices} demurrage selling row{split.sellingOnInvoices === 1 ? " is" : "s are"} on an issued invoice and stay
+          {split.sellingOnInvoices} charged-on selling row{split.sellingOnInvoices === 1 ? " is" : "s are"} on an issued invoice and stay
           {split.sellingOnInvoices === 1 ? "s" : ""} as invoiced: credit the invoice to change {split.sellingOnInvoices === 1 ? "it" : "them"}.
         </span>
       )}
@@ -514,7 +530,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
           in it.
         </p>
         <div ref={table} className={`overflow-x-auto ${ROOM_FOR_FOCUS} print:overflow-visible`}>
-          <table className={`w-full min-w-[1360px] border-separate border-spacing-0 ${PRINTED}`}>
+          <table className={`w-full min-w-[1510px] border-separate border-spacing-0 ${PRINTED}`}>
             <thead>
               <tr>
                 <th colSpan={4} className="border-b border-slate-200" />
@@ -524,7 +540,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 <th colSpan={5} className={`${HEAD} ${SPLIT_LINE} !text-center bg-amber-50 !text-amber-700`}>
                   Real buying costs
                 </th>
-                <th colSpan={3} className="border-b border-slate-200" />
+                <th colSpan={4} className="border-b border-slate-200" />
               </tr>
               <tr>
                 <ResizableTh
@@ -539,7 +555,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                     leave less room, so each keeps at least its width in the shipment's narrowest table (1240px). */}
                 <ResizableTh sizing={costSizing} k="category" className={`${HEAD} ${CATEGORY} ${categoryStays}`}>Category</ResizableTh>
                 <ResizableTh sizing={costSizing} k="description" className={`${HEAD} w-[12%] min-w-[150px]`}>Description</ResizableTh>
-                <ResizableTh sizing={costSizing} k="vendor" className={`${HEAD} w-[8%] min-w-[100px]`}>Vendor</ResizableTh>
+                <ResizableTh sizing={costSizing} k="vendor" className={`${HEAD} w-[10%] min-w-[170px]`}>Vendor</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estQty" className={`${HEAD} !text-center w-[6%] min-w-[80px]`}>Qty</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estAmount" className={`${HEAD} text-right w-[8%] min-w-[100px]`}>Est. Amount</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estCurrency" className={`${HEAD} w-[6%] min-w-[75px]`}>Cur</ResizableTh>
@@ -552,16 +568,25 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 <ResizableTh sizing={costSizing} k="split" className={HEAD} title={`How the line is shared out: ${data.byChargeableWeight ? "by chargeable weight" : "by W/M (freight tons)"}, or the same part for each shipment.`}>
                   Split
                 </ResizableTh>
+                <ResizableTh
+                  sizing={costSizing}
+                  k="chargeOn"
+                  className={`${HEAD} !text-center`}
+                  title="Charge this cost on to the customers at cost: once the split is processed, each shipment's part is also a line of its selling. Demurrage and detention start ticked."
+                >
+                  Charge on
+                </ResizableTh>
                 <th className={`${HEAD} w-[70px] print:hidden`} />
               </tr>
             </thead>
             <tbody>
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={15} className="px-4 py-8 text-center">
+                  <td colSpan={16} className="px-4 py-8 text-center">
                     <button type="button" onClick={(e) => !secondAddClick(e) && add.mutate()} disabled={add.isPending} className={ADD_FIRST_BTN}>
                       No buying costs yet — add the first one
                     </button>
+                    <CopyEstimates masterJob={masterJob} />
                   </td>
                 </tr>
               )}
@@ -627,7 +652,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                     <CostInput stored={line.description} shown={shown} onSave={saveText("description")} readOnly={locked} className={`${FIELD} ${input}`} title={fullTitle(line.description)} aria-label="Description" />
                   </td>
                   <td className={CELL}>
-                    <CostInput stored={line.vendor} shown={shown} onSave={saveText("vendor")} readOnly={billing} className={`${FIELD} ${billingInput}`} title={fullTitle(line.vendor)} placeholder="—" aria-label="Vendor" />
+                    <CostVendorCell line={line} shown={shown} locked={locked} paid={!!paidOn} onSave={(change, from) => saveTyped(from, change)} />
                   </td>
                   <td className={CELL}>
                     <CostInput stored={line.estQty ?? ""} shown={shown} onSave={saveAmount("estQty")} inputMode="decimal" onKeyDown={onlyNumbers} readOnly={locked} className={`${FIELD} text-center ${input}`} title={fullTitle(line.estQty)} aria-label="Estimated quantity" />
@@ -689,7 +714,37 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                         onChange={(v) => save(line, { splitMethod: v as Line["splitMethod"] })}
                         aria-label="Split"
                       />
+                      {(() => {
+                        const choices = containerChoices(masterJob.containerNumbers, houses, line.containerNumber);
+                        if (!choices.length || (locked && !line.containerNumber)) return null;
+                        return (
+                          <Select
+                            size="small"
+                            variant={locked ? "borderless" : "outlined"}
+                            className={`mt-1 w-full ${control}`}
+                            value={line.containerNumber}
+                            disabled={!line.inSplit}
+                            options={[{ value: WHOLE, label: "All containers" }, ...choices.map((value) => ({ value, label: value }))]}
+                            popupMatchSelectWidth={false}
+                            onChange={(v) => save(line, { containerNumber: v })}
+                            aria-label="Container"
+                          />
+                        );
+                      })()}
                     </div>
+                  </td>
+                  <td className={`${CELL} text-center`}>
+                    <Checkbox
+                      className={control}
+                      tabIndex={locked ? -1 : undefined}
+                      checked={line.chargeOn}
+                      disabled={busy || !line.inSplit}
+                      onChange={(e) => {
+                        focusBack.current = e.nativeEvent.target as HTMLElement;
+                        save(line, { chargeOn: e.target.checked });
+                      }}
+                      aria-label={`${line.category ? chargeLabel(line.category) : "This cost"} charged on to the customers`}
+                    />
                   </td>
                   {/* Duplicate and Delete work on a locked row too, without opening it. */}
                   <td className={`${CELL} text-center whitespace-nowrap print:hidden`} onDoubleClick={(e) => e.stopPropagation()}>
@@ -748,7 +803,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 <td className={FOOT_UNIT}>
                   {realTotals.map(([currency]) => <div key={currency} className="leading-5">{currency}</div>)}
                 </td>
-                <td className={FOOT_LINE} colSpan={5} />
+                <td className={FOOT_LINE} colSpan={6} />
               </tr>
               {totalVs && (
                 <tr className="bg-slate-50">
@@ -759,7 +814,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                   <td className={FOOT}>
                     <ProfitVsEstimate delta={totalVs.delta} currency={totalVs.currency} className="!text-[13px]" />
                   </td>
-                  <td className={FOOT_LINE} colSpan={2} />
+                  <td className={FOOT_LINE} colSpan={3} />
                 </tr>
               )}
             </tfoot>
@@ -811,6 +866,15 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 </span>
               </div>
             )}
+            {emptyContainers.length > 0 && (
+              <div className={`${WARNING_BANNER} mx-4 mt-3`}>
+                <WarningOutlined className={WARNING_ICON} />
+                <span className={WARNING_TEXT}>
+                  <strong>{emptyContainers.map((l) => `${l.category ? chargeLabel(l.category) : "A cost"} (${l.containerNumber})`).join(", ")}: no shipment is in this container</strong>, so
+                  none carries the cost. Tick the shipments in it on MBL Details, or pick All containers.
+                </span>
+              </div>
+            )}
             {uneven}
             <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>
               {splitLines.length > 0
@@ -831,6 +895,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                       <ResizableTh key={l.id} sizing={splitSizing} k={`line:${l.id}`} className={`${HEAD} !text-right`} title={l.description}>
                         {l.category ? chargeLabel(l.category) : "Cost"}
                         <span className="block font-normal normal-case text-slate-500">{l.splitMethod === "wm" ? weight.by : "per shipment"}</span>
+                        {l.containerNumber && <span className="block font-normal normal-case text-slate-500">{l.containerNumber}</span>}
                       </ResizableTh>
                     ))}
                   </tr>
@@ -858,7 +923,8 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                         const s = shareOf(l.id, h.shipmentId);
                         const real = s?.real != null ? `${money(Number(s.real))} ${s.realCurrency ?? l.realCurrency}` : null;
                         const est = s?.est != null ? `${money(Number(s.est))} ${s.estCurrency ?? l.estCurrency}` : null;
-                        const inSplit = !h.cancelled && !l.excludedShipmentIds.includes(h.shipmentId);
+                        const inContainer = housesInContainer(l.containerNumber, [h]).length > 0;
+                        const inSplit = !h.cancelled && inContainer && !l.excludedShipmentIds.includes(h.shipmentId);
                         const from = elsewhere.find((e) => e.lineId === l.id && e.shipmentId === h.shipmentId)?.by;
                         // The last shipment that carries it stays in: the line's cost has to land somewhere.
                         const carriers = carriersInLine(l);
@@ -866,10 +932,10 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                         return (
                           <td key={l.id} className={`${CELL} text-right tabular-nums`}>
                             <div className="flex items-start justify-end gap-3">
-                              <Tooltip title={h.cancelled ? (billedHere.has(h.shipmentId) ? "Cancelled: it only keeps the part it was billed with" : "Cancelled: it gets no part of the costs") : last ? "At least one shipment stays in the split" : undefined}>
+                              <Tooltip title={h.cancelled ? (billedHere.has(h.shipmentId) ? "Cancelled: it only keeps the part it was billed with" : "Cancelled: it gets no part of the costs") : !inContainer ? `Not in ${l.containerNumber}` : last ? "At least one shipment stays in the split" : undefined}>
                                 <Checkbox
                                   checked={inSplit}
-                                  disabled={busy || last || h.cancelled}
+                                  disabled={busy || last || h.cancelled || !inContainer}
                                   onChange={(e) => {
                                     focusBack.current = e.nativeEvent.target as HTMLElement;
                                     saveInSplit(l, h.shipmentId, e.target.checked);
@@ -974,6 +1040,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
           </>
         )}
       </SectionCard>
+      <MasterJobResultCard masterJobId={masterJob.id} />
       <ConfirmModal
         open={!!removing}
         onClose={() => setRemoving(null)}

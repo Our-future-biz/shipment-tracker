@@ -15,6 +15,7 @@ import { fmtMoney } from "@/lib/money";
 import { EMPTY, LABEL_TEXT, LINK, REF, TD, TH } from "@/styles/ui";
 import { periodBasisLabel, provisionalText } from "../_lib/jobPeriod";
 import { monthBreakdown, type BreakdownGroup } from "../_lib/monthBreakdown";
+import { MasterCostsTable } from "./MasterCostsTable";
 import { SalesDialog } from "./SalesDialog";
 
 type Row = interfaces.JobProfitRow;
@@ -100,12 +101,14 @@ interface MonthBreakdownDialogProps {
   /** YYYY-MM; null keeps the dialog closed. */
   month: string | null;
   rows: readonly Row[];
+  /** The master jobs' costs on no shipment, of every month. */
+  masterCosts: readonly interfaces.JobProfitMasterCost[];
   onClose: () => void;
 }
 
 // A month of Job Profit in full: its totals, by freight mode, by customer and job by job. It is
 // always the whole month, whatever the report's search has narrowed the list below to.
-export function MonthBreakdownDialog({ month, rows, onClose }: MonthBreakdownDialogProps) {
+export function MonthBreakdownDialog({ month, rows, masterCosts, onClose }: MonthBreakdownDialogProps) {
   const breakdown = useMemo(() => (month ? monthBreakdown(rows, month) : null), [rows, month]);
   return (
     <SalesDialog
@@ -129,6 +132,7 @@ export function MonthBreakdownDialog({ month, rows, onClose }: MonthBreakdownDia
             <GroupTable title="By freight mode" what="Freight mode" groups={breakdown.byFreightMode} />
             <GroupTable title="By customer" what="Customer" groups={breakdown.byCustomer} />
           </div>
+          <MasterCostsTable rows={masterCosts.filter((c) => c.month === month)} jobsProfitCzk={breakdown.totals.profitCzk} undated={0} />
           <DataTable<Row> dataSource={breakdown.rows} columns={columns} rowKey="shipmentId" scroll={{ x: "max-content" }} resetKey={month} />
         </>
       )}
