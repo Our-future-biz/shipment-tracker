@@ -21,8 +21,8 @@ export interface AgentBookingAcceptRequest {
   id: string;
   /** The booking's updatedAt as the page showed it. */
   expected: string & MaxLen<40>;
-  /** Asked once the sailing is closed for cargo. */
-  reason?: string & MaxLen<300>;
+  /** Asked once the sailing is closed for cargo. At most 300 characters, counted by the service: this counts bytes. */
+  reason?: string & MaxLen<1200>;
 }
 
 export const coLoadingAgentBookingAccept = api(
@@ -32,7 +32,7 @@ export const coLoadingAgentBookingAccept = api(
 
 export const coLoadingAgentBookingRefuse = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-bookings/:id/refuse" },
-  async ({ id, expected, reason }: { id: string; expected: string & MaxLen<40>; reason: string & MaxLen<300> }): Promise<void> => {
+  async ({ id, expected, reason }: { id: string; expected: string & MaxLen<40>; reason: string & MaxLen<1200> }): Promise<void> => {
     await coLoadingBookingDecisionService.refuse(id, expected, reason, getAuthData()!);
   },
 );

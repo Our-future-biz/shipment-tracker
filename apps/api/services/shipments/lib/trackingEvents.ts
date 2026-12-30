@@ -386,6 +386,8 @@ export function ticksFromChanges(before: Record<string, unknown>, changes: Recor
   if (filled(changes.actualDeliveryDate) && changes.actualDeliveryDate !== before.actualDeliveryDate && !isExport) out.push("imp_delivered");
   const trucking = isTruckingJob({ ...before, ...changes } as unknown as JobMode);
   if (filled(changes.actualDeparture) && changes.actualDeparture !== before.actualDeparture && !isExport && !trucking) out.push("imp_cargo_shipped");
+  // Set by its status - on the shipment, or by Customs - as well as by its event (ticksOfEvent).
+  if (changes.customsStatus === CUSTOMS_CLEARED && before.customsStatus !== CUSTOMS_CLEARED && !isExport && !trucking) out.push("imp_customs_cleared");
   return out;
 }
 

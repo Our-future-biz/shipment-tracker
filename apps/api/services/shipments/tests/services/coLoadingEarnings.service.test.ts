@@ -1497,6 +1497,25 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
       expect(posted.mentionedUserIds).not.toContain("u-floor");
     });
 
+    it("tells it once a shipment that turned dangerous while Short-shipped is marked back into the box, and not when it is taken out", async () => {
+      repo.setLoadStates.mockResolvedValue(true);
+      repo.claimDangerousNotice.mockResolvedValue(true);
+      // Out of the box, its change told nobody.
+      repo.boxShipments.mockResolvedValue([dg({ loadState: "short_shipped" })]);
+      await service.cargoChanged(A, COMPANY, OTHER_USER);
+      await service.setLoadStates(SAILING, [A], "short_shipped", { userID: OTHER_USER, companyID: COMPANY, role: "manager" });
+      expect(chat.post).not.toHaveBeenCalled();
+      // Back in it, with another dangerous one of the box nobody marked now.
+      repo.boxShipments.mockResolvedValue([dg({ loadState: "in_hub" }), dg({ id: "00000000-0000-4000-8000-0000000000b7", loadState: "in_hub" })]);
+      expect(await service.setLoadStates(SAILING, [A], "in_hub", { userID: OTHER_USER, companyID: COMPANY, role: "manager" })).toEqual({ marked: 1 });
+      expect(repo.claimDangerousNotice.mock.calls).toEqual([[SAILING, A, COMPANY]]);
+      expect(chat.post).toHaveBeenCalledTimes(1);
+      expect((chat.post.mock.calls[0] as unknown as [string, { message: string }])[1].message).toContain("is now dangerous goods (UN 1263 · class 3)");
+      // The mark stands when the box cannot be read for it.
+      repo.boxShipments.mockRejectedValueOnce(new Error("down"));
+      expect(await service.setLoadStates(SAILING, [A], "loaded", { userID: OTHER_USER, companyID: COMPANY, role: "manager" })).toEqual({ marked: 1 });
+    });
+
     it("tells nothing for one dangerous when it was linked, one whose link remembers nothing, or a cancelled one", async () => {
       for (const quiet of [dg({ dangerousAtLink: true }), dg({ dangerousAtLink: null }), dg({ status: "Cancelled Shipment" }), shipment({ id: A, dangerousAtLink: false })]) {
         repo.boxShipments.mockResolvedValue([quiet]);

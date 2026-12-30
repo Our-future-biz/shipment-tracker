@@ -58,6 +58,31 @@ describe("the void of an export box's close", () => {
     expect(lastEvent()).toMatchObject({ label: "Seal S1 is no longer on master job MCZ1", detail: "it holds TYPED, which stays" });
   });
 
+  it("leaves the seal the office had typed before the warehouse sent the same one, and still knows it when closed again", async () => {
+    box.row = { ...box.row, masterSealSent: "", closedAt: null, seal: "S1" };
+    const close = async (previous: string) => {
+      box.row.closedAt = new Date();
+      sealBack.mockResolvedValueOnce({ mczNumber: "MCZ1", previous });
+      await containerService.sendSealBack(BOX, COMPANY, USER);
+      sealBack.mockClear();
+    };
+    await close("S1");
+    expect(lastEvent()).toMatchObject({ kind: "sealSentBack", previous: "S1" });
+    expect((await voidClose()).notice).toBe("");
+    expect(sealBack).not.toHaveBeenCalled();
+    expect(box.row).toMatchObject({ closedAt: null, masterSealSent: "" });
+    expect(lastEvent()).toMatchObject({ kind: "sealTakenOff", label: "Seal S1 stays on the master job", detail: "it was there before the close, which was voided" });
+    await close("S1");
+    await voidClose();
+    expect(sealBack).not.toHaveBeenCalled();
+    // Taken off the line by the office meanwhile, the next close writes it there: that one is the close's.
+    await close("");
+    await close("S1");
+    sealBack.mockResolvedValueOnce({ mczNumber: "MCZ1", previous: "S1" });
+    await voidClose();
+    expect(sealBack).toHaveBeenCalledExactlyOnceWith({ masterJobId: MJ, containerNumber: "MSCU6119027", seal: "S1", takeOff: true });
+  });
+
   it("asks nothing of Shipments when no seal was sent, or for a box made by hand", async () => {
     box.row.masterSealSent = "";
     await voidClose();

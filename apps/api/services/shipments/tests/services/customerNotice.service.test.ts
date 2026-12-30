@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const shipments = vi.hoisted(() => ({ getByIdForCompany: vi.fn() }));
 const notices = vi.hoisted(() => ({ createForCompany: vi.fn(), createUnlessTold: vi.fn() }));
-const sailings = vi.hoisted(() => ({ sailingOfShipment: vi.fn() }));
+const sailings = vi.hoisted(() => ({ sailingOfShipment: vi.fn(), isShortShipped: vi.fn(async () => false) }));
 const logRepo = vi.hoisted(() => ({ standingLinks: vi.fn() }));
 const tasks = vi.hoisted(() => ({ upsert: vi.fn() }));
 const customersClient = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
@@ -67,6 +67,16 @@ describe("telling the customer", () => {
     await record({ kind: "sailed" });
     expect(notices.createForCompany).toHaveBeenCalledTimes(3);
     expect(sailings.sailingOfShipment).toHaveBeenCalledWith("s1", "c1");
+  });
+
+  it("refuses Sailed for a shipment marked Short-shipped: it did not go with the sailing it is on", async () => {
+    sailings.sailingOfShipment.mockResolvedValue({ vessel: "MSC Anna", voyage: "445W", stage: "departed" });
+    sailings.isShortShipped.mockResolvedValueOnce(true);
+    await expect(record({ kind: "sailed" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/^This shipment is marked Short-shipped on MSC Anna 445W: it did not sail with it\./) });
+    expect(sailings.isShortShipped).toHaveBeenCalledWith("s1", "c1");
+    expect(notices.createForCompany).not.toHaveBeenCalled();
+    await record({ kind: "sailed" });
+    expect(notices.createForCompany).toHaveBeenCalledTimes(1);
   });
 
   it("says who told the customer the same already and when, writing nothing, and records it once that notice was shown (system-31 no. 192)", async () => {

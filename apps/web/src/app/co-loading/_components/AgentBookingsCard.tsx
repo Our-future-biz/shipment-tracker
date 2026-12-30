@@ -19,7 +19,7 @@ type Booking = interfaces.AgentBookingToDecide;
 
 interface AgentBookingsCardProps {
   sailing: { id: string; stage?: string | null };
-  /** The service is closed: nothing goes in the box any more, a booking is only refused. */
+  /** The service is closed: nothing goes in the box any more, so a booking is only refused, unless its shipment is in the box already. */
   serviceClosed: boolean;
 }
 
@@ -30,6 +30,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const left = stageHasLeft(sailing);
+  // One whose shipment our people linked by hand is still accepted: its cargo is in the box, only the agent is not told so yet.
   const noAccept = serviceClosed ? "The service is closed: a booking can only be refused." : left ? "The sailing has left: a booking can only be refused." : null;
 
   if (isError)
@@ -41,6 +42,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
         </Button>
       </p>
     );
+  const alsoInBox = noAccept && bookings.some((b) => b.inBox) ? " One whose shipment is in the box already can still be accepted." : "";
   if (bookings.length === 0 && !made && !asked) return null;
 
   return (
@@ -112,7 +114,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
                   </td>
                   <td className={`${TD} !pr-4`}>
                     <span className="flex justify-end gap-2">
-                      {!noAccept && (
+                      {(!noAccept || b.inBox) && (
                         <Button size="small" type="primary" aria-label={`Accept the booking of ${b.jobNumber || b.shipper}`} onClick={() => setAsked({ booking: b, answer: "accept" })}>
                           Accept
                         </Button>
@@ -128,8 +130,8 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
           </table>
         </div>
       )}
-      {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ?? "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}</p>}
-      <DecideBookingModal asked={asked} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} />
+      {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}</p>}
+      <DecideBookingModal asked={asked} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
     </SectionCard>
   );
 }

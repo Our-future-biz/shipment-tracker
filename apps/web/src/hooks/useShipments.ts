@@ -290,13 +290,16 @@ export function invalidateAfterShipmentUpdate(queryClient: QueryClient, data: co
 /**
  * A shipment linked to a master job or taken off one: the shipments, what the master jobs show of
  * their houses, and the Co-Loading sailings' views - a sailing's Master Job card lists which of its
- * shipments are on it, and Earnings marks one in a master job. `refetchType: "none"` only marks them stale.
+ * shipments are on it, and Earnings marks one in a master job. Its share of the master job's costs comes and goes
+ * with it, so its Buying and Profit in the list and on its page too. `refetchType: "none"` only marks them stale.
  */
 export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchType: "active" | "none" = "active") {
   invalidateMasterJobViews(queryClient, refetchType);
   queryClient.invalidateQueries({ queryKey: [...CO_LOADING_KEY, "sailing"], refetchType });
   // An ATD of the master job cleared takes its shipments' Cargo shipped tick back.
   queryClient.invalidateQueries({ queryKey: ["shipment-tasks"], refetchType });
+  queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all, refetchType });
+  queryClient.invalidateQueries({ queryKey: invoicingKeys.all, refetchType });
   return queryClient.invalidateQueries({ queryKey: ["shipments"], refetchType });
 }
 

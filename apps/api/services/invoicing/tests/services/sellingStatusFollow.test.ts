@@ -301,6 +301,17 @@ describe("the shipment's History (fault 25)", () => {
     await follow.deliver();
     expect(history.tellCostHistory).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT, [{ what: "selling", before: "Typed · 2 × 150.00 EUR", after: "Typed · 2 × 175.00 EUR" }]);
 
+    // An agent's accepted booking adds several charges in one write: each is told.
+    history.tellCostHistory.mockClear();
+    const several = statusesFollow(COMPANY, SHIPMENT);
+    await several.after(TX, null, line({ id: "s2", category: "Typed" }));
+    await several.after(TX, null, line({ id: "s3", category: "Origin charges", amount: "20" }));
+    await several.deliver();
+    expect(history.tellCostHistory).toHaveBeenCalledExactlyOnceWith(COMPANY, SHIPMENT, [
+      { what: "selling", before: "", after: "Typed · 2 × 150.00 EUR" },
+      { what: "selling", before: "", after: "Origin charges · 2 × 20.00 EUR" },
+    ]);
+
     history.tellCostHistory.mockClear();
     const pushed = statusesFollow(COMPANY, SHIPMENT);
     await pushed.afterSet(TX, [{ before: null, now: line() }]);

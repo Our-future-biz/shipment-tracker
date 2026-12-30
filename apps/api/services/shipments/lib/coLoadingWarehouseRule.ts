@@ -24,9 +24,9 @@ const boxesOf = (houses: readonly House[], facts: ReadonlyMap<string, WarehouseF
 /**
  * Why these houses cannot be rolled, taken off the sailing or marked Short-shipped now, or null: one
  * stuffed in a box at the hub that has not gone out would leave in that box all the same (S5-05).
- * `doing`: "moved", "removed" or "marked", for the words.
+ * So would one linked as Short-shipped to a sailing that has left. `doing`: "moved", "removed", "marked" or "linked", for the words.
  */
-export function stuffedRefusal(houses: readonly House[], facts: ReadonlyMap<string, WarehouseFact>, doing: "moved" | "removed" | "marked"): string | null {
+export function stuffedRefusal(houses: readonly House[], facts: ReadonlyMap<string, WarehouseFact>, doing: "moved" | "removed" | "marked" | "linked"): string | null {
   const stuffed = houses.filter((h) => facts.get(h.id)?.box?.stuffed);
   if (stuffed.length === 0) return null;
   const one = stuffed.length === 1;

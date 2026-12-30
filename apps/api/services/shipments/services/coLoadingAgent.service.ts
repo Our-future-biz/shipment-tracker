@@ -60,6 +60,11 @@ class CoLoadingAgentService {
     return bySailing;
   }
 
+  /** What of Co-Loading rests on this company as a handling agent, asked before it is deleted (Customers). */
+  async agentUseOf(customerId: string, companyId: string): Promise<{ services: number; bookings: number }> {
+    return isUuid(customerId) ? bookingRepo.agentUseOf(customerId.toLowerCase(), companyId) : { services: 0, bookings: 0 };
+  }
+
   /** The agent's sailings still to come and those on the water, as the board lists them. */
   async sailings(caller: Caller, asked?: string): Promise<AgentSailings> {
     const { companyID: companyId } = caller;

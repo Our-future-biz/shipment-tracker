@@ -79,8 +79,9 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
   const pickKind = (kind: BookingKind) => edit(kind === "routed" && form.shipmentId ? { ...withShipment(form, null), kind } : { kind });
 
   const amounts: Record<string, AmountField> = {
-    weight: { field: "weight", what: "Weight", value: form.weightKg, currency: "kg" },
-    volume: { field: "volume", what: "Volume", value: form.volumeCbm, currency: "cbm" },
+    colli: { field: "colli", what: "Colli", value: form.colli, currency: "", places: 0 },
+    weight: { field: "weight", what: "Weight", value: form.weightKg, currency: "kg", places: 1 },
+    volume: { field: "volume", what: "Volume", value: form.volumeCbm, currency: "cbm", places: 3 },
     ...Object.fromEntries(form.charges.map((c) => [`charge-${c.key}`, { field: `charge-${c.key}`, what: CHARGE_LABEL[c.type], value: c.amount, currency: c.currency }])),
   };
   const amountsUsed = Object.values(amounts).filter((a) => form.kind === "routed" || !a.field.startsWith("charge-"));
@@ -106,12 +107,12 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
 
   const late = cutoffState(sailing.cutoffDate, businessToday()) === "passed";
   const over = bookingOverWords(box, form, shown && !shown.notCounted ? shown : null);
-  const figure = (name: "weight" | "volume", label: string, value: number | null, onChange: (v: number | null) => void, max: number, precision: number) => (
+  const figure = (name: "weight" | "volume", label: string, value: number | null, onChange: (v: number | null) => void, max: number) => (
     <div className="flex flex-col gap-1">
       <label htmlFor={`agent-booking-${name}`} className={LABEL_TEXT}>
         {label}
       </label>
-      <DecimalInput id={`agent-booking-${name}`} className="!w-full" min={0} max={max} precision={precision} value={value} onChange={onChange} onInput={read.typing(name)} onBlur={read.sayAll} />
+      <DecimalInput id={`agent-booking-${name}`} className="!w-full" min={0} max={max} precision={amounts[name]!.places} value={value} onChange={onChange} onInput={read.typing(name)} onBlur={read.sayAll} />
       <AmountRead said={read.notice(amounts[name]!)} />
     </div>
   );
@@ -194,10 +195,11 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
             <label htmlFor="agent-booking-colli" className={LABEL_TEXT}>
               Colli
             </label>
-            <InputNumber<number> id="agent-booking-colli" className="!w-full" min={1} max={100_000} precision={0} value={form.colli} onChange={(colli) => edit({ colli })} />
+            <InputNumber<number> id="agent-booking-colli" className="!w-full" min={1} max={100_000} precision={0} value={form.colli} onChange={(colli) => edit({ colli })} onInput={read.typing("colli")} onBlur={read.sayAll} />
+            <AmountRead said={read.notice(amounts.colli!)} />
           </div>
-          {figure("weight", "Weight (kg)", form.weightKg, (weightKg) => edit({ weightKg }), 1_000_000, 1)}
-          {figure("volume", "Volume (cbm)", form.volumeCbm, (volumeCbm) => edit({ volumeCbm }), 10_000, 3)}
+          {figure("weight", "Weight (kg)", form.weightKg, (weightKg) => edit({ weightKg }), 1_000_000)}
+          {figure("volume", "Volume (cbm)", form.volumeCbm, (volumeCbm) => edit({ volumeCbm }), 10_000)}
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="agent-booking-cargo" className={LABEL_TEXT}>

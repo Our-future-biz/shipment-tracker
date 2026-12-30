@@ -3169,6 +3169,12 @@ export interface AgentBookingToDecide extends BoxWaitingBooking {
   notCounted: string;
   /** Our shipment it names, with the figures that shipment has itself: they count once it is accepted. null for cargo we do not have yet. */
   shipment: { id: string; colli: number; weightKg: number; volumeCbm: number } | null;
+  /** That shipment is in this box already, linked by one of our people: accepting only says so to the agent, at any stage. */
+  inBox: boolean;
+  /** What accepting does with the dangerous goods the agent declared on that shipment (lib/coLoadingBooking declaredGoods). */
+  declaredGoods: "none" | "write" | "mark" | "differs";
+  /** The dangerous goods that shipment names itself: "UN 1263 · class 3". */
+  ownAdr: string[];
   bookedAt: string;
   /** Sent back with the answer: one changed by the agent meanwhile is not decided unseen. */
   updatedAt: string;

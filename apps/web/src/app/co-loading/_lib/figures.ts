@@ -27,19 +27,26 @@ export function notOneNumber(typed: string): string | null {
 }
 
 /**
- * How a box cost or a minimum earning that reads two ways ("12,500", "2.100") was read, and how to type the other one,
- * as the shipments' weights say it (lib/cargo twoWayWeight); null for a figure that reads one way only. `value` is the
- * field's own reading of the text; amounts keep two decimals. A text that is no one number says what the field holds instead.
+ * How a box cost, a minimum earning or a figure of a booking that reads two ways ("12,500", "2.100") was read, and how to
+ * type the other one, as the shipments' weights say it (lib/cargo twoWayWeight); null for a figure that reads one way
+ * only. `value` is the field's own reading of the text, and `places` the decimals the field keeps: it rounds to them once
+ * it is left, so 1.250 kg is 1.3 there. A field of whole numbers reads "1,250" one way. `unit` is the currency, "kg", "cbm"
+ * or "". A text that is no one number says what the field holds instead.
  */
-export function amountRead(what: string, typed: string, value: number | null, currency: string): string | null {
+export function amountRead(what: string, typed: string, value: number | null, unit: string, places = 2): string | null {
+  const inUnit = unit && ` ${unit}`;
   const unread = notOneNumber(typed);
-  if (unread) return `${what}: ${unread}. ${value === null ? "The field stays empty" : `The field holds ${fmtMoney(value, currency)}`}: type the amount as one number, like 1250.50`;
+  if (unread) {
+    const holds = value === null ? "" : places === 2 ? fmtMoney(value, unit) : `${value.toLocaleString("en-US", { maximumFractionDigits: places })}${inUnit}`;
+    return `${what}: ${unread}. ${value === null ? "The field stays empty" : `The field holds ${holds}`}: type ${places === 2 ? "the amount" : "it"} as one number, like ${places === 0 ? "1250" : "1250.50"}`;
+  }
   const w = twoWayWeight(typed.replace(/[^\d.,]/g, "").replace(",", "."));
   if (!w || value === null) return null;
-  const cents = (n: number) => Math.round(n * 100) / 100;
-  const decimal = cents(Number(w.decimal));
-  if (value === Number(w.thousands)) return `${what} read as ${withThousands(w.thousands)} ${currency}. If you meant ${decimal} ${currency}, type ${decimal}`;
-  return cents(value) === decimal ? readAsDecimal(what, { ...w, decimal: String(decimal) }, currency) : null;
+  const kept = (n: number) => Math.round((n + Number.EPSILON) * 10 ** places) / 10 ** places;
+  const decimal = String(kept(Number(w.decimal)));
+  // Three decimals would read as thousands again: one more digit makes them plain (twoWayWeight).
+  if (value === Number(w.thousands)) return places === 0 ? null : `${what} read as ${withThousands(w.thousands)}${inUnit}. If you meant ${decimal}${inUnit}, type ${/\.\d{3}$/.test(decimal) ? `${decimal}0` : decimal}`;
+  return kept(value) === Number(decimal) ? readAsDecimal(what, { ...w, decimal }, unit) : null;
 }
 
 const whole = (n: number, min: number, max: number) => Number.isInteger(n) && n >= min && n <= max;

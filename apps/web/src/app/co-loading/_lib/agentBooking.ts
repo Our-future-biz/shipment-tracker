@@ -44,10 +44,10 @@ export function bookingForm(b: AgentBooking | null): BookingForm {
   return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, adrUn, adrClass, charges: charges.map((c, key) => ({ ...c, key })) };
 }
 
-/** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty. null: cargo typed by hand again. */
+/** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty, and so do the dangerous goods' number and class, which were those of the cargo before. null: cargo typed by hand again. */
 export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBook | null): BookingForm {
-  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false };
-  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, dangerous: s.dangerous };
+  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false, adrUn: "", adrClass: "" };
+  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, dangerous: s.dangerous, adrUn: "", adrClass: "" };
 }
 
 /** A row of the money nothing was typed in: left out of what is sent. */
@@ -104,12 +104,23 @@ export const chargeWords = (c: interfaces.AgentCharge): string => `${CHARGE_LABE
 
 type ToDecide = interfaces.AgentBookingToDecide;
 
-/** What accepting the booking does, line by line, before it is done. */
-export function acceptWords(b: ToDecide): string[] {
+/** Our shipment a booking names, by its number. */
+const jobOf = (b: ToDecide): string => b.jobNumber || "The shipment";
+
+/** What accepting does with the dangerous goods the agent declared on one of our shipments. */
+const GOODS_WORDS: Record<ToDecide["declaredGoods"], (b: ToDecide) => string[]> = {
+  none: () => [],
+  write: (b) => [`The dangerous goods the agent declared, ${b.adr}, are written on ${jobOf(b)}.`],
+  mark: (b) => [`${jobOf(b)} is marked as dangerous goods. It has several cargo lines: put ${b.adr} on the right one yourself.`],
+  differs: () => [],
+};
+
+/** What accepting the booking does, line by line, before it is done. A superadmin is nobody's Person in Charge, so theirs stays empty. */
+export function acceptWords(b: ToDecide, superadmin = false): string[] {
   const agent = b.agentName || "the agent's company";
-  if (b.shipment) return [`${b.jobNumber} goes in the box, with its own figures.`];
+  if (b.shipment) return [b.inBox ? `${jobOf(b)} is in the box already: the agent sees its booking as accepted, and nothing else in the box changes.` : `${jobOf(b)} goes in the box, with its own figures.`, ...GOODS_WORDS[b.declaredGoods](b)];
   return [
-    "A new shipment is created with this cargo and goes in the box, with you as its Person in Charge.",
+    `A new shipment is created with this cargo and goes in the box, ${superadmin ? "with no Person in Charge: name one on the shipment" : "with you as its Person in Charge"}.`,
     b.kind === "routed" ? `Customer and Agent: ${agent}. You can change the customer on the shipment.` : `Agent: ${agent}. The customer stays empty: fill it in on the shipment.`,
     ...(b.charges.some((c) => c.type === "revenue") ? ["Revenue becomes selling lines on its Costs Breakdown, ticked for the invoice."] : []),
     ...(b.charges.some((c) => c.type === "collectable")
@@ -117,6 +128,10 @@ export function acceptWords(b: ToDecide): string[] {
       : []),
   ];
 }
+
+/** What refusing the booking does to the box. */
+export const refuseWords = (b: ToDecide): string =>
+  b.inBox ? `${jobOf(b)} stays in the box, where one of us put it: only the booking is refused.` : `Its cargo leaves the box's figures at once.${b.shipment ? ` ${jobOf(b)} itself stays as it is.` : ""}`;
 
 /** Where a shipment's own figures are not what the agent booked: they are what counts once it is accepted. null when they agree. */
 export function figuresDiffer(b: ToDecide): string | null {
@@ -131,6 +146,10 @@ export function figuresDiffer(b: ToDecide): string | null {
   ].filter(Boolean);
   return parts.length > 0 ? `The shipment says ${parts.join("; ")} as the agent booked. The box counts the shipment's figures once it is accepted.` : null;
 }
+
+/** Where our shipment names other dangerous goods than the agent declared: nothing is written over them. null when there is nothing to check. */
+export const goodsDiffer = (b: ToDecide): string | null =>
+  b.declaredGoods === "differs" ? `${jobOf(b)} names ${b.ownAdr.join(", ")}, the agent declared ${b.adr}. The shipment keeps its own: check with the agent which is right.` : null;
 
 /** Where an accepted booking's shipment stands now, when that is not simply in the box; "" otherwise. */
 export const acceptedNote = (b: Pick<interfaces.AgentAnsweredBooking, "shipmentIs">): string =>

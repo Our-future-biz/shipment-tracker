@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { amountRead } from "../_lib/figures";
 
-/** One amount field: its key, its name in words, the amount it holds and the currency. */
+/** One amount field: its key, its name in words, the amount it holds, the currency (or "kg", "cbm", "") and the decimals it keeps (2 when left out). */
 export interface AmountField {
   field: string;
   what: string;
   value: number | null;
   currency: string;
+  places?: number;
 }
 
 /**
@@ -20,7 +21,7 @@ export function useAmountsRead() {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [said, setSaid] = useState<Record<string, string>>({});
   const [held, setHeld] = useState(false);
-  const read = (a: AmountField) => (typed[a.field] === undefined ? null : amountRead(a.what, typed[a.field]!, a.value, a.currency));
+  const read = (a: AmountField) => (typed[a.field] === undefined ? null : amountRead(a.what, typed[a.field]!, a.value, a.currency, a.places));
   const sayAll = () => setSaid(typed);
   return {
     /** For the field's onInput: the text as it is typed. */

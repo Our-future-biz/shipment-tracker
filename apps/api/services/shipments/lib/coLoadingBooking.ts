@@ -102,6 +102,25 @@ export function notCountedWhy(sailing: { id: string; stage: string }, b: { shipm
   return b.onSailingId ? "The shipment is on another sailing" : null;
 }
 
+/** What accepting a booking of one of our shipments does with the dangerous goods the agent declared on it. */
+export type DeclaredGoods = "none" | "write" | "mark" | "differs";
+
+const unOf = (un: string | null | undefined) => (un ?? "").trim().replace(/^un\s*/i, "");
+
+/**
+ * - "none": the agent declared none, or the shipment names the same already.
+ * - "write": the shipment names none; its one cargo line takes them, or a new line when it has no lines.
+ * - "mark": it names none and has several lines, so which one it is, is not known: the shipment is marked dangerous only.
+ * - "differs": it names others, which stay for a person to check.
+ */
+export function declaredGoods(b: { dangerous: boolean; adrUn: string; adrClass: string }, lines: readonly { adrUn?: string | null; adrClass?: string | null }[]): DeclaredGoods {
+  if (!b.dangerous) return "none";
+  const named = lines.map((l) => ({ un: unOf(l.adrUn), adrClass: (l.adrClass ?? "").trim() })).filter((l) => l.un || l.adrClass);
+  if (named.some((l) => l.un === b.adrUn && (!l.adrClass || l.adrClass.toLowerCase() === b.adrClass.toLowerCase()))) return "none";
+  if (named.length > 0) return "differs";
+  return lines.length <= 1 ? "write" : "mark";
+}
+
 /** A booking in the sailing's history, which everybody reads: no money. */
 export function bookingWords(did: "made" | "changed" | "withdrawn" | "accepted" | "refused", kind: string, b: { shipper: string; colli: number; weightKg: number; volumeCbm: number }, jobNumber = ""): string {
   const n = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });

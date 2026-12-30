@@ -144,6 +144,60 @@ describe("a handling agent's booking", () => {
     expect(await repo.getOfCompany(made.id, companyId)).toMatchObject({ status: "waiting", shipmentId: null });
   });
 
+  it("is only answered when its shipment is in this box already, once, and not when it was taken off", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const [s, other] = [await newSailing(companyId), await newSailing(companyId)];
+    const mine = await newShipment(companyId, agent);
+    const made = await book(s.id, companyId, agent, mine.id);
+    if (typeof made === "string") throw new Error(made);
+    const answer = () =>
+      db.transaction(async (tx) => {
+        const held = await repo.hold(tx, made, made.updatedAt.toISOString());
+        return typeof held === "string" ? held : repo.acceptInBox(tx, held, { id: mine.id, jobNumber: mine.jobNumber }, BOSS);
+      });
+    const [elsewhere] = await db.insert(links).values({ companyId, sailingId: other.id, shipmentId: mine.id }).returning();
+    expect(await answer()).toBe(false);
+    expect(await repo.getOfCompany(made.id, companyId)).toMatchObject({ status: "waiting" });
+    // Moved here by one of our people, and the sailing has left since.
+    await db.update(links).set({ sailingId: s.id, loadState: "loaded" }).where(eq(links.id, elsewhere!.id));
+    await db.update(sailings).set({ stage: "departed" }).where(eq(sailings.id, s.id));
+    expect(await answer()).toBe(true);
+    expect(await answer()).toBe("decided");
+    expect(await repo.getOfCompany(made.id, companyId)).toMatchObject({ status: "accepted", shipmentId: mine.id, decidedByName: "Boss" });
+    // Its link is as it was: one, with its mark.
+    expect(await db.select().from(links).where(eq(links.shipmentId, mine.id))).toMatchObject([{ id: elsewhere!.id, sailingId: s.id, loadState: "loaded" }]);
+    const [kept] = await db.select().from(changes).where(and(eq(changes.sailingId, s.id), eq(changes.changedByName, "Boss")));
+    expect(kept!.newNote).toMatch(/^Agent booking accepted: nominated/);
+  });
+
+  it("counts what of Co-Loading rests on an agent's company: its live services and its waiting bookings", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const service = (more = {}) => ({ companyId, name: `S${randomUUID().slice(0, 6)}`, serviceName: `L${randomUUID().slice(0, 6)}`, mode: "sea_lcl", direction: "import", pol: "A", pod: "B", hub: "C", handlingAgentId: agent, ...more }) as typeof services.$inferInsert;
+    await db.insert(services).values([service(), service({ deletedAt: new Date() }), service({ handlingAgentId: randomUUID() }), service({ companyId: randomUUID() })]);
+    const s = await newSailing(companyId);
+    const refused = await book(s.id, companyId, agent);
+    await book(s.id, companyId, agent);
+    await book(s.id, companyId, randomUUID());
+    if (typeof refused === "string") throw new Error(refused);
+    expect(await repo.agentUseOf(agent, companyId)).toEqual({ services: 1, bookings: 2 });
+    await repo.refuse(refused, refused.updatedAt.toISOString(), "Full", "", BOSS);
+    expect(await repo.agentUseOf(agent, companyId)).toEqual({ services: 1, bookings: 1 });
+    expect(await repo.agentUseOf(agent, randomUUID())).toEqual({ services: 0, bookings: 0 });
+  });
+
+  it("knows a shipment marked Short-shipped on its live sailing, of its own company", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, "departed");
+    const mine = await newShipment(companyId, randomUUID());
+    const [link] = await db.insert(links).values({ companyId, sailingId: s.id, shipmentId: mine.id, loadState: "short_shipped" }).returning();
+    const short = (company = companyId) => coLoadingSailingRepository.isShortShipped(mine.id, company);
+    expect([await short(), await short(randomUUID())]).toEqual([true, false]);
+    await db.update(links).set({ loadState: "loaded" }).where(eq(links.id, link!.id));
+    expect(await short()).toBe(false);
+    await db.update(links).set({ loadState: "short_shipped", deletedAt: new Date() }).where(eq(links.id, link!.id));
+    expect(await short()).toBe(false);
+  });
+
   it("is refused with its reason, on a sailing that left too, and stands so in the history", async () => {
     const [companyId, agent] = [randomUUID(), randomUUID()];
     const s = await newSailing(companyId);

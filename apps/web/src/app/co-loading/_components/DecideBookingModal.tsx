@@ -6,8 +6,9 @@ import { AppModal } from "@/components/AppModal";
 import { useDecideAgentBooking } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer } from "../_lib/agentBooking";
+import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords } from "../_lib/agentBooking";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
 import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
 
@@ -16,24 +17,30 @@ interface DecideBookingModalProps {
   sailing: { stage?: string | null };
   onClose: () => void;
   onAccepted: (made: { shipmentId: string; jobNumber: string; notes: string[] }) => void;
+  /** The booking read again; null when it no longer waits. */
+  asItIsNow: (id: string) => Promise<interfaces.AgentBookingToDecide | null>;
 }
 
 // Accept or refuse a handling agent's booking. It is answered as it is shown here: one the agent changed meanwhile is
-// refused by the server, so nothing is accepted unseen.
-export function DecideBookingModal({ asked, sailing, onClose, onAccepted }: DecideBookingModalProps) {
+// refused by the server, so nothing is accepted unseen; the dialog then shows it as it is now, to be answered again.
+export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIsNow }: DecideBookingModalProps) {
+  const { user } = useAuth();
   const { accept, refuse } = useDecideAgentBooking();
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The booking as it was read again after a refusal; null while the one asked about stands.
+  const [fresh, setFresh] = useState<interfaces.AgentBookingToDecide | null>(null);
   useEffect(() => {
+    setFresh(null);
     if (!asked) return;
     setReason("");
     setError(null);
   }, [asked]);
-  const booking = asked?.booking;
+  const booking = asked && fresh?.id === asked.booking.id ? fresh : asked?.booking;
   const accepting = asked?.answer === "accept";
-  const asksReason = !accepting || linkNeedsReason(sailing);
+  const asksReason = !accepting || (linkNeedsReason(sailing) && !booking?.inBox);
   const busy = accept.isPending || refuse.isPending;
-  const differs = booking && accepting ? figuresDiffer(booking) : null;
+  const differs = booking && accepting ? [figuresDiffer(booking), goodsDiffer(booking)].filter((w): w is string => w !== null) : [];
 
   const handleAnswer = async () => {
     if (!booking) return;
@@ -45,6 +52,7 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted }: Deci
       onClose();
     } catch (err) {
       setError(apiErrorMessage(err));
+      setFresh(await asItIsNow(booking.id).catch(() => null));
     }
   };
 
@@ -81,18 +89,18 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted }: Deci
           )}
           {accepting ? (
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-              {acceptWords(booking).map((line) => (
+              {acceptWords(booking, user?.role === "superadmin").map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
           ) : (
-            <p className="m-0">Its cargo leaves the box&apos;s figures at once.{booking.shipment ? ` ${booking.jobNumber} itself stays as it is.` : ""}</p>
+            <p className="m-0">{refuseWords(booking)}</p>
           )}
-          {differs && (
-            <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800" role="status">
-              {differs}
+          {differs.map((words) => (
+            <p key={words} className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800" role="status">
+              {words}
             </p>
-          )}
+          ))}
           {asksReason && (
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>

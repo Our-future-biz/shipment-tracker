@@ -95,12 +95,13 @@ export function loadMarkRefusal(stage: string, state: LoadState, isManager: bool
  * Why this person may not mark these shipments Loaded, or null when they may. A Short-shipped shipment is out of the
  * box and so out of its sanctions screening (owner's decision, 29 Dec 2026): on a sailing that has left, marking it
  * Loaded puts its parties aboard after the stage was judged, so with one that matched - or while the screening could not
- * be read - it is a manager's word, as letting the box leave with a match is (Test Council S2-Q2).
+ * be read - it is a manager's word, as letting the box leave with a match is (Test Council S2-Q2). So is linking one
+ * as Loaded to a sailing that has left (`doing` "link"): taken off and linked anew, it went round the mark.
  */
-export function loadedWithMatchRefusal(stage: string, state: LoadState, isManager: boolean, screened: { hits: number; read: boolean } | null): string | null {
+export function loadedWithMatchRefusal(stage: string, state: LoadState, isManager: boolean, screened: { hits: number; read: boolean } | null, doing: "mark" | "link" = "mark"): string | null {
   if (state !== "loaded" || isManager || !stageHasLeft(stage) || !screened) return null;
-  if (screened.hits > 0) return `A party on ${screened.hits === 1 ? "a shipment" : "shipments"} to mark matched in sanctions screening: once the sailing is set to ${stageWords(stage)}, only managers and admins mark it Loaded.`;
-  return screened.read ? null : `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager marks a shipment Loaded on a sailing set to ${stageWords(stage)}.`;
+  if (screened.hits > 0) return `A party on ${screened.hits === 1 ? "a shipment" : "shipments"} to ${doing} matched in sanctions screening: once the sailing is set to ${stageWords(stage)}, only managers and admins ${doing === "link" ? "link it as Loaded" : "mark it Loaded"}.`;
+  return screened.read ? null : `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager ${doing === "link" ? "links a shipment as Loaded to" : "marks a shipment Loaded on"} a sailing set to ${stageWords(stage)}.`;
 }
 
 /**

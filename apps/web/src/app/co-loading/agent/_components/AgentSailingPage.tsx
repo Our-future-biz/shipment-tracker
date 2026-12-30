@@ -15,7 +15,7 @@ import { useTabTitle } from "@/hooks/useTabTitle";
 import { AGENT_HOME, isAgentAccount } from "@/lib/agentAccount";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
@@ -161,7 +161,7 @@ function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
                     <span className="flex flex-wrap items-center gap-2">
                       <Pill tone={b.status === "refused" ? "red" : "green"}>{b.status === "refused" ? "Refused" : "Accepted"}</Pill>
                       {b.jobNumber && <span className={`${REF} font-semibold`}>{b.jobNumber}</span>}
-                      <span className="text-[11px] text-slate-500">{formatDate(b.decidedAt)}</span>
+                      <span className="text-[11px] text-slate-500">{formatDate(businessDayOf(b.decidedAt))}</span>
                     </span>
                     {note && <span className="mt-0.5 block max-w-[320px] text-[12px] text-slate-700 [overflow-wrap:anywhere]">{note}</span>}
                   </td>

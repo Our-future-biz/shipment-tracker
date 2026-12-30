@@ -981,7 +981,24 @@ class CoLoadingSailingService {
       if (refusal) throw APIError.permissionDenied(refusal);
     };
     if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    if (state !== "short_shipped") await this.tellDangerousAboard(sailing.id, ids, actor);
     return { marked: ids.length };
+  }
+
+  /**
+   * Dangerous goods declared on a shipment while it was Short-shipped were told to nobody: it was not in the box. Marked
+   * back into it, they are told now, once (tellDangerous claims it). Best effort: the mark stands.
+   */
+  private async tellDangerousAboard(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }): Promise<void> {
+    try {
+      const sailing = await repo.get(sailingId, actor.companyID);
+      if (!sailing) return;
+      const service = await coLoadingServiceService.get(sailing.serviceId, actor.companyID);
+      const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(actor.companyID), await repo.boxShipments(sailing.id, actor.companyID));
+      for (const row of box.rows) if (shipmentIds.includes(row.shipmentId) && row.dangerousSinceLinked) await this.tellDangerous(sailing, box, row.shipmentId, actor.companyID, actor.userID);
+    } catch (err) {
+      log.warn(err, "Co-Loading: the box could not be read for dangerous goods after a mark", { sailingId });
+    }
   }
 
   /** How many parties of these shipments of the sailing matched in sanctions screening, counted as aboard whatever their mark is now, and whether it could be read. */
@@ -990,6 +1007,12 @@ class CoLoadingSailingService {
     const known = await this.lastScreenings(parties, companyId);
     const own = sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName);
     return { hits: own.hits, read: own.read };
+  }
+
+  /** The same of shipments not linked to a sailing yet: how many of them have a party that matched. */
+  private async screeningToLink(shipmentIds: readonly string[], companyId: string): Promise<{ hits: number; read: boolean }> {
+    const { read, shipments } = await coLoadingPartyScreeningService.ofShipments(shipmentIds, companyId);
+    return { read, hits: shipments.filter((s) => s.hits > 0).length };
   }
 
   /**
@@ -1477,9 +1500,10 @@ class CoLoadingSailingService {
    * links start with `loadState` - Loaded or Short-shipped, as the one who links says - so a shipment
    * linked late is on "Sailed", or said to be left behind, instead of Booked for ever (Test Council
    * S1-07); without one, a link to a sailing that has left is refused, under its lock too (Review
-   * R1-m5): every screen that links to one asks first.
+   * R1-m5): every screen that links to one asks first. Linked Loaded there with a party that matched in
+   * sanctions screening is a manager's word, as marking it Loaded is (loadedWithMatchRefusal).
    */
-  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }, reason?: string, loadState?: string): Promise<{ linked: number }> {
+  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }, reason?: string, loadState?: string): Promise<{ linked: number }> {
     const ids = [...new Set(shipmentIds)];
     if (ids.length === 0) throw APIError.invalidArgument("Pick the shipments to link.");
     // The API takes no more (MaxLen); never some of them in silence.
@@ -1497,9 +1521,14 @@ class CoLoadingSailingService {
     const onSailing = new Map((await repo.sailingsOf(ids, actor.companyID)).map((l) => [l.shipmentId, { id: l.sailingId, name: [l.vessel, l.voyage].filter(Boolean).join(" ") }]));
     const refusals = found.flatMap((s) => linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode, service.direction) ?? []);
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
+    // Read before the lock (it asks the Customer Database), judged under it.
+    const isManager = canManageServices(actor.role ?? "");
+    const aboard = loadState === "loaded" && !isManager ? await this.screeningToLink(ids, actor.companyID) : null;
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
       const refused = linkMarkRefusal(now.stage, loadState) ?? linkReasonRefusal(now.stage, reason);
       if (refused) throw APIError.invalidArgument(refused);
+      const matched = loadState === "loaded" ? loadedWithMatchRefusal(now.stage, loadState, isManager, aboard, "link") : null;
+      if (matched) throw APIError.permissionDenied(matched);
       const note = now.stage === "open" ? "" : (reason ?? "").trim();
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
     });

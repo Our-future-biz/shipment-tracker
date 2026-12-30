@@ -25,10 +25,10 @@ export const coLoadingAgentSailing = api(
 // The agent's bookings on those sailings (lib/coLoadingBooking): made, changed and withdrawn by the agent's account only.
 
 interface BookingFieldsRequest {
-  shipper: string & MaxLen<400>;
-  consignee: string & MaxLen<400>;
-  reference: string & MaxLen<400>;
-  cargoDescription: string & MaxLen<2000>;
+  shipper: string & MaxLen<800>;
+  consignee: string & MaxLen<800>;
+  reference: string & MaxLen<800>;
+  cargoDescription: string & MaxLen<4000>;
   colli: number;
   weightKg: number;
   volumeCbm: number;

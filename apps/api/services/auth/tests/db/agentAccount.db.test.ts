@@ -19,4 +19,20 @@ describe.skipIf(!process.env.AUTH_DB_TESTS)("a handling agent's account in the d
     await expect(add("user", customerId)).rejects.toThrow();
     await expect(add("nobody", null)).rejects.toThrow();
   });
+
+  it("is counted for its company while it can sign in, before that company is deleted in the Customer Database", async () => {
+    const { db } = await import("../../db/db");
+    const { companyTable } = await import("../../schemas/company.schema");
+    const { userTable } = await import("../../schemas/user.schema");
+    const { userRepository } = await import("../../repositories/user.repository");
+    const slug = `agent-${randomUUID()}`;
+    const [company] = await db.insert(companyTable).values({ name: slug, slug }).returning();
+    const customerId = randomUUID();
+    const add = (agentCustomerId: string, more = {}) => db.insert(userTable).values({ companyId: company!.id, email: `${randomUUID()}@test.local`, passwordHash: "x", role: "agent", agentCustomerId, ...more });
+    await add(customerId);
+    await add(customerId, { deletedAt: new Date() });
+    await add(randomUUID());
+    expect(await userRepository.countAgentAccounts(customerId, company!.id)).toBe(1);
+    expect(await userRepository.countAgentAccounts(customerId, randomUUID())).toBe(0);
+  });
 });

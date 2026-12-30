@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const customers = vi.hoisted(() => ({ customerGet: vi.fn() }));
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(), cargoOfShipments: vi.fn(async () => new Map()), leftBehindAmong: vi.fn() }));
 const roll = vi.hoisted(() => ({ backInBox: vi.fn() }));
-const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), getOfCompany: vi.fn(), hold: vi.fn(), accept: vi.fn(), refuse: vi.fn(), waitingSailings: vi.fn() }));
+const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), getOfCompany: vi.fn(), hold: vi.fn(), accept: vi.fn(), acceptInBox: vi.fn(), refuse: vi.fn(), waitingSailings: vi.fn() }));
 const lanes = vi.hoisted(() => ({ requireOpen: vi.fn() }));
-const shipments = vi.hoisted(() => ({ create: vi.fn() }));
+const shipments = vi.hoisted(() => ({ create: vi.fn(), getById: vi.fn(), update: vi.fn() }));
 const push = vi.hoisted(() => ({ deliverShipmentPushes: vi.fn(), oweAgentCharges: vi.fn() }));
 const box = vi.hoisted(() => ({ boxTouched: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
@@ -40,10 +40,12 @@ beforeEach(() => {
   repo.get.mockResolvedValue(sailing());
   repo.sailingsOf.mockResolvedValue([]);
   repo.leftBehindAmong.mockResolvedValue([]);
+  roll.backInBox.mockResolvedValue(undefined);
   lanes.requireOpen.mockResolvedValue({ serviceName: "CNSHA", mode: "sea_lcl", direction: "import" });
   bookings.getOfCompany.mockResolvedValue(booking());
   bookings.hold.mockImplementation(async () => ({ sailing: sailing(), now: booking() }));
   bookings.accept.mockResolvedValue(true);
+  bookings.acceptInBox.mockResolvedValue(true);
   // As the real create: `before`, the shipment stored, `after`.
   shipments.create.mockImplementation(async (_c: string, _d: object, _u: string, { within }: { within: { before(tx: string): Promise<void>; after(tx: string, s: object): Promise<void> } }) => {
     await within.before("tx");
@@ -114,6 +116,76 @@ describe("accepting an agent's booking", () => {
     expect(push.oweAgentCharges).not.toHaveBeenCalled();
   });
 
+  describe("whose shipment one of our people put in the box by hand", () => {
+    const named = { id: OURS, jobNumber: "CZ7", serviceName: "CNSHA", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", status: "" };
+    beforeEach(() => {
+      bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated", shipmentId: OURS, charges: [] }));
+      repo.shipmentsToLink.mockResolvedValue([named]);
+      repo.sailingsOf.mockResolvedValue([{ shipmentId: OURS, sailingId: SAILING, vessel: "WEEK 2", voyage: "" }]);
+    });
+
+    it("is only answered, at any stage, without a reason and on a closed service", async () => {
+      repo.get.mockResolvedValue(sailing("departed"));
+      const held = { sailing: sailing("departed"), now: booking() };
+      bookings.hold.mockResolvedValue(held);
+      lanes.requireOpen.mockRejectedValue(new Error("closed"));
+      expect(await service.accept(ID, SHOWN, undefined, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: [] });
+      expect(bookings.acceptInBox).toHaveBeenCalledExactlyOnceWith("tx", held, { id: OURS, jobNumber: "CZ7" }, { id: "u1", name: "Jan" });
+      expect(bookings.accept).not.toHaveBeenCalled();
+      expect(box.boxTouched).not.toHaveBeenCalled();
+    });
+
+    it("is not answered once it was taken off, decided or changed meanwhile, or deleted", async () => {
+      bookings.acceptInBox.mockResolvedValueOnce(false);
+      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("taken off this sailing") });
+      bookings.hold.mockResolvedValueOnce("decided");
+      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "failed_precondition" });
+      repo.shipmentsToLink.mockResolvedValue([]);
+      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toThrow(/deleted/);
+    });
+  });
+
+  describe("of one of our shipments that the agent declared dangerous", () => {
+    const line = { pieces: "2", lengthCm: "100", widthCm: "100", heightCm: "100", weightPerPcKg: "100", volumePerPcM3: "", packageType: "", stackable: "", adrUn: "", adrClass: "" };
+    const own = (cargoDimensions: object[]) => ({ id: OURS, jobNumber: "CZ7", dangerous: "", cargoDimensions, containers: [], totalWeightTons: "0.2", totalVolumeCbm: "2", packages: "" });
+    beforeEach(() => {
+      shipments.update.mockResolvedValue({});
+      bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated", shipmentId: OURS, charges: [], dangerous: true, adrUn: "1263", adrClass: "3" }));
+      repo.shipmentsToLink.mockResolvedValue([{ id: OURS, jobNumber: "CZ7", serviceName: "CNSHA", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", status: "" }]);
+    });
+    const accepted = async (lines: object[]) => {
+      shipments.getById.mockResolvedValue(own(lines));
+      return (await service.accept(ID, SHOWN, undefined, user)).notes;
+    };
+
+    it("writes the goods on its one cargo line, or on a new one, by the shipment's own rules once it is accepted", async () => {
+      shipments.update.mockImplementation(async () => expect(bookings.accept).toHaveBeenCalled());
+      expect(await accepted([line])).toEqual([]);
+      expect(shipments.getById).toHaveBeenCalledWith(OURS, COMPANY);
+      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes", cargoDimensions: [{ ...line, adrUn: "1263", adrClass: "3" }] }, "u1", "user", undefined, undefined, { expectedCargoDimensions: [line] });
+      expect(await accepted([])).toEqual([]);
+      expect(shipments.update.mock.lastCall![2]).toMatchObject({ dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3" }] });
+    });
+
+    it("marks it dangerous and asks for the line when it has several, and changes nothing where it names them or others", async () => {
+      expect(await accepted([line, line])).toEqual([expect.stringMatching(/^CZ7 is marked as dangerous goods\. It has several cargo lines: put UN 1263/)]);
+      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes" }, "u1", "user", undefined, undefined, {});
+      shipments.update.mockClear();
+      expect(await accepted([{ ...line, adrUn: "1263", adrClass: "3" }])).toEqual([]);
+      expect(await accepted([{ ...line, adrUn: "1950", adrClass: "2" }])).toEqual([expect.stringMatching(/^CZ7 names .*1950.*, the agent declared .*1263/)]);
+      expect(shipments.update).not.toHaveBeenCalled();
+    });
+
+    it("keeps the acceptance and names the goods when the shipment refuses them or cannot be read", async () => {
+      const { APIError } = await import("encore.dev/api");
+      shipments.update.mockRejectedValueOnce(APIError.permissionDenied("Only its Handled By can change it."));
+      expect(await accepted([line])).toEqual([expect.stringMatching(/^CZ7: the dangerous goods the agent declared, .*1263.*, were not written to it - Only its Handled By can change it\. Enter them on the shipment\.$/)]);
+      shipments.getById.mockRejectedValueOnce(new Error("down"));
+      expect((await service.accept(ID, SHOWN, undefined, user)).notes).toEqual([expect.stringContaining("it could not be saved")]);
+      expect(bookings.accept).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("finds no booking of another company", async () => {
     bookings.getOfCompany.mockResolvedValue(null);
     await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "not_found" });
@@ -136,6 +208,19 @@ describe("refusing, the list and the bell", () => {
     customers.customerGet.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({ customer: { companyName: "Sino" } });
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ id: ID, agentName: "", charges: [{ amount: 100 }], updatedAt: SHOWN, notCounted: "", shipment: null }]);
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ agentName: "Sino" }]);
+  });
+
+  it("says of a booking of our shipment whether it is in the box already, its own dangerous goods and what accepting does with the declared ones", async () => {
+    const line = { pieces: "1", lengthCm: null, widthCm: null, heightCm: null, weightPerPcKg: null, volumePerPcM3: null, stackable: "" };
+    const cargo = (adrUn: string, adrClass: string) => new Map([[OURS, { totalWeightTons: "1", totalVolumeCbm: "2", packages: "1", containers: [], cargoDimensions: [{ ...line, adrUn, adrClass }] }]]);
+    const b = { ...booking({ kind: "nominated", shipmentId: OURS, dangerous: true, adrUn: "1263", adrClass: "3" }), jobNumber: "CZ7", shipmentGone: false, onSailingId: SAILING };
+    bookings.waitingOf.mockResolvedValue(new Map([[SAILING, [b]]]));
+    customers.customerGet.mockResolvedValue({ customer: { companyName: "Sino" } });
+    repo.cargoOfShipments.mockResolvedValueOnce(cargo("", "") as never);
+    expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ inBox: true, declaredGoods: "write", ownAdr: [] }]);
+    bookings.waitingOf.mockResolvedValue(new Map([[SAILING, [{ ...b, onSailingId: null }]]]));
+    repo.cargoOfShipments.mockResolvedValueOnce(cargo("1950", "2") as never);
+    expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ inBox: false, declaredGoods: "differs", ownAdr: [expect.stringContaining("1950")] }]);
   });
 
   it("tells a manager of every sailing, anybody else of what they made", async () => {

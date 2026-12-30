@@ -102,7 +102,7 @@ export function withoutBoxFacts<T>(synced: Partial<Record<MasterJobSyncedField, 
   return Object.fromEntries(Object.entries(synced).filter(([key]) => !isBoxFact(key))) as Partial<Record<MasterJobSyncedField, T>>;
 }
 
-type BoxFacts = Partial<Record<"vessel" | "voyage" | "actualDeparture" | "actualArrival", string | null>>;
+export type BoxFacts = Partial<Record<"vessel" | "voyage" | "actualDeparture" | "actualArrival", string | null>>;
 
 /** Two names of vessels, both known, are of two ships: capitals, accents and spaces make no other one. */
 const otherShip = (a: unknown, b: unknown): boolean => {
@@ -121,6 +121,24 @@ export function boxFactsOf(masterJob: BoxFacts, house: BoxFacts): BoxFacts {
     ...(voyage || (house.voyage && otherShip(vessel, house.vessel)) ? { voyage: voyage ?? "" } : {}),
     ...(actualDeparture ? { actualDeparture } : {}),
     ...(actualArrival ? { actualArrival } : {}),
+  };
+}
+
+/**
+ * What the box gave a shipment left on its master job that did not sail in it (Short-shipped after the departure): of the
+ * facts boxFactsOf gives, those it still holds as the master job's. Its vessel and voyage go as one - a voyage is one of
+ * its vessel - and stay when it names another ship or another voyage of its own.
+ */
+export function boxFactsTakenBack(masterJob: BoxFacts, house: BoxFacts): BoxFacts {
+  const same = (field: keyof BoxFacts) => !!house[field] && house[field] === masterJob[field];
+  const otherVoyage = !!house.voyage && !!masterJob.voyage && house.voyage !== masterJob.voyage;
+  const ownVessel = !!house.vessel && !same("vessel");
+  const sailing = (same("vessel") || same("voyage")) && !ownVessel && !otherVoyage;
+  return {
+    ...(sailing && house.vessel ? { vessel: "" } : {}),
+    ...(sailing && house.voyage ? { voyage: "" } : {}),
+    ...(same("actualDeparture") ? { actualDeparture: null } : {}),
+    ...(same("actualArrival") ? { actualArrival: null } : {}),
   };
 }
 

@@ -503,6 +503,18 @@ describe("closing and striking", () => {
     expect(taskRows.reopen).toHaveBeenCalledWith("s1", "c1", "imp_cargo_readiness");
   });
 
+  it("leaves the job's tick to the events of the whole job: one of a container takes none back and keeps none up", async () => {
+    const ready = { id: "e1", kind: "cargo_ready", source: "user", effect: "none", effectField: "", effectValue: null, occurredOn: "2026-11-05", containerNumber: "" };
+    events.getLive.mockResolvedValue({ ...ready, containerNumber: "MSCU1234566" });
+    events.ofKinds.mockResolvedValue([]);
+    await trackingService.strike("s1", "e1", "Wrong box", ACTOR);
+    expect(taskRows.reopen).not.toHaveBeenCalled();
+    events.getLive.mockResolvedValue(ready);
+    events.ofKinds.mockResolvedValue([{ ...ready, id: "e2", containerNumber: "MSCU1234566" }]);
+    await trackingService.strike("s1", "e1", "Wrong job", ACTOR);
+    expect(taskRows.reopen).toHaveBeenCalledExactlyOnceWith("s1", "c1", "imp_cargo_readiness");
+  });
+
   it("leaves a date somebody has changed since", async () => {
     shipments.getByIdForCompany.mockResolvedValue({ ...shipment, actualArrival: "2026-11-06" });
     events.getLive.mockResolvedValue(hand);

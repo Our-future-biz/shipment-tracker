@@ -24,6 +24,13 @@ describe("changesTaxDate", () => {
     expect(changesTaxDate({ tradeDirection: "" }, { tradeDirection: "Import" })).toBe(false);
   });
 
+  it("is set off by a job that starts or stops being dated by its delivery, also while no date is known", () => {
+    const road = { tradeDirection: "Domestic", department: "Road Department" };
+    expect(changesTaxDate({ tradeDirection: "Import" }, road)).toBe(true);
+    expect(changesTaxDate(road, { tradeDirection: "Import", department: "Sea Department" })).toBe(true);
+    expect(changesTaxDate(road, { tradeDirection: "domestic" })).toBe(false);
+  });
+
   it("ignores writes that leave the dates as they are", () => {
     expect(changesTaxDate(imp, { actualArrival: "2026-10-01" })).toBe(false);
     expect(changesTaxDate(imp, { tradeDirection: "import" })).toBe(false);

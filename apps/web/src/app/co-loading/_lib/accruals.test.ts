@@ -346,6 +346,10 @@ describe("a manager's \"All invoices are in\" on the list (Review 2 money M2)", 
     // Nothing to tick now: never told to tick, as the list offers only Undo (CO31-2438, CO31-2436).
     const nowFull = row({ costs: [ocean({ state: "invoiced", short: false, shortBy: [], invoicesIn: { ...TICK, lapsed: true } })] });
     expect(accrualRemarks(nowFull)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it is invoiced in full now, so it need not be ticked again");
+    // Its Master Job not read for the box now: the tick is said to wait, without the green one, and can be taken back.
+    const waits = ocean({ state: "not_invoiced", booked: [], invoicesIn: { ...TICK, lapsed: false } });
+    expect(accrualRemarks(row({ costs: [waits] }))).toContain("Jana Nová ticked All invoices are in of Ocean Freight on 27.11.2026: the Master Job is not read for this box now, so it does not count until it is");
+    expect(invoicesInCosts(row({ costs: [waits] }))).toMatchObject([{ holds: false, offer: { tick: false, undo: true } }]);
     const noInvoice = row({ costs: [ocean({ state: "not_invoiced", booked: [], invoicesIn: { ...TICK, lapsed: true } })] });
     expect(accrualRemarks(noInvoice)).toContain("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it has no invoice now, so there is nothing to tick until one is in");
   });

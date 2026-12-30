@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { BaseRepository, type AnyDb } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { userTable } from "../schemas/user.schema";
@@ -73,6 +73,15 @@ export class UserRepository extends BaseRepository<typeof userTable> {
       .select({ id: userTable.id, displayName: userTable.displayName, email: userTable.email, role: userTable.role, companyId: userTable.companyId })
       .from(userTable)
       .where(and(inArray(userTable.id, ids), eq(userTable.role, "superadmin"), isNull(userTable.deletedAt), person));
+  }
+
+  // The live accounts of one company that work for this handling agent: each can sign in.
+  async countAgentAccounts(agentCustomerId: string, companyId: string): Promise<number> {
+    const [row] = await this.db
+      .select({ n: count() })
+      .from(userTable)
+      .where(and(eq(userTable.companyId, companyId), eq(userTable.agentCustomerId, agentCustomerId), isNull(userTable.deletedAt)));
+    return row?.n ?? 0;
   }
 
   // User-management writes are always scoped to the admin's own company.

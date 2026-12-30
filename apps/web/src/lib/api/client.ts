@@ -19312,6 +19312,12 @@ export namespace interfaces {
       notCounted: string
       /** Our shipment it names, with its own figures; null for cargo we do not have yet. */
       shipment: { id: string; colli: number; weightKg: number; volumeCbm: number } | null
+      /** That shipment is in this box already, linked by one of our people: accepting only says so to the agent, at any stage. */
+      inBox: boolean
+      /** What accepting does with the dangerous goods the agent declared on that shipment. */
+      declaredGoods: "none" | "write" | "mark" | "differs"
+      /** The dangerous goods that shipment names itself: "UN 1263 · class 3". */
+      ownAdr: string[]
       bookedAt: string
       /** Sent back with the answer. */
       updatedAt: string

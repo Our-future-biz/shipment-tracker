@@ -27,6 +27,7 @@ import {
   FULL_LOAD,
   agreedHouseValues,
   boxFactsOf,
+  boxFactsTakenBack,
   containerDifferences,
   containersFromHouses,
   formerContainerNumbers,
@@ -38,6 +39,7 @@ import {
   withWholeVessel,
   withoutBoxFacts,
   withoutOwnDaysTimes,
+  type BoxFacts,
   type MasterContainer,
 } from "../lib/masterJobSync";
 import type { MasterJobRecord, NewMasterJobRecord } from "../schemas/masterJob.schema";
@@ -1005,26 +1007,41 @@ class MasterJobService {
    * voyage, ATD and ATA, all of them in one write with its history, or none. Why not, for a person; null once it has them.
    */
   async giveBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<string | null> {
+    return (await this.writeBoxFacts(shipmentId, companyId, editor, boxFactsOf)).why;
+  }
+
+  /**
+   * A shipment marked Short-shipped after its box left, and kept on the master job, did not sail in it: what the box gave
+   * it of those same facts, where it still holds them, is taken back - all in one write with its history, or none. What was
+   * taken off it, by field; `why` not, for a person.
+   */
+  async takeBoxFactsBack(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<{ why: string | null; was: BoxFacts }> {
+    return this.writeBoxFacts(shipmentId, companyId, editor, (masterJob, house) => (isCancelledStatus(house.status) ? {} : boxFactsTakenBack(masterJob, house)));
+  }
+
+  /** Writes the vessel and actual days `factsOf` gives of the shipment's master job onto it: all or none. `was`: what the written fields held. */
+  private async writeBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor, factsOf: (masterJob: MasterJobRecord, house: ShipmentRecord) => BoxFacts): Promise<{ why: string | null; was: BoxFacts }> {
     const prepared = new PreparedHouses();
-    const done = await untilWritten<{ why?: string; update?: PreparedUpdate; masterJobId?: string }>(async () => {
+    const done = await untilWritten<{ why?: string; update?: PreparedUpdate; masterJobId?: string; was?: BoxFacts }>(async () => {
       const shipment = await shipmentRepository.getByIdForCompany(shipmentId, companyId);
       const masterJob = shipment?.masterJobId ? await masterJobRepository.getByIdForCompany(shipment.masterJobId, companyId) : null;
       if (!shipment || !masterJob) return {};
-      const values = boxFactsOf(masterJob, shipment);
+      const values = factsOf(masterJob, shipment);
       if (Object.keys(values).length === 0) return {};
       if (!(await shipmentService.mayChangeDetails(shipment, editor.userID, editor.role))) return { why: "only the user in its Handled By or Holiday Cover, or a manager, can change it" };
       if ((await this.invoicedTaxDateChanges([shipment], () => values, companyId)).length > 0) return { why: "it is already invoiced, and its ATA / ATD can't change: credit the invoice first" };
+      const was = Object.fromEntries(Object.keys(values).map((field) => [field, shipment[field as keyof BoxFacts]])) as BoxFacts;
       const update = await prepared.get(shipment, values as ShipmentUpdateData, companyId, editor.userID, "master_job", { judgedByMasterJob: true, ...askedInvoiced(shipment, values) });
       return masterJobRepository.turn(masterJob.id, companyId, [shipment.id], async (tx, now) => {
         const current = await shipmentRepository.getInTurn(tx, shipment.id, companyId);
         if (!now || !current || !unchanged([masterJob, shipment], [now, current])) return null;
         await update.write(tx);
-        return { update, masterJobId: masterJob.id };
+        return { update, masterJobId: masterJob.id, was };
       });
     });
-    if (!done) return "it was changed meanwhile";
+    if (!done) return { why: "it was changed meanwhile", was: {} };
     if (done.update) await this.finishAll(done.masterJobId!, [done.update]);
-    return done.why ?? null;
+    return { why: done.why ?? null, was: done.was ?? {} };
   }
 
   /** Refuses a person's link of shipments whose details they may not change, naming all of them. */

@@ -92,6 +92,19 @@ describe("an amount that reads two ways says how it was read", () => {
     expect(amountRead("Ocean Freight", "1.234", 1.23, "USD")).toBe(said);
   });
 
+  it("says an agent's weight, volume and colli with the decimals each keeps, and in its own unit", () => {
+    expect(amountRead("Weight", "1.250", 1.25, "kg", 1)).toBe("Weight read as 1.3 kg. If you meant 1,250 kg, type 1250");
+    expect(amountRead("Weight", "1.250", 1.3, "kg", 1)).toBe("Weight read as 1.3 kg. If you meant 1,250 kg, type 1250");
+    expect(amountRead("Weight", "1,250", 1250, "kg", 1)).toBe("Weight read as 1,250 kg. If you meant 1.3 kg, type 1.3");
+    expect(amountRead("Volume", "2.125", 2.125, "cbm", 3)).toBe("Volume read as 2.125 cbm. If you meant 2,125 cbm, type 2125");
+    // Three decimals typed back would read as thousands again.
+    expect(amountRead("Volume", "2,125", 2125, "cbm", 3)).toBe("Volume read as 2,125 cbm. If you meant 2.125 cbm, type 2.1250");
+    // Colli are whole: "1,250" reads one way.
+    expect(amountRead("Colli", "1,250", 1250, "", 0)).toBeNull();
+    expect(amountRead("Colli", "1.250", 1, "", 0)).toBe("Colli read as 1. If you meant 1,250, type 1250");
+    expect(amountRead("Colli", "2 x 40", 2, "", 0)).toMatch(/^Colli: "2 x 40" is not one number\. The field holds 2: type it as one number, like 1250$/);
+  });
+
   it("says nothing of a figure that reads one way, or an emptied field", () => {
     for (const text of ["2100", "2 100,50", "2100,50", "12,5", "2,100.00", "0,125", "1,234,567"]) expect(read(text), text).toBeNull();
     expect(amountRead("Ocean Freight", "", null, "USD")).toBeNull();

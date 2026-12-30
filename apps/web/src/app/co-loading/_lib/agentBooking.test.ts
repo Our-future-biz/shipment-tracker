@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm, acceptWords, acceptedNote, figuresDiffer } from "./agentBooking";
+import { bookingForm, bookingOverWords, bookingProblem, bookingRequest, chargeWords, withShipment, type BookingForm, acceptWords, acceptedNote, figuresDiffer, goodsDiffer, refuseWords } from "./agentBooking";
 import { breakEvenMark, fillWords, waitingPartWords, type BoxMeter } from "./boxUtilization";
 
 const ready: BookingForm = { ...bookingForm(null), shipper: "Tools", consignee: "Trade", colli: 4, weightKg: 1200, volumeCbm: 5.5 };
@@ -30,6 +30,10 @@ describe("the agent's booking form", () => {
     const s: interfaces.AgentShipmentToBook = { id: "s1", jobNumber: "CZ1", shipper: "A", consignee: "B", cargoDescription: "Shoes", colli: 3, weightKg: 0, volumeCbm: 2, dangerous: true };
     expect(withShipment(ready, s)).toMatchObject({ shipmentId: "s1", shipper: "A", colli: 3, weightKg: null, volumeCbm: 2, dangerous: true });
     expect(withShipment(withShipment(ready, s), null)).toMatchObject({ shipmentId: null, shipper: "", colli: null, dangerous: false });
+    // The UN number and class typed for the cargo before are not this one's.
+    const typed: BookingForm = { ...ready, dangerous: true, adrUn: "1263", adrClass: "3" };
+    expect(withShipment(typed, s)).toMatchObject({ dangerous: true, adrUn: "", adrClass: "" });
+    expect(withShipment(typed, null)).toMatchObject({ dangerous: false, adrUn: "", adrClass: "" });
   });
 
   it("warns of a box it would overfill, counting a changed booking once", () => {
@@ -54,7 +58,7 @@ describe("a box with agent bookings waiting", () => {
 });
 
 describe("our people's answer", () => {
-  const b = { id: "b", kind: "routed" as const, jobNumber: "", shipper: "Tools", consignee: "Trade", reference: "", colli: 4, weightKg: 1200, volumeCbm: 5, freightTons: 5, dangerous: false, adr: "", bookedByName: "Wang", agentName: "Sino", cargoDescription: "", charges: [{ type: "revenue" as const, what: "Freight", amount: 1, currency: "EUR" }], notCounted: "", shipment: null, bookedAt: "", updatedAt: "" };
+  const b = { id: "b", kind: "routed" as const, jobNumber: "", shipper: "Tools", consignee: "Trade", reference: "", colli: 4, weightKg: 1200, volumeCbm: 5, freightTons: 5, dangerous: false, adr: "", bookedByName: "Wang", agentName: "Sino", cargoDescription: "", charges: [{ type: "revenue" as const, what: "Freight", amount: 1, currency: "EUR" }], notCounted: "", shipment: null, inBox: false, declaredGoods: "none" as const, ownAdr: [], bookedAt: "", updatedAt: "" };
   it("says what accepting does: who pays, and where the money goes", () => {
     const words = acceptWords(b).join(" ");
     expect(words).toMatch(/Customer and Agent: Sino/);
@@ -69,6 +73,26 @@ describe("our people's answer", () => {
     expect(figuresDiffer({ ...b, shipment: { ...own, weightKg: 1200 } })).toBeNull();
     expect(figuresDiffer({ ...b, shipment: own })).toMatch(/1,500 kg, not 1,200 kg/);
     expect(acceptWords({ ...b, jobNumber: "CZ1", shipment: own })).toEqual(["CZ1 goes in the box, with its own figures."]);
+  });
+  it("names nobody as Person in Charge of the new shipment when a superadmin accepts", () => {
+    expect(acceptWords(b)[0]).toMatch(/with you as its Person in Charge/);
+    expect(acceptWords(b, true)[0]).toMatch(/with no Person in Charge: name one on the shipment/);
+  });
+  it("says what becomes of a booking whose shipment is in the box already, accepted or refused", () => {
+    const here = { ...b, jobNumber: "CZ1", shipment: { id: "s", colli: 4, weightKg: 1200, volumeCbm: 5 }, inBox: true };
+    expect(acceptWords(here)).toEqual(["CZ1 is in the box already: the agent sees its booking as accepted, and nothing else in the box changes."]);
+    expect(refuseWords(here)).toBe("CZ1 stays in the box, where one of us put it: only the booking is refused.");
+    expect(refuseWords({ ...here, inBox: false })).toBe("Its cargo leaves the box's figures at once. CZ1 itself stays as it is.");
+    expect(refuseWords(b)).toBe("Its cargo leaves the box's figures at once.");
+  });
+  it("says what becomes of the dangerous goods the agent declared on our shipment", () => {
+    const ours = { ...b, jobNumber: "CZ1", shipment: { id: "s", colli: 4, weightKg: 1200, volumeCbm: 5 }, dangerous: true, adr: "UN 1263 · class 3" };
+    expect(acceptWords({ ...ours, declaredGoods: "write" })[1]).toBe("The dangerous goods the agent declared, UN 1263 · class 3, are written on CZ1.");
+    expect(acceptWords({ ...ours, declaredGoods: "mark" })[1]).toMatch(/several cargo lines: put UN 1263 · class 3 on the right one yourself/);
+    const differs = { ...ours, declaredGoods: "differs" as const, ownAdr: ["UN 1950 · class 2"] };
+    expect(acceptWords(differs)).toHaveLength(1);
+    expect(goodsDiffer(differs)).toBe("CZ1 names UN 1950 · class 2, the agent declared UN 1263 · class 3. The shipment keeps its own: check with the agent which is right.");
+    expect(goodsDiffer(ours)).toBeNull();
   });
 });
 

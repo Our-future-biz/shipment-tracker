@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agreedHouseValues,
   boxFactsOf,
+  boxFactsTakenBack,
   withWholeVessel,
   containersFromHouses,
   containerDifferences,
@@ -39,6 +40,20 @@ describe("the vessel, voyage, ATD and ATA of a master job", () => {
     // The voyage it has is one of that very ship.
     expect(boxFactsOf({ vessel: "MSC ANNA", voyage: "" }, { vessel: "Msc  Anna ", voyage: "451W" })).toEqual({ vessel: "MSC ANNA" });
     expect(boxFactsOf({ vessel: "MSC ANNA", voyage: "" }, { vessel: "", voyage: "451W" })).toEqual({ vessel: "MSC ANNA" });
+  });
+
+  it("are taken back from one that did not sail in the box: what it still holds of them, never its own", () => {
+    const left = { vessel: "MSC ANNA", voyage: "451W", actualDeparture: "2026-11-10", actualArrival: null };
+    expect(boxFactsTakenBack(left, left)).toEqual({ vessel: "", voyage: "", actualDeparture: null });
+    expect(boxFactsTakenBack({ ...left, actualArrival: "2026-12-01" }, { ...left, actualArrival: "2026-12-01" })).toEqual({ vessel: "", voyage: "", actualDeparture: null, actualArrival: null });
+    // Of another ship, or another voyage of the same one: its own, with days of its own.
+    expect(boxFactsTakenBack(left, { vessel: "RT Own", voyage: "451W", actualDeparture: "2026-11-12", actualArrival: null })).toEqual({});
+    expect(boxFactsTakenBack(left, { vessel: "MSC ANNA", voyage: "9X", actualDeparture: "2026-11-10", actualArrival: null })).toEqual({ actualDeparture: null });
+    // A voyage is of its vessel: it goes with it where the master job has none, and alone where the shipment names no vessel.
+    expect(boxFactsTakenBack({ vessel: "MSC ANNA", voyage: "" }, { vessel: "MSC ANNA", voyage: "451W" })).toEqual({ vessel: "", voyage: "" });
+    expect(boxFactsTakenBack(left, { vessel: "", voyage: "451W" })).toEqual({ voyage: "" });
+    // Nothing on either side is nothing the box gave.
+    expect(boxFactsTakenBack({ vessel: "", voyage: "", actualDeparture: null }, { vessel: "", voyage: "", actualDeparture: null })).toEqual({});
   });
 
   it("never leave a shipment one ship's vessel with another ship's voyage", () => {

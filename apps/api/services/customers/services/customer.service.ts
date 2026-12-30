@@ -386,12 +386,18 @@ async function usesOf(customer: CustomerRecord, action: "deleted" | "declined"):
     log.warn(err, `a company's open trips and haulier invoices in Trucking could not be counted; it is not ${action}`, { customerId: customer.id });
     throw APIError.unavailable(`Could not check whether ${customer.companyName} still has open trips or haulier invoices in Trucking, so it was not ${action}: try again in a moment`);
   });
-  const [[held, open, unpaid, payable], work] = await Promise.all([counts, road]);
+  // A handling agent's people sign in to the agent portal for it: they would go on booking for a company that is no more.
+  const accounts = auth._internalAgentAccountCount({ customerId: customer.id }).catch((err: unknown) => {
+    log.warn(err, `a company's agent accounts could not be counted; it is not ${action}`, { customerId: customer.id });
+    throw APIError.unavailable(`Could not check whether ${customer.companyName} still has agent accounts, so it was not ${action}: try again in a moment`);
+  });
+  const [[held, open, unpaid, payable], work, agentAccounts] = await Promise.all([counts, road, accounts]);
   // After Invoicing answered: counting there marks the entries of invoices it issued as its own, so none is counted twice.
   const typedDebts = await customerInvoiceRepository.typedOwedCount(customer.companyId, customer.id);
   return {
     shipments: held.count,
     asParty: held.asParty,
+    asAgent: { ...held.asAgent, accounts: agentAccounts.count },
     openQuotes: open.count,
     unpaidInvoices: unpaid.count,
     typedDebts,

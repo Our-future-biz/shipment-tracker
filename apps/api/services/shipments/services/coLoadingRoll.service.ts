@@ -260,7 +260,8 @@ async function readAgain(sailing: CoLoadingSailingRecord, companyId: string, hou
  * its costs. Then each of them - and, with `afterLeaving` (marked Short-shipped on, or removed from,
  * a sailing that has left), each of `shipments` in no Master Job then - gives back through its own
  * update what is still the box's: its departure first, then its containers, Master B/L, booking,
- * vessel, ETD, ETA and closings (writeOnto). What was taken off each is named in the answer.
+ * vessel, ETD, ETA and closings (writeOnto). One left on the Master Job gives back what only the cargo in
+ * the box has (notInBoxAnyMore). What was taken off each is named in the answer.
  */
 async function takeBack(
   sailing: CoLoadingSailingRecord,
@@ -285,7 +286,44 @@ async function takeBack(
     const cleared = [...(left.get(s.id) ?? []), ...(write?.cleared ?? [])];
     if (cleared.length > 0) answer.notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(cleared)}.`);
   }
+  if (departed) await notInBoxAnyMore(sailing, shipments.filter((s) => !left.has(s.id)), actor, answer.notes);
   return left;
+}
+
+/**
+ * Shipments marked Short-shipped on a sailing that has left, and kept on its Master Job (the dialog's tick taken off: "left
+ * on the Master Job with its own vessel and dates"): the departure had given them the box's vessel, voyage, ATD and ATA, and
+ * nothing took those back - they read as sailed. Each gives back what it still holds of them (masterJobService.takeBoxFactsBack).
+ * Best effort: the mark stands, and one that can't is named with why.
+ */
+async function notInBoxAnyMore(sailing: CoLoadingSailingRecord, shipments: readonly { id: string; jobNumber: string; masterJobId: string | null }[], actor: Actor, notes: string[]): Promise<void> {
+  const onIt = shipments.filter((s) => sailing.masterJobId && s.masterJobId === sailing.masterJobId);
+  if (onIt.length === 0) return;
+  const notTaken = (jobs: string, why: string) => notes.push(`${jobs}: the vessel, voyage, ATD and ATA the box gave were not taken off - ${why.replace(/\.$/, "")}.`);
+  let behind: Set<string>;
+  try {
+    behind = new Set((await repo.leftBehindAmong(onIt.map((s) => s.id), actor.companyID)).map((s) => s.id));
+  } catch (err) {
+    notTaken(jobsOf(onIt), "it could not be read whether they are left behind: check them yourself");
+    log.warn(err, "Co-Loading: the shipments left behind could not be read after a Short-shipped mark", { sailingId: sailing.id });
+    return;
+  }
+  for (const s of onIt.filter((x) => behind.has(x.id))) {
+    try {
+      const { why, was } = await masterJobService.takeBoxFactsBack(s.id, actor.companyID, { userID: actor.userID, role: actor.role });
+      const taken = [
+        ...(was.vessel ? [`Vessel ${was.vessel}`] : []),
+        ...(was.voyage ? [`Voyage ${was.voyage}`] : []),
+        ...(was.actualDeparture ? [`ATD ${dayWords(was.actualDeparture)}`] : []),
+        ...(was.actualArrival ? [`ATA ${dayWords(was.actualArrival)}`] : []),
+      ];
+      if (why) notTaken(s.jobNumber, why);
+      else if (taken.length > 0) notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(taken)}. It stays on the Master Job.`);
+    } catch (err) {
+      notTaken(s.jobNumber, whyNot(err));
+      if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not give back the box's vessel and actual days", { shipmentId: s.id });
+    }
+  }
 }
 
 /**
@@ -601,13 +639,15 @@ class CoLoadingRollService {
     const shipmentIds = asStored(asked);
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
     // give the house the box's departure (Test Council S5-06). Only a sailing that has left keeps the mark on the link;
-    // the job numbers are read only where the warehouse knows any of them.
-    if (loadState === "loaded" && isUuid(sailingId)) {
+    // the job numbers are read only where the warehouse knows any of them. Linked Short-shipped, a house stuffed in a
+    // box at the hub is refused as a mark is: it leaves in that box all the same.
+    if ((loadState === "loaded" || loadState === "short_shipped") && isUuid(sailingId)) {
       const sailing = await repo.get(sailingId, actor.companyID);
       const hub = sailing && stageHasLeft(sailing.stage) ? await warehouseFactsOf(shipmentIds) : new Map<string, WarehouseFact>();
       if (hub.size > 0) {
-        const behind = keptBehindRefusal(await repo.shipmentsToLink(shipmentIds.filter(isUuid), actor.companyID), hub, "linked");
-        if (behind) throw APIError.failedPrecondition(behind);
+        const houses = await repo.shipmentsToLink(shipmentIds.filter(isUuid), actor.companyID);
+        const refused = loadState === "loaded" ? keptBehindRefusal(houses, hub, "linked") : stuffedRefusal(houses, hub, "linked");
+        if (refused) throw APIError.failedPrecondition(refused);
       }
     }
     // One left behind of its Master Job, taken off that sailing and linked to it anew, is in the box again.
@@ -622,6 +662,16 @@ class CoLoadingRollService {
       } catch (err) {
         notes.push("The shipments were linked, but they could not be read again: their actual departure was not written - set it on them yourself.");
         log.warn(err, "Co-Loading: a late link's shipments could not be read for their departure", { sailingId });
+      }
+    }
+    // On its Master Job already, one linked as left behind may hold the departure it gave: as after a mark (takeBack).
+    if (loadState === "short_shipped") {
+      try {
+        const sailing = await repo.get(sailingId, actor.companyID);
+        if (sailing && stageHasLeft(sailing.stage)) await notInBoxAnyMore(sailing, (await repo.shipmentFacts(sailing.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)), actor, notes);
+      } catch (err) {
+        notes.push("The shipments were linked, but they could not be read again: check their vessel and actual departure yourself.");
+        log.warn(err, "Co-Loading: shipments linked as Short-shipped could not be read for what the box gave them", { sailingId });
       }
     }
     return { linked, notes };

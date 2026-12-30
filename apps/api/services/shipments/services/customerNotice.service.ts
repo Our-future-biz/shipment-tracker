@@ -77,8 +77,12 @@ class CustomerNoticeService {
   // Nobody is told that a sailing has sailed before it has, as on the sailing's own Customers to tell (coLoadingNotices.service). On no sailing, there is no stage to go by.
   private async assertSailed(shipmentId: string, companyId: string): Promise<void> {
     const sailing = await coLoadingSailingRepository.sailingOfShipment(shipmentId, companyId);
-    if (!sailing || stageHasLeft(sailing.stage)) return;
-    throw APIError.failedPrecondition(`This shipment is on ${[sailing.vessel, sailing.voyage].filter(Boolean).join(" ")}, which is not set to Departed yet: set the sailing's stage first.`);
+    if (!sailing) return;
+    const name = [sailing.vessel, sailing.voyage].filter(Boolean).join(" ");
+    if (!stageHasLeft(sailing.stage)) throw APIError.failedPrecondition(`This shipment is on ${name}, which is not set to Departed yet: set the sailing's stage first.`);
+    // Left behind, it did not sail with the box: Customers to tell does not list it as sailed either.
+    if (await coLoadingSailingRepository.isShortShipped(shipmentId, companyId))
+      throw APIError.failedPrecondition(`This shipment is marked Short-shipped on ${name}: it did not sail with it. If it did, mark it Loaded on the sailing first; if it goes on another sailing, move it there.`);
   }
 
   /**

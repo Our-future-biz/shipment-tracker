@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
+import { customerShipmentFinancialsKeys } from "./useCustomerShipmentFinancials";
+import { invoicingKeys } from "./useInvoicing";
 import { buildRowData, changesCustomerOf, getFieldValue, heldTo, invalidateAfterMasterJobLink, invalidateAfterShipmentUpdate, invalidateShipmentDerivedViews, refreshShipmentCopies, relinkCargo, type ShipmentItem } from "./useShipments";
 
 /** The keys a write marked stale, as the query client was asked. */
@@ -117,6 +119,10 @@ describe("what a shipment write leaves stale", () => {
 
   it("a link to a master job or off one: the master jobs' list, houses and tracking, with the shipments", () => {
     expect(invalidatedBy(invalidateAfterMasterJobLink)).toEqual(expect.arrayContaining([["shipments"], ["master-jobs"], ["master-job-tracking"]]));
+  });
+
+  it("a link to a master job or off one: the job's Buying and Profit too, in the list and on its page, as its share of the costs comes and goes", () => {
+    expect(invalidatedBy(invalidateAfterMasterJobLink)).toEqual(expect.arrayContaining([[...customerShipmentFinancialsKeys.all], [...invoicingKeys.all]]));
   });
 });
 

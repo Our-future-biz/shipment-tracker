@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { boxUtilization } from "../lib/boxUtilization";
 import { changeEntry, linkEntries } from "../lib/coLoadingLog";
-import { isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, LOAD_STATES, loadMarkRefusal, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { isLoadState, linkMarkRefusal, loadedWithMatchRefusal, LOAD_STATE_LABEL, LOAD_STATES, loadMarkRefusal, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { stageChange } from "../lib/coLoadingSailing";
 import { sailedRows, type NoticeLink } from "../lib/coLoadingNotices";
 
@@ -131,6 +131,14 @@ describe("a shipment's mark once its sailing has left (Test Council S1-06)", () 
     expect(loadMarkRefusal("departed", "booked", true)).toBeNull();
     // Before it has left, every mark is anyone's.
     expect(loadMarkRefusal("closed", "booked", false)).toBeNull();
+  });
+
+  it("leaves a match Loaded on a sailing that has left to a manager, marked or linked", () => {
+    const [hit, clear, unread] = [{ hits: 1, read: true }, { hits: 0, read: true }, { hits: 0, read: false }];
+    expect(loadedWithMatchRefusal("departed", "loaded", false, hit)).toBe("A party on a shipment to mark matched in sanctions screening: once the sailing is set to Departed, only managers and admins mark it Loaded.");
+    expect(loadedWithMatchRefusal("departed", "loaded", false, hit, "link")).toBe("A party on a shipment to link matched in sanctions screening: once the sailing is set to Departed, only managers and admins link it as Loaded.");
+    expect(loadedWithMatchRefusal("arrived", "loaded", false, unread, "link")).toMatch(/could not be read.*Until then only a manager links a shipment as Loaded to a sailing set to Arrived\.$/);
+    for (const free of [loadedWithMatchRefusal("departed", "loaded", true, hit, "link"), loadedWithMatchRefusal("closed", "loaded", false, hit, "link"), loadedWithMatchRefusal("departed", "short_shipped", false, hit, "link"), loadedWithMatchRefusal("departed", "loaded", false, clear, "link")]) expect(free).toBeNull();
   });
 });
 

@@ -41,6 +41,7 @@ import log from "encore.dev/log";
 // Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.
 vi.mock("../../services/coLoadingPartyScreening.service", () => ({ coLoadingPartyScreeningService: { ofShipments: vi.fn(async () => ({ read: true, shipments: [] })) } }));
 
+import { coLoadingPartyScreeningService } from "../../services/coLoadingPartyScreening.service";
 import { coLoadingSailingService as service } from "../../services/coLoadingSailing.service";
 
 // The rules Test Council S1 and S2 add to setting a sailing's stage, marking its shipments, linking
@@ -314,6 +315,38 @@ describe("marking and linking once the sailing has left (Test Council S1-06, S1-
     await service.linkShipments(SAILING, [id], USER, undefined, "loaded");
     expect(judged).toEqual([{ note: "Forgot to link", loadState: "loaded" }, ""]);
     await expect(service.linkShipments(SAILING, [id], USER, "Late", "booked")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+});
+
+describe("a link as Loaded to a sailing that has left, with a party that matched in sanctions screening", () => {
+  const id = "00000000-0000-4000-8000-0000000000a1";
+  const screened = (hits: number, read = true) => vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValueOnce({ read, shipments: [{ shipmentId: id, parties: [], unscreened: 0, hits }] });
+  beforeEach(() => {
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockClear();
+    repo.shipmentsToLink.mockResolvedValue([{ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);
+    repo.sailingsOf.mockResolvedValue([]);
+    repo.get.mockResolvedValue(sailing({ stage: "departed" }));
+    repo.link.mockImplementation(async (_s: string, _ids: string[], _c: string, _by: unknown, judge: (n: object) => unknown) => (judge(await repo.get()), "linked"));
+  });
+
+  it("is a manager's word, as marking it Loaded is: taken off and linked anew does not go round it", async () => {
+    screened(2);
+    await expect(service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("only managers and admins link it as Loaded") });
+    expect(coLoadingPartyScreeningService.ofShipments).toHaveBeenCalledExactlyOnceWith([id], COMPANY);
+    screened(0, false);
+    await expect(service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("could not be read") });
+    expect(await service.linkShipments(SAILING, [id], MANAGER, "Was aboard", "loaded")).toMatchObject({ linked: 1 });
+  });
+
+  it("is anyone's without a match, as Short-shipped, and before the sailing leaves", async () => {
+    screened(0);
+    expect(await service.linkShipments(SAILING, [id], USER, "Was aboard", "loaded")).toMatchObject({ linked: 1 });
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockClear();
+    expect(await service.linkShipments(SAILING, [id], USER, "Left behind", "short_shipped")).toMatchObject({ linked: 1 });
+    expect(coLoadingPartyScreeningService.ofShipments).not.toHaveBeenCalled();
+    repo.get.mockResolvedValue(sailing({ stage: "closed" }));
+    screened(1);
+    expect(await service.linkShipments(SAILING, [id], USER, "Late", "loaded")).toMatchObject({ linked: 1 });
   });
 });
 

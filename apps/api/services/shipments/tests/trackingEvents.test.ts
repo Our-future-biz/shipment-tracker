@@ -207,6 +207,14 @@ describe("the ticks a change makes true", () => {
     expect(ticksFromChanges({}, { actualDeliveryDate: "2026-11-05" }, "Export")).toEqual([]);
     expect(ticksFromChanges({ actualDeliveryDate: "2026-11-05" }, { actualDeliveryDate: null }, "Import")).toEqual([]);
   });
+
+  it("ticks Customs cleared when the status is set to it, as it goes back with the status; not on an export or a Trucking job", () => {
+    expect(ticksFromChanges({ ...sea, customsStatus: "Paperwork Verified" }, { customsStatus: CUSTOMS_CLEARED }, "Import")).toEqual(["imp_customs_cleared"]);
+    expect(ticksFromChanges({ ...sea, customsStatus: CUSTOMS_CLEARED }, { customsStatus: CUSTOMS_CLEARED }, "Import")).toEqual([]);
+    expect(ticksFromChanges({ ...sea, customsStatus: CUSTOMS_CLEARED }, { customsStatus: "Paperwork Verified" }, "Import")).toEqual([]);
+    expect(ticksFromChanges(sea, { customsStatus: CUSTOMS_CLEARED }, "Export")).toEqual([]);
+    expect(ticksFromChanges({ ...sea, tradeDirection: "Domestic", freightMode: "Road Freight" }, { customsStatus: CUSTOMS_CLEARED }, "Domestic")).toEqual([]);
+  });
 });
 
 describe("the ticks a change makes untrue", () => {

@@ -4,7 +4,7 @@
 import type { interfaces } from "@/lib/api/client";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
-import { lapsedTickWords } from "./accruals";
+import { lapsedTickWords, TICK_WAITS_WORDS, tickWaits } from "./accruals";
 import { LOAD_STATE_LABEL, loadStateOf } from "./loadState";
 
 export type SailingEarnings = interfaces.SailingEarnings;
@@ -398,13 +398,14 @@ export const BOOKED_FAR_SHARE = 0.1;
  * A box cost's "All invoices are in" in words (Review 2 money M2, the owner's answer "Yes, add the tick"), or "" while it
  * is not ticked: "Ocean Freight: all invoices are in (Jana Nová, 27.11.2026): 550.00 USD under the estimate, not
  * accrued." - the difference in the estimate's currency where its invoices are all in it, else in the main figure. A tick
- * whose invoices changed since is said to have lapsed.
+ * whose invoices changed since is said to have lapsed, one whose Master Job is not read now to wait for it.
  */
 export function invoicesInWords(c: interfaces.BoxCostBooking): string {
   const ticked = c.invoicesIn;
   if (!ticked) return "";
   const [label, by, day] = [BOX_COST_LABEL[c.kind], ticked.byName || "a manager", formatDate(businessDayOf(ticked.at))];
   if (ticked.lapsed) return `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: ${lapsedTickWords(c)}.`;
+  if (tickWaits(c)) return `${by} ticked All invoices are in of ${label} on ${day}: ${TICK_WAITS_WORDS}.`;
   const one = c.estimate.length === 1 && c.booked.length > 0 && c.booked.every((m) => m.currency === c.estimate[0]!.currency) ? c.estimate[0]!.currency : null;
   const diff = one ? Math.round((c.booked.reduce((s, m) => s + m.amount, 0) - c.estimate[0]!.amount) * 100) / 100 : c.variance ? lead(c.variance) : null;
   const inWords = (v: number) => (one ? fmtMoney(v, one, true) : c.variance && c.variance.eur !== null ? fmtMoney(v, "EUR", true) : fmtMoney(v, "CZK", true));

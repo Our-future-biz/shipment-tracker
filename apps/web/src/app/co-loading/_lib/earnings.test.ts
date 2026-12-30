@@ -383,6 +383,7 @@ describe("the estimate beside what is invoiced, passed-on extras and unconfirmed
     expect(invoicesInWords({ ...ticked, state: "part", invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: tick it again if they are all in.");
     // Invoiced in full now: there is nothing to tick (CO31-2438).
     expect(invoicesInWords({ ...ticked, invoicesIn: { ...TICK, lapsed: true } })).toBe("The invoices of Ocean Freight changed since Jana Nová ticked All invoices are in on 27.11.2026: it is invoiced in full now, so it need not be ticked again.");
+    expect(invoicesInWords({ ...ticked, state: "not_invoiced", booked: [] })).toBe("Jana Nová ticked All invoices are in of Ocean Freight on 27.11.2026: the Master Job is not read for this box now, so it does not count until it is.");
     expect(invoicesInWords(cost({ kind: "ocean" }))).toBe("");
   });
 

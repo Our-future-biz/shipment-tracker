@@ -5,14 +5,15 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { db } from "../db/db";
 import type { AgentBookingsWaiting, AgentBookingToDecide } from "../interfaces/interfaces";
-import { boxFigures } from "../lib/boxUtilization";
-import { acceptRefusal, notCountedWhy, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { adrOf, boxFigures } from "../lib/boxUtilization";
+import { acceptRefusal, bookingAdr, declaredGoods, notCountedWhy, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookings } from "../repositories/coLoadingAgentBooking.repository";
 import { coLoadingSailingRepository as sailings } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
+import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { backInBox } from "./coLoadingRoll.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -32,6 +33,8 @@ interface Actor {
 
 /** Undoes the transaction that would have accepted the booking. */
 const LINKED_MEANWHILE = "The shipment was linked to a sailing meanwhile: the booking was not accepted. Look again.";
+const TAKEN_OFF_MEANWHILE = "The shipment was taken off this sailing meanwhile: the booking was not accepted. Look again.";
+const SHIPMENT_DELETED = "The shipment this booking names was deleted: the booking can only be refused.";
 
 class CoLoadingBookingDecisionService {
   /** The sailing's bookings that wait, the oldest first - also those that take no room any more, so that they can be refused. */
@@ -51,6 +54,9 @@ class CoLoadingBookingDecisionService {
         charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
         notCounted: notCountedWhy(sailing, b) ?? "",
         shipment: b.shipmentId && figures ? { id: b.shipmentId, colli: figures.colli, weightKg: figures.weightKg, volumeCbm: figures.volumeCbm } : null,
+        inBox: !!own && b.onSailingId === sailing.id,
+        declaredGoods: own ? declaredGoods(b, own.cargoDimensions) : "none",
+        ownAdr: own ? adrOf(own.cargoDimensions) : [],
         bookedAt: b.createdAt.toISOString(),
         updatedAt: b.updatedAt.toISOString(),
       };
@@ -82,12 +88,15 @@ class CoLoadingBookingDecisionService {
   /**
    * Accepts a booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo, as for a
    * shipment linked then. `notes`: what could not be written with it, each a sentence; the booking is accepted either way.
+   * One whose shipment is in this box already, linked by hand, is only answered (acceptInBox).
    */
   async accept(id: string, expected: string, reason: string | undefined, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
     const { companyID: companyId, userID } = actor;
     const booking = await this.found(id, companyId);
     const sailing = await sailings.get(booking.sailingId, companyId);
     if (!sailing) throw APIError.notFound("Sailing not found");
+    const [on] = booking.shipmentId ? await sailings.sailingsOf([booking.shipmentId], companyId) : [];
+    if (booking.shipmentId && on?.sailingId === sailing.id) return this.acceptInBox(booking, booking.shipmentId, expected, sailing, actor);
     const service = await coLoadingServiceService.requireOpen(sailing.serviceId, companyId);
     const note = (reason ?? "").trim();
     const by = { id: userID, name: await userNameOf(userID) };
@@ -105,8 +114,8 @@ class CoLoadingBookingDecisionService {
     let shipment: { id: string; jobNumber: string };
     let behind: { id: string; jobNumber: string }[] = [];
     if (booking.shipmentId) {
-      const [[named], [on]] = await Promise.all([sailings.shipmentsToLink([booking.shipmentId], companyId), sailings.sailingsOf([booking.shipmentId], companyId)]);
-      if (!named) throw APIError.failedPrecondition("The shipment this booking names was deleted: the booking can only be refused.");
+      const [named] = await sailings.shipmentsToLink([booking.shipmentId], companyId);
+      if (!named) throw APIError.failedPrecondition(SHIPMENT_DELETED);
       const refusal = linkRefusal({ ...named, onSailing: on ? { id: on.sailingId, name: [on.vessel, on.voyage].filter(Boolean).join(" ") } : null }, service.serviceName, sailing.id, service.mode, service.direction);
       if (refusal) throw APIError.failedPrecondition(refusal);
       shipment = { id: named.id, jobNumber: named.jobNumber };
@@ -137,7 +146,61 @@ class CoLoadingBookingDecisionService {
     await coLoadingSailingService.boxTouched(sailing.id, companyId, [shipment.id]);
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
+    if (booking.shipmentId) await this.writeDeclaredGoods(booking, shipment, actor, notes);
     return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, notes };
+  }
+
+  /**
+   * Accepts a booking whose shipment one of our people put in this box by hand: it takes its room there already, so only the
+   * answer is written, for the agent to read - at any stage, and on a closed service. It could only be refused before, and
+   * the agent read "Refused" of cargo that is in the box.
+   */
+  private async acceptInBox(booking: CoLoadingAgentBookingRecord, shipmentId: string, expected: string, sailing: CoLoadingSailingRecord, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
+    const [named] = await sailings.shipmentsToLink([shipmentId], actor.companyID);
+    if (!named) throw APIError.failedPrecondition(SHIPMENT_DELETED);
+    const shipment = { id: named.id, jobNumber: named.jobNumber };
+    const by = { id: actor.userID, name: await userNameOf(actor.userID) };
+    await db.transaction(async (tx) => {
+      const now = await bookings.hold(tx, booking, expected);
+      if (typeof now === "string") throw this.outcome(now);
+      if (now.sailing.id !== sailing.id || !(await bookings.acceptInBox(tx, now, shipment, by))) throw APIError.aborted(TAKEN_OFF_MEANWHILE);
+    });
+    const notes: string[] = [];
+    await this.writeDeclaredGoods(booking, shipment, actor, notes);
+    return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, notes };
+  }
+
+  /**
+   * The dangerous goods the agent declared on one of our shipments, onto that shipment (lib/coLoadingBooking declaredGoods):
+   * they were kept with the booking only, and the box went on saying "not dangerous". Through the shipment's own rules, once
+   * the booking is accepted: what is not written is said, with the goods, for a person to enter.
+   */
+  private async writeDeclaredGoods(booking: CoLoadingAgentBookingRecord, shipment: { id: string; jobNumber: string }, actor: Actor, notes: string[]): Promise<void> {
+    if (!booking.dangerous) return;
+    const goods = bookingAdr(booking);
+    const job = shipment.jobNumber || "The shipment";
+    try {
+      const own = await shipmentService.getById(shipment.id, actor.companyID);
+      if (!own) throw APIError.notFound("it was not found.");
+      const lines = own.cargoDimensions ?? [];
+      const does = declaredGoods(booking, lines);
+      if (does === "none") return;
+      if (does === "differs") {
+        notes.push(`${job} names ${adrOf(lines).join(", ")}, the agent declared ${goods}: check with the agent which is right, and correct the shipment.`);
+        return;
+      }
+      const [line] = lines;
+      const adr = { adrUn: booking.adrUn, adrClass: booking.adrClass };
+      // With no line to put them on, a new one: its colli are the shipment's, its weight and volume stay the shipment's totals.
+      const blank = { pieces: String(boxFigures({ ...own, cargoDimensions: [], containers: own.containers ?? [] }).colli || booking.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "" };
+      const data = does === "write" ? { dangerous: "Yes", cargoDimensions: [{ ...(line ?? blank), ...adr }] } : { dangerous: "Yes" };
+      await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role, undefined, undefined, does === "write" ? { expectedCargoDimensions: lines } : {});
+      if (does === "mark") notes.push(`${job} is marked as dangerous goods. It has several cargo lines: put ${goods} on the right one.`);
+    } catch (err) {
+      const why = err instanceof APIError ? err.message : "it could not be saved.";
+      notes.push(`${job}: the dangerous goods the agent declared, ${goods}, were not written to it - ${why.replace(/\.$/, "")}. Enter them on the shipment.`);
+      if (!(err instanceof APIError)) log.warn(err, "Co-Loading: an accepted booking's dangerous goods were not written to its shipment", { shipmentId: shipment.id });
+    }
   }
 
   /** Refuses a booking with the reason, kept with the booking: it leaves the box. At any stage, as it frees its room. */

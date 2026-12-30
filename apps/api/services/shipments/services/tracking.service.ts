@@ -564,8 +564,9 @@ class TrackingService {
     const customsKept = event.kind === "customs_released" && (await this.takeCustomsBack(shipment, event, actor));
     await shipmentTrackingEventRepository.softDeleteForCompany(event.id, actor.companyID);
     // Its tick goes with it once no such event is left; one that sets a field is taken back with the field (unticksFromChanges).
-    const ticks = event.effectField ? [] : ticksOfEvent(event.kind, shipment);
-    if (ticks.length > 0 && (await shipmentTrackingEventRepository.ofKinds([shipmentId], actor.companyID, [event.kind])).length === 0) {
+    // One of a single container ticked nothing (ticksOfEvent): it takes no tick back, and keeps none up either.
+    const ticks = event.effectField ? [] : ticksOfEvent(event.kind, shipment, event.containerNumber);
+    if (ticks.length > 0 && !(await shipmentTrackingEventRepository.ofKinds([shipmentId], actor.companyID, [event.kind])).some((e) => !e.containerNumber)) {
       for (const taskKey of ticks) await shipmentTaskRepository.reopen(shipmentId, actor.companyID, taskKey);
     }
     await shipmentAuditRepository.create({

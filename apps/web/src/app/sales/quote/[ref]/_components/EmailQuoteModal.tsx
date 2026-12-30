@@ -9,6 +9,7 @@ import { useCustomerContacts } from "@/hooks/useCustomerContacts";
 import { invalidAddress, usedAddresses, withAddress, type AddressField } from "@/app/sales/_lib/emailAddresses";
 import { useEmailAddresses } from "@/app/sales/_lib/useEmailAddresses";
 import { mailtoLink } from "@/lib/mailto";
+import { offeredUsers } from "@/lib/people";
 import { useToast } from "@/lib/toast";
 import { PLACEHOLDERS, STANDARD_TEMPLATE, asTemplate, filledTemplate, quoteValues } from "@/app/sales/_lib/emailTemplate";
 import { lastTemplateId, rememberTemplateId, useEmailTemplates, type SavedEmailTemplate } from "@/app/sales/_lib/useEmailTemplates";
@@ -334,7 +335,7 @@ export function EmailQuoteModal({
             label="My organization"
             icon={<TeamOutlined />}
             title="The users of the platform in your company"
-            entries={users.filter((u) => u.email.trim()).map((u) => ({ address: u.email, name: u.displayName }))}
+            entries={offeredUsers(users).filter((u) => u.email.trim()).map((u) => ({ address: u.email, name: u.displayName }))}
             empty="No users with an email"
             onAdd={addTo}
           />

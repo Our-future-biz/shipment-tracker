@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), leftBehindOf: vi.fn(async (..._args: unknown[]): Promise<Set<string>> => new Set()), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveAsked: vi.fn(), moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn(), takeBoxFactsBack: vi.fn() }));
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
@@ -469,6 +469,60 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
   });
 });
 
+describe("a shipment marked Short-shipped after its sailing left, and kept on the Master Job", () => {
+  const onIt = (id: string, jobNumber: string, more = {}) => fact(id, jobNumber, { masterJobId: MCZ, ...more });
+  const [a, b] = [onIt(A, "CZLCL00000001"), onIt(B, "CZLCL00000002")];
+  const EDITOR = { userID: "u-user", role: "user" };
+  beforeEach(() => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20", masterJobId: MCZ }));
+    repo.shipmentFacts.mockResolvedValue([a, b]);
+    repo.leftBehindAmong.mockImplementation(async (ids: string[]) => [a, b].filter((s) => ids.includes(s.id)).map((s) => ({ id: s.id, jobNumber: s.jobNumber })));
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: { vessel: "WEEK 51", voyage: "445W", actualDeparture: "2026-11-20" } });
+  });
+
+  it("gives back the vessel, voyage and ATD of the box it did not sail in, and says so", async () => {
+    sailings.setLoadStates.mockImplementation(async () => {
+      expect(masterJobs.takeBoxFactsBack).not.toHaveBeenCalled();
+      return { marked: 1 };
+    });
+    expect(await service.mark(FROM, [A], "short_shipped", false, USER)).toEqual({
+      marked: 1,
+      leftMasterJob: 0,
+      notes: ["CZLCL00000001: taken off it as the box's - Vessel WEEK 51, Voyage 445W and ATD 20.11.2026. It stays on the Master Job."],
+    });
+    expect(masterJobs.takeBoxFactsBack.mock.calls).toEqual([[A, COMPANY, EDITOR]]);
+    expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("does so for one linked again as Short-shipped, and says nothing when it held nothing of the box's", async () => {
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: {} });
+    expect(await service.link(FROM, [A], USER, "Left in Prague", "short_shipped")).toEqual({ linked: 1, notes: [] });
+    expect(masterJobs.takeBoxFactsBack.mock.calls).toEqual([[A, COMPANY, EDITOR]]);
+  });
+
+  it("names one it could not be taken off, and keeps the mark", async () => {
+    masterJobs.takeBoxFactsBack.mockResolvedValueOnce({ why: "it is already invoiced, and its ATA / ATD can't change: credit the invoice first", was: {} }).mockRejectedValueOnce(new Error("down"));
+    const { marked, notes } = await service.mark(FROM, [A, B], "short_shipped", false, USER);
+    expect(marked).toBe(1);
+    expect(notes[0]).toBe("CZLCL00000001: the vessel, voyage, ATD and ATA the box gave were not taken off - it is already invoiced, and its ATA / ATD can't change: credit the invoice first.");
+    expect(notes[1]).toMatch(/^CZLCL00000002: the vessel, voyage, ATD and ATA the box gave were not taken off - /);
+    expect(notes).toHaveLength(2);
+    repo.leftBehindAmong.mockRejectedValue(new Error("down"));
+    expect((await service.mark(FROM, [A], "short_shipped", false, USER)).notes).toEqual([expect.stringMatching(/^CZLCL00000001: .* - it could not be read whether they are left behind/)]);
+  });
+
+  it("asks nothing before the sailing leaves, nor of a shipment on another Master Job", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "closed", masterJobId: MCZ }));
+    await service.mark(FROM, [A], "short_shipped", false, USER);
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20", masterJobId: MCZ }));
+    repo.shipmentFacts.mockResolvedValue([onIt(A, "CZLCL00000001", { masterJobId: "44444444-4444-4444-8444-444444444444" })]);
+    await service.mark(FROM, [A], "short_shipped", false, USER);
+    expect(masterJobs.takeBoxFactsBack).not.toHaveBeenCalled();
+  });
+});
+
 describe("a shipment linked or marked Loaded after its sailing left (S1-07)", () => {
   beforeEach(() => {
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
@@ -594,14 +648,23 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(hub.facts).toHaveBeenCalledWith([A, B]);
     expect(sailings.linkShipments).not.toHaveBeenCalled();
     expect(shipments.update).not.toHaveBeenCalled();
-    // Linked Short-shipped, or to a sailing still to leave (the link keeps no mark then), the warehouse is not asked.
-    hub.facts.mockClear();
+    // Linked Short-shipped, one still in the warehouse is where it is said to be.
     sailings.linkShipments.mockResolvedValue({ linked: 1 });
     await service.link(FROM, [B], USER, "Left in Prague", "short_shipped");
+    // To a sailing still to leave (the link keeps no mark then), the warehouse is not asked.
+    hub.facts.mockClear();
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "open" }));
     await service.link(FROM, [B], USER, undefined, "loaded");
     expect(hub.facts).not.toHaveBeenCalled();
     expect(sailings.linkShipments).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a Short-shipped link to a sailing that has left for a house stuffed in a box at the hub, as it refuses the mark", async () => {
+    repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
+    repo.shipmentsToLink.mockResolvedValue([fact(A, "CZLCL00000001"), fact(B, "CZLCL00000002")]);
+    hub.facts.mockResolvedValue(new Map([[B, { shipmentId: B, ref: "WCZ2026112602", box: { number: "MSCU6119027", stuffed: true }, stillAtHub: true }]]));
+    await expect(service.link(FROM, [A, B], USER, "Left in Prague", "short_shipped")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/CZLCL00000002.*MSCU6119027.*linked/s) });
+    expect(sailings.linkShipments).not.toHaveBeenCalled();
   });
 
   it("refuses Departed when a Master Job's house on no sailing, said to have sailed in this box, is still in the warehouse", async () => {

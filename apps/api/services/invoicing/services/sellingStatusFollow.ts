@@ -109,7 +109,8 @@ export function statusesFollow(
 ): { after: AfterSellingWrite; afterSet: AfterSellingSetWrite; deliver: () => Promise<void> } {
   let owed: string | null = null;
   let moveNow: FollowupActor | null = null;
-  let written: CostChange | null = null;
+  // Every line written with this hook: an agent's booking adds several charges in one go, each told.
+  const written: CostChange[] = [];
   const afterSet: AfterSellingSetWrite = async (tx, writes) => {
     const set = setChangeOf(writes);
     if (!set) return;
@@ -133,12 +134,12 @@ export function statusesFollow(
     owed = invoiceId;
   };
   const after: AfterSellingWrite = async (tx, before, now) => {
-    written = { what: "selling", before: before ? sellingLineText(before) : "", after: now ? sellingLineText(now) : "" };
+    written.push({ what: "selling", before: before ? sellingLineText(before) : "", after: now ? sellingLineText(now) : "" });
     await afterSet(tx, [{ before, now }]);
   };
   // Sent straight away; what a service does not take now is sent again by the followups cron.
   const deliver = async () => {
-    if (written) await tellCostHistory(companyId, shipmentId, [written]);
+    if (written.length > 0) await tellCostHistory(companyId, shipmentId, written);
     if (owed) await deliverInvoiceFollowups(owed);
     if (moveNow) await moveWithoutInvoice(companyId, shipmentId, moveNow);
   };

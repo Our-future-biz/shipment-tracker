@@ -270,14 +270,25 @@ export function boxBooked(
       gross = shortBy;
     }
     // What its invoices come to: the Master Job's (or the houses' own where it has none), and a house's that counts.
-    const booked = amounts([...invoiced, ...onHouses]);
+    let booked = amounts([...invoiced, ...onHouses]);
     // Review 2 money M2 (the owner's answer "Yes, add the tick"): a manager confirmed that every invoice of it is in.
     // While its invoices come to exactly what they came to then, it counts as invoiced in full: nothing of it is
     // accrued here - no shortfall - and its difference from the estimate shows as a difference only. An estimate still
     // typed on its Master Job or a shipment stays on Accounts Payable's Expected list (`onExpected`), and is said so.
     // An invoice added, taken off or changed since lapses it for good: it is judged as above, and said so.
     const tick = ticks.find((t) => t.kind === kind) ?? null;
+    // With no rate to value them it is not known whether the houses' invoices count (`onHouses`): as they did when it was ticked.
+    if (tick && unvalued && housesInvoiced.length > 0 && !sameAmounts(tick.invoiced, booked)) {
+      const withHouses = amounts([...invoiced, ...housesInvoiced]);
+      if (sameAmounts(tick.invoiced, withHouses)) {
+        onHouses = housesInvoiced;
+        booked = withHouses;
+      }
+    }
     const holds = !!tick && !tick.lapsed && booked.length > 0 && sameAmounts(tick.invoiced, booked);
+    // A Master Job that is not read for this box (`leftOut`) - a shipment linked to the sailing and not put on it yet -
+    // says nothing of its invoices: the tick neither counts nor lapses, and counts again once it is read.
+    const lapsed = !!tick && (tick.lapsed || (!holds && !masterJob.leftOut));
     if (holds) {
       state = "invoiced";
       gross = [];
@@ -309,7 +320,7 @@ export function boxBooked(
       unvalued,
       // The houses' lines that count toward its invoices are named there, not again as maybe entered twice.
       alsoOwn: source === "master_job" ? amounts(mine.filter((l) => !onHouses.includes(l))) : [],
-      ...(tick ? { invoicesIn: { byName: tick.byName, at: tick.at, invoiced: byCurrency(tick.invoiced), lapsed: !holds } } : {}),
+      ...(tick ? { invoicesIn: { byName: tick.byName, at: tick.at, invoiced: byCurrency(tick.invoiced), lapsed } } : {}),
     };
   });
 

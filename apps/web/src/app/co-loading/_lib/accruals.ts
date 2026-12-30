@@ -167,13 +167,17 @@ export function invoicesInOffer(cost: JudgedCost): { tick: boolean; undo: boolea
 export const lapsedTickWords = (cost: JudgedCost): string =>
   invoicesInOffer(cost).tick ? "tick it again if they are all in" : (cost.booked ?? []).length === 0 ? "it has no invoice now, so there is nothing to tick until one is in" : "it is invoiced in full now, so it need not be ticked again";
 
+/** A tick that neither holds nor lapsed: the Master Job its invoices are on is not read for this box now, so it shows none (api lib/coLoadingBooked). */
+export const tickWaits = (cost: Pick<JudgedCost, "booked" | "invoicesIn">): boolean => !!cost.invoicesIn && !cost.invoicesIn.lapsed && (cost.booked ?? []).length === 0;
+export const TICK_WAITS_WORDS = "the Master Job is not read for this box now, so it does not count until it is";
+
 /** A ticked cost on the list: "All invoices are in · Jana Nová · 27.11.2026". */
 export const invoicesInTickedWords = (ticked: NonNullable<AccrualCost["invoicesIn"]>): string => `All invoices are in · ${ticked.byName || "a manager"} · ${formatDate(businessDayOf(ticked.at))}`;
 
-/** A row's box costs that carry "All invoices are in" or its Undo, each with what is offered and whether a tick holds (one lapsed shows no tick). */
+/** A row's box costs that carry "All invoices are in" or its Undo, each with what is offered and whether a tick holds (one lapsed, or waiting for its Master Job, shows no tick). */
 export function invoicesInCosts(row: Pick<AccrualRow, "costs">): { cost: AccrualCost; offer: { tick: boolean; undo: boolean }; holds: boolean }[] {
   return (row.costs ?? [])
-    .map((cost) => ({ cost, offer: invoicesInOffer(cost), holds: !!cost.invoicesIn && !cost.invoicesIn.lapsed }))
+    .map((cost) => ({ cost, offer: invoicesInOffer(cost), holds: !!cost.invoicesIn && !cost.invoicesIn.lapsed && !tickWaits(cost) }))
     .filter((c) => c.offer.tick || c.offer.undo);
 }
 
@@ -191,11 +195,12 @@ export const invoicesInDoneWords = (kind: AccrualCost["kind"], confirmed: boolea
 export const invoicesInConfirmWords = (kind: AccrualCost["kind"], sailingName: string): string =>
   `Nothing more of ${BOX_COST_WORDS[kind]} is accrued here for ${sailingName || "this sailing"}. The difference from its estimate stays shown. An estimate of it still on the Master Job or a shipment stays on Accounts Payable's Expected: delete it if no invoice will come.`;
 
-/** A cost's tick as the list's remarks and the CSV say it: holding, or lapsed since its invoices changed. */
+/** A cost's tick as the list's remarks and the CSV say it: holding, lapsed since its invoices changed, or waiting for its Master Job. */
 function invoicesInRemark(cost: AccrualCost): string {
   const ticked = cost.invoicesIn;
   if (!ticked) return "";
   const [label, by, day] = [BOX_COST_WORDS[cost.kind], ticked.byName || "a manager", formatDate(businessDayOf(ticked.at))];
+  if (tickWaits(cost)) return `${by} ticked All invoices are in of ${label} on ${day}: ${TICK_WAITS_WORDS}`;
   return ticked.lapsed ? `The invoices of ${label} changed since ${by} ticked All invoices are in on ${day}: ${lapsedTickWords(cost)}` : `${label}: All invoices in (${by}, ${day})`;
 }
 

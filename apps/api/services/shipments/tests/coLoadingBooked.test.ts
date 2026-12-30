@@ -329,6 +329,27 @@ describe("the shortfall beside the houses' invoices and the rates (Review 2 mone
       expect(kindOf(boxBooked(box(TWO, 2), ONE_IN, [], RATES, lapsed), "ocean")).toMatchObject({ state: "part", toAccrue: [{ currency: "USD", amount: 1850 }], invoicesIn: { lapsed: true } });
     });
 
+    it("neither counts nor lapses while its Master Job is not read for the box - a shipment linked and not on it yet - and counts again after", () => {
+      const ticked = [tick("ocean", [{ currency: "USD", amount: 1850 }])];
+      const leftOut = kindOf(boxBooked(box(TWO, 2), { id: null, lines: [], leftOut: "not_all" }, [], RATES, ticked), "ocean");
+      expect(leftOut).toMatchObject({ state: "not_invoiced", booked: [], invoicesIn: { lapsed: false } });
+      expect(kindOf(boxBooked(box(TWO, 2), ONE_IN, [], RATES, ticked), "ocean")).toMatchObject({ state: "invoiced", invoicesIn: { lapsed: false } });
+      // One that lapsed before stays so.
+      expect(kindOf(boxBooked(box(TWO, 2), { id: null, lines: [], leftOut: "not_all" }, [], RATES, [{ ...ticked[0]!, lapsed: true }]), "ocean").invoicesIn).toMatchObject({ lapsed: true });
+    });
+
+    it("does not lapse for want of a rate: a house's own invoice counts as it did when it was ticked", () => {
+      const lines = mj(line("ocean", 1000, "USD", true), DESTINATION_IN);
+      const own = [line("ocean", 20000, "CZK", true)];
+      const both = [{ currency: "CZK", amount: 20000 }, { currency: "USD", amount: 1000 }];
+      expect(kindOf(boxBooked(box(TWO, 2), lines, own, RATES), "ocean").booked).toEqual(expect.arrayContaining(both));
+      const ticked = [tick("ocean", both)];
+      expect(kindOf(boxBooked(box(TWO, 2), lines, own, RATES, ticked), "ocean")).toMatchObject({ state: "invoiced", invoicesIn: { lapsed: false } });
+      expect(kindOf(boxBooked(boxCostsOf(2, TWO, null, "2026-11-03"), lines, own, null, ticked), "ocean")).toMatchObject({ state: "invoiced", booked: expect.arrayContaining(both), invoicesIn: { lapsed: false } });
+      // Really changed, it lapses with no rate too.
+      expect(kindOf(boxBooked(boxCostsOf(2, TWO, null, "2026-11-03"), lines, [line("ocean", 21000, "CZK", true)], null, ticked), "ocean")).toMatchObject({ invoicesIn: { lapsed: true } });
+    });
+
     it("lapses when an invoice is added, taken off or changed since, and the cost is judged again", () => {
       const ticked = [tick("ocean", [{ currency: "USD", amount: 1850 }])];
       // A second invoice of 500 USD came: 1,350 USD is still short.

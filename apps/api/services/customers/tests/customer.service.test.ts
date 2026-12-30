@@ -39,7 +39,9 @@ const usersList = vi.hoisted(() => vi.fn(async (): Promise<{ users: { id: string
 const departmentList = vi.hoisted(() => vi.fn(async (): Promise<{ departments: { id: string; name: string }[] }> => ({ departments: [] })));
 // What the shipments, quotes and invoicing services count of a customer before it is deleted.
 const uses = vi.hoisted(() => ({
-  shipments: vi.fn(async (): Promise<{ count: number; asParty?: { count: number; roles: string[] } }> => ({ count: 0 })),
+  shipments: vi.fn(async (): Promise<{ count: number; asParty?: { count: number; roles: string[] }; asAgent?: { services: number; bookings: number } }> => ({ count: 0 })),
+  // The accounts of its people in the handling agent's portal
+  agentAccounts: vi.fn(async () => ({ count: 0 })),
   openQuotes: vi.fn(async () => ({ count: 0 })),
   unpaidInvoices: vi.fn(async () => ({ count: 0 })),
   // Accounts Payable: its supplier invoices not paid and not refused
@@ -48,7 +50,7 @@ const uses = vi.hoisted(() => ({
   trucking: vi.fn(async () => ({ openTrips: 0, openLegs: 0, unpaidInvoices: 0, notInvoiced: 0 })),
 }));
 vi.mock("~encore/clients", () => ({
-  auth: { userLookup, usersList, departmentList },
+  auth: { userLookup, usersList, departmentList, _internalAgentAccountCount: uses.agentAccounts },
   shipments: { _internalCustomerShipmentCount: uses.shipments },
   quotes: { _internalCustomerOpenQuoteCount: uses.openQuotes },
   invoicing: { _internalCustomerUnpaidCount: uses.unpaidInvoices, _internalSupplierOpenInvoiceCount: uses.supplierInvoices },
@@ -569,6 +571,21 @@ describe("deleting a customer that shipments or quotes still name", () => {
       code: "failed_precondition",
       message: "Alfa s.r.o. can't be deleted while it is Consignee on 1 shipment: set it Inactive instead, or first name another company as Consignee there",
     });
+    expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
+  });
+
+  it("is refused while it is a handling agent in Co-Loading, whose people sign in for it", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live());
+    uses.shipments.mockResolvedValueOnce({ count: 0, asAgent: { services: 1, bookings: 2 } });
+    uses.agentAccounts.mockResolvedValueOnce({ count: 1 });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message:
+        "Alfa s.r.o. can't be deleted while it has 2 bookings waiting in Co-Loading and 1 agent account that can sign in and is the handling agent of 1 Co-Loading service: set it Inactive instead, or first accept or refuse the bookings and deactivate the account in Settings → Users and name another handling agent there",
+    });
+    expect(uses.agentAccounts).toHaveBeenCalledWith({ customerId: "c1" });
+    uses.agentAccounts.mockRejectedValueOnce(new Error("down"));
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({ code: "unavailable", message: expect.stringContaining("agent accounts") });
     expect(customers.softDeleteWithChildren).not.toHaveBeenCalled();
   });
 

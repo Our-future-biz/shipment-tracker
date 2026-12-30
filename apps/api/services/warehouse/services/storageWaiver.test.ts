@@ -22,7 +22,7 @@ const row = (days: number, events: Parameters<typeof standingStorageWaiver>[0], 
 
 describe("the storage waiver standing on a record", () => {
   it("adds up until a person takes it back, and is of the storage line only", () => {
-    expect(standingStorageWaiver([...waive(480, 10, 4), ...waive(240, 12, 6)])).toEqual({ amountCzk: 720, days: 6, reason: "our own delay", by: "Max", at: day(12) });
+    expect(standingStorageWaiver([...waive(480, 10, 4), ...waive(240, 12, 6)])).toEqual({ amountCzk: 720, days: 6, reason: "our own delay", by: "Max", at: day(12), earlierCzk: 480, firstAt: day(10) });
     expect(standingStorageWaiver([...waive(480, 10, 4), back(11)])).toBeNull();
     expect(standingStorageWaiver(waive(480, 10, undefined, "Charges"))).toBeNull();
     // "0 when nothing was due" gives nothing away.
@@ -79,6 +79,25 @@ describe("waived storage with a line on the job's Selling", () => {
     // The line for what the waiver left bills none of it.
     expect(row(6, waive(480, 10, 4), [line(2, 12)])).toMatchObject({ differsByCzk: null, waived: { onSellingCzk: 0 } });
     expect(row(10, waive(500, 10, 10), [line(10, 12, { unitPrice: 70, amount: 700 })])).toMatchObject({ differsByCzk: null, waived: { onSellingCzk: 0 } });
+  });
+
+  it("says nothing once the line was lowered by what was waived, and what is left while it was lowered by less", () => {
+    const lowered = (unitPrice: number) => row(10, waive(500, 12, 10), [line(10, 9, { unitPrice, amount: 10 * unitPrice })]);
+    expect(lowered(70)).toMatchObject({ waived: { onSellingCzk: 0 } });
+    expect(lowered(100)).toMatchObject({ waived: { onSellingCzk: 300 } });
+    expect(lowered(120)).toMatchObject({ waived: { onSellingCzk: 500 } });
+    // A line in another currency is not set against crowns.
+    expect(row(10, waive(500, 12, 10), [line(10, 9, { unitPrice: 5, amount: 50, currency: "EUR" })])).toMatchObject({ waived: { onSellingCzk: 500 } });
+  });
+
+  it("counts a waiver once where the line was added for what an earlier one left", () => {
+    // 1,200 due: 500 waived, 700 added; then 480 more waived, of which nothing was given back yet.
+    const added = line(10, 11, { unitPrice: 70, amount: 700 });
+    const twice = [...waive(500, 10, 10), ...waive(480, 13, 10)];
+    expect(row(10, twice, [added])).toMatchObject({ waived: { amountCzk: 980, onSellingCzk: 480 } });
+    expect(row(10, twice, [{ ...added, unitPrice: 22, amount: 220 }])).toMatchObject({ waived: { onSellingCzk: 0 } });
+    // The second waiver is of days after the line: it bills none of them.
+    expect(row(14, [...waive(500, 10, 10), ...waive(480, 13, 14)], [added])).toMatchObject({ dismissed: null, differsByCzk: null, waived: { onSellingCzk: 0, leftCzk: 0 } });
   });
 
   it("settles the waived days with the billed ones when the line is ticked at the gate", () => {

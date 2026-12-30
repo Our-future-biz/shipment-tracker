@@ -360,6 +360,11 @@ class AuthService {
     return found?.role === AGENT_ROLE ? (found.agentCustomerId ?? null) : null;
   }
 
+  /** How many accounts that can sign in work for this handling agent, asked before its company is deleted (Customers). */
+  async agentAccountsOf(companyId: string, agentCustomerId: string): Promise<number> {
+    return isUuid(agentCustomerId) ? userRepository.countAgentAccounts(agentCustomerId.toLowerCase(), companyId) : 0;
+  }
+
   async #session(u: UserFields): Promise<SessionUser> {
     return this.#toInfo(u);
   }

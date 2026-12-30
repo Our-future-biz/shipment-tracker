@@ -12,3 +12,13 @@ describe("Save as template", () => {
     expect(source).toMatch(/disabled=\{!templates\.ready\}/);
   });
 });
+
+// The people of a handling agent and the warehouse floor have accounts of the company too: a quote, with its prices,
+// was one click from an agent's address.
+describe("My organization", () => {
+  it("offers our own people only (lib/people offeredUsers)", () => {
+    const source = readFileSync(join(__dirname, "EmailQuoteModal.tsx"), "utf8");
+    expect(source).toMatch(/entries=\{offeredUsers\(users\)\.filter\(/);
+    expect(source).not.toMatch(/entries=\{users\b/);
+  });
+});

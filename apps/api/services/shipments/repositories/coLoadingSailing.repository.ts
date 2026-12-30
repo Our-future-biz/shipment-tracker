@@ -657,6 +657,17 @@ class CoLoadingSailingRepository {
     return row?.sailing ?? null;
   }
 
+  /** Whether the shipment did not go in the box of the sailing it is on: marked Short-shipped there. */
+  async isShortShipped(shipmentId: string, companyId: string): Promise<boolean> {
+    const [row] = await db
+      .select({ loadState: links.loadState })
+      .from(links)
+      .innerJoin(sailings, eq(sailings.id, links.sailingId))
+      .where(and(eq(links.companyId, companyId), eq(links.shipmentId, shipmentId), isNull(links.deletedAt), isNull(sailings.deletedAt)))
+      .limit(1);
+    return row?.loadState === "short_shipped";
+  }
+
   /**
    * The sailings of these services still to come: no departure date yet, or one of `today` or
    * later, and not set to Departed or a later stage by hand. The soonest first, the undated ones last.

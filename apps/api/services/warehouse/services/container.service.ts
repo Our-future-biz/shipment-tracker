@@ -152,6 +152,16 @@ const dayIndex = (d: string) => Math.floor(Date.parse(`${d}T00:00:00Z`) / DAY);
 const todayIso = (now = new Date()) => pragueDate(now);
 const ref = (m: Pick<GateMovementRow, "positionRef" | "gateRef">) => m.positionRef || m.gateRef;
 
+/**
+ * Whether the Master Job's line held this seal before the warehouse sent the same one, so it is the office's own: every
+ * send of it since a seal was last taken off found it there already. One sent before the sends kept what they found is the close's.
+ */
+function sealWasThere(events: readonly GateEvent[], seal: string): boolean {
+  const since = events.slice(events.map((e) => e.kind).lastIndexOf("sealTakenOff") + 1);
+  const sends = since.filter((e) => e.kind === "sealSentBack" && e.label.startsWith(`Seal ${seal} sent `));
+  return sends.length > 0 && sends.every((e) => e.previous === seal);
+}
+
 function needReason(reason: string | undefined, what: string, max = MAX_REASON): string {
   const r = (reason ?? "").trim();
   if (!r) throw APIError.invalidArgument(`A reason is required to ${what}`);
@@ -959,7 +969,7 @@ class ContainerService {
     try {
       const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal: c.seal.trim() });
       const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: c.seal.trim() }, [
-        { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}) },
+        { kind: "sealSentBack", label: `Seal ${c.seal.trim()} sent to master job ${mczNumber}`, at, by, ...(previous && previous !== c.seal.trim() ? { detail: `it held ${previous}` } : {}), ...(previous ? { previous } : {}) },
       ]);
       // The close was voided while its seal was on the way: it comes off again.
       return { notice: row && !row.closedAt ? await this.takeSealOff(id, companyId, userId) : "", reached: true };
@@ -982,8 +992,8 @@ class ContainerService {
   /**
    * The close was voided: the seal it gave its Master Job's container line (and so the houses on it) comes off there, as
    * the user; logged on the container. Shipments takes it off only while the line still holds exactly that seal - one typed
-   * there since stays. Answers a notice when it could not be done, saying what to do. Nothing to take off when no seal was
-   * sent, or the box is closed again by now.
+   * there since stays, and so does one that was there before the warehouse sent the same (sealWasThere). Answers a notice
+   * when it could not be done, saying what to do. Nothing to take off when no seal was sent, or the box is closed again by now.
    */
   private async takeSealOff(id: string, companyId: string, userId: string): Promise<string> {
     const c = await containerRepository.findById(id, companyId);
@@ -991,6 +1001,11 @@ class ContainerService {
     if (!c?.masterJobId || !seal || c.closedAt || containerKind(c.direction) !== "export") return "";
     const by = await userName(userId);
     const at = new Date().toISOString();
+    if (sealWasThere(c.events, seal)) {
+      const event: GateEvent = { kind: "sealTakenOff", label: `Seal ${seal} stays on the master job`, at, by, detail: "it was there before the close, which was voided" };
+      const row = await containerRepository.conditionalUpdate(db, id, companyId, { masterSealSent: "" }, [event], sql`${ct.closedAt} IS NULL`);
+      return row ? "" : await this.sealToMasterJob(id, companyId, userId);
+    }
     try {
       const { mczNumber, previous } = await shipments._internalMasterJobSealBack({ masterJobId: c.masterJobId, containerNumber: c.number, seal, takeOff: true });
       const event: GateEvent =

@@ -165,6 +165,15 @@ class CoLoadingAgentBookingRepository {
     return now.updatedAt.toISOString() === expected ? { sailing, now } : "changed";
   }
 
+  /** What of Co-Loading rests on this handling agent's company: the live services that name it, closed ones too, and its bookings that wait. */
+  async agentUseOf(agentCustomerId: string, companyId: string): Promise<{ services: number; bookings: number }> {
+    const [[named], [waiting]] = await Promise.all([
+      db.select({ n: count() }).from(services).where(and(eq(services.companyId, companyId), eq(services.handlingAgentId, agentCustomerId), isNull(services.deletedAt))),
+      db.select({ n: count() }).from(bookings).where(and(eq(bookings.companyId, companyId), eq(bookings.agentCustomerId, agentCustomerId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt))),
+    ]);
+    return { services: named?.n ?? 0, bookings: waiting?.n ?? 0 };
+  }
+
   /** One booking of the company, whoever its agent: for our own people. */
   async getOfCompany(id: string, companyId: string): Promise<CoLoadingAgentBookingRecord | null> {
     const [row] = await db.select().from(bookings).where(and(eq(bookings.id, id), eq(bookings.companyId, companyId), isNull(bookings.deletedAt))).limit(1);
@@ -186,6 +195,23 @@ class CoLoadingAgentBookingRepository {
     if (!link) return false;
     await endLeftBehind(tx, companyId, [shipment.id], { sailingId: sailing.id, masterJobId: sailing.masterJobId });
     await this.decide(tx, now, "accepted", reason, by, shipment);
+    return true;
+  }
+
+  /**
+   * Accepts a held booking whose shipment is in this box already, linked by one of our people: only the answer is written.
+   * False when it is not on the sailing any more: the caller undoes the transaction. A link and a removal take the
+   * sailing's lock too, so what is read here stays true.
+   */
+  async acceptInBox(tx: Tx, held: { sailing: CoLoadingSailingRecord; now: CoLoadingAgentBookingRecord }, shipment: { id: string; jobNumber: string }, by: By): Promise<boolean> {
+    const { sailing, now } = held;
+    const [on] = await tx
+      .select({ id: links.id })
+      .from(links)
+      .where(and(eq(links.companyId, now.companyId), eq(links.sailingId, sailing.id), eq(links.shipmentId, shipment.id), isNull(links.deletedAt)))
+      .limit(1);
+    if (!on) return false;
+    await this.decide(tx, now, "accepted", "", by, shipment);
     return true;
   }
 

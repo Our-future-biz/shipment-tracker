@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { AgentBookingInput, BoxWaitingBooking } from "../interfaces/interfaces";
 import { boxFigures, boxFillOf, boxUtilization } from "../lib/boxUtilization";
-import { bookingClosed, bookingWords, checkBooking, notCountedWhy, acceptRefusal, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { bookingClosed, bookingWords, checkBooking, declaredGoods, notCountedWhy, acceptRefusal, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { sailingRemovalRefusal } from "../lib/coLoadingSailing";
 import { containerCapacity } from "../../../lib/containerCapacity";
 
@@ -71,7 +71,19 @@ describe("a handling agent's booking", () => {
     expect(bookingWords("made", "routed", { shipper: "Tools", colli: 4, weightKg: 1200, volumeCbm: 5.5 })).toBe("Agent booking made: routed, Tools, 4 colli, 1,200 kg, 5.5 cbm");
     const empty = { linkedShipments: 0, costedContainers: [] };
     expect(sailingRemovalRefusal({ ...empty, waitingBookings: 0 }, true)).toBeNull();
-    expect(sailingRemovalRefusal({ ...empty, waitingBookings: 2 }, true)).toEqual({ refused: "This sailing has 2 bookings of its handling agent waiting: they have to be withdrawn first." });
+    expect(sailingRemovalRefusal({ ...empty, waitingBookings: 2 }, true)).toEqual({ refused: "This sailing has 2 bookings of its handling agent waiting: accept or refuse them first." });
+    expect(sailingRemovalRefusal({ ...empty, waitingBookings: 1 }, true)).toEqual({ refused: "This sailing has 1 booking of its handling agent waiting: accept or refuse it first." });
+  });
+
+  it("puts the dangerous goods its agent declared on our shipment where it is known which line they are, and never over others", () => {
+    const b = { dangerous: true, adrUn: "1263", adrClass: "3" };
+    const line = (adrUn = "", adrClass = "") => ({ adrUn, adrClass });
+    expect(declaredGoods({ ...b, dangerous: false }, [])).toBe("none");
+    // The same named already, however it was typed there; a line that names the UN alone is no other goods.
+    for (const same of [line("1263", "3"), line("UN 1263", "3"), line("un1263")]) expect(declaredGoods(b, [line(), same])).toBe("none");
+    expect([declaredGoods(b, []), declaredGoods(b, [line()])]).toEqual(["write", "write"]);
+    expect(declaredGoods(b, [line(), line()])).toBe("mark");
+    for (const other of [line("1950", "2"), line("1263", "8"), line("", "3")]) expect(declaredGoods(b, [line(), other])).toBe("differs");
   });
 });
 
