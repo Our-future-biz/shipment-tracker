@@ -43,19 +43,23 @@ export const ADDRESS_TYPES = ["Registered", "Billing", "Paperwork", "Pickup", "D
 
 export const NOTE_TYPES = ["Note", "Email", "Call", "Follow-up", "Visit"] as const satisfies readonly interfaces.NoteType[];
 
-// What a company is to us; one company can have several roles. A haulier is a trucking subcontractor, a rail
+// What a company is to us; one company can have several roles. A customer is shown as "Direct Account" (owner's
+// request, 30 Dec 2026). A haulier is a trucking subcontractor, a rail
 // operator a supplier whose rail tariffs are kept under Tariffs, a first / last mile haulier a supplier that trucks
 // containers between a port or terminal and the customer, a shipping line a supplier of ocean freight, a co-loader a
-// consolidator we hand LCL (groupage) cargo to.
-const CUSTOMER_ROLES = ["customer", "haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader"] as const satisfies readonly interfaces.CustomerRole[];
+// consolidator we hand LCL (groupage) cargo to, an agent a forwarder abroad we work with, a handling agent one a
+// Co-Loading service can name.
+export const CUSTOMER_ROLES = ["customer", "haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader", "agent", "handling_agent"] as const satisfies readonly interfaces.CustomerRole[];
 
 export const CUSTOMER_ROLE_LABELS: Record<interfaces.CustomerRole, string> = {
-  customer: "Customer",
+  customer: "Direct Account",
   haulier: "Haulier",
   rail_operator: "Rail operator",
   first_last_mile_haulier: "First / last mile haulier",
   shipping_line: "Shipping line",
   co_loader: "Co-loader",
+  agent: "Agent",
+  handling_agent: "Handling agent",
 };
 
 const CUSTOMER_ROLE_OPTIONS = CUSTOMER_ROLES.map((role) => ({ value: role, label: CUSTOMER_ROLE_LABELS[role] }));

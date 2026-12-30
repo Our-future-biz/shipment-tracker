@@ -119,5 +119,7 @@ describe("isSupplier", () => {
     expect(isSupplier(["haulier"])).toBe(true);
     expect(isSupplier(["customer", "co_loader"])).toBe(true);
     expect(isSupplier(["rail_operator", "first_last_mile_haulier", "shipping_line"])).toBe(true);
+    expect(isSupplier(["agent"])).toBe(true);
+    expect(isSupplier(["handling_agent"])).toBe(true);
   });
 });

@@ -10,7 +10,8 @@ import { SupplierRatingStars } from "../_components/SupplierRatingStars";
 import { SUPPLIER_STATUSES, shownStatus } from "@/lib/supplierStatus";
 import { SalesOwnerText } from "../_components/SalesOwnerText";
 import { UserNameText } from "../_components/UserNameText";
-import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
+import { matchesGridFilters } from "@/components/gridFilters";
+import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_ROLES, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
 import { hasSupplierRole, type ListView } from "./customerListViews";
 import { marginText, moneyText, rowMargin, type CustomerListRow, type RowMoney } from "./customerListMoney";
 import { fmtMoney } from "./customerMoney";
@@ -306,6 +307,23 @@ export function normalizeCustomerColumns(keys: readonly string[]): string[] {
 /** The text of a customer's cell in a column, for the filters (and, through `text`, the CSV export). */
 export const customerCellText = (customer: CustomerListRow, key: string): string =>
   CUSTOMER_COLUMN_MAP.get(key)?.text(customer) ?? "";
+
+// The role a Roles filter names; "Customer" is what Direct Account was called until 30 Dec 2026, in filters kept from then.
+const roleNamed = (value: string): CustomerListRow["roles"][number] | undefined => {
+  const name = value.trim().toLowerCase();
+  if (name === "customer") return "customer";
+  return CUSTOMER_ROLES.find((role) => CUSTOMER_ROLE_LABELS[role].toLowerCase() === name);
+};
+
+/**
+ * Whether a company passes the column filters. A Roles filter that names a role finds the companies with that very
+ * role: "Agent" is not every "Handling agent", nor "Haulier" every "First / last mile haulier".
+ */
+export const matchesCustomerFilters = (customer: CustomerListRow, filters: readonly { key: string; value: string }[]): boolean =>
+  filters.every((f) => {
+    const role = f.key === "roles" ? roleNamed(f.value) : undefined;
+    return role ? customer.roles.includes(role) : matchesGridFilters(customer, [f], customerCellText);
+  });
 
 /**
  * A CSV file of these customers in the columns shown, in their order: the headings, then a line per

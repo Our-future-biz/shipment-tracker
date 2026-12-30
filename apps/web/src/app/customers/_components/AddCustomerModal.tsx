@@ -96,8 +96,8 @@ export function AddCustomerModal({
   const [manualForm] = Form.useForm<ManualCustomerValues>();
   const [contactForm] = Form.useForm<ContactValues>();
   const [country, setCountry] = useState(REGISTRY_COUNTRY);
-  // A company is a customer, a supplier (a haulier we subcontract trucking to, a rail operator, a first / last mile
-  // haulier, a shipping line), or several of these.
+  // A company is a customer ("Direct Account"), a supplier (a haulier we subcontract trucking to, a rail operator, a
+  // first / last mile haulier, a shipping line, a co-loader, an agent, a handling agent), or several of these.
   const [roles, setRoles] = useState<interfaces.CustomerRole[]>(defaultRoles);
   // The Sales owner picked (a user's id, null for nobody); undefined while untouched, when the server
   // gives the creator by the same rule the field starts with (mock council R12).
@@ -361,7 +361,7 @@ export function AddCustomerModal({
         {canGiveRoles && (
           <Form.Item
             label="Roles"
-            extra={`A haulier is a company we subcontract trucking to. A rail operator, a first / last mile haulier (container trucking to and from ports and terminals) and a shipping line are suppliers whose tariffs are kept under Tariffs. A co-loader is a consolidator we hand LCL (groupage) cargo to. A company can have several roles.`}
+            extra={`A haulier is a company we subcontract trucking to. A rail operator, a first / last mile haulier (container trucking to and from ports and terminals) and a shipping line are suppliers whose tariffs are kept under Tariffs. A co-loader is a consolidator we hand LCL (groupage) cargo to. An agent is a forwarder abroad we work with. A handling agent can be chosen as the handling agent of a Co-Loading service. A company can have several roles.`}
             validateStatus={roles.length === 0 ? "error" : undefined}
             help={roles.length === 0 ? "Choose at least one role" : undefined}
             className="!mb-3"

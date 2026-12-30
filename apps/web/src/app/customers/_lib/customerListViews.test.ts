@@ -22,6 +22,7 @@ describe("the view of the list", () => {
     // With a view named, ?role= is the All view's own filter, not a supplier type.
     expect(supplierTypesFrom(params("kind=all&role=haulier"))).toEqual([]);
     expect(supplierTypesFrom(params("kind=suppliers&types=shipping_line,customer,haulier"))).toEqual(["haulier", "shipping_line"]);
+    expect(supplierTypesFrom(params("kind=suppliers&types=handling_agent,agent"))).toEqual(["agent", "handling_agent"]);
   });
 });
 

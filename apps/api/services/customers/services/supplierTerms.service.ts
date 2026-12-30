@@ -235,7 +235,7 @@ class SupplierTermsService {
     const copyRead = unlocked.roles.includes("haulier") && unsetHere(unlocked);
     const readCopy = copyRead ? await truckingTermsOf(customerId) : null;
     const row = await customerRepository.updateLocked(customerId, companyId, async (customer) => {
-      if (!isSupplier(customer.roles)) throw APIError.invalidArgument("Only a supplier has supplier terms: give the company a role other than Customer first");
+      if (!isSupplier(customer.roles)) throw APIError.invalidArgument("Only a supplier has supplier terms: give the company a role other than Direct Account first");
       // Checked under the lock: the editor started from the company as it is stored now (the stamp every edit of it moves; the totals of its shipments, written as they are saved, do not).
       if (readAt !== null && customer.updatedAt.getTime() !== readAt) throw APIError.aborted(TERMS_CONFLICT);
       const haulier = customer.roles.includes("haulier");

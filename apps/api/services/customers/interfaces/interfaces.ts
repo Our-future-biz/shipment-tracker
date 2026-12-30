@@ -52,14 +52,15 @@ export type InvoiceStatus = "Open" | "Overdue" | "Paid" | "Credited" | "Cancelle
 /** Where an entry of the customer's invoice list came from: typed in here, or posted by Invoicing (an issued invoice or credit note). */
 export type InvoiceSource = "typed" | "invoicing";
 /**
- * What a company is to us. A customer buys our services; a haulier is a trucking subcontractor; a rail operator sells us rail
+ * What a company is to us. A customer (shown as "Direct Account") buys our services; a haulier is a trucking subcontractor; a rail operator sells us rail
  * transport, its tariffs kept under Tariffs; a first / last mile haulier trucks containers between a port or terminal and the
  * customer (pre- and on-carriage); a shipping line sells us ocean freight, its tariffs kept under Tariffs; a co-loader is a
- * consolidator we hand LCL (groupage) cargo to. One company can have several roles.
+ * consolidator we hand LCL (groupage) cargo to; an agent is a forwarder abroad we work with; a handling agent is one a
+ * Co-Loading service can name (owner's request, 30 Dec 2026). One company can have several roles.
  */
-export type CustomerRole = "customer" | "haulier" | "rail_operator" | "first_last_mile_haulier" | "shipping_line" | "co_loader";
+export type CustomerRole = "customer" | "haulier" | "rail_operator" | "first_last_mile_haulier" | "shipping_line" | "co_loader" | "agent" | "handling_agent";
 /** The roles that make a company a supplier: every role but customer. */
-export const SUPPLIER_ROLES: readonly CustomerRole[] = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader"];
+export const SUPPLIER_ROLES: readonly CustomerRole[] = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader", "agent", "handling_agent"];
 /** Which companies a list holds: those with the customer role, or those with any supplier role. A company that is both is in each. */
 export type CustomerListKind = "customers" | "suppliers";
 /** The list's Sales Owner filter: the signed-in user's companies, or those with no Sales Owner. */

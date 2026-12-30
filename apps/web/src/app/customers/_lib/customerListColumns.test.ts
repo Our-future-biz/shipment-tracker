@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CustomerItem } from "@/hooks/useCustomers";
-import { NAME_COLUMN_KEY, customerCsvRows } from "./customerListColumns";
+import { NAME_COLUMN_KEY, customerCellText, customerCsvRows, matchesCustomerFilters } from "./customerListColumns";
 
 // Only the fields the columns below read.
 const customer = (fields: Partial<CustomerItem>) =>
@@ -34,5 +34,26 @@ describe("customerCsvRows", () => {
       ["Company", "City"],
       ["Acme", "Brno"],
     ]);
+  });
+});
+
+describe("the Roles column", () => {
+  it("names a customer Direct Account, and an agent and a handling agent", () => {
+    expect(customerCellText(customer({ roles: ["customer", "agent", "handling_agent"] }), "roles")).toBe("Direct Account, Agent, Handling agent");
+  });
+
+  const finds = (value: string, roles: CustomerItem["roles"]) => matchesCustomerFilters(customer({ roles, city: "Praha" }), [{ key: "roles", value }]);
+
+  it("is filtered by the very role picked, not by one whose name holds it", () => {
+    expect([finds("Agent", ["agent"]), finds("Agent", ["handling_agent"]), finds("Handling agent", ["handling_agent"])]).toEqual([true, false, true]);
+    expect([finds("Haulier", ["haulier"]), finds("Haulier", ["first_last_mile_haulier"]), finds("Agent", ["customer", "agent"])]).toEqual([true, false, true]);
+    // Part of a name, from an older address, still finds every role that holds it; other columns are filtered as before.
+    expect([finds("mile", ["first_last_mile_haulier"]), finds("mile", ["agent"])]).toEqual([true, false]);
+    expect(matchesCustomerFilters(customer({ roles: ["agent"], city: "Praha 6" }), [{ key: "roles", value: "Agent" }, { key: "city", value: "praha" }])).toBe(true);
+    expect(matchesCustomerFilters(customer({ roles: ["agent"], city: "Brno" }), [{ key: "roles", value: "Agent" }, { key: "city", value: "praha" }])).toBe(false);
+  });
+
+  it("still finds the direct accounts with a filter kept under the role's old name, Customer", () => {
+    expect([finds("Customer", ["customer"]), finds("Customer", ["haulier"]), finds("Direct Account", ["customer"]), finds("Direct Account", ["agent"])]).toEqual([true, false, true, false]);
   });
 });

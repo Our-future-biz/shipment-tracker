@@ -183,11 +183,11 @@ export const warehouseDatesRefusal = (existing: WarehouseDates, data: Record<str
 
 /**
  * Why a person may not make this company the shipment's Customer, or null when they may: the Customer is a
- * company with the Customer role (K13), so a supplier is not made one by a pick. A shipment created from a
+ * company with the customer role, shown as "Direct Account" (K13), so a supplier is not made one by a pick. A shipment created from a
  * quote takes the quote's customer, which a manager may have approved as a supplier (Sales → Managers → Company approval).
  */
 export function customerRoleRefusal(company: { companyName: string; roles: readonly string[] }): string | null {
-  return company.roles.includes("customer") ? null : `Not a customer: ${company.companyName} has no Customer role in the Customer Database`;
+  return company.roles.includes("customer") ? null : `Not a customer: ${company.companyName} has no Direct Account role in the Customer Database`;
 }
 
 /** Whether this user-level person may change the details: they are named, or nobody is. */

@@ -193,7 +193,7 @@ export const coLoadingServiceInlandWeight = api(
   },
 );
 
-// A manager names the service's handling agent (a company of the Customer Database), or takes it off (null).
+// A manager names the service's handling agent (a company with the Handling agent role in the Customer Database), or takes it off (null).
 export const coLoadingServiceHandlingAgent = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/handling-agent" },
   async ({ id, handlingAgentId, expected }: { id: string; handlingAgentId: (string & MaxLen<36>) | null; expected?: (string & MaxLen<36>) | null }): Promise<{ service: CoLoadingServiceItem }> => {

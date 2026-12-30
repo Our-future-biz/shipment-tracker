@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn(), _internalCompaniesWithRole: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ customers }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
@@ -418,14 +418,17 @@ describe("a service's handling agent", () => {
   const AGENT = "aaaaaaaa-2222-4222-8222-222222222222";
   const OLD = "bbbbbbbb-3333-4333-8333-333333333333";
   const refs = (...found: [string, string][]) => customers._internalCustomerRefs.mockResolvedValue({ customers: found.map(([id, companyName]) => ({ id, companyName, label: "agent" })), contacts: [] });
+  const handling = (...found: [string, string][]) => customers._internalCompaniesWithRole.mockResolvedValue({ companies: found.map(([id, approvalStatus]) => ({ id, approvalStatus })) });
   beforeEach(() => {
+    handling([AGENT, ""]);
     repo.setHandlingAgent.mockImplementation(async (_id: string, _company: string, handlingAgentId: string | null) => row({ handlingAgentId }));
     refs([AGENT, "Shanghai Agency"], [OLD, "Old Agency"]);
   });
 
-  it("is a company of the Customer Database, kept with what the dialog showed and by whom", async () => {
+  it("is a company with the Handling agent role, kept with what the dialog showed and by whom", async () => {
     repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
     expect((await service.setHandlingAgent(SERVICE, AGENT.toUpperCase(), COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
+    expect(customers._internalCompaniesWithRole).toHaveBeenCalledWith({ role: "handling_agent", ids: [AGENT] });
     expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA);
     const nameOf = repo.setHandlingAgent.mock.calls[0]![3] as (id: string | null) => string;
     expect([nameOf(OLD), nameOf(AGENT), nameOf(null), nameOf("gone")]).toEqual(["Old Agency", "Shanghai Agency", "", "a company no longer in the Customer Database"]);
@@ -435,6 +438,23 @@ describe("a service's handling agent", () => {
     refs();
     for (const id of [AGENT, "", "not-an-id"]) await expect(service.setHandlingAgent(SERVICE, id, COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
     expect(repo.setHandlingAgent).not.toHaveBeenCalled();
+  });
+
+  it("is refused without the Handling agent role, or while the company waits for a manager's approval", async () => {
+    for (const found of [[], [[AGENT, "pending"]], [[AGENT, "declined"]]] as [string, string][][]) {
+      handling(...found);
+      await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("Handling agent role") });
+    }
+    customers._internalCompaniesWithRole.mockRejectedValue(new Error("down"));
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY)).rejects.toMatchObject({ code: "unavailable" });
+    expect(repo.setHandlingAgent).not.toHaveBeenCalled();
+  });
+
+  it("stays when the company no longer has the role: saving the same one again is let through, and it can be taken off", async () => {
+    handling();
+    repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
+    expect((await service.setHandlingAgent(SERVICE, OLD, COMPANY, OLD)).handlingAgentId).toBe(OLD);
+    expect((await service.setHandlingAgent(SERVICE, null, COMPANY, OLD)).handlingAgentId).toBeNull();
   });
 
   it("is not named while the Customer Database cannot be read, but can be taken off", async () => {

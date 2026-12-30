@@ -39,7 +39,8 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   handlingAgentId: r.handlingAgentId,
 });
 
-const AGENT_NOT_FOUND = "The handling agent must be a company of the Customer Database";
+const AGENT_NOT_FOUND = "The handling agent must be a company of the Customer Database with the Handling agent role";
+const DATABASE_NOT_READ = "The Customer Database could not be read just now - try again in a moment";
 
 /** What a save writes, or its refusal in words when somebody changed `what` since the dialog showed it (lib/coLoadingMeanwhile). */
 const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => {
@@ -172,19 +173,32 @@ class CoLoadingServiceService {
   }
 
   /**
-   * Names the service's handling agent, a company of the Customer Database, or takes it off (null). Not while the
-   * service is closed. `expected`: the one the dialog showed.
+   * Names the service's handling agent, a company with the Handling agent role in the Customer Database, or takes it
+   * off (null). Not while the service is closed. `expected`: the one the dialog showed. A company that loses the role
+   * stays the agent of the services that name it already, until another is named.
    */
   async setHandlingAgent(id: string, handlingAgentId: string | null, companyId: string, expected?: string | null, userId?: string): Promise<CoLoadingServiceItem> {
     if (handlingAgentId !== null && !isUuid(handlingAgentId)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const service = await this.requireOpen(id, companyId);
     const wanted = handlingAgentId?.toLowerCase() ?? null;
     const names = await this.companyNames([wanted, service.handlingAgentId], wanted !== null);
+    if (wanted !== null && wanted !== service.handlingAgentId && !(await this.isHandlingAgent(wanted))) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     if (wanted !== null && !names.has(wanted)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const nameOf = (customerId: string | null) => (customerId === null ? "" : (names.get(customerId) ?? "a company no longer in the Customer Database"));
     const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
+  }
+
+  /** Whether the company has the Handling agent role: not one still waiting for a manager's approval, nor one declined. */
+  private async isHandlingAgent(customerId: string): Promise<boolean> {
+    try {
+      const { companies } = await customers._internalCompaniesWithRole({ role: "handling_agent", ids: [customerId] });
+      return companies.some((c) => c.id === customerId && c.approvalStatus === "");
+    } catch (err) {
+      log.warn(err, "Co-Loading: the handling agent's role could not be read");
+      throw APIError.unavailable(DATABASE_NOT_READ);
+    }
   }
 
   /** What these companies of the Customer Database are called, by id. Unread, `needed` ones refuse the save; else they only stay unnamed in the history. */
@@ -196,7 +210,7 @@ class CoLoadingServiceService {
       return new Map(found.map((c) => [c.id, c.companyName]));
     } catch (err) {
       log.warn(err, "Co-Loading: the handling agent's company could not be read");
-      if (needed) throw APIError.unavailable("The Customer Database could not be read just now - try again in a moment");
+      if (needed) throw APIError.unavailable(DATABASE_NOT_READ);
       return new Map();
     }
   }

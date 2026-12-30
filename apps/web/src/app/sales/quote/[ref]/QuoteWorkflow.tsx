@@ -2890,7 +2890,7 @@ function CustomerSelect({
   const answered = searching && search === wanted && !isFetching;
   const found = answered ? customers.slice(0, CUSTOMER_LIMIT) : [];
 
-  let emptyText = "No customers match (a supplier shows here once it has the Customer role)";
+  let emptyText = "No customers match (a supplier shows here once it has the Direct Account role)";
   if (wanted.length < MIN_CUSTOMER_SEARCH) emptyText = `Type at least ${MIN_CUSTOMER_SEARCH} letters to search the Customer Database`;
   else if (!answered) emptyText = "Searching…";
   else if (isError) emptyText = "The Customer Database could not be searched";

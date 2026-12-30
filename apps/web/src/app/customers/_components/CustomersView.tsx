@@ -55,8 +55,8 @@ import {
   DEFAULT_VIEW_COLUMNS,
   NAME_COLUMN_KEY,
   SORT_KEYS,
-  customerCellText,
   customerCsvRows,
+  matchesCustomerFilters,
   normalizeCustomerColumns,
   type SortKey,
 } from "../_lib/customerListColumns";
@@ -65,7 +65,7 @@ import { RegistrationLinkModal } from "./RegistrationLinkModal";
 import { AlsoChip } from "./AlsoChip";
 import { CustomerColumnPicker, type ColumnTemplate } from "./CustomerColumnPicker";
 import { CustomerFiltersPopover, type FilterTemplate, type StoredFilter } from "./CustomerFiltersPopover";
-import { TOOLBAR_BUTTON_CLASS, matchesGridFilters, storedGridFilters, withFilterId, type GridFilter } from "@/components/gridFilters";
+import { TOOLBAR_BUTTON_CLASS, storedGridFilters, withFilterId, type GridFilter } from "@/components/gridFilters";
 import { filtersFromSearchParams, writeFiltersToSearchParams } from "../_lib/customerListFilters";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { canDeleteCustomerRecords } from "../_lib/customerPermissions";
@@ -299,7 +299,7 @@ export function CustomersView() {
     if (isError) return [];
     // The column filters narrow what the server returned.
     const all = withMoney(customers);
-    const kept = activeFilters.length ? all.filter((c) => matchesGridFilters(c, activeFilters, customerCellText)) : all;
+    const kept = activeFilters.length ? all.filter((c) => matchesCustomerFilters(c, activeFilters)) : all;
     if (!sortKey) return kept;
     const direction = sortDirection === "ascend" ? 1 : -1;
     // Equal ones by name, whichever way the column is sorted.
@@ -510,7 +510,7 @@ export function CustomersView() {
         </Link>
         {/* A company that is both: said in the view that shows only one side of it. */}
         {view === "customers" && hasSupplierRole(record.roles) && <AlsoChip>also supplier</AlsoChip>}
-        {view === "suppliers" && record.roles.includes("customer") && <AlsoChip>also customer</AlsoChip>}
+        {view === "suppliers" && record.roles.includes("customer") && <AlsoChip>also direct account</AlsoChip>}
       </div>
     ),
   };

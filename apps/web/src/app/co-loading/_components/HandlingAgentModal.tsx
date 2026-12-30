@@ -18,7 +18,7 @@ interface HandlingAgentModalProps {
   service: { id: string; name: string; direction: string; handlingAgentId: string | null };
 }
 
-// The handling agent a service is worked with at its other end, a company of the Customer Database: the agent
+// The handling agent a service is worked with at its other end, a company with the Handling agent role in the Customer Database: the agent
 // portal is given to that company's accounts. Set by managers.
 export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModalProps) {
   const save = useCoLoadingHandlingAgent(service.id);
@@ -61,9 +61,9 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
         <label htmlFor="co-loading-handling-agent" className={LABEL_TEXT}>
           Agent at the {agentEnd(service.direction)}
         </label>
-        <AgentCompanySelect id="co-loading-handling-agent" clearable value={agent ?? undefined} onChange={(customerId) => edited.set({ agent: customerId ?? null })} />
+        <AgentCompanySelect id="co-loading-handling-agent" handlingAgents clearable value={agent ?? undefined} onChange={(customerId) => edited.set({ agent: customerId ?? null })} />
         <ChangedMeanwhile now={edited.changed.map(() => `Handling agent is now ${shown === null ? "none" : (stored?.companyName ?? "another company")}`)} />
-        <p className={`${HINT} m-0`}>A company of the Customer Database. Leave it empty when the service has no handling agent.</p>
+        <p className={`${HINT} m-0`}>A company with the Handling agent role in the Customer Database. Leave it empty when the service has no handling agent.</p>
       </div>
     </AppModal>
   );

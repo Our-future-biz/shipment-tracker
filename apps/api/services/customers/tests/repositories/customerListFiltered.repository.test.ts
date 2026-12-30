@@ -83,7 +83,7 @@ describe("listFiltered by kind", () => {
     await customerRepository.listFiltered(COMPANY, { kind: "suppliers" });
     const { sql, params } = lastWhere();
     expect(sql).toBe('("customer"."company_id" = $1 and "customer"."deleted_at" is null and "customer"."roles" && $2)');
-    expect(params).toEqual([COMPANY, '{"haulier","rail_operator","first_last_mile_haulier","shipping_line","co_loader"}']);
+    expect(params).toEqual([COMPANY, '{"haulier","rail_operator","first_last_mile_haulier","shipping_line","co_loader","agent","handling_agent"}']);
   });
 
   it("narrows the suppliers to one type when a role is asked for too", async () => {

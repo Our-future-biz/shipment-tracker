@@ -204,6 +204,16 @@ describe("roles", () => {
     expect(repository.createWithContact).not.toHaveBeenCalled();
   });
 
+  it("make a saved company an agent or a handling agent, or take it back, for a manager or an admin only", async () => {
+    lockedOn({ roles: ["customer"] });
+    await customerService.update("customer-1", COMPANY, "manager", { roles: ["customer", "agent", "handling_agent"] });
+    expect(written).toEqual({ roles: ["customer", "agent", "handling_agent"] });
+    lockedOn({ roles: ["agent", "handling_agent"] });
+    await customerService.update("customer-1", COMPANY, "admin", { roles: ["agent"] });
+    expect(written).toEqual({ roles: ["agent"] });
+    await expect(customerService.update("customer-1", COMPANY, "user", { roles: ["agent", "handling_agent"] })).rejects.toMatchObject({ code: "permission_denied" });
+  });
+
   it("are changed only by a manager (a haulier role reaches Trucking and its payables)", async () => {
     await expect(customerService.update("customer-1", COMPANY, "user", { roles: ["haulier"] })).rejects.toMatchObject({ code: "permission_denied" });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
@@ -219,6 +229,10 @@ describe("roles", () => {
     expect(() => assertMayGiveRoles("user", ["shipping_line"])).toThrow(expect.objectContaining({ code: "permission_denied" }));
     expect(() => assertMayGiveRoles("user", ["co_loader"])).toThrow(expect.objectContaining({ code: "permission_denied" }));
     expect(() => assertMayGiveRoles("manager", ["customer", "co_loader"])).not.toThrow();
+    for (const role of ["agent", "handling_agent"] as const) {
+      expect(() => assertMayGiveRoles("user", ["customer", role])).toThrow(expect.objectContaining({ code: "permission_denied" }));
+      for (const manages of ["manager", "admin", "superadmin"]) expect(() => assertMayGiveRoles(manages, [role])).not.toThrow();
+    }
     expect(() => assertMayGiveRoles("user", ["haulier"])).toThrow(expect.objectContaining({ code: "permission_denied" }));
   });
 
@@ -258,7 +272,7 @@ describe("roles", () => {
 
   it("from a quote are suppliers only: a customer (the quote customer picker's) is refused, whoever asks, before anything is written", async () => {
     expect(() => assertMayGiveRoles("user", ["customer", "haulier"], true)).toThrow(
-      expect.objectContaining({ code: "invalid_argument", message: "A supplier added from a quote can't be a customer too: add the customer in the Customer Database" }),
+      expect.objectContaining({ code: "invalid_argument", message: "A supplier added from a quote can't be a Direct Account too: add that company in the Customer Database" }),
     );
     expect(() => assertMayGiveRoles("manager", ["haulier", "customer"], true)).toThrow(expect.objectContaining({ code: "invalid_argument" }));
     const manual = { country: "DE", companyName: "Hapag-Lloyd AG", street: "Ballindamm 25", city: "Hamburg", postalCode: "20095", contact: CONTACT, roles: ["customer" as const, "haulier" as const] };

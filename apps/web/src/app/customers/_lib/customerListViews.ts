@@ -10,7 +10,7 @@ import { SUPPLIER_IN_USE, SUPPLIER_NOT_IN_USE } from "@/lib/supplierStatus";
 export const LIST_VIEWS = ["customers", "suppliers", "all"] as const;
 export type ListView = (typeof LIST_VIEWS)[number];
 
-export const SUPPLIER_ROLES = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader"] as const satisfies readonly interfaces.CustomerRole[];
+export const SUPPLIER_ROLES = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader", "agent", "handling_agent"] as const satisfies readonly interfaces.CustomerRole[];
 
 /** Whether a company is a supplier: it has a role other than customer (it may be a customer too). */
 export const hasSupplierRole = (roles: readonly interfaces.CustomerRole[]): boolean =>

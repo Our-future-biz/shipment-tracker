@@ -136,18 +136,18 @@ const requireRoles = (roles: CustomerRole[]): CustomerRole[] => {
 
 /**
  * A new company with a supplier role (any role but Customer: haulier, rail operator, first / last mile haulier,
- * shipping line) is a manager's decision, as changing the roles later is.
+ * shipping line, co-loader, agent, handling agent) is a manager's decision, as changing the roles later is.
  */
 export function assertMayGiveRoles(actorRole: string, roles: CustomerRole[] | undefined, forApproval = false): void {
   if (forApproval) {
     if (!roles || !isSupplier(roles)) throw APIError.invalidArgument("A new supplier needs a supplier role");
     // Added from a quote it is a supplier only: a customer (one the quote customer picker offers) is added
     // in the Customer Database, where giving it supplier roles too is a manager's decision.
-    if (roles.includes("customer")) throw APIError.invalidArgument("A supplier added from a quote can't be a customer too: add the customer in the Customer Database");
+    if (roles.includes("customer")) throw APIError.invalidArgument("A supplier added from a quote can't be a Direct Account too: add that company in the Customer Database");
     return;
   }
   if (roles && isSupplier(roles) && !canManageSales(actorRole)) {
-    throw APIError.permissionDenied("Only a manager can add a supplier (a company with a role other than Customer)");
+    throw APIError.permissionDenied("Only a manager can add a supplier (a company with a role other than Direct Account)");
   }
 }
 

@@ -84,4 +84,4 @@ export const unlinkedNameMessage = (label: string, name: string) =>
 
 /** The sentence shown when a supplier's name is typed as the Customer (SHP-0168). */
 export const refusedCustomerMessage = (companyName: string) =>
-  `${companyName} is not a customer in the Customer Database (it has no Customer role), so it cannot be this shipment's Customer. Give it the Customer role there, or pick a customer.`;
+  `${companyName} is not a customer in the Customer Database (it has no Direct Account role), so it cannot be this shipment's Customer. Give it the Direct Account role there, or pick a customer.`;

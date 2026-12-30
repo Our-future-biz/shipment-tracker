@@ -183,8 +183,9 @@ describe("importQuote", () => {
     const withRole = vi.mocked(customers._internalCompaniesWithRole);
     withRole.mockImplementation((async ({ role }: { role: string }) => ({ companies: role === "shipping_line" ? [{ id: MAERSK }] : [] })) as never);
     await invoicingService.importQuote(SHIPMENT, COMPANY, REF, "buy", false);
-    // Asked once per supplier role, for all the ids at once.
-    expect(withRole).toHaveBeenCalledTimes(5);
+    // Asked once per supplier role, agents and handling agents among them, for all the ids at once.
+    expect(withRole).toHaveBeenCalledTimes(7);
+    for (const role of ["agent", "handling_agent"]) expect(withRole).toHaveBeenCalledWith({ role, ids: [MAERSK, GONE] });
     expect(withRole).toHaveBeenCalledWith({ role: "shipping_line", ids: [MAERSK, GONE] });
     const buying = copy.mock.calls[0]![3].buying!;
     expect(buying.map((r) => [r.vendor, r.supplierCustomerId])).toEqual([

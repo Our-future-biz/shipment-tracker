@@ -40,7 +40,7 @@ class SupplierRatingService {
     if (rating !== null && reason.length > MAX_REASON) throw APIError.invalidArgument(`The reason is at most ${MAX_REASON} characters`);
     const customer = await customerService.requireLive(customerId, companyId);
     if (!isSupplier(customer.roles)) {
-      throw APIError.invalidArgument("Only a supplier can be rated: give the company a role other than Customer first");
+      throw APIError.invalidArgument("Only a supplier can be rated: give the company a role other than Direct Account first");
     }
     const row = await customerSupplierRatingRepository.setRating(companyId, customerId, {
       rating,

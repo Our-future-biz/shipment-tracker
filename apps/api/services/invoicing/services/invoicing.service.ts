@@ -363,7 +363,7 @@ function unlinkOnVendorChange(current: { vendor: string } | null, changes: Parti
 
 // The supplier roles of the Customer Database: every role but customer.
 type CompanyRole = Parameters<typeof customers._internalCompaniesWithRole>[0]["role"];
-const SUPPLIER_ROLES: readonly CompanyRole[] = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader"];
+const SUPPLIER_ROLES: readonly CompanyRole[] = ["haulier", "rail_operator", "first_last_mile_haulier", "shipping_line", "co_loader", "agent", "handling_agent"];
 
 /**
  * Buying rows with only the links that name a live supplier of the Customer Database (C-7): a quote's document

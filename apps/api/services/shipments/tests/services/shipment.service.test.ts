@@ -2612,7 +2612,7 @@ describe("the shipment's Customer is a company with the Customer role", () => {
     stored.set(SHIPMENT, row({ customerId: null, customer: "" }));
     await expect(byManager({ customerId: HAULIER, customer: "Rychlá Doprava s.r.o." })).rejects.toMatchObject({
       code: "invalid_argument",
-      message: "Not a customer: Rychlá Doprava s.r.o. has no Customer role in the Customer Database",
+      message: "Not a customer: Rychlá Doprava s.r.o. has no Direct Account role in the Customer Database",
     });
     expect(repository.updateForCompany).not.toHaveBeenCalled();
   });

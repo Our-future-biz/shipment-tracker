@@ -88,7 +88,7 @@ function notesLine(notes: PipelineBoard["notes"]): string {
   return [
     unlinked.length > 0 && `${unlinked.join(" and ")} ${one ? "has no linked customer and is not counted" : "have no linked customer and are not counted"}`,
     ofSuppliers.length > 0 &&
-      `${ofSuppliers.join(" and ")} ${oneOfSuppliers ? "names a company with no Customer role and is not counted" : "name a company with no Customer role and are not counted"}`,
+      `${ofSuppliers.join(" and ")} ${oneOfSuppliers ? "names a company with no Direct Account role and is not counted" : "name a company with no Direct Account role and are not counted"}`,
     undated > 0 &&
       `${plural(undated, "sent quote", "sent quotes")} ${undated === 1 ? "has no sent date and is shown by its creation date" : "have no sent date and are shown by their creation date"}`,
   ]
