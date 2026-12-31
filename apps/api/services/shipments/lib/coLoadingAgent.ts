@@ -1,4 +1,4 @@
-import type { AgentAnsweredBooking, AgentBooking, AgentBox, AgentHomeBooking, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBooking, AgentBookingMore, AgentBox, AgentHomeBooking, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
 import { bookingFreightTons } from "./coLoadingBooking";
 import { aboard } from "./coLoadingLoadState";
@@ -17,9 +17,20 @@ export type BoxPapers = OwnShipments;
 /** Whether the agent sees the whole box by name (Council Outlay 18, B3, D14): on an export service, which it unpacks, once it is closed for cargo and unless a manager turned it off. */
 export const wholeBoxShown = (service: { direction: string; agentManifest: boolean }, stage: string): boolean => service.direction === "export" && service.agentManifest && stage !== "open";
 
+/** What else a booking says, written out field by field as the rest. */
+export const moreItem = (m: AgentBookingMore): AgentBookingMore => ({
+  packages: m.packages.map((p) => ({ pieces: p.pieces, packageType: p.packageType, lengthCm: p.lengthCm, widthCm: p.widthCm, heightCm: p.heightCm, notStackable: p.notStackable })),
+  incoterm: m.incoterm,
+  readyOn: m.readyOn,
+  shipperContact: m.shipperContact,
+  notifyParty: m.notifyParty,
+  orderNumbers: m.orderNumbers,
+  remark: m.remark,
+});
+
 /** The agent's own waiting booking, for itself: with the money it gave. `b.notCounted`: why it takes no room in the box, or "". */
 export const agentBooking = (
-  b: { id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; adrProperName: string; adrPackingGroup: string; dangerousStated: boolean; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
+  b: { more?: AgentBookingMore | null; id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; adrProperName: string; adrPackingGroup: string; dangerousStated: boolean; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
   notCounted: string,
 ): AgentBooking => ({
   id: b.id,
@@ -39,6 +50,7 @@ export const agentBooking = (
   adrProperName: b.adrProperName,
   adrPackingGroup: b.adrPackingGroup,
   dangerousStated: b.dangerousStated,
+  ...(b.more ? { more: moreItem(b.more) } : {}),
   charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
   notCounted,
   bookedByName: b.createdByName,

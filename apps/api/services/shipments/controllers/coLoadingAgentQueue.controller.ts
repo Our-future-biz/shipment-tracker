@@ -1,7 +1,7 @@
 import { api, type Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { AgentCharge, AgentNewsLine, AgentQueue } from "../interfaces/interfaces";
+import type { AgentBookingMore, AgentCharge, AgentNewsLine, AgentQueue } from "../interfaces/interfaces";
 import { coLoadingAgentQueueService as service } from "../services/coLoadingAgentQueue.service";
 
 // The agent portal on import services, where the agent runs the consolidation (lib/coLoadingAgentQueue): its queue, and
@@ -30,6 +30,8 @@ interface CargoFieldsRequest {
   /** With dangerous goods, needed: the proper shipping name, at most 200 characters, and I, II, III or none. "" for others; left out, by a page from before they were asked, the booking is refused in words. */
   adrProperName?: string & MaxLen<800>;
   adrPackingGroup?: string & MaxLen<4>;
+  /** Packages, Incoterm, ready date, contact, notify party, order numbers and a remark, checked by the service; left out by a page from before they were asked. */
+  more?: AgentBookingMore;
   /** On routed cargo only, and at least one there. */
   charges: AgentCharge[] & MaxLen<20>;
 }

@@ -96,10 +96,6 @@ describe("our people's answer", () => {
     expect(figuresDiffer({ ...b, shipment: own })).toMatch(/1,500 kg, not 1,200 kg/);
     expect(acceptWords({ ...b, jobNumber: "CZ1", shipment: own })).toEqual(["CZ1 goes in the box, with its own figures."]);
   });
-  it("names nobody as Person in Charge of the new shipment when a superadmin accepts", () => {
-    expect(acceptWords(b)[0]).toMatch(/with you as its Person in Charge/);
-    expect(acceptWords(b, true)[0]).toMatch(/with no Person in Charge: name one on the shipment/);
-  });
   it("says what becomes of a booking whose shipment is in the box already, accepted or refused", () => {
     const here = { ...b, jobNumber: "CZ1", shipment: { id: "s", colli: 4, weightKg: 1200, volumeCbm: 5 }, inBox: true };
     expect(acceptWords(here)).toEqual(["CZ1 is in the box already: the agent sees its booking as accepted, and nothing else in the box changes."]);

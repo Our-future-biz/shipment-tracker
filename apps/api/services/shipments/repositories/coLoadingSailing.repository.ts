@@ -252,10 +252,10 @@ class CoLoadingSailingRepository {
   }
 
   /** The live sailings these shipments are on now (their live links), with each sailing's vessel and voyage. */
-  async sailingsOf(shipmentIds: string[], companyId: string): Promise<{ shipmentId: string; sailingId: string; serviceId: string; vessel: string; voyage: string }[]> {
+  async sailingsOf(shipmentIds: string[], companyId: string): Promise<{ shipmentId: string; sailingId: string; serviceId: string; loadState: string; vessel: string; voyage: string }[]> {
     if (shipmentIds.length === 0) return [];
     return db
-      .select({ shipmentId: links.shipmentId, sailingId: links.sailingId, serviceId: sailings.serviceId, vessel: sailings.vessel, voyage: sailings.voyage })
+      .select({ shipmentId: links.shipmentId, sailingId: links.sailingId, serviceId: sailings.serviceId, loadState: links.loadState, vessel: sailings.vessel, voyage: sailings.voyage })
       .from(links)
       .innerJoin(sailings, eq(sailings.id, links.sailingId))
       .where(and(eq(links.companyId, companyId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)));

@@ -46,6 +46,11 @@ class CoLoadingAgentRecordService {
     }
   }
 
+  /** Those of these shipments that name the agent. */
+  ofAgent(shipmentIds: string[], agentCustomerId: string, companyId: string) {
+    return repo.ofAgent(shipmentIds, agentCustomerId, companyId);
+  }
+
   /** What our people did with shipments on a sailing, told to the service's handling agent of its own ones only. What the agent does by itself comes the same way and is told by it. */
   async weDid(sailingId: string, did: ActKind, shipmentIds: string[], words: (jobs: string) => { text: string; agentText?: string }, actor: Actor, toSailingId?: string): Promise<void> {
     if (actor.role === AGENT_ROLE) return;

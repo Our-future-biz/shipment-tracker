@@ -4,16 +4,16 @@ import { customers } from "~encore/clients";
 import log from "encore.dev/log";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
-import { userEmailOf } from "../../../lib/companyUsers";
 import { asCompany } from "../../../lib/internalCall";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentNewsLine, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, LoadMarkSaid, MeasuredFigures, ServiceAgentQueue } from "../interfaces/interfaces";
+import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentNewsLine, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, LoadMarkSaid, MeasuredFigures, RequestScreening, ServiceAgentQueue } from "../interfaces/interfaces";
 import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
-import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxCorrectionsWords, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { moreItem } from "../lib/coLoadingAgent";
 import { checkMeasured, measuredItem, measuredWords } from "../lib/coLoadingAgentMeasure";
 import { agentPlan } from "../lib/coLoadingAgentPlan";
 import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
-import { acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -24,9 +24,11 @@ import type { CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.s
 import type { CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingAgentService } from "./coLoadingAgent.service";
+import { dayStart, requireUnderDaily, withDailyLimit } from "./coLoadingAgentLimit";
 import { coLoadingAgentMailService as mails } from "./coLoadingAgentMail.service";
 import { coLoadingAgentRecordService as record } from "./coLoadingAgentRecord.service";
 import { saidOf } from "./coLoadingLoadSaid";
+import { inChargeOf, requireScreened, screeningOfRequest } from "./coLoadingRequestAccept";
 import { coLoadingDepartureService, coLoadingRollService } from "./coLoadingRoll.service";
 import { coLoadingSailingService, fillOf } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -84,6 +86,7 @@ const askedItem = (r: CoLoadingAgentCargoRecord & { jobNumber: string }): AgentA
   adrProperName: r.adrProperName,
   adrPackingGroup: r.adrPackingGroup,
   dangerousStated: r.dangerousStated,
+  ...(r.more ? { more: moreItem(r.more) } : {}),
   charges: r.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
   reason: r.status === "refused" ? r.refusedReason : "",
   askedByName: r.askedByName,
@@ -143,6 +146,7 @@ class CoLoadingAgentQueueService {
         shipper: r.shipper,
         consignee: r.consignee,
         reference: r.reference,
+        bookingId: r.bookingId,
         cargoDescription: r.cargoDescription,
         colli: figures.colli,
         weightKg: figures.weightKg,
@@ -210,16 +214,17 @@ class CoLoadingAgentQueueService {
     if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
     const fields = this.checked(kind, input);
     const still = this.stillRuns(agent);
-    const row = await queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: requestId?.toLowerCase() ?? null }, caller.companyID, await this.by(caller), (now, waiting) => {
+    const row = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: requestId?.toLowerCase() ?? null }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
+      requireUnderDaily(requests);
       if (waiting >= ASKED_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting for us: no more can be added until some are confirmed.`);
-    });
+    }, dayStart()));
     if (!("earlier" in row)) {
       await this.agentDid({ serviceId: service.id, agentCustomerId: agent, did: "booked", text: `Asked us to confirm ${cargoWords(fields)}` }, caller);
       return { id: row.id };
     }
     const sent = row.earlier;
-    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm) };
+    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm), more: sent.more ?? NO_MORE };
     const same = sent.serviceId === service.id && sent.kind === kind && (sent.status === "asked" || sent.status === "confirmed") && (Object.keys(fields) as (keyof BookingFields)[]).every((k) => isDeepStrictEqual(fields[k], kept[k]));
     if (!same) throw APIError.failedPrecondition("This booking was sent already, before your last changes: close this form and look at it in your list.");
     return { id: sent.id };
@@ -227,7 +232,8 @@ class CoLoadingAgentQueueService {
 
   async changeAsked(id: string, input: AgentBookingInput, expected: string, caller: Caller): Promise<void> {
     const row = await this.ownAsked(id, caller);
-    this.settled(await queueRepo.change(row.id, this.checked(row.kind as BookingKind, input), caller.companyID, expected));
+    // A page from before more was asked leaves it out: what was said stays.
+    this.settled(await queueRepo.change(row.id, this.checked(row.kind as BookingKind, { ...input, more: input.more ?? row.more ?? undefined }), caller.companyID, expected));
   }
 
   async withdrawAsked(id: string, expected: string, caller: Caller): Promise<void> {
@@ -498,10 +504,11 @@ class CoLoadingAgentQueueService {
     const words = note.trim();
     if (words.length > PROPOSAL_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${PROPOSAL_NOTE_MAX} characters.`);
     const still = this.stillRuns(agent);
-    const id = await queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting) => {
+    const id = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
+      requireUnderDaily(requests);
       if (waiting >= PROPOSALS_MAX) throw APIError.failedPrecondition(`You have ${waiting} proposed boxes waiting for us: no more can be added until some are answered.`);
-    });
+    }, dayStart()));
     await this.agentDid({ serviceId: service.id, agentCustomerId: agent, did: "proposed", text: sentences(`Proposed the box ${nameOf(checked.values)}`, words) }, caller);
     return { id };
   }
@@ -619,8 +626,12 @@ class CoLoadingAgentQueueService {
     await mails.want(on, caller);
   }
 
-  /** Confirms cargo the agent asked to book: it becomes a shipment, in the agent's queue and in no box. */
-  async acceptAsked(id: string, expected: string, actor: Caller): Promise<{ shipmentId: string; jobNumber: string }> {
+  async screeningOfAsked(id: string, companyId: string): Promise<RequestScreening> {
+    return screeningOfRequest(await this.askedOfCompany(id, companyId), companyId);
+  }
+
+  /** Confirms cargo the agent asked to book: it becomes a shipment, in the agent's queue and in no box. `said`: who has it in charge, and a manager's reason where a party matched (coLoadingRequestAccept). */
+  async acceptAsked(id: string, expected: string, said: { personInCharge?: string; screeningReason?: string }, actor: Caller): Promise<{ shipmentId: string; jobNumber: string }> {
     const { companyID: companyId, userID } = actor;
     const row = await this.askedOfCompany(id, companyId);
     const refusal = acceptRoleRefusal(row.kind ?? "", canManageServices(actor.role));
@@ -629,7 +640,8 @@ class CoLoadingAgentQueueService {
     if (service.handlingAgentId !== row.agentCustomerId) throw APIError.failedPrecondition("This service has another handling agent now: the booking can only be refused.");
     // No box yet: where it loads is the service's origin, the rest is filled in on the shipment.
     const values = shipmentOfBooking({ ...row, weightKg: Number(row.weightKg), volumeCbm: Number(row.volumeCbm) }, service, { pol: service.origin, pod: "", hub: "" });
-    const personInCharge = actor.role === "superadmin" ? "" : (await userEmailOf(userID)).trim().toLowerCase();
+    // Its parties are judged as they are held below: one the agent changed meanwhile is refused by `expected`.
+    const [screened, personInCharge] = [await requireScreened(row, said.screeningReason, actor), await inChargeOf(said.personInCharge, service.coordinatorIds, actor)];
     const by = await this.by(actor);
     let held: CoLoadingAgentCargoRecord;
     const made = await shipmentService.create(companyId, { ...values, personInCharge }, userID, {
@@ -646,7 +658,7 @@ class CoLoadingAgentQueueService {
       },
     });
     if (row.charges.length > 0) await deliverShipmentPushes(made.shipment.id);
-    await record.add("ours", { ...ofRow(row), did: "answered", shipmentIds: [made.shipment.id], text: `Confirmed the agent's booking of ${cargoWords(row)}: ${made.shipment.jobNumber}`, agentText: `Your booking of ${cargoWords(row)} is confirmed: ${made.shipment.jobNumber}` }, actor);
+    await record.add("ours", { ...ofRow(row), did: "answered", shipmentIds: [made.shipment.id], text: sentences(`Confirmed the agent's booking of ${cargoWords(row)}: ${made.shipment.jobNumber}`, screened), agentText: `Your booking of ${cargoWords(row)} is confirmed: ${made.shipment.jobNumber}` }, actor);
     return { shipmentId: made.shipment.id, jobNumber: made.shipment.jobNumber };
   }
 
@@ -659,17 +671,19 @@ class CoLoadingAgentQueueService {
     await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the agent's booking of ${cargoWords(row)}`, reason), agentText: sentences(`Your booking of ${cargoWords(row)} was refused`, reason), atOnce: true }, actor);
   }
 
-  /** Approves a proposed box: it becomes a sailing of the service, as if one of us had made it. */
-  async approve(id: string, actor: Caller): Promise<{ sailingId: string }> {
+  /** Approves a proposed box: it becomes a sailing of the service, as if one of us had made it. `corrected`: the box as we want it, which the agent is told; left out, as it was proposed. */
+  async approve(id: string, corrected: SailingInput | undefined, actor: Caller): Promise<{ sailingId: string }> {
     const row = await this.proposalOf(id, actor.companyID);
     const service = await coLoadingServiceService.requireOpen(row.serviceId, actor.companyID);
     if (service.handlingAgentId !== row.agentCustomerId) throw APIError.failedPrecondition("This service has another handling agent now: the box can only be refused.");
     const { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate } = row;
+    const box = corrected ?? { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate };
     const by = await this.by(actor);
-    const sailing = await coLoadingSailingService.create(row.serviceId, { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate }, actor, async (tx, made) => {
+    const sailing = await coLoadingSailingService.create(row.serviceId, box, actor, async (tx, made) => {
       if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "approved", sailingId: made.id }, by, tx))) throw this.answered();
     });
-    await record.add("ours", { ...ofRow(row), sailingId: sailing.id, did: "answered", text: `Approved the box the agent proposed: ${nameOf(row)}`, agentText: `Your box ${nameOf(row)} is approved`, atOnce: true }, actor);
+    const corrections = boxCorrectionsWords(row, sailing);
+    await record.add("ours", { ...ofRow(row), sailingId: sailing.id, did: "answered", text: sentences(`Approved the box the agent proposed: ${nameOf(row)}`, corrections && `Corrected: ${corrections}`), agentText: sentences(`Your box ${nameOf(row)} is approved`, corrections && `We changed: ${corrections}`), atOnce: true }, actor);
     return { sailingId: sailing.id };
   }
 
@@ -686,7 +700,7 @@ class CoLoadingAgentQueueService {
     const hearer = await record.hearer(actor);
     const [waiting, acts] = await Promise.all([queueRepo.waitingForUs(actor.companyID, hearer), recordRepo.bellFor(actor.companyID, hearer, daysAgo(ACTS_SHOWN_DAYS))]);
     return {
-      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, since: w.since.toISOString() })),
+      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, changes: w.changes, since: w.since.toISOString() })),
       acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, dangerous: a.dangerous, byName: a.byName, at: a.at.toISOString() })),
     };
   }

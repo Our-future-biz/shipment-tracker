@@ -4,8 +4,11 @@ import { invoicing, trucking, warehouse } from "~encore/clients";
 import { sql } from "drizzle-orm";
 import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentBookingRepository } from "../repositories/coLoadingAgentBooking.repository";
+import { coLoadingAgentChangeRepository } from "../repositories/coLoadingAgentChange.repository";
+import { coLoadingAgentRecordRepository } from "../repositories/coLoadingAgentRecord.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
+import type { AgentCharge } from "../interfaces/interfaces";
 import type { NewShipmentPushOutboxRecord, ShipmentPushOutboxRecord } from "../schemas/shipmentPushOutbox.schema";
 import { deliverOutboxRow, runOutboxDelivery, type OutboxHandlers } from "../../../lib/outbox/outboxDelivery";
 import { actingAuthNow } from "../../../lib/outbox/shipmentUpdateAs";
@@ -87,12 +90,12 @@ export async function oweBillingFollow(
 
 /**
  * Stores, in the turn that accepts a routed agent booking as a job, that Invoicing puts its revenue and collectables
- * on the job (invoicing's agentCharges). After the row of the job's customer, so its billing currency is started first.
+ * on the job (invoicing's agentCharges); with `changeId`, in the turn that accepts the agent's change of them, that they follow. After the row of the job's customer, so its billing currency is started first.
  */
-export async function oweAgentCharges(tx: Tx, row: { companyId: string; shipmentId: string; userId: string; role?: string }, bookingId: string): Promise<void> {
+export async function oweAgentCharges(tx: Tx, row: { companyId: string; shipmentId: string; userId: string; role?: string }, bookingId: string, changeId = ""): Promise<void> {
   await shipmentPushOutboxRepository.enqueue(tx, [
     // The clock, not the transaction's start, which the customer's row has.
-    { createdAt: sql`clock_timestamp()` as unknown as Date, companyId: row.companyId, shipmentId: row.shipmentId, target: "invoicing", changes: { agentCharges: { from: "", to: bookingId } }, actingUserId: row.userId, actingRole: row.role ?? "user" },
+    { createdAt: sql`clock_timestamp()` as unknown as Date, companyId: row.companyId, shipmentId: row.shipmentId, target: "invoicing", changes: { agentCharges: { from: changeId, to: bookingId } }, actingUserId: row.userId, actingRole: row.role ?? "user" },
   ]);
 }
 
@@ -107,6 +110,17 @@ async function callAs(row: ShipmentPushOutboxRecord) {
   }
 }
 
+/** An accepted change of an agent's amounts, onto its lines. It was asked whether they can be before it was accepted: invoiced or changed by hand since, that is said in the bell. */
+async function followAgentChange(row: ShipmentPushOutboxRecord, changeId: string, booking: { id: string; charges: AgentCharge[] }, authData: Awaited<ReturnType<typeof callAs>>): Promise<void> {
+  const change = await coLoadingAgentChangeRepository.get(changeId, row.companyId);
+  if (!change) return;
+  const { outcome } = await invoicing._internalAgentChargesChange({ shipmentId: row.shipmentId, bookingId: booking.id, changeId, was: change.was.charges, charges: booking.charges, check: false }, { authData });
+  if (outcome === "written" || outcome === "same") return;
+  const job = (await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId))?.jobNumber || "a shipment";
+  const text = `The agent's new amounts on ${job} were accepted but not written: its lines were ${outcome === "invoiced" ? "invoiced" : "changed by hand"} meanwhile. Correct Costs Breakdown yourself`;
+  await coLoadingAgentRecordRepository.add({ companyId: row.companyId, serviceId: change.serviceId, agentCustomerId: change.agentCustomerId, sailingId: null, side: "agent", did: "unwritten", text, agentText: "", shipmentIds: [row.shipmentId], byId: change.decidedById ?? row.actingUserId, byName: change.decidedByName });
+}
+
 const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
   async send(row) {
     const authData = await callAs(row);
@@ -116,7 +130,9 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
         // A booking on a sailing, or cargo asked for off any (an import service's queue).
         const booking = (await coLoadingAgentBookingRepository.getOfCompany(agentCharges.to, row.companyId)) ?? (await coLoadingAgentQueueRepository.chargesOf(agentCharges.to, row.companyId));
         // A job deleted since needs none.
-        if (booking?.shipmentId === row.shipmentId && booking.charges.length > 0 && (await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId)))
+        if (booking?.shipmentId !== row.shipmentId || !(await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId))) return;
+        if (agentCharges.from) await followAgentChange(row, agentCharges.from, booking, authData);
+        else if (booking.charges.length > 0)
           await invoicing._internalAgentCharges({ shipmentId: row.shipmentId, bookingId: booking.id, charges: booking.charges }, { authData });
         return;
       }

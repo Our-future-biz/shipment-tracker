@@ -19,6 +19,7 @@ import { closingWarning } from "../_lib/attention";
 import { askedOf } from "../_lib/agentQueue";
 import { agentEnd, canManageServices, closedLine, closedServiceWords, coordinatorNames, tileLine } from "../_lib/services";
 import { AgentAccountsLine } from "./AgentAccountsLine";
+import { AgentChangesCard } from "./AgentChangesCard";
 import { AgentQueueCard } from "./AgentQueueCard";
 import { CoordinatorsModal } from "./CoordinatorsModal";
 import { HandlingAgentModal } from "./HandlingAgentModal";
@@ -250,6 +251,7 @@ export function CoLoadingServicePage() {
             )}
             <div className="mt-4 flex flex-col gap-5">
               <CoLoadingSailings serviceId={service.id} closed={!!service.closedAt} frequency={service.frequency} />
+              {service.handlingAgentId && <AgentChangesCard serviceId={service.id} />}
               <AgentQueueCard service={service} />
               {/* How the service's last sailings did: managers only, as all of its money. */}
               {isManager && <ServiceTrendCard serviceId={service.id} />}

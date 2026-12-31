@@ -2,6 +2,8 @@ import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import type { AgentWork, SailingAgentBox, ServiceAgentQueue } from "../interfaces/interfaces";
+import type { AgentBoxProposeRequest } from "./coLoadingAgentQueue.controller";
+import type { AgentBookingAcceptRequest } from "./coLoadingBookingDecision.controller";
 import { coLoadingAgentBoxService as boxes } from "../services/coLoadingAgentBox.service";
 import { coLoadingAgentQueueService as service } from "../services/coLoadingAgentQueue.service";
 
@@ -49,9 +51,10 @@ export const coLoadingServiceAgentRemind = api(
   async ({ id, shipmentIds, subject, text }: { id: string; shipmentIds: Ids; subject: string & MaxLen<800>; text: string & MaxLen<40000> }): Promise<{ emailed: boolean }> => service.remind(id, shipmentIds, subject, text, getAuthData()!),
 );
 
+/** `personInCharge` and `screeningReason`: as when a booking on a sailing is accepted (AgentBookingAcceptRequest). */
 export const coLoadingAgentCargoAccept = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-cargo/:id/accept" },
-  async ({ id, expected }: { id: string; expected: string & MaxLen<40> }): Promise<{ shipmentId: string; jobNumber: string }> => service.acceptAsked(id, expected, getAuthData()!),
+  async ({ id, expected, ...said }: AgentBookingAcceptRequest): Promise<{ shipmentId: string; jobNumber: string }> => service.acceptAsked(id, expected, said, getAuthData()!),
 );
 
 /** `reason`: at most 300 characters, counted by the service: this counts bytes. */
@@ -60,9 +63,10 @@ export const coLoadingAgentCargoRefuse = api(
   async ({ id, expected, reason }: { id: string; expected: string & MaxLen<40>; reason: string & MaxLen<1200> }): Promise<void> => service.refuseAsked(id, expected, reason, getAuthData()!),
 );
 
+/** `corrected`: the box as we want it, where that is not as it was proposed; the agent is told what changed. */
 export const coLoadingAgentBoxApprove = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-boxes/:id/approve" },
-  async ({ id }: { id: string }): Promise<{ sailingId: string }> => service.approve(id, getAuthData()!),
+  async ({ id, corrected }: { id: string; corrected?: Omit<AgentBoxProposeRequest, "id" | "note"> }): Promise<{ sailingId: string }> => service.approve(id, corrected, getAuthData()!),
 );
 
 export const coLoadingAgentBoxRefuse = api(

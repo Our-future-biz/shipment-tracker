@@ -7,7 +7,7 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   trucking: { _internalShipmentChanged: vi.fn() },
   warehouse: { _internalShipmentChanged: vi.fn() },
-  invoicing: { _internalShipmentBillingStart: vi.fn(), _internalAgentCharges: vi.fn() },
+  invoicing: { _internalShipmentBillingStart: vi.fn(), _internalAgentCharges: vi.fn(), _internalAgentChargesChange: vi.fn() },
 }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
   shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() },
@@ -16,6 +16,10 @@ const bookingOf = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: bookingOf } }));
 const chargesOf = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ coLoadingAgentQueueRepository: { chargesOf } }));
+const changeOf = vi.hoisted(() => vi.fn());
+const told = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingAgentChange.repository", () => ({ coLoadingAgentChangeRepository: { get: changeOf } }));
+vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: { add: told } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
@@ -62,6 +66,23 @@ describe("passing a shipment's change on", () => {
     await deliverShipmentPushes(SHIPMENT);
     expect(chargesOf).toHaveBeenCalledWith("cargo-1", COMPANY);
     expect(invoicing._internalAgentCharges).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "cargo-1", charges }, { authData: JAN });
+  });
+
+  // Council Outlay 18, K2: an accepted change of the amounts.
+  it("has the job's lines follow an accepted change of the agent's amounts, and tells our people when they could not", async () => {
+    const [was, now] = [[{ type: "revenue", what: "Freight", amount: 100, currency: "EUR" }], [{ type: "revenue", what: "Freight", amount: 120, currency: "EUR" }]];
+    outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: { agentCharges: { from: "change-1", to: "booking-1" } } })]).mockResolvedValue([]);
+    bookingOf.mockResolvedValue({ id: "booking-1", shipmentId: SHIPMENT, charges: now });
+    changeOf.mockResolvedValue({ id: "change-1", serviceId: "lane", agentCustomerId: "agent", was: { charges: was }, decidedById: "jan", decidedByName: "Jan" });
+    vi.mocked(invoicing._internalAgentChargesChange).mockResolvedValue({ outcome: "written" });
+    await deliverShipmentPushes(SHIPMENT);
+    expect(invoicing._internalAgentChargesChange).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "booking-1", changeId: "change-1", was, charges: now, check: false }, { authData: JAN });
+    expect(invoicing._internalAgentCharges).not.toHaveBeenCalled();
+    expect(told).not.toHaveBeenCalled();
+    outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: { agentCharges: { from: "change-1", to: "booking-1" } } })]).mockResolvedValue([]);
+    vi.mocked(invoicing._internalAgentChargesChange).mockResolvedValue({ outcome: "invoiced" });
+    await deliverShipmentPushes(SHIPMENT);
+    expect(told).toHaveBeenCalledWith(expect.objectContaining({ did: "unwritten", agentText: "", text: expect.stringContaining("were invoiced meanwhile") }));
   });
 
   // Co-Loading agent portal, step 5: the booking's money, read when it is sent.

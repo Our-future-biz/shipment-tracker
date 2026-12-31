@@ -12,6 +12,8 @@ export const agentRunsBoxes = (service: { direction: string }): boolean => servi
 /** The most bookings one agent has waiting for us on one service, and the most proposed boxes. */
 export const ASKED_MAX = 200;
 export const PROPOSALS_MAX = 20;
+/** The most requests one account of an agent sends in a day: bookings, changes and proposed boxes together (services/coLoadingAgentLimit). */
+export const AGENT_DAILY_MAX = 100;
 /** How long a refused booking or proposal stays on the agent's list. */
 export const REFUSED_SHOWN_DAYS = 30;
 /** How long the bell keeps what the agent did, unless it is taken off. */
@@ -90,6 +92,24 @@ export const stillWithAgentRefusal = (jobs: readonly string[]): string | null =>
   jobs.length > 0
     ? `${jobs.length} ${jobs.length === 1 ? "shipment is" : "shipments are"} still with this handling agent (${jobs.slice(0, 5).join(", ")}${jobs.length > 5 ? ` and ${jobs.length - 5} more` : ""}): ${jobs.length === 1 ? "it leaves" : "they leave"} its list, and no other agent gets ${jobs.length === 1 ? "it" : "them"} until the shipment names that agent. Open the dialog again and agree to it, or take ${jobs.length === 1 ? "it" : "them"} back first.`
     : null;
+
+type ProposedBox = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null };
+/** What we corrected on a proposed box before we approved it: "2 containers (was 1), departure 05.01.2027 (was none)"; "" for nothing. */
+export function boxCorrectionsWords(was: ProposedBox, now: ProposedBox): string {
+  const day = (d: string | null) => (d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "none");
+  const name = (b: ProposedBox) => [b.vessel, b.voyage].filter(Boolean).join(" ");
+  const parts: [string, string, string][] = [
+    ["sailing", name(was), name(now)],
+    ["Port of Loading", was.pol, now.pol],
+    ["Port of Discharge", was.pod, now.pod],
+    ["HUB", was.hub, now.hub],
+    ["container", was.containerType, now.containerType],
+    ["number of containers", String(was.containerCount), String(now.containerCount)],
+    ["cut-off", day(was.cutoffDate), day(now.cutoffDate)],
+    ["departure", day(was.departureDate), day(now.departureDate)],
+  ];
+  return parts.filter(([, before, after]) => before !== after).map(([what, before, after]) => `${what} ${after} (was ${before})`).join(", ");
+}
 
 export function refuseReasonProblem(reason: string): string | null {
   const text = reason.trim();

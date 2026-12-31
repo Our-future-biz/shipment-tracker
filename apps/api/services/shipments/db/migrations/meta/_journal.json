@@ -169,6 +169,13 @@
       "when": 1798742803510,
       "tag": "0023_equal_whizzer",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798744063774,
+      "tag": "0024_windy_tenebrous",
+      "breakpoints": true
     }
   ]
 }

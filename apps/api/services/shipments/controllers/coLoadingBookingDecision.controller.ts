@@ -23,11 +23,15 @@ export interface AgentBookingAcceptRequest {
   expected: string & MaxLen<40>;
   /** Asked once the sailing is closed for cargo. At most 300 characters, counted by the service: this counts bytes. */
   reason?: string & MaxLen<1200>;
+  /** The new shipment's Person in Charge, by e-mail; left out, the service's first coordinator, else whoever accepts. */
+  personInCharge?: string & MaxLen<400>;
+  /** A manager's, where a party matched in sanctions screening: why it is accepted all the same. At most 300 characters. Never told to the agent. */
+  screeningReason?: string & MaxLen<1200>;
 }
 
 export const coLoadingAgentBookingAccept = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-bookings/:id/accept" },
-  async ({ id, expected, reason }: AgentBookingAcceptRequest): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> => coLoadingBookingDecisionService.accept(id, expected, reason, getAuthData()!),
+  async ({ id, expected, ...said }: AgentBookingAcceptRequest): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> => coLoadingBookingDecisionService.accept(id, expected, said, getAuthData()!),
 );
 
 export const coLoadingAgentBookingRefuse = api(

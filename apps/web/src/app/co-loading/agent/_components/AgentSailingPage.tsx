@@ -10,7 +10,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentArrival, type AgentBooking, type AgentBox, type AgentBoxCorrection, type AgentBoxDetailsShown, type AgentRecordLine, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentArrival, type AgentBooking, type AgentBox, type AgentBoxCorrection, type AgentBoxDetailsShown, type AgentRecordLine, type AgentSailing, type ChangeOf } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { isAgentAccount } from "@/lib/agentAccount";
@@ -37,6 +37,7 @@ import { AgentBookingModal } from "./AgentBookingModal";
 import { AgentBoxWork, type BoxBar } from "./AgentBoxWork";
 import { AgentFrame } from "./AgentFrame";
 import { ArrivalCard } from "./ArrivalCard";
+import { AskChangeModal } from "./AskChangeModal";
 import { BoxDetailsCard } from "./BoxDetailsCard";
 import { BoxDetailsModal } from "./BoxDetailsModal";
 import { BoxFact } from "./BoxFact";
@@ -107,7 +108,8 @@ function Bookings({ bookings, open, actions }: { bookings: AgentBooking[]; open:
 }
 
 /** What we answered to the agent's bookings, the last answer first. */
-function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
+function Answers({ answered, onAsk }: { answered: AgentAnsweredBooking[]; onAsk?: (of: ChangeOf) => void }) {
+  const size = useNarrowWindow() ? "large" : "small";
   return (
     <BookingRows
       title="Answered bookings"
@@ -120,6 +122,15 @@ function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
         </>
       )}
       note={(b) => (b.status === "refused" ? b.reason : acceptedNote(b))}
+      actions={
+        onAsk &&
+        ((b) =>
+          b.status === "accepted" && b.shipmentIs !== "cancelled" ? (
+            <Button size={size} aria-label={`Ask for a change of ${b.jobNumber || b.shipper}`} onClick={() => onAsk({ source: "booking", sourceId: b.id })}>
+              Ask for a change
+            </Button>
+          ) : null)
+      }
       footer={<p className={`${HINT} m-0 px-4 py-3`}>The cargo is as it was booked. An accepted booking stands among the shipments in the box with the shipment&apos;s own figures.</p>}
     />
   );
@@ -335,6 +346,7 @@ export function AgentSailingPage() {
     setFormOf(booking);
     setFormOpen(true);
   };
+  const [asking, setAsking] = useState<ChangeOf | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const askDetails = () => setDetailsOpen(true);
   const [leavingBox, setLeavingBox] = useState<AgentBooking | null>(null);
@@ -386,7 +398,7 @@ export function AgentSailingPage() {
       )}
       <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
       {/* A guard for an older API, which sends none. */}
-      <Answers answered={of.answered ?? []} />
+      <Answers answered={of.answered ?? []} onAsk={isAgent ? setAsking : undefined} />
       <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} arrival={of.arrival} bar={bar} />
       <AgentRecordCard lines={of.record ?? []} toAgent time={time} />
     </>
@@ -417,6 +429,7 @@ export function AgentSailingPage() {
             <>
               {data.details && <BoxDetailsModal open={detailsOpen} onClose={() => setDetailsOpen(false)} sailing={data.sailing} shown={data.details} />}
               <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} on={{ sailing: data.sailing, box }} booking={formOf} />
+              <AskChangeModal of={asking} onClose={() => setAsking(null)} />
               <ConfirmModal
                 open={leavingBox !== null}
                 onClose={() => setLeavingBox(null)}

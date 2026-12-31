@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 
 import { db } from "../../db/db";
+import { NO_MORE } from "../../lib/coLoadingBooking";
 import { ChangedMeanwhile } from "../../lib/coLoadingMeanwhile";
 import { coLoadingAgentBookingRepository as bookings } from "../../repositories/coLoadingAgentBooking.repository";
 import { coLoadingChangeRepository } from "../../repositories/coLoadingChange.repository";
@@ -137,7 +138,7 @@ describe("a service's handling agent", () => {
 // A booking of the agent that waits takes room in the box and is answered by our people: it holds the service open and its agent.
 describe("a service with bookings of its handling agent waiting", () => {
   const BY = { id: randomUUID(), name: "Jana Nová" };
-  const fields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
+  const fields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [], more: NO_MORE };
   const none = (waiting: number) => {
     if (waiting > 0) throw new Error(`${waiting} waiting`);
   };
@@ -148,7 +149,7 @@ describe("a service with bookings of its handling agent waiting", () => {
     const book = (agentCustomerId = agent) =>
       bookings.create({ sailingId: sailing!.id, agentCustomerId, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_sailing, _waiting, now) => {
         if (!now || now.closedAt || now.handlingAgentId !== agentCustomerId) throw new Error("not the agent's");
-      });
+      }, new Date(0));
     return { companyId, agent, service, sailing: sailing!, book };
   };
   const nameOf = () => "";

@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { db } from "../../db/db";
-import { bookingClosed, type BookingFields } from "../../lib/coLoadingBooking";
+import { bookingClosed, NO_MORE, type BookingFields } from "../../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { coLoadingAgentBookingRepository as repo, SHIPMENTS_TO_BOOK_MAX } from "../../repositories/coLoadingAgentBooking.repository";
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
@@ -20,7 +20,9 @@ import { waitingInBoxes } from "../../services/coLoadingWaiting";
 
 const BY = { id: randomUUID(), name: "Agent Wang" };
 const BOSS = { id: randomUUID(), name: "Boss" };
-const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }] };
+/** From when an account's requests count for its daily limit. */
+const DAY = new Date(0);
+const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }], more: NO_MORE };
 const openOnly = (s: { stage: string; departureDate: string | null }) => {
   const closed = bookingClosed(s, "2026-12-31");
   if (closed) throw new Error(closed);
@@ -31,7 +33,7 @@ const LANE = { serviceName: "ISHA", mode: "sea_lcl", direction: "import" };
 const newShipment = async (companyId: string, agentId: string, more: Partial<typeof shipmentTable.$inferInsert> = {}) =>
   (await db.insert(shipmentTable).values({ companyId, jobNumber: `T${randomUUID().slice(0, 8)}`, tradeDirection: "Import", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", agentId, ...more }).returning())[0]!;
 const send = (sailingId: string, companyId: string, agent: string, shipmentId: string | null = null, kind = shipmentId ? "nominated" : "routed", requestId?: string) =>
-  repo.create({ sailingId, agentCustomerId: agent, kind, shipmentId, jobNumber: "", fields, requestId }, companyId, BY, openOnly);
+  repo.create({ sailingId, agentCustomerId: agent, kind, shipmentId, jobNumber: "", fields, requestId }, companyId, BY, openOnly, DAY);
 /** One that is no second send. */
 const book = async (...of: Parameters<typeof send>) => {
   const made = await send(...of);
@@ -68,7 +70,7 @@ describe("a handling agent's booking", () => {
     if (typeof first === "string") throw new Error("not booked");
     await book(s.id, companyId, randomUUID());
     const seen: unknown[] = [];
-    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_s, waiting, _l, sum) => void seen.push([waiting, sum]));
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_s, waiting, _l, sum) => void seen.push([waiting, sum]), DAY);
     expect(seen).toEqual([[1, { weightKg: 2401, volumeCbm: 10.25 }]]);
     await repo.change(first, { ...fields, colli: 5 }, first.updatedAt.toISOString(), "", BY, (_s, sum) => void seen.push(sum));
     expect(seen[1]).toEqual({ weightKg: 3601.5, volumeCbm: 15.375 });
@@ -138,8 +140,8 @@ describe("a handling agent's booking", () => {
     for (const [who, company] of [[randomUUID(), companyId], [agent, randomUUID()]] as const) expect(await repo.byRequest(request, who, company)).toBeNull();
     expect(await form(randomUUID())).toMatchObject({ status: "waiting" });
     // An older page sends none: each is kept.
-    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly);
-    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly);
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly, DAY);
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly, DAY);
     expect((await repo.waitingOf([s.id], companyId)).get(s.id)).toHaveLength(3);
   });
 
@@ -150,7 +152,7 @@ describe("a handling agent's booking", () => {
       Array.from({ length: 6 }, () =>
         repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_sailing, waiting) => {
           if (waiting >= 2) throw new Error("too many");
-        }),
+        }, DAY),
       ),
     );
     expect(sent.filter((r) => r.status === "fulfilled")).toHaveLength(2);

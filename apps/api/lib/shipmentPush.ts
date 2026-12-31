@@ -44,7 +44,7 @@ export interface ShipmentChanges {
   jobNumber?: FieldChange;
   /** The job's customer changed, by id ("" for none): Invoicing's billing currency follows it from the old one's (an invoicing row only). */
   customerId?: FieldChange;
-  /** The job was made from a handling agent's booking with money: `to` is the booking, whose charges Invoicing gets (an invoicing row only). */
+  /** The job was made from a handling agent's booking with money: `to` is the booking, whose charges Invoicing gets; `from`, the agent's accepted change of them, "" for the first time (an invoicing row only). */
   agentCharges?: FieldChange;
 }
 

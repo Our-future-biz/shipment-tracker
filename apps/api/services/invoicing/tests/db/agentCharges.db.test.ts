@@ -30,4 +30,27 @@ describe("an agent booking's charges", () => {
     expect(await agentChargesService.add(companyId, shipmentId, randomUUID(), charges)).toEqual({ added: 2 });
     expect(await sellingCostRepository.listByShipmentId(shipmentId, randomUUID())).toEqual([]);
   });
+
+  it("follow an accepted change once, with a check that writes nothing, and before they were added too", async () => {
+    const [companyId, shipmentId, bookingId, changeId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const now = [{ ...charges[0]!, amount: 1300 }, { type: "revenue" as const, what: "THC", amount: 40, currency: "EUR" }];
+    const change = (check = false, id = changeId, of = bookingId, job = shipmentId) => agentChargesService.change(companyId, job, { bookingId: of, changeId: id }, charges, now, check);
+    const amounts = async (job = shipmentId) => (await sellingCostRepository.listByShipmentId(job, companyId)).map((r) => [r.description, r.amount]).sort();
+    await agentChargesService.add(companyId, shipmentId, bookingId, charges);
+    expect(await change(true)).toEqual({ outcome: "written" });
+    expect(await amounts()).toHaveLength(2);
+    expect((await amounts())[1]).toEqual(["Ocean freight", "1250.50"]);
+    await change();
+    expect(await amounts()).toEqual([["Ocean freight", "1300.00"], ["THC", "40.00"]]);
+    // Sent again by the outbox, or the booking's own charges late: nothing more is written.
+    expect(await change()).toEqual({ outcome: "same" });
+    expect(await agentChargesService.add(companyId, shipmentId, bookingId, charges)).toEqual({ added: 0 });
+    expect(await amounts()).toHaveLength(2);
+    // Another change of what no longer stands there is ours to enter.
+    expect(await change(false, randomUUID())).toEqual({ outcome: "by_hand" });
+    const [job, booked] = [randomUUID(), randomUUID()];
+    await change(false, randomUUID(), booked, job);
+    expect(await agentChargesService.add(companyId, job, booked, charges)).toEqual({ added: 0 });
+    expect(await amounts(job)).toEqual([["Ocean freight", "1300.00"], ["THC", "40.00"]]);
+  });
 });

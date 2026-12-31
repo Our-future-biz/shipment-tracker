@@ -3813,6 +3813,14 @@ export namespace shipments {
             this.coLoadingAgentBoxApprove = this.coLoadingAgentBoxApprove.bind(this)
             this.coLoadingAgentBoxRefuse = this.coLoadingAgentBoxRefuse.bind(this)
             this.coLoadingAgentWork = this.coLoadingAgentWork.bind(this)
+            this.coLoadingAgentChanges = this.coLoadingAgentChanges.bind(this)
+            this.coLoadingAgentChangeStart = this.coLoadingAgentChangeStart.bind(this)
+            this.coLoadingAgentChangeAsk = this.coLoadingAgentChangeAsk.bind(this)
+            this.coLoadingAgentChangeWithdraw = this.coLoadingAgentChangeWithdraw.bind(this)
+            this.coLoadingServiceAgentChanges = this.coLoadingServiceAgentChanges.bind(this)
+            this.coLoadingServiceAgentChangeAccept = this.coLoadingServiceAgentChangeAccept.bind(this)
+            this.coLoadingServiceAgentChangeRefuse = this.coLoadingServiceAgentChangeRefuse.bind(this)
+            this.coLoadingAgentRequestScreening = this.coLoadingAgentRequestScreening.bind(this)
             this.coLoadingAgentWorkSeen = this.coLoadingAgentWorkSeen.bind(this)
             this.coLoadingAgentSailing = this.coLoadingAgentSailing.bind(this)
             this.coLoadingAgentSailings = this.coLoadingAgentSailings.bind(this)
@@ -4377,7 +4385,7 @@ export namespace shipments {
          * Accepts an agent's booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo.
          * `notes`: what could not be written with it.
          */
-        public async coLoadingAgentBookingAccept(id: string, params: { expected: string; reason?: string }): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
+        public async coLoadingAgentBookingAccept(id: string, params: { expected: string; reason?: string; personInCharge?: string; screeningReason?: string }): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-bookings/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
             return await resp.json() as { shipmentId: string; jobNumber: string; notes: string[] }
         }
@@ -4604,7 +4612,7 @@ export namespace shipments {
         /**
          * Confirms cargo the agent asked to book: it becomes a shipment, in no box.
          */
-        public async coLoadingAgentCargoAccept(id: string, params: { expected: string }): Promise<{ shipmentId: string; jobNumber: string }> {
+        public async coLoadingAgentCargoAccept(id: string, params: { expected: string; personInCharge?: string; screeningReason?: string }): Promise<{ shipmentId: string; jobNumber: string }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-cargo/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
             return await resp.json() as { shipmentId: string; jobNumber: string }
         }
@@ -4617,10 +4625,10 @@ export namespace shipments {
         }
 
         /**
-         * Approves a proposed box: it becomes a sailing.
+         * Approves a proposed box: it becomes a sailing. `corrected`: the box as we want it, which the agent is told.
          */
-        public async coLoadingAgentBoxApprove(id: string): Promise<{ sailingId: string }> {
-            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-boxes/${encodeURIComponent(id)}/approve`)
+        public async coLoadingAgentBoxApprove(id: string, params: { corrected?: interfaces.AgentBoxCorrected } = {}): Promise<{ sailingId: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-boxes/${encodeURIComponent(id)}/approve`, JSON.stringify(params))
             return await resp.json() as { sailingId: string }
         }
 
@@ -4629,6 +4637,63 @@ export namespace shipments {
          */
         public async coLoadingAgentBoxRefuse(id: string, params: { reason: string }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-boxes/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * What the agent asked to change or cancel of its accepted bookings, with our answers of the last 30 days. `agent`: whose, for our own people.
+         */
+        public async coLoadingAgentChanges(params: { agent?: string }): Promise<{ data: interfaces.AgentChange[] }> {
+            const query = makeRecord<string, string | string[]>({ agent: params.agent })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/changes`, undefined, {query})
+            return await resp.json() as { data: interfaces.AgentChange[] }
+        }
+
+        /**
+         * The agent's own accepted booking as it is agreed now, to ask for a change of it.
+         */
+        public async coLoadingAgentChangeStart(source: interfaces.AgentChange["source"], sourceId: string): Promise<interfaces.AgentChangeStart> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/changes/start/${encodeURIComponent(source)}/${encodeURIComponent(sourceId)}`)
+            return await resp.json() as interfaces.AgentChangeStart
+        }
+
+        /**
+         * Asks us to change (`cargo`: all of it as it is to be) or to cancel an accepted booking.
+         */
+        public async coLoadingAgentChangeAsk(params: { source: interfaces.AgentChange["source"]; sourceId: string; kind: interfaces.AgentChange["kind"]; cargo?: interfaces.ChangedCargo; note: string }): Promise<{ id: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/changes`, JSON.stringify(params))
+            return await resp.json() as { id: string }
+        }
+
+        public async coLoadingAgentChangeWithdraw(id: string, params: { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/changes/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * What of a service's handling agent's changes waits for our answer.
+         */
+        public async coLoadingServiceAgentChanges(id: string): Promise<{ data: interfaces.AgentChangeToDecide[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/agent-changes`)
+            return await resp.json() as { data: interfaces.AgentChangeToDecide[] }
+        }
+
+        /**
+         * Accepts it: the shipment is changed, or cancelled and out of its box. `notes`: what could not be written with it.
+         */
+        public async coLoadingServiceAgentChangeAccept(id: string, params: { expected: string }): Promise<{ jobNumber: string; over: boolean; notes: string[] }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-changes/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
+            return await resp.json() as { jobNumber: string; over: boolean; notes: string[] }
+        }
+
+        public async coLoadingServiceAgentChangeRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-changes/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * How the parties of a booking that waits stand in sanctions screening. `source`: "booking" on a sailing, "cargo" with no box.
+         */
+        public async coLoadingAgentRequestScreening(source: interfaces.AgentChange["source"], id: string): Promise<interfaces.RequestScreening> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent-requests/${encodeURIComponent(source)}/${encodeURIComponent(id)}/screening`)
+            return await resp.json() as interfaces.RequestScreening
         }
 
         /**
@@ -20431,6 +20496,8 @@ export namespace interfaces {
       agentName: string
       cargoDescription: string
       charges: AgentCharge[]
+      /** What else the agent said of it; null for a booking from before it was asked. An older API leaves it out. */
+      more?: AgentBookingMore | null
       /** Why it takes no room in the box, or "". */
       notCounted: string
       /** Our shipment it names, with its own figures; null for cargo we do not have yet. */
@@ -21300,6 +21367,105 @@ export namespace interfaces {
       adrPackingGroup?: string
       /** On a routed booking only, and at least one there. */
       charges: AgentCharge[]
+      /** What else is said of the cargo; left out for a booking from before it was asked, and by an older API. */
+      more?: AgentBookingMore
+    }
+
+    /** One line of packages. Sizes in cm: all three or none. */
+    export interface AgentPackage {
+      pieces: number
+      packageType: string
+      lengthCm: number | null
+      widthCm: number | null
+      heightCm: number | null
+      notStackable: boolean
+    }
+
+    export interface AgentBookingMore {
+      packages: AgentPackage[]
+      incoterm: string
+      /** The day the cargo is ready, YYYY-MM-DD. */
+      readyOn: string | null
+      shipperContact: string
+      notifyParty: string
+      orderNumbers: string
+      remark: string
+    }
+
+    /** What a change of an accepted booking is about: all of it as it was, or as it is asked to be. */
+    export interface ChangedCargo {
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      packages: AgentPackage[]
+      charges: AgentCharge[]
+    }
+
+    /** A handling agent's request to change or cancel a booking we accepted. */
+    export interface AgentChange {
+      id: string
+      serviceId: string
+      /** Where the booking was made: on a sailing, or asked for with no box; `sourceId` is the booking. */
+      source: "booking" | "cargo"
+      sourceId: string
+      kind: "change" | "cancel"
+      status: "waiting" | "accepted" | "refused"
+      jobNumber: string
+      was: ChangedCargo
+      /** null with a cancellation. */
+      asked: ChangedCargo | null
+      note: string
+      /** Why we refused it; "" otherwise. */
+      reason: string
+      askedAt: string
+      decidedAt: string | null
+      updatedAt: string
+    }
+
+    export interface AgentChangeStart {
+      jobNumber: string
+      shipper: string
+      consignee: string
+      bookingKind: "nominated" | "routed"
+      cargo: ChangedCargo
+      waiting: AgentChange | null
+      /** Why nothing can be changed any more; "" while it can. */
+      closed: string
+    }
+
+    export interface AgentChangeToDecide extends AgentChange {
+      shipmentId: string
+      shipper: string
+      consignee: string
+      bookingKind: "nominated" | "routed"
+      askedByName: string
+      /** The box its shipment is in; null for none. */
+      sailing: { id: string; name: string } | null
+      /** It changes amounts: a manager accepts it. */
+      money: boolean
+      /** Cargo Details has lines our people entered: the new figures go there by hand first. */
+      byHand: boolean
+    }
+
+    export interface RequestScreening {
+      /** False when the Customer Database could not be read. */
+      read: boolean
+      unscreened: number
+      hits: number
+      parties: { name: string; roles: string[]; state: string }[]
+    }
+
+    /** A proposed box as we approve it. */
+    export interface AgentBoxCorrected {
+      vessel: string
+      voyage: string
+      pol: string
+      pod: string
+      hub: string
+      containerType: string
+      containerCount: number
+      cutoffDate: string | null
+      departureDate: string | null
     }
 
     /** The agent's own booking, as the portal shows it. */
@@ -21387,6 +21553,8 @@ export namespace interfaces {
       consignee: string
       /** The agent's own reference, given when it asked for the cargo; "" for a shipment of ours. */
       reference?: string
+      /** The agent's own booking it came from, which it may ask to change; null for one we confirmed ourselves. An older API leaves it out. */
+      bookingId?: string | null
       cargoDescription: string
       colli: number
       weightKg: number
@@ -21536,7 +21704,7 @@ export namespace interfaces {
 
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
     export interface AgentWork {
-      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; since: string }[]
+      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; changes?: number; since: string }[]
       acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous?: boolean; byName: string; at: string }[]
     }
 

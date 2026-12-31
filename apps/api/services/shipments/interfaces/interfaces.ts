@@ -3145,6 +3145,100 @@ export interface AgentCharge {
   currency: string;
 }
 
+/** Packages of one kind in a booking: their sizes all three or none. */
+export interface AgentPackage {
+  pieces: number;
+  /** "Pallet(s)"; "" when not said. */
+  packageType: string & MaxLen<200>;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+  notStackable: boolean;
+}
+
+/** What the agent may say beside the cargo itself (Council Outlay 18, K1): all of it optional, "" or null for what it does not say. */
+export interface AgentBookingMore {
+  /** Together as many pieces as the colli. With the sizes of all of them, the volume is theirs. */
+  packages: AgentPackage[] & MaxLen<50>;
+  /** FOB, EXW… */
+  incoterm: string & MaxLen<10>;
+  /** When the cargo is ready, YYYY-MM-DD. */
+  readyOn: (string & MaxLen<10>) | null;
+  shipperContact: string & MaxLen<800>;
+  notifyParty: string & MaxLen<2000>;
+  /** The customer's order numbers, as many as there are. */
+  orderNumbers: string & MaxLen<2000>;
+  /** Its words to us. */
+  remark: string & MaxLen<2000>;
+}
+
+/** What a handling agent may ask to change on a booking we accepted. */
+export interface ChangedCargo {
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  packages: AgentPackage[] & MaxLen<50>;
+  charges: AgentCharge[] & MaxLen<20>;
+}
+
+/** A change, or a cancellation, the agent asks for on a booking we accepted (Council Outlay 18, K2), as the agent reads it. */
+export interface AgentChange {
+  id: string;
+  serviceId: string;
+  /** Where the booking stands: on a sailing ("booking"), or asked for with no box ("cargo"). */
+  source: "booking" | "cargo";
+  sourceId: string;
+  kind: "change" | "cancel";
+  status: "waiting" | "accepted" | "refused";
+  jobNumber: string;
+  was: ChangedCargo;
+  /** Null for a cancellation. */
+  asked: ChangedCargo | null;
+  note: string;
+  /** Why we refused it; "" otherwise. */
+  reason: string;
+  askedAt: string;
+  decidedAt: string | null;
+  updatedAt: string;
+}
+
+/** What the agent starts from to ask for a change: its booking as it is agreed now. */
+export interface AgentChangeStart {
+  jobNumber: string;
+  shipper: string;
+  consignee: string;
+  bookingKind: "nominated" | "routed";
+  cargo: ChangedCargo;
+  /** What it asked before, while that waits; null for nothing. */
+  waiting: AgentChange | null;
+  /** Why nothing can be changed any more; "" while it can. */
+  closed: string;
+}
+
+/** How the parties of a booking stand in sanctions screening, before it is accepted. */
+export interface RequestScreening {
+  /** False when the Customer Database could not be read: only names typed by hand that matched are known then. */
+  read: boolean;
+  unscreened: number;
+  hits: number;
+  parties: { name: string; roles: string[]; state: string }[];
+}
+
+/** The same as our people answer it. */
+export interface AgentChangeToDecide extends AgentChange {
+  shipmentId: string;
+  shipper: string;
+  consignee: string;
+  bookingKind: "nominated" | "routed";
+  askedByName: string;
+  /** The box the shipment is in; null for none. */
+  sailing: { id: string; name: string } | null;
+  /** The amounts change: a manager accepts it. */
+  money: boolean;
+  /** Cargo Details has lines of our own: the new figures are entered there first. */
+  byHand: boolean;
+}
+
 /** What the agent types about the cargo it books. */
 export interface AgentBookingInput {
   shipper: string;
@@ -3161,6 +3255,8 @@ export interface AgentBookingInput {
   adrProperName?: string;
   /** "I", "II", "III", or "none" where the goods have none; "" as the name. Both are left out only by a page opened before they were asked: it is told to reload. */
   adrPackingGroup?: string;
+  /** Left out by a page from before it was asked, and on a booking from then. */
+  more?: AgentBookingMore;
   /** On a routed booking only, and at least one there. */
   charges: AgentCharge[];
 }
@@ -3258,6 +3354,8 @@ export type AgentQueueStatus = "waiting_box" | "in_box" | "loaded" | "short_ship
 
 /** A shipment we confirmed to the handling agent, or one that names it and is in a box of its service. */
 export interface AgentQueueShipment {
+  /** The agent's own booking it came from (source "cargo" of AgentChange), which it may ask to change; null for one we confirmed ourselves. */
+  bookingId: string | null;
   id: string;
   serviceId: string;
   jobNumber: string;
@@ -3416,7 +3514,7 @@ export interface ServiceAgentQueue {
 
 /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
 export interface AgentWork {
-  waiting: { serviceId: string; service: string; asked: number; /** How many of those asked for are dangerous goods. */ dangerous: number; proposals: number; since: string }[];
+  waiting: { serviceId: string; service: string; asked: number; /** How many of those asked for are dangerous goods. */ dangerous: number; proposals: number; /** Changes and cancellations of bookings we accepted. */ changes: number; since: string }[];
   acts: { id: string; serviceId: string; /** Null for what is about cargo in no box. */ sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous: boolean; byName: string; at: string }[];
 }
 
@@ -3993,6 +4091,8 @@ export interface BoxWaitingBooking {
 
 /** A waiting agent booking as our people decide on it: with its money. */
 export interface AgentBookingToDecide extends BoxWaitingBooking {
+  /** What the agent said beside the cargo; null on a booking from before it was asked. */
+  more: AgentBookingMore | null;
   /** The agent's company; "" when it could not be read. */
   agentName: string;
   cargoDescription: string;

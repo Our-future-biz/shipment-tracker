@@ -1058,7 +1058,7 @@ export function NotificationBell() {
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{w.service}</span>
           </span>
           <span className="text-[12px] text-slate-700">
-            {[w.asked > 0 ? `${w.asked} ${w.asked === 1 ? "booking" : "bookings"}` : "", w.proposals > 0 ? `${w.proposals} proposed ${w.proposals === 1 ? "box" : "boxes"}` : ""].filter(Boolean).join(" and ")} to answer{w.dangerous ? <span className="font-semibold text-amber-700">, {w.dangerous} with dangerous goods</span> : null}
+            {[w.asked > 0 ? `${w.asked} ${w.asked === 1 ? "booking" : "bookings"}` : "", w.proposals > 0 ? `${w.proposals} proposed ${w.proposals === 1 ? "box" : "boxes"}` : "", w.changes ? `${w.changes} ${w.changes === 1 ? "change" : "changes"} of a booking` : ""].filter(Boolean).join(", ")} to answer{w.dangerous ? <span className="font-semibold text-amber-700">, {w.dangerous} with dangerous goods</span> : null}
           </span>
           <span className="block text-[11px] text-slate-400 mt-0.5">since {formatTime(w.since)}</span>
         </button>

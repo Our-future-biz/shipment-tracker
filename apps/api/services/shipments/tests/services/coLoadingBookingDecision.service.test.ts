@@ -12,6 +12,8 @@ const record = vi.hoisted(() => ({ add: vi.fn(), hearer: vi.fn(async (a: { userI
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: record }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+const said = vi.hoisted(() => ({ inChargeOf: vi.fn(), screeningOfRequest: vi.fn(), requireScreened: vi.fn(async () => "") }));
+vi.mock("../../services/coLoadingRequestAccept", () => said);
 vi.mock("~encore/clients", () => ({ customers }));
 vi.mock("../../db/db", () => ({ db: { transaction: (work: (tx: string) => unknown) => work("tx") } }));
 vi.mock("../../../../lib/companyUsers", () => ({ userEmailOf: async () => "Jan@Example.com" }));
@@ -40,6 +42,8 @@ const sailing = (stage = "open") => ({ id: SAILING, serviceId: "lane", stage, ve
 
 beforeEach(() => {
   vi.clearAllMocks();
+  said.inChargeOf.mockResolvedValue("jan@example.com");
+  said.requireScreened.mockResolvedValue("");
   repo.get.mockResolvedValue(sailing());
   repo.sailingsOf.mockResolvedValue([]);
   repo.leftBehindAmong.mockResolvedValue([]);
@@ -59,7 +63,7 @@ beforeEach(() => {
 
 describe("accepting an agent's booking", () => {
   it("makes routed cargo a shipment the agent pays, in the box, and owes Invoicing its money in the same turn", async () => {
-    expect(await service.accept(ID, SHOWN, undefined, user)).toEqual({ shipmentId: "new", jobNumber: "CZLCL1", notes: [] });
+    expect(await service.accept(ID, SHOWN, {}, user)).toEqual({ shipmentId: "new", jobNumber: "CZLCL1", notes: [] });
     expect(bookings.getOfCompany).toHaveBeenCalledWith(ID, COMPANY);
     expect(shipments.create).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ customerId: AGENT, agentId: AGENT, personInCharge: "jan@example.com", serviceName: "CNSHA" }), "u1", { within: expect.anything() });
     expect(bookings.accept).toHaveBeenCalledWith("tx", expect.anything(), expect.objectContaining({ id: "new" }), "", { id: "u1", name: "Jan" });
@@ -69,24 +73,24 @@ describe("accepting an agent's booking", () => {
   });
 
   it("is a manager's when routed: nothing is made for anyone else, who may still refuse it", async () => {
-    await expect(service.accept(ID, SHOWN, undefined, staff)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(service.accept(ID, SHOWN, {}, staff)).rejects.toMatchObject({ code: "permission_denied" });
     expect(shipments.create).not.toHaveBeenCalled();
     bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated" }));
-    await expect(service.accept(ID, SHOWN, undefined, staff)).resolves.toMatchObject({ shipmentId: "new" });
+    await expect(service.accept(ID, SHOWN, {}, staff)).resolves.toMatchObject({ shipmentId: "new" });
   });
 
   it("puts the shipment a nominated booking names in the box, making none", async () => {
     bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated", shipmentId: OURS, charges: [] }));
     const named = { id: OURS, jobNumber: "CZ7", serviceName: "CNSHA", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Import", status: "" };
     repo.shipmentsToLink.mockResolvedValue([named]);
-    expect(await service.accept(ID, SHOWN, undefined, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: [] });
+    expect(await service.accept(ID, SHOWN, {}, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: [] });
     expect(shipments.create).not.toHaveBeenCalled();
     expect(push.oweAgentCharges).not.toHaveBeenCalled();
     // On another sailing meanwhile, or deleted: refused.
     repo.sailingsOf.mockResolvedValue([{ shipmentId: OURS, sailingId: "other", vessel: "WEEK 3", voyage: "" }]);
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toThrow(/WEEK 3/);
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toThrow(/WEEK 3/);
     repo.shipmentsToLink.mockResolvedValue([]);
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toThrow(/deleted/);
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toThrow(/deleted/);
     expect(bookings.accept).toHaveBeenCalledTimes(1);
   });
 
@@ -103,26 +107,26 @@ describe("accepting an agent's booking", () => {
       expect(bookings.accept).toHaveBeenCalledTimes(1);
       notes.push("CZ7: not written.");
     });
-    expect(await service.accept(ID, SHOWN, undefined, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: ["CZ7: not written."] });
+    expect(await service.accept(ID, SHOWN, {}, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: ["CZ7: not written."] });
     expect(repo.leftBehindAmong).toHaveBeenCalledWith([OURS], COMPANY);
     expect(roll.backInBox).toHaveBeenCalledWith(behind, user, expect.any(Array));
   });
 
   it("asks the reason once the sailing is closed for cargo, by the stage it has when it is held, and accepts none on one that left", async () => {
     bookings.hold.mockResolvedValue({ sailing: sailing("closed"), now: booking() });
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toThrow(/closed for cargo/);
-    expect(await service.accept(ID, SHOWN, " Agreed ", user)).toMatchObject({ jobNumber: "CZLCL1" });
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toThrow(/closed for cargo/);
+    expect(await service.accept(ID, SHOWN, { reason: " Agreed " }, user)).toMatchObject({ jobNumber: "CZLCL1" });
     expect(bookings.accept).toHaveBeenLastCalledWith("tx", expect.anything(), expect.anything(), "Agreed", expect.anything());
     bookings.hold.mockResolvedValue({ sailing: sailing("departed"), now: booking() });
-    await expect(service.accept(ID, SHOWN, "Agreed", user)).rejects.toThrow(/has left/);
+    await expect(service.accept(ID, SHOWN, { reason: "Agreed" }, user)).rejects.toThrow(/has left/);
   });
 
   it("says when it was decided or changed meanwhile, and undoes the shipment when the box did not take it", async () => {
     bookings.hold.mockResolvedValueOnce("decided").mockResolvedValueOnce("changed");
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "failed_precondition" });
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "aborted" });
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "aborted" });
     bookings.accept.mockResolvedValue(false);
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "already_exists" });
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "already_exists" });
     expect(push.oweAgentCharges).not.toHaveBeenCalled();
   });
 
@@ -139,7 +143,7 @@ describe("accepting an agent's booking", () => {
       const held = { sailing: sailing("departed"), now: booking() };
       bookings.hold.mockResolvedValue(held);
       lanes.requireOpen.mockRejectedValue(new Error("closed"));
-      expect(await service.accept(ID, SHOWN, undefined, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: [] });
+      expect(await service.accept(ID, SHOWN, {}, user)).toEqual({ shipmentId: OURS, jobNumber: "CZ7", notes: [] });
       expect(bookings.acceptInBox).toHaveBeenCalledExactlyOnceWith("tx", held, { id: OURS, jobNumber: "CZ7" }, { id: "u1", name: "Jan" });
       expect(bookings.accept).not.toHaveBeenCalled();
       expect(box.boxTouched).not.toHaveBeenCalled();
@@ -147,11 +151,11 @@ describe("accepting an agent's booking", () => {
 
     it("is not answered once it was taken off, decided or changed meanwhile, or deleted", async () => {
       bookings.acceptInBox.mockResolvedValueOnce(false);
-      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("taken off this sailing") });
+      await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "aborted", message: expect.stringContaining("taken off this sailing") });
       bookings.hold.mockResolvedValueOnce("decided");
-      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "failed_precondition" });
+      await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "failed_precondition" });
       repo.shipmentsToLink.mockResolvedValue([]);
-      await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toThrow(/deleted/);
+      await expect(service.accept(ID, SHOWN, {}, user)).rejects.toThrow(/deleted/);
     });
   });
 
@@ -165,7 +169,7 @@ describe("accepting an agent's booking", () => {
     });
     const accepted = async (lines: object[]) => {
       shipments.getById.mockResolvedValue(own(lines));
-      return (await service.accept(ID, SHOWN, undefined, user)).notes;
+      return (await service.accept(ID, SHOWN, {}, user)).notes;
     };
 
     it("writes the goods on its one cargo line, or on a new one, by the shipment's own rules once it is accepted", async () => {
@@ -197,14 +201,14 @@ describe("accepting an agent's booking", () => {
       shipments.update.mockRejectedValueOnce(APIError.permissionDenied("Only its Handled By can change it."));
       expect(await accepted([line])).toEqual([expect.stringMatching(/^CZ7: the dangerous goods the agent declared, .*1263.*, were not written to it - Only its Handled By can change it\. Enter them on the shipment\.$/)]);
       shipments.getById.mockRejectedValueOnce(new Error("down"));
-      expect((await service.accept(ID, SHOWN, undefined, user)).notes).toEqual([expect.stringContaining("it could not be saved")]);
+      expect((await service.accept(ID, SHOWN, {}, user)).notes).toEqual([expect.stringContaining("it could not be saved")]);
       expect(bookings.accept).toHaveBeenCalledTimes(2);
     });
   });
 
   it("finds no booking of another company", async () => {
     bookings.getOfCompany.mockResolvedValue(null);
-    await expect(service.accept(ID, SHOWN, undefined, user)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.accept(ID, SHOWN, {}, user)).rejects.toMatchObject({ code: "not_found" });
     await expect(service.refuse(ID, SHOWN, "no", user)).rejects.toMatchObject({ code: "not_found" });
   });
 });

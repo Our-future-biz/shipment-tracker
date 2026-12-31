@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // What the shipments service does about the sales quote a shipment names - on create, on a
 // changed Sales Number and on delete - run for real against stand-ins for its repositories, for
 // the other services and for the service that tells quotes about their shipments.
+vi.mock("../../repositories/coLoadingAgentChange.repository", () => ({ coLoadingAgentChangeRepository: {} }));
+vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: {} }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [], forgetTick: async () => undefined } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));

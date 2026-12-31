@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
+import { agentChargeLines, planAgentLines, type AgentChargeInput, type AgentLinesOutcome, type AgentLinesPlan } from "../lib/agentCharges";
 import { billingCurrencyLock } from "./billingCurrencyLock.repository";
 import { invoiceRepository } from "./invoice.repository";
 import { importQuoteLock, replacedByLaterCopy } from "./quoteCopyLock.repository";
@@ -68,6 +69,9 @@ export type SellingLineValue = Pick<InvoiceSellingCostRecord, "description" | "c
 
 /** What a write of several lines owes, in its own transaction, as AfterSellingWrite does for one. */
 export type AfterSellingSetWrite = (tx: Tx, writes: SellingLineWrite[]) => Promise<void>;
+
+/** The lines an agent booking made, also those a change of it wrote or took off since (lib/agentCharges agentChangeRef). */
+const ofAgentBooking = (bookingRef: string) => sql`(${t.sourceAgentRef} = ${bookingRef} OR ${t.sourceAgentRef} LIKE ${`${bookingRef}:%`})`;
 
 class SellingCostRepository extends TenantRepository<typeof t> {
   constructor() {
@@ -186,11 +190,51 @@ class SellingCostRepository extends TenantRepository<typeof t> {
     return this.db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
-      const [before] = await tx.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.sourceAgentRef, sourceAgentRef))).limit(1);
+      const [before] = await tx.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), ofAgentBooking(sourceAgentRef))).limit(1);
       if (before) return 0;
       const rows = await tx.insert(t).values(lines.map((l) => ({ ...l, companyId, shipmentId, sourceAgentRef }))).returning();
       for (const row of rows) await after?.(tx, null, row);
       return rows.length;
+    });
+  }
+
+  /**
+   * Changes the lines of an accepted agent booking to what is agreed now (lib/agentCharges planAgentLines), once for each
+   * change (`changeRef`). With `check` nothing is written: it says what would be. Before the booking's own lines are added - they
+   * may still be on their way - its charges of now are.
+   */
+  async changeAgentLines(
+    companyId: string,
+    shipmentId: string,
+    refs: { booking: string; change: string },
+    was: readonly AgentChargeInput[],
+    now: readonly AgentChargeInput[],
+    { check, after }: { check: boolean; after?: AfterSellingWrite },
+  ): Promise<{ outcome: AgentLinesOutcome; written: number }> {
+    return this.db.transaction(async (tx) => {
+      await billingCurrencyLock(tx, companyId, shipmentId, "shared");
+      await truckingLinesLock(tx, shipmentId);
+      const all = await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), ofAgentBooking(refs.booking)))
+        .orderBy(asc(t.sortOrder), asc(t.createdAt));
+      if (all.some((r) => r.sourceAgentRef === refs.change)) return { outcome: "same", written: 0 };
+      const live = all.filter((r) => r.deletedAt === null);
+      const plan: AgentLinesPlan =
+        all.length === 0
+          ? { outcome: "written", update: [], remove: [], add: [...now] }
+          : planAgentLines(live.map((r) => ({ id: r.id, description: r.description ?? "", qty: r.qty ?? "1", amount: r.amount ?? "0", currency: r.currency ?? "" })), await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx), was, now);
+      if (plan.outcome !== "written" || check) return { outcome: plan.outcome, written: 0 };
+      const at = new Date();
+      const writes: [string, Partial<NewInvoiceSellingCostRecord>][] = [...plan.update.map((u): [string, Partial<NewInvoiceSellingCostRecord>] => [u.id, { amount: u.amount }]), ...plan.remove.map((id): [string, Partial<NewInvoiceSellingCostRecord>] => [id, { deletedAt: at }])];
+      for (const [id, set] of writes) {
+        const [row] = await tx.update(t).set({ ...set, sourceAgentRef: refs.change, updatedAt: at }).where(and(eq(t.companyId, companyId), eq(t.id, id))).returning();
+        await after?.(tx, live.find((r) => r.id === id)!, set.deletedAt ? null : row!);
+      }
+      const added = plan.add.length > 0 ? await tx.insert(t).values(agentChargeLines(plan.add).map((l) => ({ ...l, sortOrder: all.length + l.sortOrder, companyId, shipmentId, sourceAgentRef: all.length === 0 ? refs.booking : refs.change }))).returning() : [];
+      for (const row of added) await after?.(tx, null, row);
+      return { outcome: "written", written: writes.length + added.length };
     });
   }
 

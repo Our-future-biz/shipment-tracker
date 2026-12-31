@@ -16,3 +16,25 @@ export const _internalAgentCharges = api(
     return agentChargesService.add(getAuthData()!.companyID, shipmentId, bookingId, charges);
   },
 );
+
+type Charge = { type: "revenue" | "collectable"; what: string; amount: number; currency: string };
+
+interface AgentChargesChangeRequest {
+  shipmentId: string;
+  bookingId: string;
+  /** The accepted change: it is written once. */
+  changeId: string;
+  /** What was agreed before it, and what is now. */
+  was: Charge[];
+  charges: Charge[];
+  /** Nothing is written: only whether it can be. */
+  check: boolean;
+}
+
+/** Internal API of Shipments: a handling agent's accepted change of its amounts, onto the lines its booking made (lib/agentCharges planAgentLines). */
+export const _internalAgentChargesChange = api(
+  { expose: false, auth: true, method: "POST", path: "/internal/invoicing/agent-charges/:shipmentId/change" },
+  async ({ shipmentId, bookingId, changeId, was, charges, check }: AgentChargesChangeRequest): Promise<{ outcome: "written" | "same" | "invoiced" | "by_hand" }> => {
+    return agentChargesService.change(getAuthData()!.companyID, shipmentId, { bookingId, changeId }, was, charges, check);
+  },
+);

@@ -7,7 +7,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { AgentAnsweredBooking, AgentArrival, AgentBookingInput, AgentBox, AgentBoxCorrection, AgentBoxDetails, AgentBoxDetailsShown, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { boxFigures } from "../lib/boxUtilization";
 import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, agentSailing, wholeBoxShown, type OwnShipments } from "../lib/coLoadingAgent";
-import { bookingClosed, cargoWords, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { NO_MORE, bookingClosed, cargoWords, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { agentRunsBoxes, overRealBox, REFUSED_SHOWN_DAYS } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
@@ -17,6 +17,7 @@ import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSai
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailing.service";
+import { dayStart, requireUnderDaily, withDailyLimit } from "./coLoadingAgentLimit";
 import { coLoadingAgentBoxService as boxes } from "./coLoadingAgentBox.service";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -236,13 +237,14 @@ class CoLoadingAgentService {
       fields = { ...fields, shipper: named.shipper, consignee: named.consignee };
     }
     const fits = await this.roomFor(row, service, fields, null, companyId);
-    const outcome = await bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service, sum) => {
+    const outcome = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service, sum, requests) => {
       // Closed, or given to another agent, since it was read above: gone from this agent's portal.
       if (!service || service.closedAt || service.handlingAgentId !== agent) throw APIError.notFound("Sailing not found");
       this.requireOpen(sailing);
+      requireUnderDaily(requests);
       if (waiting >= WAITING_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting on this sailing: no more can be added until some are accepted.`);
       fits(sum);
-    });
+    }, dayStart()));
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "taken") throw APIError.alreadyExists("This shipment is booked already.");
     if (!("earlier" in outcome)) await this.told(row, agent, "Booked", kind, fields, jobNumber, caller, outcome.shipmentId);
@@ -253,7 +255,7 @@ class CoLoadingAgentService {
   /** Changes a booking that still waits, while the sailing is open. Its kind and the shipment it names stay. */
   async changeBooking(id: string, input: AgentBookingInput, expected: string, caller: Caller): Promise<void> {
     const { booking, jobNumber, row, service } = await this.ownBooking(id, caller);
-    const fields = this.checked(booking.kind as BookingKind, input, !!booking.shipmentId);
+    const fields = this.checked(booking.kind as BookingKind, { ...input, more: input.more ?? booking.more ?? undefined }, !!booking.shipmentId);
     const named = booking.shipmentId ? { shipper: booking.shipper, consignee: booking.consignee } : {};
     const fits = await this.roomFor(row, service, fields, booking, caller.companyID);
     const judge = (sailing: CoLoadingSailingRecord, sum: WaitingSum) => {
@@ -316,13 +318,13 @@ class CoLoadingAgentService {
   private sentBefore(sent: CoLoadingAgentBookingRecord, { sailingId, kind, shipmentId, fields }: { sailingId: string; kind: BookingKind; shipmentId: string | null; fields: BookingFields }): string {
     if (sent.status === "withdrawn" || sent.status === "refused") throw APIError.failedPrecondition(`This booking was sent already and has been ${sent.status} since: to book the cargo again, close this form and open a new one.`);
     if (sent.sailingId !== sailingId) throw APIError.failedPrecondition("This booking was sent already, for another sailing: close this form and look for it there.");
-    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm) };
+    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm), more: sent.more ?? NO_MORE };
     // The parties of a booking that names a shipment are the shipment's own. One of new cargo names its shipment once it is accepted.
     const { shipper, consignee, ...cargo } = fields;
     const typed = shipmentId ? cargo : { ...cargo, shipper, consignee };
     const sameShipment = sent.shipmentId === shipmentId || (shipmentId === null && sent.status === "accepted");
     const same = sent.kind === kind && sameShipment && (Object.keys(typed) as (keyof typeof typed)[]).every((k) => isDeepStrictEqual(typed[k], kept[k]));
-    if (!same && sent.status === "accepted") throw APIError.failedPrecondition("This booking was sent already, before your last changes, and has been accepted: close this form and send the changes to the forwarder.");
+    if (!same && sent.status === "accepted") throw APIError.failedPrecondition("This booking was sent already, before your last changes, and has been accepted: close this form and ask for the change on the booking.");
     if (!same) throw APIError.failedPrecondition("This booking was sent already, before your last changes: close this form and change the booking on the sailing's page.");
     return sent.id;
   }

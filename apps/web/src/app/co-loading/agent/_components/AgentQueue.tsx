@@ -8,7 +8,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
-import { useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentAskedCargo, type AgentBoxProposal, type AgentQueueShipment } from "@/hooks/useCoLoadingServices";
+import { useAgentChanges, useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentAskedCargo, type AgentBoxProposal, type AgentQueueShipment, type ChangeOf } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
@@ -23,6 +23,7 @@ import { sailingTitle } from "../../_lib/sailings";
 import { PhoneBar } from "../../_components/PhoneCards";
 import { QueueTable } from "../../_components/QueueTable";
 import { RefreshFailed } from "../../_components/ReadFailed";
+import { cancelledOf } from "../../_lib/agentChange";
 import { AgentBookingModal } from "./AgentBookingModal";
 import { BookingRows } from "./BookingRows";
 import { HoldModal } from "./HoldModal";
@@ -32,14 +33,14 @@ import { ReceivedModal } from "./ReceivedModal";
 
 const ASKED = { asked: { tone: "amber", text: "Waiting for us" }, confirmed: { tone: "green", text: "Confirmed" }, refused: { tone: "red", text: "Refused" } } as const;
 
-function Asked({ asked, actions }: { asked: AgentAskedCargo[]; actions?: { change: (a: AgentAskedCargo) => void; withdraw: (a: AgentAskedCargo) => void } }) {
+function Asked({ asked, cancelled, actions }: { asked: AgentAskedCargo[]; /** The confirmed ones whose cancellation we accepted. */ cancelled: ReadonlySet<string>; actions?: { change: (a: AgentAskedCargo) => void; withdraw: (a: AgentAskedCargo) => void; ask?: (of: ChangeOf) => void } }) {
   const size = useNarrowWindow() ? "large" : "small";
   return (
     <BookingRows
       title={actions ? "Your bookings" : "The agent's bookings"}
       rows={asked}
       statusTitle="Our answer"
-      status={(a) => <Pill tone={ASKED[a.status].tone}>{ASKED[a.status].text}</Pill>}
+      status={(a) => (cancelled.has(a.id) ? <Pill tone="slate">Cancelled</Pill> : <Pill tone={ASKED[a.status].tone}>{ASKED[a.status].text}</Pill>)}
       note={(a) => a.reason}
       actions={(a) =>
         actions && a.status === "asked" ? (
@@ -51,6 +52,10 @@ function Asked({ asked, actions }: { asked: AgentAskedCargo[]; actions?: { chang
               Withdraw
             </Button>
           </>
+        ) : actions?.ask && a.status === "confirmed" && !cancelled.has(a.id) ? (
+          <Button size={size} aria-label={`Ask for a change of ${a.jobNumber || a.shipper}`} onClick={() => actions.ask?.({ source: "cargo", sourceId: a.id })}>
+            Ask for a change
+          </Button>
         ) : null
       }
       footer={<p className={`${HINT} m-0 px-4 py-3`}>What we answered stays here for 30 days. A confirmed one is among the shipments, with our job number.</p>}
@@ -93,6 +98,8 @@ interface AgentQueueProps {
   /** The count pressed on top; null for the whole queue. */
   view: HomeView | null;
   search: string;
+  /** Asks to change a booking we confirmed; left out for our own people. */
+  onAsk?: (of: ChangeOf) => void;
 }
 
 /** Received, and in no box: a tab beside those of the statuses. */
@@ -100,8 +107,9 @@ const RECEIVED_NO_BOX = "received_no_box";
 
 // The queue of a handling agent who runs the consolidation of an import service: the shipments we confirmed, with where
 // each stands, to tick and put in a box - and what the agent asked us for.
-export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
+export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueueProps) {
   const { queue, isLoading, isError, error, refreshFailed, refetch } = useAgentQueue(agent);
+  const cancelled = cancelledOf(useAgentChanges(agent).changes);
   const { sailings } = useAgentSailings(agent);
   const actions = useAgentQueueActions();
   const message = useMessages();
@@ -154,8 +162,15 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
     setLeaving(null);
   };
   const tickWords = [chosen.length > 0 && `${shipmentsWords(chosen.length)} ticked.`, ticksFull(chosen.length) && TICKS_FULL_WORDS, chosen.length > 0 && !boxable && "Move or take out what is in a box on the box's own page."].filter(Boolean).join(" ");
+  // A change is asked of one booking at a time, and only of one the agent made: what we confirmed ourselves is ours.
+  const single = chosen.length === 1 && chosen[0]!.bookingId ? chosen[0]!.bookingId : null;
   const buttons = (
     <>
+      {onAsk && chosen.some((s) => s.bookingId) && (
+        <Button size={narrow ? "large" : "middle"} disabled={!single} title={single ? undefined : "Tick one of your own bookings."} onClick={() => single && onAsk({ source: "cargo", sourceId: single })}>
+          Ask for a change
+        </Button>
+      )}
       <Button size={narrow ? "large" : "middle"} disabled={chosen.length === 0} onClick={() => start("received", null)}>
         Mark received
       </Button>
@@ -254,6 +269,7 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
       {(view === null || view === "waiting" || view === "refused") && (
         <>
           <Asked
+            cancelled={cancelled}
             asked={answersShown(mine(queue.asked), view).filter((a) => bookingMatches(a, search))}
             actions={
               isAgent
@@ -263,6 +279,7 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
                       setOpen("book");
                     },
                     withdraw: (a) => setLeaving({ asked: a }),
+                    ask: onAsk,
                   }
                 : undefined
             }

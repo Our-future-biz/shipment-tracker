@@ -1,7 +1,7 @@
 import { api, type Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { AgentAnsweredBooking, AgentArrival, AgentBox, AgentBoxCorrection, AgentBoxDetails, AgentBoxDetailsShown, AgentCharge, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBookingMore, AgentArrival, AgentBox, AgentBoxCorrection, AgentBoxDetails, AgentBoxDetailsShown, AgentCharge, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { coLoadingAgentService } from "../services/coLoadingAgent.service";
 
 // The agent portal: the only endpoints a handling agent's account reaches besides its own session
@@ -50,6 +50,8 @@ interface BookingFieldsRequest {
   /** With dangerous goods, needed: the proper shipping name, at most 200 characters, and I, II, III or none. "" for others; left out, by a page from before they were asked, the booking is refused in words. */
   adrProperName?: string & MaxLen<800>;
   adrPackingGroup?: string & MaxLen<4>;
+  /** Packages, Incoterm, ready date, contact, notify party, order numbers and a remark, checked by the service; left out by a page from before they were asked. */
+  more?: AgentBookingMore;
   /** On a routed booking only, and at least one there. */
   charges: AgentCharge[] & MaxLen<20>;
 }

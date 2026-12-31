@@ -10,6 +10,7 @@ import { coLoadingServiceTable as services, type CoLoadingServiceRecord } from "
 import { coLoadingSailingTable as sailingTable, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
+import { requestsSince } from "./coLoadingAgentChange.repository";
 import { hearsService, inCharge, type Hearer } from "./coLoadingAgentRecord.repository";
 import { endLeftBehind, heldLive } from "./coLoadingSailing.repository";
 import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
@@ -29,7 +30,7 @@ export interface WaitingSum {
   weightKg: number;
   volumeCbm: number;
 }
-type Judge = (sailing: CoLoadingSailingRecord, waiting: number, service: CoLoadingServiceRecord | undefined, sum: WaitingSum) => void;
+type Judge = (sailing: CoLoadingSailingRecord, waiting: number, service: CoLoadingServiceRecord | undefined, sum: WaitingSum, requests: number) => void;
 
 /** One agent's bookings on one sailing take turns: what the box holds stays as it was judged until the write. */
 const inTurn = (tx: Tx, companyId: string, sailingId: string, agentCustomerId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-booking:${companyId}:${sailingId}:${agentCustomerId}`}))`);
@@ -194,6 +195,7 @@ class CoLoadingAgentBookingRepository {
    * Books cargo on a sailing. "taken": the shipment waits in another booking; "gone": no such sailing. `judge` throws to
    * refuse. One agent's bookings on one sailing take turns, so that the limit holds, and a second send of one form
    * (`requestId`) gets the booking the first one made, as `earlier`: the caller judges whether it still answers the form.
+   * `judge` also gets how many requests the account made since `dayStart`.
    * The service is held as well: its agent is not changed, nor the service closed, between the judging and the write.
    */
   async create(
@@ -201,6 +203,7 @@ class CoLoadingAgentBookingRepository {
     companyId: string,
     by: By,
     judge: Judge,
+    dayStart: Date,
   ): Promise<CoLoadingAgentBookingRecord | { earlier: CoLoadingAgentBookingRecord } | "gone" | "taken"> {
     const { sailingId, agentCustomerId, kind, shipmentId, jobNumber, fields, requestId = null } = values;
     return db.transaction(async (tx) => {
@@ -222,7 +225,7 @@ class CoLoadingAgentBookingRepository {
         .select({ n: count() })
         .from(bookings)
         .where(and(eq(bookings.companyId, companyId), eq(bookings.sailingId, sailingId), eq(bookings.agentCustomerId, agentCustomerId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt)));
-      judge(sailing, waiting?.n ?? 0, service, await sumWaiting(tx, sailingId, companyId));
+      judge(sailing, waiting?.n ?? 0, service, await sumWaiting(tx, sailingId, companyId), await requestsSince(tx, by.id, companyId, dayStart));
       const [row] = await tx
         .insert(bookings)
         .values({ companyId, sailingId, agentCustomerId, kind, shipmentId, requestId, ...stored(fields), createdById: by.id, createdByName: by.name })

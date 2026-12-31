@@ -56,6 +56,12 @@ class CoLoadingAgentRecordRepository {
     await db.insert(acts).values({ ...act, at: new Date() });
   }
 
+  /** Whether our managers were told since `since` that this account reached its daily limit. */
+  async limitToldSince(companyId: string, userId: string, since: Date): Promise<boolean> {
+    const [row] = await db.select({ id: acts.id }).from(acts).where(and(eq(acts.companyId, companyId), eq(acts.did, "limit"), eq(acts.byId, userId), gte(acts.at, since))).limit(1);
+    return row !== undefined;
+  }
+
   /** Those of these shipments that name the agent, by id: what is done to any other is not the agent's to know. */
   async ofAgent(shipmentIds: string[], agentCustomerId: string, companyId: string): Promise<{ id: string; jobNumber: string }[]> {
     if (shipmentIds.length === 0) return [];
@@ -86,7 +92,8 @@ class CoLoadingAgentRecordRepository {
           // Of a sailing removed since there is nothing to open.
           or(isNull(acts.sailingId), sql`${sailings.id} IS NOT NULL`),
           sql`NOT (${acts.seenBy} ? ${userId})`,
-          or(hearsService(hearer, made), theirShipment),
+          // An account at its daily limit is every manager's to know, whoever coordinates the service.
+          or(hearsService(hearer, made), theirShipment, hearer.manager ? eq(acts.did, "limit") : undefined),
         ),
       )
       .orderBy(desc(acts.at))

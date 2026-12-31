@@ -225,7 +225,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     // The shipment's own cargo while the box it is in is not read: never 0.
     expect(chip()).toMatch(/moveFillWords\(boxThere, boxThereFailed, moveTo, movedCargo\(boxNow \? [^\n]+ : ownCargo\)\)/);
     // An empty list whose refresh failed is not "no agent booking waits".
-    expect(source("AgentBookingsCard.tsx")).toMatch(/!made && !asked\) return refreshFailed \? <RefreshFailed /);
+    expect(source("AgentBookingsCard.tsx")).toMatch(/!made && !asked && !several\) return refreshFailed \? <RefreshFailed /);
   });
 
   it("a link's notes are said wherever shipments are put on a sailing", () => {

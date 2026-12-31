@@ -75,8 +75,11 @@ export interface ScreeningMark {
   detail: string;
 }
 
+/** What is read of a shipment's screening, or of a booking's; `customerId` is left out where it does not say who is in the Customer Database. */
+type Screened = { unscreened: number; hits: number; parties: readonly { name: string; roles: readonly string[]; state: string; customerId?: string | null }[] };
+
 const STATE_WORDS: Record<string, string> = { match: "Match", possible_match: "Possible match", none: "Not screened", due: "Screening due again", clear: "Screened, clear" };
-const partyWords = (p: ShipmentScreening["parties"][number]) => `${p.name} (${[...p.roles, ...(p.customerId ? [] : ["typed by hand"])].join(", ")}): ${STATE_WORDS[p.state] ?? p.state}`;
+const partyWords = (p: Screened["parties"][number]) => `${p.name} (${[...p.roles, ...(p.customerId === null ? ["typed by hand"] : [])].join(", ")}): ${STATE_WORDS[p.state] ?? p.state}`;
 const isHitState = (state: string) => state === "match" || state === "possible_match";
 
 /**
@@ -84,7 +87,7 @@ const isHitState = (state: string) => state === "match" || state === "possible_m
  * to a sailing, and on its own page. Red for a party that matched, amber for one not screened (never,
  * or not within the year); null when every party is screened and clear, or while it is not known.
  */
-export function shipmentScreeningMark(s: ShipmentScreening | null | undefined): ScreeningMark | null {
+export function shipmentScreeningMark(s: Screened | null | undefined): ScreeningMark | null {
   if (!s) return null;
   if (s.hits > 0) {
     const hits = s.parties.filter((p) => isHitState(p.state));
@@ -103,7 +106,7 @@ export function shipmentScreeningMark(s: ShipmentScreening | null | undefined): 
  * stays red beside the amber "not read", as Link shipments shows it: "not read" alone would hide it
  * (Review 2, minor 8). `read` is the answer's; a failed read knows nothing and says only "not read".
  */
-export function shipmentScreeningMarks(s: ShipmentScreening | null | undefined, read: boolean): { known: ScreeningMark | null; notRead: boolean } {
+export function shipmentScreeningMarks(s: Screened | null | undefined, read: boolean): { known: ScreeningMark | null; notRead: boolean } {
   return { known: shipmentScreeningMark(s && !read ? { ...s, unscreened: 0 } : s), notRead: !read };
 }
 

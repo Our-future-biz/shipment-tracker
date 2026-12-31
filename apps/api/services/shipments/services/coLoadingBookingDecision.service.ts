@@ -1,10 +1,9 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
-import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { db } from "../db/db";
-import type { AgentBookingsWaiting, AgentBookingToDecide } from "../interfaces/interfaces";
+import type { AgentBookingsWaiting, AgentBookingToDecide, RequestScreening } from "../interfaces/interfaces";
 import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
 import { acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, packingGroupOf, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
@@ -16,6 +15,7 @@ import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooki
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { sentences } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
+import { inChargeOf, requireScreened, screeningOfRequest } from "./coLoadingRequestAccept";
 import { backInBox } from "./coLoadingRoll.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -57,6 +57,7 @@ class CoLoadingBookingDecisionService {
       const figures = own ? countedFigures(own) : null;
       return {
         ...inBox(b),
+        more: b.more ?? null,
         agentName: names.get(b.agentCustomerId) ?? "",
         cargoDescription: b.cargoDescription,
         charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
@@ -69,6 +70,10 @@ class CoLoadingBookingDecisionService {
         updatedAt: b.updatedAt.toISOString(),
       };
     });
+  }
+
+  async screeningOf(id: string, companyId: string): Promise<RequestScreening> {
+    return screeningOfRequest(await this.found(id, companyId), companyId);
   }
 
   private async agentNames(rows: readonly { agentCustomerId: string }[]): Promise<Map<string, string>> {
@@ -91,9 +96,10 @@ class CoLoadingBookingDecisionService {
   /**
    * Accepts a booking: it becomes a shipment in the box. `reason`: asked once the sailing is closed for cargo, as for a
    * shipment linked then. `notes`: what could not be written with it, each a sentence; the booking is accepted either way.
-   * One whose shipment is in this box already, linked by hand, is only answered (acceptInBox).
+   * One whose shipment is in this box already, linked by hand, is only answered (acceptInBox). `personInCharge` and
+   * `screeningReason`: coLoadingRequestAccept.
    */
-  async accept(id: string, expected: string, reason: string | undefined, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
+  async accept(id: string, expected: string, said: { reason?: string; personInCharge?: string; screeningReason?: string }, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
     const { companyID: companyId, userID } = actor;
     const booking = await this.found(id, companyId);
     requireMayAccept(booking.kind, actor);
@@ -102,7 +108,8 @@ class CoLoadingBookingDecisionService {
     const [on] = booking.shipmentId ? await sailings.sailingsOf([booking.shipmentId], companyId) : [];
     if (booking.shipmentId && on?.sailingId === sailing.id) return this.acceptInBox(booking, booking.shipmentId, expected, sailing, actor);
     const service = await coLoadingServiceService.requireOpen(sailing.serviceId, companyId);
-    const note = (reason ?? "").trim();
+    const note = (said.reason ?? "").trim();
+    const screened = await requireScreened(booking, said.screeningReason, actor);
     const by = { id: userID, name: await userNameOf(userID) };
     const held = async (tx: Parameters<typeof bookings.hold>[0]) => {
       const now = await bookings.hold(tx, booking, expected);
@@ -128,8 +135,7 @@ class CoLoadingBookingDecisionService {
       await db.transaction(async (tx) => taken(tx, await held(tx), shipment));
     } else {
       const values = shipmentOfBooking({ ...booking, weightKg: Number(booking.weightKg), volumeCbm: Number(booking.volumeCbm) }, service, sailing);
-      // Whoever accepts it has it in charge, as a new shipment's creator does; a superadmin is no one's person in charge.
-      const personInCharge = actor.role === "superadmin" ? "" : (await userEmailOf(userID)).trim().toLowerCase();
+      const personInCharge = await inChargeOf(said.personInCharge, service.coordinatorIds, actor);
       let now: Awaited<ReturnType<typeof held>>;
       // Created with no role given: the app's own create, which takes the agent's company as Customer though it has no Customer role.
       const made = await shipmentService.create(companyId, { ...values, personInCharge }, userID, {
@@ -147,7 +153,7 @@ class CoLoadingBookingDecisionService {
       // Its cost lines, straight away; what cannot go now is retried (shipmentPush). Never throws.
       if (booking.charges.length > 0) await deliverShipmentPushes(shipment.id);
     }
-    await this.answered(booking, sailing, shipment, "", actor);
+    await this.answered(booking, sailing, shipment, "", actor, screened);
     await coLoadingSailingService.boxTouched(sailing.id, companyId, [shipment.id]);
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
@@ -224,9 +230,9 @@ class CoLoadingBookingDecisionService {
   }
 
   /** Our answer, in the record the agent reads: accepted, or - with the reason - refused. */
-  private answered(booking: CoLoadingAgentBookingRecord, sailing: CoLoadingSailingRecord, shipment: { id: string; jobNumber: string } | null, refused: string, actor: Actor): Promise<void> {
+  private answered(booking: CoLoadingAgentBookingRecord, sailing: CoLoadingSailingRecord, shipment: { id: string; jobNumber: string } | null, refused: string, actor: Actor, screened = ""): Promise<void> {
     const what = shipment?.jobNumber || [booking.shipper, booking.reference && `ref. ${booking.reference}`, `${booking.colli} colli`].filter(Boolean).join(", ");
-    const words = refused ? { text: sentences(`Refused the agent's booking of ${what}`, refused), agentText: sentences(`Your booking of ${what} was refused`, refused), atOnce: true } : { text: `Accepted the agent's booking: ${what}`, agentText: `Your booking is accepted: ${what}` };
+    const words = refused ? { text: sentences(`Refused the agent's booking of ${what}`, refused), agentText: sentences(`Your booking of ${what} was refused`, refused), atOnce: true } : { text: sentences(`Accepted the agent's booking: ${what}`, screened), agentText: `Your booking is accepted: ${what}` };
     return coLoadingAgentRecordService.add("ours", { serviceId: sailing.serviceId, agentCustomerId: booking.agentCustomerId, sailingId: sailing.id, did: "answered", shipmentIds: shipment ? [shipment.id] : [], ...words }, actor);
   }
 

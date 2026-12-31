@@ -736,6 +736,12 @@ export function useAgentBookingsToDecide(sailingId: string) {
 
 const AGENT_BOOKINGS_WAITING_KEY = ["co-loading-agent-bookings-waiting"] as const;
 
+/** Who has the new shipment in charge (their e-mail), and why a booking is accepted though a party matched in screening. */
+export interface AcceptedWith {
+  personInCharge?: string;
+  screeningReason?: string;
+}
+
 /** Our people's answer to an agent's booking. The page and the bell are read again after each, a refused one too. */
 export function useDecideAgentBooking() {
   const qc = useQueryClient();
@@ -743,7 +749,7 @@ export function useDecideAgentBooking() {
     void qc.invalidateQueries({ queryKey: AGENT_BOOKINGS_WAITING_KEY });
     return afterShipmentSailingWrite(qc);
   };
-  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason?: string }) => api.shipments.coLoadingAgentBookingAccept(id, params), onSettled });
+  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason?: string } & AcceptedWith) => api.shipments.coLoadingAgentBookingAccept(id, params), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentBookingRefuse(id, params), onSettled });
   return { accept, refuse };
 }
@@ -834,9 +840,9 @@ export function useServiceAgentActions(serviceId: string) {
   const remind = useMutation({ mutationFn: (input: { shipmentIds: string[]; subject: string; text: string }) => api.shipments.coLoadingServiceAgentRemind(serviceId, input), onSettled });
   const takeBack = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentTakeBack(serviceId, { shipmentIds }), onSettled });
   const acceptMeasured = useMutation({ mutationFn: (input: { shipmentId: string; expected: string }) => api.shipments.coLoadingAgentMeasuredAccept(serviceId, input), onSettled });
-  const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoAccept(id, { expected }), onSettled });
+  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string } & AcceptedWith) => api.shipments.coLoadingAgentCargoAccept(id, params), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
-  const approveBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxApprove(id), onSettled });
+  const approveBox = useMutation({ mutationFn: ({ id, corrected }: { id: string; corrected?: interfaces.AgentBoxCorrected }) => api.shipments.coLoadingAgentBoxApprove(id, { corrected }), onSettled });
   const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
   return { confirm, note, remind, takeBack, acceptMeasured, accept, refuse, approveBox, refuseBox };
 }
@@ -848,6 +854,60 @@ export function useAgentWork() {
   const query = useQuery({ queryKey: AGENT_WORK_KEY, queryFn: () => bellRead("agentWork", () => api.shipments.coLoadingAgentWork()) });
   const seen = useMutation({ mutationFn: (ids: string[]) => api.shipments.coLoadingAgentWorkSeen({ ids }), onSettled: () => qc.invalidateQueries({ queryKey: AGENT_WORK_KEY }) });
   return { waiting: query.data?.waiting ?? [], acts: query.data?.acts ?? [], seen };
+}
+
+export type AgentChange = interfaces.AgentChange;
+export type AgentChangeToDecide = interfaces.AgentChangeToDecide;
+/** Where a booking the agent may ask to change was made, and its id there. */
+export type ChangeOf = Pick<AgentChange, "source" | "sourceId">;
+
+/** What the agent asked to change of its accepted bookings (`agent`: whose, for our own people). */
+export function useAgentChanges(agent?: string) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "agent", agent ?? "own", "changes"], queryFn: async () => (await api.shipments.coLoadingAgentChanges({ agent })).data, staleTime: 0, refetchInterval: PORTAL_REFRESH_MS, refetchOnWindowFocus: true });
+  return { changes: query.data ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+/** The booking as it is agreed now, read when the form opens. */
+export function useAgentChangeStart(of: ChangeOf | null) {
+  return useQuery({ queryKey: [...LIST_KEY, "agent", "own", "change-start", of?.source, of?.sourceId], queryFn: () => api.shipments.coLoadingAgentChangeStart(of!.source, of!.sourceId), enabled: of !== null, staleTime: 0, gcTime: 0, refetchOnWindowFocus: false });
+}
+
+export function useAgentChangeActions() {
+  const qc = useQueryClient();
+  const onSettled = () => qc.invalidateQueries({ queryKey: LIST_KEY });
+  const ask = useMutation({ mutationFn: (input: Parameters<typeof api.shipments.coLoadingAgentChangeAsk>[0]) => api.shipments.coLoadingAgentChangeAsk(input), onSettled });
+  const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentChangeWithdraw(id, { expected }), onSettled });
+  return { ask, withdraw };
+}
+
+/** What a service's handling agent asks to change, for our people. */
+export function useServiceAgentChanges(serviceId: string) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent-changes", serviceId],
+    queryFn: async () => (await api.shipments.coLoadingServiceAgentChanges(serviceId)).data,
+    enabled: isUuid(serviceId),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  return { changes: query.data ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+export function useDecideAgentChange() {
+  const qc = useQueryClient();
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
+    return afterShipmentSailingWrite(qc);
+  };
+  const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingServiceAgentChangeAccept(id, { expected }), onSettled });
+  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingServiceAgentChangeRefuse(id, params), onSettled });
+  return { accept, refuse };
+}
+
+/** How the parties of a booking that waits stand in sanctions screening, read while it is about to be accepted. */
+export function useRequestScreening(of: { source: AgentChange["source"]; id: string } | null) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "request-screening", of?.source, of?.id], queryFn: () => api.shipments.coLoadingAgentRequestScreening(of!.source, of!.id), enabled: of !== null, staleTime: 0 });
+  return { screening: query.data ?? null, isLoading: query.isLoading, isError: query.isError };
 }
 
 /** One sailing of the agent portal with its box. */

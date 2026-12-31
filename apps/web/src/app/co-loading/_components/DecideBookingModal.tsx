@@ -6,15 +6,17 @@ import { AppModal } from "@/components/AppModal";
 import { useDecideAgentBooking } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords, statedWords } from "../_lib/agentBooking";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
+import { InChargeField, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
+import { MoreOfBooking } from "./MoreOfBooking";
 import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
 
 interface DecideBookingModalProps {
   asked: { booking: interfaces.AgentBookingToDecide; answer: "accept" | "refuse" } | null;
   sailing: { stage?: string | null };
+  coordinatorIds: readonly string[];
   onClose: () => void;
   onAccepted: (made: { shipmentId: string; jobNumber: string; notes: string[] }) => void;
   /** The booking read again; null when it no longer waits. */
@@ -23,8 +25,7 @@ interface DecideBookingModalProps {
 
 // Accept or refuse a handling agent's booking. It is answered as it is shown here: one the agent changed meanwhile is
 // refused by the server, so nothing is accepted unseen; the dialog then shows it as it is now, to be answered again.
-export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIsNow }: DecideBookingModalProps) {
-  const { user } = useAuth();
+export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, onAccepted, asItIsNow }: DecideBookingModalProps) {
   const { accept, refuse } = useDecideAgentBooking();
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,10 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
   }, [asked]);
   const booking = asked && fresh?.id === asked.booking.id ? fresh : asked?.booking;
   const accepting = asked?.answer === "accept";
+  const inCharge = useInCharge(coordinatorIds, asked);
+  const screened = useScreenedAccept(accepting && booking ? { source: "booking", id: booking.id } : null);
+  // One of our own shipments keeps its person in charge.
+  const makesOne = accepting && booking && !booking.shipment;
   const asksReason = !accepting || (linkNeedsReason(sailing) && !booking?.inBox);
   const busy = accept.isPending || refuse.isPending;
   const differs = booking && accepting ? [figuresDiffer(booking), goodsDiffer(booking)].filter((w): w is string => w !== null) : [];
@@ -46,8 +51,9 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
     if (!booking) return;
     const why = reason.trim();
     if (asksReason && !why) return setError(accepting ? "Say why the shipment still goes on this sailing." : "Say why the booking is refused.");
+    if (accepting && screened.problem) return setError(screened.problem);
     try {
-      if (accepting) onAccepted(await accept.mutateAsync({ id: booking.id, expected: booking.updatedAt, ...(asksReason ? { reason: why } : {}) }));
+      if (accepting) onAccepted(await accept.mutateAsync({ id: booking.id, expected: booking.updatedAt, ...(asksReason ? { reason: why } : {}), ...(makesOne && inCharge.value ? { personInCharge: inCharge.value } : {}), ...screened.with }));
       else await refuse.mutateAsync({ id: booking.id, expected: booking.updatedAt, reason: why });
       onClose();
     } catch (err) {
@@ -67,7 +73,7 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="primary" danger={!accepting} loading={busy} onClick={handleAnswer}>
+          <Button type="primary" danger={!accepting} loading={busy} disabled={accepting && (screened.isLoading || screened.refused)} onClick={handleAnswer}>
             {accepting ? "Accept" : "Refuse"}
           </Button>
         </div>
@@ -87,9 +93,10 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
               ))}
             </ul>
           )}
+          <MoreOfBooking more={booking.more} />
           {accepting ? (
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
-              {acceptWords(booking, user?.role === "superadmin").map((line) => (
+              {acceptWords(booking).map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
@@ -101,6 +108,8 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
               {words}
             </p>
           ))}
+          {makesOne && <InChargeField id="accept-booking-person" inCharge={inCharge} />}
+          {accepting && <ScreenedNote screened={screened} />}
           {asksReason && (
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>

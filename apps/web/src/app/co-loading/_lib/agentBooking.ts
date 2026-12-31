@@ -1,4 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
+import { formatDayWords } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { usedWith, wholePct, type BoxMeter, type MeterKind } from "./boxUtilization";
 
@@ -40,6 +41,56 @@ export interface BookingForm {
   /** "" until it is picked. */
   adrPackingGroup: string;
   charges: ChargeForm[];
+  packages: PackageForm[];
+  incoterm: string;
+  readyOn: string | null;
+  shipperContact: string;
+  notifyParty: string;
+  orderNumbers: string;
+  remark: string;
+}
+
+export interface PackageForm {
+  /** Its row's key in the form. */
+  key: number;
+  pieces: number | null;
+  packageType: string;
+  lengthCm: number | null;
+  widthCm: number | null;
+  heightCm: number | null;
+  notStackable: boolean;
+}
+export const PACKAGES_MAX = 30;
+export const emptyPackage = (key: number): PackageForm => ({ key, pieces: null, packageType: "", lengthCm: null, widthCm: null, heightCm: null, notStackable: false });
+const NOTHING_MORE = { packages: [] as PackageForm[], incoterm: "", readyOn: null as string | null, shipperContact: "", notifyParty: "", orderNumbers: "", remark: "" };
+
+const sized = (p: Pick<PackageForm, "lengthCm" | "widthCm" | "heightCm">) => p.lengthCm !== null && p.widthCm !== null && p.heightCm !== null;
+/** The form with these packages: they give its colli, and with all their sizes known its volume, as the server works it out. */
+export function withPackages(form: BookingForm, packages: PackageForm[]): BookingForm {
+  if (packages.length === 0) return { ...form, packages };
+  const volume = packages.every(sized) ? packages.reduce((n, p) => n + (p.pieces ?? 0) * ((p.lengthCm! * p.widthCm! * p.heightCm!) / 1_000_000), 0) : null;
+  return { ...form, packages, colli: packages.reduce((n, p) => n + (p.pieces ?? 0), 0) || null, volumeCbm: volume === null ? form.volumeCbm : Math.round(volume * 1000) / 1000 || null };
+}
+/** The volume is worked out from the packages, not typed. */
+export const volumeFromPackages = (form: Pick<BookingForm, "packages">): boolean => form.packages.length > 0 && form.packages.every(sized);
+
+/** "10 × Pallet(s) 120 × 80 × 100 cm, not stackable". */
+export const packageWords = (p: interfaces.AgentPackage): string =>
+  [`${p.pieces} × ${p.packageType || "pieces"}${sized(p) ? ` ${p.lengthCm} × ${p.widthCm} × ${p.heightCm} cm` : ""}`, p.notStackable && "not stackable"].filter(Boolean).join(", ");
+
+/** What else the agent said of a booking, line by line. */
+export function moreLines(more: interfaces.AgentBookingMore | null | undefined): [string, string][] {
+  if (!more) return [];
+  const lines: [string, string][] = [
+    ["Packages", more.packages.map(packageWords).join("; ")],
+    ["Incoterm", more.incoterm],
+    ["Cargo ready", more.readyOn ? formatDayWords(more.readyOn) : ""],
+    ["Shipper's contact", more.shipperContact],
+    ["Notify party", more.notifyParty],
+    ["Order numbers", more.orderNumbers],
+    ["Remark", more.remark],
+  ];
+  return lines.filter(([, said]) => said !== "");
 }
 
 export const emptyCharge = (key: number, type: ChargeForm["type"] = "revenue"): ChargeForm => ({ key, type, what: "", amount: null, currency: "EUR" });
@@ -59,15 +110,15 @@ export const statedWords = (b: { dangerous: boolean; dangerousStated?: boolean }
 
 /** The form of a new booking, or of one to change: one from before it was asked says nothing of dangerous goods. */
 export function bookingForm(b: AgentBooking | null): BookingForm {
-  if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS, charges: [emptyCharge(0)] };
-  const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, dangerousStated, adrUn, adrClass, adrProperName = "", adrPackingGroup = "", charges } = b;
-  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous: dangerous || dangerousStated ? dangerous : null, adrUn, adrClass, adrProperName, adrPackingGroup, charges: charges.map((c, key) => ({ ...c, key })) };
+  if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS, ...NOTHING_MORE, charges: [emptyCharge(0)] };
+  const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, dangerousStated, adrUn, adrClass, adrProperName = "", adrPackingGroup = "", charges, more } = b;
+  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous: dangerous || dangerousStated ? dangerous : null, adrUn, adrClass, adrProperName, adrPackingGroup, ...NOTHING_MORE, ...(more ? { ...more, packages: more.packages.map((p, key) => ({ ...p, key })) } : {}), charges: charges.map((c, key) => ({ ...c, key })) };
 }
 
 /** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty, and so do the dangerous goods' details, which were those of the cargo before; one not marked as dangerous is still to be said so. null: cargo typed by hand again. */
 export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBook | null): BookingForm {
-  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS };
-  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, ...NO_GOODS, dangerous: s.dangerous || null };
+  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, packages: [], ...NO_GOODS };
+  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, packages: [], ...NO_GOODS, dangerous: s.dangerous || null };
 }
 
 /** A row of the money nothing was typed in: left out of what is sent. */
@@ -76,23 +127,38 @@ const untouched = (c: ChargeForm) => !c.what.trim() && c.amount === null;
 /** A dangerous goods class as the server takes it (api lib/coLoadingBooking checkBooking): "3", "6.1", "1.4G". */
 const ADR_CLASS = /^[1-9](\.[1-9][A-Z]?)?$/i;
 
-/** Why the form is not sent yet, or null. `named`: its cargo is one of our shipments, whose parties are not typed. */
-export function bookingProblem(f: BookingForm, named: boolean): string | null {
-  if (!named && !f.shipper.trim()) return "Give the shipper.";
-  if (!named && !f.consignee.trim()) return "Give the consignee.";
+/** What is wrong with the figures, the packages or the amounts, or null. */
+export function cargoProblem(f: BookingForm): string | null {
+  return figuresProblem(f) ?? chargesProblem(f);
+}
+function figuresProblem(f: BookingForm): string | null {
+  if (f.packages.some((p) => p.pieces === null || !Number.isInteger(p.pieces) || p.pieces < 1)) return "Packages: give the pieces of each line, 1 or more.";
+  if (f.packages.some((p) => !sized(p) && [p.lengthCm, p.widthCm, p.heightCm].some((v) => v !== null))) return "Packages: give the length, the width and the height of a line, or none of them.";
+  if (f.packages.some((p) => [p.lengthCm, p.widthCm, p.heightCm].some((v) => v !== null && !(v > 0)))) return "Packages: give each size in cm, above 0.";
   if (f.colli === null || !Number.isInteger(f.colli) || f.colli < 1) return "Give the number of colli, 1 or more.";
   if (!(f.weightKg !== null && f.weightKg > 0)) return "Give the weight in kg, above 0.";
-  if (!(f.volumeCbm !== null && f.volumeCbm > 0)) return "Give the volume in cbm, above 0.";
-  if (f.dangerous === null) return "Say whether the goods are dangerous.";
-  if (f.dangerous && !/^(un\s*)?\d{4}$/i.test(f.adrUn.trim())) return "Dangerous goods: give the UN number, 4 digits (e.g. 1203).";
-  if (f.dangerous && !ADR_CLASS.test(f.adrClass.trim())) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
-  if (f.dangerous && !f.adrProperName.trim()) return "Dangerous goods: give the proper shipping name (e.g. Paint).";
-  if (f.dangerous && !f.adrPackingGroup) return 'Dangerous goods: pick the packing group, or "None" where the goods have none.';
+  return f.volumeCbm !== null && f.volumeCbm > 0 ? null : "Give the volume in cbm, above 0.";
+}
+function chargesProblem(f: BookingForm): string | null {
   if (f.kind !== "routed") return null;
   const typed = f.charges.filter((c) => !untouched(c));
   if (typed.length === 0) return "A routed shipment needs its revenue, its collectables or both.";
   const bad = typed.find((c) => !c.what.trim() || !(c.amount !== null && c.amount > 0));
   return bad ? `${CHARGE_LABEL[bad.type]}: say what it is for and give an amount above 0.` : null;
+}
+
+/** Why the form is not sent yet, or null. `named`: its cargo is one of our shipments, whose parties are not typed. */
+export function bookingProblem(f: BookingForm, named: boolean): string | null {
+  if (!named && !f.shipper.trim()) return "Give the shipper.";
+  if (!named && !f.consignee.trim()) return "Give the consignee.";
+  const figures = figuresProblem(f);
+  if (figures) return figures;
+  if (f.dangerous === null) return "Say whether the goods are dangerous.";
+  if (f.dangerous && !/^(un\s*)?\d{4}$/i.test(f.adrUn.trim())) return "Dangerous goods: give the UN number, 4 digits (e.g. 1203).";
+  if (f.dangerous && !ADR_CLASS.test(f.adrClass.trim())) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
+  if (f.dangerous && !f.adrProperName.trim()) return "Dangerous goods: give the proper shipping name (e.g. Paint).";
+  if (f.dangerous && !f.adrPackingGroup) return 'Dangerous goods: pick the packing group, or "None" where the goods have none.';
+  return chargesProblem(f);
 }
 
 /** What is sent for a form without a problem. */
@@ -111,6 +177,15 @@ export function bookingRequest(f: BookingForm): interfaces.AgentBookingInput {
     adrProperName: f.dangerous ? f.adrProperName : "",
     adrPackingGroup: f.dangerous ? f.adrPackingGroup : "",
     charges: f.kind === "routed" ? f.charges.filter((c) => !untouched(c)).map(({ type, what, amount, currency }) => ({ type, what, amount: amount ?? 0, currency })) : [],
+    more: {
+      packages: f.packages.map(({ key: _row, pieces, ...p }) => ({ ...p, pieces: pieces ?? 0 })),
+      incoterm: f.incoterm,
+      readyOn: f.readyOn || null,
+      shipperContact: f.shipperContact,
+      notifyParty: f.notifyParty,
+      orderNumbers: f.orderNumbers,
+      remark: f.remark,
+    },
   };
 }
 
@@ -143,12 +218,12 @@ const GOODS_WORDS: Record<ToDecide["declaredGoods"], (b: ToDecide) => string[]> 
   differs: () => [],
 };
 
-/** What accepting the booking does, line by line, before it is done. A superadmin is nobody's Person in Charge, so theirs stays empty. */
-export function acceptWords(b: ToDecide, superadmin = false): string[] {
+/** What accepting the booking does, line by line, before it is done. */
+export function acceptWords(b: ToDecide): string[] {
   const agent = b.agentName || "the agent's company";
   if (b.shipment) return [b.inBox ? `${jobOf(b)} is in the box already: the agent sees its booking as accepted, and nothing else in the box changes.` : `${jobOf(b)} goes in the box, with its own figures.`, ...GOODS_WORDS[b.declaredGoods](b)];
   return [
-    `A new shipment is created with this cargo and goes in the box, ${superadmin ? "with no Person in Charge: name one on the shipment" : "with you as its Person in Charge"}.`,
+    "A new shipment is created with this cargo and goes in the box.",
     b.kind === "routed" ? `Customer and Agent: ${agent}. You can change the customer on the shipment.` : `Agent: ${agent}. The customer stays empty: fill it in on the shipment.`,
     ...(b.charges.some((c) => c.type === "revenue") ? ["Revenue becomes selling lines on its Costs Breakdown, ticked for the invoice."] : []),
     ...(b.charges.some((c) => c.type === "collectable")

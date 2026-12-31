@@ -10,6 +10,7 @@ vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRe
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const boxes = vi.hoisted(() => ({ detailsFor: vi.fn(async (): Promise<object | null> => null), arrivalFor: vi.fn(async (): Promise<object | null> => null), correctionsFor: vi.fn(async () => []), save: vi.fn(async () => ({ at: "2026-12-31T08:00:00.000Z" })), correct: vi.fn() }));
 vi.mock("../../services/coLoadingAgentBox.service", () => ({ coLoadingAgentBoxService: boxes }));
+vi.mock("../../services/coLoadingAgentLimit", () => ({ dayStart: () => new Date(0), requireUnderDaily: vi.fn(), withDailyLimit: (_of: object, _by: object, request: () => Promise<unknown>) => request() }));
 vi.mock("~encore/clients", () => ({ auth }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: bookings }));
@@ -158,7 +159,7 @@ describe("the agent's bookings", () => {
 
   it("are kept for the account's company, on a sailing of its service only", async () => {
     await expect(service.book(SAILING, "nominated", null, input, agent)).resolves.toEqual({ id: "new" });
-    expect(bookings.create).toHaveBeenCalledWith(expect.objectContaining({ sailingId: SAILING, agentCustomerId: MINE, shipmentId: null }), COMPANY, { id: "ag1", name: "Agent Wang" }, expect.any(Function));
+    expect(bookings.create).toHaveBeenCalledWith(expect.objectContaining({ sailingId: SAILING, agentCustomerId: MINE, shipmentId: null }), COMPANY, { id: "ag1", name: "Agent Wang" }, expect.any(Function), expect.any(Date));
     repo.get.mockResolvedValue({ id: SAILING, serviceId: "theirs", stage: "open" });
     await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "not_found" });
     await expect(service.changeBooking(booking.id, input, "x", agent)).rejects.toMatchObject({ code: "not_found" });
@@ -287,10 +288,10 @@ describe("the agent's bookings", () => {
     await expect(service.book(SAILING, "nominated", SHIPMENT, input, agent)).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("send the changes of one accepted meanwhile to the forwarder: the agent can't change it any more", async () => {
+  it("ask for a change of one accepted meanwhile: the form itself changes it no more", async () => {
     const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "accepted", shipmentId: SHIPMENT, weightKg: "100.0", volumeCbm: "1.000" };
     bookings.byRequest.mockResolvedValue(sent);
-    await expect(service.book(SAILING, "nominated", null, { ...input, colli: 2 }, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("has been accepted: close this form and send the changes to the forwarder") });
+    await expect(service.book(SAILING, "nominated", null, { ...input, colli: 2 }, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("has been accepted: close this form and ask for the change on the booking") });
   });
 
   it("say why a change or a withdrawal was not made", async () => {

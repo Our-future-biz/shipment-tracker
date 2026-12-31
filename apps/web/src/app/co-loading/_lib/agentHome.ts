@@ -55,13 +55,13 @@ export const closesSoon = (s: Pick<Sailing, "stage" | "departureDate" | "cutoffD
 const ofService = <T extends { serviceId: string }>(list: readonly T[] | undefined, serviceId: string): T[] => (list ?? []).filter((x) => x.serviceId === serviceId);
 
 /** The counts on top of the home, for one service. What is not read yet is left out, never shown as 0. */
-export function homeCounts(service: HomeService, queue: Queue | null, sailings: Sailings | null, today: string): HomeCount[] {
+export function homeCounts(service: HomeService, queue: Queue | null, sailings: Sailings | null, today: string, changes: readonly { serviceId: string; status: string }[] = []): HomeCount[] {
   const fills = agentRunsBoxes(service);
   if (!sailings || (fills && !queue)) return [];
   const bookings = ofService(sailings.bookings, service.id);
   const asks = fills ? [...ofService(queue!.asked, service.id), ...ofService(queue!.proposals, service.id)] : [];
   const waits = (s: string) => s === "waiting" || s === "asked";
-  const all = [...bookings, ...asks];
+  const all = [...bookings, ...asks, ...ofService(changes, service.id)];
   const atLeast = !!sailings.moreBookings;
   return [
     ...(fills

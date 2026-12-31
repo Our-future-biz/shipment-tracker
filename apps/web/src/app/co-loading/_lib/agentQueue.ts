@@ -87,11 +87,26 @@ export function proposalStart(sailings: readonly Sailing[], serviceId: string) {
   return { vessel: "", voyage: "", pol: last?.pol ?? "", pod: last?.pod ?? "", hub: last?.hub ?? "", containerType: last?.containerType ?? "", containerCount: 1 as number | null, cutoffDate: null as string | null, departureDate: null as string | null };
 }
 
+type Box = Pick<interfaces.AgentBoxProposal, "vessel" | "voyage" | "pol" | "pod" | "hub" | "containerType" | "containerCount" | "cutoffDate" | "departureDate">;
+/** A proposed box as the form to approve it starts. */
+export const boxForm = ({ vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate }: Box) => ({ vessel, voyage, pol, pod, hub, containerType, containerCount: containerCount as number | null, cutoffDate, departureDate });
+/** Whether it was corrected before it is approved. */
+export const boxChanged = (box: Box, form: ReturnType<typeof boxForm>): boolean => {
+  const was = boxForm(box);
+  return (Object.keys(was) as (keyof typeof was)[]).some((k) => (typeof form[k] === "string" ? form[k].trim() : form[k]) !== was[k]);
+};
+
 /** The places the service's sailings name, each once, to pick from. */
 export const placesOf = (sailings: readonly Sailing[], serviceId: string, of: "pol" | "pod" | "hub"): string[] => [...new Set(sailings.filter((s) => s.serviceId === serviceId).map((s) => s[of]).filter(Boolean))];
 
 /** A service's route; "" when neither end is given, so no lone arrow is shown. */
 export const routeWords = (s: { origin: string; destination: string }): string => [s.origin, s.destination].filter(Boolean).join(" → ");
 
-/** The agent's bookings and proposed boxes that wait on the service: they hold its closing and another agent on it. */
-export const askedOf = (waiting: readonly { serviceId: string; asked: number; proposals: number }[], serviceId: string): number => waiting.reduce((n, w) => n + (w.serviceId === serviceId ? w.asked + w.proposals : 0), 0);
+/** How long a request waits for our answer: "today", "1 day", "4 days"; red from the third day on. */
+export function waitsWords(sinceDay: string, today: string): { text: string; late: boolean } {
+  const days = Math.max(0, Math.round((Date.parse(today) - Date.parse(sinceDay)) / 86_400_000) || 0);
+  return { text: days === 0 ? "since today" : `for ${days} ${days === 1 ? "day" : "days"}`, late: days >= NO_BOX_DAYS };
+}
+
+/** The agent's bookings, changes and proposed boxes that wait on the service: they hold its closing and another agent on it. */
+export const askedOf = (waiting: readonly { serviceId: string; asked: number; proposals: number; changes?: number }[], serviceId: string): number => waiting.reduce((n, w) => n + (w.serviceId === serviceId ? w.asked + w.proposals + (w.changes ?? 0) : 0), 0);

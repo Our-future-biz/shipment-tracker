@@ -43,6 +43,11 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // The details of a box it fills - container, seal, weights, Master B/L - and its corrections once the box has left.
   { method: "PUT", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/box\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/corrections\/?$/i },
+  // To change or cancel a booking we accepted, as we answer it.
+  { method: "GET", path: /^\/co-loading\/agent\/changes\/?$/i },
+  { method: "GET", path: /^\/co-loading\/agent\/changes\/start\/(booking|cargo)\/[0-9a-f-]{36}\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/changes\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/changes\/[0-9a-f-]{36}\/withdraw\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

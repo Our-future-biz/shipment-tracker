@@ -14,7 +14,7 @@ import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords, goodsWords, statedWords } from "../_lib/agentBooking";
-import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
+import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS, waitsWords } from "../_lib/agentQueue";
 import { remindedOf, waitsFor } from "../_lib/agentReminder";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
 import { LINK_AT_ONCE_MAX, sailingTitle } from "../_lib/sailings";
@@ -22,12 +22,15 @@ import { notAllWords } from "../_lib/agentPortal";
 import { canManageServices } from "../_lib/services";
 import { MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { AcceptAskedModal } from "./AcceptAskedModal";
+import { AcceptSeveralModal, type ToAccept } from "./AcceptSeveralModal";
 import { AgentNoteModal } from "./AgentNoteModal";
+import { ApproveBoxModal } from "./ApproveBoxModal";
 import { QueueTable } from "./QueueTable";
 import { RemindAgentModal } from "./RemindAgentModal";
 import { RefreshFailed } from "./ReadFailed";
 
-type Answer = { asked: AgentAskedCargo; yes: boolean } | { box: AgentBoxProposal; yes: boolean };
+type Refused = { asked: AgentAskedCargo } | { box: AgentBoxProposal };
 
 const jobLink = (s: { id: string; jobNumber: string }) => (
   <Link href={`/shipments/${s.id}`} className={`${LINK} ${REF} font-semibold`}>
@@ -46,7 +49,11 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const message = useMessages();
   const [ticked, setTicked] = useState<string[]>([]);
   const [back, setBack] = useState<string[]>([]);
-  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [refusing, setRefusing] = useState<Refused | null>(null);
+  const [accepting, setAccepting] = useState<AgentAskedCargo | null>(null);
+  const [approving, setApproving] = useState<AgentBoxProposal | null>(null);
+  const [askedTicked, setAskedTicked] = useState<string[]>([]);
+  const [several, setSeveral] = useState<ToAccept[] | null>(null);
   const [noting, setNoting] = useState<"confirm" | "note" | null>(null);
   const [reminding, setReminding] = useState<AgentQueueShipment[] | null>(null);
   const [reason, setReason] = useState("");
@@ -54,7 +61,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   useEffect(() => {
     setReason("");
     setProblem(null);
-  }, [answer]);
+  }, [refusing]);
   if (!on) return null;
   if (!queue)
     return isError ? (
@@ -80,6 +87,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   // Of the ticked ones, or of all when none is ticked, what waits for the agent to do something. An older API takes no reminder.
   const today = businessToday();
   const chased = queue.emailOn === undefined ? [] : (withAgent.length > 0 ? withAgent : shipments).filter((s) => waitsFor(s, today) !== null).slice(0, LINK_AT_ONCE_MAX);
+  const mayConfirm = (a: AgentAskedCargo) => isManager || a.kind !== "routed";
+  const askedPicked = asked.filter((a) => mayConfirm(a) && askedTicked.includes(a.id));
+  const waits = (since: string) => waitsWords(businessDayOf(since), today);
+  const age = (since: string) => <span className={`block text-[12px] ${waits(since).late ? "font-semibold text-red-600" : "text-slate-500"}`}>waits {waits(since).text}</span>;
   const full = ticksFull(picked.length);
   const all = toConfirm.length > 0 && (full || picked.length === toConfirm.length);
 
@@ -100,23 +111,15 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       message.error(apiErrorMessage(err));
     }
   };
-  const send = async () => {
-    if (!answer) return;
+  const refuse = async () => {
+    if (!refusing) return;
     const why = reason.trim();
-    if (!answer.yes && !why) return setProblem("Say why it is refused: the agent sees it.");
+    if (!why) return setProblem("Say why it is refused: the agent sees it.");
     try {
-      if ("box" in answer) {
-        if (answer.yes) await actions.approveBox.mutateAsync(answer.box.id);
-        else await actions.refuseBox.mutateAsync({ id: answer.box.id, reason: why });
-        message.success(answer.yes ? `Sailing ${sailingTitle(answer.box)} created` : "Box refused");
-      } else if (answer.yes) {
-        const { jobNumber } = await actions.accept.mutateAsync({ id: answer.asked.id, expected: answer.asked.updatedAt });
-        message.success(`Confirmed as ${jobNumber}`);
-      } else {
-        await actions.refuse.mutateAsync({ id: answer.asked.id, expected: answer.asked.updatedAt, reason: why });
-        message.success("Booking refused");
-      }
-      setAnswer(null);
+      if ("box" in refusing) await actions.refuseBox.mutateAsync({ id: refusing.box.id, reason: why });
+      else await actions.refuse.mutateAsync({ id: refusing.asked.id, expected: refusing.asked.updatedAt, reason: why });
+      message.success("box" in refusing ? "Box refused" : "Booking refused");
+      setRefusing(null);
     } catch (err) {
       setProblem(apiErrorMessage(err));
     }
@@ -137,9 +140,30 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       {refreshFailed && <RefreshFailed boxed what="handling agent's shipments" onRetry={refetch} />}
       {(asked.length > 0 || boxes.length > 0) && (
         <SectionCard title="The agent asks" bodyClassName="p-0" extra={<CountChip count={asked.length + boxes.length} />}>
+          {asked.length > 1 && !closed && (
+            <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
+              <span className={HINT}>Tick the bookings to confirm together.</span>
+              <Button
+                type="primary"
+                className="ml-auto"
+                disabled={askedPicked.length === 0}
+                onClick={() => setSeveral(askedPicked.map((a) => ({ id: a.id, expected: a.updatedAt, words: [`${a.shipper} → ${a.consignee}`, `${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`].join(" · "), waits: waits(a.createdAt).text })))}
+              >
+                Confirm {askedPicked.length > 0 ? askedPicked.length : ""} ticked
+              </Button>
+            </div>
+          )}
           <ul className="m-0 list-none p-0">
             {asked.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
+                {asked.length > 1 && !closed && (
+                  <Checkbox
+                    aria-label={`Tick the booking of ${a.shipper}`}
+                    disabled={!mayConfirm(a)}
+                    checked={askedPicked.includes(a)}
+                    onChange={(e) => setAskedTicked((now) => (e.target.checked ? [...now, a.id] : now.filter((id) => id !== a.id)))}
+                  />
+                )}
                 <Pill tone="amber">{BOOKING_KIND_LABEL[a.kind]} booking</Pill>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   <span className="font-semibold">
@@ -148,8 +172,9 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                   <span className="block text-[12px] text-slate-500">
                     {[`${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`, `${tableCbm(a.volumeCbm)} cbm`, a.cargoDescription, a.reference && `ref. ${a.reference}`, goodsWords(a), statedWords(a), ...a.charges.map(chargeWords), a.askedByName && `by ${a.askedByName}`].filter(Boolean).join(" · ")}
                   </span>
+                  {age(a.createdAt)}
                 </span>
-                {answers(() => setAnswer({ asked: a, yes: true }), () => setAnswer({ asked: a, yes: false }), `the booking of ${a.shipper}`, "Confirm", isManager || a.kind !== "routed")}
+                {answers(() => setAccepting(a), () => setRefusing({ asked: a }), `the booking of ${a.shipper}`, "Confirm", mayConfirm(a))}
               </li>
             ))}
             {!isManager && asked.some((a) => a.kind === "routed") && <li className={`${HINT} border-b border-slate-100 px-4 py-2.5`}>{MANAGER_ACCEPTS_ROUTED}</li>}
@@ -161,8 +186,9 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                   <span className="block text-[12px] text-slate-500">
                     {[`${p.pol} → ${p.pod}`, `hub ${p.hub}`, containersWords(p), p.cutoffDate && `cut-off ${formatDate(p.cutoffDate)}`, p.departureDate && `departure ${formatDate(p.departureDate)}`, p.note, p.proposedByName && `by ${p.proposedByName}`].filter(Boolean).join(" · ")}
                   </span>
+                  {age(p.createdAt)}
                 </span>
-                {answers(() => setAnswer({ box: p, yes: true }), () => setAnswer({ box: p, yes: false }), `the box ${sailingTitle(p)}`, "Approve")}
+                {answers(() => setApproving(p), () => setRefusing({ box: p }), `the box ${sailingTitle(p)}`, "Approve")}
               </li>
             ))}
           </ul>
@@ -303,37 +329,38 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
           message.success(emailed ? "Reminder sent" : "Reminder recorded");
         }}
       />
+      <AcceptAskedModal asked={accepting} coordinatorIds={service.coordinatorIds ?? []} accept={actions.accept} onClose={() => setAccepting(null)} />
+      <AcceptSeveralModal
+        items={several}
+        coordinatorIds={service.coordinatorIds ?? []}
+        accept={(a, personInCharge) => actions.accept.mutateAsync({ id: a.id, expected: a.expected, ...(personInCharge ? { personInCharge } : {}) })}
+        onClose={() => {
+          setSeveral(null);
+          setAskedTicked([]);
+        }}
+      />
+      <ApproveBoxModal box={approving} approve={actions.approveBox} onClose={() => setApproving(null)} />
       <ConfirmModal
-        open={answer !== null}
-        onClose={() => setAnswer(null)}
-        onConfirm={() => void send()}
-        loading={actions.accept.isPending || actions.refuse.isPending || actions.approveBox.isPending || actions.refuseBox.isPending}
-        danger={answer?.yes === false}
+        open={refusing !== null}
+        onClose={() => setRefusing(null)}
+        onConfirm={() => void refuse()}
+        loading={actions.refuse.isPending || actions.refuseBox.isPending}
+        danger
         width={460}
-        title={!answer ? "" : "box" in answer ? (answer.yes ? "Approve this box?" : "Refuse this box?") : answer.yes ? "Confirm this booking?" : "Refuse this booking?"}
-        description={
-          !answer
-            ? ""
-            : !answer.yes
-              ? "The agent sees the reason."
-              : "box" in answer
-                ? "It becomes a sailing of this service, and the agent can put cargo in it at once."
-                : "A new shipment is made with this cargo and the agent named on it. It waits in the agent's list for a box."
-        }
-        confirmLabel={!answer?.yes ? "Refuse" : "box" in answer ? "Approve" : "Confirm"}
+        title={refusing && "box" in refusing ? "Refuse this box?" : "Refuse this booking?"}
+        description="The agent sees the reason."
+        confirmLabel="Refuse"
       >
-        {answer && !answer.yes && (
-          <Input
-            aria-label="Why it is refused"
-            maxLength={300}
-            placeholder="Why it is refused"
-            value={reason}
-            onChange={(e) => {
-              setReason(e.target.value);
-              setProblem(null);
-            }}
-          />
-        )}
+        <Input
+          aria-label="Why it is refused"
+          maxLength={300}
+          placeholder="Why it is refused"
+          value={reason}
+          onChange={(e) => {
+            setReason(e.target.value);
+            setProblem(null);
+          }}
+        />
         {problem && (
           <p className="m-0 mt-2 text-[13px] text-red-600" role="alert">
             {problem}

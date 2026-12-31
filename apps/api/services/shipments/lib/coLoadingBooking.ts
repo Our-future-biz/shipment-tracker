@@ -1,4 +1,7 @@
-import type { AgentBookingInput, AgentCharge } from "../interfaces/interfaces";
+import { isRealYmd } from "../../../lib/businessDate";
+import { dimensionVolumePerPiece } from "../../../lib/cargoVolume";
+import type { AgentBookingInput, AgentBookingMore, AgentCharge, AgentPackage, CargoDimensionLine, ChangedCargo } from "../interfaces/interfaces";
+import { NOT_STACKABLE } from "./cargoProjection";
 import { BOX_FREIGHT_MODE, linkReasonRefusal, stageHasLeft } from "./coLoadingSailing";
 
 // The rules of a handling agent's booking in the agent portal (owner's request, 29 Dec 2026). It comes from
@@ -39,6 +42,7 @@ export interface BookingFields {
   adrClass: string;
   adrProperName: string;
   adrPackingGroup: string;
+  more: AgentBookingMore;
   charges: AgentCharge[];
 }
 
@@ -67,6 +71,82 @@ function checkCharges(kind: BookingKind, input: readonly AgentCharge[]): { charg
   return { charges };
 }
 
+// ─── What is said beside the cargo (Council Outlay 18, K1) ───
+
+export const PACKAGES_MAX = 30;
+const SIZE_MAX = 5000;
+const WORDS_MAX = 500;
+export const INCOTERMS = ["EXW", "FCA", "FAS", "FOB", "CFR", "CIF", "CPT", "CIP", "DPU", "DAP", "DDP"];
+export const NO_MORE: AgentBookingMore = { packages: [], incoterm: "", readyOn: null, shipperContact: "", notifyParty: "", orderNumbers: "", remark: "" };
+
+/** Packages as lines of a shipment's Cargo Details. Their weight is not known by line: it stays the shipment's total. */
+export const packageLines = (packages: readonly AgentPackage[]): CargoDimensionLine[] =>
+  packages.map((p) => ({
+    pieces: String(p.pieces),
+    lengthCm: p.lengthCm === null ? "" : String(p.lengthCm),
+    widthCm: p.widthCm === null ? "" : String(p.widthCm),
+    heightCm: p.heightCm === null ? "" : String(p.heightCm),
+    weightPerPcKg: "",
+    volumePerPcM3: "",
+    packageType: p.packageType,
+    stackable: p.notStackable ? NOT_STACKABLE : "",
+  }));
+
+const sized = (p: AgentPackage) => p.lengthCm !== null && p.widthCm !== null && p.heightCm !== null;
+
+function checkPackages(input: readonly AgentPackage[], colli: number): { packages: AgentPackage[]; volumeCbm: number | null } | { error: string } {
+  if (input.length === 0) return { packages: [], volumeCbm: null };
+  if (input.length > PACKAGES_MAX) return { error: `Give at most ${PACKAGES_MAX} lines of packages.` };
+  const packages: AgentPackage[] = [];
+  for (const p of input) {
+    if (!Number.isInteger(p.pieces) || p.pieces < 1) return { error: "Packages: give the pieces of each line, 1 or more." };
+    const sizes = [p.lengthCm, p.widthCm, p.heightCm];
+    if (sizes.some((v) => v !== null) && sizes.some((v) => v === null)) return { error: "Packages: give the length, the width and the height of a line, or none of them." };
+    if (sizes.some((v) => v !== null && !(v > 0 && v <= SIZE_MAX))) return { error: `Packages: give each size in cm, above 0 and at most ${SIZE_MAX}.` };
+    const packageType = text(p.packageType);
+    if (packageType.length > 50) return { error: "Packages: keep the package type to 50 characters." };
+    const [lengthCm, widthCm, heightCm] = sizes.map((v) => (v === null ? null : Math.round(v * 10) / 10)) as [number | null, number | null, number | null];
+    packages.push({ pieces: p.pieces, packageType, lengthCm, widthCm, heightCm, notStackable: p.notStackable });
+  }
+  const pieces = packages.reduce((n, p) => n + p.pieces, 0);
+  if (pieces !== colli) return { error: `The packages come to ${pieces} pieces, and the colli to ${colli}: make them the same.` };
+  const volume = packages.every(sized) ? packageLines(packages).reduce((n, l) => n + Number(l.pieces) * dimensionVolumePerPiece(l), 0) : null;
+  return { packages, volumeCbm: volume };
+}
+
+/** Colli, weight, volume and packages, rounded as they are kept, so that nothing is stored as 0. With all sizes known, the volume is theirs. */
+function checkFigures(input: Pick<ChangedCargo, "colli" | "weightKg" | "volumeCbm" | "packages">): Pick<ChangedCargo, "colli" | "weightKg" | "volumeCbm" | "packages"> | { error: string } {
+  if (!Number.isInteger(input.colli) || input.colli < 1 || input.colli > COLLI_MAX) return { error: "Give the number of colli, 1 or more." };
+  const packed = checkPackages(input.packages, input.colli);
+  if ("error" in packed) return packed;
+  const weightKg = Math.round(input.weightKg * 10) / 10;
+  const volumeCbm = Math.round((packed.volumeCbm ?? input.volumeCbm) * 1000) / 1000;
+  if (!(weightKg > 0) || weightKg > WEIGHT_MAX) return { error: "Give the weight in kg, above 0." };
+  if (!(volumeCbm > 0) || volumeCbm > VOLUME_MAX) return { error: "Give the volume in cbm, above 0." };
+  return { colli: input.colli, weightKg, volumeCbm, packages: packed.packages };
+}
+
+/** What an agent asks to change on an accepted booking of this kind, checked as a booking is. */
+export function checkChangedCargo(kind: BookingKind, input: ChangedCargo): { cargo: ChangedCargo } | { error: string } {
+  const figures = checkFigures(input);
+  if ("error" in figures) return figures;
+  const money = checkCharges(kind, input.charges);
+  return "error" in money ? money : { cargo: { ...figures, charges: money.charges } };
+}
+
+/** `named`: of one of our shipments only the remark is taken, the rest is the shipment's own. */
+function checkMore(input: AgentBookingMore, packages: AgentPackage[], named: boolean): { more: AgentBookingMore } | { error: string } {
+  const remark = input.remark.trim();
+  if (remark.length > WORDS_MAX) return { error: `Keep the remark to ${WORDS_MAX} characters.` };
+  if (named) return { more: { ...NO_MORE, remark } };
+  const [incoterm, shipperContact, notifyParty, orderNumbers] = [input.incoterm.trim().toUpperCase(), text(input.shipperContact), input.notifyParty.trim(), text(input.orderNumbers)];
+  if (incoterm && !INCOTERMS.includes(incoterm)) return { error: "Pick the Incoterm from the list." };
+  if (input.readyOn !== null && !isRealYmd(input.readyOn)) return { error: "Give the day the cargo is ready." };
+  if (shipperContact.length > TEXT_MAX) return { error: `Keep the shipper's contact to ${TEXT_MAX} characters.` };
+  if (notifyParty.length > WORDS_MAX || orderNumbers.length > WORDS_MAX) return { error: `Keep the notify party and the order numbers to ${WORDS_MAX} characters each.` };
+  return { more: { packages, incoterm, readyOn: input.readyOn, shipperContact, notifyParty, orderNumbers, remark } };
+}
+
 /** A booking as the agent sends it, checked: ready to keep, or why not. `named`: it is one of our shipments, whose own shipper and consignee count. */
 export function checkBooking(kind: BookingKind, input: AgentBookingInput, named = false): { fields: BookingFields } | { error: string } {
   const [shipper, consignee, reference] = [text(input.shipper), text(input.consignee), text(input.reference)];
@@ -75,12 +155,10 @@ export function checkBooking(kind: BookingKind, input: AgentBookingInput, named 
   if (!named && !consignee) return { error: "Give the consignee." };
   if ([shipper, consignee, reference].some((t) => t.length > TEXT_MAX)) return { error: `Keep the shipper, the consignee and the reference to ${TEXT_MAX} characters each.` };
   if (cargoDescription.length > DESCRIPTION_MAX) return { error: `Keep the cargo description to ${DESCRIPTION_MAX} characters.` };
-  if (!Number.isInteger(input.colli) || input.colli < 1 || input.colli > COLLI_MAX) return { error: "Give the number of colli, 1 or more." };
-  // Rounded as it is kept, so nothing is stored as 0.
-  const weightKg = Math.round(input.weightKg * 10) / 10;
-  const volumeCbm = Math.round(input.volumeCbm * 1000) / 1000;
-  if (!(weightKg > 0) || weightKg > WEIGHT_MAX) return { error: "Give the weight in kg, above 0." };
-  if (!(volumeCbm > 0) || volumeCbm > VOLUME_MAX) return { error: "Give the volume in cbm, above 0." };
+  const said = input.more ?? NO_MORE;
+  const figures = checkFigures({ ...input, packages: named ? [] : said.packages });
+  if ("error" in figures) return figures;
+  const { packages, ...cargo } = figures;
   const adrUn = input.dangerous ? input.adrUn.trim().replace(/^un\s*/i, "") : "";
   const adrClass = input.dangerous ? input.adrClass.trim() : "";
   if (input.dangerous && !/^\d{4}$/.test(adrUn)) return { error: "Dangerous goods: give the UN number, 4 digits (e.g. 1203)." };
@@ -91,9 +169,11 @@ export function checkBooking(kind: BookingKind, input: AgentBookingInput, named 
   if (input.dangerous && !adrProperName) return { error: "Dangerous goods: give the proper shipping name (e.g. Paint)." };
   if (adrProperName.length > TEXT_MAX) return { error: `Dangerous goods: keep the proper shipping name to ${TEXT_MAX} characters.` };
   if (input.dangerous && !isPackingGroup(adrPackingGroup)) return { error: 'Dangerous goods: pick the packing group, or "None" where the goods have none.' };
+  const beside = checkMore(said, packages, named);
+  if ("error" in beside) return beside;
   const money = checkCharges(kind, input.charges);
   if ("error" in money) return money;
-  return { fields: { shipper, consignee, reference, cargoDescription, colli: input.colli, weightKg, volumeCbm, dangerous: input.dangerous, adrUn, adrClass, adrProperName, adrPackingGroup, charges: money.charges } };
+  return { fields: { shipper, consignee, reference, cargoDescription, ...cargo, more: beside.more, dangerous: input.dangerous, adrUn, adrClass, adrProperName, adrPackingGroup, charges: money.charges } };
 }
 
 /** W/M: the greater of its tonnes and its cbm. */
@@ -186,14 +266,26 @@ export function acceptRefusal(stage: string, reason: string | undefined): string
   return linkReasonRefusal(stage, reason);
 }
 
+/** Figures as a shipment's Cargo Details keeps its totals. */
+export const cargoTotalsOf = (c: Pick<ChangedCargo, "colli" | "weightKg" | "volumeCbm">) => ({ pcs: String(c.colli), totalWeightTons: String(Math.round(c.weightKg * 10) / 10_000), totalVolumeCbm: String(c.volumeCbm) });
+
 /** What the accepted booking's new shipment is made with. The rest starts as any new shipment's. */
 export function shipmentOfBooking(
-  b: BookingFields & { kind: string; agentCustomerId: string },
+  b: Omit<BookingFields, "more"> & { more?: AgentBookingMore | null; kind: string; agentCustomerId: string },
   service: { serviceName: string; mode: string; direction: string },
   sailing: { pol: string; pod: string; hub: string },
 ) {
   const routed = b.kind === "routed";
   const reference = b.reference.trim();
+  const more = b.more ?? NO_MORE;
+  // The agent's word is of all its cargo: with no packages told apart, of one line of all the colli.
+  const adr = b.dangerous ? { adrUn: b.adrUn, adrClass: b.adrClass, adrPackingGroup: packingGroupOf(b) } : null;
+  const unsized: AgentPackage = { pieces: b.colli, packageType: "", lengthCm: null, widthCm: null, heightCm: null, notStackable: false };
+  const lines = packageLines(more.packages.length > 0 ? more.packages : adr ? [unsized] : []).map((l) => ({ ...l, ...adr }));
+  // Neither has a field of its own on a shipment: they stand in its Notes.
+  const comments = [more.notifyParty && `Notify party, as the agent gave it: ${more.notifyParty}`, more.remark && `The agent's remark: ${more.remark}`].filter(Boolean).join("\n");
+  // The customer's order numbers are its reference on the shipment; of routed cargo the agent is the customer, and its own number comes first.
+  const customerReference = [routed ? reference : "", more.orderNumbers].filter(Boolean).join(" · ");
   return {
     tradeDirection: service.direction.trim().toLowerCase() === "export" ? "Export" : "Import",
     freightMode: BOX_FREIGHT_MODE[service.mode] ?? "",
@@ -207,16 +299,16 @@ export function shipmentOfBooking(
     consignee: b.consignee,
     // The proper shipping name has no field of its own on a shipment: it stands with the goods, as on a bill of lading.
     cargoDescription: b.dangerous ? [b.cargoDescription, `Dangerous goods: ${bookingAdr(b)}`].filter(Boolean).join("\n") : b.cargoDescription,
-    pcs: String(b.colli),
-    totalWeightTons: String(Math.round(b.weightKg * 10) / 10_000),
-    totalVolumeCbm: String(b.volumeCbm),
+    ...cargoTotalsOf(b),
     dangerous: b.dangerous ? "Yes" : "No",
-    // The UN number and class stand on a cargo line; its figures stay the totals above, as the agent gave no sizes.
-    ...(b.dangerous
-      ? { cargoDimensions: [{ pieces: String(b.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "", adrUn: b.adrUn, adrClass: b.adrClass, adrPackingGroup: packingGroupOf(b) }] }
-      : {}),
+    ...(lines.length > 0 ? { cargoDimensions: lines } : {}),
+    ...(more.incoterm ? { incotermOrigin: more.incoterm } : {}),
+    ...(more.readyOn ? { cargoReadinessDate: more.readyOn } : {}),
+    ...(more.shipperContact ? { shipperContact: more.shipperContact } : {}),
+    ...(comments ? { freeComments: comments } : {}),
     agentId: b.agentCustomerId,
     // Routed cargo is paid by the agent. Whose customer nominated cargo is, only our people know: left empty.
-    ...(routed ? { customerId: b.agentCustomerId, customerReference: reference } : reference ? { personalReference: `Agent ref. ${reference}` } : {}),
+    ...(routed ? { customerId: b.agentCustomerId } : reference ? { personalReference: `Agent ref. ${reference}` } : {}),
+    ...(routed || customerReference ? { customerReference } : {}),
   };
 }

@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { canManageServices } from "../_lib/services";
 import { AgentBookingsCard } from "./AgentBookingsCard";
+import { AgentChangesCard } from "./AgentChangesCard";
 import { Meter, NoMeter } from "./BoxMeters";
 import {
   fullWords,
@@ -35,6 +36,8 @@ import { countedText } from "../_lib/agentCargo";
 
 interface BoxUtilizationTabProps {
   sailing: { id: string; stage?: string | null };
+  /** Its service; null while it is not read. */
+  service: { id: string; coordinatorIds?: string[]; handlingAgentId: string | null } | null;
   /** The service is closed: nothing goes in the box any more. */
   serviceClosed: boolean;
   /** Opens the Linked shipments tab, where shipments are put in the box and taken out. */
@@ -45,7 +48,7 @@ interface BoxUtilizationTabProps {
 // from the cargo of its linked shipments. The fuller meter says how full the box is. A total with
 // gaps says so, a box over its limit is shown and never refused, and the shipments stand below,
 // the biggest share first: the ones to look at when the box is over.
-export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: BoxUtilizationTabProps) {
+export function BoxUtilizationTab({ sailing, service, serviceClosed, onOpenShipments }: BoxUtilizationTabProps) {
   const sailingId = sailing.id;
   const { box, isLoading, isError, refetch } = useSailingUtilization(sailingId);
   // Managers also see where the sailing breaks even: only they may read its earnings.
@@ -252,7 +255,8 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
         )}
       </SectionCard>
 
-      <AgentBookingsCard sailing={sailing} serviceClosed={serviceClosed} />
+      <AgentBookingsCard sailing={sailing} coordinatorIds={service?.coordinatorIds ?? []} serviceClosed={serviceClosed} />
+      {service?.handlingAgentId && <AgentChangesCard serviceId={service.id} sailingId={sailingId} />}
 
       {/* "Plan this box" (Council Outlay 14, C1): the sum above is no stowage check; the Loading Planner is, with every shipment's cargo lines. */}
       <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={box.totals.shipments > 0 ? "sailing's shipments" : "sailing"} startsEmpty={box.totals.shipments === 0} />

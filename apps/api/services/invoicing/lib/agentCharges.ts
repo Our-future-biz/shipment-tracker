@@ -33,3 +33,51 @@ export const agentChargeLines = (charges: readonly AgentChargeInput[]) =>
     invoice: c.type === "revenue",
     sortOrder,
   }));
+
+/** The reference of the lines a change of an accepted booking wrote or took off (Council Outlay 18, K2). */
+export const agentChangeRef = (bookingId: string, changeId: string): string => `${agentRef(bookingId)}:${changeId.toLowerCase()}`;
+
+export type AgentLinesOutcome = "written" | "same" | "invoiced" | "by_hand";
+export interface AgentLine {
+  id: string;
+  description: string;
+  qty: string;
+  amount: string;
+  currency: string;
+}
+export type AgentLinesPlan = { outcome: Exclude<AgentLinesOutcome, "written"> } | { outcome: "written"; update: { id: string; amount: string }[]; remove: string[]; add: AgentChargeInput[] };
+
+/** Those of `from` that `less` does not have, each counted as often as it stands there. */
+function without(from: readonly AgentChargeInput[], less: readonly AgentChargeInput[]): AgentChargeInput[] {
+  const left = [...less];
+  return from.filter((c) => {
+    const at = left.findIndex((l) => l.type === c.type && l.what === c.what && l.amount === c.amount && l.currency === c.currency);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+}
+
+/**
+ * What a change of the agreed charges from `was` to `now` does to the booking's live lines: only the charges that changed are
+ * touched. "invoiced": one of the lines is on an open invoice. "by_hand": a line that is to change is not as the agent's
+ * charge made it - one of us corrected or deleted it - so which one it is, is ours to say.
+ */
+export function planAgentLines(lines: readonly AgentLine[], invoiced: ReadonlySet<string>, was: readonly AgentChargeInput[], now: readonly AgentChargeInput[]): AgentLinesPlan {
+  const gone = without(was, now);
+  const add = without(now, was);
+  if (gone.length === 0 && add.length === 0) return { outcome: "same" };
+  if (lines.some((l) => invoiced.has(l.id))) return { outcome: "invoiced" };
+  const free = [...lines];
+  const update: { id: string; amount: string }[] = [];
+  const remove: string[] = [];
+  for (const c of gone) {
+    const [made] = agentChargeLines([c]);
+    const at = free.findIndex((l) => l.description === made!.description && l.currency === c.currency && Number(l.amount) === c.amount && Number(l.qty) === 1);
+    if (at < 0) return { outcome: "by_hand" };
+    const [line] = free.splice(at, 1);
+    const next = add.findIndex((a) => a.type === c.type && a.what === c.what && a.currency === c.currency);
+    if (next < 0) remove.push(line!.id);
+    else update.push({ id: line!.id, amount: add.splice(next, 1)[0]!.amount.toFixed(2) });
+  }
+  return { outcome: "written", update, remove, add };
+}

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { db } from "../../db/db";
-import type { BookingFields } from "../../lib/coLoadingBooking";
+import { NO_MORE, type BookingFields } from "../../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { coLoadingAgentQueueRepository as repo, askedByAgent, queueWaiting } from "../../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentRecordRepository as record, type Hearer, type NewAct } from "../../repositories/coLoadingAgentRecord.repository";
@@ -22,7 +22,9 @@ import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 
 const BY = { id: randomUUID(), name: "Jana" };
 const WANG = { id: randomUUID(), name: "Agent Wang" };
-const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
+/** From when an account's requests count for its daily limit. */
+const DAY = new Date(0);
+const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [], more: NO_MORE };
 const pass = () => undefined;
 /** Who reads the bell. */
 const person = (userId: string): Hearer => ({ userId, manager: false, unheard: [] });
@@ -265,7 +267,7 @@ describe("what the agent asks", () => {
   it("is booked once per form, changed as it was shown, and confirmed as a shipment", async () => {
     const w = await world();
     const requestId = randomUUID();
-    const ask = () => repo.ask({ serviceId: w.service.id, agentCustomerId: w.agent, kind: "nominated", fields, requestId }, w.companyId, WANG, pass);
+    const ask = () => repo.ask({ serviceId: w.service.id, agentCustomerId: w.agent, kind: "nominated", fields, requestId }, w.companyId, WANG, pass, DAY);
     const sent = await Promise.all([ask(), ask()]);
     expect(sent.filter((r) => "earlier" in r)).toHaveLength(1);
     const row = sent.find((r) => !("earlier" in r)) as typeof cargo.$inferSelect;
@@ -296,9 +298,9 @@ describe("what the agent asks", () => {
 
   it("holds the closing of its service, and is counted for the bell of whoever it is for", async () => {
     const w = await world();
-    const row = await repo.ask({ serviceId: w.service.id, agentCustomerId: w.agent, kind: "nominated", fields, requestId: null }, w.companyId, WANG, pass);
+    const row = await repo.ask({ serviceId: w.service.id, agentCustomerId: w.agent, kind: "nominated", fields, requestId: null }, w.companyId, WANG, pass, DAY);
     const box = { vessel: "WEEK 3", voyage: "", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
-    const id = await repo.propose({ serviceId: w.service.id, agentCustomerId: w.agent, note: "", ...box }, w.companyId, WANG, pass);
+    const id = await repo.propose({ serviceId: w.service.id, agentCustomerId: w.agent, note: "", ...box }, w.companyId, WANG, pass, DAY);
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(2);
     expect(await repo.waitingForUs(w.companyId, manager)).toMatchObject([{ serviceId: w.service.id, asked: 1, proposals: 1 }]);
     // Nor is the service turned to export meanwhile: it would have no queue to answer them in. Its other fields are free.

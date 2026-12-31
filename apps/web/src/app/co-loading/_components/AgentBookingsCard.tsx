@@ -2,19 +2,22 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Button } from "antd";
+import { Button, Checkbox } from "antd";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBookingsToDecide } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsToDecide, useDecideAgentBooking } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { businessDayOf, businessToday } from "@/lib/date";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords, MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
 import { tableCbm, tableFreightTons, tableKg } from "../_lib/boxUtilization";
-import { stageHasLeft } from "../_lib/sailings";
+import { waitsWords } from "../_lib/agentQueue";
+import { linkNeedsReason, stageHasLeft } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
+import { AcceptSeveralModal, type ToAccept } from "./AcceptSeveralModal";
 import { DecideBookingModal } from "./DecideBookingModal";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -22,17 +25,23 @@ type Booking = interfaces.AgentBookingToDecide;
 
 interface AgentBookingsCardProps {
   sailing: { id: string; stage?: string | null };
+  /** The service's coordinators: the first has a new shipment in charge, unless another is picked. */
+  coordinatorIds: readonly string[];
   /** The service is closed: nothing goes in the box any more, so a booking is only refused, unless its shipment is in the box already. */
   serviceClosed: boolean;
 }
 
 // What handling agents booked in the portal and nobody decided yet. Those with room in the box are in the meters above;
 // one that is not counted any more (the sailing left, its shipment went elsewhere) says why, and is still to be refused.
-export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardProps) {
+export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: AgentBookingsCardProps) {
   const { bookings, isError, error, refreshFailed, refetch } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const isManager = canManageServices(useAuth().user?.role);
+  const { accept } = useDecideAgentBooking();
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [several, setSeveral] = useState<ToAccept[] | null>(null);
+  const today = businessToday();
   const left = stageHasLeft(sailing);
   // One whose shipment our people linked by hand is still accepted: its cargo is in the box, only the agent is not told so yet.
   const noAccept = serviceClosed ? "The service is closed: a booking can only be refused." : left ? "The sailing has left: a booking can only be refused." : null;
@@ -46,9 +55,13 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
         </Button>
       </p>
     );
+  // Several at once only while nothing has to be said of each: a closed sailing asks for a reason.
+  const byTicks = !noAccept && !linkNeedsReason(sailing) && bookings.length > 1;
+  const mayAccept = (b: Booking) => isManager || b.kind !== "routed";
+  const picked = byTicks ? bookings.filter((b) => mayAccept(b) && ticked.includes(b.id)) : [];
   const alsoInBox = noAccept && bookings.some((b) => b.inBox) ? " One whose shipment is in the box already can still be accepted." : "";
   // None as last read, and the refresh failed: one may have come in since.
-  if (bookings.length === 0 && !made && !asked) return refreshFailed ? <RefreshFailed what="agent bookings" onRetry={refetch} boxed /> : null;
+  if (bookings.length === 0 && !made && !asked && !several) return refreshFailed ? <RefreshFailed what="agent bookings" onRetry={refetch} boxed /> : null;
 
   return (
     <SectionCard title="Agent bookings waiting" bodyClassName="p-0" extra={<CountChip count={bookings.length} />}>
@@ -66,6 +79,19 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
             </span>
           ))}
         </p>
+      )}
+      {byTicks && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
+          <span className={HINT}>Tick the bookings to accept together.</span>
+          <Button
+            type="primary"
+            className="ml-auto"
+            disabled={picked.length === 0}
+            onClick={() => setSeveral(picked.map((b) => ({ id: b.id, expected: b.updatedAt, words: [b.jobNumber || b.shipper, `${b.colli.toLocaleString("en-US")} colli`, `${tableKg(b.weightKg)} kg`].join(" · "), waits: waitsWords(businessDayOf(b.bookedAt), today).text })))}
+          >
+            Accept {picked.length > 0 ? picked.length : ""} ticked
+          </Button>
+        </div>
       )}
       {bookings.length > 0 && (
         <div className="relative overflow-x-auto">
@@ -88,6 +114,15 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
               {bookings.map((b) => (
                 <tr key={b.id}>
                   <td className={`${TD} !pl-4`}>
+                    {byTicks && (
+                      <Checkbox
+                        className="!mr-2"
+                        aria-label={`Tick the booking of ${b.jobNumber || b.shipper}`}
+                        disabled={!mayAccept(b)}
+                        checked={picked.includes(b)}
+                        onChange={(e) => setTicked((now) => (e.target.checked ? [...now, b.id] : now.filter((id) => id !== b.id)))}
+                      />
+                    )}
                     <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
                     {b.shipment && b.jobNumber ? (
                       <Link href={`/shipments/${b.shipment.id}`} className={`${LINK} ml-2`}>
@@ -96,7 +131,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
                     ) : (
                       b.reference && <span className={`${REF} ml-2`}>{b.reference}</span>
                     )}
-                    <span className="block text-[11px] text-slate-500">booked by {[b.bookedByName, b.agentName].filter(Boolean).join(", ") || "the agent"}</span>
+                    <span className="block text-[11px] text-slate-500">booked by {[b.bookedByName, b.agentName].filter(Boolean).join(", ") || "the agent"} · waits <span className={waitsWords(businessDayOf(b.bookedAt), today).late ? "font-semibold text-red-600" : ""}>{waitsWords(businessDayOf(b.bookedAt), today).text}</span></span>
                   </td>
                   <td className={TD}>{b.shipper || EMPTY_CELL}</td>
                   <td className={TD}>{b.consignee || EMPTY_CELL}</td>
@@ -137,7 +172,8 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
         </div>
       )}
       {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}{!isManager && !noAccept && bookings.some((b) => b.kind === "routed") && ` ${MANAGER_ACCEPTS_ROUTED}`}</p>}
-      <DecideBookingModal asked={asked} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
+      <AcceptSeveralModal items={several} coordinatorIds={coordinatorIds} accept={(b, personInCharge) => accept.mutateAsync({ id: b.id, expected: b.expected, ...(personInCharge ? { personInCharge } : {}) })} onClose={() => setSeveral(null)} />
+      <DecideBookingModal asked={asked} coordinatorIds={coordinatorIds} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
     </SectionCard>
   );
 }

@@ -291,7 +291,7 @@ export function CoLoadingSailingPage() {
             </div>
           )
         ) : sailing && tab === "box" ? (
-          <BoxUtilizationTab sailing={sailing} serviceClosed={!!service?.closedAt} onOpenShipments={() => openTab("shipments")} />
+          <BoxUtilizationTab sailing={sailing} service={service ?? null} serviceClosed={!!service?.closedAt} onOpenShipments={() => openTab("shipments")} />
         ) : sailing && tab === "log" ? (
           // Until the service is read the ticks and the note stay read-only, and the tab says why: a closed service changes nothing.
           <SailingLogTab sailingId={sailing.id} service={service} serviceLoading={serviceLoading} onReadService={refetchService} />

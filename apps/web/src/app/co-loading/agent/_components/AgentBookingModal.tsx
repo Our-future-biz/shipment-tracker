@@ -1,21 +1,20 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Input, InputNumber, Radio, Segmented, Select } from "antd";
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { Button, Input, Radio, Segmented, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
-import { DecimalInput } from "@/components/DecimalInput";
 import { useAgentBooking, useAgentQueueActions, useAgentShipments, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDayWords } from "@/lib/date";
-import { CURRENCIES } from "@/lib/enums";
+import { INCOTERMS, incotermLabel } from "@/lib/incoterms";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, CHARGE_LABEL, CHARGES_MAX, emptyCharge, PACKING_GROUPS, withShipment, type BookingForm, type BookingKind, type ChargeForm } from "../../_lib/agentBooking";
+import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, PACKING_GROUPS, withShipment, type BookingForm, type BookingKind } from "../../_lib/agentBooking";
 import { routeWords } from "../../_lib/agentQueue";
 import { cutoffState, sailingTitle } from "../../_lib/sailings";
-import { AmountRead, AmountsHeld } from "../../_components/AmountRead";
-import { useAmountsRead, type AmountField } from "../../_components/useAmountsRead";
+import { AmountsHeld } from "../../_components/AmountRead";
+import { useAmountsRead } from "../../_components/useAmountsRead";
+import { amountsOf, ChargesFields, Field, FiguresFields, PackagesFields } from "./CargoFields";
 
 interface AgentBookingModalProps {
   open: boolean;
@@ -40,8 +39,6 @@ const KIND_HINT: Record<BookingKind, string> = {
   nominated: "Cargo of our customer. You can pick one of our shipments that names your company, or type cargo we do not have yet.",
   routed: "Your own cargo, paid by you. Give the revenue for us, the charges we collect from the consignee for you, or both.",
 };
-// The amounts, weights and volumes go no higher than the server keeps.
-const AMOUNT_MAX = 99_999_999.99;
 
 // The agent books cargo in a sailing's box, or changes a booking that still waits. It takes its room at once; our
 // people accept it afterwards. After the cut-off, and over the box's limit, it warns and still sends.
@@ -56,7 +53,6 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
   const [problem, setProblem] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const nextKey = useRef(CHARGES_MAX);
   // One id for each opening, the same on every send of it: a send whose answer was lost is not booked twice. None over plain http.
   const requestId = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -81,21 +77,12 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
     setProblem(null);
     setLeaving(false);
   };
-  const setCharge = (key: number, more: Partial<ChargeForm>) => edit({ charges: form.charges.map((c) => (c.key === key ? { ...c, ...more } : c)) });
   const pick = (id: string | undefined) => {
     const next = withShipment(form, candidates.shipments.find((s) => s.id === id) ?? null);
     read.reset();
     edit(next);
   };
   const pickKind = (kind: BookingKind) => edit(kind === "routed" && form.shipmentId ? { ...withShipment(form, null), kind } : { kind });
-
-  const amounts: Record<string, AmountField> = {
-    colli: { field: "colli", what: "Colli", value: form.colli, currency: "", places: 0 },
-    weight: { field: "weight", what: "Weight", value: form.weightKg, currency: "kg", places: 1 },
-    volume: { field: "volume", what: "Volume", value: form.volumeCbm, currency: "cbm", places: 3 },
-    ...Object.fromEntries(form.charges.map((c) => [`charge-${c.key}`, { field: `charge-${c.key}`, what: CHARGE_LABEL[c.type], value: c.amount, currency: c.currency }])),
-  };
-  const amountsUsed = Object.values(amounts).filter((a) => form.kind === "routed" || !a.field.startsWith("charge-"));
 
   const close = () => {
     if (saving) return;
@@ -105,7 +92,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
   const send = async () => {
     const why = bookingProblem(form, named);
     if (why) return setProblem(why);
-    if (read.hold(amountsUsed)) return;
+    if (read.hold(Object.values(amountsOf(form)))) return;
     try {
       if (shown) await (on ? change : queue.change).mutateAsync({ id: shown.id, expected: shown.updatedAt, ...bookingRequest(form) });
       else if (!on) await queue.ask.mutateAsync({ serviceId: service?.id ?? "", kind: form.kind, requestId: requestId.current, ...bookingRequest(form) });
@@ -119,15 +106,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
 
   const late = on !== null && cutoffState(on.sailing.cutoffDate, businessToday()) === "passed";
   const over = on && bookingOverWords(on.box, form, shown && !shown.notCounted ? shown : null);
-  const figure = (name: "weight" | "volume", label: string, value: number | null, onChange: (v: number | null) => void, max: number) => (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={`agent-booking-${name}`} className={LABEL_TEXT}>
-        {label}
-      </label>
-      <DecimalInput id={`agent-booking-${name}`} className="!w-full" min={0} max={max} precision={amounts[name]!.places} value={value} onChange={onChange} onInput={read.typing(name)} onBlur={read.sayAll} />
-      <AmountRead said={read.notice(amounts[name]!)} />
-    </div>
-  );
+  const fields = { id: "agent-booking", form, edit, read };
   const words = (name: "shipper" | "consignee" | "reference", label: string, fixed = false) => (
     <div className="flex flex-col gap-1">
       <label htmlFor={`agent-booking-${name}`} className={LABEL_TEXT}>
@@ -135,6 +114,12 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
       </label>
       <Input id={`agent-booking-${name}`} value={form[name]} disabled={fixed} maxLength={200} onChange={(e) => edit({ [name]: e.target.value })} />
     </div>
+  );
+
+  const more = (name: "shipperContact" | "notifyParty" | "orderNumbers", label: string, maxLength: number, placeholder?: string) => (
+    <Field id={`agent-booking-${name}`} label={label}>
+      <Input id={`agent-booking-${name}`} placeholder={placeholder} maxLength={maxLength} value={form[name]} onChange={(e) => edit({ [name]: e.target.value })} />
+    </Field>
   );
 
   const goods = (name: "adrUn" | "adrClass" | "adrProperName", label: string, placeholder: string, maxLength: number) => (
@@ -212,17 +197,8 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
           {words("consignee", "Consignee", named)}
           {words("reference", "Your reference")}
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="agent-booking-colli" className={LABEL_TEXT}>
-              Colli
-            </label>
-            <InputNumber<number> id="agent-booking-colli" className="!w-full" min={1} max={100_000} precision={0} value={form.colli} onChange={(colli) => edit({ colli })} onInput={read.typing("colli")} onBlur={read.sayAll} />
-            <AmountRead said={read.notice(amounts.colli!)} />
-          </div>
-          {figure("weight", "Weight (kg)", form.weightKg, (weightKg) => edit({ weightKg }), 1_000_000)}
-          {figure("volume", "Volume (cbm)", form.volumeCbm, (volumeCbm) => edit({ volumeCbm }), 10_000)}
-        </div>
+        <FiguresFields {...fields} />
+        {!named && <PackagesFields {...fields} />}
         <div className="flex flex-col gap-1">
           <label htmlFor="agent-booking-cargo" className={LABEL_TEXT}>
             Cargo description
@@ -249,25 +225,24 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
           )}
         </div>
 
-        {form.kind === "routed" && (
-          <div className="flex flex-col gap-2">
-            <div className={LABEL_TEXT}>Revenue and collectables</div>
-            <p className={`${HINT} m-0`}>Revenue: what you pay us. Collectable: what we collect from the consignee for you.</p>
-            {form.charges.map((c) => (
-              <div key={c.key} className="grid grid-cols-[130px_1fr_130px_90px_32px] items-center gap-2 max-sm:grid-cols-2">
-                <Select aria-label="Revenue or collectable" value={c.type} onChange={(type) => setCharge(c.key, { type })} options={[{ value: "revenue", label: "Revenue" }, { value: "collectable", label: "Collectable" }]} />
-                <Input aria-label="What it is for" placeholder="What it is for, e.g. Ocean freight" maxLength={200} value={c.what} onChange={(e) => setCharge(c.key, { what: e.target.value })} />
-                <DecimalInput aria-label="Amount" placeholder="Amount" className="!w-full" min={0} max={AMOUNT_MAX} precision={2} value={c.amount} onChange={(amount) => setCharge(c.key, { amount })} onInput={read.typing(`charge-${c.key}`)} onBlur={read.sayAll} />
-                <Select aria-label="Currency" value={c.currency} onChange={(currency) => setCharge(c.key, { currency })} options={CURRENCIES.map((v) => ({ value: v, label: v }))} />
-                <Button type="text" icon={<DeleteOutlined />} aria-label="Remove this amount" disabled={form.charges.length === 1} onClick={() => edit({ charges: form.charges.filter((x) => x.key !== c.key) })} />
-                <AmountRead said={read.notice(amounts[`charge-${c.key}`]!)} />
-              </div>
-            ))}
-            <Button className="self-start" icon={<PlusOutlined />} disabled={form.charges.length >= CHARGES_MAX} onClick={() => edit({ charges: [...form.charges, emptyCharge(nextKey.current++, "collectable")] })}>
-              Add amount
-            </Button>
+        {!named && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field id="agent-booking-incoterm" label="Incoterm (optional)">
+              <Select id="agent-booking-incoterm" allowClear showSearch placeholder="Pick" value={form.incoterm || undefined} onChange={(v?: string) => edit({ incoterm: v ?? "" })} options={INCOTERMS.map((v) => ({ value: v, label: incotermLabel(v) }))} />
+            </Field>
+            <Field id="agent-booking-ready" label="Cargo ready (optional)">
+              <Input id="agent-booking-ready" type="date" value={form.readyOn ?? ""} onChange={(e) => edit({ readyOn: e.target.value || null })} />
+            </Field>
+            {more("shipperContact", "Shipper's contact (optional)", 200)}
+            {more("notifyParty", "Notify party (optional)", 500)}
+            {more("orderNumbers", "Order numbers (optional)", 500, "e.g. PO 4711, PO 4712")}
           </div>
         )}
+        <Field id="agent-booking-remark" label="Remark for us (optional)">
+          <Input.TextArea id="agent-booking-remark" rows={2} maxLength={500} value={form.remark} onChange={(e) => edit({ remark: e.target.value })} />
+        </Field>
+
+        {form.kind === "routed" && <ChargesFields {...fields} />}
 
         {late && on && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
