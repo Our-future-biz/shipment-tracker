@@ -8,6 +8,12 @@ type Doc = interfaces.InvoiceDocItem;
 /** An open invoice: issued and not credited. A credit note never is one. */
 export const isOpenInvoice = (d: Pick<Doc, "kind" | "status">) => d.kind === "invoice" && d.status === "issued";
 
+/** An open invoice with nothing but money collected for an agent on it: the job is not billed by it (API invoice.repository ownOpenInvoice). */
+export const onlyCollects = (d: Pick<Doc, "lines">, rows: readonly Pick<interfaces.SellingCostItem, "id" | "collect">[]) => {
+  const collected = new Set(rows.filter((r) => r.collect).map((r) => r.id));
+  return d.lines.length > 0 && d.lines.every((l) => !!l.sourceSellingCostId && collected.has(l.sourceSellingCostId));
+};
+
 type Billing = Pick<Doc, "kind" | "status" | "lines"> & Partial<Pick<Doc, "id" | "correctsInvoiceId">>;
 
 /**

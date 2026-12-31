@@ -1,6 +1,6 @@
 import type { AgentAnsweredBooking, AgentBooking, AgentBookingMore, AgentBox, AgentHomeBooking, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
-import { bookingFreightTons } from "./coLoadingBooking";
+import { chargeItem, bookingFreightTons } from "./coLoadingBooking";
 import { aboard } from "./coLoadingLoadState";
 
 // What the handling agent of a Co-Loading service is answered in the agent portal (owner's request, 29 Dec 2026):
@@ -51,7 +51,7 @@ export const agentBooking = (
   adrPackingGroup: b.adrPackingGroup,
   dangerousStated: b.dangerousStated,
   ...(b.more ? { more: moreItem(b.more) } : {}),
-  charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+  charges: b.charges.map(chargeItem),
   notCounted,
   bookedByName: b.createdByName,
   updatedAt: b.updatedAt.toISOString(),
@@ -74,7 +74,7 @@ export function agentAnswered(
     colli: b.colli,
     weightKg: Number(b.weightKg),
     volumeCbm: Number(b.volumeCbm),
-    charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+    charges: b.charges.map(chargeItem),
     reason: refused ? b.decisionReason : "",
     shipmentIs: refused ? "" : b.shipmentCancelled ? "cancelled" : b.onSailingId === b.sailingId ? "in_box" : "off_sailing",
     decidedAt: (b.decidedAt ?? b.updatedAt).toISOString(),

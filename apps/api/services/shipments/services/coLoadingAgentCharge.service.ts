@@ -1,0 +1,224 @@
+import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { invoicing } from "~encore/clients";
+import { isUuid } from "../../../lib/uuid";
+import { db } from "../db/db";
+import type { AgentLineChange } from "../../invoicing/interfaces/interfaces";
+import type { AgentCostCharge, AgentCostToDecide, AgentMoney } from "../interfaces/interfaces";
+import { boxCostWith, boxKindOfAgent, checkOwnCharge, moneyCharges, type OwnChargeInput } from "../lib/coLoadingAgentCharge";
+import { refuseReasonProblem } from "../lib/coLoadingAgentQueue";
+import { sentences } from "../lib/coLoadingAgentRecord";
+import { stageHasLeft } from "../lib/coLoadingSailing";
+import { canManageServices } from "../lib/coLoadingService";
+import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { userNameOf } from "../lib/userName";
+import { coLoadingAgentChargeRepository as repo, type ListedCharge } from "../repositories/coLoadingAgentCharge.repository";
+import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCosts } from "../repositories/coLoadingBoxCost.repository";
+import { coLoadingSailingRepository as sailings } from "../repositories/coLoadingSailing.repository";
+import type { CoLoadingAgentChargeRecord } from "../schemas/coLoadingAgentCharge.schema";
+import { coLoadingAgentService as portal } from "./coLoadingAgent.service";
+import { dayStart, requireUnderDaily, withDailyLimit } from "./coLoadingAgentLimit";
+import { coLoadingAgentRecordService as record } from "./coLoadingAgentRecord.service";
+import { coLoadingServiceService } from "./coLoadingService.service";
+import { readAs } from "./coLoadingReadAs";
+import { shipmentService } from "./shipment.service";
+import { deliverShipmentPushes, oweAgentCost } from "./shipmentPush.service";
+
+interface Caller {
+  userID: string;
+  companyID: string;
+  role: string;
+}
+
+const NOT_WAITING = "This charge no longer waits: it was accepted, refused or withdrawn meanwhile.";
+const nameOf = (s: { vessel: string; voyage: string }) => [s.vessel, s.voyage].filter(Boolean).join(" ");
+const money = (c: { amount: string | number; currency: string }) => `${Number(c.amount).toFixed(2)} ${c.currency}`;
+
+const item = (r: ListedCharge): AgentCostCharge => ({
+  id: r.id,
+  serviceId: r.serviceId,
+  sailing: { id: r.sailingId, name: nameOf(r) },
+  jobNumber: r.jobNumber,
+  containerNo: r.containerNo,
+  what: r.what,
+  amount: Number(r.amount),
+  currency: r.currency,
+  status: r.status === "accepted" || r.status === "refused" ? r.status : "waiting",
+  reason: r.status === "refused" ? r.refusedReason : "",
+  askedAt: r.createdAt.toISOString(),
+  decidedAt: r.decidedAt?.toISOString() ?? null,
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+// The money between us and a handling agent (Council Outlay 18, step 9; rules in lib/coLoadingAgentCharge): what we agreed for
+// its bookings and what we made of it since, and what it charges us itself, which a manager accepts or refuses.
+class CoLoadingAgentChargeService {
+  // ─── The agent's side ───
+
+  /** What we agreed for the agent's bookings, as it is on the job now, and its own charges to us. Our own people read it as an agent (`asked`). */
+  async money(caller: Caller, asked?: string): Promise<AgentMoney> {
+    const { companyID: companyId } = caller;
+    const agent = await portal.agentOf(caller, asked);
+    const services = await portal.servicesOf(agent, companyId);
+    const [{ rows, more }, charges] = await Promise.all([repo.moneyBookings(agent, services.map((s) => s.id), companyId), repo.list(companyId, { agentCustomerId: agent })]);
+    const changes = await this.changesOf(rows.map((b) => b.id), caller);
+    return {
+      bookings: rows.map((b) => ({ id: b.id, serviceId: b.serviceId, jobNumber: b.jobNumber, shipper: b.shipper, consignee: b.consignee, reference: b.reference, charges: moneyCharges(b.charges, changes?.get(b.id) ?? []), acceptedAt: b.decidedAt?.toISOString() ?? null })),
+      more,
+      charges: charges.filter((c) => services.some((s) => s.id === c.serviceId)).map(item),
+      changesRead: changes !== null,
+    };
+  }
+
+  /** The agreed amounts one of us changed on the job since, by booking; null when Invoicing did not answer: the page says so. */
+  private async changesOf(bookingIds: string[], caller: Caller): Promise<Map<string, AgentLineChange[]> | null> {
+    if (!bookingIds.length) return new Map();
+    try {
+      const authData = await readAs(caller.role, caller.companyID);
+      const { bookings } = await invoicing._internalAgentAmounts({ bookingIds }, authData && { authData });
+      return new Map(bookings.map((b) => [b.bookingId, b.changes]));
+    } catch (err) {
+      log.warn(err, "Co-Loading: what we changed of an agent's amounts could not be read");
+      return null;
+    }
+  }
+
+  /** The agent charges us: for one of its shipments on the sailing (`shipmentId`), or for a container of a box it handles. */
+  async ask(sailingId: string, of: { shipmentId: string | null; containerNo: number }, input: OwnChargeInput, caller: Caller): Promise<{ id: string }> {
+    const { companyID: companyId } = caller;
+    const agent = await portal.bookingAgent(caller);
+    const { row, service } = await portal.found(sailingId, agent, companyId);
+    const checked = checkOwnCharge(input);
+    if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    const { charge } = checked;
+    let job = "";
+    if (of.shipmentId) {
+      const own = (await sailings.agentShipmentsOf([row.id], agent, companyId)).some((s) => s.shipmentId === of.shipmentId);
+      const [shipment] = own ? await sailings.shipmentsToLink([of.shipmentId], companyId) : [];
+      if (!shipment) throw APIError.notFound("The shipment is not among yours on this sailing");
+      if (shipment.status === CANCELLED_STATUS) throw APIError.failedPrecondition(`${shipment.jobNumber} is cancelled: call us about its charges.`);
+      job = shipment.jobNumber;
+    } else if (!Number.isInteger(of.containerNo) || of.containerNo < 1 || of.containerNo > row.containerCount) throw APIError.invalidArgument("Pick the container the charge is for.");
+    const by = await this.by(caller);
+    const place = of.shipmentId ? { shipmentId: of.shipmentId, containerNo: 0 } : { shipmentId: null, containerNo: of.containerNo };
+    const id = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, () =>
+      repo.ask({ serviceId: service.id, agentCustomerId: agent, sailingId: row.id, ...place, ...charge }, companyId, by, dayStart(), requireUnderDaily),
+    );
+    await record.add("agent", { serviceId: service.id, agentCustomerId: agent, sailingId: row.id, did: "charge", shipmentIds: of.shipmentId ? [of.shipmentId] : [], text: `Sent us a charge for ${job || this.containerWords(row, of.containerNo)}: ${charge.what}` }, caller);
+    return { id };
+  }
+
+  async withdraw(id: string, expected: string, caller: Caller): Promise<void> {
+    const agent = await portal.bookingAgent(caller);
+    const row = await this.found(id, caller.companyID);
+    if (row.agentCustomerId !== agent) throw APIError.notFound("Charge not found");
+    if (!(await repo.settle(row.id, caller.companyID, expected, { status: "withdrawn" }, await this.by(caller)))) throw APIError.failedPrecondition(NOT_WAITING);
+    await record.add("agent", { ...this.of(row), did: "charge", text: `Withdrew its charge: ${row.what}` }, caller);
+  }
+
+  // ─── Our people's side ───
+
+  /** What waits for our answer on a service, and the shipments its agent's money has not reached yet. The box costs beside it are for managers, as on the sailing. */
+  async waitingOn(serviceId: string, actor: Caller): Promise<{ charges: AgentCostToDecide[]; notOnJob: { shipmentId: string; jobNumber: string; failed: boolean }[] }> {
+    const { companyID: companyId } = actor;
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    const [rows, notOnJob] = await Promise.all([repo.list(companyId, { serviceId: service.id }), repo.notOnJob(service.id, companyId)]);
+    const costs = await boxCosts.listOf([...new Set(rows.filter((r) => !r.shipmentId).map((r) => r.sailingId))], companyId);
+    const kind = boxKindOfAgent(service.direction);
+    return {
+      charges: rows.map((r): AgentCostToDecide => {
+        const now = r.shipmentId ? undefined : costs.find((c) => c.sailingId === r.sailingId && c.containerNo === r.containerNo && c.kind === kind);
+        return {
+          ...item(r),
+          shipmentId: r.shipmentId,
+          shipper: r.shipper,
+          askedByName: r.askedByName,
+          boxCost: r.shipmentId || !canManageServices(actor.role) ? null : { kind, amount: now?.amount == null ? null : Number(now.amount), currency: now?.currency ?? "", isDefault: !!now && now.amount !== null && !now.updatedById },
+        };
+      }),
+      notOnJob,
+    };
+  }
+
+  /**
+   * A manager accepts the charge. One of a shipment becomes an estimated cost of the job with the agent as its supplier; one of
+   * a container goes into its box costs - `how`: added to what stands there, or in its place. The real cost is the agent's invoice.
+   */
+  async accept(id: string, expected: string, how: string, actor: Caller): Promise<void> {
+    this.requireManager(actor);
+    const row = await this.found(id, actor.companyID);
+    if (row.status !== "waiting" || row.updatedAt.toISOString() !== expected) throw APIError.failedPrecondition(NOT_WAITING);
+    if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, expected, actor);
+    else await this.acceptOnBox(row, expected, how, actor);
+    const what = `${money(row)}, ${row.what}`;
+    await record.add("ours", { ...this.of(row), did: "answered", text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${what}` }, actor);
+  }
+
+  private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, expected: string, actor: Caller): Promise<void> {
+    const { companyID: companyId, userID: userId, role } = actor;
+    const own = await shipmentService.getById(shipmentId, companyId);
+    if (!own) throw APIError.failedPrecondition("The shipment was deleted: the charge can only be refused.");
+    if (own.status === CANCELLED_STATUS) throw APIError.failedPrecondition(`${own.jobNumber} is cancelled: the charge can only be refused. What is owed all the same comes with the agent's invoice.`);
+    const { outcome } = await invoicing._internalAgentCost({ shipmentId, chargeId: row.id, agentId: row.agentCustomerId, code: row.code, what: row.what, amount: Number(row.amount), currency: row.currency, check: true });
+    if (outcome === "billed") throw APIError.failedPrecondition(`${own.jobNumber} has an invoice, so its estimated costs stay as they are: the charge can only be refused. Enter the agent's own invoice when it comes.`);
+    const by = await this.by(actor);
+    await db.transaction(async (tx) => {
+      if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      await oweAgentCost(tx, { companyId, shipmentId, userId, role }, row.id);
+    });
+    // Straight away; what cannot go now is retried (shipmentPush). Never throws.
+    await deliverShipmentPushes(shipmentId);
+  }
+
+  private async acceptOnBox(row: CoLoadingAgentChargeRecord, expected: string, how: string, actor: Caller): Promise<void> {
+    if (how !== "add" && how !== "replace") throw APIError.invalidArgument("Say whether the charge is added to the box cost or put in its place.");
+    const { companyID: companyId } = actor;
+    const sailing = await sailings.get(row.sailingId, companyId);
+    if (!sailing) throw APIError.failedPrecondition("The sailing was deleted: the charge can only be refused.");
+    if (row.containerNo > sailing.containerCount) throw APIError.failedPrecondition(`The sailing has no container ${row.containerNo} any more: the charge can only be refused.`);
+    const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
+    const kind = boxKindOfAgent(service.direction);
+    const stored = (await boxCosts.list(sailing.id, companyId)).filter((c) => c.containerNo === row.containerNo).map((c) => ({ kind: c.kind, amount: c.amount === null ? null : Number(c.amount), currency: c.currency, note: c.note }));
+    const next = boxCostWith(stored.find((c) => c.kind === kind) ?? null, { what: row.what, amount: Number(row.amount), currency: row.currency }, how);
+    if ("error" in next) throw APIError.failedPrecondition(next.error);
+    const by = await this.by(actor);
+    try {
+      await boxCosts.save(sailing.id, companyId, row.containerNo, [{ kind, ...next.cost }], stored, by, false, stageHasLeft(sailing.stage) ? `The agent's charge: ${row.what}`.slice(0, 300) : "", undefined, async (tx) => {
+        if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      });
+    } catch (err) {
+      if (err instanceof BoxCostsChangedMeanwhile) throw APIError.aborted("The box costs were changed meanwhile, so nothing was saved: look at them as they are now.");
+      throw err;
+    }
+  }
+
+  async refuse(id: string, expected: string, reason: string, actor: Caller): Promise<void> {
+    this.requireManager(actor);
+    const problem = refuseReasonProblem(reason);
+    if (problem) throw APIError.invalidArgument(problem);
+    const row = await this.found(id, actor.companyID);
+    if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw APIError.failedPrecondition(NOT_WAITING);
+    const what = `${money(row)}, ${row.what}`;
+    await record.add("ours", { ...this.of(row), did: "answered", text: sentences(`Refused the agent's charge: ${row.what}`, reason), agentText: sentences(`Your charge was refused: ${what}`, reason), atOnce: true }, actor);
+  }
+
+  private requireManager(actor: Caller): void {
+    if (!canManageServices(actor.role)) throw APIError.permissionDenied("Only a manager answers what the agent charges us.");
+  }
+
+  private containerWords = (row: { vessel: string; voyage: string; containerCount: number }, no: number) => `${row.containerCount > 1 ? `container ${no} of ` : "the box of "}${nameOf(row)}`;
+
+  private of = (row: CoLoadingAgentChargeRecord) => ({ serviceId: row.serviceId, agentCustomerId: row.agentCustomerId, sailingId: row.sailingId, shipmentIds: row.shipmentId ? [row.shipmentId] : [] });
+
+  private async found(id: string, companyId: string): Promise<CoLoadingAgentChargeRecord> {
+    const row = isUuid(id) ? await repo.get(id, companyId) : null;
+    if (!row) throw APIError.notFound("Charge not found");
+    return row;
+  }
+
+  private async by({ userID }: Caller) {
+    return { id: userID, name: await userNameOf(userID) };
+  }
+}
+
+export const coLoadingAgentChargeService = new CoLoadingAgentChargeService();

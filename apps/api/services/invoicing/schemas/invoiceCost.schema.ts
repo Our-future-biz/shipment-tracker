@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, numeric, uuid, integer, boolean, index, date, timestamp, check, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, text, numeric, uuid, integer, boolean, index, uniqueIndex, date, timestamp, check, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { supplierInvoiceTable } from "./supplierInvoice.schema";
 
@@ -92,6 +92,13 @@ export const invoiceCostTable = pgTable(
      * for Trucking's rows and a master job's shares, whose invoices are kept elsewhere.
      */
     supplierInvoiceId: uuid("supplier_invoice_id"),
+    /**
+     * The collectable (invoice_selling_cost.collect) this line owes on to the agent (Council Outlay 18, M1): kept as the
+     * collectable is while it has no real cost, and no cost of ours - left out of every profit. Null for any other line.
+     */
+    collectedSellingId: uuid("collected_selling_id"),
+    /** The handling agent's own charge to us the line was made from when a manager accepted it ("agent-charge:<id>", M3); null for any other. Told by a deleted row too. */
+    sourceAgentRef: text("source_agent_ref"),
   },
   (table) => [
     ...defaultTableIndexes("invoice_cost", table),
@@ -116,6 +123,8 @@ export const invoiceCostTable = pgTable(
     index("invoice_cost_haulier_used_idx").on(table.companyId, table.haulierId).where(sql`deleted_at IS NULL AND haulier_id IS NOT NULL`),
     // A cost is paid only once its invoice was received (also when two people change it at once).
     check("invoice_cost_paid_check", sql`${table.paidOn} IS NULL OR ${table.received}`),
+    uniqueIndex("invoice_cost_collected_selling_idx").on(table.companyId, table.collectedSellingId).where(sql`collected_selling_id IS NOT NULL`),
+    uniqueIndex("invoice_cost_agent_ref_idx").on(table.companyId, table.sourceAgentRef).where(sql`source_agent_ref IS NOT NULL`),
     index("invoice_cost_supplier_invoice_idx").on(table.supplierInvoiceId).where(sql`supplier_invoice_id IS NOT NULL`),
     foreignKey({ columns: [table.supplierInvoiceId], foreignColumns: [supplierInvoiceTable.id], name: "invoice_cost_supplier_invoice_fk" }).onDelete("set null"),
   ],

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // second invoice for a charge comes as a line of its own (D19). Run for real against an in-memory stand-in for
 // the cost lines; Accounts Payable's service is a spy here (tested in supplierInvoice.service.test).
 const ap = vi.hoisted(() => ({ beforeLineChange: vi.fn(), afterLineWrite: vi.fn() }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn: async () => new Map() } }));
 vi.mock("../../services/costHistory.service", () => ({ tellCostHistory: async () => undefined }));
 vi.mock("../../services/supplierInvoice.service", () => ({ supplierInvoiceService: ap }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({
@@ -51,6 +52,8 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
   let next = 0;
   const blank = (): Omit<Row, "id" | "companyId" | "shipmentId"> => ({
     sourceQuoteTrucking: false,
+    collectedSellingId: null,
+    sourceAgentRef: null,
     replacedByTruckingRef: null,
     createdAt: new Date(next * 1000),
     updatedAt: new Date(next * 1000),

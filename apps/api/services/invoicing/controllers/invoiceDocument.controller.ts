@@ -12,7 +12,9 @@ import type { BillingQueueCounts, BillingQueueItem, InvoiceDocItem, InvoicePrevi
 
 interface PreviewRequest {
   shipmentId: string;
-  /** Defaults to the customer linked to the shipment */
+  /** The money collected for a handling agent, on an invoice of its own to the consignee; left out, everything else. */
+  collect?: boolean;
+  /** Defaults to the customer linked to the shipment; of `collect`, to its consignee */
   customerId?: string;
   /** YYYY-MM-DD; defaults to ETA (import) / ETD (export) / today */
   duzp?: string;
@@ -33,6 +35,7 @@ export const invoiceDocPreview = api(
 
 interface IssueRequest {
   shipmentId: string;
+  collect?: boolean;
   customerId?: string;
   duzp?: string;
   note?: string & MaxLen<4000>; // bytes; the service counts the characters

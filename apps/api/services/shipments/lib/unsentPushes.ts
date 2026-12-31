@@ -11,6 +11,7 @@ const FIELD_NAMES: Record<keyof ShipmentChanges, string> = {
   jobNumber: "job number",
   customerId: "customer",
   agentCharges: "the agent's revenue and collectables",
+  agentCost: "the agent's charge",
 };
 
 const TARGET_NAMES: Record<OutboxTarget, string> = { trucking: "Trucking", warehouse: "the warehouse", invoicing: "Invoicing" };

@@ -1,9 +1,11 @@
 import { and, asc, count, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { ChangedCargo } from "../interfaces/interfaces";
-import type { ChangeKind, ChangeSource } from "../lib/coLoadingAgentChange";
+import { chargesChanged, type ChangeKind, type ChangeSource } from "../lib/coLoadingAgentChange";
+import { logged } from "../lib/coLoadingAgentCharge";
 import { coLoadingAgentBookingTable as bookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingAgentCargoTable as cargo } from "../schemas/coLoadingAgentCargo.schema";
+import { coLoadingAgentChargeTable as charges } from "../schemas/coLoadingAgentCharge.schema";
 import { coLoadingAgentChangeTable as changes, type CoLoadingAgentChangeRecord } from "../schemas/coLoadingAgentChange.schema";
 import { coLoadingBoxProposalTable as proposals } from "../schemas/coLoadingBoxProposal.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
@@ -16,14 +18,15 @@ const onShipment = (companyId: string) => and(eq(shipmentTable.id, changes.shipm
 const LISTED = { change: changes, jobNumber: sql<string>`COALESCE(${shipmentTable.jobNumber}, '')`, shipper: sql<string>`COALESCE(${shipmentTable.shipper}, '')`, consignee: sql<string>`COALESCE(${shipmentTable.consignee}, '')` };
 const listed = ({ change, ...of }: { change: CoLoadingAgentChangeRecord; jobNumber: string; shipper: string; consignee: string }): ListedChange => ({ ...change, ...of });
 
-/** How many requests this account made since `since` - bookings, changes and proposed boxes, withdrawn ones too. Its requests take turns from here to the end of the transaction, so that the daily limit holds. */
+/** How many requests this account made since `since` - bookings, changes, charges and proposed boxes, withdrawn ones too. Its requests take turns from here to the end of the transaction, so that the daily limit holds. */
 export async function requestsSince(tx: Tx, userId: string, companyId: string, since: Date): Promise<number> {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-day:${companyId}:${userId}`}))`);
   const [booked] = await tx.select({ n: count() }).from(bookings).where(and(eq(bookings.companyId, companyId), eq(bookings.createdById, userId), gte(bookings.createdAt, since)));
   const [asked] = await tx.select({ n: count() }).from(cargo).where(and(eq(cargo.companyId, companyId), eq(cargo.askedById, userId), gte(cargo.createdAt, since)));
   const [proposed] = await tx.select({ n: count() }).from(proposals).where(and(eq(proposals.companyId, companyId), eq(proposals.proposedById, userId), gte(proposals.createdAt, since)));
   const [changed] = await tx.select({ n: count() }).from(changes).where(and(eq(changes.companyId, companyId), eq(changes.askedById, userId), gte(changes.createdAt, since)));
-  return (booked?.n ?? 0) + (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0);
+  const [charged] = await tx.select({ n: count() }).from(charges).where(and(eq(charges.companyId, companyId), eq(charges.askedById, userId), gte(charges.createdAt, since)));
+  return (charged?.n ?? 0) + (booked?.n ?? 0) + (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0);
 }
 
 // What handling agents ask to change on bookings we accepted (schemas/coLoadingAgentChange), always read within one company.
@@ -90,13 +93,13 @@ class CoLoadingAgentChangeRepository {
   }
 
   /** The booking as it is agreed now. Its packages are kept beside what else the agent said of it. */
-  async writeToSource(tx: Tx, change: Pick<CoLoadingAgentChangeRecord, "source" | "sourceId" | "companyId">, asked: ChangedCargo): Promise<void> {
+  async writeToSource(tx: Tx, change: Pick<CoLoadingAgentChangeRecord, "source" | "sourceId" | "companyId" | "was" | "askedByName">, asked: ChangedCargo): Promise<void> {
     const table = change.source === "booking" ? bookings : cargo;
     const packages = JSON.stringify({ packages: asked.packages });
     const blank = JSON.stringify({ incoterm: "", readyOn: null, shipperContact: "", notifyParty: "", orderNumbers: "", remark: "" });
     await tx
       .update(table)
-      .set({ colli: asked.colli, weightKg: String(asked.weightKg), volumeCbm: String(asked.volumeCbm), charges: asked.charges, more: sql`COALESCE(${table.more}, ${blank}::jsonb) || ${packages}::jsonb`, updatedAt: new Date() })
+      .set({ colli: asked.colli, weightKg: String(asked.weightKg), volumeCbm: String(asked.volumeCbm), charges: asked.charges, chargesLog: sql`${table.chargesLog} || ${JSON.stringify(logged(change.was.charges, asked.charges, { name: change.askedByName, agent: true }, chargesChanged(change.was.charges, asked.charges)))}::jsonb`, more: sql`COALESCE(${table.more}, ${blank}::jsonb) || ${packages}::jsonb`, updatedAt: new Date() })
       .where(and(eq(table.id, change.sourceId), eq(table.companyId, change.companyId)));
   }
 }

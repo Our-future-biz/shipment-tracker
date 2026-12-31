@@ -1,8 +1,11 @@
 import { APIError } from "encore.dev/api";
+import log from "encore.dev/log";
+import { customers, fx } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { companyUsers, requireUserEmail, userEmailOf } from "../../../lib/companyUsers";
 import { WAREHOUSE_ROLE } from "../../../lib/warehouseRole";
-import type { RequestScreening } from "../interfaces/interfaces";
+import type { AgentCharge, RequestMoney, RequestScreening } from "../interfaces/interfaces";
+import { chargeTotals } from "../lib/coLoadingAgentCharge";
 import { sailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { canManageServices } from "../lib/coLoadingService";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -51,6 +54,23 @@ export async function screeningOfRequest(request: RequestParties, companyId: str
   const known = await lastScreeningsOf(of, companyId);
   const { read, parties, unscreened, hits } = sailingScreening(of, known?.byId ?? null, businessDay(new Date()), CANCELLED_STATUS, known?.matchedByName);
   return { read, unscreened, hits, parties: parties.map((p) => ({ name: p.name, roles: p.roles, state: p.state })) };
+}
+
+/** What a booking's amounts come to, and which of their currencies the agent is not billed in (Council Outlay 18, M5); null with no amounts. What can't be read is left out. */
+export async function moneyOfRequest(charges: readonly AgentCharge[], agentCustomerId: string): Promise<RequestMoney | null> {
+  if (charges.length === 0) return null;
+  const [rates, usual] = await Promise.all([
+    fx.fxRatesOn({}).then((on) => new Map(on.rates.map((r) => [r.currency, r.rate]))).catch((err: unknown) => {
+      log.warn(err, "Co-Loading: the rates for an agent's amounts could not be read");
+      return null;
+    }),
+    customers.customerGet({ id: agentCustomerId }).then(({ customer: c }) => [c.currency, ...c.secondaryCurrencies].filter(Boolean)).catch((err: unknown) => {
+      log.warn(err, "Co-Loading: the currencies an agent is billed in could not be read", { agentCustomerId });
+      return [] as string[];
+    }),
+  ]);
+  const totals = chargeTotals(charges, rates);
+  return { totals, usual, unusual: usual.length ? totals.map((x) => x.currency).filter((c) => !usual.includes(c)) : [] };
 }
 
 export const SCREENING_REASON_MAX = 300;

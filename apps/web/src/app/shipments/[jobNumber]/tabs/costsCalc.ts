@@ -27,6 +27,7 @@
  * the same haléř (B23): both are the one sum.
  */
 
+import type { interfaces } from "@/lib/api/client";
 import { chargeLabel, toChargeCode } from "@/lib/chargeCodes";
 import { amountFilledIn, money, num, round2 } from "@/lib/money";
 
@@ -108,6 +109,11 @@ export interface BuyingRow {
   masterJobShare?: boolean;
   /** A master job's share its split sells on by itself. */
   chargedOn?: boolean;
+  /** The collectable under Selling this line owes on to the handling agent: no cost of ours. */
+  collectedSellingId?: string;
+  collected?: interfaces.CollectedState;
+  /** Made from the handling agent's own charge to us. */
+  fromAgent?: boolean;
 }
 
 export interface SellingRow {
@@ -131,6 +137,10 @@ export interface SellingRow {
   createdAt?: string;
   /** The partial credit note that put this negative row on the shipment; null otherwise. */
   sourceCreditNoteId?: string | null;
+  /** Money collected for the handling agent: invoiced to the consignee and owed on, no revenue of ours. */
+  collect?: boolean;
+  /** Made from the handling agent's booking. */
+  fromAgent?: boolean;
 }
 
 export interface RxeRow {
@@ -228,6 +238,12 @@ export function computeCosts(
   // A figure filled in that counts - a real cost of 0 too: the Report shows 0.00 then, not "—" (SHP-1193).
   let hasFigure = false;
 
+  /** A row outside the job's money (collected for the handling agent, and owed on to it): its own total is shown, and nothing adds it up. */
+  const aside = (value: number, currency: string): number | null => {
+    const inBilling = conv(value, currency, new Set());
+    return inBilling === null ? null : round2(inBilling);
+  };
+
   // What the quote estimated of a charge the master job has brought: the share's own estimate is the same cost once more.
   const quoted = new Set(buying.filter(estimateReplaced).map(chargeOf));
 
@@ -235,6 +251,10 @@ export function computeCosts(
     // a row = quantity × unit price, an empty quantity = 1, a typed 0 = 0
     const est = num(r.estAmount) * qtyOrOne(r.estQty);
     const realFilled = realCounts(r);
+    if (r.collectedSellingId) {
+      buyRowTotals[r.id] = realFilled ? aside(num(r.realAmount) * qtyOrOne(r.realQty), r.realCurrency) : aside(est, r.estCurrency);
+      continue;
+    }
     const replaced = estimateReplaced(r);
     const real = realFilled ? num(r.realAmount) * qtyOrOne(r.realQty) : 0;
     // An amount of 0 needs no rate: a real cost of 0 in a currency without one keeps the row in the totals. An estimate
@@ -303,6 +323,10 @@ export function computeCosts(
 
   for (const r of selling) {
     const raw = num(r.amount) * qtyOrOne(r.qty);
+    if (r.collect) {
+      sellRowTotals[r.id] = aside(raw, r.currency);
+      continue;
+    }
     const converted = conv(raw, r.currency);
     const inBilling = converted === null ? null : round2(converted);
 

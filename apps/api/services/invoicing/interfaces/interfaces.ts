@@ -58,6 +58,12 @@ export interface InvoiceCostItem extends InvoiceElsewhere {
    * Set by the job's costs read only.
    */
   chargedOn?: boolean;
+  /** The collectable under Selling this line owes on to the handling agent: no cost of ours, outside the job's profit. */
+  collectedSellingId?: string;
+  /** With collectedSellingId, set by the job's costs read only: whether the consignee has paid what is owed on. */
+  collected?: CollectedState;
+  /** Made from the handling agent's own charge to us, once a manager accepted it. */
+  fromAgent?: boolean;
   sortOrder: number;
   /** The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then. */
   sourceTruckingRef: string | null;
@@ -65,6 +71,28 @@ export interface InvoiceCostItem extends InvoiceElsewhere {
   sourceMasterJobRef: string | null;
   /** The sales quote the row was copied from; "" for a row entered by hand. Its category, description and estimate are the quote's then, and it is not deleted. */
   sourceQuoteNumber: string;
+}
+
+/** How far a collectable is: on no open invoice, on one the consignee has not paid in full, or on one with nothing left to pay. */
+export interface CollectedState {
+  state: "not_billed" | "open" | "paid";
+  /** The consignee's invoice; "" for none. */
+  invoiceNumber: string;
+}
+
+/** What a handling agent agreed for one line of its booking. */
+export interface AgreedAgentCharge {
+  type: "revenue" | "collectable";
+  what: string;
+  amount: number;
+  currency: string;
+}
+
+/** An agreed amount one of us changed on the job since: what was agreed, and what the line is now (null: taken off). */
+export interface AgentLineChange extends AgreedAgentCharge {
+  now: number | null;
+  nowCurrency: string;
+  changedAt: string;
 }
 
 /** Selling cost line of the Costs Breakdown (mockup: #sellTable) */
@@ -92,6 +120,10 @@ export interface SellingCostItem {
   sourceCreditNoteId: string | null;
   /** The warehouse charge the row was accepted from ("warehouse:<gate record id>:<charge>"); null otherwise. An ordinary line: it may be changed. */
   sourceWarehouseRef: string | null;
+  /** Money collected for the handling agent: billed to the consignee on an invoice of its own, no revenue of ours. */
+  collect?: boolean;
+  /** Made from the handling agent's booking when it was accepted. */
+  fromAgent?: boolean;
   /** When the row was added: on a billed shipment, before or after its first invoice */
   createdAt: string;
 }
@@ -1868,8 +1900,18 @@ export interface PayableDetailResponse {
   claimsRead: boolean;
   /** The read document's file with a signed link (it lasts an hour); null when there is none, it is gone or it could not be looked up just now */
   documentFile: PayableDocumentFile | null;
+  /** What it bills of money collected for the agent that the consignee has not paid yet: a manager is asked before it is marked paid. */
+  notCollected: NotCollectedItem[];
   /** The document the invoice names is no longer among the shipment's documents */
   documentGone: boolean;
+}
+
+export interface NotCollectedItem extends CollectedState {
+  lineId: string;
+  jobNumber: string;
+  description: string;
+  amount: number;
+  currency: string;
 }
 
 /** A supplier invoice's read document, as the shipment keeps it. */

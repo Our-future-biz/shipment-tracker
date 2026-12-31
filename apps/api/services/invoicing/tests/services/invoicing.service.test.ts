@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // What is told to the shipment's History (services/costHistory.service, tested by itself).
 const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn: async () => new Map() } }));
 vi.mock("../../services/costHistory.service", () => history);
 // The import of a quote's costs is run for real - with the mapping of its lines - against a
 // stand-in for the quotes service and for the repository that writes the rows.

@@ -39,10 +39,10 @@ describe("the agent's booking form", () => {
   it("asks a routed shipment for its money, leaves out rows nobody typed in, and sends none for a nominated one", () => {
     const routed: BookingForm = { ...ready, kind: "routed" };
     expect(bookingProblem(routed, false)).toMatch(/revenue, its collectables or both/);
-    const filled: BookingForm = { ...routed, charges: [{ key: 1, type: "collectable", what: "Origin charges", amount: 300, currency: "USD" }, ...routed.charges] };
+    const filled: BookingForm = { ...routed, charges: [{ key: 1, type: "collectable", code: "other", what: "Origin charges", amount: 300, currency: "USD" }, ...routed.charges] };
     expect(bookingProblem(filled, false)).toBeNull();
-    expect(bookingRequest(filled).charges).toEqual([{ type: "collectable", what: "Origin charges", amount: 300, currency: "USD" }]);
-    expect(bookingProblem({ ...routed, charges: [{ key: 1, type: "revenue", what: "", amount: 5, currency: "EUR" }] }, false)).toMatch(/^Revenue: say what it is for/);
+    expect(bookingRequest(filled).charges).toEqual([{ type: "collectable", what: "Origin charges", code: "other", amount: 300, currency: "USD" }]);
+    expect(bookingProblem({ ...routed, charges: [{ key: 1, type: "revenue", code: "", what: "", amount: 5, currency: "EUR" }] }, false)).toMatch(/^Revenue: pick the charge/);
     expect(bookingRequest({ ...filled, kind: "nominated" }).charges).toEqual([]);
   });
 
@@ -87,7 +87,7 @@ describe("our people's answer", () => {
     expect(words).toMatch(/Revenue becomes selling lines/);
     expect(words).not.toMatch(/Collectables/);
     expect(acceptWords({ ...b, kind: "nominated", charges: [] }).join(" ")).toMatch(/The customer stays empty/);
-    expect(acceptWords({ ...b, charges: [{ type: "collectable", what: "Origin", amount: 1, currency: "EUR" }] }).join(" ")).toMatch(/Collect for agent.*not in Earnings/);
+    expect(acceptWords({ ...b, charges: [{ type: "collectable", what: "Origin", amount: 1, currency: "EUR" }] }).join(" ")).toMatch(/invoiced to the consignee separately.*not in our revenue or profit/);
   });
   it("says where the shipment's own figures are others than the agent booked", () => {
     const own = { id: "s", colli: 4, weightKg: 1500, volumeCbm: 5 };

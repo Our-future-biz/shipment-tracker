@@ -3,6 +3,7 @@ import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { bookingWords } from "../lib/coLoadingBooking";
+import { logged } from "../lib/coLoadingAgentCharge";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { coLoadingAgentBookingTable as bookings, type CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
@@ -228,7 +229,7 @@ class CoLoadingAgentBookingRepository {
       judge(sailing, waiting?.n ?? 0, service, await sumWaiting(tx, sailingId, companyId), await requestsSince(tx, by.id, companyId, dayStart));
       const [row] = await tx
         .insert(bookings)
-        .values({ companyId, sailingId, agentCustomerId, kind, shipmentId, requestId, ...stored(fields), createdById: by.id, createdByName: by.name })
+        .values({ companyId, sailingId, agentCustomerId, kind, shipmentId, requestId, ...stored(fields), chargesLog: logged([], fields.charges, { name: by.name, agent: true }), createdById: by.id, createdByName: by.name })
         .onConflictDoNothing()
         .returning();
       // The first send may have been for another sailing, which this one did not wait for.
@@ -255,7 +256,7 @@ class CoLoadingAgentBookingRepository {
       const updatedAt = new Date(Math.max(Date.now(), now.updatedAt.getTime() + 1));
       const [row] = await tx
         .update(bookings)
-        .set(fields ? { ...stored(fields), updatedAt } : { status: "withdrawn", updatedAt })
+        .set(fields ? { ...stored(fields), chargesLog: [...now.chargesLog, ...logged(now.charges, fields.charges, { name: by.name, agent: true })], updatedAt } : { status: "withdrawn", updatedAt })
         .where(own)
         .returning();
       const said = fields ?? { shipper: now.shipper, colli: now.colli, weightKg: Number(now.weightKg), volumeCbm: Number(now.volumeCbm) };
@@ -337,7 +338,7 @@ class CoLoadingAgentBookingRepository {
     const at = new Date(Math.max(Date.now(), now.updatedAt.getTime() + 1));
     await tx
       .update(bookings)
-      .set({ status, shipmentId: shipment.id, decidedById: by.id, decidedByName: by.name, decidedAt: at, decisionReason: reason, updatedAt: at })
+      .set({ status, ...(status === "accepted" ? { chargesLog: [...now.chargesLog, ...logged(now.charges, now.charges, { name: by.name, agent: false }, true, at)] } : {}), shipmentId: shipment.id, decidedById: by.id, decidedByName: by.name, decidedAt: at, decisionReason: reason, updatedAt: at })
       .where(and(eq(bookings.id, now.id), eq(bookings.companyId, now.companyId)));
     const words = bookingWords(status, now.kind, { ...now, weightKg: Number(now.weightKg), volumeCbm: Number(now.volumeCbm) }, shipment.jobNumber);
     await tx.insert(changes).values({ companyId: now.companyId, sailingId: now.sailingId, containerNo: 0, kind: "agent_booking", newNote: reason ? `${words}. Reason: ${reason}` : words, changedById: by.id, changedByName: by.name });

@@ -3,7 +3,7 @@ import type { PillTone } from "@/components/Pill";
 import { chargeLabel } from "@/lib/chargeCodes";
 import { csvNumber } from "@/lib/csv";
 import { fold } from "@/lib/fold";
-import { formatAmount, round2 } from "@/lib/money";
+import { fmtMoney, formatAmount, round2 } from "@/lib/money";
 import type { Amounts } from "@/lib/amounts";
 import type { CheckDef } from "@/lib/tableModel";
 import { formatDate } from "@/lib/date";
@@ -682,3 +682,7 @@ export function lineHref(l: Pick<interfaces.PayableLineItem, "kind" | "shipmentI
   if (l.kind === "master_job") return l.masterJobId ? `/master-jobs?open=${encodeURIComponent(l.masterJobId)}&tab=costs` : null;
   return l.shipmentId ? `/shipments/${encodeURIComponent(l.shipmentId)}?tab=costs` : null;
 }
+
+/** A line of money collected for the agent that is not in yet: "CZLCL1 · Pick-up, 80.00 USD: invoice INV-9 not paid in full". */
+export const notCollectedWords = (l: interfaces.NotCollectedItem): string =>
+  `${[l.jobNumber, `${l.description}, ${fmtMoney(l.amount, l.currency, true)}`].filter(Boolean).join(" · ")}: ${l.state === "open" ? `invoice ${l.invoiceNumber} not paid in full` : "not invoiced to the consignee yet"}`;

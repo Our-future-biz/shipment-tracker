@@ -1,6 +1,9 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import { HOLDS_UNTIL_RECEIVED } from "../lib/coLoadingAgentRecord";
+import { logged } from "../lib/coLoadingAgentCharge";
+import { coLoadingAgentChargeTable as charges } from "../schemas/coLoadingAgentCharge.schema";
+import { waitingCharges } from "./coLoadingAgentCharge.repository";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import type { SailingValues } from "../lib/coLoadingSailing";
@@ -404,7 +407,7 @@ class CoLoadingAgentQueueRepository {
       judge(service, waiting?.n ?? 0, await requestsSince(tx, by.id, companyId, dayStart));
       const [row] = await tx
         .insert(cargo)
-        .values({ companyId, serviceId, agentCustomerId, status: "asked", kind, requestId, ...stored(fields), askedById: by.id, askedByName: by.name })
+        .values({ companyId, serviceId, agentCustomerId, status: "asked", kind, requestId, ...stored(fields), chargesLog: logged([], fields.charges, { name: by.name, agent: true }), askedById: by.id, askedByName: by.name })
         .returning();
       return row!;
     });
@@ -416,8 +419,8 @@ class CoLoadingAgentQueueRepository {
   }
 
   /** What the agent gave with cargo that became a shipment, taken back from its queue since or not: the shipment is owed its charges all the same. */
-  async chargesOf(id: string, companyId: string): Promise<Pick<CoLoadingAgentCargoRecord, "id" | "shipmentId" | "charges"> | null> {
-    const [row] = await db.select({ id: cargo.id, shipmentId: cargo.shipmentId, charges: cargo.charges }).from(cargo).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id))).limit(1);
+  async chargesOf(id: string, companyId: string): Promise<Pick<CoLoadingAgentCargoRecord, "id" | "shipmentId" | "agentCustomerId" | "charges"> | null> {
+    const [row] = await db.select({ id: cargo.id, shipmentId: cargo.shipmentId, agentCustomerId: cargo.agentCustomerId, charges: cargo.charges }).from(cargo).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id))).limit(1);
     return row ?? null;
   }
 
@@ -429,11 +432,11 @@ class CoLoadingAgentQueueRepository {
   }
 
   /** Changes what waits (`fields`), or withdraws it (null). */
-  async change(id: string, fields: BookingFields | null, companyId: string, expected: string): Promise<"done" | "decided" | "changed"> {
+  async change(id: string, fields: BookingFields | null, companyId: string, expected: string, byName: string): Promise<"done" | "decided" | "changed"> {
     return db.transaction(async (tx) => {
       const now = await this.holdAsked(tx, id, companyId, expected);
       if (typeof now === "string") return now;
-      await tx.update(cargo).set({ ...(fields ? stored(fields) : { status: "withdrawn" }), updatedAt: after(now.updatedAt) }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
+      await tx.update(cargo).set({ ...(fields ? { ...stored(fields), chargesLog: [...now.chargesLog, ...logged(now.charges, fields.charges, { name: byName, agent: true })] } : { status: "withdrawn" }), updatedAt: after(now.updatedAt) }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
       return "done";
     });
   }
@@ -441,7 +444,7 @@ class CoLoadingAgentQueueRepository {
   /** The held row confirmed as this shipment, in the caller's transaction. */
   async confirmAsked(tx: Tx, now: CoLoadingAgentCargoRecord, shipmentId: string, by: By): Promise<void> {
     const at = after(now.updatedAt);
-    await tx.update(cargo).set({ status: "confirmed", shipmentId, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, now.companyId), eq(cargo.id, now.id)));
+    await tx.update(cargo).set({ status: "confirmed", chargesLog: [...now.chargesLog, ...logged(now.charges, now.charges, { name: by.name, agent: false }, true, at)], shipmentId, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, now.companyId), eq(cargo.id, now.id)));
   }
 
   async refuseAsked(id: string, companyId: string, expected: string, reason: string, by: By): Promise<"done" | "decided" | "changed"> {
@@ -490,29 +493,31 @@ class CoLoadingAgentQueueRepository {
   // ─── The bell ───
 
   /** What waits for us, by service: the agents' bookings, proposed boxes and changes of bookings. Of the services this person hears of, and the changes of shipments they have in charge or cover. */
-  async waitingForUs(companyId: string, hearer: Hearer): Promise<{ serviceId: string; service: string; asked: number; dangerous: number; proposals: number; changes: number; since: Date }[]> {
-    const asked = sql`SELECT service_id, 1 AS asked, dangerous::int AS dangerous, 0 AS proposed, 0 AS changed, FALSE AS mine, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
-    const proposed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 1 AS proposed, 0 AS changed, FALSE AS mine, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
+  async waitingForUs(companyId: string, hearer: Hearer): Promise<{ serviceId: string; service: string; asked: number; dangerous: number; proposals: number; changes: number; charges: number; since: Date }[]> {
+    const asked = sql`SELECT service_id, 1 AS asked, dangerous::int AS dangerous, 0 AS proposed, 0 AS changed, 0 AS charged, FALSE AS mine, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
+    const proposed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 1 AS proposed, 0 AS changed, 0 AS charged, FALSE AS mine, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
     const mine = sql`EXISTS (SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.id} = ${changes.shipmentId} AND ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.deletedAt} IS NULL AND ${inCharge(hearer.userId)})`;
-    const changed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 1 AS changed, ${mine} AS mine, created_at FROM ${changes} WHERE ${changes.companyId} = ${companyId} AND ${changes.status} = 'waiting' AND ${changes.deletedAt} IS NULL`;
-    const { rows } = await db.execute<{ service_id: string; name: string; asked: number; dangerous: number; proposed: number; changed: number; since: Date | string }>(sql`
-      SELECT w.service_id, ${services.name}, sum(w.asked)::int AS asked, sum(w.dangerous)::int AS dangerous, sum(w.proposed)::int AS proposed, sum(w.changed)::int AS changed, min(w.created_at) AS since
-      FROM (${asked} UNION ALL ${proposed} UNION ALL ${changed}) w
+    const changed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 1 AS changed, 0 AS charged, ${mine} AS mine, created_at FROM ${changes} WHERE ${changes.companyId} = ${companyId} AND ${changes.status} = 'waiting' AND ${changes.deletedAt} IS NULL`;
+    const charged = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 0 AS changed, 1 AS charged, FALSE AS mine, created_at FROM ${charges} WHERE ${waitingCharges(companyId)}`;
+    const { rows } = await db.execute<{ service_id: string; name: string; asked: number; dangerous: number; proposed: number; changed: number; charged: number; since: Date | string }>(sql`
+      SELECT w.service_id, ${services.name}, sum(w.asked)::int AS asked, sum(w.dangerous)::int AS dangerous, sum(w.proposed)::int AS proposed, sum(w.changed)::int AS changed, sum(w.charged)::int AS charged, min(w.created_at) AS since
+      FROM (${asked} UNION ALL ${proposed} UNION ALL ${changed} UNION ALL ${charged}) w
       JOIN ${services} ON ${services.id} = w.service_id AND ${services.companyId} = ${companyId} AND ${services.deletedAt} IS NULL
       WHERE (${hearsService(hearer, eq(services.createdById, hearer.userId))} OR w.mine)
       GROUP BY w.service_id, ${services.name} ORDER BY min(w.created_at) LIMIT 50`);
-    return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, dangerous: r.dangerous, proposals: r.proposed, changes: r.changed, since: new Date(r.since) }));
+    return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, dangerous: r.dangerous, proposals: r.proposed, changes: r.changed, charges: r.charged, since: new Date(r.since) }));
   }
 }
 
 /** What waits for us on a service, counted in its held transaction: a service with any is not closed, nor given to another agent. */
 export async function queueWaiting(tx: Tx, serviceId: string, companyId: string, agentCustomerId?: string): Promise<number> {
-  const [[asked], [proposed], [changed]] = [
+  const [[asked], [proposed], [changed], [charged]] = [
     await tx.select({ n: count() }).from(cargo).where(and(live(companyId), eq(cargo.serviceId, serviceId), eq(cargo.status, "asked"), agentCustomerId ? eq(cargo.agentCustomerId, agentCustomerId) : undefined)),
     await tx.select({ n: count() }).from(proposals).where(and(eq(proposals.companyId, companyId), eq(proposals.serviceId, serviceId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt), agentCustomerId ? eq(proposals.agentCustomerId, agentCustomerId) : undefined)),
     await tx.select({ n: count() }).from(changes).where(and(eq(changes.companyId, companyId), eq(changes.serviceId, serviceId), eq(changes.status, "waiting"), isNull(changes.deletedAt), agentCustomerId ? eq(changes.agentCustomerId, agentCustomerId) : undefined)),
+    await tx.select({ n: count() }).from(charges).where(and(waitingCharges(companyId), eq(charges.serviceId, serviceId), agentCustomerId ? eq(charges.agentCustomerId, agentCustomerId) : undefined)),
   ];
-  return (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0);
+  return (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0) + (charged?.n ?? 0);
 }
 
 /** The numbers of the shipments still with the agent on a service: waiting for a box, in one that has not left, or left behind. Read in the transaction that would take the service from it. */

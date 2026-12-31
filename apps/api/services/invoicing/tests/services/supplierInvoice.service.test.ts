@@ -37,6 +37,8 @@ const repo = vi.hoisted(() => ({
   liveIds: vi.fn(async (_c: string, ids: string[]) => new Set(ids)),
   setDocument: vi.fn(async () => true),
 }));
+const { billedOn } = vi.hoisted(() => ({ billedOn: vi.fn(async () => new Map()) }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn } }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({ supplierInvoiceRepository: repo }));
 const told = vi.hoisted(() => vi.fn());
 const toldJob = vi.hoisted(() => vi.fn());
@@ -468,6 +470,18 @@ describe("markPaid", () => {
     expect(repo.setLinesPaid).toHaveBeenCalledWith(TX, COMPANY, INV, { pay: { paidOn: "2026-11-15", paidAt: values.paidAt, paidByUserId: "u-boss", paidBy: "u-boss@test.cz" } });
     expect(clients.costClaims).toHaveBeenCalledWith({ shipmentIds: [SHIP_A] });
     expect(clients.costClaims).toHaveBeenCalledWith({ supplierInvoiceIds: [INV] });
+  });
+
+  it("asks a manager first while the consignee has not paid what is passed on to the agent", async () => {
+    repo.costLinesOf.mockResolvedValue([costLine({ collectedSellingId: "s1", realAmount: "80.00", realCurrency: "USD" })]);
+    await expect(service.markPaid(manager, INV, 3, "2026-11-15")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("80.00 USD") });
+    expect(repo.decide).not.toHaveBeenCalled();
+    await service.markPaid(manager, INV, 3, "2026-11-15", true);
+    expect(lastDecision().event).toMatchObject({ payload: { paidOn: "2026-11-15", notCollected: expect.stringContaining("80.00 USD") } });
+    const figures = { invoice: { status: "issued", gross: "80.00", number: "INV-9" }, credited: 0, paid: 80, writtenOff: 0, bankCharges: 0 };
+    billedOn.mockResolvedValueOnce(new Map([["s1", figures]]) as never);
+    await service.markPaid(manager, INV, 3, "2026-11-15");
+    expect(lastDecision().event.payload).toEqual({ paidOn: "2026-11-15" });
   });
 
   it("is for managers only, with a real day", async () => {

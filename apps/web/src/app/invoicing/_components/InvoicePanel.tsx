@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dayjs from "dayjs";
-import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Popover, Select, Tooltip, type RefSelectProps } from "antd";
+import { Alert, App, Button, Checkbox, DatePicker, Dropdown, Input, Modal, Popover, Segmented, Select, Tooltip, type RefSelectProps } from "antd";
 import {
   DownOutlined,
   EditOutlined,
@@ -155,6 +155,10 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const mayLinkCustomer = canChangeShipmentDetails(user, shipment);
 
   const [customerId, setCustomerId] = useState<string | undefined>(undefined);
+  // Money collected for a handling agent goes on an invoice of its own, to the consignee (Council Outlay 18, M1).
+  const [collectOnly, setCollectOnly] = useState(false);
+  const hasCollect = (data?.sellingCosts ?? []).some((r) => r.collect);
+  const collect = collectOnly && hasCollect;
   const [duzp, setDuzp] = useState<string | undefined>(undefined);
   // Counted up to draw the DUZP box anew, without the text typed in it (see checkDuzpText).
   const [duzpBox, setDuzpBox] = useState(0);
@@ -201,6 +205,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   const { preview, previewLoading, previewError, refetchPreview, docs, docsLoaded, docsError, refetchDocs, issue, isIssuing, credit, isCrediting } = useInvoiceDocs(shipment.id, {
     customerId,
     duzp,
+    collect,
     previewKey,
   });
 
@@ -275,7 +280,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   // The customer the invoice is for and the currencies it is billed in, as the server's preview has them
   // from the Customer Database: its default, then up to two secondary ones (billing in one of those asks
   // to confirm). Without a customer: CZK, EUR, USD.
-  const billToId = customerId ?? shipment.customerId ?? undefined;
+  const billToId = customerId ?? (collect ? preview?.customerId : shipment.customerId) ?? undefined;
   // Its contacts, for the invoice e-mail's recipient when the shipment names none (user council B20).
   const { contacts: billToContacts } = useCustomerContacts(billToId ?? "");
   const billTo = billToCurrencies(preview, billToId);
@@ -311,7 +316,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   /** Picking a customer for a shipment that has none also links it, as on the shipment page, for whoever may. */
   const handlePickCustomer = (id: string, companyName: string) => {
     setCustomerId(id);
-    if (!shipment.customerId && mayLinkCustomer) linkCustomer.mutate({ id, companyName });
+    if (!collect && !shipment.customerId && mayLinkCustomer) linkCustomer.mutate({ id, companyName });
   };
 
   const download = async (doc: Pick<InvoiceDoc, "id" | "number">) => {
@@ -331,7 +336,7 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
     const shown = unanswered?.preview ?? preview;
     if (!confirmKey || !shown) return;
     // What the dialog shows goes with the request: the server issues no other invoice.
-    const request = unanswered?.request ?? { customerId, duzp, note: note.trim() || undefined, idempotencyKey: confirmKey, expectedGross: shown.gross, expectedStamp: shown.stamp };
+    const request = unanswered?.request ?? { ...(collect ? { collect: true } : {}), customerId, duzp, note: note.trim() || undefined, idempotencyKey: confirmKey, expectedGross: shown.gross, expectedStamp: shown.stamp };
     try {
       const { invoice } = await issue(request);
       closeConfirm();
@@ -443,7 +448,10 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
   // The table: the invoice's lines (ticked selling rows) and, greyed, the selling rows left unticked,
   // so a line can be put back. Kept in the Costs Breakdown order (see lineTableRows). Built only once the
   // job's invoices are in: without them a row billed already would be offered again.
-  const sellingRows = data?.sellingCosts ?? [];
+  const sellingRows = (data?.sellingCosts ?? [])
+    .filter((r) => !!r.collect === collect)
+    // As the server prints it: the words for us are not for the consignee.
+    .map((r) => (r.collect ? { ...r, description: r.description.replace(/^Collect for agent: /, "") } : r));
   const tableRows: TableRow[] = p ? lineTableRows(sellingRows, p.lines, docsLoaded ? docs : undefined) : [];
   const docsRetry = (
     <Button size="small" onClick={() => void refetchDocs()}>
@@ -570,6 +578,24 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
         <div className="flex flex-col gap-4">
         {/* A remeasure difference the customer has not been told of yet: a warning, never a stop (Owl Council 2, S5). */}
         <RemeasureNotToldNotice shipmentId={shipment.id} reference={shipment.jobNumber} className="" />
+        {hasCollect && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Segmented
+              aria-label="Which invoice"
+              value={collect ? "collect" : "own"}
+              options={[
+                { value: "own", label: "The job's invoice" },
+                { value: "collect", label: "Collected for the agent" },
+              ]}
+              onChange={(v) => {
+                setCollectOnly(v === "collect");
+                setCustomerId(undefined);
+                setNote("");
+              }}
+            />
+            <span className={HINT}>{collect ? "To the consignee: what it pays for the agent, owed on to the agent." : "What is collected for the agent goes on an invoice of its own."}</span>
+          </div>
+        )}
         {/* ── Customer and terms, in the job card's style ── */}
         <div className={CARD}>
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-[repeat(2,minmax(0,1.6fr))_repeat(4,minmax(0,1fr))] gap-x-4 gap-y-3 px-4 py-4">
@@ -583,11 +609,13 @@ export function InvoicePanel({ shipment, section, onDuzpChange, onOpenCosts, bil
                       ? "Try again, or pick another one for this invoice."
                       : "It may have been deleted from the Customer Database. Pick another one for this invoice."
                     : mayLinkCustomer
-                    ? "Pick one from the Customer Database — it is also linked to the shipment."
+                    ? collect
+                      ? "Pick the consignee from the Customer Database. The shipment's customer stays as it is."
+                      : "Pick one from the Customer Database — it is also linked to the shipment."
                     : `Pick one from the Customer Database for this invoice. ${NOT_LINKED_HINT}`
                 }
               >
-                <span className="font-medium text-warn">{!p.customerId ? "No customer linked" : p.retryable ? "The customer could not be read" : "Customer not found"}</span>
+                <span className="font-medium text-warn">{!p.customerId ? (collect ? "The consignee is not linked" : "No customer linked") : p.retryable ? "The customer could not be read" : "Customer not found"}</span>
                 {p.customerId && p.retryable && retryPreview}
                 {customerSelect(false)}
               </Fact>

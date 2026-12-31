@@ -103,6 +103,14 @@ call (`expose: false`) are not held to it.
   acceptance, nor who of us decided.
   The list of sailings brings its bookings on them all too (`agentHomeBooking`): those waiting and those answered
   in the last 30 days, without their money.
+- **The money with a handling agent** (Council Outlay 18, step 9). `/co-loading/agent/money` and `/co-loading/agent/charges` are
+  on the agent's list (`coLoadingAgentCharge.controller.ts`): the amounts agreed for its bookings with what we made of
+  them since (`invoicing._internalAgentAmounts`: never who changed them, never a line only we added), and its own
+  charges to us, which a manager answers under `/co-loading/agent-charges`. Accepted, one of a shipment becomes an
+  estimated cost through the shipment push outbox, one of a container goes into the box costs in the same transaction.
+  A **collectable** (`invoice_selling_cost.collect`) is no revenue: it is invoiced to the consignee alone, never with other
+  lines, and `agentLineRepository.follow` keeps a cost line of the same amount owed to the agent (`collected_selling_id`), which
+  is no cost of ours. Everything that adds up a job's money leaves both out (`countsAsSale`, `countingRows`).
 - **The agent's queue on import services.** There the agent runs the consolidation (`agentRunsBoxes`), so it fills the
   boxes itself and books on no sailing; export services stay as above. Our people confirm shipments to it, and it asks for
   new cargo and new boxes that we answer (`coLoadingAgentWork.controller.ts`, ours). What it does in a box takes effect at once:

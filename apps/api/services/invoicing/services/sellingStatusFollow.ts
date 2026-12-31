@@ -6,6 +6,7 @@ import { qtyOrOne } from "../lib/invoiceCalc";
 import { centsOf, chargeChangeOf, owedCentsOf } from "../lib/shipmentStatus";
 import { generatedInvoiceRepository } from "../repositories/generatedInvoice.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
+import { agentLineRepository } from "../repositories/agentLine.repository";
 import { invoiceFollowupOutboxRepository } from "../repositories/invoiceFollowupOutbox.repository";
 import type { AfterSellingSetWrite, AfterSellingWrite, SellingLineValue, SellingLineWrite } from "../repositories/sellingCost.repository";
 import { tellCostHistory, type CostChange } from "./costHistory.service";
@@ -101,11 +102,13 @@ export function setChangeOf(writes: SellingLineWrite[]): { change: "added" | "re
  * lines at once - a Trucking push), and what to send once it has committed (`deliver`: the follow-ups
  * of the invoice the hook wrote under, straight away - or, for a job with no invoice to write under,
  * its statuses moved at once; never throws). A line a person wrote (`after`) is told to the shipment's History with
- * it; the sets the app writes itself (`afterSet`) are not.
+ * it; the sets the app writes itself (`afterSet`) are not. A line of a handling agent's booking takes the cost that owes
+ * its collectable on with it (repositories/agentLine follow); `agentName`: that cost's vendor, where one may be added.
  */
 export function statusesFollow(
   companyId: string,
   shipmentId: string,
+  agentName = "",
 ): { after: AfterSellingWrite; afterSet: AfterSellingSetWrite; deliver: () => Promise<void> } {
   let owed: string | null = null;
   let moveNow: FollowupActor | null = null;
@@ -135,6 +138,8 @@ export function statusesFollow(
   };
   const after: AfterSellingWrite = async (tx, before, now) => {
     written.push({ what: "selling", before: before ? sellingLineText(before) : "", after: now ? sellingLineText(now) : "" });
+    const owedOn = await agentLineRepository.follow(tx, before, now, agentName);
+    if (owedOn) written.push({ what: "buying", ...owedOn });
     await afterSet(tx, [{ before, now }]);
   };
   // Sent straight away; what a service does not take now is sent again by the followups cron.

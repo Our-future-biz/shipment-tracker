@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // What is told to the shipment's History (services/costHistory.service, tested by itself).
 const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn: async () => new Map() } }));
 vi.mock("../../services/costHistory.service", () => history);
 // Buying costs posted by charge code (master jobs, document reading) and the split of one
 // invoice over shipments, run for real against an in-memory stand-in for the cost lines.
@@ -76,6 +77,8 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
   let next = 0;
   const blank = (): Omit<Row, "id" | "companyId" | "shipmentId"> => ({
     sourceQuoteTrucking: false,
+    collectedSellingId: null,
+    sourceAgentRef: null,
     replacedByTruckingRef: null,
     createdAt: new Date(next * 1000),
     updatedAt: new Date(next * 1000),

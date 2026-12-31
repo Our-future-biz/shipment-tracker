@@ -61,11 +61,13 @@ export const supplierInvoiceTakeBackApproval = api(
 interface PaidRequest extends VersionRequest {
   /** The day it was paid (yyyy-mm-dd) */
   paidOn: string & MaxLen<20>;
+  /** The manager was told that the consignee has not paid yet what it bills of money collected for the agent, and pays all the same. */
+  uncollected?: boolean;
 }
 
 export const supplierInvoicePaid = api(
   { expose: true, auth: true, method: "POST", path: "/supplier-invoices/:id/paid" },
-  async ({ id, version, paidOn }: PaidRequest): Promise<PayableDetailResponse> => supplierInvoiceService.markPaid(getAuthData()!, id, version, paidOn),
+  async ({ id, version, paidOn, uncollected }: PaidRequest): Promise<PayableDetailResponse> => supplierInvoiceService.markPaid(getAuthData()!, id, version, paidOn, uncollected === true),
 );
 
 export const supplierInvoiceTakeBackPayment = api(

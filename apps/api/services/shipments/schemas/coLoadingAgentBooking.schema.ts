@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { AgentBookingMore, AgentCharge } from "../interfaces/interfaces";
+import type { AgentBookingMore, AgentCharge, AgentChargesLogEntry } from "../interfaces/interfaces";
 
 // Cargo a handling agent asks to put in a sailing's box, in the agent portal (owner's request, 29 Dec 2026). It is
 // not a shipment: it takes its space in the box while it waits, and becomes one only when our people accept it.
@@ -38,6 +38,8 @@ export const coLoadingAgentBookingTable = pgTable(
     more: jsonb("more").$type<AgentBookingMore>(),
     // On a routed booking: what we earn from the agent (revenue) and what we collect from the consignee for it (collectable).
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
+    // Every version of them, by whom and when, and which one we accepted (Council Outlay 18, M2). From 31 Dec 2026 on.
+    chargesLog: jsonb("charges_log").$type<AgentChargesLogEntry[]>().notNull().default([]),
     // Made by the form when it opens and kept over a retry: a send whose answer was lost is not booked twice. Null from a page that sends none.
     requestId: uuid("request_id"),
     createdById: uuid("created_by_id"),

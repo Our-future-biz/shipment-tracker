@@ -15,6 +15,7 @@ const repos = vi.hoisted(() => ({
 }));
 // What is told to the shipment's History (services/costHistory.service, tested by itself).
 const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn: async () => new Map() } }));
 vi.mock("../../services/costHistory.service", () => history);
 vi.mock("../../repositories/invoice.repository", () => ({
   invoiceRepository: { latestOpenInvoiceId: repos.latestOpenInvoiceId, latestInvoiceId: repos.latestInvoiceId, listOpenInvoicesWithSources: repos.listOpenInvoicesWithSources },

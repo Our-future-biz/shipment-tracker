@@ -13,7 +13,7 @@
 // needs none).
 
 import { isDeliveryDated, qtyOrOne } from "./invoiceCalc";
-import { countedCost, countingRows, realCounts } from "./jobCostTotals";
+import { countedCost, countingRows, countsAsSale, realCounts } from "./jobCostTotals";
 import { CANCELLED_STATUS } from "./supplierCosts";
 import { compareJobNumbers } from "../../../lib/jobNumber";
 import type { JobProfitMasterCost, JobProfitRow, MasterJobLeftOver } from "../interfaces/interfaces";
@@ -61,6 +61,7 @@ export interface ReportBuyRow {
   description?: string;
   sourceQuoteNumber?: string;
   sourceMasterJobRef?: string | null;
+  collectedSellingId?: string | null;
 }
 
 export interface ReportSellRow {
@@ -70,6 +71,7 @@ export interface ReportSellRow {
   amount: string | null;
   currency: string;
   invoice: boolean;
+  collect?: boolean;
 }
 
 /** Selling rows by the documents they are on, by row id (invoiceRepository.documentedSellingRows). */
@@ -188,7 +190,7 @@ export function buildJobProfit(
     }
     let revenueCzk = 0;
     for (const r of sellBy.get(s.id) ?? []) {
-      if (!r.invoice || (cancelled ? !documented.billed.has(r.id) : documented.credited.has(r.id))) continue;
+      if (!countsAsSale(r) || (cancelled ? !documented.billed.has(r.id) : documented.credited.has(r.id))) continue;
       revenueCzk += toCzk(n(r.amount) * qtyOrOne(r.qty), r.currency);
     }
 

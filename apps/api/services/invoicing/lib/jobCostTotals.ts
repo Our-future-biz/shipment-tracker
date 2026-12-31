@@ -7,6 +7,8 @@
 //  - a quote's estimate no longer counts once the master job has brought the real cost of the same charge
 //    (replacedEstimates)
 //  - selling counts only rows ticked "Invoice" — that is what gets billed
+//  - money collected for a handling agent is neither: its selling row (collect) and the cost row that owes it on
+//    (collectedSellingId) are left out of revenue and cost (countsAsSale, countingRows)
 //  - everything goes through CZK with the job's ČNB rates (fx job rates)
 //  - an amount in a currency without a rate is NEVER taken at 1: the job's totals are then null
 //    (a total that leaves something out is not shown), and the currency is reported. A cost of 0
@@ -32,6 +34,8 @@ export interface CostBuyRow {
   description?: string;
   sourceQuoteNumber?: string;
   sourceMasterJobRef?: string | null;
+  /** The collectable it owes on to a handling agent: no cost of ours (countingRows) */
+  collectedSellingId?: string | null;
 }
 
 export interface CostSellRow {
@@ -39,7 +43,12 @@ export interface CostSellRow {
   amount: string | null;
   currency: string;
   invoice: boolean;
+  /** Money collected for a handling agent: billed, and no revenue of ours (countsAsSale) */
+  collect?: boolean;
 }
+
+/** Whether a selling row is revenue: ticked for Invoice, and not money we collect for a handling agent. */
+export const countsAsSale = (r: { invoice: boolean; collect?: boolean }): boolean => r.invoice && !r.collect;
 
 /** The totals without the job's id; see ShipmentCostTotals. */
 export type JobCostTotals = Omit<ShipmentCostTotals, "shipmentId">;
@@ -88,10 +97,10 @@ export function replacedEstimates<T extends CostBuyRow>(rows: readonly T[]): Set
   return new Set(rows.filter((r) => !!r.sourceQuoteNumber && !r.sourceMasterJobRef && !realCounts(r) && brought.has(chargeKey(r.category, r.description))));
 }
 
-/** The rows of one job its costs are added up from (without replacedEstimates). */
+/** The rows of one job its costs are added up from: without replacedEstimates, and without what only owes a collectable on to its agent. */
 export function countingRows<T extends CostBuyRow>(rows: readonly T[]): T[] {
   const replaced = replacedEstimates(rows);
-  return rows.filter((r) => !replaced.has(r));
+  return rows.filter((r) => !replaced.has(r) && !r.collectedSellingId);
 }
 
 function rateOf(currency: string, rates: CzkRates): number | null {
@@ -133,7 +142,7 @@ export function jobCostTotals(
   for (const r of selling) {
     // An unticked row is checked for its rate too: Costs Breakdown leaves the whole job out then.
     const v = czk(toNumber(r.amount) * qtyOrOne(r.qty), r.currency || "CZK");
-    if (v !== null && r.invoice) revenue += v;
+    if (v !== null && countsAsSale(r)) revenue += v;
   }
 
   const missingCurrencies = [...missing].sort();
@@ -186,7 +195,7 @@ export function quoteCardTotals(buying: CostBuyRow[], selling: CostSellRow[], bi
   for (const r of selling) {
     // An unticked line needs its rate too: the card leaves the job's figures out then.
     const value = inBilling(toNumber(r.amount) * qtyOrOne(r.qty), r.currency || "CZK");
-    if (!r.invoice) continue;
+    if (!countsAsSale(r)) continue;
     if (filledIn(r.amount)) filled = true;
     sellTotal += value;
   }

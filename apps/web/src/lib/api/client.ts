@@ -3816,6 +3816,12 @@ export namespace shipments {
             this.coLoadingAgentChanges = this.coLoadingAgentChanges.bind(this)
             this.coLoadingAgentChangeStart = this.coLoadingAgentChangeStart.bind(this)
             this.coLoadingAgentChangeAsk = this.coLoadingAgentChangeAsk.bind(this)
+            this.coLoadingAgentMoney = this.coLoadingAgentMoney.bind(this)
+            this.coLoadingAgentChargeAsk = this.coLoadingAgentChargeAsk.bind(this)
+            this.coLoadingAgentChargeWithdraw = this.coLoadingAgentChargeWithdraw.bind(this)
+            this.coLoadingAgentChargesWaiting = this.coLoadingAgentChargesWaiting.bind(this)
+            this.coLoadingAgentChargeAccept = this.coLoadingAgentChargeAccept.bind(this)
+            this.coLoadingAgentChargeRefuse = this.coLoadingAgentChargeRefuse.bind(this)
             this.coLoadingAgentChangeWithdraw = this.coLoadingAgentChangeWithdraw.bind(this)
             this.coLoadingServiceAgentChanges = this.coLoadingServiceAgentChanges.bind(this)
             this.coLoadingServiceAgentChangeAccept = this.coLoadingServiceAgentChangeAccept.bind(this)
@@ -4686,6 +4692,46 @@ export namespace shipments {
 
         public async coLoadingServiceAgentChangeRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-changes/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent's money: its accepted bookings' amounts as agreed and as they are now, and its own charges to us. `agent`: whose, for our own people.
+         */
+        public async coLoadingAgentMoney(params: { agent?: string }): Promise<interfaces.AgentMoney> {
+            const query = makeRecord<string, string | string[]>({ agent: params.agent })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/money`, undefined, {query})
+            return await resp.json() as interfaces.AgentMoney
+        }
+
+        /**
+         * The agent charges us, for one of its shipments on the sailing or for a container of it. A manager accepts or refuses it.
+         */
+        public async coLoadingAgentChargeAsk(params: { sailingId: string; shipmentId?: string; containerNo?: number; code: string; what: string; amount: number; currency: string }): Promise<{ id: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/charges`, JSON.stringify(params))
+            return await resp.json() as { id: string }
+        }
+
+        public async coLoadingAgentChargeWithdraw(id: string, params: { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/charges/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * What a service's agent charges us, and the shipments whose agreed amounts have not reached Costs Breakdown.
+         */
+        public async coLoadingAgentChargesWaiting(id: string): Promise<{ charges: interfaces.AgentCostToDecide[]; notOnJob: { shipmentId: string; jobNumber: string; failed: boolean }[] }> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/agent-charges`)
+            return await resp.json() as { charges: interfaces.AgentCostToDecide[]; notOnJob: { shipmentId: string; jobNumber: string; failed: boolean }[] }
+        }
+
+        /**
+         * A manager accepts it. `how`, for a container's only: added to the box cost there, or put in its place.
+         */
+        public async coLoadingAgentChargeAccept(id: string, params: { expected: string; how?: "add" | "replace" }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-charges/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
+        }
+
+        public async coLoadingAgentChargeRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-charges/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
         }
 
         /**
@@ -13900,6 +13946,10 @@ export namespace controllers {
     export type IsoDate = string
 
     export interface IssueRequest {
+        /**
+         * The money collected for a handling agent, on an invoice of its own to the consignee; left out, everything else
+         */
+        collect?: boolean
         customerId?: string
         duzp?: string
         note?: string
@@ -14744,6 +14794,11 @@ export namespace controllers {
 
     export interface PaidRequest {
         /**
+         * The manager was told that the consignee has not paid what is passed on to the agent, and pays all the same
+         */
+        uncollected?: boolean
+
+        /**
          * The day it was paid (yyyy-mm-dd)
          */
         paidOn: string
@@ -15193,7 +15248,12 @@ export namespace controllers {
 
     export interface PreviewRequest {
         /**
-         * Defaults to the customer linked to the shipment
+         * The money collected for a handling agent, on an invoice of its own to the consignee; left out, everything else
+         */
+        collect?: boolean
+
+        /**
+         * Defaults to the customer linked to the shipment; of `collect`, to its consignee
          */
         customerId?: string
 
@@ -20498,6 +20558,8 @@ export namespace interfaces {
       charges: AgentCharge[]
       /** What else the agent said of it; null for a booking from before it was asked. An older API leaves it out. */
       more?: AgentBookingMore | null
+      /** Every version of its amounts, the oldest first; an older API leaves it out. */
+      chargesLog?: AgentChargesLogEntry[]
       /** Why it takes no room in the box, or "". */
       notCounted: string
       /** Our shipment it names, with its own figures; null for cargo we do not have yet. */
@@ -21346,8 +21408,70 @@ export namespace interfaces {
       type: "revenue" | "collectable"
       /** What it is for: "Ocean freight". */
       what: string
+      /** The charge picked from the list (lib/chargeCodes); left out on one typed in words only. */
+      code?: string
       amount: number
       currency: string
+    }
+
+    /** One version of a booking's amounts, for our own people: who wrote it and when, and whether it is one we accepted. */
+    export interface AgentChargesLogEntry {
+      at: string
+      byName: string
+      byAgent: boolean
+      accepted?: boolean
+      charges: AgentCharge[]
+    }
+
+    /** An agreed amount; `changed`: what we made of it on the shipment since, `now` null when it was taken off. */
+    export interface AgentMoneyCharge extends AgentCharge {
+      changed: { now: number | null; currency: string; at: string } | null
+    }
+
+    /** What a handling agent charges us itself: for a shipment, or for a container. */
+    export interface AgentCostCharge {
+      id: string
+      serviceId: string
+      sailing: { id: string; name: string }
+      /** "" for one of a container. */
+      jobNumber: string
+      /** From 1; 0 for one of a shipment. */
+      containerNo: number
+      what: string
+      amount: number
+      currency: string
+      status: "waiting" | "accepted" | "refused"
+      reason: string
+      askedAt: string
+      decidedAt: string | null
+      updatedAt: string
+    }
+
+    export interface AgentCostToDecide extends AgentCostCharge {
+      shipmentId: string | null
+      shipper: string
+      askedByName: string
+      /** For a manager, of a container's charge: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
+      boxCost: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean } | null
+    }
+
+    export interface AgentMoney {
+      bookings: { id: string; serviceId: string; jobNumber: string; shipper: string; consignee: string; reference: string; charges: AgentMoneyCharge[]; acceptedAt: string | null }[]
+      /** Older bookings are left out. */
+      more: boolean
+      charges: AgentCostCharge[]
+      /** False when what we changed since could not be read. */
+      changesRead: boolean
+    }
+
+    /** What a booking's amounts come to, for whoever accepts it. */
+    export interface RequestMoney {
+      /** `czk`: both, at the last ČNB rate; null with none. */
+      totals: { currency: string; revenue: number; collectable: number; czk: number | null }[]
+      /** Currencies among them the agent is not billed in, as the Customer Database has it. */
+      unusual: string[]
+      /** Those it is billed in; empty when that could not be read. */
+      usual: string[]
     }
 
     /** What the agent types about the cargo it books. */
@@ -21453,6 +21577,8 @@ export namespace interfaces {
       unscreened: number
       hits: number
       parties: { name: string; roles: string[]; state: string }[]
+      /** Null for a booking with no amounts; an older API leaves it out. */
+      money?: RequestMoney | null
     }
 
     /** A proposed box as we approve it. */
@@ -21704,7 +21830,7 @@ export namespace interfaces {
 
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
     export interface AgentWork {
-      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; changes?: number; since: string }[]
+      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; changes?: number; charges?: number; since: string }[]
       acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous?: boolean; byName: string; at: string }[]
     }
 
@@ -28035,6 +28161,21 @@ export namespace interfaces {
         chargedOn?: boolean
 
         /**
+         * The collectable under Selling this line owes on to the handling agent: no cost of ours, outside the job's profit
+         */
+        collectedSellingId?: string
+
+        /**
+         * Whether the consignee has paid what is owed on
+         */
+        collected?: CollectedState
+
+        /**
+         * Made from the handling agent's own charge to us
+         */
+        fromAgent?: boolean
+
+        /**
          * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
          * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
          */
@@ -31701,7 +31842,30 @@ export namespace interfaces {
         expected: number
     }
 
+    /**
+     * How far money collected for a handling agent is: on no invoice, on one not paid in full, or paid
+     */
+    export interface CollectedState {
+        state: "not_billed" | "open" | "paid"
+        /**
+         * The consignee's invoice; "" for none
+         */
+        invoiceNumber: string
+    }
+
+    export interface NotCollectedItem extends CollectedState {
+        lineId: string
+        jobNumber: string
+        description: string
+        amount: number
+        currency: string
+    }
+
     export interface PayableDetailResponse {
+        /**
+         * What it bills of money collected for the agent that the consignee has not paid yet; an older API leaves it out
+         */
+        notCollected?: NotCollectedItem[]
         invoice: PayableInvoiceItem
         events: PayableEventItem[]
         /**
@@ -36291,6 +36455,16 @@ export namespace interfaces {
          * When the row was added: on a billed shipment, before or after its first invoice
          */
         createdAt: string
+
+        /**
+         * Money collected for the handling agent: billed to the consignee on an invoice of its own, no revenue of ours
+         */
+        collect?: boolean
+
+        /**
+         * Made from the handling agent's booking
+         */
+        fromAgent?: boolean
     }
 
     /**

@@ -1,3 +1,4 @@
+import { onlyCollects } from "@/lib/invoicedLines";
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { ADDED_AFTER_BILLING, NOT_INVOICED_YET, jobDuzp, notInvoicedMark, openInvoiceRowIds } from "./openInvoices";
@@ -65,5 +66,13 @@ describe("notInvoicedMark", () => {
 
   it("says only that it is not invoiced when it can't tell when the row came", () => {
     expect(notInvoicedMark({ id: "b" }, [first])).toBe(NOT_INVOICED_YET);
+  });
+});
+
+describe("an invoice that only collects for an agent", () => {
+  const doc = (...ids: (string | null)[]) => ({ lines: ids.map((sourceSellingCostId) => ({ sourceSellingCostId })) }) as never;
+  const rows = [{ id: "a", collect: true }, { id: "b" }];
+  it("has nothing but its lines on it", () => {
+    expect([onlyCollects(doc("a"), rows), onlyCollects(doc("a", "b"), rows), onlyCollects(doc("b"), rows), onlyCollects(doc("a", null), rows), onlyCollects(doc(), rows)]).toEqual([true, false, false, false, false]);
   });
 });

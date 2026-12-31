@@ -5,7 +5,7 @@ import { isUuid } from "../../../lib/uuid";
 import { db } from "../db/db";
 import type { AgentBookingsWaiting, AgentBookingToDecide, RequestScreening } from "../interfaces/interfaces";
 import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
-import { acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, packingGroupOf, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { chargeItem, acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, packingGroupOf, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -15,7 +15,7 @@ import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooki
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { sentences } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
-import { inChargeOf, requireScreened, screeningOfRequest } from "./coLoadingRequestAccept";
+import { inChargeOf, requireScreened, moneyOfRequest, screeningOfRequest } from "./coLoadingRequestAccept";
 import { backInBox } from "./coLoadingRoll.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -60,7 +60,8 @@ class CoLoadingBookingDecisionService {
         more: b.more ?? null,
         agentName: names.get(b.agentCustomerId) ?? "",
         cargoDescription: b.cargoDescription,
-        charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+        charges: b.charges.map(chargeItem),
+        chargesLog: b.chargesLog,
         notCounted: notCountedWhy(sailing, b) ?? "",
         shipment: b.shipmentId && figures ? { id: b.shipmentId, colli: figures.colli, weightKg: figures.weightKg, volumeCbm: figures.volumeCbm } : null,
         inBox: !!own && b.onSailingId === sailing.id,
@@ -73,7 +74,9 @@ class CoLoadingBookingDecisionService {
   }
 
   async screeningOf(id: string, companyId: string): Promise<RequestScreening> {
-    return screeningOfRequest(await this.found(id, companyId), companyId);
+    const booking = await this.found(id, companyId);
+    const [screening, money] = await Promise.all([screeningOfRequest(booking, companyId), moneyOfRequest(booking.charges, booking.agentCustomerId)]);
+    return { ...screening, money };
   }
 
   private async agentNames(rows: readonly { agentCustomerId: string }[]): Promise<Map<string, string>> {

@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { AgentBookingMore, AgentCharge, MeasuredFigures } from "../interfaces/interfaces";
+import type { AgentBookingMore, AgentCharge, AgentChargesLogEntry, MeasuredFigures } from "../interfaces/interfaces";
 
 // The queue of a handling agent who runs the consolidation of an import service (owner's request, 31 Dec 2026): cargo
 // we confirmed to it, which it puts in the boxes itself. A row starts as one of our shipments that we confirm
@@ -38,6 +38,8 @@ export const coLoadingAgentCargoTable = pgTable(
     // Packages, Incoterm, ready date, contact, notify party, order numbers and a remark (lib/coLoadingBooking); null on a row from before they were asked.
     more: jsonb("more").$type<AgentBookingMore>(),
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
+    // Every version of them, by whom and when, and which one we accepted (Council Outlay 18, M2). From 31 Dec 2026 on.
+    chargesLog: jsonb("charges_log").$type<AgentChargesLogEntry[]>().notNull().default([]),
     // Made by the form when it opens: a send whose answer was lost is not booked twice.
     requestId: uuid("request_id"),
     askedById: uuid("asked_by_id"),

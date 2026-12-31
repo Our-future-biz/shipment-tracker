@@ -14,6 +14,7 @@ import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/sty
 import { canManageServices } from "../_lib/services";
 import { AgentBookingsCard } from "./AgentBookingsCard";
 import { AgentChangesCard } from "./AgentChangesCard";
+import { AgentChargesCard } from "./AgentChargesCard";
 import { Meter, NoMeter } from "./BoxMeters";
 import {
   fullWords,
@@ -257,6 +258,7 @@ export function BoxUtilizationTab({ sailing, service, serviceClosed, onOpenShipm
 
       <AgentBookingsCard sailing={sailing} coordinatorIds={service?.coordinatorIds ?? []} serviceClosed={serviceClosed} />
       {service?.handlingAgentId && <AgentChangesCard serviceId={service.id} sailingId={sailingId} />}
+      {service?.handlingAgentId && <AgentChargesCard serviceId={service.id} sailingId={sailingId} />}
 
       {/* "Plan this box" (Council Outlay 14, C1): the sum above is no stowage check; the Loading Planner is, with every shipment's cargo lines. */}
       <LoadingPlansCard kind="sailing" id={sailingId} newPlanKey={sailingId} title="Loading plans of this box" newLabel="Plan this box" jobWord={box.totals.shipments > 0 ? "sailing's shipments" : "sailing"} startsEmpty={box.totals.shipments === 0} />

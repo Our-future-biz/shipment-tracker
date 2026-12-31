@@ -53,6 +53,8 @@ import { quoteCostImportRepository } from "../repositories/quoteCostImport.repos
 import { startBilling, startingBillingCurrency, startOrFollowBilling } from "./billingStart.service";
 import { quoteFixedChanged } from "../utils/quoteCostImport.utils";
 import { truckingLinesRepository } from "../repositories/truckingLines.repository";
+import { agentLineRepository } from "../repositories/agentLine.repository";
+import { collectionOf, NOT_BILLED } from "./agentCollection";
 import { isQuoteAnchor, sameCostCodes } from "../utils/truckingLines.utils";
 import { quoteLinesToCostRows } from "../utils/quoteCostImport.utils";
 import type { InvoiceCostRecord, NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
@@ -116,6 +118,8 @@ const toCostItem = (r: InvoiceCostRecord): InvoiceCostItem => ({
   sourceTruckingRef: r.sourceTruckingRef,
   sourceMasterJobRef: r.sourceMasterJobRef,
   sourceQuoteNumber: r.sourceQuoteNumber,
+  ...(r.collectedSellingId ? { collectedSellingId: r.collectedSellingId } : {}),
+  ...(r.sourceAgentRef ? { fromAgent: true } : {}),
 });
 
 /** A line's real cost as the page sent it was ("" for none), as stored: undefined for a part not sent. */
@@ -192,6 +196,8 @@ const toSellingItem = (r: InvoiceSellingCostRecord): SellingCostItem => ({
   sourceMasterJobRef: r.sourceMasterJobRef,
   sourceCreditNoteId: r.sourceCreditNoteId,
   sourceWarehouseRef: r.sourceWarehouseRef,
+  ...(r.collect ? { collect: true } : {}),
+  ...(r.sourceAgentRef ? { fromAgent: true } : {}),
   createdAt: r.createdAt.toISOString(),
 });
 
@@ -430,6 +436,13 @@ export function buyingChanges(input: BuyingCostInput): Partial<NewInvoiceCostRec
 }
 
 /** Whether a buying write gives the line an estimated quantity or amount. */
+/** A cost that owes a collectable on to its agent is its collectable's: its charge, words, estimate and supplier are changed on Selling. */
+const FOLLOWS_COLLECTABLE = "This line owes what is collected for the agent: it follows its collectable under Selling. Change or delete that one";
+const ownedByCollectable = (current: InvoiceCostRecord, changes: Partial<NewInvoiceCostRecord>): boolean =>
+  quoteFixedChanged(current, changes).length > 0 ||
+  (changes.vendor !== undefined && changes.vendor.trim() !== current.vendor.trim()) ||
+  (changes.supplierCustomerId !== undefined && changes.supplierCustomerId !== current.supplierCustomerId);
+
 export function setsEstimate(changes: Partial<NewInvoiceCostRecord>): boolean {
   return (changes.estQty ?? null) !== null || (changes.estAmount ?? null) !== null;
 }
@@ -544,9 +557,10 @@ class InvoicingService {
     const replaced = replacedEstimates(costs);
     const lineOf = (r: InvoiceCostRecord) => r.sourceMasterJobRef?.split(":")[2] ?? "";
     const lineIds = [...new Set(costs.map(lineOf).filter(Boolean))];
+    const collected = await collectionOf(companyId, costs.flatMap((r) => r.collectedSellingId ?? []));
     const chargedOn = lineIds.length ? await masterJobCostRepository.chargedOn(companyId, lineIds) : new Set<string>();
     return {
-      costs: costs.map((r) => ({ ...toCostItem(r), ...(lateOpen.has(r.id) ? { lateRealCostOpen: true } : {}), ...(replaced.has(r) ? { replacedByMasterJob: true } : {}), ...(chargedOn.has(lineOf(r)) ? { chargedOn: true } : {}) })),
+      costs: costs.map((r) => ({ ...toCostItem(r), ...(lateOpen.has(r.id) ? { lateRealCostOpen: true } : {}), ...(replaced.has(r) ? { replacedByMasterJob: true } : {}), ...(r.collectedSellingId ? { collected: collected.get(r.collectedSellingId) ?? NOT_BILLED } : {}), ...(chargedOn.has(lineOf(r)) ? { chargedOn: true } : {}) })),
       // A consignment's quote-anchor marker (n8, B1) bills nothing and is no line of Costs Breakdown.
       sellingCosts: sellingCosts.filter((r) => !isQuoteAnchor(r.sourceTruckingRef)).map(toSellingItem),
       additionalCharges: additionalCharges.map(toChargeItem),
@@ -638,6 +652,7 @@ class InvoicingService {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: its category, description and estimate stay as the quote has them`);
     }
     if (!current.sourceQuoteNumber && setsEstimate(changes) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
+    if (current.collectedSellingId && ownedByCollectable(current, changes)) throw APIError.failedPrecondition(FOLLOWS_COLLECTABLE);
     // A line of a supplier invoice (Accounts Payable): paid for the whole invoice there, kept as paid once it is. What it
     // refuses is refused here, first; an approval it takes back is taken back in the write's own transaction below, so a
     // write refused as changed meanwhile keeps it, and one that goes through never leaves the invoice approved unseen.
@@ -697,6 +712,7 @@ class InvoicingService {
     if (current.sourceQuoteNumber) {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: it stays as the quote has it`);
     }
+    if (current.collectedSellingId && (await agentLineRepository.collects(companyId, current.collectedSellingId))) throw APIError.failedPrecondition(FOLLOWS_COLLECTABLE);
     // An approval it takes back goes with the delete, and stays when nothing was deleted.
     const editor = await lineEditorOf(companyId, actorUserId);
     const deleted = await invoiceCostRepository.softDeleteLineAfter(id, companyId, shipmentId, invoiceAsRead(current), (tx) =>
@@ -722,6 +738,7 @@ class InvoicingService {
     await assertShipmentExists(shipmentId);
     const deleted = await invoiceCostRepository.findDeletedLine(id, companyId, shipmentId);
     if (!deleted) throw APIError.notFound("Deleted buying cost not found");
+    if (deleted.collectedSellingId) throw APIError.failedPrecondition(FOLLOWS_COLLECTABLE);
     if (!deleted.sourceQuoteNumber && setsEstimate(deleted) && (await invoiceCostRepository.hasQuoteRows(companyId, shipmentId))) throw quoteEstimateOnly();
     // Back onto its invoice: not a paid one (it would bill more than was paid), an approved one is approved again - in
     // the line's own write, so a line not brought back (replaced by a later copy, or back already) keeps the approval.

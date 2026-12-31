@@ -78,6 +78,8 @@ export interface MoneySellRow {
   currency: string;
   /** Ticked for Invoice */
   invoice: boolean;
+  /** Money collected for a handling agent: billed, and no revenue of ours */
+  collect?: boolean;
   /** The buying row it was copied from */
   sourceBuyId: string | null;
   /** When the row was written (a Trucking re-push writes its rows anew): when a late charge was added */
@@ -231,7 +233,7 @@ export function moneyTotals(
  * charge (OLDER_CODES) - or was copied from it. Per charge code and currency.
  */
 export function notRechargedOf(buying: readonly MoneyBuyRow[], selling: readonly MoneySellRow[]): OperationsMoneyNotRecharged[] {
-  const sold = selling.filter(hasValue);
+  const sold = selling.filter((s) => hasValue(s) && !s.collect);
   const soldCodes = new Set(sold.map((s) => toChargeCode(s.category)));
   const soldFrom = new Set(sold.map((s) => s.sourceBuyId).filter((id): id is string => !!id));
   const byCode = new Map<string, { amount: number; currency: string }[]>();

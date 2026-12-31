@@ -1,3 +1,4 @@
+import { isChargeCode } from "../../../lib/chargeCodes";
 import { isRealYmd } from "../../../lib/businessDate";
 import { dimensionVolumePerPiece } from "../../../lib/cargoVolume";
 import type { AgentBookingInput, AgentBookingMore, AgentCharge, AgentPackage, CargoDimensionLine, ChangedCargo } from "../interfaces/interfaces";
@@ -12,14 +13,14 @@ export type BookingKind = (typeof BOOKING_KINDS)[number];
 export const BOOKING_KIND_LABEL: Record<BookingKind, string> = { nominated: "Nominated", routed: "Routed" };
 export const isBookingKind = (v: unknown): v is BookingKind => (BOOKING_KINDS as readonly unknown[]).includes(v);
 
-const CURRENCIES = ["EUR", "USD", "CZK", "GBP", "CHF", "CNY", "JPY"];
-const TEXT_MAX = 200;
+export const CURRENCIES = ["EUR", "USD", "CZK", "GBP", "CHF", "CNY", "JPY"];
+export const TEXT_MAX = 200;
 const DESCRIPTION_MAX = 1000;
 const COLLI_MAX = 100_000;
 // What the columns hold and no cargo of one booking reaches.
 const WEIGHT_MAX = 1_000_000;
 const VOLUME_MAX = 10_000;
-const AMOUNT_MAX = 99_999_999.99;
+export const AMOUNT_MAX = 99_999_999.99;
 export const CHARGES_MAX = 10;
 /** The most bookings one agent has waiting on one sailing. */
 export const WAITING_MAX = 100;
@@ -49,6 +50,9 @@ export interface BookingFields {
 const text = (v: string) => v.trim().replace(/\s+/g, " ");
 const decimals = (n: number, places: number) => Math.abs(n * 10 ** places - Math.round(n * 10 ** places)) < 1e-6;
 
+/** An amount as it leaves the app, written out field by field: one added to the row later goes out only once it is named here. */
+export const chargeItem = (c: AgentCharge): AgentCharge => ({ type: c.type, ...(c.code ? { code: c.code } : {}), what: c.what, amount: c.amount, currency: c.currency });
+
 /** The money of a routed booking: at least one revenue or collectable, each with its amount, currency and what it is for. */
 function checkCharges(kind: BookingKind, input: readonly AgentCharge[]): { charges: AgentCharge[] } | { error: string } {
   if (kind === "nominated") return input.length > 0 ? { error: "Revenue and collectables are given for routed shipments only." } : { charges: [] };
@@ -66,7 +70,8 @@ function checkCharges(kind: BookingKind, input: readonly AgentCharge[]): { charg
     if (!decimals(c.amount, 2)) return { error: `${label} "${what}": give the amount with at most two decimals.` };
     const currency = c.currency.trim().toUpperCase();
     if (!CURRENCIES.includes(currency)) return { error: `${label} "${what}": pick a currency.` };
-    charges.push({ type: c.type, what, amount: Math.round(c.amount * 100) / 100, currency });
+    if (c.code && !isChargeCode(c.code)) return { error: `${label} "${what}": pick the charge from the list.` };
+    charges.push({ type: c.type, ...(c.code ? { code: c.code } : {}), what, amount: Math.round(c.amount * 100) / 100, currency });
   }
   return { charges };
 }

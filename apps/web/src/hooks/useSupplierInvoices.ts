@@ -109,7 +109,8 @@ export const useSupplierInvoiceActions = () => {
     onSettled: (data, _e, vars) => settle(data, vars),
   });
   const markPaid = useMutation({
-    mutationFn: ({ invoice, paidOn }: Target & { paidOn: string }) => api.invoicing.supplierInvoicePaid(invoice.id, { version: invoice.version, paidOn }),
+    mutationFn: ({ invoice, paidOn, uncollected }: Target & { paidOn: string; uncollected?: boolean }) =>
+      api.invoicing.supplierInvoicePaid(invoice.id, { version: invoice.version, paidOn, ...(uncollected ? { uncollected } : {}) }),
     onSettled: (data, _e, vars) => settle(data, vars),
   });
   const takeBackPayment = useMutation({

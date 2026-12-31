@@ -7,6 +7,7 @@ import { useUsers } from "@/hooks/useUsers";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { offeredUsers, sortedUsers, userMatches } from "@/lib/people";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { totalLines, unusualWords } from "../_lib/agentMoney";
 import { shipmentScreeningMarks } from "../_lib/attention";
 import { canManageServices } from "../_lib/services";
 
@@ -63,11 +64,37 @@ export function useScreenedAccept(of: { source: AgentChange["source"]; id: strin
     /** The person looking may not accept it. */
     refused: matched && !isManager,
     detail: marks?.known?.detail ?? "",
+    /** What its amounts come to; null for a booking with none. */
+    money: screening?.money ?? null,
     reason,
     setReason,
     problem: matched && isManager && !reason.trim() ? "Write why the booking is accepted although a party matched." : null,
     with: (matched && isManager ? { screeningReason: reason.trim() } : {}) as AcceptedWith,
   };
+}
+
+/** What the booking's amounts come to by currency, and one we do not bill this agent in. */
+export function MoneyNote({ screened }: { screened: ReturnType<typeof useScreenedAccept> }) {
+  const { money } = screened;
+  if (!money || money.totals.length === 0) return null;
+  const unusual = unusualWords(money);
+  return (
+    <div className="flex flex-col gap-1.5 text-[13px]">
+      <div>
+        <span className={LABEL_TEXT}>In total</span>
+        {totalLines(money).map((line) => (
+          <span key={line} className="block tabular-nums text-slate-900">
+            {line}
+          </span>
+        ))}
+      </div>
+      {unusual && (
+        <p className="m-0 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800" role="status">
+          {unusual}
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function ScreenedNote({ screened }: { screened: ReturnType<typeof useScreenedAccept> }) {

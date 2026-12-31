@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import { containsAllWords } from "../../../lib/db/textSearch";
 import { TenantRepository } from "../../../lib/db/repository";
 import { db } from "../db/db";
@@ -52,6 +52,16 @@ export interface IssueHooks {
 // An issued, not credited invoice (credit notes are never "open").
 const openInvoice = (companyId: string) =>
   and(eq(t.companyId, companyId), eq(t.kind, "invoice"), eq(t.status, "issued"), isNull(t.deletedAt));
+
+/**
+ * An open invoice that bills money of ours. One with nothing but collectables on it (Council Outlay 18, M1) passes the
+ * agent's money on: the job is not billed by it, and its costs stay open (lib/billedLock).
+ */
+const ownOpenInvoice = (companyId: string) => {
+  const line = (of: SQL) => sql`exists (select 1 from "invoice_line" ol left join "invoice_selling_cost" os on os.id = ol.source_selling_cost_id and os.company_id = ol.company_id
+    where ol.invoice_id = ${t.id} and ol.company_id = ${companyId} and ol.deleted_at is null and ${of})`;
+  return and(openInvoice(companyId), or(sql`not ${line(sql`os.collect`)}`, line(sql`os.collect is not true`)));
+};
 
 // A live selling row "sc" of a job with an open invoice that no document billing now (billsNow, in SQL) has a line
 // of: what the two reads below look through - below nothing it is a credit owed, above nothing a charge to bill.
@@ -285,11 +295,18 @@ class InvoiceRepository extends TenantRepository<typeof t> {
       .orderBy(asc(lineT.seq));
   }
 
-  /** Of the shipments, those with an issued invoice not credited: billed (lib/billedLock). */
+  /** Of the shipments, those with an issued invoice of our own money not credited: billed (lib/billedLock). */
   async billedShipmentIds(shipmentIds: Iterable<string>, companyId: string, reader: Reader = db): Promise<Set<string>> {
     const ids = [...new Set(shipmentIds)];
     if (!ids.length) return new Set();
-    const rows = await reader.selectDistinct({ shipmentId: t.shipmentId }).from(t).where(and(openInvoice(companyId), inArray(t.shipmentId, ids)));
+    const rows = await reader.selectDistinct({ shipmentId: t.shipmentId }).from(t).where(and(ownOpenInvoice(companyId), inArray(t.shipmentId, ids)));
+    return new Set(rows.map((r) => r.shipmentId));
+  }
+
+  /** Of the shipments, those with any issued invoice not credited, one that only collects for an agent too. */
+  async openInvoiceShipmentIds(shipmentIds: string[], companyId: string): Promise<Set<string>> {
+    if (!shipmentIds.length) return new Set();
+    const rows = await this.db.selectDistinct({ shipmentId: t.shipmentId }).from(t).where(and(openInvoice(companyId), inArray(t.shipmentId, shipmentIds)));
     return new Set(rows.map((r) => r.shipmentId));
   }
 
@@ -366,7 +383,7 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     const rows = await this.db
       .select({ shipmentId: t.shipmentId, first: sql<string>`min(${t.issueDate})::text` })
       .from(t)
-      .where(and(openInvoice(companyId), inArray(t.shipmentId, shipmentIds)))
+      .where(and(ownOpenInvoice(companyId), inArray(t.shipmentId, shipmentIds)))
       .groupBy(t.shipmentId);
     return new Map(rows.filter((r) => r.shipmentId && r.first).map((r) => [r.shipmentId as string, r.first]));
   }
@@ -379,7 +396,7 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     const [row] = await this.db
       .select({ at: t.createdAt })
       .from(t)
-      .where(and(openInvoice(companyId), eq(t.shipmentId, shipmentId)))
+      .where(and(ownOpenInvoice(companyId), eq(t.shipmentId, shipmentId)))
       .orderBy(asc(t.createdAt))
       .limit(1);
     return row?.at ?? null;
@@ -411,11 +428,12 @@ class InvoiceRepository extends TenantRepository<typeof t> {
     return row?.id ?? null;
   }
 
-  async countOpenInvoices(shipmentId: string, companyId: string): Promise<number> {
+  /** `own`: only those that bill money of ours (ownOpenInvoice). */
+  async countOpenInvoices(shipmentId: string, companyId: string, own = false): Promise<number> {
     const [row] = await this.db
       .select({ n: sql<number>`count(*)::int` })
       .from(t)
-      .where(and(openInvoice(companyId), eq(t.shipmentId, shipmentId)));
+      .where(and(own ? ownOpenInvoice(companyId) : openInvoice(companyId), eq(t.shipmentId, shipmentId)));
     return row?.n ?? 0;
   }
 

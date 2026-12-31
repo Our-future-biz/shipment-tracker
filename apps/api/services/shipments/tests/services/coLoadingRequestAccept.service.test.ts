@@ -6,6 +6,9 @@ const judged = vi.hoisted(() => vi.fn());
 const last = vi.hoisted(() => vi.fn());
 const records = vi.hoisted(() => ({ limitToldSince: vi.fn() }));
 const record = vi.hoisted(() => ({ add: vi.fn() }));
+const { rates, company } = vi.hoisted(() => ({ rates: vi.fn(), company: vi.fn() }));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ fx: { fxRatesOn: rates }, customers: { customerGet: company } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../../../lib/companyUsers", () => people);
 vi.mock("../../lib/coLoadingScreening", () => ({ sailingScreening: judged }));
@@ -17,7 +20,7 @@ vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRe
 
 import { AGENT_DAILY_MAX } from "../../lib/coLoadingAgentQueue";
 import { requireUnderDaily, withDailyLimit } from "../../services/coLoadingAgentLimit";
-import { inChargeOf, requireScreened } from "../../services/coLoadingRequestAccept";
+import { moneyOfRequest, inChargeOf, requireScreened } from "../../services/coLoadingRequestAccept";
 
 const staff = { userID: "u1", companyID: "c", role: "user" };
 const boss = { ...staff, role: "manager" };
@@ -81,5 +84,23 @@ describe("the daily limit of an agent's account", () => {
   it("passes any other refusal on as it is", async () => {
     await expect(withDailyLimit({ serviceId: "lane", agentCustomerId: "agent" }, { userID: "ag1", companyID: "c" }, async () => Promise.reject(new Error("other")))).rejects.toThrow("other");
     expect(record.add).not.toHaveBeenCalled();
+  });
+});
+
+describe("a booking's amounts, as they are about to be accepted", () => {
+  const charges = [
+    { type: "revenue" as const, what: "Freight", amount: 100, currency: "EUR" },
+    { type: "collectable" as const, what: "Pick-up", amount: 40, currency: "CNY" },
+  ];
+  it("are added up by currency, and a currency the agent is not billed in is named", async () => {
+    rates.mockResolvedValue({ rates: [{ currency: "EUR", rate: 25 }] });
+    company.mockResolvedValue({ customer: { currency: "USD", secondaryCurrencies: ["EUR"] } });
+    expect(await moneyOfRequest(charges, "a1")).toEqual({ totals: [{ currency: "EUR", revenue: 100, collectable: 0, czk: 2500 }, { currency: "CNY", revenue: 0, collectable: 40, czk: null }], usual: ["USD", "EUR"], unusual: ["CNY"] });
+    expect(await moneyOfRequest([], "a1")).toBeNull();
+  });
+  it("warn of nothing that could not be read", async () => {
+    rates.mockRejectedValue(new Error("down"));
+    company.mockRejectedValue(new Error("down"));
+    expect(await moneyOfRequest(charges, "a1")).toMatchObject({ usual: [], unusual: [], totals: [{ czk: null }, { czk: null }] });
   });
 });

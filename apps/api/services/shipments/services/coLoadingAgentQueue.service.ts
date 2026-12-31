@@ -13,7 +13,7 @@ import { moreItem } from "../lib/coLoadingAgent";
 import { checkMeasured, measuredItem, measuredWords } from "../lib/coLoadingAgentMeasure";
 import { agentPlan } from "../lib/coLoadingAgentPlan";
 import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
-import { NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { chargeItem, NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -28,7 +28,7 @@ import { dayStart, requireUnderDaily, withDailyLimit } from "./coLoadingAgentLim
 import { coLoadingAgentMailService as mails } from "./coLoadingAgentMail.service";
 import { coLoadingAgentRecordService as record } from "./coLoadingAgentRecord.service";
 import { saidOf } from "./coLoadingLoadSaid";
-import { inChargeOf, requireScreened, screeningOfRequest } from "./coLoadingRequestAccept";
+import { inChargeOf, requireScreened, moneyOfRequest, screeningOfRequest } from "./coLoadingRequestAccept";
 import { coLoadingDepartureService, coLoadingRollService } from "./coLoadingRoll.service";
 import { coLoadingSailingService, fillOf } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -87,7 +87,7 @@ const askedItem = (r: CoLoadingAgentCargoRecord & { jobNumber: string }): AgentA
   adrPackingGroup: r.adrPackingGroup,
   dangerousStated: r.dangerousStated,
   ...(r.more ? { more: moreItem(r.more) } : {}),
-  charges: r.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+  charges: r.charges.map(chargeItem),
   reason: r.status === "refused" ? r.refusedReason : "",
   askedByName: r.askedByName,
   createdAt: r.createdAt.toISOString(),
@@ -233,12 +233,12 @@ class CoLoadingAgentQueueService {
   async changeAsked(id: string, input: AgentBookingInput, expected: string, caller: Caller): Promise<void> {
     const row = await this.ownAsked(id, caller);
     // A page from before more was asked leaves it out: what was said stays.
-    this.settled(await queueRepo.change(row.id, this.checked(row.kind as BookingKind, { ...input, more: input.more ?? row.more ?? undefined }), caller.companyID, expected));
+    this.settled(await queueRepo.change(row.id, this.checked(row.kind as BookingKind, { ...input, more: input.more ?? row.more ?? undefined }), caller.companyID, expected, await userNameOf(caller.userID)));
   }
 
   async withdrawAsked(id: string, expected: string, caller: Caller): Promise<void> {
     const row = await this.ownAsked(id, caller);
-    this.settled(await queueRepo.change(row.id, null, caller.companyID, expected));
+    this.settled(await queueRepo.change(row.id, null, caller.companyID, expected, ""));
     await this.agentDid({ ...ofRow(row), did: "booked", text: `Withdrew its booking of ${cargoWords(row)}` }, caller);
   }
 
@@ -627,7 +627,9 @@ class CoLoadingAgentQueueService {
   }
 
   async screeningOfAsked(id: string, companyId: string): Promise<RequestScreening> {
-    return screeningOfRequest(await this.askedOfCompany(id, companyId), companyId);
+    const row = await this.askedOfCompany(id, companyId);
+    const [screening, money] = await Promise.all([screeningOfRequest(row, companyId), moneyOfRequest(row.charges, row.agentCustomerId)]);
+    return { ...screening, money };
   }
 
   /** Confirms cargo the agent asked to book: it becomes a shipment, in the agent's queue and in no box. `said`: who has it in charge, and a manager's reason where a party matched (coLoadingRequestAccept). */
@@ -700,7 +702,7 @@ class CoLoadingAgentQueueService {
     const hearer = await record.hearer(actor);
     const [waiting, acts] = await Promise.all([queueRepo.waitingForUs(actor.companyID, hearer), recordRepo.bellFor(actor.companyID, hearer, daysAgo(ACTS_SHOWN_DAYS))]);
     return {
-      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, changes: w.changes, since: w.since.toISOString() })),
+      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, changes: w.changes, charges: w.charges, since: w.since.toISOString() })),
       acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, dangerous: a.dangerous, byName: a.byName, at: a.at.toISOString() })),
     };
   }

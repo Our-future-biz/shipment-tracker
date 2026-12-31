@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { BOOKING_KIND_LABEL, chargeWords, goodsWords, statedWords } from "../_lib/agentBooking";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
-import { InChargeField, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
+import { InChargeField, MoneyNote, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
 import { MoreOfBooking } from "./MoreOfBooking";
 
 interface AcceptAskedModalProps {
@@ -62,6 +62,7 @@ export function AcceptAskedModal({ asked, coordinatorIds, accept, onClose }: Acc
           <MoreOfBooking more={asked.more} />
           <p className="m-0">A new shipment is made with this cargo and the agent named on it. It waits in the agent&apos;s list for a box.</p>
           <InChargeField id="accept-asked-person" inCharge={inCharge} />
+          <MoneyNote screened={screened} />
           <ScreenedNote screened={screened} />
           {problem && (
             <p className="m-0 text-red-600" role="alert">

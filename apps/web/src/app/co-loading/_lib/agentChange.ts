@@ -1,5 +1,5 @@
 import type { interfaces } from "@/lib/api/client";
-import { bookingForm, bookingRequest, cargoProblem, chargeWords, packageWords, type BookingForm } from "./agentBooking";
+import { bookingForm, bookingRequest, cargoProblem, chargeForms, chargeWords, packageWords, type BookingForm } from "./agentBooking";
 
 // A handling agent asks to change or cancel a booking we accepted (the server checks the same: shipments lib/coLoadingAgentChange). Pure.
 
@@ -22,7 +22,7 @@ export function changeForm(start: interfaces.AgentChangeStart | null): BookingFo
     weightKg: cargo.weightKg,
     volumeCbm: cargo.volumeCbm,
     packages: cargo.packages.map((p, key) => ({ ...p, key })),
-    charges: cargo.charges.map((c, key) => ({ ...c, key })),
+    charges: chargeForms(cargo.charges),
   };
 }
 

@@ -47,12 +47,14 @@ import { invoiceRepository } from "../repositories/invoice.repository";
 import { buyingLineText, masterJobLineText } from "../lib/costHistory";
 import { tellCostHistory, tellMasterJobCostHistory } from "./costHistory.service";
 import type { LineEditor } from "./lineEditor";
+import { collectionOf, NOT_BILLED } from "./agentCollection";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import type { InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { MasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import type { SupplierInvoiceRecord, SupplierInvoiceSource } from "../schemas/supplierInvoice.schema";
 import type {
   PayableClaimItem,
+  NotCollectedItem,
   PayableDetailResponse,
   PayableDocumentFile,
   PayableExpectedItem,
@@ -279,6 +281,8 @@ async function missingAmountOf(h: SupplierInvoiceRecord, costLines: InvoiceCostR
     : [new Map<string, JobFacts>(), new Map() as Context["masters"]];
   return missingAmountProblem([...costLines.map((l) => costLineItem(l, jobs)), ...masterLines.map((l) => masterLineItem(l, masters))]);
 }
+
+const notCollectedWords = (items: readonly NotCollectedItem[]): string => items.map((i) => `${i.jobNumber || "a job"} ${i.amount.toFixed(2)} ${i.currency}`).join(", ");
 
 const claimItem = (c: PayableClaimFact, invoiceId: string): PayableClaimItem => ({
   id: c.id,
@@ -653,10 +657,11 @@ class SupplierInvoiceService {
   /** One invoice with what happened to it. */
   async detail(actor: Actor, id: string): Promise<PayableDetailResponse> {
     const h = await this.header(actor, id);
-    const [{ rows, factsRead, claimsRead }, events, document] = await Promise.all([
+    const [{ rows, factsRead, claimsRead }, events, document, notCollected] = await Promise.all([
       this.rows(actor, [h], businessDay(new Date()), await this.emailOrNothing(actor)),
       repo.events(actor.companyID, h.id),
       this.documentFile(h),
+      h.paidOn || h.status === "refused" ? [] : repo.costLinesOf(actor.companyID, [h.id]).then((lines) => this.notCollected(actor.companyID, lines)),
     ]);
     return {
       invoice: rows[0]!,
@@ -683,7 +688,21 @@ class SupplierInvoiceService {
       claimsRead,
       documentFile: document.file,
       documentGone: document.gone,
+      notCollected,
     };
+  }
+
+  /** Of an invoice's job lines, those that pass on money the consignee has not paid yet. */
+  private async notCollected(companyId: string, lines: InvoiceCostRecord[]): Promise<NotCollectedItem[]> {
+    const owed = lines.filter((l) => l.collectedSellingId);
+    if (!owed.length) return [];
+    const [states, jobs] = await Promise.all([collectionOf(companyId, owed.map((l) => l.collectedSellingId!)), jobsOf([...new Set(owed.map((l) => l.shipmentId))])]);
+    return owed.flatMap((l) => {
+      const collected = states.get(l.collectedSellingId!) ?? NOT_BILLED;
+      if (collected.state === "paid") return [];
+      const real = l.realAmount !== null;
+      return [{ ...collected, lineId: l.id, jobNumber: jobs.get(l.shipmentId)?.jobNumber ?? "", description: l.description, amount: lineAmount(real ? l.realAmount! : (l.estAmount ?? "0"), real ? l.realQty : l.estQty), currency: real ? l.realCurrency : l.estCurrency }];
+    });
   }
 
   /**
@@ -813,7 +832,7 @@ class SupplierInvoiceService {
    * open on it (D15) and its supplier's VAT checks good, asked again now (a supplier can become an unreliable VAT
    * payer after the approval, and the company would be liable for its VAT; owner's decision, 23 Dec 2026). Its job lines say the same, so the job's Costs and the supplier's What we owe follow.
    */
-  async markPaid(actor: Actor, id: string, version: number, day: string): Promise<PayableDetailResponse> {
+  async markPaid(actor: Actor, id: string, version: number, day: string, uncollected = false): Promise<PayableDetailResponse> {
     this.requireManager(actor);
     const paidOn = day.trim();
     if (!isRealYmd(paidOn)) throw APIError.invalidArgument("The day it was paid must be a date (yyyy-mm-dd)");
@@ -856,13 +875,16 @@ class SupplierInvoiceService {
       supplierGone: !!supplierId && facts === null,
     });
     if (problem) throw APIError.failedPrecondition(problem);
+    // Money collected for the agent is passed on once the consignee paid it (owner's answer, 31 Dec 2026): a manager may go on.
+    const waiting = await this.notCollected(actor.companyID, costLines);
+    if (waiting.length && !uncollected) throw APIError.failedPrecondition(`The consignee has not paid yet what this invoice passes on to the agent (${notCollectedWords(waiting)}): confirm that it is paid all the same`);
     const by = await userEmailOf(actor.userID);
     const paidAt = new Date();
     const row = await repo.decide(
       actor.companyID,
       h,
       { paidOn, paidAt, paidByUserId: actor.userID, paidBy: by },
-      { action: "paid", fromStatus: h.status, toStatus: h.status, byUserId: actor.userID, by, payload: { paidOn } },
+      { action: "paid", fromStatus: h.status, toStatus: h.status, byUserId: actor.userID, by, payload: { paidOn, ...(waiting.length ? { notCollected: notCollectedWords(waiting) } : {}) } },
       (tx) => repo.setLinesPaid(tx, actor.companyID, h.id, { pay: { paidOn, paidAt, paidByUserId: actor.userID, paidBy: by } }),
     );
     if (!row) throw changedMeanwhile();

@@ -38,6 +38,7 @@ import {
   totalVsLines,
   totalsSource,
   type PayableInvoice,
+  notCollectedWords,
 } from "../_lib/payables";
 
 // One supplier invoice on a row click (or ?invoice=<id> from Costs Breakdown and the bell): its facts, lines,
@@ -320,6 +321,8 @@ export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onC
   const seen = useSupplierInvoiceSeen();
   const detail = query.data;
   const invoice = detail?.invoice;
+  // An older API leaves it out.
+  const notCollected = detail?.notCollected ?? [];
 
   // Opened once is seen: the bell stops telling of it (D10). Once per invoice, not on every refetch.
   const told = useRef<string | null>(null);
@@ -405,8 +408,18 @@ export function PayableDrawer({ id, onClose, onMoved }: { id: string | null; onC
               retrying: query.isFetching,
             }}
           />
+          {notCollected.length > 0 && !invoice.paidOn && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Not collected yet: the consignee has not paid us what this passes on to the agent"
+              description={notCollected.map((l) => (
+                <div key={l.lineId}>{notCollectedWords(l)}</div>
+              ))}
+            />
+          )}
           <Section title="Actions">
-            <PayableActions key={invoice.id} invoice={invoice} canDecide={detail.canDecide} onTyped={noteTyped} onMoved={moved} />
+            <PayableActions key={invoice.id} invoice={invoice} notCollected={notCollected} canDecide={detail.canDecide} onTyped={noteTyped} onMoved={moved} />
           </Section>
           <Section title={`Lines (${invoice.lines.length})`}>
             <div className="rounded-lg border border-slate-200 overflow-hidden">

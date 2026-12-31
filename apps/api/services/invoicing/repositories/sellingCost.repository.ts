@@ -185,14 +185,14 @@ class SellingCostRepository extends TenantRepository<typeof t> {
    * The lines of an agent booking accepted as this shipment, unless the booking's were added before - deleted since by a
    * person or not. Under the shipment's lock, as createWarehouseLine. How many were added.
    */
-  async createAgentLines(companyId: string, shipmentId: string, sourceAgentRef: string, lines: Omit<NewInvoiceSellingCostRecord, "companyId" | "shipmentId" | "sourceAgentRef">[], after?: AfterSellingWrite): Promise<number> {
+  async createAgentLines(companyId: string, shipmentId: string, sourceAgentRef: string, collectFor: string, lines: Omit<NewInvoiceSellingCostRecord, "companyId" | "shipmentId" | "sourceAgentRef">[], after?: AfterSellingWrite): Promise<number> {
     if (lines.length === 0) return 0;
     return this.db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
       const [before] = await tx.select({ id: t.id }).from(t).where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), ofAgentBooking(sourceAgentRef))).limit(1);
       if (before) return 0;
-      const rows = await tx.insert(t).values(lines.map((l) => ({ ...l, companyId, shipmentId, sourceAgentRef }))).returning();
+      const rows = await tx.insert(t).values(lines.map((l) => ({ ...l, companyId, shipmentId, sourceAgentRef, collectFor: l.collect ? collectFor : null }))).returning();
       for (const row of rows) await after?.(tx, null, row);
       return rows.length;
     });
@@ -206,7 +206,7 @@ class SellingCostRepository extends TenantRepository<typeof t> {
   async changeAgentLines(
     companyId: string,
     shipmentId: string,
-    refs: { booking: string; change: string },
+    refs: { booking: string; change: string; agentId: string },
     was: readonly AgentChargeInput[],
     now: readonly AgentChargeInput[],
     { check, after }: { check: boolean; after?: AfterSellingWrite },
@@ -227,12 +227,12 @@ class SellingCostRepository extends TenantRepository<typeof t> {
           : planAgentLines(live.map((r) => ({ id: r.id, description: r.description ?? "", qty: r.qty ?? "1", amount: r.amount ?? "0", currency: r.currency ?? "" })), await invoiceRepository.invoicedSellingRowIds(shipmentId, companyId, tx), was, now);
       if (plan.outcome !== "written" || check) return { outcome: plan.outcome, written: 0 };
       const at = new Date();
-      const writes: [string, Partial<NewInvoiceSellingCostRecord>][] = [...plan.update.map((u): [string, Partial<NewInvoiceSellingCostRecord>] => [u.id, { amount: u.amount }]), ...plan.remove.map((id): [string, Partial<NewInvoiceSellingCostRecord>] => [id, { deletedAt: at }])];
+      const writes: [string, Partial<NewInvoiceSellingCostRecord>][] = [...plan.update.map((u): [string, Partial<NewInvoiceSellingCostRecord>] => [u.id, { amount: u.amount, agentCharge: u.agentCharge, agentChangedAt: null }]), ...plan.remove.map((id): [string, Partial<NewInvoiceSellingCostRecord>] => [id, { deletedAt: at, agentCharge: null }])];
       for (const [id, set] of writes) {
         const [row] = await tx.update(t).set({ ...set, sourceAgentRef: refs.change, updatedAt: at }).where(and(eq(t.companyId, companyId), eq(t.id, id))).returning();
         await after?.(tx, live.find((r) => r.id === id)!, set.deletedAt ? null : row!);
       }
-      const added = plan.add.length > 0 ? await tx.insert(t).values(agentChargeLines(plan.add).map((l) => ({ ...l, sortOrder: all.length + l.sortOrder, companyId, shipmentId, sourceAgentRef: all.length === 0 ? refs.booking : refs.change }))).returning() : [];
+      const added = plan.add.length > 0 ? await tx.insert(t).values(agentChargeLines(plan.add).map((l) => ({ ...l, sortOrder: all.length + l.sortOrder, companyId, shipmentId, collectFor: l.collect ? refs.agentId : null, sourceAgentRef: all.length === 0 ? refs.booking : refs.change }))).returning() : [];
       for (const row of added) await after?.(tx, null, row);
       return { outcome: "written", written: writes.length + added.length };
     });
@@ -358,9 +358,11 @@ class SellingCostRepository extends TenantRepository<typeof t> {
     if (!rows.length) return;
     const sourceIds = rows.map((r) => r.sourceRowId).filter((x): x is string => !!x);
     const sources = sourceIds.length
-      ? await tx.select({ id: t.id, category: t.category }).from(t).where(and(eq(t.companyId, companyId), inArray(t.id, sourceIds)))
+      ? await tx.select({ id: t.id, category: t.category, collect: t.collect }).from(t).where(and(eq(t.companyId, companyId), inArray(t.id, sourceIds)))
       : [];
     const categoryOf = new Map(sources.map((r) => [r.id, r.category]));
+    // What is credited of money collected for an agent lowers no revenue of ours, as it was none.
+    const collected = new Set(sources.filter((r) => r.collect).map((r) => r.id));
     const [{ last }] = await tx
       .select({ last: sql<number>`coalesce(max(${t.sortOrder}), 0)::int` })
       .from(t)
@@ -377,6 +379,7 @@ class SellingCostRepository extends TenantRepository<typeof t> {
         amount: (-r.amount).toFixed(2),
         currency: r.currency || "CZK",
         invoice: true,
+        collect: !!r.sourceRowId && collected.has(r.sourceRowId),
         vatCode: SELLING_VAT.has(r.vatCode) ? (r.vatCode as SellingVatCode) : null,
         sortOrder: (last ?? 0) + 1 + i,
         sourceCreditNoteId: creditNote.id,

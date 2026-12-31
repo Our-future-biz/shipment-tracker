@@ -272,9 +272,9 @@ describe("what the agent asks", () => {
     expect(sent.filter((r) => "earlier" in r)).toHaveLength(1);
     const row = sent.find((r) => !("earlier" in r)) as typeof cargo.$inferSelect;
     expect(await askedByAgent(w.agent, w.companyId)).toBe(1);
-    expect(await repo.change(row.id, { ...fields, colli: 9 }, w.companyId, "old")).toBe("changed");
-    expect(await repo.change(row.id, { ...fields, colli: 9 }, w.companyId, row.updatedAt.toISOString())).toBe("done");
-    expect(await repo.change(row.id, null, randomUUID(), row.updatedAt.toISOString())).toBe("decided");
+    expect(await repo.change(row.id, { ...fields, colli: 9 }, w.companyId, "old", "Wang")).toBe("changed");
+    expect(await repo.change(row.id, { ...fields, colli: 9 }, w.companyId, row.updatedAt.toISOString(), "Wang")).toBe("done");
+    expect(await repo.change(row.id, null, randomUUID(), row.updatedAt.toISOString(), "Wang")).toBe("decided");
     const [now] = await repo.askedOf([w.service.id], w.agent, w.companyId, long);
     expect(now).toMatchObject({ colli: 9, status: "asked" });
     const s = await w.newShipment();
@@ -292,7 +292,7 @@ describe("what the agent asks", () => {
     // Taken back before Invoicing was reached: the shipment is owed the agent's charges all the same.
     expect(await repo.takeBack(w.service.id, [s.id], w.companyId)).toBe("done");
     expect(await repo.cargoOf(row.id, w.companyId)).toBeNull();
-    expect(await repo.chargesOf(row.id, w.companyId)).toEqual({ id: row.id, shipmentId: s.id, charges: fields.charges });
+    expect(await repo.chargesOf(row.id, w.companyId)).toEqual({ id: row.id, shipmentId: s.id, agentCustomerId: w.agent, charges: fields.charges });
     expect(await repo.chargesOf(row.id, randomUUID())).toBeNull();
   });
 

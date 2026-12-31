@@ -46,6 +46,8 @@ export interface ShipmentChanges {
   customerId?: FieldChange;
   /** The job was made from a handling agent's booking with money: `to` is the booking, whose charges Invoicing gets; `from`, the agent's accepted change of them, "" for the first time (an invoicing row only). */
   agentCharges?: FieldChange;
+  /** A handling agent's own charge for the job that a manager accepted: `to` is the charge, `from` "" (an invoicing row only). */
+  agentCost?: FieldChange;
 }
 
 /** The shipment's fields each side keeps, by the shipment's names for them. */
@@ -179,7 +181,7 @@ export function gateDecisions(m: GateState, changes: ShipmentChanges): { eta?: P
 export function parseShipmentChanges(raw: unknown): ShipmentChanges {
   const out: ShipmentChanges = {};
   if (!raw || typeof raw !== "object") return out;
-  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse", "jobNumber", "customerId", "agentCharges"] as const) {
+  for (const field of ["pickupDate", "plateNumber", "estimatedArrival", "etaWarehouse", "jobNumber", "customerId", "agentCharges", "agentCost"] as const) {
     const c = (raw as Record<string, unknown>)[field] as { from?: unknown; to?: unknown } | undefined;
     if (c && typeof c.from === "string" && typeof c.to === "string") out[field] = { from: c.from, to: c.to };
   }

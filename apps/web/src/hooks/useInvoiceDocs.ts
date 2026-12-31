@@ -20,16 +20,17 @@ export type InvoicePreview = interfaces.InvoicePreviewItem;
  * `previewKey` must change whenever the data the invoice is built from changes
  * (selling rows, billing currency), so the preview is recomputed by the server.
  */
-export function useInvoiceDocs(shipmentId: string, params: { customerId?: string; duzp?: string; previewKey: string }) {
+export function useInvoiceDocs(shipmentId: string, params: { customerId?: string; duzp?: string; /** The money collected for a handling agent, on an invoice of its own. */ collect?: boolean; previewKey: string }) {
   const queryClient = useQueryClient();
   const docsKey = INVOICE_KEYS.docs(shipmentId);
 
   const preview = useQuery({
-    queryKey: INVOICE_KEYS.preview(shipmentId, params.customerId ?? "", params.duzp ?? "", params.previewKey),
+    queryKey: INVOICE_KEYS.preview(shipmentId, params.customerId ?? "", params.duzp ?? "", params.collect ? "collect" : "", params.previewKey),
     queryFn: () =>
       api.invoicing.invoiceDocPreview(shipmentId, {
         ...(params.customerId ? { customerId: params.customerId } : {}),
         ...(params.duzp ? { duzp: params.duzp } : {}),
+        ...(params.collect ? { collect: true } : {}),
       }),
     placeholderData: keepPreviousData,
   });
@@ -60,7 +61,7 @@ export function useInvoiceDocs(shipmentId: string, params: { customerId?: string
   };
 
   const issue = useMutation({
-    mutationFn: (req: { customerId?: string; duzp?: string; note?: string; idempotencyKey: string; expectedGross?: number; expectedStamp?: string }) =>
+    mutationFn: (req: { collect?: boolean; customerId?: string; duzp?: string; note?: string; idempotencyKey: string; expectedGross?: number; expectedStamp?: string }) =>
       api.invoicing.invoiceDocIssue(shipmentId, req),
     onSuccess: refreshAfterIssue,
     // Refused (the invoice changed since its preview, a row billed meanwhile): the rows and the preview

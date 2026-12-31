@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentBookingRepository } from "../repositories/coLoadingAgentBooking.repository";
 import { coLoadingAgentChangeRepository } from "../repositories/coLoadingAgentChange.repository";
+import { coLoadingAgentChargeRepository } from "../repositories/coLoadingAgentCharge.repository";
 import { coLoadingAgentRecordRepository } from "../repositories/coLoadingAgentRecord.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
@@ -99,6 +100,25 @@ export async function oweAgentCharges(tx: Tx, row: { companyId: string; shipment
   ]);
 }
 
+/** Stores, in the turn that accepts a handling agent's own charge for a job, that Invoicing puts it on the job as an estimated cost. */
+export async function oweAgentCost(tx: Tx, row: { companyId: string; shipmentId: string; userId: string; role?: string }, chargeId: string): Promise<void> {
+  await shipmentPushOutboxRepository.enqueue(tx, [
+    { companyId: row.companyId, shipmentId: row.shipmentId, target: "invoicing", changes: { agentCost: { from: "", to: chargeId } }, actingUserId: row.userId, actingRole: row.role ?? "user" },
+  ]);
+}
+
+/** An accepted charge of the agent's, onto the job's costs. It was asked whether it can be before it was accepted: the job invoiced since, that is said in the bell. */
+async function addAgentCost(row: ShipmentPushOutboxRecord, chargeId: string, authData: Awaited<ReturnType<typeof callAs>>): Promise<void> {
+  const charge = await coLoadingAgentChargeRepository.get(chargeId, row.companyId);
+  const job = await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId);
+  // A job deleted since needs none.
+  if (!charge || charge.status !== "accepted" || charge.shipmentId !== row.shipmentId || !job) return;
+  const { outcome } = await invoicing._internalAgentCost({ shipmentId: row.shipmentId, chargeId, agentId: charge.agentCustomerId, code: charge.code, what: charge.what, amount: Number(charge.amount), currency: charge.currency, check: false }, { authData });
+  if (outcome !== "billed") return;
+  const text = `The agent's charge for ${job.jobNumber || "a shipment"} was accepted but not written: the job was invoiced meanwhile. Enter the agent's own invoice on Costs Breakdown when it comes`;
+  await coLoadingAgentRecordRepository.add({ companyId: row.companyId, serviceId: charge.serviceId, agentCustomerId: charge.agentCustomerId, sailingId: charge.sailingId, side: "agent", did: "unwritten", text, agentText: "", shipmentIds: [row.shipmentId], byId: charge.decidedById ?? row.actingUserId, byName: charge.decidedByName });
+}
+
 // Sent as the user who made the change; one who has left since - or nobody, for a job the
 // system made - is replaced by the company's service identity.
 async function callAs(row: ShipmentPushOutboxRecord) {
@@ -111,10 +131,10 @@ async function callAs(row: ShipmentPushOutboxRecord) {
 }
 
 /** An accepted change of an agent's amounts, onto its lines. It was asked whether they can be before it was accepted: invoiced or changed by hand since, that is said in the bell. */
-async function followAgentChange(row: ShipmentPushOutboxRecord, changeId: string, booking: { id: string; charges: AgentCharge[] }, authData: Awaited<ReturnType<typeof callAs>>): Promise<void> {
+async function followAgentChange(row: ShipmentPushOutboxRecord, changeId: string, booking: { id: string; agentCustomerId: string; charges: AgentCharge[] }, authData: Awaited<ReturnType<typeof callAs>>): Promise<void> {
   const change = await coLoadingAgentChangeRepository.get(changeId, row.companyId);
   if (!change) return;
-  const { outcome } = await invoicing._internalAgentChargesChange({ shipmentId: row.shipmentId, bookingId: booking.id, changeId, was: change.was.charges, charges: booking.charges, check: false }, { authData });
+  const { outcome } = await invoicing._internalAgentChargesChange({ shipmentId: row.shipmentId, bookingId: booking.id, changeId, agentId: booking.agentCustomerId, was: change.was.charges, charges: booking.charges, check: false }, { authData });
   if (outcome === "written" || outcome === "same") return;
   const job = (await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId))?.jobNumber || "a shipment";
   const text = `The agent's new amounts on ${job} were accepted but not written: its lines were ${outcome === "invoiced" ? "invoiced" : "changed by hand"} meanwhile. Correct Costs Breakdown yourself`;
@@ -125,7 +145,8 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
   async send(row) {
     const authData = await callAs(row);
     if (row.target === "invoicing") {
-      const { customerId: customer, agentCharges } = parseShipmentChanges(row.changes);
+      const { customerId: customer, agentCharges, agentCost } = parseShipmentChanges(row.changes);
+      if (agentCost) return addAgentCost(row, agentCost.to, authData);
       if (agentCharges) {
         // A booking on a sailing, or cargo asked for off any (an import service's queue).
         const booking = (await coLoadingAgentBookingRepository.getOfCompany(agentCharges.to, row.companyId)) ?? (await coLoadingAgentQueueRepository.chargesOf(agentCharges.to, row.companyId));
@@ -133,7 +154,7 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
         if (booking?.shipmentId !== row.shipmentId || !(await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId))) return;
         if (agentCharges.from) await followAgentChange(row, agentCharges.from, booking, authData);
         else if (booking.charges.length > 0)
-          await invoicing._internalAgentCharges({ shipmentId: row.shipmentId, bookingId: booking.id, charges: booking.charges }, { authData });
+          await invoicing._internalAgentCharges({ shipmentId: row.shipmentId, bookingId: booking.id, agentId: booking.agentCustomerId, charges: booking.charges }, { authData });
         return;
       }
       // A row that names no customer change has nothing to follow: settled as it is.

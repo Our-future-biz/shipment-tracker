@@ -7,7 +7,7 @@ vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn(), erro
 vi.mock("~encore/clients", () => ({
   trucking: { _internalShipmentChanged: vi.fn() },
   warehouse: { _internalShipmentChanged: vi.fn() },
-  invoicing: { _internalShipmentBillingStart: vi.fn(), _internalAgentCharges: vi.fn(), _internalAgentChargesChange: vi.fn() },
+  invoicing: { _internalShipmentBillingStart: vi.fn(), _internalAgentCharges: vi.fn(), _internalAgentChargesChange: vi.fn(), _internalAgentCost: vi.fn() },
 }));
 vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
   shipmentPushOutboxRepository: { enqueue: vi.fn(), claimDue: vi.fn(), markSent: vi.fn(), markRetry: vi.fn(), markFailed: vi.fn() },
@@ -19,6 +19,8 @@ vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ coLoadingA
 const changeOf = vi.hoisted(() => vi.fn());
 const told = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingAgentChange.repository", () => ({ coLoadingAgentChangeRepository: { get: changeOf } }));
+const chargeOf = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: { get: chargeOf } }));
 vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: { add: told } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
@@ -62,10 +64,33 @@ describe("passing a shipment's change on", () => {
     const charges = [{ type: "collectable", what: "Pick-up", amount: 50, currency: "USD" }];
     outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: { agentCharges: { from: "", to: "cargo-1" } } })]).mockResolvedValue([]);
     bookingOf.mockResolvedValue(null);
-    chargesOf.mockResolvedValue({ id: "cargo-1", shipmentId: SHIPMENT, charges });
+    chargesOf.mockResolvedValue({ id: "cargo-1", shipmentId: SHIPMENT, agentCustomerId: "agent", charges });
     await deliverShipmentPushes(SHIPMENT);
     expect(chargesOf).toHaveBeenCalledWith("cargo-1", COMPANY);
-    expect(invoicing._internalAgentCharges).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "cargo-1", charges }, { authData: JAN });
+    expect(invoicing._internalAgentCharges).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "cargo-1", agentId: "agent", charges }, { authData: JAN });
+  });
+
+  // Council Outlay 18, M3: the agent's own charge, accepted by a manager.
+  it("puts an accepted charge of the agent's on the job as a cost, once it is accepted and the job is there, and tells our people when the job was invoiced meanwhile", async () => {
+    const charge = { id: "c1", status: "accepted", shipmentId: SHIPMENT, serviceId: "lane", agentCustomerId: "agent", sailingId: "s1", code: "cfs_origin", what: "CFS", amount: "60.00", currency: "USD" };
+    const send = async (over: object, outcome: string) => {
+      outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: { agentCost: { from: "", to: "c1" } } })]).mockResolvedValue([]);
+      chargeOf.mockResolvedValue({ ...charge, ...over });
+      vi.mocked(invoicing._internalAgentCost).mockResolvedValue({ outcome } as never);
+      await deliverShipmentPushes(SHIPMENT);
+    };
+    await send({}, "written");
+    expect(chargeOf).toHaveBeenCalledWith("c1", COMPANY);
+    expect(invoicing._internalAgentCost).toHaveBeenCalledWith({ shipmentId: SHIPMENT, chargeId: "c1", agentId: "agent", code: "cfs_origin", what: "CFS", amount: 60, currency: "USD", check: false }, { authData: JAN });
+    expect(told).not.toHaveBeenCalled();
+    await send({ status: "waiting" }, "written");
+    await send({ shipmentId: "another" }, "written");
+    vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValueOnce(null as never);
+    await send({}, "written");
+    expect(invoicing._internalAgentCost).toHaveBeenCalledTimes(1);
+    await send({}, "billed");
+    expect(told).toHaveBeenCalledWith(expect.objectContaining({ did: "unwritten", agentText: "", text: expect.stringContaining("was invoiced meanwhile") }));
+    expect(outbox.markSent).toHaveBeenCalledTimes(5);
   });
 
   // Council Outlay 18, K2: an accepted change of the amounts.

@@ -1,6 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import { formatDayWords } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
+import { chargeNote, chargeText, pickedProblem } from "./agentMoney";
 import { usedWith, wholePct, type BoxMeter, type MeterKind } from "./boxUtilization";
 
 // The handling agent's booking form (the server checks the same: shipments lib/coLoadingBooking). Pure.
@@ -18,7 +19,12 @@ export interface ChargeForm {
   /** Its row's key in the form. */
   key: number;
   type: interfaces.AgentCharge["type"];
+  /** The charge picked from the list; "" while none is, and on one from before there was a list. */
+  code: string;
+  /** Its note; the whole text of one from before there was a list. */
   what: string;
+  /** From before there was a list: its text stands without a pick. */
+  worded?: boolean;
   amount: number | null;
   currency: string;
 }
@@ -93,7 +99,7 @@ export function moreLines(more: interfaces.AgentBookingMore | null | undefined):
   return lines.filter(([, said]) => said !== "");
 }
 
-export const emptyCharge = (key: number, type: ChargeForm["type"] = "revenue"): ChargeForm => ({ key, type, what: "", amount: null, currency: "EUR" });
+export const emptyCharge = (key: number, type: ChargeForm["type"] = "revenue"): ChargeForm => ({ key, type, code: "", what: "", amount: null, currency: "EUR" });
 
 const NO_GOODS = { dangerous: null, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "" };
 export const PACKING_GROUPS: { value: string; label: string }[] = [
@@ -112,7 +118,7 @@ export const statedWords = (b: { dangerous: boolean; dangerousStated?: boolean }
 export function bookingForm(b: AgentBooking | null): BookingForm {
   if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS, ...NOTHING_MORE, charges: [emptyCharge(0)] };
   const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, dangerousStated, adrUn, adrClass, adrProperName = "", adrPackingGroup = "", charges, more } = b;
-  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous: dangerous || dangerousStated ? dangerous : null, adrUn, adrClass, adrProperName, adrPackingGroup, ...NOTHING_MORE, ...(more ? { ...more, packages: more.packages.map((p, key) => ({ ...p, key })) } : {}), charges: charges.map((c, key) => ({ ...c, key })) };
+  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous: dangerous || dangerousStated ? dangerous : null, adrUn, adrClass, adrProperName, adrPackingGroup, ...NOTHING_MORE, ...(more ? { ...more, packages: more.packages.map((p, key) => ({ ...p, key })) } : {}), charges: chargeForms(charges) };
 }
 
 /** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty, and so do the dangerous goods' details, which were those of the cargo before; one not marked as dangerous is still to be said so. null: cargo typed by hand again. */
@@ -121,8 +127,11 @@ export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBoo
   return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, packages: [], ...NO_GOODS, dangerous: s.dangerous || null };
 }
 
+/** The amounts of a booking as its form holds them. */
+export const chargeForms = (charges: readonly interfaces.AgentCharge[]): ChargeForm[] => charges.map(({ type, code = "", what, amount, currency }, key) => ({ key, type, code, what: chargeNote(code, what), ...(code ? {} : { worded: true }), amount, currency }));
+
 /** A row of the money nothing was typed in: left out of what is sent. */
-const untouched = (c: ChargeForm) => !c.what.trim() && c.amount === null;
+const untouched = (c: ChargeForm) => !c.code && !c.what.trim() && c.amount === null;
 
 /** A dangerous goods class as the server takes it (api lib/coLoadingBooking checkBooking): "3", "6.1", "1.4G". */
 const ADR_CLASS = /^[1-9](\.[1-9][A-Z]?)?$/i;
@@ -143,8 +152,11 @@ function chargesProblem(f: BookingForm): string | null {
   if (f.kind !== "routed") return null;
   const typed = f.charges.filter((c) => !untouched(c));
   if (typed.length === 0) return "A routed shipment needs its revenue, its collectables or both.";
-  const bad = typed.find((c) => !c.what.trim() || !(c.amount !== null && c.amount > 0));
-  return bad ? `${CHARGE_LABEL[bad.type]}: say what it is for and give an amount above 0.` : null;
+  for (const c of typed) {
+    const wrong = pickedProblem({ code: c.worded && !c.code && c.what.trim() ? "other" : c.code, note: c.what, amount: c.amount });
+    if (wrong) return `${CHARGE_LABEL[c.type]}: ${wrong.charAt(0).toLowerCase()}${wrong.slice(1)}`;
+  }
+  return null;
 }
 
 /** Why the form is not sent yet, or null. `named`: its cargo is one of our shipments, whose parties are not typed. */
@@ -176,7 +188,7 @@ export function bookingRequest(f: BookingForm): interfaces.AgentBookingInput {
     adrClass: f.dangerous ? f.adrClass : "",
     adrProperName: f.dangerous ? f.adrProperName : "",
     adrPackingGroup: f.dangerous ? f.adrPackingGroup : "",
-    charges: f.kind === "routed" ? f.charges.filter((c) => !untouched(c)).map(({ type, what, amount, currency }) => ({ type, what, amount: amount ?? 0, currency })) : [],
+    charges: f.kind === "routed" ? f.charges.filter((c) => !untouched(c)).map(({ type, code, what, amount, currency }) => ({ type, what: chargeText(code, what), ...(code ? { code } : {}), amount: amount ?? 0, currency })) : [],
     more: {
       packages: f.packages.map(({ key: _row, pieces, ...p }) => ({ ...p, pieces: pieces ?? 0 })),
       incoterm: f.incoterm,
@@ -227,7 +239,7 @@ export function acceptWords(b: ToDecide): string[] {
     b.kind === "routed" ? `Customer and Agent: ${agent}. You can change the customer on the shipment.` : `Agent: ${agent}. The customer stays empty: fill it in on the shipment.`,
     ...(b.charges.some((c) => c.type === "revenue") ? ["Revenue becomes selling lines on its Costs Breakdown, ticked for the invoice."] : []),
     ...(b.charges.some((c) => c.type === "collectable")
-      ? ["Collectables become selling lines marked \"Collect for agent\", not ticked for the invoice: it is the agent's money, so it is not in Earnings."]
+      ? ["Collectables become selling lines of their own: they are invoiced to the consignee separately, and the same amount is owed to the agent. It is the agent's money, so it is not in our revenue or profit."]
       : []),
   ];
 }

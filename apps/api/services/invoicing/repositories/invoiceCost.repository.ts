@@ -95,7 +95,7 @@ const ENTERED_HERE = [isNull(t.sourceTruckingRef), isNull(t.sourceMasterJobRef)]
 
 // A row an invoice's real cost can go onto: live, entered here, an estimate with no real cost and no
 // invoice number yet. Filled, it is no longer open, so a second invoice never overwrites the first.
-const OPEN_ESTIMATE = and(isNull(t.deletedAt), ...ENTERED_HERE, isNotNull(t.estAmount), isNull(t.realAmount), sql`btrim(${t.invoiceNumber}) = ''`);
+const OPEN_ESTIMATE = and(isNull(t.deletedAt), ...ENTERED_HERE, isNull(t.collectedSellingId), isNotNull(t.estAmount), isNull(t.realAmount), sql`btrim(${t.invoiceNumber}) = ''`);
 
 // A supplier's live rows entered here and not yet paid, linked to its company (picked, or its haulier id): the
 // predicates of the two open-line indexes (invoicing migration 0022).
@@ -540,7 +540,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * The first live line of a charge code of a shipment, in the order Costs Breakdown lists them: the one
    * a cost posted by charge code goes onto. Trucking's and master jobs' rows are left out, and so are the
    * rows of an invoice or credit note read line by line (postedFromLines): a later invoice never
-   * overwrites them, and a credit is never taken for the real cost a shipment already has.
+   * overwrites them, and a credit is never taken for the real cost a shipment already has. Nor is what only owes a
+   * collectable on to its agent (collectedSellingId): a cost of ours on it would be left out of the job's profit.
    */
   async findByCategory(shipmentId: string, companyId: string, category: string, invoice?: { number: string; supplierCustomerId?: string | null }, reader: Reader = db): Promise<InvoiceCostRecord | null> {
     const [row] = await reader
@@ -554,6 +555,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
           isNull(t.deletedAt),
           isNull(t.sourceTruckingRef),
           isNull(t.sourceMasterJobRef),
+          isNull(t.collectedSellingId),
           eq(t.postedFromLines, false),
           // The line that invoice is on already (Accounts Payable D19: posted again, it goes onto its own line);
           // another supplier's invoice of the same number is not it (lib/supplierInvoices onOtherInvoice).

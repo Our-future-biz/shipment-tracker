@@ -44,7 +44,7 @@ export const coLoadingBoxCostRepository = {
    * `confirm` ("Confirm as they are", Test Council S2-05), a default sent as it is stored is written
    * with the person's name too, and the record says it was confirmed (its old and new figure the same). `reason`:
    * why they change after the sailing left, kept with each changed line; `judge` sees the sailing's stage and what changes
-   * under the lock and throws to refuse: nothing is written then.
+   * under the lock and throws to refuse: nothing is written then. `alongside`: written in the same transaction.
    */
   async save(
     sailingId: string,
@@ -56,6 +56,7 @@ export const coLoadingBoxCostRepository = {
     confirm = false,
     reason = "",
     judge?: (stage: string, changed: ReturnType<typeof boxCostChanges>) => void,
+    alongside?: (tx: Tx) => Promise<void>,
   ): Promise<void> {
     await db.transaction(async (tx) => {
       const [sailing] = await tx.select({ stage: sailings.stage }).from(sailings).where(and(eq(sailings.id, sailingId), eq(sailings.companyId, companyId))).for("update");
@@ -69,6 +70,7 @@ export const coLoadingBoxCostRepository = {
       if (changedBy !== null) throw new BoxCostsChangedMeanwhile(changedBy);
       const changed = boxCostChanges(stored, next);
       if (sailing) judge?.(sailing.stage, changed);
+      await alongside?.(tx);
       // Judged before anything is written: what is confirmed is a default as it stands now, under the lock.
       const confirmed = confirm && by.id ? boxCostsToConfirm(stored, next) : [];
       for (const line of confirmed) {

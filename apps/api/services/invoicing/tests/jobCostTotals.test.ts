@@ -20,6 +20,11 @@ describe("jobCostTotals", () => {
     expect(t).toEqual({ revenueCzk: 5000, costCzk: 5000, profitCzk: 0, revenue: 200, cost: 200, profit: 0, missingCurrencies: [] });
   });
 
+  it("leaves out what is collected for a handling agent, and the cost that owes it on", () => {
+    const t = jobCostTotals([buy({ estAmount: "10" }), buy({ estAmount: "80", collectedSellingId: "s1" })], [sell({ amount: "50" }), sell({ amount: "80", collect: true })], "CZK", RATES, "CZK");
+    expect(t).toMatchObject({ revenueCzk: 50, costCzk: 10, profitCzk: 40 });
+  });
+
   it("keeps a typed 0 quantity at 0 and a blank one at 1", () => {
     const t = jobCostTotals([], [sell({ amount: "100", qty: "0" }), sell({ amount: "50", qty: "" })], "CZK", RATES, "CZK");
     expect(t.revenueCzk).toBe(50);

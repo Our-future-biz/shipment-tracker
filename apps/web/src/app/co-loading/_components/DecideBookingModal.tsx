@@ -6,10 +6,12 @@ import { AppModal } from "@/components/AppModal";
 import { useDecideAgentBooking } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { businessDayOf, businessTime, formatDayWords } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords, statedWords } from "../_lib/agentBooking";
+import { versionsShown, versionWords } from "../_lib/agentMoney";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
-import { InChargeField, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
+import { InChargeField, MoneyNote, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
 import { MoreOfBooking } from "./MoreOfBooking";
 import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
 
@@ -93,6 +95,21 @@ export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, on
               ))}
             </ul>
           )}
+          {versionsShown(booking.chargesLog).length > 0 && (
+            <details>
+              <summary className="cursor-pointer text-slate-700">How the amounts changed</summary>
+              <ul className="m-0 mt-1 list-none p-0">
+                {versionsShown(booking.chargesLog).map((v, i) => (
+                  <li key={i} className="border-t border-slate-100 py-1">
+                    <span className="block text-[12px] text-slate-500">
+                      {formatDayWords(businessDayOf(v.at))}, {businessTime(v.at)} · {v.byName || (v.byAgent ? "The agent" : "One of us")}
+                    </span>
+                    {versionWords(v.charges, chargeWords)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <MoreOfBooking more={booking.more} />
           {accepting ? (
             <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
@@ -109,6 +126,7 @@ export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, on
             </p>
           ))}
           {makesOne && <InChargeField id="accept-booking-person" inCharge={inCharge} />}
+          {accepting && <MoneyNote screened={screened} />}
           {accepting && <ScreenedNote screened={screened} />}
           {asksReason && (
             <label className="flex flex-col gap-1.5">

@@ -108,5 +108,5 @@ export function waitsWords(sinceDay: string, today: string): { text: string; lat
   return { text: days === 0 ? "since today" : `for ${days} ${days === 1 ? "day" : "days"}`, late: days >= NO_BOX_DAYS };
 }
 
-/** The agent's bookings, changes and proposed boxes that wait on the service: they hold its closing and another agent on it. */
-export const askedOf = (waiting: readonly { serviceId: string; asked: number; proposals: number; changes?: number }[], serviceId: string): number => waiting.reduce((n, w) => n + (w.serviceId === serviceId ? w.asked + w.proposals + (w.changes ?? 0) : 0), 0);
+/** The agent's bookings, changes, charges and proposed boxes that wait on the service: they hold its closing and another agent on it. */
+export const askedOf = (waiting: readonly { serviceId: string; asked: number; proposals: number; changes?: number; charges?: number }[], serviceId: string): number => waiting.reduce((n, w) => n + (w.serviceId === serviceId ? w.asked + w.proposals + (w.changes ?? 0) + (w.charges ?? 0) : 0), 0);

@@ -10,7 +10,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentArrival, type AgentBooking, type AgentBox, type AgentBoxCorrection, type AgentBoxDetailsShown, type AgentRecordLine, type AgentSailing, type ChangeOf } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentMoney, useAgentSailing, type AgentAnsweredBooking, type AgentArrival, type AgentBooking, type AgentBox, type AgentBoxCorrection, type AgentBoxDetailsShown, type AgentRecordLine, type AgentSailing, type ChangeOf } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { isAgentAccount } from "@/lib/agentAccount";
@@ -35,6 +35,8 @@ import { RefreshFailed } from "../../_components/ReadFailed";
 import { SailingStagePill } from "../../_components/SailingStageControl";
 import { AgentBookingModal } from "./AgentBookingModal";
 import { AgentBoxWork, type BoxBar } from "./AgentBoxWork";
+import { AgentChargeModal } from "./AgentChargeModal";
+import { AgentCharges } from "./AgentCharges";
 import { AgentFrame } from "./AgentFrame";
 import { ArrivalCard } from "./ArrivalCard";
 import { AskChangeModal } from "./AskChangeModal";
@@ -347,6 +349,9 @@ export function AgentSailingPage() {
     setFormOpen(true);
   };
   const [asking, setAsking] = useState<ChangeOf | null>(null);
+  const [charging, setCharging] = useState(false);
+  const { money } = useAgentMoney(agent);
+  const charges = (money?.charges ?? []).filter((c) => c.sailing.id === sailingId);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const askDetails = () => setDetailsOpen(true);
   const [leavingBox, setLeavingBox] = useState<AgentBooking | null>(null);
@@ -400,6 +405,20 @@ export function AgentSailingPage() {
       {/* A guard for an older API, which sends none. */}
       <Answers answered={of.answered ?? []} onAsk={isAgent ? setAsking : undefined} />
       <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} arrival={of.arrival} bar={bar} />
+      <AgentCharges
+        charges={charges}
+        isAgent={isAgent}
+        note={
+          isAgent && (
+            <>
+              <Button size="small" icon={<PlusOutlined />} onClick={() => setCharging(true)}>
+                Charge us
+              </Button>
+              <span className={HINT}>What this box or a shipment in it costs us with you.</span>
+            </>
+          )
+        }
+      />
       <AgentRecordCard lines={of.record ?? []} toAgent time={time} />
     </>
   );
@@ -429,6 +448,7 @@ export function AgentSailingPage() {
             <>
               {data.details && <BoxDetailsModal open={detailsOpen} onClose={() => setDetailsOpen(false)} sailing={data.sailing} shown={data.details} />}
               <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} on={{ sailing: data.sailing, box }} booking={formOf} />
+              <AgentChargeModal open={charging} onClose={() => setCharging(false)} sailing={data.sailing} own={box.own} />
               <AskChangeModal of={asking} onClose={() => setAsking(null)} />
               <ConfirmModal
                 open={leavingBox !== null}

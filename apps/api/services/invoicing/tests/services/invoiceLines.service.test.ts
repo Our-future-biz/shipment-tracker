@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // What is told to the shipment's History (services/costHistory.service, tested by itself).
 const history = vi.hoisted(() => ({ tellCostHistory: vi.fn() }));
+vi.mock("../../repositories/agentLine.repository", () => ({ agentLineRepository: { follow: async () => null, collects: async () => false, billedOn: async () => new Map() } }));
 vi.mock("../../services/costHistory.service", () => history);
 // An invoice read line by line, posted for real - its checks, its rows and where they go - against an
 // in-memory stand-in for the cost lines that writes as the repository does (lib/invoiceLines decides

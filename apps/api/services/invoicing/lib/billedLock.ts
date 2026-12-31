@@ -176,9 +176,9 @@ export async function billedLateRealCosts(shipmentId: string, companyId: string,
   return new Set(late.filter((l) => lateRealCostOf(l.realCostAt, invoices.get(l.supplierInvoiceId as string), billedAt) === "open").map((l) => l.id));
 }
 
-/** Whether the shipment has an issued invoice that was not credited. */
+/** Whether the shipment has an issued invoice of our own money that was not credited: one that only collects for an agent bills nothing of ours. */
 export async function isBilled(shipmentId: string, companyId: string): Promise<boolean> {
-  return (await invoiceRepository.countOpenInvoices(shipmentId, companyId)) > 0;
+  return (await invoiceRepository.countOpenInvoices(shipmentId, companyId, true)) > 0;
 }
 
 /** Refuses a change of a shipment's buying costs once it has an issued invoice that was not credited. */

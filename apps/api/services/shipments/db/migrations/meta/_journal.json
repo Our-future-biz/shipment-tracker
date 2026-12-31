@@ -176,6 +176,13 @@
       "when": 1798744063774,
       "tag": "0024_windy_tenebrous",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798746938451,
+      "tag": "0025_natural_warbird",
+      "breakpoints": true
     }
   ]
 }

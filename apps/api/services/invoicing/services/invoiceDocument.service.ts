@@ -24,6 +24,7 @@ import {
   zeroLinesWarning,
 } from "../lib/issueWarnings";
 import { changedSince, stampOf } from "../lib/invoiceStamp";
+import { collectText } from "../lib/agentCharges";
 import { invoiceSeriesPrefix, jobYear } from "../lib/invoiceNumber";
 import {
   addDays,
@@ -92,6 +93,8 @@ import { assertMaxChars } from "../../../lib/textLength";
  */
 
 export interface IssueParams {
+  /** The job's collectables on an invoice of their own, to the consignee; left out, everything else (Council Outlay 18, M1). */
+  collect?: boolean;
   customerId?: string;
   duzp?: string;
   note?: string;
@@ -227,7 +230,10 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
     }
   }
   // A row on an issued, not credited invoice is billed already; after a credit note it is open again.
-  const rows = allRows.filter((r) => !alreadyInvoiced.has(r.id));
+  const collect = params.collect === true;
+  const open = allRows.filter((r) => !alreadyInvoiced.has(r.id));
+  const rows = open.filter((r) => (r.collect ?? false) === collect);
+  const agents = new Set(rows.flatMap((r) => (r.collect && r.collectFor ? [r.collectFor] : [])));
 
   const problems: string[] = [];
   // Whether a problem comes from another service not answering, so trying again can cure it.
@@ -237,14 +243,16 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   const duzp = params.duzp?.trim() || defaultDuzp(shipment, issueDate);
   if (!isIsoDate(duzp)) problems.push("DUZP is not a valid date");
 
-  const customerId = params.customerId || shipment.customerId || null;
+  const customerId = params.customerId || (collect ? shipment.consigneeId : shipment.customerId) || null;
   let customer: CustomerSnapshot | null = null;
   // What the customer may be billed in, for the preview's currency picker (not part of the invoice).
   let customerCurrencies: InvoicePreviewItem["customerCurrencies"] = null;
   // Its status in the Customer Database, for the warnings below (not part of the invoice).
   let customerStatus = "";
   if (!customerId) {
-    problems.push("Choose the customer to invoice");
+    problems.push(collect ? "Choose the consignee to invoice" : "Choose the customer to invoice");
+  } else if (agents.has(customerId)) {
+    problems.push("The collectables are billed to the consignee, not to the agent they are collected for: choose the consignee");
   } else {
     try {
       const { customer: c } = await customers.customerGet({ id: customerId });
@@ -325,7 +333,7 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   const calc = calculateInvoice({
     rows: rows.map((r) => ({
       // the selling row's "customer" column is the line's own text (Issue invoice); else its Description is printed
-      id: r.id, category: r.category, invoiceText: r.customer, description: r.description, qty: r.qty, amount: r.amount, currency: r.currency, invoice: r.invoice, vatCode: r.vatCode,
+      id: r.id, category: r.category, invoiceText: r.customer, description: r.collect ? collectText(r.description) : r.description, qty: r.qty, amount: r.amount, currency: r.currency, invoice: r.invoice, vatCode: r.vatCode,
     })),
     currency,
     rates: picked.rates,
@@ -345,7 +353,10 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   if (calc.lines.length === 0 && zero.length) {
     problems.push(`The ticked rows come to 0.00 ${currency}: there is nothing to invoice`);
   } else if (calc.lines.length === 0) {
-    problems.push(alreadyInvoiced.size ? "Every ticked selling row is invoiced already" : "Tick at least one selling row for Invoice");
+    const others = open.some((r) => (r.collect ?? false) !== collect && r.invoice && hasValue(r));
+    if (collect) problems.push("No collectable is left to invoice");
+    else if (others) problems.push("Only money collected for the agent is left: issue it as an invoice of its own to the consignee");
+    else problems.push(alreadyInvoiced.size ? "Every ticked selling row is invoiced already" : "Tick at least one selling row for Invoice");
   }
   // What is left is a credit owed (a Trucking price lowered after the invoice, a discount added late):
   // it is given on a credit note of the invoice, which settles it (Y1 / P1) - any line below nothing on
@@ -356,6 +367,8 @@ async function loadContext(shipmentId: string, companyId: string, params: IssueP
   if ([calc.net, calc.gross, calc.netCzk, calc.grossCzk, ...calc.lines.flatMap((l) => [l.net, l.unitPrice])].some((a) => Math.abs(a) > AMOUNT_MAX)) {
     problems.push("An amount is above 999,999,999,999.99: check the quantities and prices of the selling rows");
   }
+
+  if (collect && calc.lines.length) warnings.push("This invoice collects money for the agent, outside the job's profit: have your accountant confirm its VAT before the first one is sent");
 
   const rowById = new Map(rows.map((r) => [r.id, r]));
   const chosenVat = (id: string | null) => rowById.get(id ?? "")?.vatCode ?? null;
@@ -1113,7 +1126,7 @@ class InvoiceDocumentService {
 
   /** Of the shipments, those with an issued, not credited invoice: openInvoiceCount for many at once. */
   async shipmentsWithOpenInvoices(shipmentIds: string[], companyId: string): Promise<string[]> {
-    return [...(await invoiceRepository.billedShipmentIds(shipmentIds.filter(isUuid), companyId))];
+    return [...(await invoiceRepository.openInvoiceShipmentIds(shipmentIds.filter(isUuid), companyId))];
   }
 
   /**

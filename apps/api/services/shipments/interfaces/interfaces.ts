@@ -3139,10 +3139,74 @@ export interface SailingAgentBox {
 /** An amount of a routed booking. revenue: what we earn from the agent; collectable: what we collect from the consignee for the agent. */
 export interface AgentCharge {
   type: "revenue" | "collectable";
+  /** The charge picked from the list (lib/chargeCodes); left out on one typed in words only. */
+  code?: string;
   /** What it is for: "Ocean freight". */
   what: string;
   amount: number;
   currency: string;
+}
+
+/** One version of a booking's amounts: who wrote it and when, and whether it is one we accepted. For our own people: it names them. */
+export interface AgentChargesLogEntry {
+  at: string;
+  byName: string;
+  byAgent: boolean;
+  accepted?: boolean;
+  charges: AgentCharge[];
+}
+
+/** An agreed amount of a booking; `changed`: what one of us made of it on the job since, `now` null when it was taken off. */
+export interface AgentMoneyCharge extends AgentCharge {
+  changed: { now: number | null; currency: string; at: string } | null;
+}
+
+/** What a handling agent charges us itself: for a shipment, or for a container of the box. */
+export interface AgentCostCharge {
+  id: string;
+  serviceId: string;
+  sailing: { id: string; name: string };
+  /** The shipment it is for; "" for one of a container. */
+  jobNumber: string;
+  /** From 1; 0 for one of a shipment. */
+  containerNo: number;
+  what: string;
+  amount: number;
+  currency: string;
+  status: "waiting" | "accepted" | "refused";
+  /** Why it was refused. */
+  reason: string;
+  askedAt: string;
+  decidedAt: string | null;
+  updatedAt: string;
+}
+
+/** The same as our people answer it. */
+export interface AgentCostToDecide extends AgentCostCharge {
+  shipmentId: string | null;
+  shipper: string;
+  askedByName: string;
+  /** For a manager, of a charge for a container: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
+  boxCost: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean } | null;
+}
+
+/** The agent's Money page. */
+export interface AgentMoney {
+  bookings: { id: string; serviceId: string; jobNumber: string; shipper: string; consignee: string; reference: string; charges: AgentMoneyCharge[]; acceptedAt: string | null }[];
+  /** Older bookings are left out. */
+  more: boolean;
+  charges: AgentCostCharge[];
+  /** False when what we changed since could not be read. */
+  changesRead: boolean;
+}
+
+/** What a booking's amounts come to, for whoever accepts it (M5). */
+export interface RequestMoney {
+  totals: { currency: string; revenue: number; collectable: number; /** Both, at the last ČNB rate; null with none. */ czk: number | null }[];
+  /** The currencies among them the agent is not billed in, as the Customer Database has it. */
+  unusual: string[];
+  /** Those it is billed in; empty when that could not be read. */
+  usual: string[];
 }
 
 /** Packages of one kind in a booking: their sizes all three or none. */
@@ -3222,6 +3286,8 @@ export interface RequestScreening {
   unscreened: number;
   hits: number;
   parties: { name: string; roles: string[]; state: string }[];
+  /** Null for a booking with no amounts. */
+  money?: RequestMoney | null;
 }
 
 /** The same as our people answer it. */
@@ -3514,7 +3580,7 @@ export interface ServiceAgentQueue {
 
 /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
 export interface AgentWork {
-  waiting: { serviceId: string; service: string; asked: number; /** How many of those asked for are dangerous goods. */ dangerous: number; proposals: number; /** Changes and cancellations of bookings we accepted. */ changes: number; since: string }[];
+  waiting: { serviceId: string; service: string; asked: number; /** How many of those asked for are dangerous goods. */ dangerous: number; proposals: number; /** Changes and cancellations of bookings we accepted. */ changes: number; /** What the agent charges us. */ charges: number; since: string }[];
   acts: { id: string; serviceId: string; /** Null for what is about cargo in no box. */ sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous: boolean; byName: string; at: string }[];
 }
 
@@ -4097,6 +4163,8 @@ export interface AgentBookingToDecide extends BoxWaitingBooking {
   agentName: string;
   cargoDescription: string;
   charges: AgentCharge[];
+  /** Every version of them, the oldest first; empty for a booking from before it was kept. */
+  chargesLog: AgentChargesLogEntry[];
   /** Why it takes no room in the box ("The sailing has left"), or "". */
   notCounted: string;
   /** Our shipment it names, with the figures that shipment has itself: they count once it is accepted. null for cargo we do not have yet. */

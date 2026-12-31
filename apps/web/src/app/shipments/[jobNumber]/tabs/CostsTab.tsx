@@ -21,6 +21,7 @@ import { AmountInput, RealCostInput } from "./RealCostInput";
 import { RealCostSaveDropped, realCostSaves, shownRealCost, type ShownRealCost } from "./realCostQueue";
 import { lineSaves, replacesLines, shownParts, textAfterFailure, type TextAfterSave } from "./lineSaves";
 import { basisWords, locksAt, noRateDate } from "./costsRows";
+import { buyTagOf, sellTagOf, typedTwice, type AgentTag } from "./agentLines";
 import { masterJobTagOf } from "./masterJobTag";
 import { isDeliveryDated } from "@/lib/deliveryDated";
 import { uuid } from "@/lib/uuid";
@@ -39,6 +40,7 @@ import { invoicePdfSource, useInvoiceDocList, type InvoiceDoc } from "@/hooks/us
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { useKeepTyped } from "@/hooks/useAskWhileSaving";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
+import { onlyCollects } from "@/lib/invoicedLines";
 import { billingDocs, isOpenInvoice, notInvoicedMark } from "@/app/invoicing/_lib/openInvoices";
 import { chargeLabel, chargeOptions } from "@/lib/chargeCodes";
 import { clearsHandEstimate, estimateReplaced, manualEstimateClosed, money, signed, num, realCounts, type BuyingRow, type SellingRow } from "./costsCalc";
@@ -543,11 +545,30 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   // Billed: with an issued invoice what is invoiced stays as it was, and so does the buying, until the
   // invoice is credited (the server refuses it too). Selling rows can still come and change: they go
   // on the next invoice, and each shows it is not on an invoice yet, so the change in profit is seen.
-  const billed = (invoiceDocs?.invoices ?? []).some(isOpenInvoice);
+  const billed = (invoiceDocs?.invoices ?? []).some((d) => isOpenInvoice(d) && !onlyCollects(d, data?.sellingCosts ?? []));
   const { standing: splitStanding, isError: splitUnread } = useMasterJobSplitStanding(shipment.masterJobId);
   const splitWarning = splitStandingWarning(shipment.masterJobMczNumber, splitStanding, data && carriesShare(data.costs, shipment.masterJobId));
   const splitNote = splitUnread ? SPLIT_NOT_CHECKED : splitWarning && `${splitWarning}.`;
   const notInvoiced = (r: SellingRow) => notInvoicedMark(r, invoiceDocs?.invoices ?? []);
+  // A charge typed by hand that the handling agent's booking, or its own charge, has brought already.
+  const buyTwice = typedTwice(buyRows, (r) => ownRow(r) && !buyRows.find((b) => b.id === r.id)?.collectedSellingId);
+  const sellTwice = typedTwice(sellRows, (r) => ownRow(r) && !sellRows.find((s) => s.id === r.id)?.sourceCreditNoteId);
+  const agentPill = (tag: AgentTag | null, twice = false) =>
+    (tag || twice) && (
+      <span className="block px-[9px] pb-[3px]">
+        {tag && (
+          <Pill tone={tag.tone} title={tag.title}>
+            {tag.text}
+          </Pill>
+        )}
+        {tag?.note && <span className="block text-[11px] text-slate-500">{tag.note}</span>}
+        {twice && (
+          <span className="block text-[11px] font-semibold text-amber-700" title="A line that came from the handling agent has the same charge: check that it is not counted twice">
+            Same charge as the agent&apos;s line
+          </span>
+        )}
+      </span>
+    );
   const notInvoicedPill = (r: SellingRow) => {
     const mark = notInvoiced(r);
     return mark ? (
@@ -793,7 +814,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
     const already = new Set(sellRows.map((r) => r.sourceBuyId).filter(Boolean));
     const quotePricedIds = new Set(pricedByQuote(data?.costs ?? [], data?.sellingCosts ?? []).map((c) => c.id));
     // A master job's cost charged on reaches selling through its split: a manager may have approved taking it off.
-    const copyable = buyRows.filter((r) => !already.has(r.id) && !estimateReplaced(r) && !truckingRefs.has(r.id) && !r.chargedOn && (r.category || num(r.estAmount)));
+    const copyable = buyRows.filter((r) => !already.has(r.id) && !estimateReplaced(r) && !truckingRefs.has(r.id) && !r.chargedOn && !r.collectedSellingId && (r.category || num(r.estAmount)));
     const rows = copyable.filter((r) => !quotePricedIds.has(r.id));
     const left = leftToQuote(copyable.length - rows.length);
     if (!rows.length) {
@@ -1038,13 +1059,15 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 const fromQuote = quoteRefs.get(r.id);
                 const replaced = estimateReplaced(r);
                 // the quote's fields look like text and do not open, whatever the rest of the row does
-                const fixed = lockedField(locked || !!fromQuote);
+                // Money owed on to the agent follows its line under Selling: only the agent's invoice (real cost, number) is entered here.
+                const owed = !!r.collectedSellingId;
+                const fixed = lockedField(locked || !!fromQuote || owed);
                 // the Estimated cells: the quote's on its lines, and nobody's on a line added by hand -
                 // one typed before the quote's lines came stays open until its amount is cleared, which
                 // takes its Qty with it (SHP-1102): a Qty left behind kept the cells open, and the server
                 // refuses any estimate on such a line
-                const estClosed = !!fromQuote || manualEstimateClosed(quotePriced, r.estAmount);
-                const handClosed = estClosed && !fromQuote;
+                const estClosed = !!fromQuote || owed || manualEstimateClosed(quotePriced, r.estAmount);
+                const handClosed = estClosed && !fromQuote && !owed;
                 const est = lockedField(locked || estClosed);
                 // A line of a supplier invoice marked paid stays as paid: its real cost, number and vendor are
                 // refused until the payment is taken back on Finance → Accounts Payable (Council Outlay 9, D11).
@@ -1079,23 +1102,24 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       value={r.category || undefined}
                       placeholder="—"
                       variant="borderless"
-                      className={`${CATEGORY_SELECT}${locked || fromQuote ? ` ${CATEGORY_SELECT_LOCKED}` : ""}`}
+                      className={`${CATEGORY_SELECT}${locked || fromQuote || owed ? ` ${CATEGORY_SELECT_LOCKED}` : ""}`}
                       options={ownDirectionFirst(chargeOptions(r.category, shipment.freightMode), shipment.tradeDirection)}
                       optionFilterProp="label"
                       popupMatchSelectWidth={380}
-                      open={locked || fromQuote ? false : undefined}
-                      tabIndex={locked || fromQuote ? -1 : undefined}
+                      open={locked || fromQuote || owed ? false : undefined}
+                      tabIndex={locked || fromQuote || owed ? -1 : undefined}
                       onChange={(v) => saveBuyNow(r, { category: v })}
                     />
                   </td>
                   <td className={CELL}>
                     <StoredTextInput
                       className={`${FIELD}${fixed}`}
-                      {...closed(locked || !!fromQuote)}
+                      {...closed(locked || !!fromQuote || owed)}
                       stored={r.description}
                       aria-label="Description"
                       onLeave={(field, base) => (field.value === base ? undefined : saveText(saveBuy({ ...r, description: base }, { description: field.value })))}
                     />
+                    {agentPill(buyTagOf(r), buyTwice.has(r.id))}
                     {/* A quote's estimate the master job has brought at its real cost stays to be seen (Council Outlay 17, D3). */}
                     {replaced && (
                       <span className="block px-[11px] pb-1 text-[11px] leading-4 text-slate-500" title="The master job's split has brought the real cost of this charge. The quote's estimate stays here to compare with and is left out of the cost and the profit.">
@@ -1104,7 +1128,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     )}
                   </td>
                   <td className={CELL}>
-                    <VendorCell row={r} locked={realLocked} paid={invoicePaid} className={real} onSave={(change, onFailed) => void saveBuy(r, change).catch(onFailed)} />
+                    <VendorCell row={r} locked={realLocked || owed} paid={invoicePaid} className={owed ? fixed : real} onSave={(change, onFailed) => void saveBuy(r, change).catch(onFailed)} />
                   </td>
                   {/* Estimated */}
                   <td className={CELL}>
@@ -1137,7 +1161,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                   </td>
                   <td className={CELL}>
                     {estClosed ? (
-                      <span className="block px-[11px] text-[13px] text-slate-900">{fromQuote || num(r.estAmount) ? r.estCurrency : ""}</span>
+                      <span className="block px-[11px] text-[13px] text-slate-900">{fromQuote || owed || num(r.estAmount) ? r.estCurrency : ""}</span>
                     ) : (
                       <CurrencyPicker locked={locked} value={r.estCurrency} onChange={(v) => changeEstCurrency(r, v)} />
                     )}
@@ -1231,7 +1255,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     <Tooltip title="Duplicate row">
                       <button
                         onClick={guarded("Could not duplicate the row", () => duplicateBuy(r, rowIndex))}
-                        disabled={billed || adding}
+                        disabled={billed || adding || owed}
                         aria-label="Duplicate buying cost row"
                         className={ROW_BTN}
                       >
@@ -1252,7 +1276,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       <Tooltip title="Delete row">
                         <button
                           onClick={() => removeBuy(r, rowIndex)}
-                          disabled={billed}
+                          // it goes with its line under Selling; left behind by one, it can be deleted
+                          disabled={billed || (owed && sellRows.some((s) => s.id === r.collectedSellingId))}
                           aria-label="Delete buying cost row"
                           className={ROW_DELETE_BTN}
                         >
@@ -1398,6 +1423,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                           r.customer.trim() && <span className={OWN_TEXT_HINT}>Own text from Issue invoice</span>
                         )}
                         {truckingTag && <TruckingCostTagLink tag={truckingTag} />}
+                        {agentPill(sellTagOf(r))}
                         {!invoicedOn && notInvoicedPill(r)}
                       </td>
                       <td className={CELL}><span className={`${READ} text-center`}>{amountInBox(r.qty)}</span></td>
@@ -1422,7 +1448,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       <td className={`${CELL} text-center whitespace-nowrap`}>
                         {/* Duplicate, then the invoice mark: in the places an open row has Duplicate and Delete.
                             A copy is a new row, not on the invoice and not ticked for it: it can be changed and invoiced. */}
-                        {invoicedOn && (truckingTag ? (
+                        {invoicedOn && (truckingTag || r.collect ? (
                           <span aria-hidden className="inline-block w-7" />
                         ) : (
                           <Tooltip title="Duplicate row">
@@ -1515,6 +1541,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         onLeave={(field, base) => (field.value === base ? undefined : saveText(saveSell({ ...r, description: base }, { description: field.value })))}
                       />
                     )}
+                    {agentPill(sellTagOf(r), sellTwice.has(r.id))}
                     {notInvoicedPill(r)}
                   </td>
                   <td className={CELL}>
@@ -1550,7 +1577,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     <Tooltip title="Duplicate row">
                       <button
                         onClick={guarded("Could not duplicate the row", () => duplicateSell(r, rowIndex))}
-                        disabled={adding}
+                        disabled={adding || !!r.collect}
                         aria-label="Duplicate selling cost row"
                         className={ROW_BTN}
                       >

@@ -230,6 +230,10 @@ export interface MoneyBuyRow {
   sourceQuoteNumber?: string;
   /** The supplier invoice it is billed on (Accounts Payable): its invoice is in. Left out where it is not known. */
   supplierInvoiceId?: string | null;
+  /** The collectable it owes on to a handling agent: no cost of ours */
+  collectedSellingId?: string | null;
+  /** The handling agent's charge for this one shipment it was made from ("agent-charge:<id>") */
+  sourceAgentRef?: string | null;
 }
 
 export interface MoneySellRow {
@@ -238,6 +242,8 @@ export interface MoneySellRow {
   amount: string | null;
   currency: string;
   invoice: boolean;
+  /** Money collected for a handling agent: billed, and no revenue of ours */
+  collect?: boolean;
   /** The master job cost line it re-invoices: written with a share that is sold on at cost (demurrage). */
   sourceMasterJobRef?: string | null;
   /** The buying row it was copied from ("Copy from buying"). */
@@ -250,10 +256,12 @@ export interface MoneySellRow {
  * insurance, storage, handling of a heavy piece, a delivery order, documents, a collection at
  * origin, text typed before the catalogue - is the shipment's own.
  */
-export function basketOf(row: Pick<MoneyBuyRow, "category" | "sourceTruckingRef" | "sourceMasterJobRef">): CostBasket {
+export function basketOf(row: Pick<MoneyBuyRow, "category" | "sourceTruckingRef" | "sourceMasterJobRef" | "sourceAgentRef">): CostBasket {
   if (row.sourceMasterJobRef) return "master_job";
   const code = codeOf(row.category);
   if (row.sourceTruckingRef || INLAND_DELIVERY_CODES.includes(code)) return "inland";
+  // What the agent charges for this one shipment is beside the box: its charges for the box are box costs.
+  if (row.sourceAgentRef) return "other";
   return BOX_COVERED_CODES.includes(code) ? "box" : "other";
 }
 
@@ -343,7 +351,7 @@ export function coLoadingMoney(
   let creditedLines = 0;
   for (const r of selling) {
     const amount = toNumber(r.amount) * qtyOrOne(r.qty);
-    if (!amount) continue;
+    if (!amount || r.collect) continue;
     if (!r.invoice) {
       untickedLines++;
       continue;

@@ -48,6 +48,10 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/co-loading\/agent\/changes\/start\/(booking|cargo)\/[0-9a-f-]{36}\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/changes\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/changes\/[0-9a-f-]{36}\/withdraw\/?$/i },
+  // What we agreed for its bookings, and what it charges us itself.
+  { method: "GET", path: /^\/co-loading\/agent\/money\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/charges\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/charges\/[0-9a-f-]{36}\/withdraw\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

@@ -61,7 +61,7 @@ describe("a change the agent asks for", () => {
 
   it("is written to the booking with its packages beside what else was said, also where nothing was", async () => {
     const w = await world();
-    const write = () => db.transaction((tx) => repo.writeToSource(tx, { source: "cargo", sourceId: w.source.id, companyId: w.companyId }, asked));
+    const write = () => db.transaction((tx) => repo.writeToSource(tx, { source: "cargo", sourceId: w.source.id, companyId: w.companyId, was: asked, askedByName: "Wang" }, asked));
     const read = async () => (await db.select().from(cargo).where(eq(cargo.id, w.source.id)))[0]!;
     await write();
     expect(await read()).toMatchObject({ colli: 6, more: { ...NO_MORE, packages } });

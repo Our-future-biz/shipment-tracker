@@ -7,6 +7,7 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { PACK_TYPE_OPTIONS } from "@/lib/cargo";
 import { CURRENCIES } from "@/lib/enums";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { agentChargeOptions, CHARGE_NOTE_MAX, OTHER_CHARGE } from "../../_lib/agentMoney";
 import { CHARGE_LABEL, CHARGES_MAX, emptyCharge, emptyPackage, PACKAGES_MAX, volumeFromPackages, withPackages, type BookingForm, type ChargeForm, type PackageForm } from "../../_lib/agentBooking";
 import { AmountRead } from "../../_components/AmountRead";
 import type { AmountField, useAmountsRead } from "../../_components/useAmountsRead";
@@ -112,9 +113,20 @@ export function ChargesFields({ form, edit, read }: CargoFieldsProps) {
       <div className={LABEL_TEXT}>Revenue and collectables</div>
       <p className={`${HINT} m-0`}>Revenue: what you pay us. Collectable: what we collect from the consignee for you.</p>
       {form.charges.map((c) => (
-        <div key={c.key} className="grid grid-cols-[130px_1fr_130px_90px_32px] items-center gap-2 max-sm:grid-cols-2">
+        <div key={c.key} className="grid grid-cols-[116px_minmax(0,1.3fr)_minmax(0,1fr)_116px_84px_32px] items-center gap-2 max-sm:grid-cols-2">
           <Select aria-label="Revenue or collectable" value={c.type} onChange={(type) => set(c.key, { type })} options={KIND_OF_CHARGE} />
-          <Input aria-label="What it is for" placeholder="What it is for, e.g. Ocean freight" maxLength={200} value={c.what} onChange={(e) => set(c.key, { what: e.target.value })} />
+          <Select
+            aria-label="Charge"
+            className="max-sm:order-first max-sm:col-span-2"
+            showSearch
+            optionFilterProp="label"
+            popupMatchSelectWidth={320}
+            placeholder={c.worded ? "Pick a charge (optional)" : "Pick a charge"}
+            value={c.code || undefined}
+            onChange={(code: string) => set(c.key, { code })}
+            options={agentChargeOptions(c.code)}
+          />
+          <Input aria-label="Note" className="max-sm:order-first max-sm:col-span-2" placeholder={c.code === OTHER_CHARGE ? "What it is for" : "Note (optional)"} maxLength={c.worded ? 200 : CHARGE_NOTE_MAX} value={c.what} onChange={(e) => set(c.key, { what: e.target.value })} />
           <DecimalInput aria-label="Amount" placeholder="Amount" className="!w-full" min={0} max={AMOUNT_MAX} precision={2} value={c.amount} onChange={(amount) => set(c.key, { amount })} onInput={read.typing(`charge-${c.key}`)} onBlur={read.sayAll} />
           <Select aria-label="Currency" value={c.currency} onChange={(currency) => set(c.key, { currency })} options={CURRENCIES.map((v) => ({ value: v, label: v }))} />
           <Button type="text" icon={<DeleteOutlined />} aria-label="Remove this amount" disabled={form.charges.length === 1} onClick={() => edit({ charges: form.charges.filter((x) => x.key !== c.key) })} />

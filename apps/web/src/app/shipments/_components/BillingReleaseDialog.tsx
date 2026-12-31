@@ -10,7 +10,7 @@ import type { interfaces } from "@/lib/api/client";
 import { useInvoiceDocList } from "@/hooks/useInvoiceDocs";
 import { useInvoicing } from "@/hooks/useInvoicing";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
-import { isOpenInvoice } from "@/lib/invoicedLines";
+import { isOpenInvoice, onlyCollects } from "@/lib/invoicedLines";
 import { carriesShare, splitStandingWarning } from "@/lib/masterJobSplit";
 import { HINT } from "@/styles/ui";
 import { BILLING_HINT, billingGaps } from "./billingRelease";
@@ -35,7 +35,7 @@ export function BillingReleaseDialog({ shipment, onClose, onConfirm }: BillingRe
   // A job billed already keeps its share whatever is processed: the split is not asked about, as on its Costs Breakdown
   // (fault 61). Whether it is billed not known: asked all the same.
   const invoices = useInvoiceDocList(shipment.id, { readAgain: true });
-  const billed = (invoices.data?.invoices ?? []).some(isOpenInvoice);
+  const billed = (invoices.data?.invoices ?? []).some((d) => isOpenInvoice(d) && !onlyCollects(d, costs.data?.sellingCosts ?? []));
   const split = useMasterJobSplitStanding(billed || invoices.isFetching ? null : shipment.masterJobId);
   const loading = costs.isFetching || tasks.isLoading || (!!shipment.masterJobId && invoices.isFetching) || split.isFetching;
   const gaps = useMemo(

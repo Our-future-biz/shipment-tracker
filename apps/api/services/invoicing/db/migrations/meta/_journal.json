@@ -50,6 +50,13 @@
       "when": 1798712623221,
       "tag": "0006_serious_sasquatch",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798746673176,
+      "tag": "0007_stormy_rattler",
+      "breakpoints": true
     }
   ]
 }

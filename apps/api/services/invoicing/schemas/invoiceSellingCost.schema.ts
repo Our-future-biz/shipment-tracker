@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, numeric, uuid, integer, boolean, index, check, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, numeric, uuid, integer, boolean, index, check, jsonb, timestamp } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { SellingVatCode } from "../interfaces/interfaces";
+import type { AgreedAgentCharge, SellingVatCode } from "../interfaces/interfaces";
 
 /**
  * Selling costs of the Costs Breakdown (mockup: table #sellTable).
@@ -86,6 +86,17 @@ export const invoiceSellingCostTable = pgTable(
      * other row. An ordinary selling line afterwards. Told by a deleted row too: sent twice, a booking adds nothing again.
      */
     sourceAgentRef: text("source_agent_ref"),
+    /**
+     * Money we collect from the consignee for the agent (Council Outlay 18, M1): billed on an invoice of its own to the
+     * consignee, owed to the agent as a cost line of the same amount (invoice_cost.collected_selling_id), no revenue of ours.
+     */
+    collect: boolean("collect").notNull().default(false),
+    /** The agent it is collected for (a company of the Customer Database, no FK); null while not known, on a line from before it was kept. */
+    collectFor: uuid("collect_for"),
+    /** What the agent agreed for the line, which it reads beside the line's amount of now (M2); null for any other line, and one from before it was kept. */
+    agentCharge: jsonb("agent_charge").$type<AgreedAgentCharge>(),
+    /** When one of us last gave the line another amount than was agreed; null while nobody did. */
+    agentChangedAt: timestamp("agent_changed_at", { withTimezone: true }),
   },
   (table) => [
     ...defaultTableIndexes("invoice_selling_cost", table),

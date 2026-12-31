@@ -1,0 +1,121 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// What a handling agent charges us (Council Outlay 18, M3): who sends, who answers, and where an accepted one goes.
+const m = vi.hoisted(() => ({
+  charge: { get: vi.fn(), settle: vi.fn(), ask: vi.fn(), list: vi.fn(), notOnJob: vi.fn() },
+  boxCosts: { list: vi.fn(), listOf: vi.fn(), save: vi.fn() },
+  sailings: { get: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn() },
+  portal: { bookingAgent: vi.fn(), found: vi.fn() },
+  record: { add: vi.fn() },
+  shipment: { getById: vi.fn() },
+  push: { deliverShipmentPushes: vi.fn(), oweAgentCost: vi.fn() },
+  cost: vi.fn(),
+}));
+vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("~encore/clients", () => ({ invoicing: { _internalAgentCost: m.cost } }));
+vi.mock("../../db/db", () => ({ db: { transaction: (run: (tx: object) => unknown) => run({}) } }));
+vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana" }));
+vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: m.charge }));
+vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ BoxCostsChangedMeanwhile: class extends Error {}, coLoadingBoxCostRepository: m.boxCosts }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: m.sailings }));
+vi.mock("../../services/coLoadingAgent.service", () => ({ coLoadingAgentService: m.portal }));
+vi.mock("../../services/coLoadingAgentLimit", () => ({ dayStart: () => new Date(0), requireUnderDaily: vi.fn(), withDailyLimit: (_of: object, _by: object, run: () => unknown) => run() }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: m.record }));
+vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: { get: async () => ({ id: "lane", direction: "import" }) } }));
+vi.mock("../../services/coLoadingReadAs", () => ({ readAs: vi.fn() }));
+vi.mock("../../services/shipment.service", () => ({ shipmentService: m.shipment }));
+vi.mock("../../services/shipmentPush.service", () => m.push);
+
+import { coLoadingAgentChargeService as service } from "../../services/coLoadingAgentCharge.service";
+
+const ID = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
+const AT = "2027-01-04T10:00:00.000Z";
+const boss = { userID: "u1", companyID: "c1", role: "manager" };
+const clerk = { ...boss, role: "user" };
+const wang = { userID: "a1", companyID: "c1", role: "agent" };
+const row = (more: object = {}) => ({ id: ID, companyId: "c1", serviceId: "lane", agentCustomerId: "agent", sailingId: "s1", shipmentId: "job", containerNo: 0, code: "cfs_origin", what: "CFS", amount: "60.00", currency: "USD", status: "waiting", updatedAt: new Date(AT), ...more });
+const box = { shipmentId: null, containerNo: 1 };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.charge.get.mockResolvedValue(row());
+  m.charge.settle.mockResolvedValue(true);
+  m.charge.ask.mockResolvedValue("new");
+  m.cost.mockResolvedValue({ outcome: "ok" });
+  m.shipment.getById.mockResolvedValue({ jobNumber: "CZ1", status: "Booked" });
+  m.sailings.get.mockResolvedValue({ id: "s1", serviceId: "lane", containerCount: 1, stage: "open" });
+  m.boxCosts.list.mockResolvedValue([]);
+  m.boxCosts.save.mockImplementation(async (...args: unknown[]) => (args.at(-1) as (tx: object) => Promise<void>)({}));
+  m.portal.bookingAgent.mockResolvedValue("agent");
+  m.portal.found.mockResolvedValue({ row: { id: "s1", vessel: "ANNA", voyage: "1", containerCount: 2 }, service: { id: "lane" } });
+  m.sailings.agentShipmentsOf.mockResolvedValue([{ shipmentId: "job" }]);
+  m.sailings.shipmentsToLink.mockResolvedValue([{ jobNumber: "CZ1", status: "Booked" }]);
+});
+
+describe("the agent charges us", () => {
+  const charge = { code: "cfs_origin", what: "CFS", amount: 60, currency: "USD" };
+  it("for one of its own shipments on the sailing, or for a container the box has", async () => {
+    await service.ask("s1", { shipmentId: "job", containerNo: 0 }, charge, wang);
+    await service.ask("s1", { shipmentId: null, containerNo: 2 }, charge, wang);
+    expect(m.charge.ask.mock.calls.map(([v]) => [v.shipmentId, v.containerNo])).toEqual([["job", 0], [null, 2]]);
+    await expect(service.ask("s1", { shipmentId: "theirs", containerNo: 0 }, charge, wang)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.ask("s1", { shipmentId: null, containerNo: 3 }, charge, wang)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(m.charge.ask).toHaveBeenCalledTimes(2);
+    // Everybody reads the record: no amount in it.
+    expect(JSON.stringify(m.record.add.mock.calls.map(([, r]) => r.text))).not.toMatch(/60/);
+  });
+
+  it("takes back its own only", async () => {
+    await service.withdraw(ID, AT, wang);
+    expect(m.charge.settle).toHaveBeenCalledWith(ID, "c1", AT, { status: "withdrawn" }, { id: "a1", name: "Jana" });
+    m.portal.bookingAgent.mockResolvedValue("another");
+    await expect(service.withdraw(ID, AT, wang)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("our answer", () => {
+  it("is a manager's", async () => {
+    await expect(service.accept(ID, AT, "", clerk)).rejects.toMatchObject({ code: "permission_denied" });
+    await expect(service.refuse(ID, AT, "no", clerk)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(m.charge.settle).not.toHaveBeenCalled();
+  });
+
+  it("puts a shipment's charge among what is owed to Invoicing with its acceptance", async () => {
+    await service.accept(ID, AT, "", boss);
+    expect(m.push.oweAgentCost).toHaveBeenCalledWith({}, { companyId: "c1", shipmentId: "job", userId: "u1", role: "manager" }, ID);
+    expect(m.push.deliverShipmentPushes).toHaveBeenCalledWith("job");
+    const [, said] = m.record.add.mock.calls[0]!;
+    expect([said.text.includes("60.00"), said.agentText.includes("60.00 USD")]).toEqual([false, true]);
+  });
+
+  it("is a refusal only on a job that is invoiced, cancelled or gone, and nothing is accepted that changed meanwhile", async () => {
+    m.cost.mockResolvedValueOnce({ outcome: "billed" });
+    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/has an invoice/);
+    m.shipment.getById.mockResolvedValueOnce({ jobNumber: "CZ1", status: "Cancelled Shipment" });
+    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/cancelled/);
+    m.shipment.getById.mockResolvedValueOnce(null);
+    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/deleted/);
+    await expect(service.accept(ID, new Date(0).toISOString(), "", boss)).rejects.toThrow(/no longer waits/);
+    m.charge.settle.mockResolvedValueOnce(false);
+    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/no longer waits/);
+    expect(m.push.oweAgentCost).not.toHaveBeenCalled();
+  });
+
+  it("puts a container's charge into the origin box cost: added to it or in its place, never across currencies", async () => {
+    m.charge.get.mockResolvedValue(row(box));
+    m.boxCosts.list.mockResolvedValue([{ containerNo: 1, kind: "origin", amount: "40.00", currency: "USD", note: "" }]);
+    await expect(service.accept(ID, AT, "", boss)).rejects.toMatchObject({ code: "invalid_argument" });
+    await service.accept(ID, AT, "add", boss);
+    await service.accept(ID, AT, "replace", boss);
+    expect(m.boxCosts.save.mock.calls.map((c) => c[3][0].amount)).toEqual([100, 60]);
+    m.boxCosts.list.mockResolvedValue([{ containerNo: 1, kind: "origin", amount: "40.00", currency: "EUR", note: "" }]);
+    await expect(service.accept(ID, AT, "add", boss)).rejects.toThrow(/can't be added up/);
+  });
+
+  it("refuses with a reason the agent is told", async () => {
+    await expect(service.refuse(ID, AT, " ", boss)).rejects.toMatchObject({ code: "invalid_argument" });
+    await service.refuse(ID, AT, "Not agreed", boss);
+    expect(m.record.add.mock.calls[0]![1]).toMatchObject({ agentText: expect.stringContaining("Not agreed") });
+  });
+});

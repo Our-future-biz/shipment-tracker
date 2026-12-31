@@ -7,7 +7,7 @@ import type { AgentChange, AgentChangeStart, AgentChangeToDecide, ChangedCargo }
 import { cargoChanged, cargoWrite, changeNoteProblem, changeRefusal, changeWords, chargesChanged, isChangeKind, isChangeSource, type ChangeSource } from "../lib/coLoadingAgentChange";
 import { REFUSED_SHOWN_DAYS, refuseReasonProblem } from "../lib/coLoadingAgentQueue";
 import { sentences } from "../lib/coLoadingAgentRecord";
-import { checkChangedCargo, type BookingKind } from "../lib/coLoadingBooking";
+import { chargeItem, checkChangedCargo, type BookingKind } from "../lib/coLoadingBooking";
 import { canManageServices } from "../lib/coLoadingService";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { userNameOf } from "../lib/userName";
@@ -40,7 +40,7 @@ const cargoItem = (c: ChangedCargo): ChangedCargo => ({
   weightKg: c.weightKg,
   volumeCbm: c.volumeCbm,
   packages: c.packages.map((p) => ({ pieces: p.pieces, packageType: p.packageType, lengthCm: p.lengthCm, widthCm: p.widthCm, heightCm: p.heightCm, notStackable: p.notStackable })),
-  charges: c.charges.map((x) => ({ type: x.type, what: x.what, amount: x.amount, currency: x.currency })),
+  charges: c.charges.map(chargeItem),
 });
 const item = (r: CoLoadingAgentChangeRecord, jobNumber: string): AgentChange => ({
   id: r.id,
@@ -199,7 +199,7 @@ class CoLoadingAgentChangeService {
     const write = cargoWrite({ ...own, cargoDimensions: lines, containers: own.containers ?? [] }, row.was, asked);
     if (write.how === "by_hand") throw APIError.failedPrecondition(`Cargo Details of ${job} has cargo lines our people entered: put the agent's new figures there first (${asked.colli} colli, ${asked.weightKg} kg, ${asked.volumeCbm} cbm), then accept.`);
     if (money) {
-      const { outcome } = await invoicing._internalAgentChargesChange({ shipmentId: own.id, bookingId: row.sourceId, changeId: row.id, was: row.was.charges, charges: asked.charges, check: true });
+      const { outcome } = await invoicing._internalAgentChargesChange({ shipmentId: own.id, bookingId: row.sourceId, changeId: row.id, agentId: row.agentCustomerId, was: row.was.charges, charges: asked.charges, check: true });
       if (outcome === "invoiced") throw APIError.failedPrecondition(`The agent's amounts on ${job} are on an invoice: they can't be changed. Credit the invoice first, or refuse.`);
       if (outcome === "by_hand") {
         money = false;

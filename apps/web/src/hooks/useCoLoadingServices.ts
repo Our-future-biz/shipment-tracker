@@ -904,6 +904,50 @@ export function useDecideAgentChange() {
   return { accept, refuse };
 }
 
+export type AgentMoney = interfaces.AgentMoney;
+export type AgentCostToDecide = interfaces.AgentCostToDecide;
+
+/** The agent's money with us (`agent`: whose, for our own people). */
+export function useAgentMoney(agent?: string) {
+  const query = useQuery({ queryKey: [...LIST_KEY, "agent", agent ?? "own", "money"], queryFn: () => api.shipments.coLoadingAgentMoney({ agent }), staleTime: 0, refetchInterval: PORTAL_REFRESH_MS, refetchOnWindowFocus: true });
+  return { money: query.data ?? null, isLoading: query.isLoading, isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+/** The agent's own charges to us: sent, and taken back while they wait. */
+export function useAgentChargeActions() {
+  const qc = useQueryClient();
+  const onSettled = () => qc.invalidateQueries({ queryKey: LIST_KEY });
+  const ask = useMutation({ mutationFn: (input: Parameters<typeof api.shipments.coLoadingAgentChargeAsk>[0]) => api.shipments.coLoadingAgentChargeAsk(input), onSettled });
+  const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentChargeWithdraw(id, { expected }), onSettled });
+  return { ask, withdraw };
+}
+
+/** What a service's handling agent charges us, and where its agreed amounts are missing, for our people. */
+export function useServiceAgentCharges(serviceId: string) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent-charges", serviceId],
+    queryFn: () => api.shipments.coLoadingAgentChargesWaiting(serviceId),
+    enabled: isUuid(serviceId),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  return { charges: query.data?.charges ?? [], notOnJob: query.data?.notOnJob ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+/** A manager's answer: accepted, it is a cost of the shipment or of the box, so the costs shown elsewhere are read again. */
+export function useDecideAgentCharge() {
+  const qc = useQueryClient();
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
+    void qc.invalidateQueries({ queryKey: ["invoicing"] });
+    return afterShipmentSailingWrite(qc);
+  };
+  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentChargeAccept(id, params), onSettled });
+  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentChargeRefuse(id, params), onSettled });
+  return { accept, refuse };
+}
+
 /** How the parties of a booking that waits stand in sanctions screening, read while it is about to be accepted. */
 export function useRequestScreening(of: { source: AgentChange["source"]; id: string } | null) {
   const query = useQuery({ queryKey: [...LIST_KEY, "request-screening", of?.source, of?.id], queryFn: () => api.shipments.coLoadingAgentRequestScreening(of!.source, of!.id), enabled: of !== null, staleTime: 0 });

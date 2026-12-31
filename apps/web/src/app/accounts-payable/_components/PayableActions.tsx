@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import dayjs from "dayjs";
-import { Alert, DatePicker, Input, Segmented, Tooltip } from "antd";
+import { Alert, Checkbox, DatePicker, Input, Segmented, Tooltip } from "antd";
 import { CheckOutlined, CloseOutlined, DollarOutlined, EditOutlined, LinkOutlined, RollbackOutlined } from "@ant-design/icons";
 import { CurrencyPicker } from "@/components/CurrencyPicker";
 import { SupplierPicker, type SupplierValue } from "@/components/SupplierPicker";
@@ -17,12 +17,14 @@ import { useUsers } from "@/hooks/useUsers";
 import { isDetailsManager } from "@/lib/shipmentEditRule";
 import { BTN, BTN_DANGER, BTN_PRIMARY, HINT, LABEL_TEXT, TEXTAREA } from "@/styles/ui";
 import { badAmounts, changedSince, detailWarnings, detailsChanges, detailsOf, rebased } from "../_lib/detailsForm";
+import type { interfaces } from "@/lib/api/client";
 import { actionsFor, MIN_REASON, paidDayProblem, reasonOk, type ActionState, type PayableInvoice, type Viewer } from "../_lib/payables";
 
 // What can be done to a supplier invoice, in its drawer. Approve, refuse, take back, paid and the supplier link
 // are for managers (D5, D8, D11, D13); the details are anyone's while it waits for approval. Each sends the
 // version the user saw. The server checks everything again and says why when it refuses.
 
+type NotCollected = interfaces.NotCollectedItem;
 type Form = "refuse" | "takeBackApproval" | "markPaid" | "takeBackPayment" | "link" | "details" | null;
 
 function ActionButton({ state, icon, label, onClick, active, danger }: { state: ActionState; icon: ReactNode; label: string; onClick: () => void; active?: boolean; danger?: boolean }) {
@@ -94,11 +96,14 @@ function ReasonForm({ label, explain, saveLabel, danger, saving, onSave, onCance
   );
 }
 
-function PaidForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: PayableInvoice; saving: boolean; onSave: (day: string) => void; onCancel: () => void } & OnTyped) {
+function PaidForm({ invoice, notCollected, saving, onSave, onCancel, onTyped }: { invoice: PayableInvoice; notCollected: readonly NotCollected[]; saving: boolean; onSave: (day: string, uncollected: boolean) => void; onCancel: () => void } & OnTyped) {
   const today = businessToday();
   const [day, setDay] = useState(today);
   useTyped(day !== today, onTyped);
   const problem = paidDayProblem(day, today, invoice);
+  // Money collected for the agent that the consignee has not paid yet: a manager can pay it on all the same (Council Outlay 18, M1).
+  const [anyway, setAnyway] = useState(false);
+  const waits = notCollected.length > 0;
   return (
     <FormBox>
       <div className={HINT}>
@@ -121,8 +126,13 @@ function PaidForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: Pay
         />
         {problem && <span className="text-[12px] text-amber-700 mt-1">{problem}</span>}
       </label>
+      {waits && (
+        <Checkbox checked={anyway} onChange={(e) => setAnyway(e.target.checked)}>
+          The consignee has not paid us yet: mark it paid all the same
+        </Checkbox>
+      )}
       <div className="flex gap-2">
-        <button type="button" disabled={saving || !!problem} onClick={() => onSave(day)} className={BTN_PRIMARY}>
+        <button type="button" disabled={saving || !!problem || (waits && !anyway)} onClick={() => onSave(day, waits)} className={BTN_PRIMARY}>
           Mark paid on {formatDate(day)}
         </button>
         <button type="button" onClick={onCancel} className={BTN}>
@@ -268,6 +278,8 @@ function DetailsForm({ invoice, saving, onSave, onCancel, onTyped }: { invoice: 
 
 interface PayableActionsProps {
   invoice: PayableInvoice;
+  /** What it bills of money collected for the agent that the consignee has not paid yet. */
+  notCollected: readonly NotCollected[];
   canDecide: boolean;
   /** Whether a form holds something typed: the drawer asks before it is closed */
   onTyped: (typed: boolean) => void;
@@ -275,7 +287,7 @@ interface PayableActionsProps {
   onMoved: (invoiceId: string) => void;
 }
 
-export function PayableActions({ invoice, canDecide, onTyped, onMoved }: PayableActionsProps) {
+export function PayableActions({ invoice, notCollected, canDecide, onTyped, onMoved }: PayableActionsProps) {
   const toast = useToast();
   const actions = useSupplierInvoiceActions();
   // Who is looking, and whether another manager could approve what they entered (four eyes, D8).
@@ -408,8 +420,9 @@ export function PayableActions({ invoice, canDecide, onTyped, onMoved }: Payable
       {form === "markPaid" && (
         <PaidForm
           invoice={invoice}
+          notCollected={notCollected}
           saving={actions.pending}
-          onSave={(paidOn) => void run(() => actions.markPaid.mutateAsync({ invoice, paidOn }), `${number} marked paid on ${formatDate(paidOn)}`)}
+          onSave={(paidOn, uncollected) => void run(() => actions.markPaid.mutateAsync({ invoice, paidOn, uncollected }), `${number} marked paid on ${formatDate(paidOn)}`)}
           onCancel={() => setForm(null)}
           onTyped={noteTyped}
         />

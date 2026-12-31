@@ -13,6 +13,7 @@ const repo = vi.hoisted(() => ({
   invoicedSellingRowIds: vi.fn(),
   shipmentIdsWithInvoices: vi.fn(),
   billedShipmentIds: vi.fn(),
+  openInvoiceShipmentIds: vi.fn(),
   creditNotesOf: vi.fn(),
   linesOf: vi.fn(),
   getInTx: vi.fn(),
@@ -525,6 +526,32 @@ describe("ČNB rates", () => {
   });
 });
 
+describe("what is collected for a handling agent (Council Outlay 18, M1)", () => {
+  const AGENT = "agent-1";
+  const collect = sellRow({ id: "c1", category: "other", description: "Collect for agent: Pick-up", amount: "80.00", currency: "CZK", collect: true, collectFor: AGENT });
+  beforeEach(() => clients.shipmentGet.mockResolvedValue({ shipment: { ...shipment, consigneeId: "consignee-1" } }));
+
+  it("is left out of the job's invoice, and billed on one of its own to the consignee, in words meant for it", async () => {
+    selling.listByShipmentId.mockResolvedValue([sellRow({}), collect]);
+    expect((await invoiceDocumentService.preview(SHIPMENT, COMPANY, {})).lines).toHaveLength(1);
+    const p = await invoiceDocumentService.preview(SHIPMENT, COMPANY, { collect: true });
+    expect(p.problems).toEqual([]);
+    expect(clients.customerGet).toHaveBeenLastCalledWith({ id: "consignee-1" });
+    expect(p.lines).toHaveLength(1);
+    expect(JSON.stringify(p.lines)).toContain("Pick-up");
+    expect(JSON.stringify(p.lines)).not.toContain("Collect for agent");
+    expect(p.warnings.join()).toContain("confirm its VAT");
+  });
+
+  it("is never billed to the agent, and is named when nothing else is left", async () => {
+    selling.listByShipmentId.mockResolvedValue([collect]);
+    expect((await invoiceDocumentService.preview(SHIPMENT, COMPANY, { collect: true, customerId: AGENT })).problems.join()).toContain("not to the agent");
+    expect((await invoiceDocumentService.preview(SHIPMENT, COMPANY, {})).problems.join()).toContain("Only money collected for the agent is left");
+    selling.listByShipmentId.mockResolvedValue([sellRow({})]);
+    expect((await invoiceDocumentService.preview(SHIPMENT, COMPANY, { collect: true })).problems.join()).toContain("No collectable is left");
+  });
+});
+
 describe("issue", () => {
   it("issues INV + job year + job number, snapshots the parties and posts to the customer", async () => {
     const inv = await invoiceDocumentService.issue(SHIPMENT, COMPANY, USER, { idempotencyKey: "k1" });
@@ -922,9 +949,9 @@ describe("shipmentsWithOpenInvoices", () => {
   const B = "00000000-0000-0000-0000-0000000000b1";
 
   it("answers, for several jobs at once, those with an issued, not credited invoice in the caller's company", async () => {
-    repo.billedShipmentIds.mockResolvedValue(new Set([B]));
+    repo.openInvoiceShipmentIds.mockResolvedValue(new Set([B]));
     await expect(invoiceDocumentService.shipmentsWithOpenInvoices([A, B, "not-an-id"], COMPANY)).resolves.toEqual([B]);
-    expect(repo.billedShipmentIds).toHaveBeenCalledWith([A, B], COMPANY);
+    expect(repo.openInvoiceShipmentIds).toHaveBeenCalledWith([A, B], COMPANY);
   });
 });
 
