@@ -6,6 +6,7 @@ import { DeleteOutlined, UploadOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useAgentFileActions, type AgentFileKind } from "@/hooks/useAgentFiles";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { apiErrorMessage } from "@/lib/api";
 import { fileToBase64, formatFileSize } from "@/lib/files";
 import { useMessages } from "@/lib/toast";
@@ -33,6 +34,7 @@ const EMPTY = { of: undefined as string | undefined, kind: undefined as AgentFil
 export function AgentFileModal({ open, onClose, places }: AgentFileModalProps) {
   const { send, refresh } = useAgentFileActions();
   const message = useMessages();
+  const size = useNarrowWindow() ? "large" : "small";
   const input = useRef<HTMLInputElement>(null);
   const [form, setForm] = useState(EMPTY);
   const [files, setFiles] = useState<File[]>([]);
@@ -153,7 +155,7 @@ export function AgentFileModal({ open, onClose, places }: AgentFileModalProps) {
                 <li key={`${f.name}-${f.lastModified}-${i}`} className="flex items-center gap-2 border-b border-slate-100 px-3 py-1.5 last:border-b-0">
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{f.name}</span>
                   <span className="whitespace-nowrap text-[12px] text-slate-500">{formatFileSize(f.size)}</span>
-                  <Button type="text" size="small" icon={<DeleteOutlined />} aria-label={`Take off ${f.name}`} disabled={busy} onClick={() => setFiles((now) => now.filter((_, n) => n !== i))} />
+                  <Button type="text" size={size} icon={<DeleteOutlined />} aria-label={`Take off ${f.name}`} disabled={busy} onClick={() => setFiles((now) => now.filter((_, n) => n !== i))} />
                 </li>
               ))}
             </ul>

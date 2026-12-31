@@ -4,6 +4,7 @@ import { Button } from "antd";
 import { FilePdfOutlined } from "@ant-design/icons";
 import { SectionCard } from "@/components/SectionCard";
 import type { AgentArrival, AgentBox, AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { businessToday, formatDayWords } from "@/lib/date";
 import { NO_FONT_WORDS } from "@/lib/loadListPdf";
 import { useMessages } from "@/lib/toast";
@@ -18,6 +19,7 @@ import { BoxFact } from "./BoxFact";
 // manifest to download (B4).
 export function ArrivalCard({ sailing, box, arrival }: { sailing: AgentSailing; box: AgentBox; arrival: AgentArrival }) {
   const message = useMessages();
+  const size = useNarrowWindow() ? "large" : "small";
   const download = async () => {
     const name = sailingTitle(sailing);
     try {
@@ -31,7 +33,7 @@ export function ArrivalCard({ sailing, box, arrival }: { sailing: AgentSailing; 
     <SectionCard
       title="Arrival details"
       extra={
-        <Button size="small" icon={<FilePdfOutlined />} onClick={() => void download()}>
+        <Button size={size} icon={<FilePdfOutlined />} onClick={() => void download()}>
           Manifest PDF
         </Button>
       }

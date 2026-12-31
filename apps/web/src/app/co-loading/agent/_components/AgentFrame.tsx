@@ -20,7 +20,7 @@ export function AgentFrame({ back, children }: { back?: ReactNode; children: Rea
   const narrow = useNarrowWindow();
   return (
     <ConfigProvider componentSize={narrow ? "large" : undefined} theme={narrow ? TOUCH : undefined}>
-    <div className="mx-auto max-w-[1400px] p-6 max-md:p-3">
+    <div className="mx-auto max-w-[1400px] p-6 max-md:p-3 max-md:has-[[data-phone-bar]]:pb-60">
       {back}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>

@@ -187,7 +187,7 @@ function BoxShipments({ box, isAgent, title, arrival, bar }: { box: AgentBox; is
       extra={
         <>
           {totals.shipments > 0 && <CountChip count={totals.shipments} />}
-          <Button size="small" icon={<DownloadOutlined />} disabled={own.length + box.bookings.length + others.length === 0} onClick={() => downloadCsv(fileName("box", title, businessToday()), boxCsv(box, arrival))}>
+          <Button size={narrow ? "large" : "small"} icon={<DownloadOutlined />} disabled={own.length + box.bookings.length + others.length === 0} onClick={() => downloadCsv(fileName("box", title, businessToday()), boxCsv(box, arrival))}>
             CSV
           </Button>
         </>
@@ -353,6 +353,7 @@ export function AgentSailingPage() {
   };
   const [asking, setAsking] = useState<ChangeOf | null>(null);
   const [charging, setCharging] = useState(false);
+  const size = useNarrowWindow() ? "large" : "small";
   const { money } = useAgentMoney(agent);
   const charges = (money?.charges ?? []).filter((c) => c.sailing.id === sailingId);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -403,7 +404,7 @@ export function AgentSailingPage() {
         note={
           isAgent && (
             <>
-              <Button size="small" icon={<PlusOutlined />} onClick={() => setCharging(true)}>
+              <Button size={size} icon={<PlusOutlined />} onClick={() => setCharging(true)}>
                 Charge us
               </Button>
               <span className={HINT}>What this box or a shipment in it costs us with you.</span>

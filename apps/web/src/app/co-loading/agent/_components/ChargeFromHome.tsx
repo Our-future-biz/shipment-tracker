@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, Select } from "antd";
 import { PlusOutlined } from "@ant-design/icons";
 import { useAgentSailing, useAgentSailings } from "@/hooks/useCoLoadingServices";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { formatDayWords } from "@/lib/date";
 import { HINT } from "@/styles/ui";
 import { agentRunsBoxes } from "../../_lib/agentQueue";
@@ -15,6 +16,7 @@ import { Field } from "./CargoFields";
 export function ChargeFromHome({ service }: { service: { id: string; direction: string } }) {
   const { sailings } = useAgentSailings();
   const [open, setOpen] = useState(false);
+  const size = useNarrowWindow() ? "large" : "small";
   const [picked, setPicked] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (open) setPicked(undefined);
@@ -25,7 +27,7 @@ export function ChargeFromHome({ service }: { service: { id: string; direction: 
   const word = agentRunsBoxes(service) ? "Box" : "Sailing";
   return (
     <>
-      <Button size="small" icon={<PlusOutlined />} onClick={() => setOpen(true)}>
+      <Button size={size} icon={<PlusOutlined />} onClick={() => setOpen(true)}>
         Charge us
       </Button>
       <span className={HINT}>What a shipment or a box costs us with you.</span>

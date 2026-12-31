@@ -63,7 +63,7 @@ export function AgentChargeModal({ open, onClose, sailing, own, pick }: AgentCha
   ];
 
   const send = async () => {
-    if (!sailing) return setProblem("Pick the sailing first.");
+    if (!sailing) return setProblem("Pick first which box or sailing it is for.");
     if (!form.of) return setProblem("Pick what the charge is for.");
     const wrong = pickedProblem(form);
     if (wrong) return setProblem(wrong);
@@ -96,7 +96,7 @@ export function AgentChargeModal({ open, onClose, sailing, own, pick }: AgentCha
       <div className="flex flex-col gap-3">
         {pick}
         <Field id="agent-charge-of" label="For">
-          <Select id="agent-charge-of" showSearch optionFilterProp="label" placeholder={sailing ? "A shipment or the box" : "First pick the sailing"} disabled={!sailing} value={form.of} onChange={(of) => edit({ of })} options={options} />
+          <Select id="agent-charge-of" showSearch optionFilterProp="label" placeholder={sailing ? "A shipment or the box" : "First pick it above"} disabled={!sailing} value={form.of} onChange={(of) => edit({ of })} options={options} />
         </Field>
         <Field id="agent-charge-code" label="Charge">
           <Select id="agent-charge-code" showSearch optionFilterProp="label" placeholder="Pick a charge" value={form.code || undefined} onChange={(code: string) => edit({ code })} options={agentChargeOptions(form.code)} />

@@ -562,6 +562,9 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     expect(source("QueueTable.tsx")).toMatch(/shipments\.slice\(0, cards\)/);
     expect(agent("AgentFrame.tsx")).toMatch(/<ConfigProvider componentSize=\{narrow \? "large" : undefined\}/);
     expect(agent("AgentSailingPage.tsx")).toMatch(/<AgentWords \/>/);
+    // The bar at the bottom covers nothing: the end of the page can be scrolled above it.
+    expect(source("PhoneCards.tsx")).toMatch(/<div data-phone-bar className="fixed/);
+    expect(agent("AgentFrame.tsx")).toMatch(/has-\[\[data-phone-bar\]\]:pb-/);
     expect(agent("AgentMoneyCard.tsx")).toMatch(/note=\{isAgent && <ChargeFromHome /);
   });
 });

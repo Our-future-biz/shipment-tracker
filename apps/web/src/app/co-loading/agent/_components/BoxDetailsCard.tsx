@@ -5,6 +5,7 @@ import { Button } from "antd";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { SectionCard } from "@/components/SectionCard";
 import type { AgentBoxCorrection, AgentBoxDetailsShown, AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { formatDayWords } from "@/lib/date";
 import { HINT, REF } from "@/styles/ui";
 import { BoxCorrections } from "../../_components/BoxCorrections";
@@ -25,6 +26,7 @@ interface BoxDetailsCardProps {
 // What the agent gave of the box it fills, and once the box has left its corrections.
 export function BoxDetailsCard({ sailing, shown, corrections, time, onEdit }: BoxDetailsCardProps) {
   const [correcting, setCorrecting] = useState(false);
+  const size = useNarrowWindow() ? "large" : "small";
   const left = stageHasLeft(sailing);
   const { details, lacking } = shown;
   return (
@@ -34,11 +36,11 @@ export function BoxDetailsCard({ sailing, shown, corrections, time, onEdit }: Bo
       extra={
         onEdit &&
         (left ? (
-          <Button size="small" onClick={() => setCorrecting(true)}>
+          <Button size={size} onClick={() => setCorrecting(true)}>
             Send a correction
           </Button>
         ) : (
-          <Button size="small" onClick={onEdit}>
+          <Button size={size} onClick={onEdit}>
             {details ? "Change" : "Give the details"}
           </Button>
         ))

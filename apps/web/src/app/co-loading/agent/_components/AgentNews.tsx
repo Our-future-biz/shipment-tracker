@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Button, Switch } from "antd";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useAgentNews } from "@/hooks/useCoLoadingServices";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
@@ -14,6 +15,7 @@ import { agentSailingHref } from "../../_lib/agentPortal";
 export function AgentNews({ agent }: { agent?: string }) {
   const { news, mail, isError, seen, setMail } = useAgentNews(agent);
   const message = useMessages();
+  const size = useNarrowWindow() ? "large" : "small";
   const turnMail = async (on: boolean) => {
     try {
       await setMail.mutateAsync(on);
@@ -46,7 +48,7 @@ export function AgentNews({ agent }: { agent?: string }) {
         <span className="flex items-center gap-2">
           <CountChip count={news.length} />
           {!agent && (
-            <Button size="small" loading={seen.isPending} onClick={() => void read()}>
+            <Button size={size} loading={seen.isPending} onClick={() => void read()}>
               Mark all as read
             </Button>
           )}

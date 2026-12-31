@@ -44,19 +44,24 @@ export function AnswerSeveralModal<T extends ToAnswer>({ items, title, subtitle,
   const [results, setResults] = useState<Record<string, Result>>({});
   const [running, setRunning] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Once it was tried: what is missing is said until it is filled in.
+  const [tried, setTried] = useState(false);
   useEffect(() => {
     setResults({});
     setProblem(null);
+    setTried(false);
   }, [items]);
+  const missing = check?.() ?? null;
+  const shownProblem = problem ?? (tried ? missing : null);
   const list = items ?? [];
   const said = Object.values(results);
   const done = said.length > 0 && !running;
   const failed = said.filter((r) => "problem" in r).length;
 
   const run = async () => {
-    const wrong = check?.() ?? null;
-    setProblem(wrong);
-    if (wrong) return;
+    setProblem(null);
+    setTried(true);
+    if (missing) return;
     setRunning(true);
     const problems: string[] = [];
     for (const item of list) {
@@ -130,9 +135,9 @@ export function AnswerSeveralModal<T extends ToAnswer>({ items, title, subtitle,
         ) : (
           children
         )}
-        {problem && (
+        {shownProblem && (
           <p className="m-0 text-red-600" role="alert">
-            {problem}
+            {shownProblem}
           </p>
         )}
       </div>

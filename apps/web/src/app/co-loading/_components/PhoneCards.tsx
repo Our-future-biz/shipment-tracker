@@ -37,17 +37,14 @@ export function PhoneCard({ tick, title, marks, lines = [], actions, picked, dim
   );
 }
 
-/** What is done with the ticked rows, always in reach of the thumb: fixed at the bottom of the screen, with room under the page for it. */
+/** What is done with the ticked rows, always in reach of the thumb: fixed at the bottom of the screen. The page leaves room for it at its end (AgentFrame, by `data-phone-bar`). */
 export function PhoneBar({ words, children }: { words: string; children: ReactNode }) {
   return (
-    <>
-      <div className="h-32" aria-hidden />
-      <div className="fixed inset-x-0 bottom-0 z-30 flex flex-col gap-2 border-t border-slate-200 bg-white px-4 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] shadow-lg">
-        <span className={HINT} role="status">
-          {words}
-        </span>
-        <div className="flex flex-wrap gap-2 [&>*]:flex-1">{children}</div>
-      </div>
-    </>
+    <div data-phone-bar className="fixed inset-x-0 bottom-0 z-30 flex flex-col gap-2 border-t border-slate-200 bg-white px-4 pt-2.5 pb-[max(12px,env(safe-area-inset-bottom))] shadow-lg">
+      <span className={HINT} role="status">
+        {words}
+      </span>
+      <div className="flex flex-wrap gap-2 [&>*]:flex-1">{children}</div>
+    </div>
   );
 }
