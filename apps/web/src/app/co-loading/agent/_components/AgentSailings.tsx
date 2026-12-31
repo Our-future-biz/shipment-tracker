@@ -108,7 +108,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
       <table className="w-full border-collapse">
         <thead>
           <tr>
-            <th className={`${TH} !pl-4`}>Sailing</th>
+            <th className={`${TH} !pl-4`}>{sailings.some(agentRunsBoxes) ? "Box" : "Sailing"}</th>
             <th className={TH}>Route</th>
             {!left && <th className={TH}>Cut-off</th>}
             <th className={TH}>Departure</th>
@@ -174,6 +174,7 @@ export function AgentSailings({ agent, service, closing }: AgentSailingsProps) {
   const [all, setAll] = useState({ coming: false, left: false });
   if (!sailings) return <LoadFailed what="the sailings" error={isError ? apiErrorMessage(error) : ""} onRetry={() => void refetch()} />;
   const today = businessToday();
+  const boxes = agentRunsBoxes(service);
   const coming = sailings.coming.filter((s) => s.serviceId === service.id);
   const left = sailings.onTheWater.filter((s) => s.serviceId === service.id);
   const soon = sailingsSoon(coming, today);
@@ -183,11 +184,11 @@ export function AgentSailings({ agent, service, closing }: AgentSailingsProps) {
   const more = { coming: notAllWords(sailings.coming.length, sailings.totals?.coming ?? 0, "sailings to come of all your services"), left: notAllWords(sailings.onTheWater.length, sailings.totals?.onTheWater ?? 0, "sailings that left of all your services") };
   return (
     <div className="flex flex-col gap-4">
-      <SectionCard title={closing ? "Closing within 7 days" : "Sailings to come"} bodyClassName="p-0" extra={shown.length > 0 ? <CountChip count={shown.length} /> : undefined}>
+      <SectionCard title={closing ? "Closing within 7 days" : `${boxes ? "Boxes" : "Sailings"} to come`} bodyClassName="p-0" extra={shown.length > 0 ? <CountChip count={shown.length} /> : undefined}>
         {shown.length > 0 ? (
           <SailingsTable sailings={shown} agent={agent} />
         ) : (
-          <p className={`${EMPTY_STATE} m-0 px-4`}>{closing ? "None closes within 7 days." : coming.length > 0 ? `No sailing in the next ${AHEAD_DAYS / 7} weeks.` : noSailingsWords(service, !agent)}</p>
+          <p className={`${EMPTY_STATE} m-0 px-4`}>{closing ? "None closes within 7 days." : coming.length > 0 ? `No ${boxes ? "box" : "sailing"} in the next ${AHEAD_DAYS / 7} weeks.` : noSailingsWords(service, !agent)}</p>
         )}
         {!closing && (coming.length > soon.length || more.coming) && (
           <div className="flex flex-wrap items-center gap-3 px-4 py-3">

@@ -27,7 +27,7 @@ export function AgentNews({ agent }: { agent?: string }) {
   const mailChoice = mail && (
     <label className="flex items-center gap-2 text-[13px] text-slate-700">
       <Switch size="small" checked={mail.on} loading={setMail.isPending} onChange={(on) => void turnMail(on)} />
-      E-mail me the news: a refusal or an approved box at once, the rest once a working day
+      E-mail me the news: a refusal or an accepted box at once, the rest once a working day
     </label>
   );
   if (news.length === 0) return mailChoice || null;

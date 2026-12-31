@@ -23,7 +23,8 @@ interface PhoneCardProps {
 export function PhoneCard({ tick, title, marks, lines = [], actions, picked, dim }: PhoneCardProps) {
   return (
     <li className={`flex gap-3 border-b border-slate-100 px-4 py-3 text-[14px] ${picked ? "bg-indigo-50/60" : ""} ${dim ? "text-slate-400" : "text-slate-700"}`}>
-      {tick && <div className="shrink-0 pt-0.5">{tick}</div>}
+      {/* The tick answers a touch around it too. */}
+      {tick && <div className="shrink-0 [&_label]:-m-2 [&_label]:p-2">{tick}</div>}
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 text-[15px] font-semibold [overflow-wrap:anywhere]">{title}</span>

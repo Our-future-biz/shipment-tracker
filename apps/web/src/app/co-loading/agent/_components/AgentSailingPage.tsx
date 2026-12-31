@@ -46,6 +46,7 @@ import { BoxDetailsCard } from "./BoxDetailsCard";
 import { BoxDetailsModal } from "./BoxDetailsModal";
 import { BoxFact } from "./BoxFact";
 import { BookingRows } from "./BookingRows";
+import { AgentWords } from "./AgentWords";
 
 function SailingFacts({ sailing }: { sailing: AgentSailing }) {
   return (
@@ -78,12 +79,12 @@ function Bookings({ bookings, open, actions }: { bookings: AgentBooking[]; open:
   const size = useNarrowWindow() ? "large" : "small";
   return (
     <BookingRows
-      title="Bookings waiting to be accepted"
+      title="Bookings waiting for our answer"
       rows={bookings}
-      statusTitle="Status"
+      statusTitle="Our answer"
       status={(b) => (
         <>
-          <Pill tone="amber">Waiting</Pill>
+          <Pill tone="amber">Waiting for our answer</Pill>
           {b.notCounted && <Pill tone="slate">{b.notCounted}: not counted</Pill>}
           {b.dangerous && (
             <Pill tone="amber">
@@ -118,7 +119,7 @@ function Answers({ answered, onAsk }: { answered: AgentAnsweredBooking[]; onAsk?
     <BookingRows
       title="Answered bookings"
       rows={answered}
-      statusTitle="Answer"
+      statusTitle="Our answer"
       status={(b) => (
         <>
           <Pill tone={b.status === "refused" ? "red" : "green"}>{b.status === "refused" ? "Refused" : "Accepted"}</Pill>
@@ -199,7 +200,7 @@ function BoxShipments({ box, isAgent, title, arrival, bar }: { box: AgentBox; is
         <PhoneCards>
           {own.map((s, i) => (
             <PhoneCard
-              key={s.id || i}
+              key={s.id || `own-${i}`}
               dim={!isAboard({ counted: !s.cancelled, loadState: s.loadState })}
               picked={!!bar?.ticked.includes(s.id)}
               tick={bar && tickOf(s)}
@@ -250,7 +251,7 @@ function BoxShipments({ box, isAgent, title, arrival, bar }: { box: AgentBox; is
             <tbody>
               {own.map((s, i) => (
                 // Its cells are grey when it is cancelled or Short-shipped, as on Box utilization.
-                <tr key={s.jobNumber || i} className={isAboard({ counted: !s.cancelled, loadState: s.loadState }) ? "" : "[&>td]:!text-slate-400"}>
+                <tr key={s.id || `own-${i}`} className={isAboard({ counted: !s.cancelled, loadState: s.loadState }) ? "" : "[&>td]:!text-slate-400"}>
                   {bar && (
                     <td className={`${TD} !pl-4`}>
                       {tickOf(s)}
@@ -427,10 +428,11 @@ export function AgentSailingPage() {
         belongs={(f) => isOfSailing(f, of.sailing.id, box.own.map((s) => s.id))}
       />
       <AgentRecordCard lines={of.record ?? []} toAgent time={time} />
+      <AgentWords />
     </>
   );
   return (
-    <AgentFrame back={<BackLink href={agentHomeHref(agent, data?.sailing.serviceId)} className="mb-2">Sailings</BackLink>}>
+    <AgentFrame back={<BackLink href={agentHomeHref(agent, data?.sailing.serviceId)} className="mb-2">All shipments and sailings</BackLink>}>
       {data && box ? (
         <div className="flex flex-col gap-4">
           {refreshFailed && <RefreshFailed boxed what="sailing" onRetry={refetch} />}
@@ -464,7 +466,7 @@ export function AgentSailingPage() {
                 loading={withdraw.isPending}
                 danger
                 title="Withdraw this booking?"
-                description="It leaves the box and is no longer offered to be accepted. You can book the cargo again while the sailing is open."
+                description="It leaves the box and is no longer offered to us. You can book the cargo again while the sailing is open."
                 confirmLabel="Withdraw"
               />
             </>

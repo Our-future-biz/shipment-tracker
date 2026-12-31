@@ -159,6 +159,9 @@ export const fileName = (...parts: string[]): string => `${parts.join("-").repla
 
 /** The words of the portal, for an agent who meets them the first time. */
 export const PORTAL_WORDS: readonly (readonly [string, string])[] = [
+  ["Sailing", "One departure of a ship, with the box we send on it."],
+  ["Box", "The container of a sailing: one, or several of the same kind."],
+  ["HUB", "The warehouse where the box is packed or unpacked."],
   ["Cut-off", "The last day cargo is taken for a sailing. After it you can still ask, but it may not be accepted."],
   ["Nominated", "Cargo of our customer, sent through you."],
   ["Routed", "Your own cargo, paid by you."],
@@ -166,6 +169,12 @@ export const PORTAL_WORDS: readonly (readonly [string, string])[] = [
   ["Colli", "The number of pieces."],
   ["HBL", "House bill of lading."],
   ["W/M", "Weight or measure: the greater of the tonnes and the cubic metres."],
+  ["Box utilization", "How full the box is planned to be, by volume and by weight. The fuller of the two decides."],
   ["Room left", "What still fits up to the limit we plan the box to, not up to its walls."],
+  ["On hold", "Cargo that has to wait before it goes in a box, with the reason you gave."],
+  ["Booked", "It has a place in the box and is not marked further yet."],
+  ["In hub", "It has come to the warehouse where the box is packed."],
+  ["Loaded", "It is in the box."],
   ["Short-shipped", "Cargo that was meant for the box and was left behind."],
+  ["VGM", "The weight of the container with its cargo, as the ship needs it."],
 ];

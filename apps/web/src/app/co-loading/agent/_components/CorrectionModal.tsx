@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 import { Button, Input, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useAgentQueueActions, type AgentBoxCorrection } from "@/hooks/useCoLoadingServices";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { CORRECTION_MAX, CORRECTION_OPTIONS } from "../../_lib/agentBoxDetails";
+import { FormFooter } from "./FormFooter";
 
 // What is different on a box that has left (Council Outlay 18, B8): we are told at once and answer it on the sailing.
 export function CorrectionModal({ open, onClose, sailingId, sailingName }: { open: boolean; onClose: () => void; sailingId: string; sailingName: string }) {
@@ -22,6 +24,7 @@ export function CorrectionModal({ open, onClose, sailingId, sailingName }: { ope
     setText("");
     setProblem(null);
   }, [open]);
+  const ask = useAskToDiscard({ saving: correct.isPending, unsaved: !!text.trim(), onClose });
   const send = async () => {
     try {
       await correct.mutateAsync({ sailingId, kind: kind!, text: text.trim() });
@@ -34,19 +37,16 @@ export function CorrectionModal({ open, onClose, sailingId, sailingName }: { ope
   return (
     <AppModal
       open={open}
-      onClose={onClose}
+      onClose={ask.close}
       closable={!correct.isPending}
       title="Send a correction"
       subtitle={sailingName}
       footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={correct.isPending}>
-            Cancel
-          </Button>
+        <FormFooter ask={ask} busy={correct.isPending}>
           <Button type="primary" loading={correct.isPending} disabled={!kind || !text.trim()} onClick={() => void send()}>
             Send
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       <div className="flex flex-col gap-3">
@@ -69,6 +69,7 @@ export function CorrectionModal({ open, onClose, sailingId, sailingName }: { ope
             onChange={(e) => {
               setText(e.target.value);
               setProblem(null);
+              ask.stay();
             }}
           />
         </div>

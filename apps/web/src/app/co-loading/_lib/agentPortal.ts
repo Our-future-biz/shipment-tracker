@@ -62,8 +62,8 @@ export const noAgentSailings = (services: number, agent: boolean): string =>
     : "No sailing is still to come.";
 
 /** One service's list of sailings to come is empty: what to do then. */
-export const noSailingsWords = (s: { direction: string }, agent: boolean): string => `No sailing of this service is planned yet.${agent ? (agentRunsBoxes(s) ? " Press Propose a box above to suggest one, or ask your contact here." : " Ask your contact here when the next one is planned: it is shown here as soon as we enter it.") : ""}`;
+export const noSailingsWords = (s: { direction: string }, agent: boolean): string => `No ${agentRunsBoxes(s) ? "box" : "sailing"} of this service is planned yet.${agent ? (agentRunsBoxes(s) ? " Press Propose a box above to suggest one, or ask your contact here." : " Ask your contact here when the next one is planned: it is shown here as soon as we enter it.") : ""}`;
 
 /** What to do on the home, in one line. */
 export const homeHelp = (s: { direction: string }): string =>
-  agentRunsBoxes(s) ? "Mark cargo received when it comes to your warehouse, then put it in a box. Cargo that is not in your list yet: Book new cargo." : "Press Book cargo on a sailing. The cargo holds its room in the box at once and waits for our answer.";
+  agentRunsBoxes(s) ? "Mark cargo received when it comes to your warehouse, then put it in a box. Cargo that is not in your list yet: Book cargo." : "Press Book cargo on a sailing. The cargo holds its room in the box at once and waits for our answer.";

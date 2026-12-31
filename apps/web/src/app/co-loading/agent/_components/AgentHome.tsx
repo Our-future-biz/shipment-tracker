@@ -110,7 +110,7 @@ export function AgentHome({ agent }: { agent?: string }) {
       {shows("waiting", "refused") && <AgentChanges changes={changes} isAgent={isAgent} />}
       {shows("waiting", "refused") && sailings && <AgentBookings bookings={bookingsShown} more={!!sailings.moreBookings} agent={agent} onSailings={fills} empty={noBookings} onAsk={isAgent ? setAsking : undefined} />}
       {shows("closing") && <AgentSailings key={`sailings-${service.id}`} agent={agent} service={service} closing={view === "closing"} />}
-      {view === null && <AgentMoneyCard agent={agent} serviceId={service.id} search={search} />}
+      {view === null && <AgentMoneyCard agent={agent} service={service} search={search} />}
       {view === null && (
         <AgentFilesCard
           agent={agent}

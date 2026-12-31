@@ -11,7 +11,7 @@ interface NewPasswordFieldsProps {
   again: string;
   onPassword: (value: string) => void;
   onAgain: (value: string) => void;
-  /** What is still wrong (lib/password): said once both are typed. */
+  /** What is still wrong (lib/password), so why it cannot be saved: in red once both are typed. */
   problem: string | null;
 }
 
@@ -33,9 +33,9 @@ export function NewPasswordFields({ email, password, again, onPassword, onAgain,
         </label>
         <Input.Password id="new-password-again" className="mt-1" autoComplete="new-password" value={again} onChange={(e) => onAgain(e.target.value)} />
       </div>
-      {problem && password && again && (
-        <p className="m-0 text-[13px] text-red-600" role="status">
-          {problem}
+      {problem && (
+        <p className={password && again ? "m-0 text-[13px] text-red-600" : `${HINT} m-0`} role="status">
+          {password && again ? problem : "Type the new password in both fields to save it."}
         </p>
       )}
     </>

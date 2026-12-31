@@ -31,7 +31,7 @@ import { PickBoxModal } from "./PickBoxModal";
 import { ProposeBoxModal } from "./ProposeBoxModal";
 import { ReceivedModal } from "./ReceivedModal";
 
-const ASKED = { asked: { tone: "amber", text: "Waiting for us" }, confirmed: { tone: "green", text: "Confirmed" }, refused: { tone: "red", text: "Refused" } } as const;
+const ASKED = { asked: { tone: "amber", text: "Waiting for our answer" }, confirmed: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
 
 function Asked({ asked, cancelled, actions }: { asked: AgentAskedCargo[]; /** The confirmed ones whose cancellation we accepted. */ cancelled: ReadonlySet<string>; actions?: { change: (a: AgentAskedCargo) => void; withdraw: (a: AgentAskedCargo) => void; ask?: (of: ChangeOf) => void } }) {
   const size = useNarrowWindow() ? "large" : "small";
@@ -58,7 +58,7 @@ function Asked({ asked, cancelled, actions }: { asked: AgentAskedCargo[]; /** Th
           </Button>
         ) : null
       }
-      footer={<p className={`${HINT} m-0 px-4 py-3`}>What we answered stays here for 30 days. A confirmed one is among the shipments, with our job number.</p>}
+      footer={<p className={`${HINT} m-0 px-4 py-3`}>What we answered stays here for 30 days. An accepted one is among the shipments, with our job number.</p>}
     />
   );
 }
@@ -77,7 +77,7 @@ function Proposals({ proposals, withdraw }: { proposals: AgentBoxProposal[]; wit
               {p.cutoffDate && ` · cut-off ${formatDayWords(p.cutoffDate)}`}
               {p.departureDate && ` · departure ${formatDayWords(p.departureDate)}`}
             </span>
-            <Pill tone={p.status === "refused" ? "red" : "amber"}>{p.status === "refused" ? "Refused" : "Waiting for us"}</Pill>
+            <Pill tone={p.status === "refused" ? "red" : "amber"}>{p.status === "refused" ? "Refused" : "Waiting for our answer"}</Pill>
             {p.reason && <span className="[overflow-wrap:anywhere]">{p.reason}</span>}
             {withdraw && p.status === "waiting" && (
               <Button size={size} danger className="ml-auto" onClick={() => withdraw(p)}>
@@ -161,13 +161,21 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
     }
     setLeaving(null);
   };
-  const tickWords = [chosen.length > 0 && `${shipmentsWords(chosen.length)} ticked.`, ticksFull(chosen.length) && TICKS_FULL_WORDS, chosen.length > 0 && !boxable && "Move or take out what is in a box on the box's own page."].filter(Boolean).join(" ");
   // A change is asked of one booking at a time, and only of one the agent made: what we confirmed ourselves is ours.
   const single = chosen.length === 1 && chosen[0]!.bookingId ? chosen[0]!.bookingId : null;
+  // Why a button below is grey, in words: a phone shows no hint over it.
+  const tickWords = [
+    chosen.length === 0 ? "Tick shipments to mark them received or put them in a box." : `${shipmentsWords(chosen.length)} ticked.`,
+    ticksFull(chosen.length) && TICKS_FULL_WORDS,
+    chosen.length > 0 && !boxable && "Only what waits for a box can be put in one or on hold. Move or take out what is in a box on the box's own page.",
+    onAsk && !single && chosen.some((s) => s.bookingId) && "To ask for a change, tick one of your own bookings only.",
+  ]
+    .filter(Boolean)
+    .join(" ");
   const buttons = (
     <>
       {onAsk && chosen.some((s) => s.bookingId) && (
-        <Button size={narrow ? "large" : "middle"} disabled={!single} title={single ? undefined : "Tick one of your own bookings."} onClick={() => single && onAsk({ source: "cargo", sourceId: single })}>
+        <Button size={narrow ? "large" : "middle"} disabled={!single} onClick={() => single && onAsk({ source: "cargo", sourceId: single })}>
           Ask for a change
         </Button>
       )}
@@ -197,7 +205,7 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
               setOpen("book");
             }}
           >
-            Book new cargo
+            Book cargo
           </Button>
           <Button size={narrow ? "large" : "middle"} icon={<PlusOutlined />} onClick={() => setOpen("propose")}>
             Propose a box
@@ -207,7 +215,7 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
       {view !== "waiting" && view !== "refused" && (
         <SectionCard title={title} bodyClassName="p-0" extra={inTab > 0 ? <CountChip count={view ? inTab : total} /> : undefined}>
           {total === 0 ? (
-            <p className={`${EMPTY_STATE} m-0 px-4`}>{search ? "No shipment matches." : "No shipment is confirmed yet. We confirm them to you, or you ask for cargo with Book new cargo."}</p>
+            <p className={`${EMPTY_STATE} m-0 px-4`}>{search ? "No shipment matches." : "No shipment is confirmed yet. We confirm them to you, or you ask for cargo with Book cargo."}</p>
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
@@ -223,7 +231,7 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
                   />
                 )}
                 <span className="ml-auto flex flex-wrap items-center gap-2">
-                  {!narrow && isAgent && tickWords && <span className={HINT}>{tickWords}</span>}
+                  {!narrow && isAgent && <span className={HINT}>{tickWords}</span>}
                   <Button icon={<DownloadOutlined />} disabled={shown.length === 0} onClick={() => downloadCsv(fileName("shipments", service.name, businessToday()), queueCsv(shown))}>
                     CSV
                   </Button>
@@ -302,7 +310,7 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
             loading={actions.withdraw.isPending || actions.withdrawBox.isPending}
             danger
             title={leaving && "box" in leaving ? "Withdraw this box?" : "Withdraw this booking?"}
-            description="It is no longer offered to us to confirm. You can send it again."
+            description="It is no longer offered to us. You can send it again."
             confirmLabel="Withdraw"
           />
         </>

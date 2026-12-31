@@ -219,7 +219,7 @@ class CoLoadingAgentQueueService {
     const row = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: request }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
       requireUnderDaily(requests);
-      if (waiting >= ASKED_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting for us: no more can be added until some are confirmed.`);
+      if (waiting >= ASKED_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting for us: no more can be added until some are answered.`);
     }, dayStart()));
     if (!("earlier" in row)) {
       await this.agentDid({ serviceId: service.id, agentCustomerId: agent, did: "booked", text: `Asked us to confirm ${cargoWords(fields)}` }, caller);
@@ -665,7 +665,7 @@ class CoLoadingAgentQueueService {
         after: async (tx, created) => {
           await queueRepo.confirmAsked(tx, held, created.id, by);
           if (row.charges.length > 0) await oweAgentCharges(tx, { companyId, shipmentId: created.id, userId: userID, role: actor.role }, row.id);
-          await record.answered(tx, { ...ofRow(row), shipmentIds: [created.id], text: sentences(`Confirmed the agent's booking of ${cargoWords(row)}: ${created.jobNumber}`, screened), agentText: `Your booking of ${cargoWords(row)} is confirmed: ${created.jobNumber}` }, actor, by);
+          await record.answered(tx, { ...ofRow(row), shipmentIds: [created.id], text: sentences(`Accepted the agent's booking of ${cargoWords(row)}: ${created.jobNumber}`, screened), agentText: `Your booking of ${cargoWords(row)} is accepted: ${created.jobNumber}` }, actor, by);
         },
       },
     });
@@ -696,7 +696,7 @@ class CoLoadingAgentQueueService {
     const sailing = await coLoadingSailingService.create(row.serviceId, box, actor, async (tx, made) => {
       if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "approved", sailingId: made.id }, by, tx))) throw this.answered();
       const corrections = boxCorrectionsWords(row, made);
-      await record.answered(tx, { ...ofRow(row), sailingId: made.id, text: sentences(`Approved the box the agent proposed: ${nameOf(row)}`, corrections && `Corrected: ${corrections}`), agentText: sentences(`Your box ${nameOf(row)} is approved`, corrections && `We changed: ${corrections}`), atOnce: true }, actor, by);
+      await record.answered(tx, { ...ofRow(row), sailingId: made.id, text: sentences(`Accepted the box the agent proposed: ${nameOf(row)}`, corrections && `Corrected: ${corrections}`), agentText: sentences(`Your box ${nameOf(row)} is accepted`, corrections && `We changed: ${corrections}`), atOnce: true }, actor, by);
     });
     return { sailingId: sailing.id };
   }
@@ -739,7 +739,7 @@ class CoLoadingAgentQueueService {
   }
 
   private answered(): APIError {
-    return APIError.failedPrecondition("This proposed box no longer waits: it was approved, refused or withdrawn meanwhile.");
+    return APIError.failedPrecondition("This proposed box no longer waits: it was accepted, refused or withdrawn meanwhile.");
   }
 
   private checked(kind: BookingKind, input: AgentBookingInput): BookingFields {
@@ -749,7 +749,7 @@ class CoLoadingAgentQueueService {
   }
 
   private outcome(why: "decided" | "changed", changed: string): APIError {
-    return why === "changed" ? APIError.aborted(changed) : APIError.failedPrecondition("This booking no longer waits: it was confirmed, refused or withdrawn meanwhile.");
+    return why === "changed" ? APIError.aborted(changed) : APIError.failedPrecondition("This booking no longer waits: it was accepted, refused or withdrawn meanwhile.");
   }
 
   private settled(why: "done" | "decided" | "changed"): void {

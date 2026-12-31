@@ -545,4 +545,21 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     // A sailing that left with a booking still to answer is not folded away.
     expect(source("CoLoadingSailings.tsx")).toMatch(/stageBehind\(s, today\) \|\| !!s\.agentBookings/);
   });
+
+  it("the agent's forms ask before typed work is lost, and one word is used for each answer", () => {
+    const dir = join(__dirname, "../agent/_components");
+    const agent = (name: string) => readFileSync(join(dir, name), "utf8");
+    for (const form of ["AgentBookingModal", "AskChangeModal", "AgentChargeModal", "AgentFileModal", "BoxDetailsModal", "ReceivedModal", "HoldModal", "PickBoxModal", "ProposeBoxModal", "CorrectionModal", "AgentBoxWork"]) {
+      expect(agent(`${form}.tsx`), form).toMatch(/useAskToDiscard\(\{/);
+      expect(agent(`${form}.tsx`), form).toMatch(/<FormFooter\s/);
+    }
+    // We accept or refuse, and what is not answered waits for our answer.
+    const said = [...readdirSync(dir).filter((f) => f.endsWith(".tsx")).map(agent), ...["agentFiles", "agentChange", "agentMoney", "agentPortal"].map((f) => source(`../_lib/${f}.ts`))].join("\n");
+    expect(said).not.toMatch(/"Waiting for us"|"Waiting for our check"|text: "Confirmed"|Book new cargo|once we approve/);
+    // On a phone: a part of the queue at a time, thumb-sized fields and ticks, the words in reach on every page.
+    expect(source("QueueTable.tsx")).toMatch(/shipments\.slice\(0, cards\)/);
+    expect(agent("AgentFrame.tsx")).toMatch(/<ConfigProvider componentSize=\{narrow \? "large" : undefined\}/);
+    expect(agent("AgentSailingPage.tsx")).toMatch(/<AgentWords \/>/);
+    expect(agent("AgentMoneyCard.tsx")).toMatch(/note=\{isAgent && <ChargeFromHome /);
+  });
 });

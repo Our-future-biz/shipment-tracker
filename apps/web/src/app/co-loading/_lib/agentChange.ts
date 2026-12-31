@@ -8,7 +8,7 @@ type Cargo = interfaces.ChangedCargo;
 type ToDecide = interfaces.AgentChangeToDecide;
 
 export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = { change: "Change", cancel: "Cancellation" };
-export const CHANGE_STATUS = { waiting: { tone: "amber", text: "Waiting for us" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
+export const CHANGE_STATUS = { waiting: { tone: "amber", text: "Waiting for our answer" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
 
 /** The form filled with what is agreed now. Its goods are not asked: they stay as they were booked. */
 export function changeForm(start: interfaces.AgentChangeStart | null): BookingForm {

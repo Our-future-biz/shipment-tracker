@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Input, Radio, Segmented, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useAgentBooking, useAgentQueueActions, useAgentShipments, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDayWords } from "@/lib/date";
 import { INCOTERMS, incotermLabel } from "@/lib/incoterms";
@@ -15,6 +16,7 @@ import { cutoffState, sailingTitle } from "../../_lib/sailings";
 import { AmountsHeld } from "../../_components/AmountRead";
 import { useAmountsRead } from "../../_components/useAmountsRead";
 import { amountsOf, ChargesFields, Field, FiguresFields, PackagesFields } from "./CargoFields";
+import { FormFooter } from "./FormFooter";
 
 interface AgentBookingModalProps {
   open: boolean;
@@ -45,14 +47,15 @@ const KIND_HINT: Record<BookingKind, string> = {
 export function AgentBookingModal({ open, onClose, on, service, booking }: AgentBookingModalProps) {
   const { book, change } = useAgentBooking();
   const queue = useAgentQueueActions();
+  const saving = book.isPending || change.isPending || queue.ask.isPending || queue.change.isPending;
   const message = useMessages();
   const read = useAmountsRead();
   const [form, setForm] = useState<BookingForm>(bookingForm(null));
   // The booking as it was when the form was opened: a save over one changed meanwhile is refused by it.
   const [shown, setShown] = useState<AgentBooking | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const leave = useAskToDiscard({ saving, unsaved: dirty, onClose });
   // One id for each opening, the same on every send of it: a send whose answer was lost is not booked twice. None over plain http.
   const requestId = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -60,14 +63,13 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
     setForm(bookingForm(booking));
     setShown(booking);
     setProblem(null);
-    setLeaving(false);
+    leave.stay();
     setDirty(false);
     requestId.current = "randomUUID" in crypto ? crypto.randomUUID() : undefined;
     read.reset();
     // Only opening sets this off: a refresh behind the form never undoes what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  const saving = book.isPending || change.isPending || queue.ask.isPending || queue.change.isPending;
   const candidates = useAgentShipments(on?.sailing.id ?? "", open && !booking && on !== null);
   const named = shown ? shown.jobNumber !== "" : form.shipmentId !== null;
 
@@ -75,7 +77,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
     setForm((now) => ({ ...now, ...more }));
     setDirty(true);
     setProblem(null);
-    setLeaving(false);
+    leave.stay();
   };
   const pick = (id: string | undefined) => {
     const next = withShipment(form, candidates.shipments.find((s) => s.id === id) ?? null);
@@ -84,11 +86,6 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
   };
   const pickKind = (kind: BookingKind) => edit(kind === "routed" && form.shipmentId ? { ...withShipment(form, null), kind } : { kind });
 
-  const close = () => {
-    if (saving) return;
-    if (dirty && !leaving) return setLeaving(true);
-    onClose();
-  };
   const send = async () => {
     const why = bookingProblem(form, named);
     if (why) return setProblem(why);
@@ -97,7 +94,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
       if (shown) await (on ? change : queue.change).mutateAsync({ id: shown.id, expected: shown.updatedAt, ...bookingRequest(form) });
       else if (!on) await queue.ask.mutateAsync({ serviceId: service?.id ?? "", kind: form.kind, requestId: requestId.current, ...bookingRequest(form) });
       else await book.mutateAsync({ sailingId: on.sailing.id, kind: form.kind, shipmentId: form.shipmentId, requestId: requestId.current, ...bookingRequest(form) });
-      message.success(shown ? "Booking changed" : on ? "Booking sent: it waits to be accepted" : "Booking sent: it waits to be confirmed");
+      message.success(shown ? "Booking changed" : "Booking sent: it waits for our answer");
       onClose();
     } catch (err) {
       setProblem(apiErrorMessage(err));
@@ -134,28 +131,18 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
   return (
     <AppModal
       open={open}
-      onClose={close}
+      onClose={leave.close}
       size="large"
       maskClosable={false}
       closable={!saving}
-      title={shown ? "Change booking" : on ? "Book cargo" : "Book new cargo"}
+      title={shown ? "Change booking" : "Book cargo"}
       subtitle={on ? `${sailingTitle(on.sailing)} · ${on.sailing.pol} → ${on.sailing.pod}` : service && [service.name, routeWords(service)].filter(Boolean).join(" · ")}
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          {leaving ? (
-            <span className="mr-auto self-center text-[13px] text-amber-700" role="alert">
-              What you typed is not sent. Close again to leave it.
-            </span>
-          ) : (
-            read.held && <AmountsHeld />
-          )}
-          <Button onClick={close} disabled={saving}>
-            {leaving ? "Close anyway" : "Cancel"}
-          </Button>
+        <FormFooter ask={leave} busy={saving} extra={read.held && <AmountsHeld />}>
           <Button type="primary" loading={saving} onClick={() => void send()}>
             {shown ? "Save" : "Send booking"}
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       <div className="flex flex-col gap-4">

@@ -51,7 +51,7 @@ export function changedWords(c: interfaces.AgentMoneyCharge): string | null {
   return now === null ? `Taken off by us on ${day}` : `Now ${money(now, currency)}, changed by us on ${day}`;
 }
 
-export const CHARGE_STATUS = { waiting: { tone: "amber", text: "Waiting for us" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
+export const CHARGE_STATUS = { waiting: { tone: "amber", text: "Waiting for our answer" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
 
 /** What a charge is for: the shipment's number, or the container of the sailing. */
 export const chargePlace = (c: Pick<interfaces.AgentCostCharge, "jobNumber" | "containerNo" | "sailing">): string => (c.containerNo > 0 ? `Container ${c.containerNo} of ${c.sailing.name || "the sailing"}` : c.jobNumber || "(no number yet)");

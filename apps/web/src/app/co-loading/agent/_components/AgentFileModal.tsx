@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, Input, Select } from "antd";
 import { DeleteOutlined, UploadOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useAgentFileActions, type AgentFileKind } from "@/hooks/useAgentFiles";
 import { apiErrorMessage } from "@/lib/api";
 import { fileToBase64, formatFileSize } from "@/lib/files";
@@ -11,6 +12,7 @@ import { useMessages } from "@/lib/toast";
 import { HINT } from "@/styles/ui";
 import { FILE_ACCEPT, FILE_KINDS, FILE_NOTE_MAX, FILE_WORDS, fileProblem } from "../../_lib/agentFiles";
 import { Field } from "./CargoFields";
+import { FormFooter } from "./FormFooter";
 
 /** What a file can be sent for: a shipment, or the box of a sailing. */
 export interface FilePlace {
@@ -46,15 +48,18 @@ export function AgentFileModal({ open, onClose, places }: AgentFileModalProps) {
   }, [open]);
   const place = places.find((p) => p.id === form.of);
   const busy = sending !== null;
+  const ask = useAskToDiscard({ saving: busy, unsaved: files.length > 0 || !!form.note.trim(), onClose });
   const edit = (more: Partial<typeof EMPTY>) => {
     setForm((now) => ({ ...now, ...more }));
     setProblems([]);
+    ask.stay();
   };
   const pick = (picked: File[]) => {
     const wrong = picked.flatMap((f) => (fileProblem(f) ? [`${f.name}: ${fileProblem(f)}`] : []));
     const right = picked.filter((f) => !fileProblem(f));
     setFiles((now) => [...now, ...right.filter((f) => !now.some((n) => n.name === f.name && n.size === f.size && n.lastModified === f.lastModified))]);
     setProblems(wrong);
+    ask.stay();
   };
   const go = async () => {
     if (!place) return setProblems(["Pick what the files are for."]);
@@ -86,23 +91,26 @@ export function AgentFileModal({ open, onClose, places }: AgentFileModalProps) {
   return (
     <AppModal
       open={open}
-      onClose={onClose}
+      onClose={ask.close}
       closable={!busy}
       title="Send files"
       footer={
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {busy && files.length > 1 && (
-            <span className={HINT} role="status">
-              Sending {sending} of {files.length}…
-            </span>
-          )}
-          <Button onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
+        <FormFooter
+          ask={ask}
+          busy={busy}
+          extra={
+            busy &&
+            files.length > 1 && (
+              <span className={HINT} role="status">
+                Sending {sending} of {files.length}…
+              </span>
+            )
+          }
+        >
           <Button type="primary" loading={busy} onClick={() => void go()}>
             Send
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       <div className="flex flex-col gap-3">

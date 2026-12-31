@@ -9,19 +9,20 @@ import { matches } from "../../_lib/agentHome";
 import { changedWords } from "../../_lib/agentMoney";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentCharges } from "./AgentCharges";
+import { ChargeFromHome } from "./ChargeFromHome";
 
 // The agent's money on the picked service (Council Outlay 18, step 9): the amounts agreed for its bookings beside what we made of them since,
 // and its own charges to us. Lines that only our side added are not told.
-export function AgentMoneyCard({ agent, serviceId, search }: { agent?: string; serviceId: string; search: string }) {
+export function AgentMoneyCard({ agent, service, search }: { agent?: string; service: { id: string; direction: string }; search: string }) {
   const { money, isLoading, isError, refreshFailed, refetch } = useAgentMoney(agent);
   const isAgent = !agent;
   if (isLoading) return null;
   if (isError || !money) return <RefreshFailed boxed what="amounts" onRetry={refetch} />;
-  const bookings = money.bookings.filter((b) => b.serviceId === serviceId && matches(search, [b.jobNumber, b.shipper, b.consignee, b.reference]));
-  const charges = money.charges.filter((c) => c.serviceId === serviceId && matches(search, [c.jobNumber, c.what, c.sailing.name]));
+  const bookings = money.bookings.filter((b) => b.serviceId === service.id && matches(search, [b.jobNumber, b.shipper, b.consignee, b.reference]));
+  const charges = money.charges.filter((c) => c.serviceId === service.id && matches(search, [c.jobNumber, c.what, c.sailing.name]));
   return (
     <>
-      <AgentCharges charges={charges} isAgent={isAgent} />
+      <AgentCharges charges={charges} isAgent={isAgent} note={isAgent && <ChargeFromHome service={service} />} />
       {bookings.length > 0 && (
         <SectionCard title="Amounts we agreed" bodyClassName="p-0">
           {refreshFailed && <RefreshFailed what="amounts" onRetry={refetch} />}

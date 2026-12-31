@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useAgentQueueActions, type AgentBoxDetails, type AgentBoxDetailsShown, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { containerNumberInput } from "@/lib/container";
@@ -12,6 +13,7 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { SailingDayInput } from "../../_components/SailingDayInput";
 import { detailsForm, numberProblem } from "../../_lib/agentBoxDetails";
 import { sailingTitle } from "../../_lib/sailings";
+import { FormFooter } from "./FormFooter";
 
 interface BoxDetailsModalProps {
   open: boolean;
@@ -26,26 +28,33 @@ export function BoxDetailsModal({ open, onClose, sailing, shown }: BoxDetailsMod
   const { details: save } = useAgentQueueActions();
   const message = useMessages();
   const [form, setForm] = useState<AgentBoxDetails>(() => detailsForm(shown.details, sailing.containerCount));
+  // As it opened: anything else is typed since.
+  const [start, setStart] = useState(form);
   // When the details were last saved as this form opened: the server refuses what was changed since.
   const [expected, setExpected] = useState(shown.at);
   const [half, setHalf] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setForm(detailsForm(shown.details, sailing.containerCount));
+    const opened = detailsForm(shown.details, sailing.containerCount);
+    setForm(opened);
+    setStart(opened);
     setExpected(shown.at);
     setHalf(false);
     setProblem(null);
     // Only opening sets this off: a read behind the form does not change what is typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  const ask = useAskToDiscard({ saving: save.isPending, unsaved: half || JSON.stringify(form) !== JSON.stringify(start), onClose });
   const set = (change: Partial<AgentBoxDetails>) => {
     setForm((now) => ({ ...now, ...change }));
     setProblem(null);
+    ask.stay();
   };
   const setContainer = (i: number, change: Partial<AgentBoxDetails["containers"][number]>) => {
     setForm((now) => ({ ...now, containers: now.containers.map((c, n) => (n === i ? { ...c, ...change } : c)) }));
     setProblem(null);
+    ask.stay();
   };
   const several = form.containers.length > 1;
   const wrong = form.containers.some((c) => numberProblem(c.containerNumber) !== null);
@@ -64,20 +73,17 @@ export function BoxDetailsModal({ open, onClose, sailing, shown }: BoxDetailsMod
   return (
     <AppModal
       open={open}
-      onClose={onClose}
+      onClose={ask.close}
       closable={!save.isPending}
       size="large"
       title="Box details"
       subtitle={sailingTitle(sailing)}
       footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={save.isPending}>
-            {shown.at ? "Cancel" : "Later"}
-          </Button>
+        <FormFooter ask={ask} busy={save.isPending} closeWord={shown.at ? "Cancel" : "Later"}>
           <Button type="primary" loading={save.isPending} disabled={wrong} onClick={() => void handleSave()}>
             Save
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       <div className="flex flex-col gap-4">

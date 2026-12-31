@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Input, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useAgentQueueActions, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDayWords } from "@/lib/date";
@@ -12,6 +13,7 @@ import { addUp, boxesFor, overPlanWords, shipmentsWords } from "../../_lib/agent
 import { freeWords } from "../../_lib/attention";
 import { tableCbm, tableKg } from "../../_lib/boxUtilization";
 import { cutoffState, sailingTitle } from "../../_lib/sailings";
+import { FormFooter } from "./FormFooter";
 
 interface PickBoxModalProps {
   open: boolean;
@@ -48,6 +50,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
   const over = target && overPlanWords(target.free, added);
   const late = target !== null && cutoffState(target.cutoffDate, today) === "passed";
 
+  const ask = useAskToDiscard({ saving, unsaved: !!reason.trim(), onClose });
   const save = async () => {
     if (!target) return;
     if (from && !reason.trim()) return setProblem("Say why the cargo is moved.");
@@ -66,19 +69,16 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
   return (
     <AppModal
       open={open}
-      onClose={onClose}
+      onClose={ask.close}
       closable={!saving}
       title={from ? "Move to another box" : "Put in a box"}
       subtitle={`${shipmentsWords(added.shipments)} · ${tableKg(added.weightKg)} kg · ${tableCbm(added.volumeCbm)} cbm`}
       footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={saving}>
-            Cancel
-          </Button>
+        <FormFooter ask={ask} busy={saving}>
           <Button type="primary" loading={saving} disabled={!target} onClick={() => void save()}>
             {from ? "Move" : "Put in the box"}
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       {boxes.length === 0 ? (
@@ -98,8 +98,15 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
                 setPicked(id);
                 setProblem(null);
               }}
-              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), s.cutoffDate ? `cut-off ${formatDayWords(s.cutoffDate)}` : "", s.departureDate ? `departure ${formatDayWords(s.departureDate)}` : "", `room ${freeWords(s.free)}`].filter(Boolean).join(" · ") }))}
+              // The room comes right after the name, and a long line wraps: on a phone the end of it was cut off.
+              optionRender={(o) => <span className="whitespace-normal">{o.label}</span>}
+              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), `room ${freeWords(s.free)}`, s.cutoffDate ? `cut-off ${formatDayWords(s.cutoffDate)}` : "", s.departureDate ? `departure ${formatDayWords(s.departureDate)}` : ""].filter(Boolean).join(" · ") }))}
             />
+            {target && (
+              <span className={HINT}>
+                {[`Room left: ${freeWords(target.free)}`, target.cutoffDate && `cut-off ${formatDayWords(target.cutoffDate)}`, target.departureDate && `departure ${formatDayWords(target.departureDate)}`].filter(Boolean).join(" · ")}
+              </span>
+            )}
           </div>
           {from && (
             <div className="flex flex-col gap-1">
@@ -114,6 +121,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
                 onChange={(e) => {
                   setReason(e.target.value);
                   setProblem(null);
+                  ask.stay();
                 }}
               />
             </div>

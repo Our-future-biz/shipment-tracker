@@ -5,6 +5,7 @@ import { Button, Input, Segmented } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { LoadFailed } from "@/components/LoadFailed";
 import { useAgentChangeActions, useAgentChangeStart, type ChangeOf } from "@/hooks/useCoLoadingServices";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT } from "@/styles/ui";
@@ -13,6 +14,7 @@ import { changedCargo, changeForm, changeProblem, type ChangeKind } from "../../
 import { AmountsHeld } from "../../_components/AmountRead";
 import { useAmountsRead } from "../../_components/useAmountsRead";
 import { amountsOf, ChargesFields, Field, FiguresFields, PackagesFields } from "./CargoFields";
+import { FormFooter } from "./FormFooter";
 
 const KINDS = [
   { value: "change", label: "Change the cargo" },
@@ -30,14 +32,14 @@ export function AskChangeModal({ of, onClose }: { /** The booking; null while th
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
-  const [leaving, setLeaving] = useState(false);
   const agreed = of ? start.data : undefined;
+  const leave = useAskToDiscard({ saving: ask.isPending, unsaved: touched, onClose });
   useEffect(() => {
     setKind("change");
     setNote("");
     setProblem(null);
     setTouched(false);
-    setLeaving(false);
+    leave.stay();
     setForm(changeForm(agreed ?? null));
     read.reset();
     // Only the booking being read sets this off: nothing that is typed is undone.
@@ -47,15 +49,10 @@ export function AskChangeModal({ of, onClose }: { /** The booking; null while th
     setForm((now) => ({ ...now, ...more }));
     setTouched(true);
     setProblem(null);
-    setLeaving(false);
+    leave.stay();
   };
   const blocked = agreed ? agreed.closed || (agreed.waiting ? "What you asked before still waits for our answer. Withdraw it first to ask for something else." : "") : "";
 
-  const close = () => {
-    if (ask.isPending) return;
-    if (touched && !leaving) return setLeaving(true);
-    onClose();
-  };
   const send = async () => {
     if (!of || !agreed) return;
     const why = changeProblem(kind, form, agreed.cargo, note);
@@ -74,30 +71,20 @@ export function AskChangeModal({ of, onClose }: { /** The booking; null while th
   return (
     <AppModal
       open={of !== null}
-      onClose={close}
+      onClose={leave.close}
       size="large"
       maskClosable={false}
       closable={!ask.isPending}
       title="Ask for a change"
       subtitle={agreed && [agreed.jobNumber, [agreed.shipper, agreed.consignee].filter(Boolean).join(" → ")].filter(Boolean).join(" · ")}
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          {leaving ? (
-            <span className="mr-auto self-center text-[13px] text-amber-700" role="alert">
-              What you typed is not sent. Close again to leave it.
-            </span>
-          ) : (
-            read.held && <AmountsHeld />
-          )}
-          <Button onClick={close} disabled={ask.isPending}>
-            {leaving ? "Close anyway" : "Cancel"}
-          </Button>
+        <FormFooter ask={leave} busy={ask.isPending} extra={read.held && <AmountsHeld />}>
           {agreed && !blocked && (
             <Button type="primary" danger={kind === "cancel"} loading={ask.isPending} onClick={() => void send()}>
               {kind === "cancel" ? "Ask to cancel" : "Send"}
             </Button>
           )}
-        </div>
+        </FormFooter>
       }
     >
       {start.isError ? (
@@ -137,6 +124,7 @@ export function AskChangeModal({ of, onClose }: { /** The booking; null while th
                 setNote(e.target.value);
                 setTouched(true);
                 setProblem(null);
+                leave.stay();
               }}
             />
           </Field>

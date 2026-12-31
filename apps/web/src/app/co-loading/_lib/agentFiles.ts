@@ -41,7 +41,7 @@ export function fileProblem(file: { name: string; size: number }): string | null
 }
 
 export const FILE_STATUS: Record<interfaces.AgentFile["status"], { text: string; tone: PillTone }> = {
-  waiting: { text: "Waiting for our check", tone: "amber" },
+  waiting: { text: "Waiting for our answer", tone: "amber" },
   accepted: { text: "Accepted", tone: "green" },
   refused: { text: "Refused", tone: "red" },
 };

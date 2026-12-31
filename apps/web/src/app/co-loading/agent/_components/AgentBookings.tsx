@@ -11,14 +11,14 @@ import { Button } from "antd";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { BookingRows } from "./BookingRows";
 
-const STATUS = { waiting: { tone: "amber", text: "Waiting for us" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
+const STATUS = { waiting: { tone: "amber", text: "Waiting for our answer" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
 
 /** The agent's bookings on all sailings of a service: what waits for us, and what we answered in the last 30 days. One that waits is changed and withdrawn on the sailing's page. */
 export function AgentBookings({ bookings, more, agent, onSailings, empty, onAsk }: { bookings: AgentHomeBooking[]; more: boolean; agent?: string; /** Beside the queue's own list of what was asked with no sailing. */ onSailings: boolean; empty?: string; /** Asks to change an accepted one; left out for our own people. */ onAsk?: (of: ChangeOf) => void }) {
   const size = useNarrowWindow() ? "large" : "small";
   return (
     <BookingRows
-      title={`${agent ? "The agent's bookings" : "Your bookings"}${onSailings ? " on a sailing" : ""}`}
+      title={`${agent ? "The agent's bookings" : "Your bookings"}${onSailings ? " in a box" : ""}`}
       rows={bookings}
       statusTitle="Our answer"
       empty={empty}

@@ -5,6 +5,7 @@ import { Button, Checkbox } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
@@ -18,6 +19,7 @@ import { stageHasLeft } from "../../_lib/sailings";
 import { PhoneBar } from "../../_components/PhoneCards";
 import { LoadedPartModal } from "../../_components/LoadedPartModal";
 import { ShortShippedModal } from "../../_components/ShortShippedModal";
+import { FormFooter } from "./FormFooter";
 import { PickBoxModal } from "./PickBoxModal";
 
 /** What the agent does with its shipments in a box it fills itself. */
@@ -58,6 +60,7 @@ export function AgentBoxWork({ sailing, box, onClosed, children }: AgentBoxWorkP
   const chosen = box.own.filter((s) => !s.cancelled && ticked.includes(s.id));
   const waiting = (queue?.shipments ?? []).filter((s) => s.serviceId === sailing.serviceId && s.status === "waiting_box");
   const picked = waiting.filter((s) => adding?.includes(s.id));
+  const leave = useAskToDiscard({ saving: put.isPending, unsaved: picked.length > 0, onClose: () => setAdding(null) });
   const over = overPlanWords(sailing.free, addUp(picked));
   const movable = isOpen || (chosen.length > 0 && chosen.every((s) => s.loadState === "short_shipped"));
 
@@ -116,7 +119,7 @@ export function AgentBoxWork({ sailing, box, onClosed, children }: AgentBoxWorkP
         )}
     </>
   );
-  const tickWords = none ? "Tick shipments to change them." : `${shipmentsWords(chosen.length)} ticked`;
+  const tickWords = none ? "Tick shipments to change them." : `${shipmentsWords(chosen.length)} ticked.${movable ? "" : ` The box ${left ? "has left" : "is closed"}: only what is Short-shipped can be moved.`}`;
   const buttons = narrow ? null : (
     <>
       <span className={HINT}>{tickWords}</span>
@@ -152,25 +155,25 @@ export function AgentBoxWork({ sailing, box, onClosed, children }: AgentBoxWorkP
       {narrow && !none && <PhoneBar words={tickWords}>{acts}</PhoneBar>}
       <AppModal
         open={adding !== null}
-        onClose={() => setAdding(null)}
+        onClose={leave.close}
         closable={!put.isPending}
         size="large"
         title="Put shipments in the box"
         subtitle="Confirmed shipments that wait for a box"
         footer={
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            {picked.length > 0 && (
+          <FormFooter
+            ask={leave}
+            busy={put.isPending}
+            extra={
               <span className={`${HINT} mr-auto`}>
-                {shipmentsWords(picked.length)} · {tableKg(addUp(picked).weightKg)} kg · {tableCbm(addUp(picked).volumeCbm)} cbm
+                {picked.length > 0 ? `${shipmentsWords(picked.length)} · ${tableKg(addUp(picked).weightKg)} kg · ${tableCbm(addUp(picked).volumeCbm)} cbm` : waiting.length > 0 && "Tick what goes in."}
               </span>
-            )}
-            <Button onClick={() => setAdding(null)} disabled={put.isPending}>
-              Cancel
-            </Button>
+            }
+          >
             <Button type="primary" loading={put.isPending} disabled={picked.length === 0} onClick={() => void putIn()}>
               Put in the box
             </Button>
-          </div>
+          </FormFooter>
         }
       >
         <div className="flex flex-col gap-3">
@@ -185,6 +188,7 @@ export function AgentBoxWork({ sailing, box, onClosed, children }: AgentBoxWorkP
                     disabled={ticksFull(picked.length) && !adding?.includes(s.id)}
                     onChange={(e) => {
                       setProblem(null);
+                      leave.stay();
                       setAdding((now) => (e.target.checked ? [...(now ?? []), s.id] : (now ?? []).filter((id) => id !== s.id)));
                     }}
                   >

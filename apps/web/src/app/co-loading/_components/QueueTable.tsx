@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Checkbox } from "antd";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
@@ -41,9 +41,13 @@ interface QueueTableProps {
 const SORT_WORDS: Record<ReceivedSort, string> = { "": "", oldest: " ↑", newest: " ↓" };
 const ARIA_SORT = { "": "none", oldest: "ascending", newest: "descending" } as const;
 
+/** How many cards a phone shows before "Show more". */
+const CARDS = 30;
+
 // The shipments confirmed to a handling agent and where each stands: the agent's own list in the portal, and the same one on our service's page. On a phone a card each.
 export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day = formatDate, age, reminded, measuredAction, phoneActions }: QueueTableProps) {
   const narrow = useNarrowWindow();
+  const [cards, setCards] = useState(CARDS);
   const able = ticks ? tickedAll(shipments.filter(ticks.can).map((s) => s.id)) : [];
   const full = !!ticks && ticksFull(ticks.ticked.length);
   const all = able.length > 0 && (full || able.every((id) => ticks!.ticked.includes(id)));
@@ -107,12 +111,12 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
       <>
         {(ticks || sort) && (
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2 text-[13px] text-slate-700">
-            {tickAll ? <span className="flex items-center gap-3">{tickAll} Tick all</span> : <span />}
+            {tickAll ? <span className="flex items-center gap-3">{tickAll} Tick all{able.length > cards && ` ${able.length}`}</span> : <span />}
             {sort && <Button onClick={() => sort.set(NEXT_SORT[sort.by])}>{sort.by === "oldest" ? "Received: oldest first" : sort.by === "newest" ? "Received: newest first" : "Sort by received"}</Button>}
           </div>
         )}
         <PhoneCards>
-          {shipments.map((s) => (
+          {shipments.slice(0, cards).map((s) => (
             <PhoneCard
               key={s.id}
               tick={tickOf(s)}
@@ -134,6 +138,13 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
             />
           ))}
         </PhoneCards>
+        {shipments.length > cards && (
+          <div className="px-4 py-3">
+            <Button size="large" block onClick={() => setCards(cards + CARDS)}>
+              Show {Math.min(CARDS, shipments.length - cards)} more of {shipments.length - cards}
+            </Button>
+          </div>
+        )}
       </>
     );
   return (

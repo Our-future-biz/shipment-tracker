@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
+import { useAskToDiscard } from "@/hooks/useAskToDiscard";
 import { useAgentQueueActions, type AgentQueueShipment } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { todayIso } from "@/lib/date";
@@ -12,6 +13,7 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import type { MeasuredForm } from "../../_lib/agentCargo";
 import { shipmentsWords } from "../../_lib/agentQueue";
 import { NOTE_MAX } from "../../_lib/agentRecord";
+import { FormFooter } from "./FormFooter";
 import { AmountRead, AmountsHeld } from "../../_components/AmountRead";
 import { useAmountsRead, type AmountField } from "../../_components/useAmountsRead";
 
@@ -38,12 +40,17 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
   const [day, setDay] = useState("");
   const read = useAmountsRead();
   const [measured, setMeasured] = useState<MeasuredForm>(NOTHING);
+  // As it opened: anything else is typed since.
+  const [start, setStart] = useState({ day: "", measured: NOTHING });
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setDay(shipments.find((s) => s.receivedOn)?.receivedOn ?? todayIso());
     const [first] = shipments;
-    setMeasured(first ? { colli: first.measured?.colli ?? null, weightKg: first.measured?.weightKg ?? null, volumeCbm: first.measured?.volumeCbm ?? null, damage: first.damage ?? "" } : NOTHING);
+    const opened = shipments.find((s) => s.receivedOn)?.receivedOn ?? todayIso();
+    const figures = first ? { colli: first.measured?.colli ?? null, weightKg: first.measured?.weightKg ?? null, volumeCbm: first.measured?.volumeCbm ?? null, damage: first.damage ?? "" } : NOTHING;
+    setDay(opened);
+    setMeasured(figures);
+    setStart({ day: opened, measured: figures });
     read.reset();
     setProblem(null);
     // Only opening sets this off.
@@ -53,9 +60,11 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
   // An older API leaves what was measured out, and does not take it.
   const single = shipments.length === 1 && shipments[0]!.measured !== undefined ? shipments[0]! : null;
   const amounts = FIGURES.map((f): AmountField => ({ field: f.key, what: f.what, value: measured[f.key], currency: f.currency, places: f.places }));
+  const ask = useAskToDiscard({ saving: received.isPending, unsaved: JSON.stringify({ day, measured }) !== JSON.stringify(start), onClose });
   const edit = (more: Partial<MeasuredForm>) => {
     setMeasured((now) => ({ ...now, ...more }));
     setProblem(null);
+    ask.stay();
   };
 
   const save = async (value: string | null) => {
@@ -74,25 +83,29 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
   return (
     <AppModal
       open={open}
-      onClose={onClose}
+      onClose={ask.close}
       closable={!received.isPending}
       title="Cargo received"
       subtitle={single ? `${single.jobNumber || "One shipment"} in your warehouse` : `${shipmentsWords(shipments.length)} in your warehouse`}
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
-          {read.held && <AmountsHeld />}
-          {shipments.some((s) => s.receivedOn) && (
-            <Button className="mr-auto" disabled={received.isPending} onClick={() => void save(null)}>
-              Not received
-            </Button>
-          )}
-          <Button onClick={onClose} disabled={received.isPending}>
-            Cancel
-          </Button>
+        <FormFooter
+          ask={ask}
+          busy={received.isPending}
+          extra={
+            <>
+              {read.held && <AmountsHeld />}
+              {shipments.some((s) => s.receivedOn) && (
+                <Button className="mr-auto" disabled={received.isPending} onClick={() => void save(null)}>
+                  Not received
+                </Button>
+              )}
+            </>
+          }
+        >
           <Button type="primary" loading={received.isPending} onClick={() => void save(day)}>
             Save
           </Button>
-        </div>
+        </FormFooter>
       }
     >
       <div className="flex flex-col gap-1">
@@ -107,6 +120,7 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
           onChange={(e) => {
             setDay(e.target.value);
             setProblem(null);
+            ask.stay();
           }}
         />
         <span className={HINT}>The day in your own time zone.</span>
