@@ -1,16 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // What a handling agent charges us (Council Outlay 18, M3): who sends, who answers, and where an accepted one goes.
-const m = vi.hoisted(() => ({
+const m = vi.hoisted(() => {
+  const answered = vi.fn();
+  return {
   charge: { get: vi.fn(), settle: vi.fn(), ask: vi.fn(), list: vi.fn(), notOnJob: vi.fn() },
   boxCosts: { list: vi.fn(), listOf: vi.fn(), save: vi.fn() },
   sailings: { get: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn() },
   portal: { bookingAgent: vi.fn(), found: vi.fn() },
-  record: { add: vi.fn() },
+  record: { add: vi.fn(), answered, answer: async (settle: (tx: object) => Promise<void>, ...of: unknown[]) => { await settle({}); await answered({}, ...of); } },
   shipment: { getById: vi.fn() },
   push: { deliverShipmentPushes: vi.fn(), oweAgentCost: vi.fn() },
   cost: vi.fn(),
-}));
+  };
+});
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ invoicing: { _internalAgentCost: m.cost } }));
@@ -41,7 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.charge.get.mockResolvedValue(row());
   m.charge.settle.mockResolvedValue(true);
-  m.charge.ask.mockResolvedValue("new");
+  m.charge.ask.mockResolvedValue({ id: "new" });
   m.cost.mockResolvedValue({ outcome: "ok" });
   m.shipment.getById.mockResolvedValue({ jobNumber: "CZ1", status: "Booked" });
   m.sailings.get.mockResolvedValue({ id: "s1", serviceId: "lane", containerCount: 1, stage: "open" });
@@ -56,14 +59,30 @@ beforeEach(() => {
 describe("the agent charges us", () => {
   const charge = { code: "cfs_origin", what: "CFS", amount: 60, currency: "USD" };
   it("for one of its own shipments on the sailing, or for a container the box has", async () => {
-    await service.ask("s1", { shipmentId: "job", containerNo: 0 }, charge, wang);
-    await service.ask("s1", { shipmentId: null, containerNo: 2 }, charge, wang);
+    await service.ask("s1", { shipmentId: "job", containerNo: 0 }, charge, undefined, wang);
+    await service.ask("s1", { shipmentId: null, containerNo: 2 }, charge, undefined, wang);
     expect(m.charge.ask.mock.calls.map(([v]) => [v.shipmentId, v.containerNo])).toEqual([["job", 0], [null, 2]]);
-    await expect(service.ask("s1", { shipmentId: "theirs", containerNo: 0 }, charge, wang)).rejects.toMatchObject({ code: "not_found" });
-    await expect(service.ask("s1", { shipmentId: null, containerNo: 3 }, charge, wang)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.ask("s1", { shipmentId: "theirs", containerNo: 0 }, charge, undefined, wang)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.ask("s1", { shipmentId: null, containerNo: 3 }, charge, undefined, wang)).rejects.toMatchObject({ code: "invalid_argument" });
     expect(m.charge.ask).toHaveBeenCalledTimes(2);
     // Everybody reads the record: no amount in it.
     expect(JSON.stringify(m.record.add.mock.calls.map(([, r]) => r.text))).not.toMatch(/60/);
+  });
+
+  it("once for one form, however often it is sent", async () => {
+    const send = (more: object = {}, requestId: string | undefined = ID) => service.ask("s1", box, { ...charge, ...more }, requestId, wang);
+    await send();
+    expect(m.charge.ask.mock.calls[0]![0]).toMatchObject({ requestId: ID });
+    const earlier = row({ id: "first", ...box, requestId: ID });
+    m.charge.ask.mockResolvedValue({ earlier });
+    m.record.add.mockClear();
+    expect(await send()).toEqual({ id: "first" });
+    expect(m.record.add).not.toHaveBeenCalled();
+    // Changed before it was sent again, or taken back meanwhile: said, not passed off as sent.
+    await expect(send({ amount: 70 })).rejects.toMatchObject({ code: "failed_precondition" });
+    m.charge.ask.mockResolvedValue({ earlier: { ...earlier, status: "withdrawn" } });
+    await expect(send()).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(send({}, "not an id")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("takes back its own only", async () => {
@@ -85,7 +104,8 @@ describe("our answer", () => {
     await service.accept(ID, AT, "", boss);
     expect(m.push.oweAgentCost).toHaveBeenCalledWith({}, { companyId: "c1", shipmentId: "job", userId: "u1", role: "manager" }, ID);
     expect(m.push.deliverShipmentPushes).toHaveBeenCalledWith("job");
-    const [, said] = m.record.add.mock.calls[0]!;
+    // Told in the turn that accepts it: both, or neither.
+    const [, said] = m.record.answered.mock.calls[0]!;
     expect([said.text.includes("60.00"), said.agentText.includes("60.00 USD")]).toEqual([false, true]);
   });
 
@@ -116,6 +136,9 @@ describe("our answer", () => {
   it("refuses with a reason the agent is told", async () => {
     await expect(service.refuse(ID, AT, " ", boss)).rejects.toMatchObject({ code: "invalid_argument" });
     await service.refuse(ID, AT, "Not agreed", boss);
-    expect(m.record.add.mock.calls[0]![1]).toMatchObject({ agentText: expect.stringContaining("Not agreed") });
+    expect(m.record.answered.mock.calls[0]![1]).toMatchObject({ agentText: expect.stringContaining("Not agreed") });
+    m.charge.settle.mockResolvedValueOnce(false);
+    await expect(service.refuse(ID, AT, "Not agreed", boss)).rejects.toThrow(/no longer waits/);
+    expect(m.record.answered).toHaveBeenCalledTimes(1);
   });
 });

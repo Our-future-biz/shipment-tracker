@@ -8,7 +8,7 @@ const lanes = vi.hoisted(() => ({ requireOpen: vi.fn() }));
 const shipments = vi.hoisted(() => ({ create: vi.fn(), getById: vi.fn(), update: vi.fn() }));
 const push = vi.hoisted(() => ({ deliverShipmentPushes: vi.fn(), oweAgentCharges: vi.fn() }));
 const box = vi.hoisted(() => ({ boxTouched: vi.fn() }));
-const record = vi.hoisted(() => ({ add: vi.fn(), hearer: vi.fn(async (a: { userID: string; role?: string }) => ({ userId: a.userID, manager: a.role === "manager", unheard: [] })) }));
+const record = vi.hoisted(() => ({ answered: vi.fn(), hearer: vi.fn(async (a: { userID: string; role?: string }) => ({ userId: a.userID, manager: a.role === "manager", unheard: [] })) }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: record }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
@@ -218,7 +218,10 @@ describe("refusing, the list and the bell", () => {
     await expect(service.refuse(ID, SHOWN, " ", user)).rejects.toMatchObject({ code: "invalid_argument" });
     bookings.refuse.mockResolvedValueOnce("refused").mockResolvedValueOnce("changed");
     await service.refuse(ID, SHOWN, " Full ", user);
-    expect(bookings.refuse).toHaveBeenCalledWith(expect.objectContaining({ id: ID }), SHOWN, "Full", "", { id: "u1", name: "Jan" });
+    expect(bookings.refuse).toHaveBeenCalledWith(expect.objectContaining({ id: ID }), SHOWN, "Full", "", { id: "u1", name: "Jan" }, expect.any(Function));
+    // Told with it, in the turn that refuses.
+    await (bookings.refuse.mock.calls[0]!.at(-1) as (tx: string) => Promise<void>)("tx");
+    expect(record.answered).toHaveBeenCalledWith("tx", expect.objectContaining({ agentText: expect.stringContaining("was refused. Full"), atOnce: true }), user, { id: "u1", name: "Jan" });
     expect(lanes.requireOpen).not.toHaveBeenCalled();
     await expect(service.refuse(ID, SHOWN, "Full", user)).rejects.toMatchObject({ code: "aborted" });
   });

@@ -2,15 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The papers between us and a handling agent (Council Outlay 18, step 10): who sends, who answers, where an accepted one goes, and what the agent sees of ours.
 const m = vi.hoisted(() => {
-  const bucket = () => ({ upload: vi.fn(), remove: vi.fn(), download: vi.fn() });
+  const bucket = () => ({ upload: vi.fn(), remove: vi.fn(), download: vi.fn(), list: vi.fn() });
+  const answered = vi.fn();
   return {
-    repo: { get: vi.fn(), settle: vi.fn(), add: vi.fn(), list: vi.fn(), acceptedBefore: vi.fn(), placeOfShipment: vi.fn(), placeOfMasterJob: vi.fn(), share: vi.fn(), unshare: vi.fn(), shown: vi.fn(), sharedOf: vi.fn() },
+    repo: { get: vi.fn(), settle: vi.fn(), add: vi.fn(), sentSince: vi.fn(), openable: vi.fn(), keptKeys: vi.fn(), list: vi.fn(), acceptedBefore: vi.fn(), placeOfShipment: vi.fn(), placeOfMasterJob: vi.fn(), share: vi.fn(), unshare: vi.fn(), shown: vi.fn(), sharedOf: vi.fn() },
     sailings: { get: vi.fn(), shipmentsToLink: vi.fn() },
     masterJobs: { getByIdForCompany: vi.fn() },
     mjDocs: { bySourceRefs: vi.fn(), setAside: vi.fn(), getForMasterJob: vi.fn() },
     docs: { bySourceRefs: vi.fn(), getForShipment: vi.fn() },
     portal: { bookingAgent: vi.fn(), agentOf: vi.fn(), servicesOf: vi.fn(), found: vi.fn() },
-    record: { add: vi.fn() },
+    limit: vi.fn(),
+    record: { add: vi.fn(), answered, answer: async (settle: (tx: string) => Promise<void>, ...of: unknown[]) => { await settle("tx"); await answered("tx", ...of); } },
     addTogether: vi.fn(),
     setAside: vi.fn(),
     addWith: vi.fn(),
@@ -20,7 +22,7 @@ const m = vi.hoisted(() => {
   };
 });
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn() } }));
 vi.mock("encore.dev/config", () => ({ secret: () => () => "test" }));
 vi.mock("~encore/clients", () => ({ customers: { _internalCustomerRefs: async () => ({ customers: [{ id: "agent", companyName: "Shanghai Agent" }] }) } }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana" }));
@@ -36,7 +38,7 @@ vi.mock("../../services/attachment.service", () => ({ REPLACED_PREFIX: "REPLACED
 vi.mock("../../services/masterJobDocument.service", () => ({ masterJobDocumentService: { addWith: m.addWith } }));
 vi.mock("../../services/documentTurn", () => ({ documentTurn: (_s: string, _c: string, _u: string, work: (tx: object, note: string) => unknown) => work({}, "note") }));
 vi.mock("../../services/coLoadingAgent.service", () => ({ coLoadingAgentService: m.portal }));
-vi.mock("../../services/coLoadingAgentLimit", () => ({ dayStart: () => new Date(0), requireUnderDaily: vi.fn(), withDailyLimit: (_of: object, _by: object, run: () => unknown) => run() }));
+vi.mock("../../services/coLoadingAgentLimit", () => ({ dayStart: () => new Date(0), requireUnderDaily: m.limit, withDailyLimit: (_of: object, _by: object, run: () => unknown) => run() }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: m.record }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: { get: async () => ({ id: "lane", handlingAgentId: "agent" }) } }));
 
@@ -61,6 +63,7 @@ beforeEach(() => {
     b.download.mockResolvedValue(Buffer.from("%PDF-1.7"));
   }
   m.repo.get.mockResolvedValue(row());
+  m.repo.openable.mockResolvedValue(row());
   m.repo.settle.mockResolvedValue(true);
   m.repo.add.mockResolvedValue("new");
   m.repo.acceptedBefore.mockResolvedValue(new Map());
@@ -97,6 +100,16 @@ describe("the agent sends a file", () => {
     await expect(service.send({ shipmentId: null, sailingId: "s1" }, pdf, wang)).rejects.toMatchObject({ code: "invalid_argument" });
     for (const bad of [{ contentBase64: "" }, { fileName: "pl.html" }, { note: "x".repeat(301) }, { contentBase64: Buffer.alloc(15 * 1024 * 1024 + 1).toString("base64") }]) await expect(service.send(ofJob, { ...pdf, ...bad }, wang)).rejects.toMatchObject({ code: "invalid_argument" });
     expect(m.agentFiles.upload).not.toHaveBeenCalled();
+  });
+
+  it("not over the daily limit: found out before the file is stored, and again as it is kept", async () => {
+    m.repo.sentSince.mockResolvedValue(100);
+    m.limit.mockImplementationOnce(() => { throw new Error("limit"); });
+    await expect(service.send(ofJob, pdf, wang)).rejects.toThrow("limit");
+    expect(m.limit).toHaveBeenCalledWith(100);
+    expect(m.agentFiles.upload).not.toHaveBeenCalled();
+    await service.send(ofJob, pdf, wang);
+    expect(m.repo.add.mock.calls[0]!.at(-1)).toBe(m.limit);
   });
 
   it("leaves no bytes behind when it was not kept, or waits there already", async () => {
@@ -168,7 +181,9 @@ describe("our answer", () => {
   it("refuses with a reason the agent reads", async () => {
     await expect(service.refuse(ID, AT, " ", clerk)).rejects.toMatchObject({ code: "invalid_argument" });
     await service.refuse(ID, AT, "Unreadable", clerk);
-    expect(m.record.add).toHaveBeenCalledWith("ours", expect.objectContaining({ agentText: "Your file was refused: Packing list pl.pdf. Unreadable", atOnce: true }), clerk);
+    expect(m.record.answered).toHaveBeenCalledWith("tx", expect.objectContaining({ agentText: "Your file was refused: Packing list pl.pdf. Unreadable", atOnce: true }), clerk, { id: "u1", name: "Jana" });
+    // What we refused is kept.
+    expect(m.agentFiles.remove).not.toHaveBeenCalled();
   });
 });
 
@@ -200,7 +215,8 @@ describe("the link to a file", () => {
     const sent = tokenOf(agentFileContentUrl("sent", ID, "c1"));
     expect(await service.content("sent", ID, sent)).toMatchObject({ fileName: "pl.pdf" });
     for (const [kind, id, token] of [["sent", DOC, sent], ["shown", ID, sent], ["sent", ID, null], ["sent", ID, "x.y"], ["sent", "x", sent]] as const) expect(await service.content(kind, id, token)).toBeNull();
-    m.repo.get.mockResolvedValueOnce(row({ status: "withdrawn" }));
+    // Withdrawn, or answered and of a service that is another agent's now (the repository says which).
+    m.repo.openable.mockResolvedValueOnce(null);
     expect(await service.content("sent", ID, sent)).toBeNull();
   });
 
@@ -211,5 +227,18 @@ describe("the link to a file", () => {
     expect(m.attachments.download).toHaveBeenCalledWith("k");
     m.repo.shown.mockResolvedValueOnce([]);
     expect(await service.content("shown", ID, token)).toBeNull();
+  });
+});
+
+describe("the job that clears storage", () => {
+  it("removes what no record keeps, of the days gone by, and nothing of today or yesterday", async () => {
+    const stored: Record<string, string[]> = { "2027-01-08/": ["2027-01-08/agent/kept", "2027-01-08/agent/stray"], "2027-01-03/": ["2027-01-03/agent/old"] };
+    m.agentFiles.list.mockImplementation(async function* ({ prefix }: { prefix: string }) {
+      for (const name of stored[prefix] ?? []) yield { name };
+    });
+    m.repo.keptKeys.mockImplementation(async (keys: string[]) => new Set(keys.filter((k) => k.endsWith("kept"))));
+    expect(await service.sweep("2027-01-10")).toEqual({ removed: 2 });
+    expect(m.agentFiles.remove.mock.calls.map(([k]) => k)).toEqual(["2027-01-08/agent/stray", "2027-01-03/agent/old"]);
+    expect(m.agentFiles.list.mock.calls.map(([o]) => o.prefix)).toEqual(["2027-01-08/", "2027-01-07/", "2027-01-06/", "2027-01-05/", "2027-01-04/", "2027-01-03/"]);
   });
 });

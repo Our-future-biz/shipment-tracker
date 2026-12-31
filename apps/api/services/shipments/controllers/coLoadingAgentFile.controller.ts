@@ -91,6 +91,9 @@ export const coLoadingAgentPaperContent = api.raw(
     const [, , kind, id] = url.pathname.split("/").filter(Boolean); // [co-loading, agent-papers, kind, id, content]
     const file = kind === "sent" || kind === "shown" ? await service.content(kind, id ?? "", url.searchParams.get("t")) : null;
     if (!file) return writeNotFound(resp);
+    // The address holds the token: kept in no cache, and told to no page the file leads to.
+    resp.setHeader("Cache-Control", "private, no-store");
+    resp.setHeader("Referrer-Policy", "no-referrer");
     writeFileResponse(resp, file, url.searchParams.get("download") === "1");
   },
 );

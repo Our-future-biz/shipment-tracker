@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentMailTo: vi.fn() }));
 const mail = vi.hoisted(() => ({ emailConfigured: vi.fn(), sendMail: vi.fn() }));
-const repo = vi.hoisted(() => ({ atOnce: vi.fn(), moveOn: vi.fn(), withDaily: vi.fn(), dailyFor: vi.fn(), person: vi.fn(), takeDay: vi.fn(), putBack: vi.fn(), setOff: vi.fn(), reminders: vi.fn() }));
+const repo = vi.hoisted(() => ({ atOnce: vi.fn(), moveOn: vi.fn(), tooLateForNow: vi.fn(), withDaily: vi.fn(), dailyFor: vi.fn(), person: vi.fn(), takeDay: vi.fn(), putBack: vi.fn(), setOff: vi.fn(), reminders: vi.fn() }));
 const record = vi.hoisted(() => ({ add: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -66,18 +66,36 @@ describe("a refusal or an approved box", () => {
     expect(repo.moveOn.mock.calls).toEqual([["a1", "c", "now", "sent"]]);
   });
 
-  it("is sent by one of two runs, and goes with the daily e-mail when it could not be sent", async () => {
-    repo.moveOn.mockResolvedValueOnce(false);
+  it("is marked as sent once it went, never before, and goes with the daily e-mail when it could not be sent", async () => {
+    mail.sendMail.mockImplementation(async () => {
+      expect(repo.moveOn).not.toHaveBeenCalled();
+      return { sent: false, error: "no" };
+    });
     await service.run(noon);
-    expect(mail.sendMail).not.toHaveBeenCalled();
-    mail.sendMail.mockResolvedValue({ sent: false, error: "no" });
-    await service.run(noon);
-    expect(repo.moveOn).toHaveBeenLastCalledWith("a1", "c", "sent", "daily");
-    // It may have gone all the same: not twice.
+    expect(repo.moveOn.mock.calls).toEqual([["a1", "c", "now", "daily"]]);
+    // It may have gone all the same: it is tried again with the key it had, which the provider sends once.
     repo.moveOn.mockClear();
-    mail.sendMail.mockResolvedValue({ sent: false, error: "slow", timedOut: true });
+    mail.sendMail.mockReset().mockResolvedValue({ sent: false, error: "slow", timedOut: true });
     await service.run(noon);
-    expect(repo.moveOn.mock.calls).toEqual([["a1", "c", "now", "sent"]]);
+    expect(repo.moveOn).not.toHaveBeenCalled();
+    expect(new Set(mail.sendMail.mock.calls.map(([m]) => m.idempotencyKey))).toEqual(new Set(["agent-act-a1-wei", "agent-act-a1-li"]));
+    expect(repo.tooLateForNow).toHaveBeenLastCalledWith(new Date("2027-01-04T12:00:00Z"));
+  });
+
+  it("waits for the daily e-mail while the agent has nobody to send it to", async () => {
+    auth._internalAgentMailTo.mockResolvedValue({ ourCompany: "CTO", accounts: [] });
+    await service.run(noon);
+    expect(repo.moveOn.mock.calls).toEqual([["a1", "c", "now", "daily"]]);
+  });
+
+  it("is not sent by a second run while the first one still sends", async () => {
+    let done = () => {};
+    mail.sendMail.mockImplementationOnce(() => new Promise((go) => (done = () => go({ sent: true }))));
+    const first = service.run(noon);
+    await vi.waitFor(() => expect(mail.sendMail).toHaveBeenCalledTimes(1));
+    expect(await service.run(noon)).toEqual({ atOnce: 0, daily: 0 });
+    done();
+    expect((await first).atOnce).toBe(2);
   });
 
   it("of one agent that fails holds up no other", async () => {

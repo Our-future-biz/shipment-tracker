@@ -38,11 +38,15 @@ describe("the Co-Loading screens' wiring", () => {
     expect(source("SailingStageControl.tsx")).toMatch(/\{leaving && \([\s\S]*?waitingBookingsWords\(waiting\.length\)/);
   });
 
-  it("sends one request id for each opening of the agent's booking form, so a second send books nothing twice", () => {
-    const modal = readFileSync(join(__dirname, "../agent/_components/AgentBookingModal.tsx"), "utf8");
+  it("sends one request id for each opening of the agent's forms, so a second send books, charges and proposes nothing twice", () => {
+    const form = (file: string) => readFileSync(join(__dirname, "../agent/_components", file), "utf8");
     // Made where the form is opened, and nowhere else.
-    expect(modal.match(/requestId\.current = /g)).toHaveLength(1);
-    expect(modal).toMatch(/if \(!open\) return;[\s\S]*?requestId\.current = [\s\S]*?\}, \[open\]\);/);
+    for (const [file, send] of [["AgentBookingModal.tsx", "book"], ["AgentChargeModal.tsx", "ask"], ["ProposeBoxModal.tsx", "propose"]] as const) {
+      expect(form(file).match(/requestId\.current = /g), file).toHaveLength(1);
+      expect(form(file), file).toMatch(/if \(!open\) return;[\s\S]*?requestId\.current = [\s\S]*?\}, \[open\]\);/);
+      expect(form(file), file).toMatch(new RegExp(`${send}\\.mutateAsync\\(\\{[^\\n]*requestId: requestId\\.current`));
+    }
+    const modal = form("AgentBookingModal.tsx");
     expect(modal).toMatch(/book\.mutateAsync\(\{[^\n]*requestId: requestId\.current/);
     expect(modal).toMatch(/candidates\.more && /);
   });

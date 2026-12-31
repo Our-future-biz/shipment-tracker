@@ -160,11 +160,13 @@ export interface AgentBoxProposeRequest {
   cutoffDate?: string | null;
   departureDate?: string | null;
   note?: string & MaxLen<2000>;
+  /** The form's own id, the same on every send of it: a second send after a lost answer adds nothing. */
+  requestId?: string & MaxLen<36>;
 }
 
 export const coLoadingAgentBoxPropose = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent/services/:id/boxes" },
-  async ({ id, note, ...input }: AgentBoxProposeRequest): Promise<{ id: string }> => service.propose(id, input, note ?? "", getAuthData()!),
+  async ({ id, note, requestId, ...input }: AgentBoxProposeRequest): Promise<{ id: string }> => service.propose(id, input, note ?? "", requestId, getAuthData()!),
 );
 
 export const coLoadingAgentBoxWithdraw = api(

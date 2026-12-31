@@ -288,7 +288,7 @@ describe("what the agent asks", () => {
     await repo.confirm(w.service.id, w.agent, [ours.id], w.companyId, BY, pass);
     expect(await repo.askedOf([w.service.id], w.agent, w.companyId, long)).toMatchObject([{ id: row.id, status: "confirmed", jobNumber: s.jobNumber }]);
     expect(await repo.askedOf([w.service.id], w.agent, w.companyId, new Date(Date.now() + 60_000))).toEqual([]);
-    expect(await repo.refuseAsked(row.id, w.companyId, now!.updatedAt.toISOString(), "late", BY)).toBe("decided");
+    expect(await db.transaction((tx) => repo.refuseAsked(tx, row.id, w.companyId, now!.updatedAt.toISOString(), "late", BY))).toBe("decided");
     // Taken back before Invoicing was reached: the shipment is owed the agent's charges all the same.
     expect(await repo.takeBack(w.service.id, [s.id], w.companyId)).toBe("done");
     expect(await repo.cargoOf(row.id, w.companyId)).toBeNull();
@@ -300,7 +300,11 @@ describe("what the agent asks", () => {
     const w = await world();
     const row = await repo.ask({ serviceId: w.service.id, agentCustomerId: w.agent, kind: "nominated", fields, requestId: null }, w.companyId, WANG, pass, DAY);
     const box = { vessel: "WEEK 3", voyage: "", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
-    const id = await repo.propose({ serviceId: w.service.id, agentCustomerId: w.agent, note: "", ...box }, w.companyId, WANG, pass, DAY);
+    const proposal = { serviceId: w.service.id, agentCustomerId: w.agent, note: "", requestId: randomUUID(), ...box };
+    // Two sends of one form at once: one box.
+    const sent = await Promise.all([1, 2].map(() => repo.propose(proposal, w.companyId, WANG, pass, DAY)));
+    expect(sent.filter((s) => "earlier" in s)).toHaveLength(1);
+    const { id } = sent.find((s) => "id" in s) as { id: string };
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(2);
     expect(await repo.waitingForUs(w.companyId, manager)).toMatchObject([{ serviceId: w.service.id, asked: 1, proposals: 1 }]);
     // Nor is the service turned to export meanwhile: it would have no queue to answer them in. Its other fields are free.
@@ -323,7 +327,7 @@ describe("what the agent asks", () => {
       }),
     ).rejects.toThrow("settled");
     expect(await db.select().from(sailings).where(eq(sailings.serviceId, w.service.id))).toHaveLength(1);
-    expect(await repo.refuseAsked((row as { id: string }).id, w.companyId, (row as { updatedAt: Date }).updatedAt.toISOString(), "Full", BY)).toBe("done");
+    expect(await db.transaction((tx) => repo.refuseAsked(tx, (row as { id: string }).id, w.companyId, (row as { updatedAt: Date }).updatedAt.toISOString(), "Full", BY))).toBe("done");
     expect(await repo.askedOf([w.service.id], w.agent, w.companyId, long)).toMatchObject([{ status: "refused", refusedReason: "Full" }]);
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(0);
   });

@@ -1,6 +1,6 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { zipUnpackedBytes } from "../zipSize";
+import { openZip, zipUnpackedBytes } from "../zipSize";
 
 interface ZipFile {
   name: string;
@@ -125,5 +125,24 @@ describe("zipUnpackedBytes", () => {
     const corrupt = zipOf([{ name: "a.xml", data: Buffer.alloc(100, "a") }]);
     corrupt.fill(0xff, 30 + "a.xml".length, 30 + "a.xml".length + 4);
     expect(zipUnpackedBytes(corrupt, LIMITS)).toBeNull();
+  });
+});
+
+describe("openZip", () => {
+  const files = [{ name: "a.xml", data: Buffer.from("one") }, { name: "b/c.bin", data: Buffer.from("two"), stored: true }];
+  const limits = { maxEntries: 5, maxBytes: 100 };
+
+  it("names the files and unpacks one of them", () => {
+    const zip = openZip(zipOf(files), limits)!;
+    expect(zip.names).toEqual(["a.xml", "b/c.bin"]);
+    expect([zip.read("a.xml"), zip.read("b/c.bin")].map(String)).toEqual(["one", "two"]);
+    expect(zip.read("d")).toBeNull();
+  });
+
+  it("opens none that is over a limit, encrypted or no plain zip", () => {
+    expect(openZip(zipOf(files), { ...limits, maxBytes: 5 })).toBeNull();
+    expect(openZip(zipOf(files), { ...limits, maxEntries: 1 })).toBeNull();
+    expect(openZip(zipOf(files, { flags: 1 }), limits)).toBeNull();
+    expect(openZip(Buffer.from("PK"), limits)).toBeNull();
   });
 });

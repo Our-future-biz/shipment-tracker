@@ -16,6 +16,7 @@ export interface ZipLimits {
 
 // One file as the zip's central directory lists it.
 interface ZipEntry {
+  name: string;
   flags: number;
   method: number;
   packed: number;
@@ -58,6 +59,7 @@ function centralDirectory(buf: Buffer, maxEntries: number): ZipEntry[] | null {
   while (p + 4 <= eocd && buf.readUInt32LE(p) === CEN) {
     if (p + 46 > eocd || entries.length >= count) return null;
     entries.push({
+      name: buf.toString("utf8", p + 46, p + 46 + buf.readUInt16LE(p + 28)),
       flags: buf.readUInt16LE(p + 8),
       method: buf.readUInt16LE(p + 10),
       packed: buf.readUInt32LE(p + 20),
@@ -81,7 +83,34 @@ function centralDirectory(buf: Buffer, maxEntries: number): ZipEntry[] | null {
  */
 export function zipUnpackedBytes(buf: Buffer, limits: ZipLimits): number | null {
   const entries = centralDirectory(buf, limits.maxEntries);
-  if (!entries) return null;
+  return entries && unpackedBytes(buf, entries, limits);
+}
+
+/** A zip that keeps to the limits, opened: the names of its files, and one of them unpacked. Null for one that does not, or cannot be read (see zipUnpackedBytes). */
+export function openZip(buf: Buffer, limits: ZipLimits): { names: string[]; read: (name: string) => Buffer | null } | null {
+  const entries = centralDirectory(buf, limits.maxEntries);
+  const total = entries && unpackedBytes(buf, entries, limits);
+  if (!entries || total === null || total > limits.maxBytes) return null;
+  return {
+    names: entries.map((e) => e.name),
+    read: (name) => {
+      const entry = entries.find((e) => e.name === name);
+      const data = entry && packedData(buf, entry);
+      if (!entry || !data) return null;
+      return entry.method === STORED ? data : inflateRawSync(data, { maxOutputLength: limits.maxBytes });
+    },
+  };
+}
+
+/** A file's bytes as they stand in the zip; null when they do not stand where the directory says, or are encrypted. */
+function packedData(buf: Buffer, e: ZipEntry): Buffer | null {
+  if (e.flags & 0x1) return null;
+  if (e.local + 30 > buf.length || buf.readUInt32LE(e.local) !== LOC) return null;
+  const start = e.local + 30 + buf.readUInt16LE(e.local + 26) + buf.readUInt16LE(e.local + 28);
+  return start + e.packed > buf.length ? null : buf.subarray(start, start + e.packed);
+}
+
+function unpackedBytes(buf: Buffer, entries: ZipEntry[], limits: ZipLimits): number | null {
 
   // The declared sizes first: a zip that says it is too big is refused without unpacking anything.
   let declared = 0;
@@ -94,11 +123,8 @@ export function zipUnpackedBytes(buf: Buffer, limits: ZipLimits): number | null 
   // Then what the files really unpack to, each capped at what is left of the limit.
   let total = 0;
   for (const e of entries) {
-    if (e.flags & 0x1) return null;
-    if (e.local + 30 > buf.length || buf.readUInt32LE(e.local) !== LOC) return null;
-    const dataStart = e.local + 30 + buf.readUInt16LE(e.local + 26) + buf.readUInt16LE(e.local + 28);
-    if (dataStart + e.packed > buf.length) return null;
-    const data = buf.subarray(dataStart, dataStart + e.packed);
+    const data = packedData(buf, e);
+    if (!data) return null;
     if (e.method === STORED) {
       total += e.packed;
     } else if (e.method === DEFLATED) {

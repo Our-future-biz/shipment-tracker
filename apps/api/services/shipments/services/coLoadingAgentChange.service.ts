@@ -201,17 +201,17 @@ class CoLoadingAgentChangeService {
       }
     }
     const by = await this.by(actor);
+    const words = changeWords(row.was, asked);
     const alongside = async (tx: Tx) => {
       if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
       await repo.writeToSource(tx, row, asked);
       if (money) await oweAgentCharges(tx, { companyId, shipmentId: own.id, userId, role }, row.sourceId, row.id);
+      await record.answered(tx, { ...this.of(row), shipmentIds: [own.id], text: `Accepted the agent's change of ${job}: ${words}`, agentText: `Your change of ${job} is accepted: ${words}` }, actor, by);
     };
     if (write.how === "write") await shipmentService.update(own.id, companyId, write.data, userId, role, undefined, undefined, { ...(write.data.cargoDimensions ? { expectedCargoDimensions: lines } : {}), alongside });
     else await db.transaction(alongside);
     // Its amounts, straight away; what cannot go now is retried (shipmentPush). Never throws.
     if (money) await deliverShipmentPushes(own.id);
-    const words = changeWords(row.was, asked);
-    await record.add("ours", { ...this.of(row), did: "answered", shipmentIds: [own.id], text: `Accepted the agent's change of ${job}: ${words}`, agentText: `Your change of ${job} is accepted: ${words}` }, actor);
     return { jobNumber: own.jobNumber, over: await this.recount(own.id, companyId), notes };
   }
 
@@ -229,13 +229,13 @@ class CoLoadingAgentChangeService {
       await shipmentService.update(own.id, companyId, { status: CANCELLED_STATUS, cancelReason: reason }, userId, role, undefined, undefined, {
         alongside: async (tx) => {
           if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+          await record.answered(tx, { ...this.of(row), sailingId: on?.sailingId ?? null, shipmentIds: [own.id], text: sentences(`Accepted the agent's cancellation of ${job}`, row.note), agentText: `Your cancellation of ${job} is accepted`, atOnce: true }, actor, by);
         },
       });
     } catch (err) {
       if (on && err instanceof APIError) throw new APIError(err.code, `${job} was taken out of its box, but not cancelled: ${err.message}`);
       throw err;
     }
-    await record.add("ours", { ...this.of(row), sailingId: on?.sailingId ?? null, did: "answered", shipmentIds: [own.id], text: sentences(`Accepted the agent's cancellation of ${job}`, row.note), agentText: `Your cancellation of ${job} is accepted`, atOnce: true }, actor);
     return { jobNumber: own.jobNumber, over: false, notes };
   }
 
@@ -243,9 +243,11 @@ class CoLoadingAgentChangeService {
     const problem = refuseReasonProblem(reason);
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.found(id, actor.companyID);
-    if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw APIError.failedPrecondition(NOT_WAITING);
-    const [what, job] = [row.kind === "cancel" ? "cancellation" : "change", await this.jobOf(row)];
-    await record.add("ours", { ...this.of(row), did: "answered", shipmentIds: [row.shipmentId], text: sentences(`Refused the agent's ${what} of ${job}`, reason), agentText: sentences(`Your ${what} of ${job} was refused`, reason), atOnce: true }, actor);
+    const [what, job, by] = [row.kind === "cancel" ? "cancellation" : "change", await this.jobOf(row), await this.by(actor)];
+    const settle = async (tx: Tx) => {
+      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+    };
+    await record.answer(settle, { ...this.of(row), shipmentIds: [row.shipmentId], text: sentences(`Refused the agent's ${what} of ${job}`, reason), agentText: sentences(`Your ${what} of ${job} was refused`, reason), atOnce: true }, actor, by);
   }
 
   private async invoiced(shipmentId: string, companyId: string): Promise<Set<string>> {

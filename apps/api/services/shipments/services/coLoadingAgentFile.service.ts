@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
+import { addDays, businessDay } from "../../../lib/businessDate";
 import type { FileContent } from "../../../lib/fileContent";
 import { isUuid } from "../../../lib/uuid";
+import type { Tx } from "../db/db";
 import type { AgentFile, AgentFiles, AgentFileToCheck, AgentShownFile, AgentVisibility, ServiceAgentFiles } from "../interfaces/interfaces";
-import { AGENT_FILE_KINDS, AGENT_FILE_MAX_BYTES, AGENT_FILE_NOTE_MAX, agentFileRef, agentFileType, cleanFileName, filedName, isAgentFileKind, isReplaceable, kindProblem, shareProblem } from "../lib/coLoadingAgentFile";
+import { AGENT_FILE_KINDS, AGENT_FILE_MAX_BYTES, AGENT_FILE_NOTE_MAX, agentFileKey, agentFileRef, agentFileType, cleanFileName, filedName, isAgentFileKind, isReplaceable, kindProblem, shareProblem } from "../lib/coLoadingAgentFile";
 import { refuseReasonProblem } from "../lib/coLoadingAgentQueue";
 import { sentences } from "../lib/coLoadingAgentRecord";
 import { agentFileContentUrl, companyOfAgentFileToken, type AgentLinkKind } from "../lib/contentToken";
@@ -117,6 +119,9 @@ class CoLoadingAgentFileService {
     const { place, called } = await this.placeFor(of, agent, companyId);
     const problem = kindProblem(sent.kind, of.shipmentId ? "shipment" : "box");
     if (problem) throw APIError.invalidArgument(problem);
+    const limited = { serviceId: place.serviceId, agentCustomerId: agent };
+    // Before the file is looked at and stored; it is counted again, by turns, as it is kept.
+    await withDailyLimit(limited, caller, async () => requireUnderDaily(await repo.sentSince(caller.userID, companyId, dayStart())), "files");
     const note = sent.note.trim();
     if (note.length > AGENT_FILE_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${AGENT_FILE_NOTE_MAX} characters.`);
     const bytes = Buffer.from(sent.contentBase64, "base64");
@@ -127,12 +132,12 @@ class CoLoadingAgentFileService {
     if ("error" in type) throw APIError.invalidArgument(type.error);
 
     const by = await this.by(caller);
-    const storageKey = `${agent}/${randomUUID()}`;
+    const storageKey = agentFileKey(businessDay(new Date()), agent, randomUUID());
     await agentFileBucket.upload(storageKey, bytes, { contentType: type.type });
     const values = { serviceId: place.serviceId, agentCustomerId: agent, sailingId: place.sailingId, shipmentId: of.shipmentId, kind: sent.kind, note, fileName, fileType: type.type, fileSize: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), storageKey };
     let id: string | null;
     try {
-      id = await withDailyLimit({ serviceId: place.serviceId, agentCustomerId: agent }, caller, () => repo.add(values, companyId, by, dayStart(), requireUnderDaily), "files");
+      id = await withDailyLimit(limited, caller, () => repo.add(values, companyId, by, dayStart(), requireUnderDaily), "files");
     } catch (err) {
       await this.drop(storageKey);
       throw err;
@@ -226,8 +231,9 @@ class CoLoadingAgentFileService {
     const replaces = said.how === "replace" ? earlier : null;
     if (replaces?.approved && !canManageDocuments(actor.role)) throw APIError.permissionDenied(replaceApprovedRefusal(replaces.fileName));
     const by = await this.by(actor);
-    const settle = async (tx: Parameters<typeof repo.settle>[5]) => {
+    const settle = async (tx: Tx) => {
       if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      await record.answered(tx, { ...this.of(row), text: `Accepted the agent's file: ${words(row)}${replaces ? `, in place of ${replaces.fileName}` : ""}`, agentText: `Your file is accepted: ${words(row)}` }, actor, by);
     };
     const bytes = await this.bytesOf(row);
     const file = { fileName: filedName(row.kind, row.fileName), fileType: row.fileType, documentType, sourceRef: agentFileRef(row.id) };
@@ -246,7 +252,6 @@ class CoLoadingAgentFileService {
         if (replaces) await masterJobDocumentRepository.setAside(tx, masterJobId!, companyId, replaces.sourceRef, REPLACED_PREFIX);
       });
     }
-    await record.add("ours", { ...this.of(row), did: "answered", text: `Accepted the agent's file: ${words(row)}${replaces ? `, in place of ${replaces.fileName}` : ""}`, agentText: `Your file is accepted: ${words(row)}` }, actor);
   }
 
   /** The Master Job a box's file is filed on. */
@@ -262,8 +267,11 @@ class CoLoadingAgentFileService {
     const problem = refuseReasonProblem(reason);
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.found(id, actor.companyID);
-    if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw APIError.failedPrecondition(NOT_WAITING);
-    await record.add("ours", { ...this.of(row), did: "answered", text: sentences(`Refused the agent's file: ${words(row)}`, reason), agentText: sentences(`Your file was refused: ${words(row)}`, reason), atOnce: true }, actor);
+    const by = await this.by(actor);
+    const settle = async (tx: Tx) => {
+      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+    };
+    await record.answer(settle, { ...this.of(row), text: sentences(`Refused the agent's file: ${words(row)}`, reason), agentText: sentences(`Your file was refused: ${words(row)}`, reason), atOnce: true }, actor, by);
   }
 
   /** Whether a handling agent's portal shows this shipment or Master Job, whose, and which of its documents that agent sees. */
@@ -311,8 +319,8 @@ class CoLoadingAgentFileService {
     if (!companyId) return null;
     try {
       if (kind === "sent") {
-        const row = await repo.get(id, companyId);
-        return row && row.status !== "withdrawn" ? { fileName: row.fileName, fileType: row.fileType, buffer: await agentFileBucket.download(row.storageKey) } : null;
+        const row = await repo.openable(id, companyId);
+        return row ? { fileName: row.fileName, fileType: row.fileType, buffer: await agentFileBucket.download(row.storageKey) } : null;
       }
       const [shown] = await repo.shown(companyId, { shareId: id });
       if (!shown?.storageKey) return null;
@@ -322,6 +330,28 @@ class CoLoadingAgentFileService {
       log.warn(err, "Co-Loading: a file between us and an agent is missing from storage", { kind, id });
       return null;
     }
+  }
+
+  /**
+   * Clears storage of files no record keeps: a send or a withdrawal that broke off between the two. Of the days from a week to
+   * two days ago only, so that nothing just being sent is touched. What we refused stays, on our own decision (31 Dec 2026).
+   */
+  async sweep(today = businessDay(new Date())): Promise<{ removed: number }> {
+    let removed = 0;
+    for (let back = 2; back <= 7; back++) {
+      const names: string[] = [];
+      for await (const entry of agentFileBucket.list({ prefix: `${addDays(today, -back)}/` })) names.push(entry.name);
+      for (let i = 0; i < names.length; i += 500) {
+        const some = names.slice(i, i + 500);
+        const kept = await repo.keptKeys(some);
+        for (const name of some.filter((n) => !kept.has(n))) {
+          await agentFileBucket.remove(name);
+          removed++;
+        }
+      }
+    }
+    if (removed > 0) log.info("Co-Loading: files of agents that no record keeps were removed from storage", { removed });
+    return { removed };
   }
 
   private async bytesOf(row: CoLoadingAgentFileRecord): Promise<Buffer> {

@@ -2,7 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import type { AgentLineChange } from "../../invoicing/interfaces/interfaces";
 import type { AgentCostCharge, AgentCostToDecide, AgentMoney } from "../interfaces/interfaces";
 import { boxCostWith, boxKindOfAgent, checkOwnCharge, moneyCharges, type OwnChargeInput } from "../lib/coLoadingAgentCharge";
@@ -11,6 +11,7 @@ import { sentences } from "../lib/coLoadingAgentRecord";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import { requestIdOf } from "../lib/requestId";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentChargeRepository as repo, type ListedCharge } from "../repositories/coLoadingAgentCharge.repository";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCosts } from "../repositories/coLoadingBoxCost.repository";
@@ -83,11 +84,12 @@ class CoLoadingAgentChargeService {
     }
   }
 
-  /** The agent charges us: for one of its shipments on the sailing (`shipmentId`), or for a container of a box it handles. */
-  async ask(sailingId: string, of: { shipmentId: string | null; containerNo: number }, input: OwnChargeInput, caller: Caller): Promise<{ id: string }> {
+  /** The agent charges us: for one of its shipments on the sailing (`shipmentId`), or for a container of a box it handles. A second send of one form (`requestId`) charges us once. */
+  async ask(sailingId: string, of: { shipmentId: string | null; containerNo: number }, input: OwnChargeInput, requestId: string | undefined, caller: Caller): Promise<{ id: string }> {
     const { companyID: companyId } = caller;
     const agent = await portal.bookingAgent(caller);
     const { row, service } = await portal.found(sailingId, agent, companyId);
+    const request = requestIdOf(requestId);
     const checked = checkOwnCharge(input);
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     const { charge } = checked;
@@ -101,11 +103,17 @@ class CoLoadingAgentChargeService {
     } else if (!Number.isInteger(of.containerNo) || of.containerNo < 1 || of.containerNo > row.containerCount) throw APIError.invalidArgument("Pick the container the charge is for.");
     const by = await this.by(caller);
     const place = of.shipmentId ? { shipmentId: of.shipmentId, containerNo: 0 } : { shipmentId: null, containerNo: of.containerNo };
-    const id = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, () =>
-      repo.ask({ serviceId: service.id, agentCustomerId: agent, sailingId: row.id, ...place, ...charge }, companyId, by, dayStart(), requireUnderDaily),
+    const made = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, () =>
+      repo.ask({ serviceId: service.id, agentCustomerId: agent, sailingId: row.id, requestId: request, ...place, ...charge }, companyId, by, dayStart(), requireUnderDaily),
     );
+    if ("earlier" in made) {
+      const { earlier } = made;
+      const same = earlier.status !== "withdrawn" && earlier.sailingId === row.id && earlier.shipmentId === place.shipmentId && earlier.containerNo === place.containerNo && earlier.code === charge.code && earlier.what === charge.what && Number(earlier.amount) === charge.amount && earlier.currency === charge.currency;
+      if (!same) throw APIError.failedPrecondition("This charge was sent already, before your last changes: close this form and look at it in your list.");
+      return { id: earlier.id };
+    }
     await record.add("agent", { serviceId: service.id, agentCustomerId: agent, sailingId: row.id, did: "charge", shipmentIds: of.shipmentId ? [of.shipmentId] : [], text: `Sent us a charge for ${job || this.containerWords(row, of.containerNo)}: ${charge.what}` }, caller);
-    return { id };
+    return { id: made.id };
   }
 
   async withdraw(id: string, expected: string, caller: Caller): Promise<void> {
@@ -148,29 +156,31 @@ class CoLoadingAgentChargeService {
     this.requireManager(actor);
     const row = await this.found(id, actor.companyID);
     if (row.status !== "waiting" || row.updatedAt.toISOString() !== expected) throw APIError.failedPrecondition(NOT_WAITING);
-    if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, expected, actor);
-    else await this.acceptOnBox(row, expected, how, actor);
-    const what = `${money(row)}, ${row.what}`;
-    await record.add("ours", { ...this.of(row), did: "answered", text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${what}` }, actor);
+    const by = await this.by(actor);
+    const settle = async (tx: Tx) => {
+      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      await record.answered(tx, { ...this.of(row), text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${money(row)}, ${row.what}` }, actor, by);
+    };
+    if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, settle, actor);
+    else await this.acceptOnBox(row, settle, how, actor, by);
   }
 
-  private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, expected: string, actor: Caller): Promise<void> {
+  private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, settle: (tx: Tx) => Promise<void>, actor: Caller): Promise<void> {
     const { companyID: companyId, userID: userId, role } = actor;
     const own = await shipmentService.getById(shipmentId, companyId);
     if (!own) throw APIError.failedPrecondition("The shipment was deleted: the charge can only be refused.");
     if (own.status === CANCELLED_STATUS) throw APIError.failedPrecondition(`${own.jobNumber} is cancelled: the charge can only be refused. What is owed all the same comes with the agent's invoice.`);
     const { outcome } = await invoicing._internalAgentCost({ shipmentId, chargeId: row.id, agentId: row.agentCustomerId, code: row.code, what: row.what, amount: Number(row.amount), currency: row.currency, check: true });
     if (outcome === "billed") throw APIError.failedPrecondition(`${own.jobNumber} has an invoice, so its estimated costs stay as they are: the charge can only be refused. Enter the agent's own invoice when it comes.`);
-    const by = await this.by(actor);
     await db.transaction(async (tx) => {
-      if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      await settle(tx);
       await oweAgentCost(tx, { companyId, shipmentId, userId, role }, row.id);
     });
     // Straight away; what cannot go now is retried (shipmentPush). Never throws.
     await deliverShipmentPushes(shipmentId);
   }
 
-  private async acceptOnBox(row: CoLoadingAgentChargeRecord, expected: string, how: string, actor: Caller): Promise<void> {
+  private async acceptOnBox(row: CoLoadingAgentChargeRecord, settle: (tx: Tx) => Promise<void>, how: string, actor: Caller, by: { id: string; name: string }): Promise<void> {
     if (how !== "add" && how !== "replace") throw APIError.invalidArgument("Say whether the charge is added to the box cost or put in its place.");
     const { companyID: companyId } = actor;
     const sailing = await sailings.get(row.sailingId, companyId);
@@ -181,11 +191,8 @@ class CoLoadingAgentChargeService {
     const stored = (await boxCosts.list(sailing.id, companyId)).filter((c) => c.containerNo === row.containerNo).map((c) => ({ kind: c.kind, amount: c.amount === null ? null : Number(c.amount), currency: c.currency, note: c.note }));
     const next = boxCostWith(stored.find((c) => c.kind === kind) ?? null, { what: row.what, amount: Number(row.amount), currency: row.currency }, how);
     if ("error" in next) throw APIError.failedPrecondition(next.error);
-    const by = await this.by(actor);
     try {
-      await boxCosts.save(sailing.id, companyId, row.containerNo, [{ kind, ...next.cost }], stored, by, false, stageHasLeft(sailing.stage) ? `The agent's charge: ${row.what}`.slice(0, 300) : "", undefined, async (tx) => {
-        if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
-      });
+      await boxCosts.save(sailing.id, companyId, row.containerNo, [{ kind, ...next.cost }], stored, by, false, stageHasLeft(sailing.stage) ? `The agent's charge: ${row.what}`.slice(0, 300) : "", undefined, settle);
     } catch (err) {
       if (err instanceof BoxCostsChangedMeanwhile) throw APIError.aborted("The box costs were changed meanwhile, so nothing was saved: look at them as they are now.");
       throw err;
@@ -197,9 +204,11 @@ class CoLoadingAgentChargeService {
     const problem = refuseReasonProblem(reason);
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.found(id, actor.companyID);
-    if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw APIError.failedPrecondition(NOT_WAITING);
-    const what = `${money(row)}, ${row.what}`;
-    await record.add("ours", { ...this.of(row), did: "answered", text: sentences(`Refused the agent's charge: ${row.what}`, reason), agentText: sentences(`Your charge was refused: ${what}`, reason), atOnce: true }, actor);
+    const [by, what] = [await this.by(actor), `${money(row)}, ${row.what}`];
+    const settle = async (tx: Tx) => {
+      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "refused", refusedReason: reason.trim() }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+    };
+    await record.answer(settle, { ...this.of(row), text: sentences(`Refused the agent's charge: ${row.what}`, reason), agentText: sentences(`Your charge was refused: ${what}`, reason), atOnce: true }, actor, by);
   }
 
   private requireManager(actor: Caller): void {

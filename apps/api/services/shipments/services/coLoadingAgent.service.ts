@@ -10,6 +10,7 @@ import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, ag
 import { NO_MORE, bookingClosed, cargoWords, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { agentRunsBoxes, overRealBox, REFUSED_SHOWN_DAYS } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
+import { requestIdOf } from "../lib/requestId";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking, type WaitingSum } from "../repositories/coLoadingAgentBooking.repository";
 import { askedByAgent } from "../repositories/coLoadingAgentQueue.repository";
@@ -209,14 +210,14 @@ class CoLoadingAgentService {
     const { row, service } = await this.found(id, agent, companyId);
     this.requireBooksOnto(service);
     if (!isBookingKind(kind)) throw APIError.invalidArgument("A shipment is either Nominated or Routed.");
-    if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
+    const request = requestIdOf(requestId);
     if (shipmentId && kind !== "nominated") throw APIError.invalidArgument("Only a nominated booking names one of our shipments.");
     let fields = this.checked(kind, input, !!shipmentId);
     let jobNumber = "";
     // Asked before the shipment is judged: the first send's own booking is why it cannot be booked again.
     const typed = { sailingId: row.id, kind, shipmentId: shipmentId?.toLowerCase() ?? null, fields };
     const sentAlready = async () => {
-      const sent = requestId ? await bookingRepo.byRequest(requestId, agent, companyId) : null;
+      const sent = request ? await bookingRepo.byRequest(request, agent, companyId) : null;
       return sent && { id: this.sentBefore(sent, typed) };
     };
     const sent = await sentAlready();
@@ -237,7 +238,7 @@ class CoLoadingAgentService {
       fields = { ...fields, shipper: named.shipper, consignee: named.consignee };
     }
     const fits = await this.roomFor(row, service, fields, null, companyId);
-    const outcome = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service, sum, requests) => {
+    const outcome = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId: request }, companyId, await this.by(caller), (sailing, waiting, service, sum, requests) => {
       // Closed, or given to another agent, since it was read above: gone from this agent's portal.
       if (!service || service.closedAt || service.handlingAgentId !== agent) throw APIError.notFound("Sailing not found");
       this.requireOpen(sailing);

@@ -451,29 +451,32 @@ class CoLoadingAgentQueueRepository {
     await tx.update(cargo).set({ status: "confirmed", chargesLog: [...now.chargesLog, ...logged(now.charges, now.charges, { name: by.name, agent: false }, true, at)], shipmentId, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, now.companyId), eq(cargo.id, now.id)));
   }
 
-  async refuseAsked(id: string, companyId: string, expected: string, reason: string, by: By): Promise<"done" | "decided" | "changed"> {
-    return db.transaction(async (tx) => {
-      const now = await this.holdAsked(tx, id, companyId, expected);
-      if (typeof now === "string") return now;
-      const at = after(now.updatedAt);
-      await tx.update(cargo).set({ status: "refused", refusedReason: reason, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
-      return "done";
-    });
+  async refuseAsked(tx: Tx, id: string, companyId: string, expected: string, reason: string, by: By): Promise<"done" | "decided" | "changed"> {
+    const now = await this.holdAsked(tx, id, companyId, expected);
+    if (typeof now === "string") return now;
+    const at = after(now.updatedAt);
+    await tx.update(cargo).set({ status: "refused", refusedReason: reason, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
+    return "done";
   }
 
   // ─── The boxes the agent proposes ───
 
-  async propose(values: { serviceId: string; agentCustomerId: string; note: string } & SailingValues, companyId: string, by: By, judge: ServiceJudge, dayStart: Date): Promise<string> {
+  /** Keeps a box the agent proposes. "earlier": this form (`requestId`) was sent before. */
+  async propose(values: { serviceId: string; agentCustomerId: string; note: string; requestId: string | null } & SailingValues, companyId: string, by: By, judge: ServiceJudge, dayStart: Date): Promise<{ id: string } | { earlier: CoLoadingBoxProposalRecord }> {
     return db.transaction(async (tx) => {
       const service = await heldService(tx, values.serviceId, companyId);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-ask:${companyId}:${values.agentCustomerId}`}))`);
+      const [earlier] = values.requestId
+        ? await tx.select().from(proposals).where(and(eq(proposals.companyId, companyId), isNull(proposals.deletedAt), eq(proposals.agentCustomerId, values.agentCustomerId), eq(proposals.requestId, values.requestId))).limit(1)
+        : [];
+      if (earlier) return { earlier };
       const [waiting] = await tx
         .select({ n: count() })
         .from(proposals)
         .where(and(eq(proposals.companyId, companyId), isNull(proposals.deletedAt), eq(proposals.serviceId, values.serviceId), eq(proposals.agentCustomerId, values.agentCustomerId), eq(proposals.status, "waiting")));
       judge(service, waiting?.n ?? 0, await requestsSince(tx, by.id, companyId, dayStart));
       const [row] = await tx.insert(proposals).values({ companyId, ...values, proposedById: by.id, proposedByName: by.name }).returning({ id: proposals.id });
-      return row!.id;
+      return row!;
     });
   }
 

@@ -6,6 +6,7 @@ import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
 import { asCompany } from "../../../lib/internalCall";
 import { isUuid } from "../../../lib/uuid";
+import type { Tx } from "../db/db";
 import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentNewsLine, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, LoadMarkSaid, MeasuredFigures, RequestScreening, ServiceAgentQueue } from "../interfaces/interfaces";
 import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
 import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxCorrectionsWords, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
@@ -16,6 +17,7 @@ import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf
 import { chargeItem, NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
+import { requestIdOf } from "../lib/requestId";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentQueueRepository as queueRepo, ConfirmedMeanwhile, type Told } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentRecordRepository as recordRepo } from "../repositories/coLoadingAgentRecord.repository";
@@ -211,10 +213,10 @@ class CoLoadingAgentQueueService {
     const agent = await coLoadingAgentService.bookingAgent(caller);
     const service = await this.runBy(serviceId, agent, caller.companyID);
     if (!isBookingKind(kind)) throw APIError.invalidArgument("A shipment is either Nominated or Routed.");
-    if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
+    const request = requestIdOf(requestId);
     const fields = this.checked(kind, input);
     const still = this.stillRuns(agent);
-    const row = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: requestId?.toLowerCase() ?? null }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
+    const row = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: request }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
       requireUnderDaily(requests);
       if (waiting >= ASKED_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting for us: no more can be added until some are confirmed.`);
@@ -495,21 +497,29 @@ class CoLoadingAgentQueueService {
     }
   }
 
-  async propose(serviceId: string, input: SailingInput, note: string, caller: Caller): Promise<{ id: string }> {
+  /** Proposes a new box, which waits for us. A second send of one form (`requestId`) proposes it once. */
+  async propose(serviceId: string, input: SailingInput, note: string, requestId: string | undefined, caller: Caller): Promise<{ id: string }> {
     const agent = await coLoadingAgentService.bookingAgent(caller);
     const service = await this.runBy(serviceId, agent, caller.companyID);
+    const request = requestIdOf(requestId);
     const checked = checkSailingInput(input, today());
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     const words = note.trim();
     if (words.length > PROPOSAL_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${PROPOSAL_NOTE_MAX} characters.`);
     const still = this.stillRuns(agent);
-    const id = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
+    const made = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, requestId: request, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
       requireUnderDaily(requests);
       if (waiting >= PROPOSALS_MAX) throw APIError.failedPrecondition(`You have ${waiting} proposed boxes waiting for us: no more can be added until some are answered.`);
     }, dayStart()));
+    if ("earlier" in made) {
+      const { earlier } = made;
+      const same = earlier.status !== "withdrawn" && earlier.serviceId === service.id && earlier.note === words && (Object.keys(checked.values) as (keyof typeof checked.values)[]).every((k) => earlier[k] === checked.values[k]);
+      if (!same) throw APIError.failedPrecondition("This box was proposed already, before your last changes: close this form and look at it in your list.");
+      return { id: earlier.id };
+    }
     await this.agentDid({ serviceId: service.id, agentCustomerId: agent, did: "proposed", text: sentences(`Proposed the box ${nameOf(checked.values)}`, words) }, caller);
-    return { id };
+    return { id: made.id };
   }
 
   async withdrawProposal(id: string, caller: Caller): Promise<void> {
@@ -655,11 +665,11 @@ class CoLoadingAgentQueueService {
         after: async (tx, created) => {
           await queueRepo.confirmAsked(tx, held, created.id, by);
           if (row.charges.length > 0) await oweAgentCharges(tx, { companyId, shipmentId: created.id, userId: userID, role: actor.role }, row.id);
+          await record.answered(tx, { ...ofRow(row), shipmentIds: [created.id], text: sentences(`Confirmed the agent's booking of ${cargoWords(row)}: ${created.jobNumber}`, screened), agentText: `Your booking of ${cargoWords(row)} is confirmed: ${created.jobNumber}` }, actor, by);
         },
       },
     });
     if (row.charges.length > 0) await deliverShipmentPushes(made.shipment.id);
-    await record.add("ours", { ...ofRow(row), did: "answered", shipmentIds: [made.shipment.id], text: sentences(`Confirmed the agent's booking of ${cargoWords(row)}: ${made.shipment.jobNumber}`, screened), agentText: `Your booking of ${cargoWords(row)} is confirmed: ${made.shipment.jobNumber}` }, actor);
     return { shipmentId: made.shipment.id, jobNumber: made.shipment.jobNumber };
   }
 
@@ -667,9 +677,12 @@ class CoLoadingAgentQueueService {
     const problem = refuseReasonProblem(reason);
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.askedOfCompany(id, actor.companyID);
-    const outcome = await queueRepo.refuseAsked(row.id, actor.companyID, expected, reason.trim(), await this.by(actor));
-    if (outcome !== "done") throw this.outcome(outcome, "The agent changed this booking meanwhile, so nothing was saved: look at it as it is now.");
-    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the agent's booking of ${cargoWords(row)}`, reason), agentText: sentences(`Your booking of ${cargoWords(row)} was refused`, reason), atOnce: true }, actor);
+    const by = await this.by(actor);
+    const settle = async (tx: Tx) => {
+      const outcome = await queueRepo.refuseAsked(tx, row.id, actor.companyID, expected, reason.trim(), by);
+      if (outcome !== "done") throw this.outcome(outcome, "The agent changed this booking meanwhile, so nothing was saved: look at it as it is now.");
+    };
+    await record.answer(settle, { ...ofRow(row), text: sentences(`Refused the agent's booking of ${cargoWords(row)}`, reason), agentText: sentences(`Your booking of ${cargoWords(row)} was refused`, reason), atOnce: true }, actor, by);
   }
 
   /** Approves a proposed box: it becomes a sailing of the service, as if one of us had made it. `corrected`: the box as we want it, which the agent is told; left out, as it was proposed. */
@@ -682,9 +695,9 @@ class CoLoadingAgentQueueService {
     const by = await this.by(actor);
     const sailing = await coLoadingSailingService.create(row.serviceId, box, actor, async (tx, made) => {
       if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "approved", sailingId: made.id }, by, tx))) throw this.answered();
+      const corrections = boxCorrectionsWords(row, made);
+      await record.answered(tx, { ...ofRow(row), sailingId: made.id, text: sentences(`Approved the box the agent proposed: ${nameOf(row)}`, corrections && `Corrected: ${corrections}`), agentText: sentences(`Your box ${nameOf(row)} is approved`, corrections && `We changed: ${corrections}`), atOnce: true }, actor, by);
     });
-    const corrections = boxCorrectionsWords(row, sailing);
-    await record.add("ours", { ...ofRow(row), sailingId: sailing.id, did: "answered", text: sentences(`Approved the box the agent proposed: ${nameOf(row)}`, corrections && `Corrected: ${corrections}`), agentText: sentences(`Your box ${nameOf(row)} is approved`, corrections && `We changed: ${corrections}`), atOnce: true }, actor);
     return { sailingId: sailing.id };
   }
 
@@ -692,8 +705,11 @@ class CoLoadingAgentQueueService {
     const problem = refuseReasonProblem(reason);
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.proposalOf(id, actor.companyID);
-    if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw this.answered();
-    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the box the agent proposed: ${nameOf(row)}`, reason), agentText: sentences(`Your box ${nameOf(row)} was refused`, reason), atOnce: true }, actor);
+    const by = await this.by(actor);
+    const settle = async (tx: Tx) => {
+      if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "refused", refusedReason: reason.trim() }, by, tx))) throw this.answered();
+    };
+    await record.answer(settle, { ...ofRow(row), text: sentences(`Refused the box the agent proposed: ${nameOf(row)}`, reason), agentText: sentences(`Your box ${nameOf(row)} was refused`, reason), atOnce: true }, actor, by);
   }
 
   /** The bell (Council Outlay 18, D7): a service's coordinators hear of it - with none named, the managers and whoever made it - and a shipment's person in charge and cover hear of the shipment. */

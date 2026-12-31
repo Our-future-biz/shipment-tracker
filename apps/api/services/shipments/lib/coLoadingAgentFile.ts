@@ -1,6 +1,7 @@
 import type { AgentFileKind } from "../interfaces/interfaces";
 import { DOCUMENT_TYPES, documentTypeLabel } from "./requiredDocuments";
 import { sniffFileType } from "../../../lib/fileType";
+import { openZip } from "../../../lib/zipSize";
 
 // The papers between us and a handling agent (Council Outlay 18, B7; owner's answers, 31 Dec 2026). The agent sends files of a
 // fixed list of kinds, for its own shipments and for the box; each waits until one of us accepts it into our documents or refuses
@@ -73,11 +74,33 @@ export function agentFileType(name: string, bytes: Buffer): { type: string } | {
     return named.includes(ext) ? { type: sniffed } : { error: `The file's name does not say what it is: it should end in .${named[0]}.` };
   }
   const office = OFFICE[ext];
-  if (office && bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) && bytes.includes(office.part)) {
-    // The names of a ZIP's parts stand in it as they are.
-    return bytes.includes("vbaProject.bin") ? { error: "The file holds macros: save it without them, or as a PDF." } : { type: office.type };
-  }
-  return { error: ALLOWED_WORDS };
+  if (!office) return { error: ALLOWED_WORDS };
+  // Excel and Word keep a file with a password in the wrapping of their old formats.
+  if (bytes.subarray(0, 8).equals(OLD_OFFICE)) return { error: "The file has a password, or is of an old Excel or Word: save it without a password as .xlsx or .docx, or as a PDF." };
+  const problem = officeProblem(bytes, office.part);
+  return problem ? { error: problem } : { type: office.type };
+}
+
+const OLD_OFFICE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+/** No paper needs more, and more is how a small file fills a computer that opens it. */
+const OFFICE_LIMITS = { maxEntries: 5000, maxBytes: 200 * 1024 * 1024 };
+const CONTENT_TYPES = "[content_types].xml";
+const UNREADABLE = "The file could not be read as an Excel or Word file: save it again, or send it as a PDF.";
+const MACROS = "The file holds macros: save it without them, or as a PDF.";
+const HOLDS_MORE = "Another file or a small program is put inside this one: take it out, or send it as a PDF.";
+
+/** What is wrong with an Excel or Word file, by its own list of parts and what that list says they are; null when nothing. A chart's own workbook inside a Word file is no harm. */
+function officeProblem(bytes: Buffer, main: string): string | null {
+  const zip = openZip(bytes, OFFICE_LIMITS);
+  const names = zip?.names.map((n) => n.toLowerCase()) ?? [];
+  // Two parts of one name: the one checked need not be the one that opens.
+  if (!zip || new Set(names).size !== names.length || !names.includes(main)) return UNREADABLE;
+  const types = zip.read(zip.names[names.indexOf(CONTENT_TYPES)] ?? "")?.toString("utf8").toLowerCase() ?? "";
+  // Written in another way than Excel and Word do, it could say something else than is read here.
+  if (!types.includes("<types") || types.includes("&#")) return UNREADABLE;
+  if (names.some((n) => /vbaproject|vbadata|(^|\/)(macrosheets|dialogsheets)\//.test(n)) || /macroenabled|vbaproject|macrosheet/.test(types)) return MACROS;
+  if (names.some((n) => /(^|\/)activex\//.test(n) || (/(^|\/)embeddings\//.test(n) && !n.endsWith(".xlsx"))) || /oleobject|activex/.test(types)) return HOLDS_MORE;
+  return null;
 }
 
 /** Whether a document of this type may be shown to an agent: what others charge us is ours, and one with no type nobody looked at. */
@@ -86,6 +109,9 @@ export function shareProblem(documentType: string): string | null {
   return PRIVATE_TYPES.includes(documentType) ? `A document of the type ${documentTypeLabel(documentType)} shows what we pay: it is never shown to an agent.` : null;
 }
 export const PRIVATE_TYPES: readonly string[] = DOCUMENT_TYPES.filter((t) => t.endsWith("Charges"));
+
+/** Where a file's bytes are kept: by the day first, so that the job that clears storage reads a few days and not all of it. */
+export const agentFileKey = (day: string, agentCustomerId: string, id: string): string => `${day}/${agentCustomerId}/${id}`;
 
 /** The source_ref of the document an agent's file became. */
 export const agentFileRef = (id: string): string => `agent:${id}`;

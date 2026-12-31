@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
@@ -27,10 +27,21 @@ const HOUR = 3_600_000;
 class CoLoadingAgentMailService {
   /** The day whose daily e-mails this process has gone through: the database keeps who had theirs. */
   #dayDone = "";
+  /** A run that takes longer than the minute to the next one is not doubled by it. */
+  #running = false;
 
   /** One run of the scheduled job: what goes at once, and in the morning the daily e-mails. One agent's failure holds up no other. */
   async run(now = new Date()): Promise<{ atOnce: number; daily: number }> {
-    if (!emailConfigured()) return { atOnce: 0, daily: 0 };
+    if (!emailConfigured() || this.#running) return { atOnce: 0, daily: 0 };
+    this.#running = true;
+    try {
+      return await this.runOnce(now);
+    } finally {
+      this.#running = false;
+    }
+  }
+
+  private async runOnce(now: Date): Promise<{ atOnce: number; daily: number }> {
     const atOnce = await this.sendAtOnce(now);
     const day = businessDay(now);
     if (!digestDue(now) || this.#dayDone === day) return { atOnce, daily: 0 };
@@ -50,22 +61,27 @@ class CoLoadingAgentMailService {
     return auth._internalAgentMailTo({ customerId: agentCustomerId }, { authData: await serviceActor(companyId) });
   }
 
+  /**
+   * A line is marked as sent once it went, never before: a run that breaks off leaves it for the next one, and the key of each
+   * e-mail keeps the provider from sending it twice. One nobody could get yet, or that did not go in time, goes with the daily e-mail.
+   */
   private async sendAtOnce(now: Date): Promise<number> {
     let sent = 0;
+    await repo.tooLateForNow(ago(now, AT_ONCE_HOURS * HOUR));
     for (const { id, companyId, agentCustomerId, ...line } of await repo.atOnce(ago(now, AT_ONCE_HOURS * HOUR)))
       try {
         const { ourCompany, accounts } = await this.mailTo(companyId, agentCustomerId!);
-        if (!(await repo.moveOn(id, companyId, "now", "sent"))) continue;
         const mail = atOnceMail(line, ourCompany, appUrl());
-        let missed = false;
+        let [missed, unknown] = [accounts.length === 0, false];
         for (const a of accounts) {
           if ((await repo.person(a.id, companyId))?.off) continue;
           const r = await sendMail({ ...mail, to: [a.email], cc: [], attachments: [], idempotencyKey: `agent-act-${id}-${a.id}` });
           if (r.sent) sent++;
-          else if (!r.timedOut) missed = true;
+          else if (r.timedOut) unknown = true;
+          else missed = true;
         }
-        // Not sent to somebody: it goes with the next daily e-mail.
-        if (missed) await repo.moveOn(id, companyId, "sent", "daily");
+        if (missed) await repo.moveOn(id, companyId, "now", "daily");
+        else if (!unknown) await repo.moveOn(id, companyId, "now", "sent");
       } catch (err) {
         log.warn(err, "Co-Loading: news could not be e-mailed to a handling agent", { companyId, act: id });
       }
@@ -107,7 +123,7 @@ class CoLoadingAgentMailService {
   /**
    * Our reminder to the agent of these shipments (`jobs`: in words). With e-mail on it goes to every account of the agent
    * from here, answered to the person who sends it; with e-mail off that person sent it from their own mailbox and this
-   * records it. Recorded only once it went.
+   * records it. Recorded only once it went. The same words sent again on the same day, after a lost answer, go once.
    */
   async remind(of: { serviceId: string; agentCustomerId: string; shipmentIds: string[]; jobs: string }, subject: string, text: string, actor: Actor): Promise<{ emailed: boolean }> {
     const problem = reminderProblem(subject, text);
@@ -117,7 +133,8 @@ class CoLoadingAgentMailService {
       const { accounts } = await auth._internalAgentMailTo({ customerId: of.agentCustomerId });
       if (accounts.length === 0) throw APIError.failedPrecondition("Nobody of this agent has an account with a password yet: there is no address to send it to.");
       const replyTo = (await userEmailOf(actor.userID)).trim() || undefined;
-      const r = await sendMail({ to: accounts.map((a) => a.email), cc: [], replyTo, subject: reminderSubject(subject), text: text.trim(), attachments: [], idempotencyKey: randomUUID() });
+      const same = createHash("sha256").update(JSON.stringify([businessDay(new Date()), of.serviceId, of.agentCustomerId, [...of.shipmentIds].sort(), subject, text, actor.userID, accounts.map((a) => a.id).sort()])).digest("hex");
+      const r = await sendMail({ to: accounts.map((a) => a.email), cc: [], replyTo, subject: reminderSubject(subject), text: text.trim(), attachments: [], idempotencyKey: `agent-remind-${same}` });
       if (!r.sent) throw APIError.unavailable(`${r.error}. Nothing was recorded.`);
     }
     const { serviceId, agentCustomerId, shipmentIds } = of;

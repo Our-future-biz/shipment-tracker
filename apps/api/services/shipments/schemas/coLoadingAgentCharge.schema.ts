@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // What a handling agent charges us itself (Council Outlay 18, M3; rules in lib/coLoadingAgentCharge): origin handling, CFS,
@@ -23,6 +23,8 @@ export const coLoadingAgentChargeTable = pgTable(
     amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
     currency: text("currency").notNull(),
     status: text("status").notNull().default("waiting"),
+    // The id of the form it was sent with: a second send of it, after a lost answer, adds nothing.
+    requestId: uuid("request_id"),
     askedById: uuid("asked_by_id"),
     askedByName: text("asked_by_name").notNull().default(""),
     decidedById: uuid("decided_by_id"),
@@ -34,6 +36,7 @@ export const coLoadingAgentChargeTable = pgTable(
     ...defaultTableIndexes("co_loading_agent_charge", table),
     tenantIndex("co_loading_agent_charge", table),
     index("co_loading_agent_charge_service_idx").on(table.companyId, table.serviceId, table.status),
+    uniqueIndex("co_loading_agent_charge_request").on(table.companyId, table.agentCustomerId, table.requestId).where(sql`deleted_at IS NULL`),
     check("co_loading_agent_charge_status_check", sql`${table.status} IN ('waiting', 'accepted', 'refused', 'withdrawn')`),
     check("co_loading_agent_charge_amount_check", sql`${table.amount} > 0`),
     check("co_loading_agent_charge_for_check", sql`(${table.shipmentId} IS NULL) = (${table.containerNo} > 0)`),

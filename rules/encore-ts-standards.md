@@ -84,8 +84,10 @@ call (`expose: false`) are not held to it.
   `/co-loading/agent/sailings`, its own bookings: book, change, withdraw, ask to change or cancel an accepted one, and its queue on import services, below). An endpoint on that list must answer only what the
   agent's own company (`app_user.agent_customer_id`, read with `auth._internalAgentCompany`, never
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
-  Its bookings, asked changes and proposed boxes count together against a daily limit per account (`withDailyLimit`,
-  `shipments/services/coLoadingAgentLimit.ts`): a new kind of request from it goes through that too.
+  What it asks us for - bookings, changes, proposed boxes and charges - counts together against a daily limit per account
+  (`withDailyLimit`, `shipments/services/coLoadingAgentLimit.ts`), and its files by themselves: a new kind of request from it goes through that too.
+  Each form that adds something sends one `requestId` for every send of it (`lib/requestId.ts`), so a second send after a lost answer adds nothing.
+  Our answer to what it asked is written in the record it reads with the answer itself (`coLoadingAgentRecordService.answered`), both or neither.
   Its password is its own: nobody of us types one. A manager makes a one-time link (`auth.userPasswordLink`,
   72 hours, only the SHA-256 kept, `lib/oneTimeToken.ts`), the public `/auth/password-link` calls check that token,
   and the agent changes the password later with `POST /auth/me/password` (on the list above). Once the server can
@@ -116,7 +118,8 @@ call (`expose: false`) are not held to it.
   under `/co-loading/agent-files`; accepted, a copy is filed on the shipment or the sailing's Master Job (`source_ref` `agent:<id>`,
   no uploader of ours). A newer paper may replace an accepted one, which stays as "REPLACED – …" of type Other, so it counts for nothing;
   one customs approved is a manager's to replace (`attachmentService.setAside`). A shipment's file belongs to the sailing the shipment is in now
-  (`sailingNow`), not to the one it was sent on. A file is taken for what its bytes are, never by its name alone, and has its own daily limit. Of our documents the
+  (`sailingNow`), not to the one it was sent on. A file is taken for what its bytes are, never by its name alone; an Excel or Word file by its own list of parts, without macros, other files or a password.
+  What we refused stays for good (owner's answer, 31 Dec 2026); a nightly job removes only bytes that no row keeps (`sweep`). Of our documents the
   agent sees only those switched on one by one (`co_loading_agent_share`), never one of a "… Charges" type; whether it still may is judged at
   every read (`shown`), not when it was switched on. Both open through the public `/co-loading/agent-papers/:kind/:id/content` with an
   hour-long signed token, judged again each time, so switching off ends the link too. The agent's calls never answer with a shipment's own list of documents.

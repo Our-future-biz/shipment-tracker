@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, date, index, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // A new box a handling agent proposes on its import service (owner's request, 31 Dec 2026): the facts of a sailing,
@@ -24,6 +24,8 @@ export const coLoadingBoxProposalTable = pgTable(
     departureDate: date("departure_date", { mode: "string" }),
     // The agent's words to us.
     note: text("note").notNull().default(""),
+    // The id of the form it was sent with: a second send of it, after a lost answer, adds nothing.
+    requestId: uuid("request_id"),
     proposedById: uuid("proposed_by_id"),
     proposedByName: text("proposed_by_name").notNull().default(""),
     decidedById: uuid("decided_by_id"),
@@ -37,6 +39,7 @@ export const coLoadingBoxProposalTable = pgTable(
     ...defaultTableIndexes("co_loading_box_proposal", table),
     tenantIndex("co_loading_box_proposal", table),
     index("co_loading_box_proposal_service_idx").on(table.companyId, table.serviceId, table.status),
+    uniqueIndex("co_loading_box_proposal_request").on(table.companyId, table.agentCustomerId, table.requestId).where(sql`deleted_at IS NULL`),
     check("co_loading_box_proposal_status_check", sql`${table.status} IN ('waiting', 'approved', 'refused', 'withdrawn')`),
   ],
 );

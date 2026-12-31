@@ -6,7 +6,10 @@ const bookings = vi.hoisted(() => ({ get: vi.fn(), getOfCompany: vi.fn() }));
 const queue = vi.hoisted(() => ({ cargoOf: vi.fn() }));
 const sailings = vi.hoisted(() => ({ get: vi.fn(), sailingsOf: vi.fn(), shipmentsToLink: vi.fn(), cargoOfShipments: vi.fn(async () => new Map()) }));
 const portal = vi.hoisted(() => ({ bookingAgent: vi.fn(), agentOf: vi.fn(), servicesOf: vi.fn() }));
-const record = vi.hoisted(() => ({ add: vi.fn(), ofAgent: vi.fn() }));
+const record = vi.hoisted(() => {
+  const answered = vi.fn();
+  return { add: vi.fn(), ofAgent: vi.fn(), answered, answer: async (settle: (tx: string) => Promise<void>, ...of: unknown[]) => { await settle("tx"); await answered("tx", ...of); } };
+});
 const roll = vi.hoisted(() => ({ remove: vi.fn() }));
 const box = vi.hoisted(() => ({ boxTouched: vi.fn() }));
 const shipments = vi.hoisted(() => ({ requireDetailsEditor: vi.fn(), getById: vi.fn(), update: vi.fn(), openInvoicesAmong: vi.fn() }));
@@ -156,6 +159,6 @@ describe("we accept", () => {
 it("a refusal needs a reason, which the agent reads", async () => {
   await expect(service.refuse(CHANGE, SHOWN, " ", staff)).rejects.toMatchObject({ code: "invalid_argument" });
   await service.refuse(CHANGE, SHOWN, "Box is full", staff);
-  expect(record.add).toHaveBeenCalledWith("ours", expect.objectContaining({ agentText: "Your change of CZ1 was refused. Box is full" }), staff);
+  expect(record.answered).toHaveBeenCalledWith("tx", expect.objectContaining({ agentText: "Your change of CZ1 was refused. Box is full", atOnce: true }), staff, { id: "u1", name: "Jan" });
   expect(shipments.update).not.toHaveBeenCalled();
 });

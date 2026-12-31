@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "../db/db";
 import type { MailState } from "../lib/coLoadingAgentMail";
 import { coLoadingAgentActTable as acts } from "../schemas/coLoadingAgentAct.schema";
@@ -11,7 +11,7 @@ type Person = typeof people.$inferSelect;
 const told = and(eq(services.id, acts.serviceId), eq(services.companyId, acts.companyId), eq(services.handlingAgentId, acts.agentCustomerId), isNull(services.deletedAt), isNull(services.closedAt));
 const line = { id: acts.id, serviceId: acts.serviceId, sailingId: acts.sailingId, service: services.name, text: acts.agentText };
 
-// What goes to the handling agents by e-mail. The two reads that name no company (`atOnce`, `withDaily`) are the scheduled
+// What goes to the handling agents by e-mail. What names no company (`atOnce`, `tooLateForNow`, `withDaily`) is the scheduled
 // job's own, across companies; each answer carries its company, and all that follows is read within it.
 class CoLoadingAgentMailRepository {
   /** What waits to be sent at once, the oldest first. */
@@ -25,7 +25,12 @@ class CoLoadingAgentMailRepository {
       .limit(100);
   }
 
-  /** Moves a line on, if it still stands at `from`: of two runs one sends it. */
+  /** What did not go at once in time goes with the daily e-mail. */
+  async tooLateForNow(before: Date): Promise<void> {
+    await db.update(acts).set({ mail: "daily" }).where(and(eq(acts.mail, "now"), lt(acts.at, before)));
+  }
+
+  /** Moves a line on, if it still stands at `from`: of two runs one moves it. */
   async moveOn(id: string, companyId: string, from: MailState, to: MailState): Promise<boolean> {
     const done = await db.update(acts).set({ mail: to }).where(and(eq(acts.id, id), eq(acts.companyId, companyId), eq(acts.mail, from))).returning({ id: acts.id });
     return done.length === 1;

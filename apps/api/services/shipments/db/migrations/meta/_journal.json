@@ -197,6 +197,13 @@
       "when": 1798755772141,
       "tag": "0027_demonic_kree",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798756276212,
+      "tag": "0028_perfect_madame_hydra",
+      "breakpoints": true
     }
   ]
 }

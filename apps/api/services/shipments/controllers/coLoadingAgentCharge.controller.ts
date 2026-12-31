@@ -25,13 +25,15 @@ export interface AgentChargeAskRequest {
   what: string & MaxLen<800>;
   amount: number;
   currency: string & MaxLen<10>;
+  /** The form's own id, the same on every send of it: a second send after a lost answer adds nothing. */
+  requestId?: string & MaxLen<36>;
 }
 
 /** The agent charges us: it waits until one of our managers accepts or refuses it. */
 export const coLoadingAgentChargeAsk = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent/charges" },
-  async ({ sailingId, shipmentId, containerNo, ...charge }: AgentChargeAskRequest): Promise<{ id: string }> =>
-    service.ask(sailingId, { shipmentId: shipmentId?.toLowerCase() || null, containerNo: containerNo ?? 0 }, charge, getAuthData()!),
+  async ({ sailingId, shipmentId, containerNo, requestId, ...charge }: AgentChargeAskRequest): Promise<{ id: string }> =>
+    service.ask(sailingId, { shipmentId: shipmentId?.toLowerCase() || null, containerNo: containerNo ?? 0 }, charge, requestId, getAuthData()!),
 );
 
 /** `expected`: the charge's updatedAt as the page shows it. */

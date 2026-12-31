@@ -21,6 +21,8 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import { coLoadingAgentFileService as service } from "../../services/coLoadingAgentFile.service";
+import { coLoadingAgentRecordService as record } from "../../services/coLoadingAgentRecord.service";
+import { coLoadingAgentActTable as acts } from "../../schemas/coLoadingAgentAct.schema";
 import { agentFileBucket } from "../../storage/agentFileBucket";
 
 const DAY = new Date(Date.now() - 86_400_000);
@@ -60,6 +62,35 @@ describe("a file of the agent's", () => {
     const settle = (set: Parameters<typeof repo.settle>[3], expected = row.updatedAt.toISOString()) => repo.settle(id, w.companyId, expected, set, w.by);
     expect(await settle({ status: "accepted" }, new Date(0).toISOString())).toBe(false);
     expect((await Promise.all([settle({ status: "accepted" }), settle({ status: "withdrawn" })])).filter(Boolean)).toHaveLength(1);
+  });
+
+  it("opens by its link while it waits, and once answered only while the service is still that agent's; its bytes are kept, a withdrawn one's not", async () => {
+    const w = await world();
+    const sent = async (sha256: string) => (await repo.get((await w.send({ sha256 }))!, w.companyId))!;
+    const settle = (row: { id: string; updatedAt: Date }, set: Parameters<typeof repo.settle>[3]) => repo.settle(row.id, w.companyId, row.updatedAt.toISOString(), set, w.by);
+    const [waits, refused, withdrawn] = [await sent("1"), await sent("2"), await sent("3")];
+    await settle(refused, { status: "refused", refusedReason: "x" });
+    await settle(withdrawn, { status: "withdrawn" });
+    const opens = async () => (await Promise.all([waits, refused, withdrawn].map((r) => repo.openable(r.id, w.companyId)))).map((r) => r !== null);
+    expect(await opens()).toEqual([true, true, false]);
+    expect(await repo.openable(waits.id, randomUUID())).toBeNull();
+    await db.update(services).set({ handlingAgentId: randomUUID() }).where(eq(services.id, w.service.id));
+    expect(await opens()).toEqual([true, false, false]);
+    expect(await repo.keptKeys([waits, refused, withdrawn].map((r) => r.storageKey).concat("stray"))).toEqual(new Set([waits.storageKey, refused.storageKey]));
+    expect(await repo.keptKeys([])).toEqual(new Set());
+  });
+
+  it("is answered together with the line the agent reads, or not at all", async () => {
+    const w = await world();
+    const row = (await repo.get((await w.send())!, w.companyId))!;
+    const actor = { userID: w.by.id, companyID: w.companyId, role: "manager" };
+    const settle = async (tx: Parameters<typeof repo.settle>[5]) => void (await repo.settle(row.id, w.companyId, row.updatedAt.toISOString(), { status: "refused", refusedReason: "x" }, w.by, tx));
+    const say = (sailingId: string) => record.answer(settle, { serviceId: w.service.id, agentCustomerId: w.agent, sailingId, text: "Refused" }, actor, w.by);
+    await expect(say("no sailing")).rejects.toThrow();
+    expect(await repo.get(row.id, w.companyId)).toMatchObject({ status: "waiting" });
+    await say(w.sailing.id);
+    expect(await repo.get(row.id, w.companyId)).toMatchObject({ status: "refused" });
+    expect(await db.select().from(acts).where(eq(acts.companyId, w.companyId))).toMatchObject([{ side: "ours", did: "answered", agentText: "Refused", byName: "Wang" }]);
   });
 
   it("may come again once the first is answered, and knows what it would replace", async () => {

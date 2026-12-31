@@ -84,6 +84,6 @@ it("an account's requests of the day are counted together, one at a time, and no
   expect(seen.at(-1)).toBe(1);
   // Sent together, no more than the limit are taken.
   const box = { vessel: "V", voyage: "1", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
-  const sent = await Promise.allSettled(Array.from({ length: 5 }, () => queue.propose({ serviceId: other.service.id, agentCustomerId: other.agent, note: "", ...box }, other.companyId, other.by, (_s, _w, requests) => { if (requests >= 4) throw new Error("limit"); }, DAY)));
+  const sent = await Promise.allSettled(Array.from({ length: 5 }, () => queue.propose({ serviceId: other.service.id, agentCustomerId: other.agent, note: "", requestId: null, ...box }, other.companyId, other.by, (_s, _w, requests) => { if (requests >= 4) throw new Error("limit"); }, DAY)));
   expect(sent.filter((r) => r.status === "fulfilled")).toHaveLength(2);
 });

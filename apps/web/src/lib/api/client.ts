@@ -4576,7 +4576,7 @@ export namespace shipments {
         /**
          * The agent proposes a new box on its import service; we approve it.
          */
-        public async coLoadingAgentBoxPropose(id: string, params: { vessel: string; voyage?: string; pol: string; pod: string; hub: string; containerType: string; containerCount?: number; cutoffDate?: string | null; departureDate?: string | null; note?: string }): Promise<{ id: string }> {
+        public async coLoadingAgentBoxPropose(id: string, params: { vessel: string; voyage?: string; pol: string; pod: string; hub: string; containerType: string; containerCount?: number; cutoffDate?: string | null; departureDate?: string | null; note?: string; requestId?: string }): Promise<{ id: string }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/services/${encodeURIComponent(id)}/boxes`, JSON.stringify(params))
             return await resp.json() as { id: string }
         }
@@ -4717,7 +4717,7 @@ export namespace shipments {
         /**
          * The agent charges us, for one of its shipments on the sailing or for a container of it. A manager accepts or refuses it.
          */
-        public async coLoadingAgentChargeAsk(params: { sailingId: string; shipmentId?: string; containerNo?: number; code: string; what: string; amount: number; currency: string }): Promise<{ id: string }> {
+        public async coLoadingAgentChargeAsk(params: { sailingId: string; shipmentId?: string; containerNo?: number; code: string; what: string; amount: number; currency: string; requestId?: string }): Promise<{ id: string }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/charges`, JSON.stringify(params))
             return await resp.json() as { id: string }
         }

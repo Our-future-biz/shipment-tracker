@@ -1,22 +1,40 @@
+import { zipSync, strToU8 } from "fflate";
 import { describe, expect, it } from "vitest";
 import { AGENT_FILE_KINDS, agentFileType, cleanFileName, filedName, isReplaceable, kindProblem, PRIVATE_TYPES, shareProblem } from "../lib/coLoadingAgentFile";
 import { DOCUMENT_TYPES } from "../lib/requiredDocuments";
 
 const PDF = Buffer.from("%PDF-1.7 x");
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]);
-const zip = (...parts: string[]) => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(parts.join("\0"))]);
+const TYPES = "[Content_Types].xml";
+/** An Office file as it is built: its list of what the parts are, and the parts. */
+const zip = (types: string, ...parts: string[]) => Buffer.from(zipSync(Object.fromEntries([[TYPES, strToU8(`<Types>${types}</Types>`)], ...parts.map((p) => [p, strToU8("x")] as const)])));
 
 describe("a handling agent's file", () => {
   it("is taken for what its bytes are, and only when its name says the same", () => {
     expect(agentFileType("pl.PDF", PDF)).toEqual({ type: "application/pdf" });
     expect(agentFileType("a.jpeg", JPG)).toEqual({ type: "image/jpeg" });
-    expect(agentFileType("pl.xlsx", zip("[Content_Types].xml", "xl/workbook.xml"))).toMatchObject({ type: expect.stringContaining("spreadsheetml") });
-    for (const [name, bytes] of [["pl.html", PDF], ["pl", PDF], ["pl.pdf", JPG], ["pl.pdf", Buffer.from("<html>")], ["a.svg", Buffer.from("<svg/>")], ["a.gif", Buffer.from("GIF89a")], ["a.zip", zip("x.exe")], ["a.xlsx", zip("word/document.xml")], ["a.xlsx", Buffer.from("xl/workbook.xml")], ["a.exe", Buffer.from("MZ")]] as const)
+    expect(agentFileType("pl.xlsx", zip("", "xl/workbook.xml"))).toMatchObject({ type: expect.stringContaining("spreadsheetml") });
+    for (const [name, bytes] of [["pl.html", PDF], ["pl", PDF], ["pl.pdf", JPG], ["pl.pdf", Buffer.from("<html>")], ["a.svg", Buffer.from("<svg/>")], ["a.gif", Buffer.from("GIF89a")], ["a.zip", zip("", "x.exe")], ["a.xlsx", zip("", "word/document.xml")], ["a.xlsx", Buffer.from("xl/workbook.xml")], ["a.exe", Buffer.from("MZ")]] as const)
       expect(agentFileType(name, bytes), name).toHaveProperty("error");
   });
 
-  it("holds no macros", () => {
-    expect(agentFileType("pl.xlsx", zip("xl/workbook.xml", "xl/vbaProject.bin"))).toEqual({ error: expect.stringContaining("macros") });
+  it("holds no macros, whatever they are called inside it", () => {
+    for (const [name, bytes] of [["a.xlsx", zip("", "xl/workbook.xml", "xl/vbaProject.bin")], ["a.xlsx", zip("", "xl/workbook.xml", "XL/VBAPROJECT.BIN")], ["a.xlsx", zip("", "xl/workbook.xml", "xl/macrosheets/sheet1.xml")], ["a.docx", zip('<Override PartName="/word/x.bin" ContentType="application/vnd.ms-office.vbaProject"/>', "word/document.xml", "word/x.bin")], ["a.docx", zip('<Override PartName="/word/document.xml" ContentType="application/vnd.ms-word.document.macroEnabled.main+xml"/>', "word/document.xml")]] as const)
+      expect(agentFileType(name, bytes), name).toEqual({ error: expect.stringContaining("macros") });
+    // Its cells may speak of them.
+    expect(agentFileType("a.xlsx", Buffer.from(zipSync({ [TYPES]: strToU8("<Types/>"), "xl/workbook.xml": strToU8("x"), "xl/sharedStrings.xml": [strToU8("vbaProject.bin"), { level: 0 }] })))).toHaveProperty("type");
+  });
+
+  it("holds no other file and no program; a chart in a Word file keeps its figures", () => {
+    for (const part of ["word/embeddings/oleObject1.bin", "word/embeddings/setup.exe", "word/activeX/activeX1.xml"]) expect(agentFileType("a.docx", zip("", "word/document.xml", part)), part).toEqual({ error: expect.stringContaining("put inside") });
+    expect(agentFileType("a.docx", zip("", "word/document.xml", "word/embeddings/Microsoft_Excel_Sheet.xlsx"))).toHaveProperty("type");
+  });
+
+  it("has no password, and can be read as what it says it is", () => {
+    const locked = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600)]);
+    expect(agentFileType("a.xlsx", locked)).toEqual({ error: expect.stringContaining("password") });
+    const good = zip("", "xl/workbook.xml");
+    for (const bad of [good.subarray(0, good.length - 30), Buffer.from(zipSync({ "xl/workbook.xml": strToU8("x") })), zip("&#118;ba", "xl/workbook.xml"), zip("", "xl/workbook.xml", "xl/Workbook.xml")]) expect(agentFileType("a.xlsx", bad)).toEqual({ error: expect.stringContaining("could not be read") });
   });
 
   it("keeps a plain name", () => {

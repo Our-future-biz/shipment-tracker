@@ -3,11 +3,12 @@ import { AGENT_ROLE } from "../../../lib/agentRole";
 import { companyUsers } from "../../../lib/companyUsers";
 import { emailConfigured } from "../../../lib/email";
 import { isUuid } from "../../../lib/uuid";
+import { db, type Tx } from "../db/db";
 import type { AgentRecordLine } from "../interfaces/interfaces";
 import { jobsWords, type ActKind } from "../lib/coLoadingAgentRecord";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
-import { coLoadingAgentRecordRepository as repo, type Hearer } from "../repositories/coLoadingAgentRecord.repository";
+import { coLoadingAgentRecordRepository as repo, type Hearer, type NewAct } from "../repositories/coLoadingAgentRecord.repository";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../repositories/coLoadingService.repository";
 
@@ -33,14 +34,32 @@ export interface Act {
   atOnce?: boolean;
 }
 
-// The record between us and a handling agent (Council Outlay 18, T2; lib/coLoadingAgentRecord): written once an act stands,
-// best effort - what was done is not undone because it could not be told, and that is logged.
+const lineOf = (side: "agent" | "ours", act: Act, actor: Actor, byName: string): NewAct => {
+  const { sailingId = null, toSailingId = null, shipmentIds = [], text, agentText = text, atOnce = false, ...rest } = act;
+  const mail = side === "ours" && agentText && emailConfigured() ? (atOnce ? "now" : "daily") : "";
+  return { ...rest, sailingId, toSailingId, shipmentIds, text, agentText, mail, companyId: actor.companyID, side, byId: actor.userID, byName };
+};
+
+// The record between us and a handling agent (Council Outlay 18, T2; lib/coLoadingAgentRecord). What the agent waits for - our
+// answer to what it asked - is written with the answer, both or neither (`answered`, `answer`): it is told in no other way.
+// All else is written once the act stands, best effort (`add`): what was done is not undone because it could not be told, and that is logged.
 class CoLoadingAgentRecordService {
+  /** Our answer to the agent, in the transaction that gives it. `by`: who answers, looked up before it. */
+  async answered(tx: Tx, act: Omit<Act, "did">, actor: Actor, by: { name: string }): Promise<void> {
+    await repo.add(lineOf("ours", { ...act, did: "answered" }, actor, by.name), tx);
+  }
+
+  /** An answer that is nothing but that: `settle` gives it, and throws when what was asked no longer waits. */
+  async answer(settle: (tx: Tx) => Promise<void>, act: Omit<Act, "did">, actor: Actor, by: { name: string }): Promise<void> {
+    await db.transaction(async (tx) => {
+      await settle(tx);
+      await this.answered(tx, act, actor, by);
+    });
+  }
+
   async add(side: "agent" | "ours", act: Act, actor: Actor): Promise<void> {
     try {
-      const { sailingId = null, toSailingId = null, shipmentIds = [], text, agentText = text, atOnce = false, ...rest } = act;
-      const mail = side === "ours" && agentText && emailConfigured() ? (atOnce ? "now" : "daily") : "";
-      await repo.add({ ...rest, sailingId, toSailingId, shipmentIds, text, agentText, mail, companyId: actor.companyID, side, byId: actor.userID, byName: await userNameOf(actor.userID) });
+      await repo.add(lineOf(side, act, actor, await userNameOf(actor.userID)));
     } catch (err) {
       log.warn(err, "Co-Loading: an act could not be written to the record with the handling agent", { sailingId: act.sailingId, did: act.did });
     }

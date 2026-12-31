@@ -325,11 +325,12 @@ class CoLoadingAgentBookingRepository {
   }
 
   /** Refuses a booking that waits, with the reason. */
-  async refuse(was: CoLoadingAgentBookingRecord, expected: string, reason: string, jobNumber: string, by: By): Promise<"refused" | "gone" | "decided" | "changed"> {
+  async refuse(was: CoLoadingAgentBookingRecord, expected: string, reason: string, jobNumber: string, by: By, within?: (tx: Tx) => Promise<void>): Promise<"refused" | "gone" | "decided" | "changed"> {
     return db.transaction(async (tx) => {
       const held = await this.hold(tx, was, expected);
       if (typeof held === "string") return held;
       await this.decide(tx, held.now, "refused", reason, by, { id: held.now.shipmentId, jobNumber });
+      await within?.(tx);
       return "refused";
     });
   }

@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import type { MailState } from "../lib/coLoadingAgentMail";
 import { NOT_IN_BELL, type ActKind } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentActTable as acts, type CoLoadingAgentActRecord } from "../schemas/coLoadingAgentAct.schema";
@@ -52,8 +52,8 @@ const onService = (companyId: string) => and(eq(services.id, acts.serviceId), eq
 
 // The record between us and a handling agent (schemas/coLoadingAgentAct), always read within one company: added to, never changed.
 class CoLoadingAgentRecordRepository {
-  async add(act: NewAct): Promise<void> {
-    await db.insert(acts).values({ ...act, at: new Date() });
+  async add(act: NewAct, on: Pick<Tx, "insert"> = db): Promise<void> {
+    await on.insert(acts).values({ ...act, at: new Date() });
   }
 
   /** Whether our managers were told since `since` that this account reached its daily limit. */

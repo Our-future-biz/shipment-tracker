@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, gte, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, gte, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import { PRIVATE_TYPES } from "../lib/coLoadingAgentFile";
@@ -61,16 +61,17 @@ const text = (column: SQL | typeof sailings.vessel) => sql<string>`COALESCE(${co
 // The files between us and the handling agents, always read within one company.
 export const coLoadingAgentFileRepository = {
   /** How many files this account sent since `since`, withdrawn ones too. */
-  async sentSince(tx: Tx, userId: string, companyId: string, since: Date): Promise<number> {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-files:${companyId}:${userId}`}))`);
-    const [row] = await tx.select({ n: count() }).from(t).where(and(eq(t.companyId, companyId), eq(t.askedById, userId), gte(t.createdAt, since)));
+  async sentSince(userId: string, companyId: string, since: Date, on: Pick<Tx, "select"> = db): Promise<number> {
+    const [row] = await on.select({ n: count() }).from(t).where(and(eq(t.companyId, companyId), eq(t.askedById, userId), gte(t.createdAt, since)));
     return row?.n ?? 0;
   },
 
   /** Keeps a file that waits for us. `judge` gets the account's files since `since` and throws to refuse. Null when the same file waits there already. */
   async add(values: Pick<CoLoadingAgentFileRecord, "serviceId" | "agentCustomerId" | "sailingId" | "shipmentId" | "kind" | "note" | "fileName" | "fileType" | "fileSize" | "sha256" | "storageKey">, companyId: string, by: By, since: Date, judge: (sent: number) => void): Promise<string | null> {
     return db.transaction(async (tx) => {
-      judge(await this.sentSince(tx, by.id, companyId, since));
+      // This account's files take turns from here, so that the daily limit holds.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-files:${companyId}:${by.id}`}))`);
+      judge(await this.sentSince(by.id, companyId, since, tx));
       const [row] = await tx.insert(t).values({ companyId, ...values, askedById: by.id, askedByName: by.name }).onConflictDoNothing().returning({ id: t.id });
       return row?.id ?? null;
     });
@@ -118,6 +119,24 @@ export const coLoadingAgentFileRepository = {
       .orderBy(desc(t.decidedAt), desc(t.id));
     const samePlace = (f: CoLoadingAgentFileRecord, r: (typeof rows)[number]) => (f.shipmentId ? r.shipmentId === f.shipmentId : r.shipmentId === null && r.sailingId === f.sailingId);
     return new Map(files.map((f) => [f.id, rows.filter((r) => r.agentCustomerId === f.agentCustomerId && r.kind === f.kind && samePlace(f, r)).map((r) => ({ id: r.id, fileName: r.fileName }))]));
+  },
+
+  /** A file its link still opens: not withdrawn, and - once answered - of a service this agent still has. One that waits is ours to look at whoever has the service. */
+  async openable(id: string, companyId: string): Promise<CoLoadingAgentFileRecord | null> {
+    const [row] = await db
+      .select({ file: t })
+      .from(t)
+      .leftJoin(services, and(eq(services.id, t.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt), eq(services.handlingAgentId, t.agentCustomerId)))
+      .where(and(live(companyId), eq(t.id, id), or(eq(t.status, "waiting"), and(sql`${t.status} <> 'withdrawn'`, isNotNull(services.id)))))
+      .limit(1);
+    return row?.file ?? null;
+  },
+
+  /** Of these storage keys, those of files still kept, of any company: for the job that clears the rest, which names none. */
+  async keptKeys(keys: string[]): Promise<Set<string>> {
+    if (keys.length === 0) return new Set();
+    const rows = await db.select({ key: t.storageKey }).from(t).where(and(inArray(t.storageKey, keys), sql`${t.status} <> 'withdrawn'`));
+    return new Set(rows.map((r) => r.key));
   },
 
   /** Settles a file that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
@@ -31,10 +31,13 @@ export function AgentChargeModal({ open, onClose, sailing, own }: AgentChargeMod
   const read = useAmountsRead();
   const [form, setForm] = useState(EMPTY);
   const [problem, setProblem] = useState<string | null>(null);
+  // One id for each opening, the same on every send of it: a send whose answer was lost is not made twice. None over plain http.
+  const requestId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!open) return;
     setForm((now) => ({ ...EMPTY, currency: now.currency }));
     setProblem(null);
+    requestId.current = "randomUUID" in crypto ? crypto.randomUUID() : undefined;
     read.reset();
     // Only opening it starts it afresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,7 +60,7 @@ export function AgentChargeModal({ open, onClose, sailing, own }: AgentChargeMod
     if (read.hold([amount])) return;
     const place = form.of.startsWith("box:") ? { containerNo: Number(form.of.slice(4)) } : { shipmentId: form.of };
     try {
-      await ask.mutateAsync({ sailingId: sailing.id, ...place, code: form.code, what: chargeText(form.code, form.note), amount: form.amount!, currency: form.currency });
+      await ask.mutateAsync({ sailingId: sailing.id, ...place, code: form.code, what: chargeText(form.code, form.note), amount: form.amount!, currency: form.currency, requestId: requestId.current });
       message.success("Sent: we accept or refuse it");
       onClose();
     } catch (err) {

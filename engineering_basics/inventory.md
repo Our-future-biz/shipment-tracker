@@ -9,13 +9,13 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 | Services | 15 |
 | Databases | 13 |
 | Tables | 214 |
-| Migrations | 77 |
+| Migrations | 80 |
 | Endpoints the web can call (`expose: true`) | 955 |
 | …of which public (`auth` not `true`) | 35 |
-| Internal endpoints (`expose: false`) | 184 |
+| Internal endpoints (`expose: false`) | 185 |
 | Pub/Sub topics | 8 |
 | Pub/Sub subscriptions | 20 |
-| Cron jobs | 21 |
+| Cron jobs | 22 |
 | Outbox tables | 9 |
 | Buckets | 9 |
 | Secrets | 2 |
@@ -33,11 +33,11 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `extraction` | — | `warehouseRoleGuard` | 13 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 2 |
 | `holidays` | `holidays` | `warehouseRoleGuard`, `badIdGuard` | 6 / 2 | 2 | 2 |
-| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 119 / 37 | 33 | 8 |
+| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 119 / 37 | 33 | 9 |
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 290 / 60 | 57 | 27 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 290 / 61 | 57 | 29 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 11 | 2 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 23 | 38 | 20 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 16 | 23 | 3 |
@@ -117,6 +117,7 @@ Cron jobs do not fire under `encore run`. Locally, some services start a timer i
 | `quotes-event-outbox` | `quotes` | `every 1m` | Publish quote renames | `/internal/quotes/event-outbox/deliver` (`_cronQuoteEventOutbox`) |
 | `quotes-tariff-check` | `quotes` | `0 2 * * *` | Check the tariffs of quotes not yet sent | `/internal/quotes/tariff-check` (`_cronTariffCheck`) |
 | `shipments-absence-cover` | `shipments` | `every 15m` | Set and clear the Holiday Cover of absences | `/internal/shipments/absence-cover/run` (`_cronAbsenceCover`) |
+| `shipments-co-loading-agent-files` | `shipments` | `20 2 * * *` | Clear storage of agents' files no record keeps | `/internal/shipments/co-loading/agent-files/sweep` (`_cronCoLoadingAgentFiles`) |
 | `shipments-co-loading-agent-mail` | `shipments` | `every 1m` | E-mail the handling agents their news | `/internal/shipments/co-loading/agent-mail/run` (`_cronCoLoadingAgentMail`) |
 | `shipments-event-outbox` | `shipments` | `every 1m` | Publish shipment deletes | `/internal/shipments/event-outbox/deliver` (`_cronShipmentEventOutbox`) |
 | `shipments-master-job-rename-outbox` | `shipments` | `every 1m` | Pass corrected container numbers to the cost lines | `/internal/shipments/master-job-rename-outbox/deliver` (`_cronMasterJobRenameOutbox`) |

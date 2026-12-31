@@ -17,6 +17,7 @@ const mails = vi.hoisted(() => ({ standing: vi.fn(), remind: vi.fn(), wanted: vi
 const people = vi.hoisted(() => ({ companyUsers: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../services/coLoadingAgentBox.service", () => ({ coLoadingAgentBoxService: {} }));
+vi.mock("../../db/db", () => ({ db: { transaction: (work: (tx: string) => unknown) => work("tx") } }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 const said = vi.hoisted(() => ({ inChargeOf: vi.fn(), screeningOfRequest: vi.fn(), requireScreened: vi.fn(async () => "") }));
 vi.mock("../../services/coLoadingRequestAccept", () => said);
@@ -103,7 +104,7 @@ describe("whose queue it is", () => {
   });
 
   it("is changed by the agent's account only", async () => {
-    const all = [() => service.put(SAILING, [A], staff), () => service.takeOut(SAILING, [A], staff), () => service.move(SAILING, [A], OTHER, "Full", staff), () => service.mark(SAILING, [A], "loaded", {}, staff), () => service.close(SAILING, staff), () => service.received([A], null, undefined, staff), () => service.ask(LANE, "nominated", cargo, undefined, staff), () => service.propose(LANE, proposed, "", staff)];
+    const all = [() => service.put(SAILING, [A], staff), () => service.takeOut(SAILING, [A], staff), () => service.move(SAILING, [A], OTHER, "Full", staff), () => service.mark(SAILING, [A], "loaded", {}, staff), () => service.close(SAILING, staff), () => service.received([A], null, undefined, staff), () => service.ask(LANE, "nominated", cargo, undefined, staff), () => service.propose(LANE, proposed, "", undefined, staff)];
     for (const call of all) await expect(call()).rejects.toMatchObject({ code: "permission_denied" });
     for (const act of [roll.link, roll.remove, roll.move, roll.mark, departure.setStage, queue.ask, queue.propose, queue.setReceived]) expect(act).not.toHaveBeenCalled();
   });
@@ -283,10 +284,20 @@ describe("what the agent asks us for", () => {
   });
 
   it("proposes a box as a sailing is checked", async () => {
-    queue.propose.mockResolvedValue("p1");
-    expect(await service.propose(LANE, proposed, " soon ", agent)).toEqual({ id: "p1" });
+    queue.propose.mockResolvedValue({ id: "p1" });
+    expect(await service.propose(LANE, proposed, " soon ", undefined, agent)).toEqual({ id: "p1" });
     expect(queue.propose).toHaveBeenCalledWith(expect.objectContaining({ note: "soon", agentCustomerId: MINE }), COMPANY, expect.anything(), expect.any(Function), expect.any(Date));
-    await expect(service.propose(LANE, { ...proposed, pol: "" }, "", agent)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.propose(LANE, { ...proposed, pol: "" }, "", undefined, agent)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("proposes a box once for one form, however often it is sent", async () => {
+    const first = { id: "p1", serviceId: LANE, status: "waiting", note: "", ...proposed, containerCount: 1, cutoffDate: null, departureDate: null };
+    queue.propose.mockResolvedValue({ earlier: first });
+    expect(await service.propose(LANE, proposed, "", ASKED, agent)).toEqual({ id: "p1" });
+    expect(queue.propose.mock.calls[0]![0]).toMatchObject({ requestId: ASKED });
+    expect(records.add).not.toHaveBeenCalled();
+    await expect(service.propose(LANE, { ...proposed, vessel: "Other" }, "", ASKED, agent)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(service.propose(LANE, proposed, "", "x", agent)).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("says the day its cargo came in, on what is in its list", async () => {

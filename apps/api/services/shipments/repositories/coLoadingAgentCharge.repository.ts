@@ -22,18 +22,22 @@ export const MONEY_BOOKINGS_MAX = 300;
 
 // The handling agents' own charges to us, and the money of their bookings, always read within one company.
 export const coLoadingAgentChargeRepository = {
-  /** Asks us to accept a charge. `judge` gets the account's requests since `since` and throws to refuse. */
+  /** Asks us to accept a charge. `judge` gets the account's requests since `since` and throws to refuse. "earlier": this form (`requestId`) was sent before. */
   async ask(
-    values: { serviceId: string; agentCustomerId: string; sailingId: string; shipmentId: string | null; containerNo: number } & OwnChargeInput,
+    values: { serviceId: string; agentCustomerId: string; sailingId: string; shipmentId: string | null; containerNo: number; requestId: string | null } & OwnChargeInput,
     companyId: string,
     by: By,
     since: Date,
     judge: (requests: number) => void,
-  ): Promise<string> {
+  ): Promise<{ id: string } | { earlier: CoLoadingAgentChargeRecord }> {
     return db.transaction(async (tx) => {
-      judge(await requestsSince(tx, by.id, companyId, since));
+      // From here this account's requests take turns: a second send waits, and finds the first.
+      const requests = await requestsSince(tx, by.id, companyId, since);
+      const [earlier] = values.requestId ? await tx.select().from(t).where(and(live(companyId), eq(t.agentCustomerId, values.agentCustomerId), eq(t.requestId, values.requestId))).limit(1) : [];
+      if (earlier) return { earlier };
+      judge(requests);
       const [row] = await tx.insert(t).values({ companyId, ...values, amount: values.amount.toFixed(2), askedById: by.id, askedByName: by.name }).returning({ id: t.id });
-      return row!.id;
+      return row!;
     });
   },
 

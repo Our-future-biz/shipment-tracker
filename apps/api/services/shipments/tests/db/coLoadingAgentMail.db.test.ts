@@ -44,6 +44,15 @@ describe("a line of the record by e-mail", () => {
     expect(await w.daily()).toEqual([]);
   });
 
+  it("goes with the daily e-mail when it did not go at once in time", async () => {
+    const w = await world();
+    await w.add("refused", "now");
+    await repo.tooLateForNow(LONG);
+    expect(await w.atOnce()).toEqual(["refused"]);
+    await repo.tooLateForNow(new Date(Date.now() + 60_000));
+    expect([await w.atOnce(), await w.daily()]).toEqual([[], ["refused"]]);
+  });
+
   it("is left out for who took it off their news, not for their colleague", async () => {
     const w = await world();
     const id = await w.add("confirmed", "daily");

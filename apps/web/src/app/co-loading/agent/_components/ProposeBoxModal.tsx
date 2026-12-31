@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useAgentQueueActions, type AgentSailing } from "@/hooks/useCoLoadingServices";
@@ -27,11 +27,14 @@ export function ProposeBoxModal({ open, onClose, service, sailings }: ProposeBox
   const [form, setForm] = useState(() => proposalStart(sailings, service.id));
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  // One id for each opening, the same on every send of it: a send whose answer was lost is not made twice. None over plain http.
+  const requestId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!open) return;
     setForm(proposalStart(sailings, service.id));
     setNote("");
     setProblem(null);
+    requestId.current = "randomUUID" in crypto ? crypto.randomUUID() : undefined;
     // Only opening sets this off: a refresh behind the form never undoes what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -44,7 +47,7 @@ export function ProposeBoxModal({ open, onClose, service, sailings }: ProposeBox
     const why = sailingFormError(form) ?? (form.containerCount === null ? "Give the number of containers." : null);
     if (why) return setProblem(why);
     try {
-      await propose.mutateAsync({ serviceId: service.id, ...form, containerCount: form.containerCount ?? 1, note });
+      await propose.mutateAsync({ serviceId: service.id, ...form, containerCount: form.containerCount ?? 1, note, requestId: requestId.current });
       message.success("Box proposed: it opens once we approve it");
       onClose();
     } catch (err) {
