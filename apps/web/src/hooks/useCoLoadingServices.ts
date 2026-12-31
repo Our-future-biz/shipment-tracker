@@ -760,13 +760,14 @@ export function useAgentQueue(agent?: string, enabled = true) {
   return { queue: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
 
-/** What we did that the agent's account has not taken off yet (`agent`: whose, for our own people). */
+/** What we did that the agent's account has not taken off yet (`agent`: whose, for our own people), and whether it gets it by e-mail too: null while the app sends none. */
 export function useAgentNews(agent?: string) {
   const qc = useQueryClient();
   const queryKey = [...LIST_KEY, "agent", agent ?? "own", "news"];
-  const query = useQuery({ queryKey, queryFn: async () => (await api.shipments.coLoadingAgentNews({ agent })).news, staleTime: 0, refetchInterval: PORTAL_REFRESH_MS, refetchOnWindowFocus: true });
+  const query = useQuery({ queryKey, queryFn: () => api.shipments.coLoadingAgentNews({ agent }), staleTime: 0, refetchInterval: PORTAL_REFRESH_MS, refetchOnWindowFocus: true });
   const seen = useMutation({ mutationFn: (ids: string[]) => api.shipments.coLoadingAgentNewsSeen({ ids }), onSettled: () => qc.invalidateQueries({ queryKey }) });
-  return { news: query.data ?? [], isError: query.isError && query.data === undefined, seen };
+  const setMail = useMutation({ mutationFn: (on: boolean) => api.shipments.coLoadingAgentMailSet({ on }), onSettled: () => qc.invalidateQueries({ queryKey }) });
+  return { news: query.data?.news ?? [], mail: query.data?.mail ?? null, isError: query.isError && query.data === undefined, seen, setMail };
 }
 export type AgentRecordLine = interfaces.AgentRecordLine;
 
@@ -814,12 +815,13 @@ export function useServiceAgentActions(serviceId: string) {
   };
   const confirm = useMutation({ mutationFn: (input: { shipmentIds: string[]; note?: string }) => api.shipments.coLoadingAgentConfirm(serviceId, input), onSettled });
   const note = useMutation({ mutationFn: (input: { shipmentIds: string[]; note: string }) => api.shipments.coLoadingAgentNote(serviceId, input), onSettled });
+  const remind = useMutation({ mutationFn: (input: { shipmentIds: string[]; subject: string; text: string }) => api.shipments.coLoadingServiceAgentRemind(serviceId, input), onSettled });
   const takeBack = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentTakeBack(serviceId, { shipmentIds }), onSettled });
   const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoAccept(id, { expected }), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
   const approveBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxApprove(id), onSettled });
   const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
-  return { confirm, note, takeBack, accept, refuse, approveBox, refuseBox };
+  return { confirm, note, remind, takeBack, accept, refuse, approveBox, refuseBox };
 }
 
 /** The bell: what handling agents wait for on import services, and what they did in our boxes. */

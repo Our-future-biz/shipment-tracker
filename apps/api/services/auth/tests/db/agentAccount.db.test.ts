@@ -34,5 +34,9 @@ describe.skipIf(!process.env.AUTH_DB_TESTS)("a handling agent's account in the d
     await add(randomUUID());
     expect(await userRepository.countAgentAccounts(customerId, company!.id)).toBe(1);
     expect(await userRepository.countAgentAccounts(customerId, randomUUID())).toBe(0);
+    // An e-mail goes to it, and not to one that has no password yet.
+    await add(customerId, { passwordHash: "" });
+    expect(await userRepository.agentAddresses(customerId, company!.id)).toHaveLength(1);
+    expect(await userRepository.agentAddresses(customerId, randomUUID())).toEqual([]);
   });
 });

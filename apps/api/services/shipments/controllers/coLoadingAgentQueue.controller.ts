@@ -99,7 +99,13 @@ export const coLoadingAgentHold = api(
 /** What we did on the agent's services that this account has not taken off yet. `agent`: for our own people, whose news to show. */
 export const coLoadingAgentNews = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/agent/news" },
-  async ({ agent }: { agent?: Query<string & MaxLen<36>> }): Promise<{ news: AgentNewsLine[] }> => ({ news: await service.news(getAuthData()!, agent) }),
+  async ({ agent }: { agent?: Query<string & MaxLen<36>> }): Promise<{ news: AgentNewsLine[]; mail: { on: boolean } | null }> => ({ news: await service.news(getAuthData()!, agent), mail: await service.mail(getAuthData()!) }),
+);
+
+/** Whether this person of the agent gets our e-mails (news at once and once a day). */
+export const coLoadingAgentMailSet = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/agent/mail" },
+  async ({ on }: { on: boolean }): Promise<void> => service.setMail(on, getAuthData()!),
 );
 
 export const coLoadingAgentNewsSeen = api(

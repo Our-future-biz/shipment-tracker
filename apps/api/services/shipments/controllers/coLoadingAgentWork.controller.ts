@@ -30,6 +30,15 @@ export const coLoadingAgentTakeBack = api(
   async ({ id, shipmentIds }: { id: string; shipmentIds: Ids }): Promise<void> => service.takeBack(id, shipmentIds, getAuthData()!),
 );
 
+/**
+ * Reminds the agent of cargo that waits with it. With e-mail on (the answer's `emailed`) it goes to the agent's accounts
+ * from here; else the user sent it from their own mailbox and it is recorded: who, when, of what.
+ */
+export const coLoadingServiceAgentRemind = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/agent-queue/remind" },
+  async ({ id, shipmentIds, subject, text }: { id: string; shipmentIds: Ids; subject: string & MaxLen<800>; text: string & MaxLen<40000> }): Promise<{ emailed: boolean }> => service.remind(id, shipmentIds, subject, text, getAuthData()!),
+);
+
 export const coLoadingAgentCargoAccept = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-cargo/:id/accept" },
   async ({ id, expected }: { id: string; expected: string & MaxLen<40> }): Promise<{ shipmentId: string; jobNumber: string }> => service.acceptAsked(id, expected, getAuthData()!),

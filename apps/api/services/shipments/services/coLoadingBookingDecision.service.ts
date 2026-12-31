@@ -224,7 +224,7 @@ class CoLoadingBookingDecisionService {
   /** Our answer, in the record the agent reads: accepted, or - with the reason - refused. */
   private answered(booking: CoLoadingAgentBookingRecord, sailing: CoLoadingSailingRecord, shipment: { id: string; jobNumber: string } | null, refused: string, actor: Actor): Promise<void> {
     const what = shipment?.jobNumber || [booking.shipper, booking.reference && `ref. ${booking.reference}`, `${booking.colli} colli`].filter(Boolean).join(", ");
-    const words = refused ? { text: sentences(`Refused the agent's booking of ${what}`, refused), agentText: sentences(`Your booking of ${what} was refused`, refused) } : { text: `Accepted the agent's booking: ${what}`, agentText: `Your booking is accepted: ${what}` };
+    const words = refused ? { text: sentences(`Refused the agent's booking of ${what}`, refused), agentText: sentences(`Your booking of ${what} was refused`, refused), atOnce: true } : { text: `Accepted the agent's booking: ${what}`, agentText: `Your booking is accepted: ${what}` };
     return coLoadingAgentRecordService.add("ours", { serviceId: sailing.serviceId, agentCustomerId: booking.agentCustomerId, sailingId: sailing.id, did: "answered", shipmentIds: shipment ? [shipment.id] : [], ...words }, actor);
   }
 

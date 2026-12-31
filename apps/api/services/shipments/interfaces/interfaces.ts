@@ -3286,6 +3286,10 @@ export interface ServiceAgentQueue {
   counts: AgentQueueCount[] | null;
   asked: AgentAskedCargo[];
   proposals: AgentBoxProposal[];
+  /** The app sends e-mail itself; false: a reminder goes from the user's own mailbox. */
+  emailOn: boolean;
+  /** When our people reminded the agent, and of what, in the last 30 days; the latest first. */
+  reminders: { at: string; byName: string; shipmentIds: string[] }[];
 }
 
 /** The bell: what a handling agent waits for on a service, and what it did by itself since. */

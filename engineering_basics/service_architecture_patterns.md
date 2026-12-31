@@ -201,7 +201,7 @@ A few small files are kept in Postgres instead, as base64: customer documents an
 | ARES company registry | customers | `services/customers/services/ares.service.ts` |
 | Czech VAT register (unreliable payers, published bank accounts; SOAP) | customers, for Trucking's haulier checks | `apps/api/lib/vatRegister.ts`, used from `services/customers/services/supplierTerms.service.ts` |
 | Anthropic (AI document reading) | extraction, tariffs, holidays | `services/extraction/lib/anthropic.ts`, `services/tariffs/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts` (secret `ANTHROPIC_API_KEY`) |
-| E-mail (Resend) | fx alerts, warehouse supplier e-mails, Trucking transport orders, invoicing reminders and statements | `apps/api/lib/email.ts`; disabled for now, messages are logged and reported as not sent |
+| E-mail (Resend) | fx alerts, warehouse supplier e-mails, Trucking transport orders, invoicing reminders and statements, the handling agents' news and reminders (Co-Loading) | `apps/api/lib/email.ts`; disabled for now, messages are logged and reported as not sent |
 
 A provider that does not answer becomes `APIError.unavailable` with a sentence for the user. Its own error text is not passed on.
 

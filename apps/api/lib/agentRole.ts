@@ -28,6 +28,7 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // Why its cargo waits; and what we did that it has to know, with its taking off (schemas/coLoadingAgentAct: never who of us did it).
   { method: "POST", path: /^\/co-loading\/agent\/queue\/hold\/?$/i },
   { method: "GET", path: /^\/co-loading\/agent\/news\/?$/i },
+  { method: "PUT", path: /^\/co-loading\/agent\/mail\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/news\/seen\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/services\/[0-9a-f-]{36}\/cargo\/?$/i },
   { method: "PUT", path: /^\/co-loading\/agent\/cargo\/[0-9a-f-]{36}\/?$/i },

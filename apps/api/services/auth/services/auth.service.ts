@@ -20,7 +20,7 @@ import { userRepository, type UserPatch } from "../repositories/user.repository"
 import { companyRepository } from "../repositories/company.repository";
 import { agentAccessRepository } from "../repositories/agentAccess.repository";
 import { agentAccess, CODE_INVALID, CODE_MINUTES, CODE_TRIES, codeMail, hashCode, LINK_HOURS, LINK_INVALID, maskedEmail, newCode, passwordLinkMail, passwordLinkUrl } from "../lib/agentAccess";
-import type { AdminContact, AgentAccess, CodeAsked, PasswordLinkInfo, PasswordLinkMade, UserRef } from "../interfaces/interfaces";
+import type { AdminContact, AgentAccess, AgentMailTo, CodeAsked, PasswordLinkInfo, PasswordLinkMade, UserRef } from "../interfaces/interfaces";
 import { departmentRepository, branchRepository, inOrgUnitTurn, type OrgUnitTurn } from "../repositories/orgUnit.repository";
 import { announcementService } from "./announcement.service";
 import { ownCompanyToLookIn, type LookupCaller } from "../lib/selfLookup";
@@ -512,6 +512,12 @@ class AuthService {
   /** How many accounts that can sign in work for this handling agent, asked before its company is deleted (Customers). */
   async agentAccountsOf(companyId: string, agentCustomerId: string): Promise<number> {
     return isUuid(agentCustomerId) ? userRepository.countAgentAccounts(agentCustomerId.toLowerCase(), companyId) : 0;
+  }
+
+  /** Whom of the agent an e-mail goes to: the accounts that can open the portal it links to. */
+  async agentMailTo(companyId: string, agentCustomerId: string): Promise<AgentMailTo> {
+    const accounts = isUuid(agentCustomerId) ? await userRepository.agentAddresses(agentCustomerId.toLowerCase(), companyId) : [];
+    return { ourCompany: (await this.#companyName(companyId)) ?? "", accounts };
   }
 
   async #session(u: UserFields): Promise<SessionUser> {

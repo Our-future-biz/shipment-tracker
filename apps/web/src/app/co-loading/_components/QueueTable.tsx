@@ -29,6 +29,8 @@ interface QueueTableProps {
   day?: (day: string) => string;
   /** How long it has stood there: for our own people. */
   age?: (s: AgentQueueShipment) => { tone: "red" | "amber" | "plain"; text: string } | null;
+  /** When the agent was last reminded of it: for our own people. */
+  reminded?: (s: AgentQueueShipment) => string | null;
   /** On a phone, the large button of one shipment. */
   phoneActions?: (s: AgentQueueShipment) => ReactNode;
 }
@@ -37,7 +39,7 @@ const SORT_WORDS: Record<ReceivedSort, string> = { "": "", oldest: " ↑", newes
 const ARIA_SORT = { "": "none", oldest: "ascending", newest: "descending" } as const;
 
 // The shipments confirmed to a handling agent and where each stands: the agent's own list in the portal, and the same one on our service's page. On a phone a card each.
-export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day = formatDate, age, phoneActions }: QueueTableProps) {
+export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day = formatDate, age, reminded, phoneActions }: QueueTableProps) {
   const narrow = useNarrowWindow();
   const able = ticks ? tickedAll(shipments.filter(ticks.can).map((s) => s.id)) : [];
   const full = !!ticks && ticksFull(ticks.ticked.length);
@@ -63,13 +65,15 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
       {s.dangerous && s.adr.length === 0 && <Pill tone="amber">Dangerous goods</Pill>}
     </>
   );
-  // What is said of it: our note, why it waits, why it was left behind.
-  const notes = (s: AgentQueueShipment) =>
-    queueNotes(s, (at) => day(businessDayOf(at))).map((n) => (
+  // What is said of it: our note, why it waits, why it was left behind, that we reminded the agent.
+  const notes = (s: AgentQueueShipment) => {
+    const chased = reminded?.(s);
+    return [...queueNotes(s, (at) => day(businessDayOf(at))), ...(chased ? [{ key: "reminded", tone: "plain", text: chased }] : [])].map((n) => (
       <span key={n.key} className={`block text-[12px] [overflow-wrap:anywhere] ${n.tone === "amber" ? "text-amber-700" : "text-slate-600"}`}>
         {n.text}
       </span>
     ));
+  };
   const aged = (s: AgentQueueShipment) => {
     const said = age?.(s);
     return !said ? null : said.tone === "plain" ? <span className="text-[11px] text-slate-500">{said.text}</span> : <Pill tone={said.tone}>{said.text}</Pill>;

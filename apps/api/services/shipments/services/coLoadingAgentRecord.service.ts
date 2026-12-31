@@ -1,6 +1,7 @@
 import log from "encore.dev/log";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { companyUsers } from "../../../lib/companyUsers";
+import { emailConfigured } from "../../../lib/email";
 import { isUuid } from "../../../lib/uuid";
 import type { AgentRecordLine } from "../interfaces/interfaces";
 import { jobsWords, type ActKind } from "../lib/coLoadingAgentRecord";
@@ -26,6 +27,8 @@ export interface Act {
   shipmentIds?: string[];
   text: string;
   agentText?: string;
+  /** The agent is e-mailed at once, not once a day: a refusal, or a box approved. */
+  atOnce?: boolean;
 }
 
 // The record between us and a handling agent (Council Outlay 18, T2; lib/coLoadingAgentRecord): written once an act stands,
@@ -33,8 +36,9 @@ export interface Act {
 class CoLoadingAgentRecordService {
   async add(side: "agent" | "ours", act: Act, actor: Actor): Promise<void> {
     try {
-      const { sailingId = null, toSailingId = null, shipmentIds = [], text, agentText = text, ...rest } = act;
-      await repo.add({ ...rest, sailingId, toSailingId, shipmentIds, text, agentText, companyId: actor.companyID, side, byId: actor.userID, byName: await userNameOf(actor.userID) });
+      const { sailingId = null, toSailingId = null, shipmentIds = [], text, agentText = text, atOnce = false, ...rest } = act;
+      const mail = side === "ours" && agentText && emailConfigured() ? (atOnce ? "now" : "daily") : "";
+      await repo.add({ ...rest, sailingId, toSailingId, shipmentIds, text, agentText, mail, companyId: actor.companyID, side, byId: actor.userID, byName: await userNameOf(actor.userID) });
     } catch (err) {
       log.warn(err, "Co-Loading: an act could not be written to the record with the handling agent", { sailingId: act.sailingId, did: act.did });
     }

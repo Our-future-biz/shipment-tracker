@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { BaseRepository, type AnyDb } from "../../../lib/db/repository";
 import { db } from "../db/db";
 import { userTable } from "../schemas/user.schema";
@@ -82,6 +82,15 @@ export class UserRepository extends BaseRepository<typeof userTable> {
       .from(userTable)
       .where(and(eq(userTable.companyId, companyId), eq(userTable.agentCustomerId, agentCustomerId), isNull(userTable.deletedAt)));
     return row?.n ?? 0;
+  }
+
+  /** The agent's accounts with a password: one whose link is not used yet cannot open the portal. */
+  async agentAddresses(agentCustomerId: string, companyId: string): Promise<{ id: string; email: string }[]> {
+    return this.db
+      .select({ id: userTable.id, email: userTable.email })
+      .from(userTable)
+      .where(and(eq(userTable.companyId, companyId), eq(userTable.agentCustomerId, agentCustomerId), eq(userTable.role, "agent"), ne(userTable.passwordHash, ""), isNull(userTable.deletedAt)))
+      .orderBy(userTable.email);
   }
 
   // User-management writes are always scoped to the admin's own company.

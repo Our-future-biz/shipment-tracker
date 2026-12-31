@@ -30,6 +30,9 @@ export const coLoadingAgentActTable = pgTable(
     byId: uuid("by_id"),
     byName: text("by_name").notNull().default(""),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    // How it goes to the agent by e-mail (lib/coLoadingAgentMail MailState): "now" and "daily" wait to be sent, "sent" went at
+    // once; "" when it does not: e-mail was off when it was written.
+    mail: text("mail").notNull().default(""),
     // The users who took it off their bell.
     seenBy: jsonb("seen_by").$type<string[]>().notNull().default([]),
   },
@@ -37,6 +40,9 @@ export const coLoadingAgentActTable = pgTable(
     index("co_loading_agent_act_at_idx").on(table.companyId, table.at),
     index("co_loading_agent_act_sailing_idx").on(table.companyId, table.sailingId),
     index("co_loading_agent_act_agent_idx").on(table.companyId, table.agentCustomerId, table.at),
+    // The e-mails still to send, for the job that looks every minute.
+    index("co_loading_agent_act_mail_idx").on(table.at).where(sql`${table.mail} IN ('now', 'daily')`),
+    check("co_loading_agent_act_mail_check", sql`${table.mail} IN ('', 'now', 'sent', 'daily')`),
     check("co_loading_agent_act_side_check", sql`${table.side} IN ('agent', 'ours')`),
   ],
 );

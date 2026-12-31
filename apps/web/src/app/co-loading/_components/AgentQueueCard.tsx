@@ -7,7 +7,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useServiceAgentActions, useServiceAgentQueue, type AgentAskedCargo, type AgentBoxProposal, type CoLoadingService } from "@/hooks/useCoLoadingServices";
+import { useServiceAgentActions, useServiceAgentQueue, type AgentAskedCargo, type AgentBoxProposal, type AgentQueueShipment, type CoLoadingService } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { statusLabel } from "@/lib/shipmentStatus";
@@ -15,14 +15,16 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
 import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
+import { remindedOf, waitsFor } from "../_lib/agentReminder";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
-import { sailingTitle } from "../_lib/sailings";
+import { LINK_AT_ONCE_MAX, sailingTitle } from "../_lib/sailings";
 import { notAllWords } from "../_lib/agentPortal";
 import { canManageServices } from "../_lib/services";
 import { MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { AgentNoteModal } from "./AgentNoteModal";
 import { QueueTable } from "./QueueTable";
+import { RemindAgentModal } from "./RemindAgentModal";
 import { RefreshFailed } from "./ReadFailed";
 
 type Answer = { asked: AgentAskedCargo; yes: boolean } | { box: AgentBoxProposal; yes: boolean };
@@ -46,6 +48,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const [back, setBack] = useState<string[]>([]);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [noting, setNoting] = useState<"confirm" | "note" | null>(null);
+  const [reminding, setReminding] = useState<AgentQueueShipment[] | null>(null);
   const [reason, setReason] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -74,6 +77,9 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   // Our note is on what we confirmed; what is in a box is not taken back but off its sailing.
   const noted = withAgent.length > 0 && withAgent.every((s) => s.confirmedAt !== null);
   const returnable = withAgent.length > 0 && withAgent.every((s) => s.status === "waiting_box");
+  // Of the ticked ones, or of all when none is ticked, what waits for the agent to do something. An older API takes no reminder.
+  const today = businessToday();
+  const chased = queue.emailOn === undefined ? [] : (withAgent.length > 0 ? withAgent : shipments).filter((s) => waitsFor(s, today) !== null).slice(0, LINK_AT_ONCE_MAX);
   const full = ticksFull(picked.length);
   const all = toConfirm.length > 0 && (full || picked.length === toConfirm.length);
 
@@ -214,7 +220,12 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
             {shipments.some((s) => s.status !== "sailed" && s.status !== "cancelled") && (
               <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
                 <span className={HINT}>The agent puts these in the boxes. One that waits for a box can be taken back.{ticksFull(withAgent.length) && ` ${TICKS_FULL_WORDS}`}</span>
-                <Button className="ml-auto" disabled={closed || !noted} title={withAgent.length > 0 && !noted ? "One of these was never confirmed to the agent: it holds no note." : undefined} onClick={() => setNoting("note")}>
+                {queue.emailOn !== undefined && (
+                  <Button className="ml-auto" disabled={closed || chased.length === 0} title={chased.length === 0 ? "None of these waits for the agent to do something." : undefined} onClick={() => setReminding(chased)}>
+                    Remind the agent{chased.length > 0 ? ` (${chased.length})` : ""}
+                  </Button>
+                )}
+                <Button className={queue.emailOn === undefined ? "ml-auto" : ""} disabled={closed || !noted} title={withAgent.length > 0 && !noted ? "One of these was never confirmed to the agent: it holds no note." : undefined} onClick={() => setNoting("note")}>
                   Note to the agent
                 </Button>
                 <Button
@@ -235,7 +246,8 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
               shipments={shipments}
               ticks={{ ticked: withAgent.map((s) => s.id), set: setBack, can: (s) => s.status !== "sailed" && s.status !== "cancelled", of: " with the agent" }}
               job={jobLink}
-              age={(s) => agentAge(s, businessDayOf(s.confirmedAt), businessToday())}
+              age={(s) => agentAge(s, businessDayOf(s.confirmedAt), today)}
+              reminded={(s) => remindedOf(s.id, queue.reminders ?? [], (at) => formatDate(businessDayOf(at)))}
               box={(sailing) => (
                 <Link href={`/co-loading/${service.id}/sailings/${sailing.id}?tab=box`} className={`${LINK} ${REF}`}>
                   {sailing.name}
@@ -261,6 +273,18 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
             setTicked([]);
             message.success(`${shipmentsWords(picked.length)} confirmed to the agent`);
           }
+        }}
+      />
+      <RemindAgentModal
+        service={service}
+        shipments={reminding}
+        emailOn={!!queue.emailOn}
+        saving={actions.remind.isPending}
+        onClose={() => setReminding(null)}
+        onRemind={async (input) => {
+          const { emailed } = await actions.remind.mutateAsync(input);
+          setBack([]);
+          message.success(emailed ? "Reminder sent" : "Reminder recorded");
         }}
       />
       <ConfirmModal

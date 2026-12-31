@@ -509,6 +509,15 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     expect(agent("AgentSailingPage.tsx")).toMatch(/<AgentBoxWork [^>]*>\s*\{\(bar\) => inside\(box, data, bar\)\}/);
   });
 
+  it("reminds the agent of what is ticked or of all that waits, hides it from an older API, and records only what the user says went (T4)", () => {
+    const card = source("AgentQueueCard.tsx");
+    expect(card).toMatch(/queue\.emailOn === undefined \? \[\] : \(withAgent\.length > 0 \? withAgent : shipments\)\.filter\(\(s\) => waitsFor\(s, today\) !== null\)/);
+    const dialog = source("RemindAgentModal.tsx");
+    expect(dialog.match(/void remind\(\)/g)).toHaveLength(1);
+    expect(dialog).toMatch(/emailOn \? "Send" : "I sent it"/);
+    expect(source("../agent/_components/AgentNews.tsx")).toMatch(/if \(news\.length === 0\) return mailChoice \|\| null;/);
+  });
+
   it("writes every day of the agent portal in words, and says how long cargo stands with the agent on our side only (H7, H8)", () => {
     const dir = join(__dirname, "../agent/_components");
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) expect(readFileSync(join(dir, file), "utf8"), file).not.toMatch(/\bformatDate\b|\bage=/);

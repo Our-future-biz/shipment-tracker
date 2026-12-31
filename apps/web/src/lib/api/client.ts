@@ -3786,6 +3786,8 @@ export namespace shipments {
             this.coLoadingAgentReceived = this.coLoadingAgentReceived.bind(this)
             this.coLoadingAgentHold = this.coLoadingAgentHold.bind(this)
             this.coLoadingAgentNews = this.coLoadingAgentNews.bind(this)
+            this.coLoadingAgentMailSet = this.coLoadingAgentMailSet.bind(this)
+            this.coLoadingServiceAgentRemind = this.coLoadingServiceAgentRemind.bind(this)
             this.coLoadingAgentNewsSeen = this.coLoadingAgentNewsSeen.bind(this)
             this.coLoadingAgentNote = this.coLoadingAgentNote.bind(this)
             this.coLoadingServiceCoordinators = this.coLoadingServiceCoordinators.bind(this)
@@ -4433,12 +4435,27 @@ export namespace shipments {
         /**
          * What we did on the agent's services that this account has not taken off yet. `agent`: for our own people, whose news to show.
          */
-        public async coLoadingAgentNews(params: { agent?: string }): Promise<{ news: interfaces.AgentNewsLine[] }> {
+        public async coLoadingAgentNews(params: { agent?: string }): Promise<{ news: interfaces.AgentNewsLine[]; mail?: { on: boolean } | null }> {
             const query = makeRecord<string, string | string[]>({
                 agent: params.agent,
             })
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/news`, undefined, { query })
-            return await resp.json() as { news: interfaces.AgentNewsLine[] }
+            return await resp.json() as { news: interfaces.AgentNewsLine[]; mail?: { on: boolean } | null }
+        }
+
+        /**
+         * Whether this person of the agent gets our e-mails (news at once and once a day).
+         */
+        public async coLoadingAgentMailSet(params: { on: boolean }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/co-loading/agent/mail`, JSON.stringify(params))
+        }
+
+        /**
+         * Reminds the agent of cargo that waits with it. `emailed`: it went from the app; else the user sent it and it is recorded.
+         */
+        public async coLoadingServiceAgentRemind(id: string, params: { shipmentIds: string[]; subject: string; text: string }): Promise<{ emailed: boolean }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/remind`, JSON.stringify(params))
+            return await resp.json() as { emailed: boolean }
         }
 
         public async coLoadingAgentNewsSeen(params: { ids: string[] }): Promise<void> {
@@ -21326,6 +21343,10 @@ export namespace interfaces {
       counts: AgentQueueCount[] | null
       asked: AgentAskedCargo[]
       proposals: AgentBoxProposal[]
+      /** The app sends e-mail itself; false: a reminder goes from the user's own mailbox. An older API leaves these two out. */
+      emailOn?: boolean
+      /** When our people reminded the agent, and of what, in the last 30 days; the latest first. */
+      reminders?: { at: string; byName: string; shipmentIds: string[] }[]
     }
 
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */

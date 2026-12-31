@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/db";
+import type { MailState } from "../lib/coLoadingAgentMail";
 import { NOT_IN_BELL, type ActKind } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentActTable as acts, type CoLoadingAgentActRecord } from "../schemas/coLoadingAgentAct.schema";
 import { coLoadingAgentCargoTable as cargo } from "../schemas/coLoadingAgentCargo.schema";
@@ -20,6 +21,8 @@ export interface NewAct {
   text: string;
   agentText: string;
   shipmentIds: string[];
+  /** How it goes to the agent by e-mail; left out, not at all. */
+  mail?: MailState;
   byId: string;
   byName: string;
 }

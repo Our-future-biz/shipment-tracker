@@ -9,7 +9,7 @@ import { adrOf, boxFigures } from "../lib/boxUtilization";
 import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
 import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
 import { acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
-import { checkSailingInput, LINK_AT_ONCE_MAX, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
+import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentQueueRepository as queueRepo, ConfirmedMeanwhile, type Told } from "../repositories/coLoadingAgentQueue.repository";
@@ -19,6 +19,7 @@ import type { CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.s
 import type { CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingAgentService } from "./coLoadingAgent.service";
+import { coLoadingAgentMailService as mails } from "./coLoadingAgentMail.service";
 import { coLoadingAgentRecordService as record } from "./coLoadingAgentRecord.service";
 import { saidOf } from "./coLoadingLoadSaid";
 import { coLoadingDepartureService, coLoadingRollService } from "./coLoadingRoll.service";
@@ -462,16 +463,16 @@ class CoLoadingAgentQueueService {
   /** The queue of the agent this import service names; empty lists where it names none. */
   async ofService(serviceId: string, companyId: string): Promise<ServiceAgentQueue> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
-    if (!agentRunsBoxes(service) || !service.handlingAgentId) return { toConfirm: [], moreToConfirm: false, shipments: [], more: false, counts: null, asked: [], proposals: [] };
+    if (!agentRunsBoxes(service) || !service.handlingAgentId) return { toConfirm: [], moreToConfirm: false, shipments: [], more: false, counts: null, asked: [], proposals: [], emailOn: false, reminders: [] };
     const agent = service.handlingAgentId;
-    const [{ rows: found, more: moreToConfirm }, { shipments, more, counts, asked, proposals }] = await Promise.all([queueRepo.toConfirm(service, agent, companyId), this.read([service.id], agent, companyId)]);
+    const [{ rows: found, more: moreToConfirm }, { shipments, more, counts, asked, proposals }, standing] = await Promise.all([queueRepo.toConfirm(service, agent, companyId), this.read([service.id], agent, companyId), mails.standing(service.id, agent, companyId)]);
     const cargo = await sailingRepo.cargoOfShipments(found.map((s) => s.id), companyId);
     const toConfirm = found.map((s) => {
       const own = cargo.get(s.id);
       const { colli, weightKg, volumeCbm } = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
       return { id: s.id, jobNumber: s.jobNumber, customer: s.customer, shipper: s.shipper, consignee: s.consignee, status: s.status, colli, weightKg, volumeCbm };
     });
-    return { toConfirm, moreToConfirm, shipments, more, counts, asked, proposals };
+    return { toConfirm, moreToConfirm, shipments, more, counts, asked, proposals, ...standing };
   }
 
   /** Confirms our shipments to the service's handling agent, all or none: they are in its queue at once. `note`: our instruction to it, "" for none. */
@@ -521,6 +522,25 @@ class CoLoadingAgentQueueService {
     await this.ofEachService(changed, "ours", agent, "note", (jobs) => ({ text: note.trim() ? `Our note to the agent on ${jobs}: ${note.trim()}` : `Our note to the agent taken off: ${jobs}`, agentText: note.trim() ? `Note on ${jobs}: ${note.trim()}` : `Note taken off: ${jobs}` }), actor);
   }
 
+  /** Our reminder to the agent of cargo that waits with it (coLoadingAgentMail.service). Only of what is in its list and has not left. */
+  async remind(serviceId: string, shipmentIds: string[], subject: string, text: string, actor: Caller): Promise<{ emailed: boolean }> {
+    const ids = idsOf(shipmentIds);
+    const { handlingAgentId: agent, ...service } = await coLoadingServiceService.requireOpen(serviceId, actor.companyID);
+    const rows = agent && agentRunsBoxes(service) ? (await queueRepo.shipmentsOf([service.id], agent, actor.companyID)).rows.filter((r) => ids.includes(r.id) && !r.cancelled && !(r.stage && stageHasLeft(r.stage))) : [];
+    if (!agent || rows.length !== ids.length) throw APIError.failedPrecondition("A shipment does not wait with the agent any more: nothing was sent or recorded. Read the list again.");
+    return mails.remind({ serviceId: service.id, agentCustomerId: agent, shipmentIds: ids, jobs: jobsWords(rows.map((r) => r.jobNumber)) }, subject, text, actor);
+  }
+
+  /** Whether this person of the agent is e-mailed; for our own people, and while the app sends no e-mail, null. */
+  async mail(caller: Caller): Promise<{ on: boolean } | null> {
+    return caller.role === AGENT_ROLE ? mails.wanted(caller) : null;
+  }
+
+  async setMail(on: boolean, caller: Caller): Promise<void> {
+    await coLoadingAgentService.bookingAgent(caller);
+    await mails.want(on, caller);
+  }
+
   /** Confirms cargo the agent asked to book: it becomes a shipment, in the agent's queue and in no box. */
   async acceptAsked(id: string, expected: string, actor: Caller): Promise<{ shipmentId: string; jobNumber: string }> {
     const { companyID: companyId, userID } = actor;
@@ -558,7 +578,7 @@ class CoLoadingAgentQueueService {
     const row = await this.askedOfCompany(id, actor.companyID);
     const outcome = await queueRepo.refuseAsked(row.id, actor.companyID, expected, reason.trim(), await this.by(actor));
     if (outcome !== "done") throw this.outcome(outcome, "The agent changed this booking meanwhile, so nothing was saved: look at it as it is now.");
-    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the agent's booking of ${cargoWords(row)}`, reason), agentText: sentences(`Your booking of ${cargoWords(row)} was refused`, reason) }, actor);
+    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the agent's booking of ${cargoWords(row)}`, reason), agentText: sentences(`Your booking of ${cargoWords(row)} was refused`, reason), atOnce: true }, actor);
   }
 
   /** Approves a proposed box: it becomes a sailing of the service, as if one of us had made it. */
@@ -571,7 +591,7 @@ class CoLoadingAgentQueueService {
     const sailing = await coLoadingSailingService.create(row.serviceId, { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate }, actor, async (tx, made) => {
       if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "approved", sailingId: made.id }, by, tx))) throw this.answered();
     });
-    await record.add("ours", { ...ofRow(row), sailingId: sailing.id, did: "answered", text: `Approved the box the agent proposed: ${nameOf(row)}`, agentText: `Your box ${nameOf(row)} is approved` }, actor);
+    await record.add("ours", { ...ofRow(row), sailingId: sailing.id, did: "answered", text: `Approved the box the agent proposed: ${nameOf(row)}`, agentText: `Your box ${nameOf(row)} is approved`, atOnce: true }, actor);
     return { sailingId: sailing.id };
   }
 
@@ -580,7 +600,7 @@ class CoLoadingAgentQueueService {
     if (problem) throw APIError.invalidArgument(problem);
     const row = await this.proposalOf(id, actor.companyID);
     if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw this.answered();
-    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the box the agent proposed: ${nameOf(row)}`, reason), agentText: sentences(`Your box ${nameOf(row)} was refused`, reason) }, actor);
+    await record.add("ours", { ...ofRow(row), did: "answered", text: sentences(`Refused the box the agent proposed: ${nameOf(row)}`, reason), agentText: sentences(`Your box ${nameOf(row)} was refused`, reason), atOnce: true }, actor);
   }
 
   /** The bell (Council Outlay 18, D7): a service's coordinators hear of it - with none named, the managers and whoever made it - and a shipment's person in charge and cover hear of the shipment. */

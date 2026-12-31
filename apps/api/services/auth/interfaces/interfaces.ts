@@ -106,3 +106,9 @@ export interface AbsenceInForce {
   coverEmail: string | null;
   coverName: string | null;
 }
+
+/** Whom of a handling agent an e-mail goes to, and in whose name. */
+export interface AgentMailTo {
+  ourCompany: string;
+  accounts: { id: string; email: string }[];
+}
