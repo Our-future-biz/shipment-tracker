@@ -191,7 +191,7 @@ class AttachmentService {
     shipmentId: string,
     companyId: string,
     file: { fileName: string; fileType: string; contentBase64: string; documentType: string; sourceRef: string },
-    uploadedById: string,
+    uploadedById: string | null,
     work: (storeRecord: (tx: Tx) => Promise<void>) => Promise<void>,
   ): Promise<void> {
     const bytes = Buffer.from(file.contentBase64, "base64");

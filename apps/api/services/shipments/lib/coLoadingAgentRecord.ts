@@ -7,14 +7,14 @@ import { SAILING_STAGE_LABEL, isSailingStage } from "./coLoadingSailing";
 /** What a line of the record is about. */
 export const ACT_KINDS = [
   // The agent's, on an import service at once and on an export one waiting for our answer.
-  "put", "out", "moved", "marked", "closed", "received", "hold", "booked", "proposed", "details", "correction", "change", "charge", "unwritten", "limit",
+  "put", "out", "moved", "marked", "closed", "received", "hold", "booked", "proposed", "details", "correction", "change", "charge", "file", "unwritten", "limit",
   // Ours.
-  "confirmed", "taken_back", "answered", "accepted", "note", "stage", "dates", "reminded",
+  "confirmed", "taken_back", "answered", "accepted", "note", "stage", "dates", "reminded", "shown",
 ] as const;
 export type ActKind = (typeof ACT_KINDS)[number];
 
 /** Of the agent's acts, those the bell says elsewhere already, as what waits for us: kept in the record only. */
-export const NOT_IN_BELL: readonly ActKind[] = ["booked", "proposed", "change", "charge"];
+export const NOT_IN_BELL: readonly ActKind[] = ["booked", "proposed", "change", "charge", "file"];
 
 /** How long our acts stay in the agent's news, unless they are taken off. */
 export const NEWS_SHOWN_DAYS = 30;

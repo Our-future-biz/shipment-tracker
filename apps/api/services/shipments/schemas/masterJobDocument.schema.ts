@@ -19,6 +19,8 @@ export const masterJobDocumentTable = pgTable(
     documentType: text("document_type").notNull().default(""),
     /** Who added the file. */
     uploadedById: uuid("uploaded_by_id"),
+    /** What handed this file over ("agent:<id>", a handling agent's file one of us accepted); "" for an upload. */
+    sourceRef: text("source_ref").notNull().default(""),
   },
   (table) => [
     ...defaultTableIndexes("master_job_document", table),

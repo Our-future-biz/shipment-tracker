@@ -218,8 +218,8 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
   }
 
   /** Marks a handed-over file replaced (its name gets `prefix`, once); whether one was. */
-  async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
-    const rows = await this.db
+  async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string, tx?: Tx): Promise<boolean> {
+    const rows = await (tx ?? this.db)
       .update(shipmentAttachmentTable)
       .set({ fileName: sql`${prefix} || ${shipmentAttachmentTable.fileName}` })
       .where(

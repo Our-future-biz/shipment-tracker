@@ -3822,6 +3822,17 @@ export namespace shipments {
             this.coLoadingAgentChargesWaiting = this.coLoadingAgentChargesWaiting.bind(this)
             this.coLoadingAgentChargeAccept = this.coLoadingAgentChargeAccept.bind(this)
             this.coLoadingAgentChargeRefuse = this.coLoadingAgentChargeRefuse.bind(this)
+            this.coLoadingAgentFiles = this.coLoadingAgentFiles.bind(this)
+            this.coLoadingAgentFileSend = this.coLoadingAgentFileSend.bind(this)
+            this.coLoadingAgentFileWithdraw = this.coLoadingAgentFileWithdraw.bind(this)
+            this.coLoadingServiceAgentFiles = this.coLoadingServiceAgentFiles.bind(this)
+            this.coLoadingAgentFileAccept = this.coLoadingAgentFileAccept.bind(this)
+            this.coLoadingAgentFileRefuse = this.coLoadingAgentFileRefuse.bind(this)
+            this.shipmentAgentVisibility = this.shipmentAgentVisibility.bind(this)
+            this.shipmentAgentVisibilitySet = this.shipmentAgentVisibilitySet.bind(this)
+            this.masterJobAgentVisibility = this.masterJobAgentVisibility.bind(this)
+            this.masterJobAgentVisibilitySet = this.masterJobAgentVisibilitySet.bind(this)
+            this.coLoadingAgentPaperContent = this.coLoadingAgentPaperContent.bind(this)
             this.coLoadingAgentChangeWithdraw = this.coLoadingAgentChangeWithdraw.bind(this)
             this.coLoadingServiceAgentChanges = this.coLoadingServiceAgentChanges.bind(this)
             this.coLoadingServiceAgentChangeAccept = this.coLoadingServiceAgentChangeAccept.bind(this)
@@ -4732,6 +4743,74 @@ export namespace shipments {
 
         public async coLoadingAgentChargeRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-charges/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * What the agent sent us and what it sees of our documents. `agent`: for our own people, whose to show.
+         */
+        public async coLoadingAgentFiles(params: { agent?: string }): Promise<interfaces.AgentFiles> {
+            const query = makeRecord<string, string | string[]>({ agent: params.agent })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/files`, undefined, {query})
+            return await resp.json() as interfaces.AgentFiles
+        }
+
+        /**
+         * The agent sends a file of one of its shipments (`shipmentId`) or of a box (`sailingId`). `id` is null when the same file waits there already.
+         */
+        public async coLoadingAgentFileSend(params: { shipmentId?: string; sailingId?: string; kind: interfaces.AgentFileKind; note?: string; fileName: string; contentBase64: string }): Promise<{ id: string | null }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/files`, JSON.stringify(params))
+            return await resp.json() as { id: string | null }
+        }
+
+        public async coLoadingAgentFileWithdraw(id: string, params: { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/files/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * What a service's agent sent and waits to be checked, and what it sees of our documents.
+         */
+        public async coLoadingServiceAgentFiles(id: string): Promise<interfaces.ServiceAgentFiles> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/agent-files`)
+            return await resp.json() as interfaces.ServiceAgentFiles
+        }
+
+        /**
+         * Files it as a document. `how`, asked when an earlier file of the kind was accepted: beside it, or in its place.
+         */
+        public async coLoadingAgentFileAccept(id: string, params: { expected: string; documentType?: string; how?: "add" | "replace" }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-files/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
+        }
+
+        public async coLoadingAgentFileRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-files/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * Which of a shipment's documents its handling agent sees; `agent` is null when no agent's portal shows the shipment.
+         */
+        public async shipmentAgentVisibility(shipmentId: string): Promise<interfaces.AgentVisibility> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/shipments/${encodeURIComponent(shipmentId)}/agent-visibility`)
+            return await resp.json() as interfaces.AgentVisibility
+        }
+
+        public async shipmentAgentVisibilitySet(shipmentId: string, documentId: string, params: { on: boolean }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/shipments/${encodeURIComponent(shipmentId)}/agent-visibility/${encodeURIComponent(documentId)}`, JSON.stringify(params))
+        }
+
+        /**
+         * Which of a Master Job's documents the handling agent of its box sees.
+         */
+        public async masterJobAgentVisibility(masterJobId: string): Promise<interfaces.AgentVisibility> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/master-jobs/${encodeURIComponent(masterJobId)}/agent-visibility`)
+            return await resp.json() as interfaces.AgentVisibility
+        }
+
+        public async masterJobAgentVisibilitySet(masterJobId: string, documentId: string, params: { on: boolean }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/agent-visibility/${encodeURIComponent(documentId)}`, JSON.stringify(params))
+        }
+
+        public async coLoadingAgentPaperContent(method: "GET", kind: string, id: string, body?: RequestInit["body"], options?: CallParameters): Promise<globalThis.Response> {
+            return this.baseClient.callAPI(method, `/co-loading/agent-papers/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/content`, body, options)
         }
 
         /**
@@ -21464,6 +21543,81 @@ export namespace interfaces {
       changesRead: boolean
     }
 
+    /** What a file a handling agent sends is: of one of its shipments, or of the box (lib/coLoadingAgentFile AGENT_FILE_KINDS). */
+    export type AgentFileKind = "hbl" | "invoice" | "packing" | "dgd" | "msds" | "origin" | "cargo_photo" | "other" | "mbl" | "manifest" | "stuffing" | "box_other";
+
+    /** A file the agent sent us (Council Outlay 18, B7). */
+    export interface AgentFile {
+      id: string;
+      serviceId: string;
+      /** The box it is of, or the one its shipment was in when it was sent; null with none. */
+      sailing: { id: string; name: string } | null;
+      shipmentId: string | null;
+      /** The shipment it is of; "" for one of the box. */
+      jobNumber: string;
+      kind: AgentFileKind;
+      kindLabel: string;
+      note: string;
+      fileName: string;
+      fileType: string;
+      fileSize: number;
+      /** A link that opens it, good for an hour. */
+      contentUrl: string;
+      status: "waiting" | "accepted" | "refused";
+      /** Why it was refused. */
+      reason: string;
+      sentAt: string;
+      decidedAt: string | null;
+      updatedAt: string;
+    }
+
+    /** The same as our people check it. */
+    export interface AgentFileToCheck extends AgentFile {
+      shipper: string;
+      askedByName: string;
+      /** What it is filed under unless another type is picked. */
+      documentType: string;
+      /** The Master Job a file of the box is filed on; null while the sailing has none, and then it cannot be accepted. */
+      masterJob: { id: string; mczNumber: string } | null;
+      /** The last file of the same kind accepted for the same place, which this one may replace. */
+      earlier: string | null;
+    }
+
+    /** A document of ours the agent sees, because one of us switched it on. */
+    export interface AgentShownFile {
+      id: string;
+      serviceId: string;
+      sailing: { id: string; name: string } | null;
+      shipmentId: string | null;
+      /** The shipment's number, or the Master Job's for one of the box. */
+      jobNumber: string;
+      documentType: string;
+      fileName: string;
+      fileType: string;
+      fileSize: number;
+      contentUrl: string;
+      since: string;
+    }
+
+    export interface AgentFiles {
+      sent: AgentFile[];
+      shown: AgentShownFile[];
+      /** Older files are left out of either list. */
+      more: boolean;
+    }
+
+    /** Of a service: what waits to be checked, and what its agent sees of our documents. */
+    export interface ServiceAgentFiles {
+      waiting: AgentFileToCheck[];
+      shown: (AgentShownFile & { documentId: string; masterJobId: string | null; sharedByName: string })[];
+    }
+
+    /** Which of a shipment's or a Master Job's documents its handling agent sees; `agent` is null when no agent's portal shows it. */
+    export interface AgentVisibility {
+      agent: { name: string } | null;
+      documentIds: string[];
+    }
+
     /** What a booking's amounts come to, for whoever accepts it. */
     export interface RequestMoney {
       /** `czk`: both, at the last ČNB rate; null with none. */
@@ -21830,7 +21984,7 @@ export namespace interfaces {
 
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
     export interface AgentWork {
-      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; changes?: number; charges?: number; since: string }[]
+      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; changes?: number; charges?: number; files?: number; since: string }[]
       acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous?: boolean; byName: string; at: string }[]
     }
 

@@ -52,6 +52,10 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   { method: "GET", path: /^\/co-loading\/agent\/money\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/charges\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/charges\/[0-9a-f-]{36}\/withdraw\/?$/i },
+  // The papers: what it sends us, and those of ours one of us switched on for it. The files themselves open by a signed link.
+  { method: "GET", path: /^\/co-loading\/agent\/files\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/files\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/files\/[0-9a-f-]{36}\/withdraw\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

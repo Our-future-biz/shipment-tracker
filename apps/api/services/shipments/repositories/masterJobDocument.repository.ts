@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
-import { db } from "../db/db";
+import { db, type Tx } from "../db/db";
 import { masterJobRepository } from "./masterJob.repository";
 import { masterJobDocumentTable, type MasterJobDocumentRecord, type NewMasterJobDocumentRecord } from "../schemas/masterJobDocument.schema";
 
@@ -9,10 +9,29 @@ class MasterJobDocumentRepository extends TenantRepository<typeof masterJobDocum
     super(db, masterJobDocumentTable, "master_job_document");
   }
 
-  /** Adds a document to a live master job; null when the job was deleted meanwhile (masterJobRepository.deleteEmpty holds the same lock). */
-  async addToLive(companyId: string, values: Omit<NewMasterJobDocumentRecord, "companyId">): Promise<MasterJobDocumentRecord | null> {
+  /** Marks a handed-over document replaced (its name gets `prefix`, once); whether one was. */
+  async markReplaced(tx: Tx, masterJobId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
+    const m = masterJobDocumentTable;
+    const rows = await tx
+      .update(m)
+      .set({ fileName: sql`${prefix} || ${m.fileName}` })
+      .where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), eq(m.sourceRef, sourceRef), isNull(m.deletedAt), sql`left(${m.fileName}, ${prefix.length}) <> ${prefix}`))
+      .returning({ id: m.id });
+    return rows.length > 0;
+  }
+
+  /** Of these handed-over documents, those still on the master job. */
+  async bySourceRefs(masterJobId: string, companyId: string, sourceRefs: string[]): Promise<{ sourceRef: string; fileName: string }[]> {
+    if (sourceRefs.length === 0) return [];
+    const m = masterJobDocumentTable;
+    return this.db.select({ sourceRef: m.sourceRef, fileName: m.fileName }).from(m).where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), inArray(m.sourceRef, sourceRefs), isNull(m.deletedAt)));
+  }
+
+  /** Adds a document to a live master job, after `before` in the same transaction, which throws to refuse; null when the job was deleted meanwhile (masterJobRepository.deleteEmpty holds the same lock). */
+  async addToLive(companyId: string, values: Omit<NewMasterJobDocumentRecord, "companyId">, before?: (tx: Tx) => Promise<void>): Promise<MasterJobDocumentRecord | null> {
     return db.transaction(async (tx) => {
       if (!(await masterJobRepository.lockLive(tx, values.masterJobId, companyId))) return null;
+      await before?.(tx);
       const [row] = await tx.insert(masterJobDocumentTable).values({ ...values, companyId }).returning();
       return row!;
     });

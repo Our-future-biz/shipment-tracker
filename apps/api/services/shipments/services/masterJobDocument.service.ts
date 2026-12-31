@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import log from "encore.dev/log";
 import { APIError } from "encore.dev/api";
+import type { Tx } from "../db/db";
 import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -26,6 +27,7 @@ import type { MasterJobDocumentRecord } from "../schemas/masterJobDocument.schem
 import { masterJobDocumentBucket } from "../storage/masterJobDocumentBucket";
 import { canManageDocuments } from "../lib/documentRules";
 import { documentTypeRefusal } from "../lib/requiredDocuments";
+import { moduleUploader } from "../lib/moduleUploader";
 import { uploadType } from "../lib/uploadType";
 import { userNames } from "../../../lib/userNames";
 import { withSuperadminNames } from "../../../lib/superadminNames";
@@ -54,7 +56,7 @@ function toItem(row: MasterJobDocumentRecord, names: Map<string, string>): Maste
     contentUrl: masterJobDocumentContentUrl(row.masterJobId, row.id, row.companyId),
     createdAt: iso(row.createdAt),
     documentType: row.documentType,
-    uploadedByName: row.uploadedById ? names.get(row.uploadedById) || "Unknown" : "Unknown",
+    uploadedByName: (row.uploadedById && names.get(row.uploadedById)) || moduleUploader(row.sourceRef) || "Unknown",
   };
 }
 
@@ -124,6 +126,25 @@ class MasterJobDocumentService {
       });
       if (!row) throw APIError.notFound("Master job not found");
       return toItem(row, await withSuperadminNames(await userNames(), [row.uploadedById]));
+    } catch (err) {
+      await masterJobDocumentBucket
+        .remove(storageKey)
+        .catch((removeErr: unknown) => log.warn(removeErr, "a master job document's bytes were left after a failed save", { storageKey }));
+      throw err;
+    }
+  }
+
+  /**
+   * A file handed over with a decision (a handling agent's, accepted): stored together with it or not at all. `decide` runs in
+   * the same transaction and throws to refuse; the bytes go again then.
+   */
+  async addWith(masterJobId: string, companyId: string, file: { fileName: string; fileType: string; bytes: Buffer; documentType: string; sourceRef: string }, decide: (tx: Tx) => Promise<void>): Promise<void> {
+    const { bytes, ...of } = file;
+    const storageKey = `${masterJobId}/${randomUUID()}`;
+    await masterJobDocumentBucket.upload(storageKey, bytes, { contentType: uploadType(file.fileType) });
+    try {
+      const row = await masterJobDocumentRepository.addToLive(companyId, { masterJobId, ...of, fileSize: bytes.length, storageKey, uploadedById: null }, decide);
+      if (!row) throw APIError.notFound("Master job not found");
     } catch (err) {
       await masterJobDocumentBucket
         .remove(storageKey)

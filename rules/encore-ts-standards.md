@@ -111,6 +111,13 @@ call (`expose: false`) are not held to it.
   A **collectable** (`invoice_selling_cost.collect`) is no revenue: it is invoiced to the consignee alone, never with other
   lines, and `agentLineRepository.follow` keeps a cost line of the same amount owed to the agent (`collected_selling_id`), which
   is no cost of ours. Everything that adds up a job's money leaves both out (`countsAsSale`, `countingRows`).
+- **The papers with a handling agent** (Council Outlay 18, step 10; `shipments/lib/coLoadingAgentFile.ts`). What the agent sends
+  (`/co-loading/agent/files`, on its list) lies in its own bucket and table, apart from our documents, until one of us accepts it
+  under `/co-loading/agent-files`; accepted, a copy is filed on the shipment or the sailing's Master Job (`source_ref` `agent:<id>`,
+  no uploader of ours). A file is taken for what its bytes are, never by its name alone, and has its own daily limit. Of our documents the
+  agent sees only those switched on one by one (`co_loading_agent_share`), never one of a "… Charges" type; whether it still may is judged at
+  every read (`shown`), not when it was switched on. Both open through the public `/co-loading/agent-papers/:kind/:id/content` with an
+  hour-long signed token, judged again each time, so switching off ends the link too. The agent's calls never answer with a shipment's own list of documents.
 - **The agent's queue on import services.** There the agent runs the consolidation (`agentRunsBoxes`), so it fills the
   boxes itself and books on no sailing; export services stay as above. Our people confirm shipments to it, and it asks for
   new cargo and new boxes that we answer (`coLoadingAgentWork.controller.ts`, ours). What it does in a box takes effect at once:

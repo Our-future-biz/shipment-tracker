@@ -183,6 +183,13 @@
       "when": 1798746938451,
       "tag": "0025_natural_warbird",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798749628555,
+      "tag": "0026_spotty_magdalene",
+      "breakpoints": true
     }
   ]
 }

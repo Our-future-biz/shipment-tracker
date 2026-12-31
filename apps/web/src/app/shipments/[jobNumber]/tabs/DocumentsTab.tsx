@@ -21,6 +21,7 @@ import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { isDangerousShipment } from "@/lib/cargo";
 import { READING_SHIPMENT, deleteDocumentQuestion } from "@/lib/documentQuestions";
+import { useAgentVisibility } from "@/hooks/useAgentFiles";
 import { useDocumentQuestion } from "@/hooks/useDocumentQuestion";
 import { useShipment } from "@/hooks/useShipment";
 import { EMPTY_FILE, fileToBase64, notAddedMessage, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
@@ -39,9 +40,11 @@ import {
   DOCUMENT_GROUPS,
   documentGroupOf,
   documentTypeLabel,
+  mayShowToAgent,
 } from "@/lib/documentTypes";
 import { CARD } from "../_components/detailStyles";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
+import { AgentSeesPill, showToAgentItem } from "@/components/AgentSees";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
@@ -117,6 +120,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
   const dangerous = isDangerousShipment(shipment);
   // Anyone can add a document; only a manager, an admin or a superadmin can delete one.
   const canManageDocuments = useCanManageDocuments();
+  const agentSees = useAgentVisibility({ shipmentId: shipment.id });
   // A regular user changes an approved document by a request for a manager's approval, with the new file.
   const changeRequests = useDocumentChangeRequests(shipment.id, true);
   const [changing, setChanging] = useState<AttachmentFile | null>(null);
@@ -645,6 +649,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                             <span className="block truncate text-[13px] text-slate-700" title={file.uploadedByName || "Unknown"}>
                               {file.uploadedByName || "Unknown"}
                             </span>
+                            {agentSees.agent && agentSees.sees(file.id) && mayShowToAgent(file.documentType) && <AgentSeesPill name={agentSees.agent.name} />}
                           </td>
                           <td className={TD}>
                             <span className="block whitespace-nowrap text-[13px] text-slate-700 tabular-nums">{formatDate(file.createdAt)}</span>
@@ -657,6 +662,7 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
                               <RowActionsMenu
                                 label={`Actions for ${file.fileName}`}
                                 onDownload={() => void filePreview.download(previewSource(file))}
+                                extra={agentSees.agent && (agentSees.sees(file.id) || mayShowToAgent(file.documentType)) ? showToAgentItem(agentSees, file.id) : undefined}
                                 onDelete={canManageDocuments ? () => void askDelete(file) : undefined}
                               />
                             </div>

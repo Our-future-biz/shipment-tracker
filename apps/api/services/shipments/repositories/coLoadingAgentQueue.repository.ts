@@ -4,6 +4,8 @@ import { HOLDS_UNTIL_RECEIVED } from "../lib/coLoadingAgentRecord";
 import { logged } from "../lib/coLoadingAgentCharge";
 import { coLoadingAgentChargeTable as charges } from "../schemas/coLoadingAgentCharge.schema";
 import { waitingCharges } from "./coLoadingAgentCharge.repository";
+import { coLoadingAgentFileTable as files } from "../schemas/coLoadingAgentFile.schema";
+import { waitingFiles } from "./coLoadingAgentFile.repository";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import type { SailingValues } from "../lib/coLoadingSailing";
@@ -492,32 +494,34 @@ class CoLoadingAgentQueueRepository {
 
   // ─── The bell ───
 
-  /** What waits for us, by service: the agents' bookings, proposed boxes and changes of bookings. Of the services this person hears of, and the changes of shipments they have in charge or cover. */
-  async waitingForUs(companyId: string, hearer: Hearer): Promise<{ serviceId: string; service: string; asked: number; dangerous: number; proposals: number; changes: number; charges: number; since: Date }[]> {
-    const asked = sql`SELECT service_id, 1 AS asked, dangerous::int AS dangerous, 0 AS proposed, 0 AS changed, 0 AS charged, FALSE AS mine, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
-    const proposed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 1 AS proposed, 0 AS changed, 0 AS charged, FALSE AS mine, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
+  /** What waits for us, by service: the agents' bookings, proposed boxes, changes of bookings, charges and files. Of the services this person hears of, and the changes of shipments they have in charge or cover. */
+  async waitingForUs(companyId: string, hearer: Hearer): Promise<{ serviceId: string; service: string; asked: number; dangerous: number; proposals: number; changes: number; charges: number; files: number; since: Date }[]> {
+    const asked = sql`SELECT service_id, 1 AS asked, dangerous::int AS dangerous, 0 AS proposed, 0 AS changed, 0 AS charged, 0 AS filed, FALSE AS mine, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
+    const proposed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 1 AS proposed, 0 AS changed, 0 AS charged, 0 AS filed, FALSE AS mine, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
     const mine = sql`EXISTS (SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.id} = ${changes.shipmentId} AND ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.deletedAt} IS NULL AND ${inCharge(hearer.userId)})`;
-    const changed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 1 AS changed, 0 AS charged, ${mine} AS mine, created_at FROM ${changes} WHERE ${changes.companyId} = ${companyId} AND ${changes.status} = 'waiting' AND ${changes.deletedAt} IS NULL`;
-    const charged = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 0 AS changed, 1 AS charged, FALSE AS mine, created_at FROM ${charges} WHERE ${waitingCharges(companyId)}`;
-    const { rows } = await db.execute<{ service_id: string; name: string; asked: number; dangerous: number; proposed: number; changed: number; charged: number; since: Date | string }>(sql`
-      SELECT w.service_id, ${services.name}, sum(w.asked)::int AS asked, sum(w.dangerous)::int AS dangerous, sum(w.proposed)::int AS proposed, sum(w.changed)::int AS changed, sum(w.charged)::int AS charged, min(w.created_at) AS since
-      FROM (${asked} UNION ALL ${proposed} UNION ALL ${changed} UNION ALL ${charged}) w
+    const changed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 1 AS changed, 0 AS charged, 0 AS filed, ${mine} AS mine, created_at FROM ${changes} WHERE ${changes.companyId} = ${companyId} AND ${changes.status} = 'waiting' AND ${changes.deletedAt} IS NULL`;
+    const charged = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 0 AS changed, 1 AS charged, 0 AS filed, FALSE AS mine, created_at FROM ${charges} WHERE ${waitingCharges(companyId)}`;
+    const filed = sql`SELECT service_id, 0 AS asked, 0 AS dangerous, 0 AS proposed, 0 AS changed, 0 AS charged, 1 AS filed, FALSE AS mine, created_at FROM ${files} WHERE ${waitingFiles(companyId)}`;
+    const { rows } = await db.execute<{ service_id: string; name: string; asked: number; dangerous: number; proposed: number; changed: number; charged: number; filed: number; since: Date | string }>(sql`
+      SELECT w.service_id, ${services.name}, sum(w.asked)::int AS asked, sum(w.dangerous)::int AS dangerous, sum(w.proposed)::int AS proposed, sum(w.changed)::int AS changed, sum(w.charged)::int AS charged, sum(w.filed)::int AS filed, min(w.created_at) AS since
+      FROM (${asked} UNION ALL ${proposed} UNION ALL ${changed} UNION ALL ${charged} UNION ALL ${filed}) w
       JOIN ${services} ON ${services.id} = w.service_id AND ${services.companyId} = ${companyId} AND ${services.deletedAt} IS NULL
       WHERE (${hearsService(hearer, eq(services.createdById, hearer.userId))} OR w.mine)
       GROUP BY w.service_id, ${services.name} ORDER BY min(w.created_at) LIMIT 50`);
-    return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, dangerous: r.dangerous, proposals: r.proposed, changes: r.changed, charges: r.charged, since: new Date(r.since) }));
+    return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, dangerous: r.dangerous, proposals: r.proposed, changes: r.changed, charges: r.charged, files: r.filed, since: new Date(r.since) }));
   }
 }
 
 /** What waits for us on a service, counted in its held transaction: a service with any is not closed, nor given to another agent. */
 export async function queueWaiting(tx: Tx, serviceId: string, companyId: string, agentCustomerId?: string): Promise<number> {
-  const [[asked], [proposed], [changed], [charged]] = [
+  const [[asked], [proposed], [changed], [charged], [filed]] = [
     await tx.select({ n: count() }).from(cargo).where(and(live(companyId), eq(cargo.serviceId, serviceId), eq(cargo.status, "asked"), agentCustomerId ? eq(cargo.agentCustomerId, agentCustomerId) : undefined)),
     await tx.select({ n: count() }).from(proposals).where(and(eq(proposals.companyId, companyId), eq(proposals.serviceId, serviceId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt), agentCustomerId ? eq(proposals.agentCustomerId, agentCustomerId) : undefined)),
     await tx.select({ n: count() }).from(changes).where(and(eq(changes.companyId, companyId), eq(changes.serviceId, serviceId), eq(changes.status, "waiting"), isNull(changes.deletedAt), agentCustomerId ? eq(changes.agentCustomerId, agentCustomerId) : undefined)),
     await tx.select({ n: count() }).from(charges).where(and(waitingCharges(companyId), eq(charges.serviceId, serviceId), agentCustomerId ? eq(charges.agentCustomerId, agentCustomerId) : undefined)),
+    await tx.select({ n: count() }).from(files).where(and(waitingFiles(companyId), eq(files.serviceId, serviceId), agentCustomerId ? eq(files.agentCustomerId, agentCustomerId) : undefined)),
   ];
-  return (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0) + (charged?.n ?? 0);
+  return (asked?.n ?? 0) + (proposed?.n ?? 0) + (changed?.n ?? 0) + (charged?.n ?? 0) + (filed?.n ?? 0);
 }
 
 /** The numbers of the shipments still with the agent on a service: waiting for a box, in one that has not left, or left behind. Read in the transaction that would take the service from it. */

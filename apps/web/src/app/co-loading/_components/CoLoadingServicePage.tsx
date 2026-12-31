@@ -21,6 +21,7 @@ import { agentEnd, canManageServices, closedLine, closedServiceWords, coordinato
 import { AgentAccountsLine } from "./AgentAccountsLine";
 import { AgentChangesCard } from "./AgentChangesCard";
 import { AgentChargesCard } from "./AgentChargesCard";
+import { AgentPapersCard } from "./AgentPapersCard";
 import { AgentQueueCard } from "./AgentQueueCard";
 import { CoordinatorsModal } from "./CoordinatorsModal";
 import { HandlingAgentModal } from "./HandlingAgentModal";
@@ -254,6 +255,7 @@ export function CoLoadingServicePage() {
               <CoLoadingSailings serviceId={service.id} closed={!!service.closedAt} frequency={service.frequency} />
               {service.handlingAgentId && <AgentChangesCard serviceId={service.id} />}
               {service.handlingAgentId && <AgentChargesCard serviceId={service.id} />}
+              {service.handlingAgentId && <AgentPapersCard serviceId={service.id} />}
               <AgentQueueCard service={service} />
               {/* How the service's last sailings did: managers only, as all of its money. */}
               {isManager && <ServiceTrendCard serviceId={service.id} />}

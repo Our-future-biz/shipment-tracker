@@ -1,0 +1,203 @@
+import { and, asc, count, desc, eq, gte, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { db, type Tx } from "../db/db";
+import { PRIVATE_TYPES } from "../lib/coLoadingAgentFile";
+import { coLoadingAgentCargoTable as cargo } from "../schemas/coLoadingAgentCargo.schema";
+import { coLoadingAgentFileTable as t, type CoLoadingAgentFileRecord } from "../schemas/coLoadingAgentFile.schema";
+import { coLoadingAgentShareTable as shares } from "../schemas/coLoadingAgentShare.schema";
+import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
+import { coLoadingServiceTable as services } from "../schemas/coLoadingService.schema";
+import { masterJobTable } from "../schemas/masterJob.schema";
+import { masterJobDocumentTable } from "../schemas/masterJobDocument.schema";
+import { shipmentTable } from "../schemas/shipment.schema";
+import { shipmentAttachmentTable } from "../schemas/shipmentAttachment.schema";
+
+type By = { id: string; name: string };
+/** Where a shipment or a box stands with its agent. */
+export interface AgentPlace {
+  serviceId: string;
+  agentCustomerId: string;
+  sailingId: string | null;
+}
+export type ListedFile = CoLoadingAgentFileRecord & { jobNumber: string; shipper: string; vessel: string; voyage: string; masterJobId: string | null; mczNumber: string };
+/** A document of ours an agent sees. */
+export interface ShownFile {
+  id: string;
+  documentId: string;
+  serviceId: string;
+  sailingId: string | null;
+  vessel: string;
+  voyage: string;
+  shipmentId: string | null;
+  masterJobId: string | null;
+  jobNumber: string;
+  documentType: string;
+  fileName: string;
+  fileType: string;
+  fileSize: number;
+  storageKey: string;
+  sharedByName: string;
+  sharedAt: Date;
+}
+
+const live = (companyId: string) => and(eq(t.companyId, companyId), isNull(t.deletedAt));
+
+/** The most files a list holds, the newest kept. */
+export const AGENT_FILES_MAX = 300;
+
+const cargoServices = alias(services, "cargo_services");
+const openFor = (s: typeof services | typeof cargoServices, companyId: string, agent: SQL) => and(eq(s.companyId, companyId), isNull(s.deletedAt), isNull(s.closedAt), eq(s.handlingAgentId, agent));
+const AGENT_OF_SHIPMENT = sql`${shipmentTable.agentId}`;
+const text = (column: SQL | typeof sailings.vessel) => sql<string>`COALESCE(${column}, '')`;
+
+// The files between us and the handling agents, always read within one company.
+export const coLoadingAgentFileRepository = {
+  /** How many files this account sent since `since`, withdrawn ones too. */
+  async sentSince(tx: Tx, userId: string, companyId: string, since: Date): Promise<number> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-files:${companyId}:${userId}`}))`);
+    const [row] = await tx.select({ n: count() }).from(t).where(and(eq(t.companyId, companyId), eq(t.askedById, userId), gte(t.createdAt, since)));
+    return row?.n ?? 0;
+  },
+
+  /** Keeps a file that waits for us. `judge` gets the account's files since `since` and throws to refuse. Null when the same file waits there already. */
+  async add(values: Pick<CoLoadingAgentFileRecord, "serviceId" | "agentCustomerId" | "sailingId" | "shipmentId" | "kind" | "note" | "fileName" | "fileType" | "fileSize" | "sha256" | "storageKey">, companyId: string, by: By, since: Date, judge: (sent: number) => void): Promise<string | null> {
+    return db.transaction(async (tx) => {
+      judge(await this.sentSince(tx, by.id, companyId, since));
+      const [row] = await tx.insert(t).values({ companyId, ...values, askedById: by.id, askedByName: by.name }).onConflictDoNothing().returning({ id: t.id });
+      return row?.id ?? null;
+    });
+  },
+
+  async get(id: string, companyId: string): Promise<CoLoadingAgentFileRecord | null> {
+    const [row] = await db.select().from(t).where(and(live(companyId), eq(t.id, id))).limit(1);
+    return row ?? null;
+  },
+
+  /** With `serviceId`, what waits for our answer on it, the oldest first; with `agentCustomerId`, all of the agent's but the withdrawn, what waits first. */
+  async list(companyId: string, of: { serviceId: string } | { agentCustomerId: string }): Promise<ListedFile[]> {
+    const ours = "serviceId" in of;
+    const rows = await db
+      .select({ file: t, jobNumber: text(sql`${shipmentTable.jobNumber}`), shipper: text(sql`${shipmentTable.shipper}`), vessel: text(sailings.vessel), voyage: text(sql`${sailings.voyage}`), masterJobId: masterJobTable.id, mczNumber: text(sql`${masterJobTable.mczNumber}`) })
+      .from(t)
+      .leftJoin(shipmentTable, and(eq(shipmentTable.id, t.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .leftJoin(sailings, and(eq(sailings.id, t.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .leftJoin(masterJobTable, and(eq(masterJobTable.id, sailings.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+      .where(and(live(companyId), ours ? and(eq(t.serviceId, of.serviceId), eq(t.status, "waiting")) : and(eq(t.agentCustomerId, of.agentCustomerId), sql`${t.status} <> 'withdrawn'`)))
+      .orderBy(...(ours ? [asc(t.createdAt), asc(t.id)] : [sql`CASE WHEN ${t.status} = 'waiting' THEN 0 ELSE 1 END`, desc(t.createdAt), desc(t.id)]))
+      .limit(AGENT_FILES_MAX);
+    return rows.map(({ file, ...rest }) => ({ ...file, ...rest }));
+  },
+
+  /** The files of the same kind and place we accepted before, the last first: what a new one may replace. */
+  async acceptedBefore(file: CoLoadingAgentFileRecord, companyId: string): Promise<{ id: string; fileName: string }[]> {
+    const place = file.shipmentId ? eq(t.shipmentId, file.shipmentId) : and(isNull(t.shipmentId), eq(t.sailingId, file.sailingId!));
+    return db
+      .select({ id: t.id, fileName: t.fileName })
+      .from(t)
+      .where(and(live(companyId), eq(t.agentCustomerId, file.agentCustomerId), place, eq(t.kind, file.kind), eq(t.status, "accepted")))
+      .orderBy(desc(t.decidedAt))
+      .limit(50);
+  },
+
+  /** Settles a file that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */
+  async settle(id: string, companyId: string, expected: string, set: { status: "accepted" } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update"> = db): Promise<boolean> {
+    const at = new Date();
+    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: at };
+    const rows = await on
+      .update(t)
+      .set({ ...set, ...decided, updatedAt: at })
+      .where(and(live(companyId), eq(t.id, id), eq(t.status, "waiting"), sql`date_trunc('milliseconds', ${t.updatedAt}) = ${expected}::timestamptz`))
+      .returning({ id: t.id });
+    return rows.length > 0;
+  },
+
+  // ─── Whose papers are the agent's ───
+
+  /** The open service a shipment is on with the agent it names - in one of that agent's boxes, or confirmed to it; null when it is not in the agent's portal. */
+  async placeOfShipment(shipmentId: string, companyId: string): Promise<AgentPlace | null> {
+    const [row] = await db
+      .select({ agent: shipmentTable.agentId, boxService: services.id, sailingId: sailings.id, cargoService: cargoServices.id })
+      .from(shipmentTable)
+      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
+      .leftJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .leftJoin(services, and(eq(services.id, sailings.serviceId), openFor(services, companyId, AGENT_OF_SHIPMENT)))
+      .leftJoin(cargo, and(eq(cargo.shipmentId, shipmentTable.id), eq(cargo.companyId, companyId), isNull(cargo.deletedAt), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, AGENT_OF_SHIPMENT)))
+      .leftJoin(cargoServices, and(eq(cargoServices.id, cargo.serviceId), openFor(cargoServices, companyId, AGENT_OF_SHIPMENT)))
+      .where(and(eq(shipmentTable.companyId, companyId), eq(shipmentTable.id, shipmentId), isNull(shipmentTable.deletedAt)))
+      .orderBy(sql`${services.id} IS NULL`, sql`${cargoServices.id} IS NULL`)
+      .limit(1);
+    if (!row?.agent) return null;
+    if (row.boxService) return { agentCustomerId: row.agent, serviceId: row.boxService, sailingId: row.sailingId };
+    return row.cargoService ? { agentCustomerId: row.agent, serviceId: row.cargoService, sailingId: null } : null;
+  },
+
+  /** The open service whose agent handles the box of a Master Job; null when it is no such box. */
+  async placeOfMasterJob(masterJobId: string, companyId: string): Promise<AgentPlace | null> {
+    const [row] = await db
+      .select({ serviceId: services.id, agent: services.handlingAgentId, sailingId: sailings.id })
+      .from(sailings)
+      .innerJoin(services, and(eq(services.id, sailings.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt), isNull(services.closedAt)))
+      .where(and(eq(sailings.companyId, companyId), eq(sailings.masterJobId, masterJobId), isNull(sailings.deletedAt)))
+      .limit(1);
+    return row?.agent ? { serviceId: row.serviceId, agentCustomerId: row.agent, sailingId: row.sailingId } : null;
+  },
+
+  // ─── Our documents an agent sees ───
+
+  /** Switches a document on for the agent; false when it is on already. */
+  async share(values: { agentCustomerId: string; shipmentId: string | null; masterJobId: string | null; documentId: string }, companyId: string, by: By): Promise<boolean> {
+    const rows = await db.insert(shares).values({ companyId, ...values, sharedById: by.id, sharedByName: by.name }).onConflictDoNothing().returning({ id: shares.id });
+    return rows.length > 0;
+  },
+
+  /** Switches a document off, for whichever agent; false when it was not on. */
+  async unshare(documentId: string, companyId: string): Promise<boolean> {
+    const at = new Date();
+    const rows = await db.update(shares).set({ deletedAt: at, updatedAt: at }).where(and(eq(shares.companyId, companyId), eq(shares.documentId, documentId), isNull(shares.deletedAt))).returning({ id: shares.id });
+    return rows.length > 0;
+  },
+
+  /** What an agent sees of our documents, the last switched on first; with `shareId`, that one alone. Judged as they are now: the document is there and is none of what we pay, and its shipment or box is the agent's. */
+  async shown(companyId: string, of: { agentCustomerId: string } | { shareId: string }): Promise<ShownFile[]> {
+    const which = and(eq(shares.companyId, companyId), isNull(shares.deletedAt), "shareId" in of ? eq(shares.id, of.shareId) : eq(shares.agentCustomerId, of.agentCustomerId));
+    const agent = sql`${shares.agentCustomerId}`;
+    const common = { id: shares.id, documentId: shares.documentId, shipmentId: shares.shipmentId, masterJobId: shares.masterJobId, sharedByName: shares.sharedByName, sharedAt: shares.createdAt, sailingId: sailings.id, vessel: text(sailings.vessel), voyage: text(sql`${sailings.voyage}`) };
+    const [a, m] = [shipmentAttachmentTable, masterJobDocumentTable];
+    const ofShipments = await db
+      .select({ ...common, boxService: services.id, cargoService: cargoServices.id, jobNumber: shipmentTable.jobNumber, documentType: a.documentType, fileName: a.fileName, fileType: a.fileType, fileSize: a.fileSize, storageKey: a.storageKey })
+      .from(shares)
+      .innerJoin(a, and(eq(a.id, shares.documentId), eq(a.shipmentId, shares.shipmentId), eq(a.companyId, companyId), isNull(a.deletedAt), sql`${a.documentType} <> ''`, notInArray(a.documentType, [...PRIVATE_TYPES])))
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, shares.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), eq(shipmentTable.agentId, shares.agentCustomerId)))
+      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
+      .leftJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .leftJoin(services, and(eq(services.id, sailings.serviceId), openFor(services, companyId, agent)))
+      .leftJoin(cargo, and(eq(cargo.shipmentId, shipmentTable.id), eq(cargo.companyId, companyId), isNull(cargo.deletedAt), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, shares.agentCustomerId)))
+      .leftJoin(cargoServices, and(eq(cargoServices.id, cargo.serviceId), openFor(cargoServices, companyId, agent)))
+      .where(and(which, or(sql`${services.id} IS NOT NULL`, sql`${cargoServices.id} IS NOT NULL`)))
+      .orderBy(desc(shares.createdAt))
+      .limit(AGENT_FILES_MAX);
+    const ofBoxes = await db
+      .select({ ...common, serviceId: services.id, jobNumber: masterJobTable.mczNumber, documentType: m.documentType, fileName: m.fileName, fileType: m.fileType, fileSize: m.fileSize, storageKey: m.storageKey })
+      .from(shares)
+      .innerJoin(m, and(eq(m.id, shares.documentId), eq(m.masterJobId, shares.masterJobId), eq(m.companyId, companyId), isNull(m.deletedAt), sql`${m.documentType} <> ''`, notInArray(m.documentType, [...PRIVATE_TYPES])))
+      .innerJoin(masterJobTable, and(eq(masterJobTable.id, shares.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+      .innerJoin(sailings, and(eq(sailings.masterJobId, masterJobTable.id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .innerJoin(services, and(eq(services.id, sailings.serviceId), openFor(services, companyId, agent)))
+      .where(which)
+      .orderBy(desc(shares.createdAt))
+      .limit(AGENT_FILES_MAX);
+    const shipments = ofShipments.map(({ boxService, cargoService, ...r }): ShownFile => ({ ...r, serviceId: (boxService ?? cargoService)!, ...(boxService ? {} : { sailingId: null, vessel: "", voyage: "" }) }));
+    const byId = new Map([...shipments, ...ofBoxes].map((r) => [r.id, r]));
+    return [...byId.values()].sort((x, y) => y.sharedAt.getTime() - x.sharedAt.getTime()).slice(0, AGENT_FILES_MAX);
+  },
+
+  /** Which of a shipment's or a Master Job's documents are switched on for this agent. */
+  async sharedOf(of: { shipmentId: string } | { masterJobId: string }, agentCustomerId: string, companyId: string): Promise<string[]> {
+    const place = "shipmentId" in of ? eq(shares.shipmentId, of.shipmentId) : eq(shares.masterJobId, of.masterJobId);
+    return (await db.select({ id: shares.documentId }).from(shares).where(and(eq(shares.companyId, companyId), isNull(shares.deletedAt), eq(shares.agentCustomerId, agentCustomerId), place))).map((r) => r.id);
+  },
+};
+
+/** The files that wait for us, for those who count them: the bell, and closing a service. */
+export const waitingFiles = (companyId: string) => and(live(companyId), eq(t.status, "waiting"));

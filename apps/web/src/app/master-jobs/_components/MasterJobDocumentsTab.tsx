@@ -11,6 +11,7 @@ import type { interfaces } from "@/lib/api/client";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { PreviewButton } from "@/components/PreviewButton";
 import { useMasterJobDocuments, type MasterJobDocumentItem } from "@/hooks/useMasterJobDocuments";
+import { useAgentVisibility } from "@/hooks/useAgentFiles";
 import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { askWhileWriting } from "@/hooks/useAskWhileSaving";
 import { EMPTY_FILE, base64ToBlob, fileToBase64, notAddedMessage, saveBlob, tooLargeToSend, withoutEmptyFiles } from "@/lib/files";
@@ -19,10 +20,11 @@ import { foldIncludes } from "@/lib/fold";
 import { COMMERCIAL_PAPERWORK_WORDS, docsDownloadNotice, houseDocsDownload, type DocsDownloadWords } from "../_lib/shipmentDocsDownload";
 import { masterJobNamesOf } from "../_lib/masterJobWords";
 import { formatDate } from "@/lib/date";
-import { DOCUMENT_GROUPS, DOCUMENT_TYPES, documentGroupOf, documentTypeLabel, guessDocumentType } from "@/lib/documentTypes";
+import { DOCUMENT_GROUPS, DOCUMENT_TYPES, documentGroupOf, documentTypeLabel, guessDocumentType, mayShowToAgent } from "@/lib/documentTypes";
 import { ExtBadge, docPlural, formatFileSize } from "@/app/shipments/[jobNumber]/tabs/docsShared";
 import { CARD } from "@/app/shipments/[jobNumber]/_components/detailStyles";
 import { RowActionsMenu } from "@/components/RowActionsMenu";
+import { AgentSeesPill, showToAgentItem } from "@/components/AgentSees";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { Pill } from "@/components/Pill";
 import { CountChip } from "@/components/SectionCard";
@@ -114,6 +116,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
   const toast = useToast();
   const filePreview = useFilePreview();
   const canManageDocuments = useCanManageDocuments();
+  const agentSees = useAgentVisibility({ masterJobId: masterJob.id });
   // isLoadingError: only a list that was never read. One that fails to be read again stays as it was.
   const { documents, isLoading, isLoadingError, isRefetchError, isFetching, refetch, refresh, previewSource } = useMasterJobDocuments(masterJob.id);
   // Until the list is read nobody knows how many files there are: no "0 files" then, nor beside "Could not load".
@@ -522,6 +525,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                               <span className={`block truncate ${ON_PAPER} text-[13px] text-slate-700`} title={file.uploadedByName || "Unknown"}>
                                 {file.uploadedByName || "Unknown"}
                               </span>
+                              {agentSees.agent && agentSees.sees(file.id) && mayShowToAgent(file.documentType) && <AgentSeesPill name={agentSees.agent.name} />}
                             </td>
                             <td className={TD}>
                               <span className="block whitespace-nowrap text-[13px] text-slate-700 tabular-nums">{formatDate(file.createdAt)}</span>
@@ -534,6 +538,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
                                 <RowActionsMenu
                                   label={`Actions for ${file.fileName}`}
                                   onDownload={() => void filePreview.download(previewSource(file))}
+                                  extra={agentSees.agent && (agentSees.sees(file.id) || mayShowToAgent(file.documentType)) ? showToAgentItem(agentSees, file.id) : undefined}
                                   onDelete={canManageDocuments ? () => setConfirmDelete(file) : undefined}
                                 />
                               </div>

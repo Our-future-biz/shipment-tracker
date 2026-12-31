@@ -14,6 +14,7 @@ import { agentRunsBoxes, routeWords } from "../../_lib/agentQueue";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentBookings } from "./AgentBookings";
 import { AgentChanges } from "./AgentChanges";
+import { AgentFilesCard } from "./AgentFilesCard";
 import { AgentMoneyCard } from "./AgentMoneyCard";
 import { AgentNews } from "./AgentNews";
 import { AgentQueue } from "./AgentQueue";
@@ -110,6 +111,14 @@ export function AgentHome({ agent }: { agent?: string }) {
       {shows("waiting", "refused") && sailings && <AgentBookings bookings={bookingsShown} more={!!sailings.moreBookings} agent={agent} onSailings={fills} empty={noBookings} onAsk={isAgent ? setAsking : undefined} />}
       {shows("closing") && <AgentSailings key={`sailings-${service.id}`} agent={agent} service={service} closing={view === "closing"} />}
       {view === null && <AgentMoneyCard agent={agent} serviceId={service.id} search={search} />}
+      {view === null && (
+        <AgentFilesCard
+          agent={agent}
+          places={fills ? (queue?.shipments ?? []).filter((s) => s.serviceId === service.id).map((s) => ({ id: s.id, label: [s.jobNumber || "(no number yet)", s.shipper].filter(Boolean).join(" · ") })) : []}
+          belongs={(f) => f.serviceId === service.id && matches(search, [f.jobNumber, f.fileName, f.sailing?.name ?? ""])}
+          severalBoxes
+        />
+      )}
       {view === null && <AgentWords />}
       {isAgent && <AskChangeModal of={asking} onClose={() => setAsking(null)} />}
     </div>

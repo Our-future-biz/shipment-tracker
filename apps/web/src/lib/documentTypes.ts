@@ -40,6 +40,9 @@ export const isKnownDocumentType = (documentType: string) =>
 const DOCUMENT_TYPE_LABELS: Record<string, string> = { Invoice: "Commercial Invoice" };
 export const documentTypeLabel = (documentType: string) => DOCUMENT_TYPE_LABELS[documentType] ?? documentType;
 
+/** Whether a document may be shown to a handling agent, as the server's rule (shipments lib/coLoadingAgentFile): not what others charge us, nor one with no type. */
+export const mayShowToAgent = (documentType: string) => documentType !== "" && !documentType.endsWith("Charges");
+
 /** Documents a shipment is expected to have; which of them one needs: app/shipments/_lib/requiredDocuments. */
 export const REQUIRED_DOCUMENT_TYPES = [
   "Invoice",

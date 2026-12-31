@@ -8,16 +8,16 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 15 |
 | Databases | 13 |
-| Tables | 212 |
-| Migrations | 76 |
-| Endpoints the web can call (`expose: true`) | 944 |
-| …of which public (`auth` not `true`) | 34 |
+| Tables | 214 |
+| Migrations | 77 |
+| Endpoints the web can call (`expose: true`) | 955 |
+| …of which public (`auth` not `true`) | 35 |
 | Internal endpoints (`expose: false`) | 184 |
 | Pub/Sub topics | 8 |
 | Pub/Sub subscriptions | 20 |
 | Cron jobs | 21 |
 | Outbox tables | 9 |
-| Buckets | 8 |
+| Buckets | 9 |
 | Secrets | 2 |
 
 ## Services
@@ -37,7 +37,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 279 / 60 | 55 | 26 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 290 / 60 | 57 | 27 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 11 | 2 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 23 | 38 | 20 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 16 | 23 | 3 |
@@ -152,6 +152,7 @@ Tables that spread `outboxColumns` (`lib/outbox/outbox.columns.ts`): what a serv
 
 | Bucket | Service | Access | Declared in |
 |---|---|---|---|
+| `co-loading-agent-files` | `shipments` | private | `services/shipments/storage/agentFileBucket.ts` |
 | `invoice-documents` | `invoicing` | private | `services/invoicing/storage/invoiceBucket.ts` |
 | `master-job-documents` | `shipments` | private | `services/shipments/storage/masterJobDocumentBucket.ts` |
 | `quote-attachments` | `quotes` | private | `services/quotes/storage/quoteAttachmentBucket.ts` |
@@ -195,6 +196,7 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 | GET | `/auth/me` | `authMe` | `auth` |
 | POST | `/auth/password-link` | `passwordLinkRead` | `auth` |
 | POST | `/auth/password-link/use` | `passwordLinkUse` | `auth` |
+| GET | `/co-loading/agent-papers/:kind/:id/content` | `coLoadingAgentPaperContent` | `shipments` |
 | GET | `/customers/:id/logo/image` | `logoImage` | `customers` |
 | GET | `/document-change-requests/:id/content` | `documentChangeRequestContent` | `shipments` |
 | GET | `/master-jobs/:masterJobId/documents/:documentId/content` | `masterJobDocumentContent` | `shipments` |

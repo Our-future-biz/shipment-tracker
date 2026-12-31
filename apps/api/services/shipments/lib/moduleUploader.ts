@@ -8,5 +8,6 @@ export function moduleUploader(sourceRef: string | null | undefined): string {
   if (ref.startsWith("trucking:")) return "Trucking (haulier's POD)";
   if (ref.startsWith("import-instructions:")) return "Import Instructions";
   if (ref.startsWith("tracking-reading:")) return "Tracking (document reading)";
+  if (ref.startsWith("agent:")) return "The handling agent";
   return "";
 }

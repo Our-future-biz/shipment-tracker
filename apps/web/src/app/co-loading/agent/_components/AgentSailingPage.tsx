@@ -22,6 +22,7 @@ import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, goodsWords } from "../../_lib/agentBooking";
 import { agentMissingWords, agentHomeHref, agentSailingHref, agentSailingMarks, noCargoWords, takesCargo } from "../../_lib/agentPortal";
+import { isOfSailing } from "../../_lib/agentFiles";
 import { boxCsv, fileName } from "../../_lib/agentHome";
 import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
@@ -37,6 +38,7 @@ import { AgentBookingModal } from "./AgentBookingModal";
 import { AgentBoxWork, type BoxBar } from "./AgentBoxWork";
 import { AgentChargeModal } from "./AgentChargeModal";
 import { AgentCharges } from "./AgentCharges";
+import { AgentFilesCard } from "./AgentFilesCard";
 import { AgentFrame } from "./AgentFrame";
 import { ArrivalCard } from "./ArrivalCard";
 import { AskChangeModal } from "./AskChangeModal";
@@ -418,6 +420,11 @@ export function AgentSailingPage() {
             </>
           )
         }
+      />
+      <AgentFilesCard
+        agent={agent}
+        places={[{ id: of.sailing.id, label: `The box of ${sailingTitle(of.sailing)}`, box: true }, ...box.own.filter((s) => s.id && !s.cancelled).map((s) => ({ id: s.id, label: [s.jobNumber || "(no number yet)", s.shipper].filter(Boolean).join(" · ") }))]}
+        belongs={(f) => isOfSailing(f, of.sailing.id, box.own.map((s) => s.id))}
       />
       <AgentRecordCard lines={of.record ?? []} toAgent time={time} />
     </>

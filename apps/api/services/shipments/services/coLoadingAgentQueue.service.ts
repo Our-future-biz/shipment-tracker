@@ -702,7 +702,7 @@ class CoLoadingAgentQueueService {
     const hearer = await record.hearer(actor);
     const [waiting, acts] = await Promise.all([queueRepo.waitingForUs(actor.companyID, hearer), recordRepo.bellFor(actor.companyID, hearer, daysAgo(ACTS_SHOWN_DAYS))]);
     return {
-      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, changes: w.changes, charges: w.charges, since: w.since.toISOString() })),
+      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, changes: w.changes, charges: w.charges, files: w.files, since: w.since.toISOString() })),
       acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, dangerous: a.dangerous, byName: a.byName, at: a.at.toISOString() })),
     };
   }

@@ -826,7 +826,7 @@ export function useServiceAgentQueue(serviceId: string, enabled: boolean) {
   return { queue: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
 
-const AGENT_WORK_KEY = ["co-loading-agent-work"] as const;
+export const AGENT_WORK_KEY = ["co-loading-agent-work"] as const;
 
 /** What our people confirm to a handling agent and answer it. The pages and the bell are read again after each, a refused one too. */
 export function useServiceAgentActions(serviceId: string) {

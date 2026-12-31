@@ -35,6 +35,22 @@ export function companyOfMasterJobDocumentToken(token: string | null, id: string
   return claim && claim.id === id ? claim.companyId : null;
 }
 
+// A handling agent's own file, and a document of ours it was shown: each a kind of its own, so neither token opens anything else.
+const AGENT_KINDS = { sent: "co-loading-agent-file", shown: "co-loading-agent-share" } as const;
+export type AgentLinkKind = keyof typeof AGENT_KINDS;
+
+/** The API path that serves a file between us and a handling agent, with a token valid for an hour. */
+export function agentFileContentUrl(kind: AgentLinkKind, id: string, companyId: string): string {
+  const token = signContentToken(jwtSecret(), { kind: AGENT_KINDS[kind], id, companyId });
+  return `/co-loading/agent-papers/${kind}/${id}/content?t=${encodeURIComponent(token)}`;
+}
+
+/** The company a valid token for this file was issued to; null when it is missing, forged or expired. */
+export function companyOfAgentFileToken(token: string | null, kind: AgentLinkKind, id: string): string | null {
+  const claim = verifyContentToken(jwtSecret(), token, AGENT_KINDS[kind]);
+  return claim && claim.id === id ? claim.companyId : null;
+}
+
 const CHANGE_KIND = "document-change-request";
 
 /** The API path that serves the new file of a request to change a document, with a token valid for an hour. */
