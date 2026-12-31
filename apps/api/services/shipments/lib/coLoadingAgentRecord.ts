@@ -7,7 +7,7 @@ import { SAILING_STAGE_LABEL, isSailingStage } from "./coLoadingSailing";
 /** What a line of the record is about. */
 export const ACT_KINDS = [
   // The agent's, on an import service at once and on an export one waiting for our answer.
-  "put", "out", "moved", "marked", "closed", "received", "hold", "booked", "proposed",
+  "put", "out", "moved", "marked", "closed", "received", "hold", "booked", "proposed", "details", "correction",
   // Ours.
   "confirmed", "taken_back", "answered", "note", "stage", "dates", "reminded",
 ] as const;

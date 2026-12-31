@@ -37,6 +37,8 @@ export const SERVICE_KINDS = { name: "name", serviceName: "service_name", freque
 export const HANDLING_AGENT_KIND = "handling_agent";
 /** Who hears of the handling agent, by their names then. */
 export const COORDINATORS_KIND = "coordinators";
+/** Whether the agent of an export service sees the whole box by name. */
+export const AGENT_MANIFEST_KIND = "agent_manifest";
 /** The kinds only managers read: a service's money. */
 export const MONEY_KIND = "money";
 
@@ -60,6 +62,7 @@ const VALUES: Record<string, [label: string, read: (v: string) => string]> = {
   hub_days: ["Days to the hub", days],
   [HANDLING_AGENT_KIND]: ["Handling agent", plain],
   [COORDINATORS_KIND]: ["Coordinators", plain],
+  [AGENT_MANIFEST_KIND]: ["The agent sees the whole box", (v) => (v === "true" ? "yes" : "no")],
   planning_pct: ["Planning share", (v) => `${v}%`],
   waiting_from: ["Waiting lists count from", (v) => (v ? day(v) : "every shipment")],
 };

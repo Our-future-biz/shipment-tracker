@@ -15,6 +15,7 @@ const mail = vi.hoisted(() => ({ emailConfigured: vi.fn() }));
 const mails = vi.hoisted(() => ({ standing: vi.fn(), remind: vi.fn(), wanted: vi.fn(), want: vi.fn() }));
 const people = vi.hoisted(() => ({ companyUsers: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("../../services/coLoadingAgentBox.service", () => ({ coLoadingAgentBoxService: {} }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ auth }));
 vi.mock("../../../../lib/companyUsers", () => ({ userEmailOf: async () => " Jana@CTO.cz ", companyUsers: people.companyUsers }));

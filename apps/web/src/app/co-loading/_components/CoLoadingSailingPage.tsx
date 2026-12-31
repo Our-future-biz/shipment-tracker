@@ -25,6 +25,7 @@ import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
 import { SailingMasterJobCard } from "./SailingMasterJobCard";
 import { SailingMasterJobFactsModal } from "./SailingMasterJobFactsModal";
+import { SailingAgentBoxCard } from "./SailingAgentBoxCard";
 import { SailingScreeningCard } from "./SailingScreeningCard";
 import { SailingStageControl } from "./SailingStageControl";
 import { BoxUtilizationTab } from "./BoxUtilizationTab";
@@ -265,6 +266,7 @@ export function CoLoadingSailingPage() {
           service ? (
             <div className="flex flex-col gap-4">
               <SailingMasterJobCard sailingId={sailing.id} sailingName={sailingTitle(sailing)} closed={!!service.closedAt} />
+              <SailingAgentBoxCard sailingId={sailing.id} closed={!!service.closedAt} />
               <SailingScreeningCard sailingId={sailing.id} />
               <SailingShipmentsTab
               sailing={sailing}

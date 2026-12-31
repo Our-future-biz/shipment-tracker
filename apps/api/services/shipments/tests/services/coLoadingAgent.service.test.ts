@@ -1,13 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn() }));
-const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), agentTotals: vi.fn(async () => ({ coming: 201, onTheWater: 0 })), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), agentTotals: vi.fn(async () => ({ coming: 201, onTheWater: 0 })), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), boxPapersOf: vi.fn(async () => new Map()), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
 const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), homeOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), shipmentToBook: vi.fn(), byRequest: vi.fn(), create: vi.fn(), change: vi.fn() }));
 const EMPTY = vi.hoisted(() => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, shortShipped: 0, rows: [] }));
 const fill = vi.hoisted(() => ({ fillOf: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+const boxes = vi.hoisted(() => ({ detailsFor: vi.fn(async (): Promise<object | null> => null), arrivalFor: vi.fn(async (): Promise<object | null> => null), correctionsFor: vi.fn(async () => []), save: vi.fn(async () => ({ at: "2026-12-31T08:00:00.000Z" })), correct: vi.fn() }));
+vi.mock("../../services/coLoadingAgentBox.service", () => ({ coLoadingAgentBoxService: boxes }));
 vi.mock("~encore/clients", () => ({ auth }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: bookings }));
@@ -296,5 +298,46 @@ describe("the agent's bookings", () => {
       bookings.change.mockResolvedValueOnce(outcome);
       await expect(service.withdrawBooking(booking.id, "x", agent)).rejects.toMatchObject({ code });
     }
+  });
+});
+
+describe("the box's data for the agent (Council Outlay 18, step 6)", () => {
+  const row = (id: string, dangerous = false) => ({ shipmentId: id, jobNumber: `J-${id}`, customer: "Our customer", counted: true, loadState: "booked", colli: 2, weightKg: 100, volumeCbm: 1, freightTons: 1, dangerous, adr: dangerous ? ["UN1263"] : [], missing: [] });
+  const papers = new Map([["s1", { shipper: "Kovo", consignee: "Wuhan Trade", houseBolNumber: "HBL9" }]]);
+  const read = async (direction: string, stage: string, agentManifest = true) => {
+    lanes.list.mockResolvedValue([{ ...lane("mine", MINE), direction, agentManifest }]);
+    repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", stage, containerCount: 1 });
+    repo.boxPapersOf.mockResolvedValue(papers);
+    fill.fillOf.mockReturnValue({ ...EMPTY, rows: [row("s1", true)] });
+    return (await service.sailing(SAILING, agent)).box.others[0]!;
+  };
+
+  it("names other cargo by its papers on an export box closed for cargo, never our customer or job number", async () => {
+    const other = await read("export", "closed");
+    expect(other.named).toEqual({ houseBolNumber: "HBL9", shipper: "Kovo", consignee: "Wuhan Trade", dangerous: true, adr: ["UN1263"] });
+    expect(JSON.stringify(other)).not.toMatch(/Our customer|J-s1/);
+  });
+
+  it("gives figures only while the box is open, on an import service, and where a manager turned it off", async () => {
+    for (const [direction, stage, on] of [["export", "open", true], ["import", "closed", true], ["export", "closed", false]] as const) {
+      expect((await read(direction, stage, on)).named).toBeUndefined();
+      expect(repo.boxPapersOf).not.toHaveBeenCalled();
+    }
+  });
+
+  it("lets the agent write the details and corrections of its own import box only", async () => {
+    const details = { masterBolNumber: "", bookingNumber: "", stuffingDate: null, containers: [] };
+    lanes.list.mockResolvedValue([lane("mine", MINE), lane("theirs", THEIRS), { ...lane("out", MINE), direction: "export" }]);
+    repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", stage: "closed" });
+    await service.saveBoxDetails(SAILING, details, null, agent);
+    expect(boxes.save).toHaveBeenCalledWith(expect.objectContaining({ id: SAILING }), expect.objectContaining({ id: "mine" }), MINE, details, null, agent);
+    for (const serviceId of ["theirs", "out"]) {
+      repo.get.mockResolvedValue({ id: SAILING, serviceId, stage: "departed" });
+      await expect(service.saveBoxDetails(SAILING, details, null, agent)).rejects.toThrow("Sailing not found");
+      await expect(service.sendCorrection(SAILING, "seal", "x", agent)).rejects.toThrow("Sailing not found");
+    }
+    await expect(service.saveBoxDetails(SAILING, details, null, staff)).rejects.toThrow();
+    expect(boxes.save).toHaveBeenCalledTimes(1);
+    expect(boxes.correct).not.toHaveBeenCalled();
   });
 });

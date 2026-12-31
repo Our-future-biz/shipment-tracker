@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid, integer } from "drizzle-orm/pg-core";
+import { boolean, check, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid, integer } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import type { CoLoadingDirection, CoLoadingMode } from "../lib/coLoadingService";
 
@@ -36,6 +36,9 @@ export const coLoadingServiceTable = pgTable(
     handlingAgentId: uuid("handling_agent_id"),
     // Our people who hear in the bell what that agent does and asks, by user id, named by a manager (Council Outlay 18, D7);
     // with none, the managers and whoever made the service or the sailing hear it.
+    // Whether that agent sees every shipment of a box by name - HBL, shipper, consignee, cargo - once it is closed for cargo
+    // (Council Outlay 18, D14): on export services only, where it unpacks the whole box. Set by a manager.
+    agentManifest: boolean("agent_manifest").notNull().default(true),
     coordinatorIds: jsonb("coordinator_ids").$type<string[]>().notNull().default([]),
     // Managers' money settings (Council Outlay 14, B4). The box costs a new sailing of the service
     // starts with, for each of its containers: Origin Costs, Ocean Freight, Destination Costs as

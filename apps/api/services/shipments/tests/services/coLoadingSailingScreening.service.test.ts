@@ -17,6 +17,7 @@ const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+vi.mock("../../services/coLoadingBoxSeals", () => ({ needsSeals: () => false, masterJobSeals: vi.fn(async () => []), lackingOf: () => "" }));
 vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));

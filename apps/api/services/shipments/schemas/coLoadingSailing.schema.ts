@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, date, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, date, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
+import type { AgentBoxDetails } from "../interfaces/interfaces";
 
 // A Co-Loading service's sailing (lib/coLoadingSailing): the vessel the service's cargo goes on,
 // made with "Create new sailing" on the service's page. Not while the service is closed.
@@ -45,6 +46,11 @@ export const coLoadingSailingTable = pgTable(
     note: text("note").notNull().default(""),
     noteByName: text("note_by_name").notNull().default(""),
     noteAt: timestamp("note_at", { withTimezone: true }),
+    // What the handling agent who fills the box gives of it (Council Outlay 18, B1; lib/coLoadingAgentBox): containers, seals,
+    // weights, Master B/L. Its word, beside the Master Job, which changes only when one of us copies it. Null while it gave nothing.
+    agentBox: jsonb("agent_box").$type<AgentBoxDetails>(),
+    agentBoxByName: text("agent_box_by_name").notNull().default(""),
+    agentBoxAt: timestamp("agent_box_at", { withTimezone: true }),
     createdById: uuid("created_by_id"),
     createdByName: text("created_by_name").notNull().default(""),
   },

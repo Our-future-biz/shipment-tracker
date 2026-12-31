@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Button, Checkbox } from "antd";
 import { DownloadOutlined, PlusOutlined, WarningOutlined } from "@ant-design/icons";
@@ -10,7 +10,7 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentBooking, type AgentBox, type AgentRecordLine, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentArrival, type AgentBooking, type AgentBox, type AgentBoxCorrection, type AgentBoxDetailsShown, type AgentRecordLine, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { isAgentAccount } from "@/lib/agentAccount";
@@ -19,13 +19,14 @@ import { downloadCsv } from "@/lib/csv";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessTime, businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
+import { CARD, EMPTY_STATE, HINT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote } from "../../_lib/agentBooking";
 import { agentMissingWords, agentHomeHref, agentSailingHref, agentSailingMarks, noCargoWords, takesCargo } from "../../_lib/agentPortal";
 import { boxCsv, fileName } from "../../_lib/agentHome";
 import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
+import { dangerousText } from "../../_lib/manifest";
 import { arrivalWords, cutoffState, sailingTitle } from "../../_lib/sailings";
 import { AgentRecordCard } from "../../_components/AgentRecordCard";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
@@ -35,14 +36,11 @@ import { SailingStagePill } from "../../_components/SailingStageControl";
 import { AgentBookingModal } from "./AgentBookingModal";
 import { AgentBoxWork, type BoxBar } from "./AgentBoxWork";
 import { AgentFrame } from "./AgentFrame";
+import { ArrivalCard } from "./ArrivalCard";
+import { BoxDetailsCard } from "./BoxDetailsCard";
+import { BoxDetailsModal } from "./BoxDetailsModal";
+import { BoxFact } from "./BoxFact";
 import { BookingRows } from "./BookingRows";
-
-const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
-  <div className="min-w-0">
-    <div className={LABEL_TEXT}>{label}</div>
-    <div className="mt-0.5 text-[13px] font-medium text-slate-900 [overflow-wrap:anywhere]">{children || EMPTY_CELL}</div>
-  </div>
-);
 
 function SailingFacts({ sailing }: { sailing: AgentSailing }) {
   return (
@@ -57,14 +55,14 @@ function SailingFacts({ sailing }: { sailing: AgentSailing }) {
         ))}
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-4">
-        <Fact label="Service">{sailing.serviceLabel}</Fact>
-        <Fact label="Port of Loading">{sailing.pol}</Fact>
-        <Fact label="Port of Discharge">{sailing.pod}</Fact>
-        <Fact label="HUB">{sailing.hub}</Fact>
-        <Fact label="Container Type">{containersWords(sailing)}</Fact>
-        <Fact label="Cut-off">{formatDayWords(sailing.cutoffDate)}</Fact>
-        <Fact label="Departure">{formatDayWords(sailing.departureDate)}</Fact>
-        <Fact label="Arrival">{arrivalWords(sailing, formatDayWords)}</Fact>
+        <BoxFact label="Service">{sailing.serviceLabel}</BoxFact>
+        <BoxFact label="Port of Loading">{sailing.pol}</BoxFact>
+        <BoxFact label="Port of Discharge">{sailing.pod}</BoxFact>
+        <BoxFact label="HUB">{sailing.hub}</BoxFact>
+        <BoxFact label="Container Type">{containersWords(sailing)}</BoxFact>
+        <BoxFact label="Cut-off">{formatDayWords(sailing.cutoffDate)}</BoxFact>
+        <BoxFact label="Departure">{formatDayWords(sailing.departureDate)}</BoxFact>
+        <BoxFact label="Arrival">{arrivalWords(sailing, formatDayWords)}</BoxFact>
       </div>
     </section>
   );
@@ -127,8 +125,10 @@ function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
   );
 }
 
+const dangerousMark = (n: { dangerous: boolean; adr: readonly string[] }) => (n.adr.length > 0 ? n.adr.join(", ") : "Dangerous goods");
+
 /** `bar`: what the agent does with its ticked shipments in a box it fills itself. */
-function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: boolean; title: string; bar?: BoxBar }) {
+function BoxShipments({ box, isAgent, title, arrival, bar }: { box: AgentBox; isAgent: boolean; title: string; arrival?: AgentArrival | null; bar?: BoxBar }) {
   const narrow = useNarrowWindow();
   const { own, others, totals } = box;
   // The bookings stand in their own table above; here they are one line, so that the lines add up to the total.
@@ -171,7 +171,7 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
       extra={
         <>
           {totals.shipments > 0 && <CountChip count={totals.shipments} />}
-          <Button size="small" icon={<DownloadOutlined />} disabled={own.length + box.bookings.length + others.length === 0} onClick={() => downloadCsv(fileName("box", title, businessToday()), boxCsv(box))}>
+          <Button size="small" icon={<DownloadOutlined />} disabled={own.length + box.bookings.length + others.length === 0} onClick={() => downloadCsv(fileName("box", title, businessToday()), boxCsv(box, arrival))}>
             CSV
           </Button>
         </>
@@ -201,7 +201,12 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
           ))}
           {waiting.count > 0 && <PhoneCard title={`${isAgent ? "Your bookings waiting" : "The agent's bookings waiting"} · ${waiting.count}`} lines={[figureWords(waiting)]} />}
           {others.map((o, i) => (
-            <PhoneCard key={`other-${i}`} title="Other cargo" marks={o.waiting && <Pill tone="slate">Waiting</Pill>} lines={[figureWords(o)]} />
+            <PhoneCard
+              key={`other-${i}`}
+              title={o.named ? <span className={REF}>{o.named.houseBolNumber ? `HBL ${o.named.houseBolNumber}` : "(no HBL yet)"}</span> : "Other cargo"}
+              marks={o.waiting ? <Pill tone="slate">Waiting</Pill> : o.named && dangerousText(o.named) && <Pill tone="amber">{dangerousMark(o.named)}</Pill>}
+              lines={[o.named && [o.named.shipper, o.named.consignee].filter(Boolean).join(" → "), figureWords(o)]}
+            />
           ))}
           <PhoneCard title="Total" lines={[figureWords(totals)]} />
         </PhoneCards>
@@ -263,15 +268,26 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
                   <td className={`${TD} !pr-4`} />
                 </tr>
               )}
-              {/* Whose it is, is not said: only what it takes of the box. */}
+              {/* Whose it is, is not said: only what it takes of the box. On an export box closed for cargo, by its papers. */}
               {others.map((o, i) => (
                 <tr key={`other-${i}`}>
-                  <td className={`${TD} !pl-4`} colSpan={span}>
-                    Other cargo
-                  </td>
+                  {o.named ? (
+                    <>
+                      <td className={`${TD} !pl-4`} colSpan={span - 3}>
+                        <span className={REF}>{o.named.houseBolNumber ? `HBL ${o.named.houseBolNumber}` : "(no HBL yet)"}</span>
+                      </td>
+                      <td className={TD}>{o.named.shipper || EMPTY_CELL}</td>
+                      <td className={TD}>{o.named.consignee || EMPTY_CELL}</td>
+                      <td className={TD}>{EMPTY_CELL}</td>
+                    </>
+                  ) : (
+                    <td className={`${TD} !pl-4`} colSpan={span}>
+                      Other cargo
+                    </td>
+                  )}
                   {figures(o, TD)}
                   <td className={TD}>{o.waiting ? "Waiting" : ""}</td>
-                  <td className={`${TD} !pr-4`} />
+                  <td className={`${TD} !pr-4`}>{o.named && dangerousText(o.named) && <Pill tone="amber">{dangerousMark(o.named)}</Pill>}</td>
                 </tr>
               ))}
             </tbody>
@@ -293,8 +309,10 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
   );
 }
 
+const time = (at: string) => `${formatDayWords(businessDayOf(at))}, ${businessTime(at)}`;
+
 // A sailing in the agent portal: its facts, how full its box is, and what is in it - the agent's own shipments in
-// full, the rest as figures only - and the agent's bookings on it, made here. No way into a shipment, and no money but
+// full, the rest as figures only (by its papers on an export box closed for cargo) - and the agent's bookings on it, made here. No way into a shipment, and no money but
 // what the agent gave with a booking. On an export service the agent books onto it; on an import service the agent fills
 // the box itself (AgentBoxWork). Our own people read it as the agent; only the agent changes anything.
 export function AgentSailingPage() {
@@ -317,6 +335,8 @@ export function AgentSailingPage() {
     setFormOf(booking);
     setFormOpen(true);
   };
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const askDetails = () => setDetailsOpen(true);
   const [leavingBox, setLeavingBox] = useState<AgentBooking | null>(null);
   const { withdraw } = useAgentBooking();
   const message = useMessages();
@@ -344,8 +364,10 @@ export function AgentSailingPage() {
     if (isAgent && !fills && openForCargo) openForm(null);
   }, [wantsForm, data, isAgent, fills, openForCargo, router, sailingId, agent]);
   // All below the page's buttons, which stand above the meters.
-  const inside = (box: AgentBox, of: { sailing: AgentSailing; answered?: AgentAnsweredBooking[]; record?: AgentRecordLine[] }, bar?: BoxBar) => (
+  const inside = (box: AgentBox, of: { sailing: AgentSailing; answered?: AgentAnsweredBooking[]; record?: AgentRecordLine[]; details?: AgentBoxDetailsShown | null; arrival?: AgentArrival | null; corrections?: AgentBoxCorrection[] }, bar?: BoxBar) => (
     <>
+      {of.details && <BoxDetailsCard sailing={of.sailing} shown={of.details} corrections={of.corrections ?? []} time={time} onEdit={isAgent ? askDetails : undefined} />}
+      {of.arrival && <ArrivalCard sailing={of.sailing} box={box} arrival={of.arrival} />}
       {missing && (
         <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
           <WarningOutlined className="mt-0.5" aria-hidden />
@@ -365,8 +387,8 @@ export function AgentSailingPage() {
       <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
       {/* A guard for an older API, which sends none. */}
       <Answers answered={of.answered ?? []} />
-      <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} bar={bar} />
-      <AgentRecordCard lines={of.record ?? []} toAgent time={(at) => `${formatDayWords(businessDayOf(at))}, ${businessTime(at)}`} />
+      <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} arrival={of.arrival} bar={bar} />
+      <AgentRecordCard lines={of.record ?? []} toAgent time={time} />
     </>
   );
   return (
@@ -385,7 +407,7 @@ export function AgentSailingPage() {
             </div>
           )}
           {isAgent && fills ? (
-            <AgentBoxWork sailing={data.sailing} box={box}>
+            <AgentBoxWork sailing={data.sailing} box={box} onClosed={askDetails}>
               {(bar) => inside(box, data, bar)}
             </AgentBoxWork>
           ) : (
@@ -393,6 +415,7 @@ export function AgentSailingPage() {
           )}
           {isAgent && (
             <>
+              {data.details && <BoxDetailsModal open={detailsOpen} onClose={() => setDetailsOpen(false)} sailing={data.sailing} shown={data.details} />}
               <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} on={{ sailing: data.sailing, box }} booking={formOf} />
               <ConfirmModal
                 open={leavingBox !== null}

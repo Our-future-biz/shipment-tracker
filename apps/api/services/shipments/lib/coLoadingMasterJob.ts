@@ -140,7 +140,7 @@ export function masterJobFactsDiff(
 }
 
 /** Whether the differences a person confirmed are still the ones there are: neither the sailing nor its Master Job changed since. */
-export const sameChanges = (seen: readonly { field: string; old: string; next: string }[], now: readonly FactChange[]): boolean => {
+export const sameChanges = (seen: readonly { field: string; old: string; next: string }[], now: readonly { field: string; old: string; next: string }[]): boolean => {
   const keys = (list: readonly { field: string; old: string; next: string }[]) => JSON.stringify(list.map((c) => [c.field, c.old, c.next]).sort());
   return keys(seen) === keys(now);
 };

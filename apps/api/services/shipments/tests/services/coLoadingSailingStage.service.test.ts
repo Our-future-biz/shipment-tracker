@@ -24,6 +24,11 @@ const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
+const onMasterJob = vi.hoisted(() => ({ containers: [] as { containerNumber: string; sealNumber: string }[] }));
+vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: async (id: string) => ({ id, loadType: "Consolidation" }) } }));
+vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: async () => onMasterJob.containers } }));
+vi.mock("../../repositories/container.repository", () => ({ containerRepository: {} }));
+vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: {} }));
 vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouse }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
@@ -439,5 +444,36 @@ describe("the box's utilization with where each shipment stands in the warehouse
     expect(box).toMatchObject({ warehouseShown: false, tolerancePct: 5, totals: { shipments: 2 } });
     expect(box.rows.every((r) => !("warehouse" in r))).toBe(true);
     expect(log.warn).toHaveBeenCalledWith(expect.any(Error), expect.stringContaining("the Warehouse column is left out"));
+  });
+});
+
+describe("Departed waits for the box's container and seal (Council Outlay 18, D12)", () => {
+  const filled = { id: SERVICE, name: "Shanghai", closedAt: null, direction: "import", mode: "sea_lcl", handlingAgentId: ACME };
+  const agentBox = (sealNumber: string) => ({ masterBolNumber: "", bookingNumber: "", stuffingDate: null, containers: [{ containerNumber: "MSKU6119029", sealNumber, tareKg: null, vgmKg: null }] });
+  const depart = (row: object, service_: object) => {
+    const now = sailing(row);
+    repo.get.mockResolvedValue(now);
+    services.requireOpen.mockResolvedValue(service_);
+    services.get.mockResolvedValue(service_);
+    underLock(now);
+    return service.setStage(SAILING, "departed", MANAGER);
+  };
+  beforeEach(() => {
+    onMasterJob.containers = [];
+  });
+
+  it("is refused on an import service whose agent fills the box, saying what is missing", async () => {
+    await expect(depart({}, filled)).rejects.toThrow(/Missing: the container number and the seal/);
+    await expect(depart({ agentBox: agentBox("") }, filled)).rejects.toThrow(/Missing: the seal of MSKU6119029/);
+  });
+
+  it("goes with both from the agent, or both on the Master Job", async () => {
+    await expect(depart({ agentBox: agentBox("CZ1") }, filled)).resolves.toBeTruthy();
+    onMasterJob.containers = [{ containerNumber: "MSKU6119029", sealNumber: "CZ1" }];
+    await expect(depart({ masterJobId: SERVICE }, filled)).resolves.toBeTruthy();
+  });
+
+  it("is not asked of an export service, of one with no agent, or by air", async () => {
+    for (const other of [{ direction: "export" }, { handlingAgentId: null }, { mode: "air" }]) await expect(depart({}, { ...filled, ...other })).resolves.toBeTruthy();
   });
 });

@@ -40,6 +40,9 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/move\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/mark\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/close\/?$/i },
+  // The details of a box it fills - container, seal, weights, Master B/L - and its corrections once the box has left.
+  { method: "PUT", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/box\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/corrections\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

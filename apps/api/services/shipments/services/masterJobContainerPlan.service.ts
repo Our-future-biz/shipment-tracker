@@ -110,6 +110,41 @@ class MasterJobContainerPlanService {
     return notWritten;
   }
 
+  /**
+   * Tare, VGM and loading day of containers the master job has already, as a handling agent gave them (coLoadingAgentBox.service
+   * copy). `rowId`: the planned container this is, which gets the number where it has none; null adds the container to the plan.
+   */
+  async takeBoxes(id: string, actor: Actor, boxes: readonly { rowId: string | null; containerNumber: string; type: string; loadingDay?: string; tareKg?: number; vgmKg?: number }[]): Promise<void> {
+    await this.write(id, actor, async (tx, now, houses, masterJobId) => {
+      const on = idsOf(houses);
+      const was = now.map((r) => rowOf(r, on));
+      const rows = now.map((r) => ({ ...rowOf(r, on) }));
+      const added: PlannedContainerInput[] = [];
+      const numbers = new Map<string, string>();
+      for (const box of boxes) {
+        const values = { ...(box.loadingDay !== undefined && { loadingDay: box.loadingDay }), ...(box.tareKg !== undefined && { tareKg: box.tareKg }), ...(box.vgmKg !== undefined && { vgmKg: box.vgmKg }) };
+        const row = rows.find((r) => r.containerNumber === box.containerNumber) ?? rows.find((r) => r.id === box.rowId && !r.containerNumber);
+        if (!row) {
+          added.push({ type: box.type, shipmentIds: [], emptyPickup: null, loadingDay: null, gateIn: null, tareKg: null, vgmKg: null, ...values });
+          numbers.set(`new ${added.length - 1}`, box.containerNumber);
+          continue;
+        }
+        Object.assign(row, values);
+        if (!row.containerNumber) numbers.set(row.id, box.containerNumber);
+      }
+      const problem = planProblem([...rows, ...added]);
+      if (problem) throw APIError.invalidArgument(problem);
+      await planRepository.replace(tx, masterJobId, actor.companyID, [...rows.map(({ containerNumber: _number, ...r }) => r), ...added]);
+      const written = await planRepository.list(masterJobId, actor.companyID, tx);
+      for (const [key, number] of numbers) {
+        const row = key.startsWith("new ") ? written[rows.length + Number(key.slice(4))] : written.find((r) => r.id === key);
+        if (row) await planRepository.setNumber(tx, row.id, masterJobId, actor.companyID, number);
+      }
+      const after = (await planRepository.list(masterJobId, actor.companyID, tx)).map((r) => rowOf(r, on));
+      await masterJobHistoryRepository.add(tx, { companyId: actor.companyID, masterJobId, userId: actor.userID }, planChanges(was, after, new Map(houses.map((h) => [h.id, h.jobNumber]))));
+    });
+  }
+
   /** The row the number is for; refused when it is gone, has another number of a container still there, or the number is another row's. */
   private judged(plan: readonly MasterJobPlannedContainerRecord[], rowId: string, containerNumber: string, there: ReadonlySet<string>): MasterJobPlannedContainerRecord {
     const row = plan.find((r) => r.id === rowId);

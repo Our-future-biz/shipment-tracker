@@ -11,6 +11,12 @@ import { aboard } from "./coLoadingLoadState";
 /** The agent's own shipments of a sailing: what the box's rows do not hold, by shipment id. */
 export type OwnShipments = ReadonlyMap<string, { shipper: string; consignee: string; houseBolNumber: string }>;
 
+/** The papers of every shipment in the box, by shipment id: only where the agent may see the whole box by name (wholeBoxShown). */
+export type BoxPapers = OwnShipments;
+
+/** Whether the agent sees the whole box by name (Council Outlay 18, B3, D14): on an export service, which it unpacks, once it is closed for cargo and unless a manager turned it off. */
+export const wholeBoxShown = (service: { direction: string; agentManifest: boolean }, stage: string): boolean => service.direction === "export" && service.agentManifest && stage !== "open";
+
 /** The agent's own waiting booking, for itself: with the money it gave. `b.notCounted`: why it takes no room in the box, or "". */
 export const agentBooking = (
   b: { id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
@@ -119,13 +125,16 @@ export function agentSailing(item: CoLoadingSailingItem, service: { name: string
 
 /**
  * Its box: the same meters our people see, the agent's own shipments and
- * bookings in full, all other cargo in the box line by line with no name (not what was Short-shipped). The totals count the bookings too: what the meters say is used.
+ * bookings in full, all other cargo in the box line by line with no name (not what was Short-shipped) - named by its papers
+ * where `papers` are given. The totals count the bookings too: what the meters say is used.
  */
-export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: AgentBooking[] = []): AgentBox {
+export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: AgentBooking[] = [], papers: BoxPapers | null = null): AgentBox {
   const mine = new Set(bookings.map((b) => b.id));
   const waiting = box.waiting ?? [];
   const plus = (of: (b: (typeof waiting)[number]) => number) => waiting.reduce((n, b) => n + of(b), 0);
   const figures = (f: { colli: number; weightKg: number; volumeCbm: number; freightTons: number }, waits: boolean) => ({ colli: f.colli, weightKg: f.weightKg, volumeCbm: f.volumeCbm, freightTons: f.freightTons, waiting: waits });
+  const named = (r: BoxUtilization["rows"][number], p: { shipper: string; consignee: string; houseBolNumber: string } | undefined) =>
+    p ? { named: { houseBolNumber: p.houseBolNumber, shipper: p.shipper, consignee: p.consignee, dangerous: r.dangerous, adr: [...r.adr] } } : {};
   const c = box.capacity;
   return {
     containerType: box.containerType,
@@ -184,7 +193,7 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
       ];
     }),
     bookings,
-    others: [...box.rows.filter((r) => aboard(r) && !own.has(r.shipmentId)).map((r) => figures(r, false)), ...waiting.filter((b) => !mine.has(b.id)).map((b) => figures(b, true))].sort((a, b) => b.freightTons - a.freightTons),
+    others: [...box.rows.filter((r) => aboard(r) && !own.has(r.shipmentId)).map((r) => ({ ...figures(r, false), ...named(r, papers?.get(r.shipmentId)) })), ...waiting.filter((b) => !mine.has(b.id)).map((b) => figures(b, true))].sort((a, b) => b.freightTons - a.freightTons),
   };
 }
 

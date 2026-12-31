@@ -7,7 +7,7 @@ import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { AgentCompanyName } from "@/components/AgentCompanySelect";
 import { Pill } from "@/components/Pill";
-import { useAgentBookingsWaiting, useAgentWork, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsWaiting, useAgentWork, useCoLoadingAgentManifest, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { useUsers } from "@/hooks/useUsers";
 import { apiErrorMessage } from "@/lib/api";
@@ -46,6 +46,7 @@ export function CoLoadingServicePage() {
   const { service, isLoading, notFound, isError, refreshFailed, error, refetch } = useCoLoadingService(serviceId);
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
+  const manifest = useCoLoadingAgentManifest(serviceId);
   const waiting = useAgentBookingsWaiting();
   const { waiting: agentWork } = useAgentWork();
   const { user } = useAuth();
@@ -94,6 +95,15 @@ export function CoLoadingServicePage() {
         }
       },
     });
+  };
+
+  const setManifest = async (on: boolean) => {
+    try {
+      await manifest.mutateAsync({ on, expected: service?.agentManifest });
+      message.success(on ? "The agent sees the whole box once it is closed for cargo" : "The agent sees other cargo as figures only");
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
   };
 
   const onReopen = async () => {
@@ -202,6 +212,16 @@ export function CoLoadingServicePage() {
             {service.handlingAgentId !== null && (
               <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>
                 Told of the agent: {!service.coordinatorIds?.length ? "the managers, as no coordinator is named" : usersRead ? coordinatorNames(service.coordinatorIds, users) : "…"}.
+              </p>
+            )}
+            {service.handlingAgentId !== null && service.direction === "export" && service.agentManifest !== undefined && (
+              <p className={`${PAGE_SUBTITLE} m-0 flex flex-wrap items-center gap-2`}>
+                {service.agentManifest ? "Once a box is closed for cargo, the agent sees every shipment in it: HBL, shipper, consignee and cargo." : "The agent sees other cargo in a box as figures only."}
+                {isManager && !service.closedAt && (
+                  <button type="button" onClick={() => void setManifest(!service.agentManifest)} disabled={manifest.isPending} className={`${LINK} text-[13px]`}>
+                    {service.agentManifest ? "Show figures only" : "Show the whole box"}
+                  </button>
+                )}
               </p>
             )}
             <CoordinatorsModal open={coordinatorsOpen} onClose={() => setCoordinatorsOpen(false)} service={service} />

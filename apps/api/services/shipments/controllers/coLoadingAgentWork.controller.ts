@@ -1,7 +1,8 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { AgentWork, ServiceAgentQueue } from "../interfaces/interfaces";
+import type { AgentWork, SailingAgentBox, ServiceAgentQueue } from "../interfaces/interfaces";
+import { coLoadingAgentBoxService as boxes } from "../services/coLoadingAgentBox.service";
 import { coLoadingAgentQueueService as service } from "../services/coLoadingAgentQueue.service";
 
 // Our people's side of a handling agent's queue on an import service: what they confirm to the agent, answer and
@@ -58,6 +59,24 @@ export const coLoadingAgentBoxApprove = api(
 export const coLoadingAgentBoxRefuse = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-boxes/:id/refuse" },
   async ({ id, reason }: { id: string; reason: string & MaxLen<1200> }): Promise<void> => service.refuseProposal(id, reason, getAuthData()!),
+);
+
+/** What the agent gave of an import box, what a copy would change on the Master Job, and its corrections. */
+export const coLoadingSailingAgentBox = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/agent-box" },
+  async ({ id }: { id: string }): Promise<SailingAgentBox> => boxes.ofSailing(id, getAuthData()!.companyID),
+);
+
+/** Copies the agent's details to the sailing's Master Job. `changes`: as they were shown; others by now, nothing is saved. */
+export const coLoadingSailingAgentBoxCopy = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/agent-box/copy" },
+  async ({ id, changes }: { id: string; changes: { field: string & MaxLen<60>; old: string & MaxLen<2000>; next: string & MaxLen<2000> }[] & MaxLen<300> }): Promise<SailingAgentBox> => boxes.copy(id, changes, getAuthData()!),
+);
+
+/** Marks the agent's correction done. `answer`: at most 500 characters, counted by the service: this counts bytes. */
+export const coLoadingBoxCorrectionDone = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/box-corrections/:id/done" },
+  async ({ id, answer }: { id: string; answer: string & MaxLen<2000> }): Promise<void> => boxes.settle(id, answer, getAuthData()!),
 );
 
 /** The bell. */

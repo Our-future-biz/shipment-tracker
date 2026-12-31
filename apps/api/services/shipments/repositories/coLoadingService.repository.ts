@@ -1,6 +1,6 @@
 import { and, asc, count, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
-import { changesBetween, COORDINATORS_KIND, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
+import { AGENT_MANIFEST_KIND, changesBetween, COORDINATORS_KIND, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
 import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
@@ -159,6 +159,11 @@ class CoLoadingServiceRepository {
         },
       },
     );
+  }
+
+  /** Sets whether the service's agent sees the whole box by name (schemas/coLoadingService agentManifest). */
+  async setAgentManifest(id: string, companyId: string, agentManifest: boolean, expected?: boolean, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    return this.write(id, companyId, { agentManifest }, (now) => expected !== undefined && now.agentManifest !== expected, by, (now) => changesBetween(now, { agentManifest }, { agentManifest: AGENT_MANIFEST_KIND }));
   }
 
   /** Names who hears of the handling agent, in the order given. `nameOf`: what each is called now, for the history. */

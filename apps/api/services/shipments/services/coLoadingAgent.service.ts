@@ -4,9 +4,9 @@ import { auth } from "~encore/clients";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentArrival, AgentBookingInput, AgentBox, AgentBoxCorrection, AgentBoxDetails, AgentBoxDetailsShown, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { boxFigures } from "../lib/boxUtilization";
-import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
+import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, agentSailing, wholeBoxShown, type OwnShipments } from "../lib/coLoadingAgent";
 import { bookingClosed, cargoWords, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { agentRunsBoxes, overRealBox, REFUSED_SHOWN_DAYS } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
@@ -17,11 +17,12 @@ import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSai
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailing.service";
+import { coLoadingAgentBoxService as boxes } from "./coLoadingAgentBox.service";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { inBox } from "./coLoadingWaiting";
 
-/** How long an export box that has arrived stays on its agent's list: there it is unpacked (Council Outlay 18, D3). */
+/** How long a box that has arrived stays on its agent's list: an export one is unpacked there, an import one was sent from there (Council Outlay 18, D3, B8). */
 const ARRIVED_SHOWN_DAYS = 90;
 const today = () => businessDay(new Date());
 
@@ -114,11 +115,11 @@ class CoLoadingAgentService {
   }
 
   /** One sailing with its box, and our answers to the agent's bookings on it. One of a service that does not name the agent is not found, as one that does not exist. */
-  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[]; record: AgentRecordLine[] }> {
+  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[]; record: AgentRecordLine[]; details: AgentBoxDetailsShown | null; arrival: AgentArrival | null; corrections: AgentBoxCorrection[] }> {
     const { companyID: companyId } = caller;
     const agent = await this.agentOf(caller, asked);
     const { row, service } = await this.found(id, agent, companyId);
-    const [planningPct, cargo, own, arrivals, waiting, decided, record] = await Promise.all([
+    const [planningPct, cargo, own, arrivals, waiting, decided, record, papers, details, arrival, corrections] = await Promise.all([
       coLoadingServiceService.planningVolumePct(companyId),
       repo.boxShipments(row.id, companyId),
       this.ownOf([row.id], agent, companyId),
@@ -126,6 +127,10 @@ class CoLoadingAgentService {
       bookingRepo.waitingOf([row.id], companyId),
       bookingRepo.answeredOf(row.id, agent, companyId),
       coLoadingAgentRecordService.ofSailing(row.id, companyId, agent),
+      wholeBoxShown(service, row.stage) ? repo.boxPapersOf(row.id, companyId) : null,
+      boxes.detailsFor(row, service, companyId),
+      boxes.arrivalFor(row, service, companyId),
+      boxes.correctionsFor(row.id, agent, companyId),
     ]);
     const booked = bookingsOf(row, waiting.get(row.id) ?? [], agent);
     const box = fillOf(row, service, planningPct, cargo, booked.inside);
@@ -133,7 +138,26 @@ class CoLoadingAgentService {
     const bookings = booked.mine.map((b) => agentBooking(b, notCountedWhy(row, b) ?? ""));
     const answered = decided.map(agentAnswered);
     const refused = answered.filter((b) => b.status === "refused").length;
-    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings), answered, record };
+    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings, papers), answered, record, details, arrival, corrections };
+  }
+
+  /** The agent's own import sailing: its box is the agent's to describe. Not found on an export service, whose box we fill. */
+  private async filledBy(id: string, caller: Caller) {
+    const agent = await this.bookingAgent(caller);
+    const { row, service } = await this.found(id, agent, caller.companyID);
+    if (!agentRunsBoxes(service)) throw APIError.notFound("Sailing not found");
+    return { agent, row, service };
+  }
+
+  /** The agent's details of its box: container, seal, weights, Master B/L (coLoadingAgentBox.service). */
+  async saveBoxDetails(id: string, details: AgentBoxDetails, expected: string | null, caller: Caller): Promise<{ at: string | null }> {
+    const { agent, row, service } = await this.filledBy(id, caller);
+    return boxes.save(row, service, agent, details, expected, caller);
+  }
+
+  async sendCorrection(id: string, kind: string, text: string, caller: Caller): Promise<void> {
+    const { agent, row, service } = await this.filledBy(id, caller);
+    await boxes.correct(row, service, agent, kind, text, caller);
   }
 
   async found(id: string, agentCustomerId: string, companyId: string) {

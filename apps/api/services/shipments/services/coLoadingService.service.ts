@@ -42,6 +42,7 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   hubDays: r.hubDays,
   handlingAgentId: r.handlingAgentId,
   coordinatorIds: r.coordinatorIds,
+  agentManifest: r.agentManifest,
 });
 
 const AGENT_NOT_FOUND = "The handling agent must be a company of the Customer Database with the Handling agent role";
@@ -220,6 +221,15 @@ class CoLoadingServiceService {
     if (problem) throw APIError.invalidArgument(problem);
     const nameOf = (ids: readonly string[]) => ids.map((i) => users.find((u) => u.id === i)).map((u) => (u ? u.displayName || u.email : "a former user")).join(", ");
     const row = await unlessChanged("The coordinators of this service were", repo.setCoordinators(id, companyId, wanted, nameOf, expected, await whoIs(userId)));
+    if (!row) throw APIError.notFound("Service not found");
+    return toItem(row);
+  }
+
+  /** Whether the agent of an export service sees every shipment of a closed box by name (Council Outlay 18, D14). */
+  async setAgentManifest(id: string, on: boolean, companyId: string, expected?: boolean, userId?: string): Promise<CoLoadingServiceItem> {
+    const service = await this.requireOpen(id, companyId);
+    if (service.direction !== "export") throw APIError.failedPrecondition("Only the agent of an export service unpacks our boxes: on an import service it sees its own shipments.");
+    const row = await unlessChanged("What the agent sees was", repo.setAgentManifest(id, companyId, on, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }

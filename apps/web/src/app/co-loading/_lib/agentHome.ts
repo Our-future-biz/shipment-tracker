@@ -4,6 +4,7 @@ import { addDays } from "@/lib/date";
 import { agentRunsBoxes, countsOf, QUEUE_STATUS_LABEL } from "./agentQueue";
 import { takesCargo } from "./agentPortal";
 import { LOAD_STATE_LABEL } from "./loadState";
+import { arrivalFacts } from "./manifest";
 
 // The agent portal's home (Council Outlay 18, H1-H8): one service at a time, what there is to do on it, and its lists. Pure.
 
@@ -129,14 +130,15 @@ export const queueCsv = (shipments: readonly Shipment[]): string[][] => [
   ]),
 ];
 
-/** What is in a box, as a file: the agent's shipments and waiting bookings, then all other cargo as figures only, as the page shows it. */
-export function boxCsv(box: Pick<interfaces.AgentBox, "own" | "bookings" | "others">): string[][] {
+/** What is in a box, as a file: the agent's shipments and waiting bookings, then all other cargo as the page shows it - figures only, or by its papers - and at the end the container and its dates where they are given. */
+export function boxCsv(box: Pick<interfaces.AgentBox, "own" | "bookings" | "others">, arrival?: interfaces.AgentArrival | null): string[][] {
   const figures = (f: { colli: number; weightKg: number; volumeCbm: number; freightTons: number }) => [figure(f.colli, 0), figure(f.weightKg, 1), figure(f.volumeCbm, 3), figure(f.freightTons, 3)];
   return [
     ["Shipment", "HBL", "Shipper", "Consignee", "Colli", "Weight (kg)", "Volume (cbm)", "W/M", "Dangerous goods", "Status"],
     ...box.own.map((s) => [s.jobNumber, s.houseBolNumber, s.shipper, s.consignee, ...figures(s), dangerousWords(s), s.cancelled ? "Cancelled" : LOAD_STATE_LABEL[s.loadState]]),
     ...box.bookings.map((b) => [b.jobNumber || b.reference || "Booking", "", b.shipper, b.consignee, ...figures(b), b.dangerous ? `UN ${b.adrUn} · class ${b.adrClass}` : "", b.notCounted ? `Booking waiting, not counted: ${b.notCounted}` : "Booking waiting"]),
-    ...box.others.map((o) => ["Other cargo", "", "", "", ...figures(o), "", o.waiting ? "Booking waiting" : ""]),
+    ...box.others.map((o) => ["Other cargo", o.named?.houseBolNumber ?? "", o.named?.shipper ?? "", o.named?.consignee ?? "", ...figures(o), o.named ? dangerousWords(o.named) : "", o.waiting ? "Booking waiting" : ""]),
+    ...(arrival ? [[], ...arrivalFacts(arrival, (day) => day)] : []),
   ];
 }
 

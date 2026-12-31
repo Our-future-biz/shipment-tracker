@@ -212,6 +212,15 @@ export const coLoadingServiceCoordinators = api(
   },
 );
 
+// A manager says whether the agent of an export service sees every shipment of a box by name, once it is closed for cargo.
+export const coLoadingServiceAgentManifest = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/agent-manifest" },
+  async ({ id, on, expected }: { id: string; on: boolean; expected?: boolean }): Promise<{ service: CoLoadingServiceItem }> => {
+    const actor = managers();
+    return { service: await service.setAgentManifest(id, on, actor.companyID, expected, actor.userID) };
+  },
+);
+
 // A manager closes a service: its tile is hidden from users, nothing new goes in until it is reopened.
 export const coLoadingServiceClose = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/close" },

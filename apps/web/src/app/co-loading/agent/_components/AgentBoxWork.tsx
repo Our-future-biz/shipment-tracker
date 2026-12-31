@@ -33,13 +33,15 @@ export interface BoxBar {
 interface AgentBoxWorkProps {
   sailing: AgentSailing;
   box: AgentBox;
+  /** The box was closed here: its details are asked for. */
+  onClosed: () => void;
   /** The rest of the page: its buttons stand above it. */
   children: (bar: BoxBar) => ReactNode;
 }
 
 // What the agent does with a box of an import service: puts waiting shipments in, takes them out, moves and marks them,
 // and closes it. Each takes effect at once. Once the box has left, its marks are ours; one Short-shipped can still be moved on.
-export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
+export function AgentBoxWork({ sailing, box, onClosed, children }: AgentBoxWorkProps) {
   const { queue } = useAgentQueue();
   const { sailings } = useAgentSailings();
   const { put, takeOut, mark, close } = useAgentQueueActions();
@@ -242,10 +244,13 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
       <ConfirmModal
         open={asked === "close"}
         onClose={() => setAsked(null)}
-        onConfirm={() => void run(() => close.mutateAsync(sailing.id), "Box closed for cargo")}
+        onConfirm={() => void run(async () => {
+            await close.mutateAsync(sailing.id);
+            onClosed();
+          }, "Box closed for cargo")}
         loading={close.isPending}
         title="Close this box for cargo?"
-        description="Nothing can be put in or taken out afterwards; you can still mark what was loaded. Only we can open it again."
+        description="Nothing can be put in or taken out afterwards; you can still mark what was loaded. Only we can open it again. Next you are asked for the container, seal and weights."
         confirmLabel="Close box"
       />
     </>

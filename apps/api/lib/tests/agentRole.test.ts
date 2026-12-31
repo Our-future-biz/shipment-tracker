@@ -84,7 +84,7 @@ describe("the handling agent's account", () => {
     for (const [method, path] of [["GET", `/co-loading/agent/sailings/${id}/shipments`], ["POST", `/co-loading/agent/sailings/${id}/bookings`], ["PUT", `/co-loading/agent/bookings/${id}`], ["POST", `/co-loading/agent/bookings/${id}/withdraw`]] as const)
       expect(agentRoleRefusal("agent", method, path), path).toBeNull();
     // On import services: its queue, and its own cargo in our boxes.
-    for (const [method, path] of [["GET", `/co-loading/agent/queue`], ["POST", `/co-loading/agent/queue/received`], ["POST", `/co-loading/agent/queue/hold`], ["GET", `/co-loading/agent/news`], ["POST", `/co-loading/agent/news/seen`], ["PUT", `/co-loading/agent/mail`], ["POST", `/co-loading/agent/services/${id}/cargo`], ["PUT", `/co-loading/agent/cargo/${id}`], ["POST", `/co-loading/agent/cargo/${id}/withdraw`], ["POST", `/co-loading/agent/services/${id}/boxes`], ["POST", `/co-loading/agent/boxes/${id}/withdraw`], ["POST", `/co-loading/agent/sailings/${id}/put`], ["POST", `/co-loading/agent/sailings/${id}/take-out`], ["POST", `/co-loading/agent/sailings/${id}/move`], ["POST", `/co-loading/agent/sailings/${id}/mark`], ["POST", `/co-loading/agent/sailings/${id}/close`]] as const)
+    for (const [method, path] of [["GET", `/co-loading/agent/queue`], ["POST", `/co-loading/agent/queue/received`], ["POST", `/co-loading/agent/queue/hold`], ["GET", `/co-loading/agent/news`], ["POST", `/co-loading/agent/news/seen`], ["PUT", `/co-loading/agent/mail`], ["POST", `/co-loading/agent/services/${id}/cargo`], ["PUT", `/co-loading/agent/cargo/${id}`], ["POST", `/co-loading/agent/cargo/${id}/withdraw`], ["POST", `/co-loading/agent/services/${id}/boxes`], ["POST", `/co-loading/agent/boxes/${id}/withdraw`], ["POST", `/co-loading/agent/sailings/${id}/put`], ["POST", `/co-loading/agent/sailings/${id}/take-out`], ["POST", `/co-loading/agent/sailings/${id}/move`], ["POST", `/co-loading/agent/sailings/${id}/mark`], ["POST", `/co-loading/agent/sailings/${id}/close`], ["PUT", `/co-loading/agent/sailings/${id}/box`], ["POST", `/co-loading/agent/sailings/${id}/corrections`]] as const)
       expect(agentRoleRefusal("agent", method, path), path).toBeNull();
     for (const [method, path] of [
       // Our side of its queue.
@@ -122,7 +122,7 @@ describe("the handling agent's account", () => {
       expect(agentRoleRefusal("agent", method, path), `${method} ${path}`).toBe(AGENT_ROLE_REFUSAL);
     }
     expect(agentRoleRefusal("agent", undefined, undefined)).toBe(AGENT_ROLE_REFUSAL);
-    expect(AGENT_ROLE_OPEN).toHaveLength(24);
+    expect(AGENT_ROLE_OPEN).toHaveLength(26);
   });
 
   it("holds nobody else", () => {
@@ -171,6 +171,7 @@ describe("the guards every service registers", () => {
       "POST /co-loading/agent/queue/received",
       "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/bookings",
       "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/close",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/corrections",
       "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/mark",
       "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/move",
       "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/put",
@@ -180,8 +181,9 @@ describe("the guards every service registers", () => {
       "PUT /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001",
       "PUT /co-loading/agent/cargo/7d9f1c2e-0000-4000-8000-000000000001",
       "PUT /co-loading/agent/mail",
+      "PUT /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/box",
     ]);
-    expect(next).toHaveBeenCalledTimes(24);
+    expect(next).toHaveBeenCalledTimes(26);
   });
 
   it("refuses the agent at every endpoint of Warehouse, which has its own guard", async () => {

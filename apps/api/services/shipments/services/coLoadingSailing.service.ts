@@ -37,6 +37,8 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SaidOfMark, type SailingShown, type WithinBox } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
+import { departWithoutBoxRefusal } from "../lib/coLoadingAgentBox";
+import { lackingOf, masterJobSeals, needsSeals } from "./coLoadingBoxSeals";
 import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
 import { serviceFillers, type NamedCompany, type ServiceFillers } from "../lib/coLoadingFillers";
 import { screeningNameKey } from "../../../lib/screening";
@@ -932,9 +934,11 @@ class CoLoadingSailingService {
     const opts: StageOptions = typeof options === "boolean" ? { markLoaded: options } : options;
     const markLoaded = opts.markLoaded === true;
     const sailing = await this.get(id, actor.companyID);
-    await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
+    const service = await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const isManager = canManageServices(actor.role ?? "");
+    // The seals its Master Job holds, asked for only where a box needs them to depart (Council Outlay 18, D12).
+    const seals = stageHasLeft(stage) && needsSeals(service) ? await masterJobSeals((await repo.get(sailing.id, actor.companyID))?.masterJobId ?? null, actor.companyID) : [];
     // Read before the lock (it asks the Customer Database), for any stage a match would hold back; judged under it.
     // A match known counts whatever `read` says: when the Customer Database could not be read, `hits` holds the
     // matches recorded for names typed by hand (Review R1-m4).
@@ -964,6 +968,8 @@ class CoLoadingSailingService {
         if (stageHasLeft(now) && !stageHasLeft(stage) && opts.clearAtd === undefined)
           throw APIError.failedPrecondition("This sailing has left meanwhile: read it again and say whether to clear its actual departure as it is set back. Nothing was changed.");
         const leaving = isLeaving(now, stage);
+        const unsealed = leaving && nowRow ? departWithoutBoxRefusal(lackingOf(nowRow, service, seals)) : null;
+        if (unsealed) throw APIError.failedPrecondition(unsealed);
         if (opts.departureDate && !leaving) throw APIError.invalidArgument("The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned from Open or Closed for cargo.");
         if (leaving && !opts.departureDate && nowRow && !nowRow.departureDate) throw APIError.invalidArgument("This sailing has no departure date: give the day it left.");
         if (opts.clearAtd && !(stageHasLeft(now) && !stageHasLeft(stage))) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");

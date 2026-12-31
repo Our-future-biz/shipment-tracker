@@ -200,6 +200,16 @@ export function useCoLoadingCoordinators(serviceId: string) {
   });
 }
 
+/** A manager says whether the agent of an export service sees every shipment of a closed box by name. */
+export function useCoLoadingAgentManifest(serviceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { on: boolean; expected?: boolean }) => api.shipments.coLoadingServiceAgentManifest(serviceId, v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
+    onError: () => afterServiceRefused(qc, serviceId),
+  });
+}
+
 /** A manager sets a service's days at sea and days to the hub (Owl Council 2, S7): its sailings show their arrival. */
 export function useCoLoadingTransit(serviceId: string) {
   const qc = useQueryClient();
@@ -680,6 +690,10 @@ export function useAgentSailings(agent?: string, enabled = true) {
 }
 export type AgentSailing = interfaces.AgentSailing;
 export type AgentBox = interfaces.AgentBox;
+export type AgentBoxDetails = interfaces.AgentBoxDetails;
+export type AgentBoxDetailsShown = interfaces.AgentBoxDetailsShown;
+export type AgentArrival = interfaces.AgentArrival;
+export type AgentBoxCorrection = interfaces.AgentBoxCorrection;
 export type AgentBooking = interfaces.AgentBooking;
 export type AgentAnsweredBooking = interfaces.AgentAnsweredBooking;
 export type AgentHomeBooking = interfaces.AgentHomeBooking;
@@ -786,9 +800,11 @@ export function useAgentQueueActions() {
   const move = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { toSailingId: string; reason: string }) => api.shipments.coLoadingAgentMove(sailingId, input), onSettled });
   const mark = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { state: string; shortReason?: string; shortNote?: string; loadedColli?: number | null }) => api.shipments.coLoadingAgentMark(sailingId, input), onSettled });
   const close = useMutation({ mutationFn: (sailingId: string) => api.shipments.coLoadingAgentClose(sailingId), onSettled });
+  const details = useMutation({ mutationFn: ({ sailingId, ...input }: { sailingId: string; details: AgentBoxDetails; expected: string | null }) => api.shipments.coLoadingAgentBoxDetails(sailingId, input), onSettled });
+  const correct = useMutation({ mutationFn: ({ sailingId, ...input }: { sailingId: string; kind: string; text: string }) => api.shipments.coLoadingAgentBoxCorrect(sailingId, input), onSettled });
   const propose = useMutation({ mutationFn: ({ serviceId, ...input }: BoxProposalInput & { serviceId: string }) => api.shipments.coLoadingAgentBoxPropose(serviceId, input), onSettled });
   const withdrawBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxWithdraw(id), onSettled });
-  return { ask, change, withdraw, received, hold, put, takeOut, move, mark, close, propose, withdrawBox };
+  return { ask, change, withdraw, received, hold, put, takeOut, move, mark, close, details, correct, propose, withdrawBox };
 }
 
 /** An import service's handling agent's queue, for our people. */
@@ -974,6 +990,21 @@ export function useSailingMasterJob(id: string) {
   });
   const unlink = useMutation({ mutationFn: (masterJobId: string) => api.shipments.coLoadingSailingMasterJobUnlink(id, { masterJobId }), onSuccess: settle, onError: reread });
   return { data: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch, create, link, putOn, copyFacts, unlink };
+}
+
+/** What the handling agent gave of an import sailing's box, with its copy to the Master Job and the answer to its corrections (Council Outlay 18, B1, B8). */
+export function useSailingAgentBox(id: string) {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: sailingKey(id, "agent-box"), queryFn: () => api.shipments.coLoadingSailingAgentBox(id), enabled: !!id, staleTime: 0, refetchOnWindowFocus: true });
+  // Refused too: a copy may have been written in part, and a correction answered by a colleague.
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
+    return afterShipmentSailingWrite(qc);
+  };
+  // The differences as they were shown: the server refuses when they are others by now.
+  const copy = useMutation({ mutationFn: (changes: MasterJobChange[]) => api.shipments.coLoadingSailingAgentBoxCopy(id, { changes: changes.map(({ field, old, next }) => ({ field, old, next })) }), onSettled });
+  const answer = useMutation({ mutationFn: ({ correctionId, answer }: { correctionId: string; answer: string }) => api.shipments.coLoadingBoxCorrectionDone(correctionId, { answer }), onSettled });
+  return { data: query.data ?? null, isError: query.isError, error: query.error, refetch: query.refetch, copy, answer };
 }
 
 /** A service's money settings (Council Outlay 14, B4), for managers: the box costs a new sailing starts with, and the minimum earning per W/M. Saving reads every sailing's earnings again. */

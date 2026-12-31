@@ -2972,6 +2972,8 @@ export interface CoLoadingServiceItem {
   handlingAgentId: string | null;
   /** Our people who hear in the bell what that agent does and asks, by user id; empty: the managers do. */
   coordinatorIds: string[];
+  /** Whether the agent of an export service sees every shipment of a box by name once it is closed for cargo. */
+  agentManifest: boolean;
   /**
    * On the list of services only: another open service that takes the same Service Name's shipments
    * by the same kind of freight - two made before the lane rule, or at the same moment - by its name
@@ -3056,7 +3058,82 @@ export interface AgentBox {
   /** Its bookings still waiting, the oldest first. */
   bookings: AgentBooking[];
   /** All other counted cargo, figures only, the biggest first: whose it is, is not said. `waiting`: another agent's booking we have not accepted yet. */
-  others: { colli: number; weightKg: number; volumeCbm: number; freightTons: number; waiting: boolean }[];
+  others: AgentOtherCargo[];
+}
+
+/** Other cargo in the box. `named`: on an export box closed for cargo, whose it is by its papers - never our customer, nor any money. */
+export interface AgentOtherCargo {
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  freightTons: number;
+  waiting: boolean;
+  named?: { houseBolNumber: string; shipper: string; consignee: string; dangerous: boolean; adr: string[] };
+}
+
+/** A container of the box as the agent who filled it gives it; "" and null for what it does not say yet. */
+export interface AgentBoxContainer {
+  containerNumber: string & MaxLen<40>;
+  sealNumber: string & MaxLen<200>;
+  tareKg: number | null;
+  /** The container with its cargo. */
+  vgmKg: number | null;
+}
+
+/** What the handling agent of an import service gives of the box (lib/coLoadingAgentBox). */
+export interface AgentBoxDetails {
+  masterBolNumber: string & MaxLen<300>;
+  bookingNumber: string & MaxLen<300>;
+  /** YYYY-MM-DD */
+  stuffingDate: (string & MaxLen<10>) | null;
+  containers: AgentBoxContainer[] & MaxLen<50>;
+}
+
+/** The details in the portal. `at`: when they were last saved, sent back with the next save; null for never. `lacking`: what the box needs before it can depart, in words; "" for nothing. */
+export interface AgentBoxDetailsShown {
+  details: AgentBoxDetails | null;
+  at: string | null;
+  lacking: string;
+}
+
+/** What the agent at the destination needs to receive an export box, read from its Master Job; "" and null for what is not there yet. */
+export interface AgentArrival {
+  masterBolNumber: string;
+  carrier: string;
+  containers: { containerNumber: string; sealNumber: string; type: string }[];
+  actualDeparture: string | null;
+  estimatedArrival: string | null;
+  actualArrival: string | null;
+}
+
+export type BoxCorrectionKind = "seal" | "container" | "weight" | "left_behind" | "documents" | "other";
+
+/** A correction of a box that has left. To the agent, our people are not named. */
+export interface AgentBoxCorrection {
+  id: string;
+  kind: BoxCorrectionKind;
+  text: string;
+  sentByName: string;
+  sentAt: string;
+  /** Null while it waits for us. */
+  doneAt: string | null;
+  doneByName: string;
+  answer: string;
+}
+
+/** The agent's side of an import box on our own sailing page. */
+export interface SailingAgentBox {
+  /** False when the sailing's service has no agent who fills its boxes, and nothing was ever given: nothing is shown. */
+  shown: boolean;
+  details: AgentBoxDetails | null;
+  byName: string;
+  at: string | null;
+  lacking: string;
+  /** The sailing's Master Job; null while it has none. */
+  mczNumber: string | null;
+  /** What a copy would change on it: what it holds ("" for nothing) and what the agent gave. */
+  changes: { field: string; label: string; old: string; next: string }[];
+  corrections: AgentBoxCorrection[];
 }
 
 /** An amount of a routed booking. revenue: what we earn from the agent; collectable: what we collect from the consignee for the agent. */

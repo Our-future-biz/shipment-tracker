@@ -3796,6 +3796,12 @@ export namespace shipments {
             this.coLoadingAgentMove = this.coLoadingAgentMove.bind(this)
             this.coLoadingAgentMark = this.coLoadingAgentMark.bind(this)
             this.coLoadingAgentClose = this.coLoadingAgentClose.bind(this)
+            this.coLoadingAgentBoxDetails = this.coLoadingAgentBoxDetails.bind(this)
+            this.coLoadingAgentBoxCorrect = this.coLoadingAgentBoxCorrect.bind(this)
+            this.coLoadingSailingAgentBox = this.coLoadingSailingAgentBox.bind(this)
+            this.coLoadingSailingAgentBoxCopy = this.coLoadingSailingAgentBoxCopy.bind(this)
+            this.coLoadingBoxCorrectionDone = this.coLoadingBoxCorrectionDone.bind(this)
+            this.coLoadingServiceAgentManifest = this.coLoadingServiceAgentManifest.bind(this)
             this.coLoadingAgentBoxPropose = this.coLoadingAgentBoxPropose.bind(this)
             this.coLoadingAgentBoxWithdraw = this.coLoadingAgentBoxWithdraw.bind(this)
             this.coLoadingServiceAgentQueue = this.coLoadingServiceAgentQueue.bind(this)
@@ -4496,6 +4502,52 @@ export namespace shipments {
         }
 
         /**
+         * The agent's details of a box it fills, all of them each time. `expected`: when they were last saved, as the page showed it.
+         */
+        public async coLoadingAgentBoxDetails(id: string, params: { details: interfaces.AgentBoxDetails; expected: string | null }): Promise<{ at: string | null }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/agent/sailings/${encodeURIComponent(id)}/box`, JSON.stringify(params))
+            return await resp.json() as { at: string | null }
+        }
+
+        /**
+         * The agent says what is different on an import box that has left.
+         */
+        public async coLoadingAgentBoxCorrect(id: string, params: { kind: string; text: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/corrections`, JSON.stringify(params))
+        }
+
+        /**
+         * What the agent gave of an import box, what a copy would change on the Master Job, and its corrections.
+         */
+        public async coLoadingSailingAgentBox(id: string): Promise<interfaces.SailingAgentBox> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/agent-box`)
+            return await resp.json() as interfaces.SailingAgentBox
+        }
+
+        /**
+         * Copies the agent's details to the sailing's Master Job, as they were shown.
+         */
+        public async coLoadingSailingAgentBoxCopy(id: string, params: { changes: { field: string; old: string; next: string }[] }): Promise<interfaces.SailingAgentBox> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/agent-box/copy`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingAgentBox
+        }
+
+        /**
+         * Marks the agent's correction done, with our answer.
+         */
+        public async coLoadingBoxCorrectionDone(id: string, params: { answer: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/box-corrections/${encodeURIComponent(id)}/done`, JSON.stringify(params))
+        }
+
+        /**
+         * A manager says whether the agent of an export service sees every shipment of a closed box by name.
+         */
+        public async coLoadingServiceAgentManifest(id: string, params: { on: boolean; expected?: boolean }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/agent-manifest`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
+        }
+
+        /**
          * The agent proposes a new box on its import service; we approve it.
          */
         public async coLoadingAgentBoxPropose(id: string, params: { vessel: string; voyage?: string; pol: string; pod: string; hub: string; containerType: string; containerCount?: number; cutoffDate?: string | null; departureDate?: string | null; note?: string }): Promise<{ id: string }> {
@@ -4596,10 +4648,10 @@ export namespace shipments {
         /**
          * One sailing of the agent portal with its box. `agent`: whose portal our own people look at; an agent's account always gets its own.
          */
-        public async coLoadingAgentSailing(id: string, params: { agent?: string }): Promise<{ sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[]; record?: interfaces.AgentRecordLine[] }> {
+        public async coLoadingAgentSailing(id: string, params: { agent?: string }): Promise<{ sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[]; record?: interfaces.AgentRecordLine[]; details?: interfaces.AgentBoxDetailsShown | null; arrival?: interfaces.AgentArrival | null; corrections?: interfaces.AgentBoxCorrection[] }> {
             const query = makeRecord<string, string | string[]>({ agent: params.agent })
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings/${encodeURIComponent(id)}`, undefined, {query})
-            return await resp.json() as { sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[] }
+            return await resp.json() as { sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[]; record?: interfaces.AgentRecordLine[]; details?: interfaces.AgentBoxDetailsShown | null; arrival?: interfaces.AgentArrival | null; corrections?: interfaces.AgentBoxCorrection[] }
         }
 
         /**
@@ -21129,7 +21181,80 @@ export namespace interfaces {
       /** Its bookings still waiting, the oldest first. */
       bookings: AgentBooking[]
       /** All other counted cargo, figures only, the biggest first: whose it is, is not said. `waiting`: another agent's booking we have not accepted yet. */
-      others: { colli: number; weightKg: number; volumeCbm: number; freightTons: number; waiting: boolean }[]
+      others: AgentOtherCargo[]
+    }
+
+    /** Other cargo in the box. `named`: on an export box closed for cargo, whose it is by its papers. */
+    export interface AgentOtherCargo {
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      freightTons: number
+      waiting: boolean
+      named?: { houseBolNumber: string; shipper: string; consignee: string; dangerous: boolean; adr: string[] }
+    }
+
+    /** A container of the box as the agent who filled it gives it; "" and null for what it does not say yet. */
+    export interface AgentBoxContainer {
+      containerNumber: string
+      sealNumber: string
+      tareKg: number | null
+      /** The container with its cargo. */
+      vgmKg: number | null
+    }
+
+    /** What the handling agent of an import service gives of the box. */
+    export interface AgentBoxDetails {
+      masterBolNumber: string
+      bookingNumber: string
+      /** YYYY-MM-DD */
+      stuffingDate: string | null
+      containers: AgentBoxContainer[]
+    }
+
+    /** `at`: when they were last saved, sent back with the next save. `lacking`: what the box needs before it can depart, in words; "" for nothing. */
+    export interface AgentBoxDetailsShown {
+      details: AgentBoxDetails | null
+      at: string | null
+      lacking: string
+    }
+
+    /** What the agent at the destination needs to receive an export box, read from its Master Job. */
+    export interface AgentArrival {
+      masterBolNumber: string
+      carrier: string
+      containers: { containerNumber: string; sealNumber: string; type: string }[]
+      actualDeparture: string | null
+      estimatedArrival: string | null
+      actualArrival: string | null
+    }
+
+    /** A correction of a box that has left. */
+    export interface AgentBoxCorrection {
+      id: string
+      kind: "seal" | "container" | "weight" | "left_behind" | "documents" | "other"
+      text: string
+      sentByName: string
+      sentAt: string
+      /** Null while it waits. */
+      doneAt: string | null
+      doneByName: string
+      answer: string
+    }
+
+    /** The agent's side of an import box on our own sailing page. */
+    export interface SailingAgentBox {
+      /** False when there is nothing to show. */
+      shown: boolean
+      details: AgentBoxDetails | null
+      byName: string
+      at: string | null
+      lacking: string
+      /** The sailing's Master Job; null while it has none. */
+      mczNumber: string | null
+      /** What a copy would change on it. */
+      changes: { field: string; label: string; old: string; next: string }[]
+      corrections: AgentBoxCorrection[]
     }
 
     /** An amount of a routed booking. revenue: what we earn from the agent; collectable: what we collect from the consignee for the agent. */
@@ -21766,6 +21891,11 @@ export namespace interfaces {
          * Who hears in the bell what that agent does and asks, by user id; empty: the managers. An older API leaves it out.
          */
         coordinatorIds?: string[]
+
+        /**
+         * Whether the agent of an export service sees every shipment of a box by name once it is closed for cargo. An older API leaves it out.
+         */
+        agentManifest?: boolean
 
         /**
          * On the list of services only: another open service that takes the same Service Name's shipments by the same
