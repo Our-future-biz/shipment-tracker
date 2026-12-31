@@ -274,6 +274,32 @@ describe("a sailing's earnings, read", () => {
     expect(invoicing._internalCoLoadingMasterJobLines).not.toHaveBeenCalled();
   });
 
+  it("read the box's invoices of what sails in it only: a Short-shipped shipment's own freight lines and its Master Job say nothing of it (owner, 31 Dec 2026)", async () => {
+    const [a, b] = [shipment({ masterJobId: "mj-2" }), shipment({ masterJobId: "mj-3", loadState: "short_shipped" })];
+    repo.boxShipments.mockResolvedValue([a, b]);
+    boxCosts.repo.list.mockResolvedValue([cost("ocean", "2000.00", "EUR", { updatedById: "u-1" })]);
+    const line = (booked: boolean) => ({ kind: "ocean", booked, currency: "EUR", amount: 1900 });
+    invoicing._internalCoLoadingMoney.mockResolvedValue({ items: [money(a.id, 50000), { ...money(b.id, 50000), ownBoxLines: [line(true), line(false)] }] });
+    const e = await service.earnings(SAILING, COMPANY);
+    // The other shipments' Master Job is the box's though the one left behind is on another.
+    expect(repo.masterJobsOfSailings).toHaveBeenCalledWith(["mj-2"], COMPANY);
+    expect(e.booked).toMatchObject({ read: true, masterJobId: "mj-2", masterJobLeftOut: null });
+    // Not invoiced by its line, nor taken off by its estimate: the whole box cost is to accrue.
+    expect(e.booked!.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "not_invoiced", booked: [], onExpected: [], toAccrue: [{ currency: "EUR", amount: 2000 }] });
+    // In the box again, its invoice counts again.
+    repo.boxShipments.mockResolvedValue([shipment({ id: a.id }), shipment({ id: b.id, loadState: "loaded" })]);
+    expect((await service.earnings(SAILING, COMPANY)).booked!.costs.find((c) => c.kind === "ocean")).toMatchObject({ booked: [{ currency: "EUR", amount: 1900 }] });
+  });
+
+  it("still read the Master Job when every shipment was left behind: the box is invoiced all the same", async () => {
+    repo.boxShipments.mockResolvedValue([shipment({ masterJobId: "mj-2", loadState: "short_shipped" })]);
+    boxCosts.repo.list.mockResolvedValue([cost("ocean", "2000.00", "EUR", { updatedById: "u-1" })]);
+    invoicing._internalCoLoadingMasterJobLines.mockResolvedValue({ masterJobs: [{ masterJobId: "mj-2", lines: [{ kind: "ocean", booked: true, currency: "EUR", amount: 2000 }] }] });
+    const e = await service.earnings(SAILING, COMPANY);
+    expect(e.booked).toMatchObject({ read: true, masterJobId: "mj-2" });
+    expect(e.booked!.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "invoiced", toAccrue: [] });
+  });
+
   it("never read another sailing's Master Job as this box's, and say so (Review money minor 1)", async () => {
     // A house rolled on from WEEK 48 still on WEEK 48's Master Job: its invoices are WEEK 48's, not this box's.
     repo.boxShipments.mockResolvedValue([shipment({ masterJobId: "mj-48" })]);
@@ -1855,9 +1881,9 @@ describe("the trend, the board's profits, the box for the planner and a plan's r
     expect(boxCosts.repo.listOf).toHaveBeenCalledWith([SAILING], COMPANY);
   });
 
-  it("gives the planner the box's counted shipments under their job numbers, the cancelled left out (C1)", async () => {
+  it("gives the planner the box's shipments under their job numbers, the cancelled and Short-shipped left out (C1)", async () => {
     services.get.mockResolvedValue(svc);
-    repo.boxShipments.mockResolvedValue([shipment({ jobNumber: "CZLCL2", pcs: "4", totalWeightTons: "2" }), shipment({ jobNumber: "CZLCL1", status: "Cancelled Shipment" })]);
+    repo.boxShipments.mockResolvedValue([shipment({ jobNumber: "CZLCL2", pcs: "4", totalWeightTons: "2" }), shipment({ jobNumber: "CZLCL1", status: "Cancelled Shipment" }), shipment({ jobNumber: "CZLCL3", loadState: "short_shipped" })]);
     const cargo = await service.planCargo(SAILING, COMPANY);
     expect(repo.boxShipments).toHaveBeenCalledWith(SAILING, COMPANY);
     expect(cargo).toMatchObject({ sailingId: SAILING, serviceId: SERVICE, reference: "WEEK 51 · Import from Shanghai", containerType: "40' HC", containerCount: 1 });
@@ -1979,6 +2005,14 @@ describe("the month view, the accrual list and the screening mark: what is read 
     expect(list.rows[0]!.toAccrue).toEqual(list.rows[0]!.estimate);
     await expect(service.accruals("2026-12", COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.accruals("October", COMPANY)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("puts a box in the month its own cargo arrived, whatever dates the Short-shipped shipments have", async () => {
+    repo.departedBetween.mockResolvedValue([sailing({ departureDate: "2026-09-25", stage: "arrived" })]);
+    const behind = () => shipment({ actualArrival: "2026-11-20", loadState: "short_shipped" });
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [shipment({ actualArrival: "2026-10-21" }), behind(), behind()]]]));
+    boxCosts.repo.listOf.mockResolvedValue([{ sailingId: SAILING, containerNo: 1, kind: "ocean", amount: "2000", currency: "EUR", note: "" }]);
+    expect((await service.accruals("2026-10", COMPANY)).rows).toMatchObject([{ sailingId: SAILING, accrualDate: "2026-10-21", accrualBasis: "arrival" }]);
   });
 
   it("reads each box's Master Job's lines in one call, with its service's direction and mode, and lists a box as not read when they cannot be read (Test Council S2-01)", async () => {

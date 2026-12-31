@@ -3566,7 +3566,7 @@ export interface SailingPlanShipment {
   totalsOnly: boolean;
 }
 
-/** A sailing's box as the Loading Planner takes it (Council Outlay 14, C1): what it is called, its containers, and its counted shipments' cargo. */
+/** A sailing's box as the Loading Planner takes it (Council Outlay 14, C1): what it is called, its containers, and the cargo of its shipments, but for the cancelled and Short-shipped ones. */
 export interface SailingPlanCargo {
   sailingId: string;
   serviceId: string;

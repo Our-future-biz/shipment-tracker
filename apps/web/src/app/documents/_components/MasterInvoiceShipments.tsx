@@ -14,6 +14,8 @@ export interface MasterInvoiceShipment extends MasterInvoiceRow {
   /** Shipper, else consignee, so the user can tell the shipments apart. */
   party: string;
   cancelled: boolean;
+  /** Not in the master job's box (Short-shipped): it starts unticked. */
+  leftBehind: boolean;
   /** Weight in tons and volume in cbm; W/M (freightTon) is the greater of the two, by air the chargeable weight in tonnes. */
   tons: number;
   cbm: number;
@@ -32,6 +34,8 @@ interface MasterInvoiceShipmentsProps {
   parts?: Record<string, string | null>;
   /** An invoice for the whole master job: what each shipment gets once the split is processed, and what it has already. */
   onMasterJob?: readonly interfaces.MasterJobInvoicePart[];
+  /** Its shipments are being read. */
+  loading?: boolean;
   currency?: string;
 }
 
@@ -49,6 +53,7 @@ export function MasterInvoiceShipments({
   byChargeableWeight,
   parts: given,
   onMasterJob,
+  loading = false,
   currency,
 }: MasterInvoiceShipmentsProps) {
   const words = splitWeightWords(byChargeableWeight);
@@ -62,7 +67,9 @@ export function MasterInvoiceShipments({
   const tickedRows = rows.filter((r) => ticked.has(r.shipmentId));
   const sum = (pick: (r: MasterInvoiceShipment) => number) =>
     tickedRows.reduce((n, r) => n + pick(r), 0);
-  const partsTotal = tickedRows.reduce((n, r) => n + (Number(parts?.[r.shipmentId] ?? 0) || 0), 0);
+  // On the master job's own line a billed Short-shipped shipment keeps what it was billed with, ticked or not.
+  const hasPart = (r: MasterInvoiceShipment) => ticked.has(r.shipmentId) || (!!standing.get(r.shipmentId)?.leftBehind && !!standing.get(r.shipmentId)?.billed);
+  const partsTotal = rows.filter(hasPart).reduce((n, r) => n + (Number(parts?.[r.shipmentId] ?? 0) || 0), 0);
 
   const ownBeside = withOwnCost(onMasterJob ?? []).filter((id) => ticked.has(id));
 
@@ -93,7 +100,7 @@ export function MasterInvoiceShipments({
           </span>
         </div>
         {rows.length === 0 ? (
-          <p className={`m-0 px-3 py-4 ${HINT}`}>This master job has no shipments.</p>
+          <p className={`m-0 px-3 py-4 ${HINT}`}>{loading ? "Reading the master job's shipments…" : "This master job has no shipments."}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[720px] border-collapse">
@@ -133,7 +140,7 @@ export function MasterInvoiceShipments({
                       <td className={`${td} tabular-nums`}>
                         {r.jobNumber}
                         {r.cancelled && <span className="block text-[12px] text-amber-600">{onMasterJob ? "Cancelled: gets no part" : "Cancelled"}</span>}
-                        {its?.leftBehind && !its.billed && !r.cancelled && <span className="block text-[12px] text-amber-600">Short-shipped: gets no part</span>}
+                        {(r.leftBehind || its?.leftBehind) && !r.cancelled && <span className="block text-[12px] text-amber-600">{onMasterJob && !its?.billed ? "Short-shipped: gets no part" : "Short-shipped"}</span>}
                       </td>
                       <td className={`${td} max-w-[220px] truncate`} title={r.party}>
                         {r.party || DASH}
@@ -147,8 +154,8 @@ export function MasterInvoiceShipments({
                       </td>
                       {showParts && (
                         <td className={`${td} text-right tabular-nums font-semibold`}>
-                          {on && part ? part : DASH}
-                          {on && its?.billed && <span className="block text-[12px] font-normal text-slate-500">Billed: it stays</span>}
+                          {hasPart(r) && part ? part : DASH}
+                          {hasPart(r) && its?.billed && <span className="block text-[12px] font-normal text-slate-500">Billed: it stays</span>}
                           {on && its?.byTrucking && <span className="block text-[12px] font-normal text-slate-500">From Trucking: no part</span>}
                         </td>
                       )}

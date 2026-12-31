@@ -4,12 +4,14 @@
 // them into the planner's cargo.
 //
 // A shipment's Dimensions rows are its lines. A shipment with typed totals only comes in as one line
-// with no sizes - a line to finish, never a guessed cube (D18). A cancelled shipment is not in the box.
+// with no sizes - a line to finish, never a guessed cube (D18). A cancelled shipment is not in the box,
+// nor is a Short-shipped one (owner's decision, 31 Dec 2026).
 
 import type { SailingPlanCargo, SailingPlanLine, SailingPlanShipment } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
 import { STACKABLE } from "./cargoProjection";
 import { boxFigures, type BoxShipment } from "./boxUtilization";
+import { aboard } from "./coLoadingLoadState";
 
 /** The most characters a plan keeps of what it is linked to (the Loading Planner's limit on a reference). */
 export const PLAN_REFERENCE_MAX = 60;
@@ -63,14 +65,14 @@ export function planLinesOf(s: PlanShipment): { lines: SailingPlanLine[]; totals
   };
 }
 
-/** The box for the planner: the sailing's containers and its counted shipments' cargo, by job number. */
+/** The box for the planner: the sailing's containers and the cargo of the shipments in it, by job number. */
 export function planCargoOf(
   sailing: { id: string; serviceId: string; vessel: string; voyage: string; containerType: string; containerCount: number },
   serviceName: string,
-  shipments: readonly (Pick<BoxShipment, "id" | "jobNumber"> & PlanShipment & { cancelled: boolean })[],
+  shipments: readonly (Pick<BoxShipment, "id" | "jobNumber"> & PlanShipment & { cancelled: boolean; loadState?: string | null })[],
 ): SailingPlanCargo {
   const counted: SailingPlanShipment[] = shipments
-    .filter((s) => !s.cancelled)
+    .filter((s) => aboard({ counted: !s.cancelled, loadState: s.loadState ?? undefined }))
     .map((s) => ({ shipmentId: s.id, jobNumber: s.jobNumber, ...planLinesOf(s) }))
     .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
   return { sailingId: sailing.id, serviceId: sailing.serviceId, reference: sailingReference(sailing, serviceName), containerType: sailing.containerType, containerCount: sailing.containerCount, shipments: counted };

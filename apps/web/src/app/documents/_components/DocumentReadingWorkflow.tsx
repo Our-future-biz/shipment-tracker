@@ -173,7 +173,7 @@ import {
 import { BookingOnMasterJobAlert, HouseChoiceCard, SharedMasterBolAlert } from "./MasterJobQuestions";
 import { createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "../_lib/lostAnswer";
 import { customsNotRead, isDetailLabel, partyFilled, shownFromLines, withoutDetails, writeOutcome } from "../_lib/writeOutcome";
-import { missingWm, NEW_LINE, ontoNotes, splitLines, waitsForSplit, type SplitMethod } from "../_lib/masterInvoice";
+import { missingWm, NEW_LINE, ontoNotes, splitLines, type SplitMethod, takenOut, tickedShipments, waitsForSplit } from "../_lib/masterInvoice";
 import { MasterInvoiceOnto, ProcessSplitButton } from "./MasterInvoiceOnto";
 import { MasterInvoiceShipments, type MasterInvoiceShipment } from "./MasterInvoiceShipments";
 import { InvoiceLinesPreview, InvoiceLinesTable } from "./InvoiceLinesTable";
@@ -398,8 +398,8 @@ export function DocumentReadingWorkflow() {
   const [switchedToCreditNote, setSwitchedToCreditNote] = useState(false);
   const creditNote = destination === "invoicing" && (invoiceCreditNote || switchedToCreditNote);
   const [invoiceMcz, setInvoiceMcz] = useState("");
-  // The shipments whose tick is not the one they start with: all start ticked but the cancelled ones.
-  const [invoiceFlipped, setInvoiceFlipped] = useState<Set<string>>(new Set());
+  // The shipments the user ticked or unticked; the others are as they start (tickedShipments).
+  const [invoiceChosen, setInvoiceChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [splitMethod, setSplitMethod] = useState<SplitMethod | null>(null);
   // An invoice for the whole master job: the cost line chosen for it (of one charge and number), and the server's answer
   // to one asking. The answer before stays on screen while it is asked again, but nothing is posted by it.
@@ -699,24 +699,24 @@ export function DocumentReadingWorkflow() {
   const invoiceMasterJobId = invoiceMasterJob?.id ?? mczShipments.find((s) => s.masterJobId)?.masterJobId ?? "";
   // An air one's costs are shared by chargeable weight, by its mode or, while it has none, its shipments'.
   const invoiceByWeight = invoiceToMaster && !!invoiceMcz && isAirFreight(masterJobModeOf(invoiceMasterJob ?? {}));
+  // Which of its shipments were not in its box (Short-shipped): they start unticked, so none is shown until that is read.
+  const { shipments: invoiceHouses, isLoading: invoiceHousesLoading } = useMasterJob(invoiceToMaster ? invoiceMasterJobId || null : null);
   const invoiceRows = useMemo<MasterInvoiceShipment[]>(
     () =>
       // Without a master job picked there are none: the shipments with no master job are not "its" shipments.
-      (invoiceMcz ? mczShipments : [])
+      (invoiceMcz && !invoiceHousesLoading ? mczShipments : [])
         .filter((s) => String(s.masterJobMczNumber ?? "").trim() === invoiceMcz)
         .map((s) => ({
           shipmentId: s.id,
           jobNumber: s.jobNumber || s.id,
           party: s.shipper || s.consignee || "",
           cancelled: s.status === CANCELLED_STATUS,
+          leftBehind: invoiceHouses.some((h) => h.id === s.id && h.leftBehind),
           ...splitFreight(shipmentFreight(s), invoiceByWeight),
         })),
-    [mczShipments, invoiceMcz, invoiceByWeight],
+    [mczShipments, invoiceMcz, invoiceByWeight, invoiceHouses, invoiceHousesLoading],
   );
-  const invoiceTicked = useMemo(
-    () => new Set(invoiceRows.filter((r) => r.cancelled === invoiceFlipped.has(r.shipmentId)).map((r) => r.shipmentId)),
-    [invoiceRows, invoiceFlipped],
-  );
+  const invoiceTicked = useMemo(() => tickedShipments(invoiceRows, invoiceChosen), [invoiceRows, invoiceChosen]);
   const invoiceMissingWm = splitMethod ? missingWm(invoiceRows, invoiceTicked, splitMethod) : [];
   // What the jobs bear: the total without VAT (owner's answer 23 Dec); the supplier is owed the total with it.
   // Typed or read with thousands or a decimal comma ("1,177.20"); 0 when it is no amount.
@@ -748,7 +748,7 @@ export function DocumentReadingWorkflow() {
         invoiceNumber: invoiceData.invoice_number.trim(),
         vendor: invoiceData.vendor?.trim() || undefined,
         splitMethod,
-        excludedShipmentIds: invoiceRows.filter((r) => !r.cancelled && !masterTicked.has(r.shipmentId)).map((r) => r.shipmentId),
+        excludedShipmentIds: takenOut(invoiceRows, masterTicked),
         ...(ontoLineId !== undefined ? { ontoLineId } : {}),
         ...(invoiceSupplierId ? { supplierCustomerId: invoiceSupplierId } : {}),
       },
@@ -856,14 +856,8 @@ export function DocumentReadingWorkflow() {
   const invoiceReadOnly = Object.entries(invoiceData)
     .filter(([key, value]) => value && !INVOICE_EDITED_FIELDS.has(key))
     .map(([key, value]) => ({ key, label: INVOICE_FIELD_LABELS[key] || key, children: key === "service_type" ? chargeLabel(String(value)) : String(value) }));
-  const tickInvoiceShipment = (shipmentId: string, ticked: boolean) =>
-    setInvoiceFlipped((prev) => {
-      const next = new Set(prev);
-      if (ticked === !invoiceRows.find((r) => r.shipmentId === shipmentId)?.cancelled) next.delete(shipmentId);
-      else next.add(shipmentId);
-      return next;
-    });
-  const tickAllInvoiceShipments = (on: boolean) => setInvoiceFlipped(new Set(invoiceRows.filter((r) => r.cancelled === on).map((r) => r.shipmentId)));
+  const tickInvoiceShipment = (shipmentId: string, ticked: boolean) => setInvoiceChosen((prev) => new Map(prev).set(shipmentId, ticked));
+  const tickAllInvoiceShipments = (on: boolean) => setInvoiceChosen(new Map(invoiceRows.map((r) => [r.shipmentId, on])));
 
   // The file Review offers to save to the shipment: the uploaded invoice (of one shipment or a master
   // job: its PDF is also kept with the invoice on Accounts Payable, D18), or the current House B/L's own
@@ -2540,7 +2534,7 @@ export function DocumentReadingWorkflow() {
     setInvoiceShipment(null);
     setInvoiceTarget("shipment");
     setInvoiceMcz("");
-    setInvoiceFlipped(new Set());
+    setInvoiceChosen(new Map());
     setSplitMethod(null);
     setMasterAnswer(null);
     setOntoChosen(null);
@@ -2749,7 +2743,7 @@ export function DocumentReadingWorkflow() {
                       value={invoiceMcz || undefined}
                       onChange={(v) => {
                         setInvoiceMcz(v || "");
-                        setInvoiceFlipped(new Set());
+                        setInvoiceChosen(new Map());
                       }}
                       options={mczOptions}
                     />
@@ -2763,6 +2757,7 @@ export function DocumentReadingWorkflow() {
                       method={splitMethod}
                       onMethod={setSplitMethod}
                       byChargeableWeight={invoiceByWeight}
+                      loading={invoiceHousesLoading}
                     />
                   )}
                 </>
@@ -3196,6 +3191,7 @@ export function DocumentReadingWorkflow() {
                     method={splitMethod}
                     onMethod={setSplitMethod}
                     byChargeableWeight={invoiceByWeight}
+                    loading={invoiceHousesLoading}
                   />
                   <p className={`mt-1.5 mb-0 ${HINT}`}>This is only for the lines going to the split. A line matched by its B/L goes to its shipment, ticked or not.</p>
                 </div>
@@ -3249,6 +3245,7 @@ export function DocumentReadingWorkflow() {
             method={splitMethod}
             onMethod={setSplitMethod}
             byChargeableWeight={invoiceByWeight}
+            loading={invoiceHousesLoading}
             parts={creditNote ? Object.fromEntries((linesPreview ?? []).map((r) => [r.shipmentId, r.amount])) : undefined}
             onMasterJob={creditNote ? undefined : (masterResult?.parts ?? [])}
             currency={invoiceCurrency}

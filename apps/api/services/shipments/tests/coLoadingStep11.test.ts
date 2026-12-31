@@ -113,6 +113,24 @@ describe("who fills the box (S12)", () => {
     expect(serviceFillers([left, { ...ahead, departureDate: "2026-10-21" }], today).customers.find((c) => c.customer === "Alfa")?.notSeen).toBe(true);
   });
 
+  it("counts for a customer only what sailed: not a Short-shipped shipment (owner, 31 Dec 2026)", () => {
+    const behind = (customer: string, freightTons: number) => ({ ...row(customer, freightTons), loadState: "short_shipped" });
+    const got = serviceFillers(
+      [
+        { departureDate: "2026-11-20", rows: [row("Alfa", 6), behind("Alfa", 4), behind("Beta", 5), behind("Only behind", 9)] },
+        { departureDate: "2026-10-20", rows: [row("Beta", 2), row("Gama", 2), behind("Gama", 1)] },
+      ],
+      today,
+    );
+    expect(got).toMatchObject({ sailings: 2, totalWm: 10 });
+    expect(got.customers.map((c) => [c.customer, c.wm, c.sharePct, c.shipments, c.lastDeparture, c.notSeen])).toEqual([
+      ["Alfa", 6, 60, 1, "2026-11-20", false],
+      // Its cargo left behind last week waits for the next sailing: nobody to call as missing.
+      ["Beta", 2, 20, 1, "2026-10-20", false],
+      ["Gama", 2, 20, 1, "2026-10-20", true],
+    ]);
+  });
+
   describe("a name typed by hand that a company had before it was renamed (CO31-0674)", () => {
     const linked = { ...row("New Alfa", 6), customerId: "c1" };
     const alfa = { id: "c1", companyName: "New Alfa", formerNames: ["Alfa s.r.o."] };

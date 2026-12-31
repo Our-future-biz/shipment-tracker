@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { splitWeightWords } from "@/lib/splitWeight";
-import { missingWm, ontoNotes, ontoOptions, splitLines, splitMethodOptions, waitsForSplit, withOwnCost, type MasterInvoiceRow } from "./masterInvoice";
+import { missingWm, ontoNotes, ontoOptions, splitLines, splitMethodOptions, takenOut, tickedShipments, waitsForSplit, withOwnCost, type MasterInvoiceRow } from "./masterInvoice";
 
 const rows: MasterInvoiceRow[] = [
   { shipmentId: "a", jobNumber: "CZ1", freightTon: 2.5 },
@@ -22,6 +22,23 @@ describe("splitLines", () => {
       { shipmentId: "a", weight: 1 },
       { shipmentId: "b", weight: 1 },
     ]);
+  });
+});
+
+describe("which shipments an invoice starts ticked for", () => {
+  const of = [
+    { shipmentId: "a", cancelled: false, leftBehind: false },
+    { shipmentId: "b", cancelled: true, leftBehind: false },
+    { shipmentId: "c", cancelled: false, leftBehind: true },
+    { shipmentId: "d", cancelled: false, leftBehind: false },
+  ];
+  it("are all but the cancelled and the Short-shipped ones, until the user says otherwise", () => {
+    expect([...tickedShipments(of, new Map())]).toEqual(["a", "d"]);
+    expect([...tickedShipments(of, new Map([["c", true], ["a", false]]))]).toEqual(["c", "d"]);
+  });
+  it("take only an unticked shipment of the box out of the line: a Short-shipped one has its share once it is back", () => {
+    expect(takenOut(of, tickedShipments(of, new Map()))).toEqual([]);
+    expect(takenOut(of, tickedShipments(of, new Map([["d", false]])))).toEqual(["d"]);
   });
 });
 
@@ -82,6 +99,8 @@ describe("what is said before an invoice goes onto a master job's line", () => {
     ]);
     // Left out here too: nothing changes.
     expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })] }, { excluded: new Set(["s2"]) })).toEqual([]);
+    // Short-shipped: it gets no part and stays out of the line, so nothing is said of it.
+    expect(notes({ lines: [line("a", { excludedShipmentIds: ["s2"] })], parts: [part("s2", null, { leftBehind: true })] }).join()).not.toContain("S2 was taken out");
   });
 
   it("is that a line of one container goes to the shipments in it only", () => {

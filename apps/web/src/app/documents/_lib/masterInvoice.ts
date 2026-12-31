@@ -18,6 +18,20 @@ export interface MasterInvoiceRow {
 }
 
 /**
+ * The shipments ticked: as the user chose (`chosen`), and before that all but the cancelled ones and those not in the
+ * master job's box (Short-shipped: owner's decision, 31 Dec 2026), which can still be ticked.
+ */
+export const tickedShipments = (rows: readonly { shipmentId: string; cancelled: boolean; leftBehind?: boolean }[], chosen: ReadonlyMap<string, boolean>): Set<string> =>
+  new Set(rows.filter((r) => chosen.get(r.shipmentId) ?? !(r.cancelled || r.leftBehind)).map((r) => r.shipmentId));
+
+/**
+ * The shipments an invoice for the whole master job takes out of its line: the unticked ones. Not a cancelled or a
+ * Short-shipped one, which gets no part anyway: taken out, it would stay out once it is back in the box.
+ */
+export const takenOut = (rows: readonly { shipmentId: string; cancelled: boolean; leftBehind?: boolean }[], ticked: ReadonlySet<string>): string[] =>
+  rows.filter((r) => !r.cancelled && !r.leftBehind && !ticked.has(r.shipmentId)).map((r) => r.shipmentId);
+
+/**
  * The lines to split the invoice over: only the ticked shipments, each weighted by its
  * freight tons (W/M) or, per shipment, all the same.
  */
@@ -72,7 +86,9 @@ export function ontoNotes(
     notes.push(`The line was split ${onto.splitMethod === "wm" ? asked.words.by : "per shipment"}: it is split ${asked.splitMethod === "wm" ? asked.words.by : "per shipment"} from now on.`);
   }
   if (onto?.containerNumber) notes.push(`The line is a cost of container ${onto.containerNumber}: only the shipments in it get a part.`);
-  const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id));
+  // A Short-shipped one stays as it is on the line: it gets no part.
+  const behind = new Set(parts.filter((p) => p.leftBehind).map((p) => p.shipmentId));
+  const backIn = (onto?.excludedShipmentIds ?? []).filter((id) => !asked.excluded.has(id) && !behind.has(id));
   if (backIn.length > 0) notes.push(`${backIn.map(asked.jobOf).join(", ")} ${backIn.length === 1 ? "was" : "were"} taken out of the line's split on the master job. Ticked here, ${backIn.length === 1 ? "it gets" : "they get"} a part again.`);
   if (onto && !onto.inSplit) {
     notes.push("The line is out of the split, so the cost stays on the master job and no shipment gets a part. To share it out, tick In split on the master job's Costs.");

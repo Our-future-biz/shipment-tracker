@@ -130,6 +130,15 @@ export interface StageOptions {
   clearAtd?: boolean;
 }
 
+/** Those of a sailing's counted shipments that sail in its box: the box's invoices are read of them alone, never of a Short-shipped one (owner's decision, 31 Dec 2026). */
+const inBoxOf = <T extends { loadState?: string | null }>(counted: readonly T[]): T[] => counted.filter((s) => aboard({ counted: true, loadState: s.loadState ?? undefined }));
+
+/** The shipments that tell the box's Master Job and its dates: those in it, else - with every one of them left behind - all the counted: the box sailed and is invoiced all the same. */
+const tellingOfBox = <T extends { loadState?: string | null }>(counted: readonly T[]): readonly T[] => {
+  const inBox = inBoxOf(counted);
+  return inBox.length > 0 ? inBox : counted;
+};
+
 /** The shipments a master job shares costs into. */
 const mastersOf = (linked: readonly LinkedCargo[]) => new Set(linked.filter((s) => s.masterJobId).map((s) => s.id));
 
@@ -370,14 +379,15 @@ class CoLoadingSailingService {
     const [records, ticks] = await Promise.all([boxCostRepo.list(sailing.id, companyId), boxCostRepo.invoicesInOf([sailing.id], companyId)]);
     const stored = records.map(storedCost);
     const counted = linked.filter((s) => s.status !== CANCELLED_STATUS);
+    const telling = tellingOfBox(counted);
     // The Master Job its box is read from: never another sailing's, nor one some of its shipments are not on (Review money minor 1).
-    const boxMasterJob = masterJobOfSailing(sailing, counted, await masterJobsOfSailingsFor([{ masterJobId: sailing.masterJobId, counted }], companyId));
+    const boxMasterJob = masterJobOfSailing(sailing, telling, await masterJobsOfSailingsFor([{ masterJobId: sailing.masterJobId, counted: telling }], companyId));
     const [money, masterJobs] = await Promise.all([
       // Its shipments' own box lines sorted by the service's direction, as the Master Job's are (Review money minor 15).
       moneyOf(linked, () => service.direction),
       masterJobLinesOf([{ sailingId: sailing.id, masterJobId: boxMasterJob.id, leftOut: boxMasterJob.leftOut, direction: service.direction, mode: service.mode }]),
     ]);
-    const own = ownLinesOf(counted, money);
+    const own = ownLinesOf(inBoxOf(counted), money);
     const masterJob = masterJobs ? (masterJobs.get(sailing.id) ?? null) : null;
     // The rates are asked for only once a cost is set, or a line of the box is in another currency: that is then valued
     // and judged here as on the month-end list (CO31-2510).
@@ -578,7 +588,8 @@ class CoLoadingSailingService {
       candidates.flatMap((row) => {
         const service = services.find((s) => s.id === row.serviceId);
         if (!service) return [];
-        const counted = (cargo.get(row.id) ?? []).filter((s) => s.status !== CANCELLED_STATUS);
+        // A Short-shipped shipment has its own dates: they never move the box to another month.
+        const counted = tellingOfBox((cargo.get(row.id) ?? []).filter((s) => s.status !== CANCELLED_STATUS));
         // Not said to have left: on the list of the month its shipments' dates give only, never carried to a later one.
         if (!row.departureDate && !stageHasLeft(row.stage)) {
           const look = notDepartedDayIn(days, service.direction, counted, day);
@@ -689,7 +700,7 @@ class CoLoadingSailingService {
     // Each shipment's own box lines sorted by its sailing's service's direction, as the Master Job's are (Review money minor 15).
     const boxDirections = new Map(rows.flatMap((r) => linkedOf(r).map((s) => [s.id, serviceOf(r)?.direction] as const)));
     // The Master Job each box is read from: never another sailing's, nor one some of its shipments are not on (Review money minor 1).
-    const ofSailings = more.booked ? await masterJobsOfSailingsFor(rows.map((r) => ({ masterJobId: r.masterJobId, counted: countedOf(r) })), companyId) : new Set<string>();
+    const ofSailings = more.booked ? await masterJobsOfSailingsFor(rows.map((r) => ({ masterJobId: r.masterJobId, counted: tellingOfBox(countedOf(r)) })), companyId) : new Set<string>();
     // The managers' "All invoices are in" of the boxes' costs, in one read (Review 2 money M2) - before their invoices are.
     const ticks = more.booked ? await boxCostRepo.invoicesInOf(ids, companyId) : [];
     const [money, masterJobs] = await Promise.all([
@@ -697,7 +708,7 @@ class CoLoadingSailingService {
       more.booked
         ? masterJobLinesOf(
             rows.map((r) => {
-              const boxMasterJob = masterJobOfSailing(r, countedOf(r), ofSailings);
+              const boxMasterJob = masterJobOfSailing(r, tellingOfBox(countedOf(r)), ofSailings);
               return { sailingId: r.id, masterJobId: boxMasterJob.id, leftOut: boxMasterJob.leftOut, direction: serviceOf(r)?.direction ?? "", mode: serviceOf(r)?.mode ?? "" };
             }),
           )
@@ -714,7 +725,7 @@ class CoLoadingSailingService {
       const boxCosts = boxCostsOf(r.containerCount, costsOf.get(r.id) ?? [], day, r.departureDate);
       const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
       if (!more.booked) return [{ row: r, fullPct: box.fullPct, earnings }];
-      const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(countedOf(r), money), day, ticksOf(ticks, r.id));
+      const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(inBoxOf(countedOf(r)), money), day, ticksOf(ticks, r.id));
       // Its costs nobody confirmed on the sailing, which the month-end list says as Earnings does (CO31-0458).
       const unconfirmedLines = unconfirmedCosts(costs.filter((c) => c.sailingId === r.id), r.containerCount);
       return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, unconfirmedLines, booked } }];
@@ -1159,7 +1170,7 @@ class CoLoadingSailingService {
 
   /**
    * The sailing's box as the Loading Planner takes it (Council Outlay 14, C1): its counted shipments'
-   * cargo lines under their job numbers. Read by everyone; a closed service's sailing too.
+   * cargo lines under their job numbers, a Short-shipped one's left out. Read by everyone; a closed service's sailing too.
    */
   async planCargo(id: string, companyId: string): Promise<SailingPlanCargo> {
     const sailing = await this.get(id, companyId);

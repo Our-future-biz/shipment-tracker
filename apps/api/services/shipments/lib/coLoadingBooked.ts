@@ -347,7 +347,7 @@ export function boxBooked(
   };
 }
 
-/** The shipments' own lines of the box's kinds, of these counted shipments; null when the money of one of them could not be read. */
+/** The shipments' own lines of the box's kinds, of these shipments of the box (a Short-shipped one is not in it: the service leaves it out); null when the money of one of them could not be read. */
 export function ownLinesOf(counted: readonly { id: string }[], money: ReadonlyMap<string, { ownBoxLines?: BoxBookingLine[] }> | null): BoxBookingLine[] | null {
   if (!money) return null;
   const out: BoxBookingLine[] = [];

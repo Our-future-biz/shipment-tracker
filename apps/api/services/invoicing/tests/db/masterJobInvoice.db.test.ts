@@ -147,6 +147,26 @@ describe("an invoice read for a master job", () => {
     expect(await invoices()).toEqual([]);
   });
 
+  it("gives a Short-shipped shipment no part, and leaves it on the line as it was for when it is back in the box", async () => {
+    const box = (leftBehind: boolean) => ({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1 }, { shipmentId: b, jobNumber: "CZ00000002", freightTon: 1, leftBehind }], byChargeableWeight: false });
+    const out = async () => (await db.select().from(m).where(eq(m.masterJobId, mj))).map((l) => l.excludedShipmentIds);
+    houses.mockResolvedValue(box(true));
+    await addLine();
+    expect((await post()).parts.map((p) => p.amount)).toEqual(["1200.00", null]);
+    expect(await out()).toEqual([[]]);
+    // Back in the box, the split shares the invoice with it.
+    houses.mockResolvedValue(box(false));
+    await masterJobCostService.process(company, mj);
+    expect((await rowsOf(b)).map((r) => r[1])).toEqual(["600.00"]);
+  });
+
+  it("keeps a Short-shipped shipment out of the line it was taken out of by hand", async () => {
+    houses.mockResolvedValue({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1 }, { shipmentId: b, jobNumber: "CZ00000002", freightTon: 1, leftBehind: true }], byChargeableWeight: false });
+    await addLine({ excludedShipmentIds: [b] });
+    await post();
+    expect((await db.select().from(m).where(eq(m.masterJobId, mj))).map((l) => l.excludedShipmentIds)).toEqual([[b]]);
+  });
+
   it("says Trucking keeps the cost only when it is this invoice's own, not another line's", async () => {
     await addLine();
     await addLine({ category: "road_freight", vendor: "Haulier", realAmount: "90.00" });

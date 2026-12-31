@@ -2,6 +2,7 @@
 // last eight sailings that left, and those not seen for four weeks - a call list. No money. Pure.
 
 import { screeningNameKey } from "../../../lib/screening";
+import { aboard } from "./coLoadingLoadState";
 import { boxNeverSailed, leftDay, sailingHasLeft } from "./coLoadingMonths";
 
 export const FILLER_SAILINGS = 8;
@@ -15,8 +16,8 @@ export interface FillerSailing {
   createdAt?: Date;
   /** Its stage: one never set to Departed with no counted shipment most likely never sailed (boxNeverSailed), and takes no place among the eight. Left out, it is counted. */
   stage?: string;
-  /** `customerId`: the company picked from the Customer Database; null or left out for a name typed by hand. */
-  rows: readonly { customer: string; customerId?: string | null; counted: boolean; freightTons: number }[];
+  /** `customerId`: the company picked from the Customer Database; null or left out for a name typed by hand. `loadState`: a Short-shipped one carried nothing. */
+  rows: readonly { customer: string; customerId?: string | null; counted: boolean; loadState?: string; freightTons: number }[];
 }
 
 /** A company of the Customer Database a name typed by hand may read as, with the names it had before it was renamed. */
@@ -39,7 +40,7 @@ export interface ServiceFiller {
   sailings: number;
   /** Its last sailing's departure, YYYY-MM-DD; "" when that sailing has no departure date. */
   lastDeparture: string;
-  /** Its last sailing left more than four weeks ago and it has no counted shipment on one still to come: one to call. */
+  /** Its last sailing left more than four weeks ago and it has no counted shipment on one still to come, nor one left behind since: one to call. */
   notSeen: boolean;
 }
 
@@ -68,7 +69,9 @@ const minus = (ymd: string, days: number) => {
  * with after a rename - shown by its name now (`names`, by id), or the newest its shipments hold when that is not known;
  * a name typed by hand joins the one company of that name - of the shipments', then of the Customer Database (`companies`) -
  * and else the one company that had that name before it was renamed: a name two companies had is neither's.
- * The sailings still to come only say who is booked: a customer with a counted shipment on one is not missing.
+ * Only what sailed counts for a customer: a Short-shipped shipment gives no W/M, shipment or sailing (owner's decision, 31 Dec 2026).
+ * The sailings still to come only say who is booked: a customer with a counted shipment on one is not missing, nor is one
+ * whose cargo was left behind of a sailing of the last four weeks: it waits for the next one.
  */
 export function serviceFillers(sailings: readonly FillerSailing[], today: string, names: ReadonlyMap<string, string> = new Map(), companies: readonly NamedCompany[] = []): ServiceFillers {
   const left = sailings
@@ -101,7 +104,7 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
   let total = 0;
   for (const s of left) {
     for (const r of s.rows) {
-      if (!r.counted) continue;
+      if (!aboard(r)) continue;
       const typed = tidy(r.customer) || "(no customer)";
       const id = r.customerId || companyTyped(typed);
       const key = id ?? typedKey(typed);
@@ -115,13 +118,19 @@ export function serviceFillers(sailings: readonly FillerSailing[], today: string
     }
   }
   // Who is on a sailing still to come, by company and by the name its shipment shows: one typed by hand on the sailings that left is found by it too.
+  const cutoff = minus(today, NOT_SEEN_DAYS);
   const booked = new Set(
     sailings
-      .filter((s) => !sailingHasLeft({ stage: s.stage ?? "", departureDate: s.departureDate }, today))
-      .flatMap((s) => s.rows.filter((r) => r.counted))
+      .flatMap((s) =>
+        !sailingHasLeft({ stage: s.stage ?? "", departureDate: s.departureDate }, today)
+          ? s.rows.filter((r) => r.counted)
+          : // Left behind of a sailing of the last four weeks: the cargo is still with us.
+            leftDay(s) >= cutoff
+            ? s.rows.filter((r) => r.counted && !aboard(r))
+            : [],
+      )
       .flatMap((r) => [r.customerId || companyTyped(r.customer) || "", typedKey(r.customer)]),
   );
-  const cutoff = minus(today, NOT_SEEN_DAYS);
   const customers = [...by]
     .map(([key, e]) => ({
       customerId: e.customerId,

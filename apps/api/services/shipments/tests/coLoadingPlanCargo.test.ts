@@ -63,9 +63,9 @@ describe("a sailing's box for the Loading Planner (Council Outlay 14, C1)", () =
     expect(planLinesOf(job(1, { cargoDimensions: [row({ pieces: "" })] })).lines[0]).toMatchObject({ pieces: 0, lengthCm: 120 });
   });
 
-  it("holds the counted shipments by job number, with the sailing's containers; a cancelled one is not in the box", () => {
-    const box = planCargoOf({ ...sailing, containerCount: 2 }, "Import from Shanghai", [job(3), job(1), job(2, { cancelled: true })]);
+  it("holds the counted shipments by job number, with the sailing's containers; a cancelled or Short-shipped one is not in the box", () => {
+    const box = planCargoOf({ ...sailing, containerCount: 2 }, "Import from Shanghai", [job(3), job(1), job(2, { cancelled: true }), { ...job(4), loadState: "short_shipped" }, { ...job(5), loadState: "loaded" }]);
     expect(box).toMatchObject({ sailingId: "s1", serviceId: "svc", reference: "WEEK 51 · Import from Shanghai", containerType: "40' HC", containerCount: 2 });
-    expect(box.shipments.map((s) => s.jobNumber)).toEqual(["CZLCL00000001", "CZLCL00000003"]);
+    expect(box.shipments.map((s) => s.jobNumber)).toEqual(["CZLCL00000001", "CZLCL00000003", "CZLCL00000005"]);
   });
 });

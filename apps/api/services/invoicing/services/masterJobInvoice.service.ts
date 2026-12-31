@@ -118,7 +118,12 @@ class MasterJobInvoiceService {
       ...changesOf({ realQty: "", realAmount: total, realCurrency: input.currency, invoiceNumber, received: true, splitMethod: input.splitMethod, ...(vendor ? { vendor } : {}), ...(supplierCustomerId ? { supplierCustomerId } : {}) }),
     };
     // Of a line of one container, at least one of its own shipments stays in the split.
-    const valuesOnto = (line: MasterJobCostRecord | null) => ({ ...values, excludedShipmentIds: excludedAmong(input.excludedShipmentIds ?? [], houses, input.splitMethod, line?.containerNumber) });
+    // A Short-shipped shipment gets no part whatever is ticked: one taken out of the line by hand before stays out, for when it is back in the box.
+    const behind = new Set(houses.filter((h) => h.leftBehind).map((h) => h.shipmentId));
+    const valuesOnto = (line: MasterJobCostRecord | null) => ({
+      ...values,
+      excludedShipmentIds: excludedAmong([...(input.excludedShipmentIds ?? []), ...(line?.excludedShipmentIds ?? []).filter((id) => behind.has(id))], houses, input.splitMethod, line?.containerNumber),
+    });
     assertLineTotals(values, values);
     const fresh = () => ({ ...valuesOnto(null), category: code, chargeOn: chargedOnByDefault(code) });
 
