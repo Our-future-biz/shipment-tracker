@@ -300,6 +300,27 @@ describe("a sailing's Master Job, read", () => {
     expect(read.masterJob!.containers.map((c) => c.parts)).toEqual([[{ shipmentId: A, colli: 4, weightKg: 900, volumeCbm: 3 }], [{ shipmentId: A, colli: 6, weightKg: 1100, volumeCbm: 5 }]]);
   });
 
+  it("says which container a split shipment's dangerous goods are in only while every dangerous line is named and in one of them", async () => {
+    repo.get.mockResolvedValue(sailing({ masterJobId: "mj-new" }));
+    const box = (containerNumber: string) => ({ containerNumber, sealNumber: "", type: "40' HC", shipmentIds: [A] });
+    masterJobService.get.mockResolvedValue({ ...detail, containers: [box("MSCU1111111"), box("MSCU2222222")], shipments: [{ id: A, jobNumber: "CZLCL1", status: "Booked [IMP]" }] });
+    const row = (id: string, containerNumber: string) => ({ id, shipmentId: A, containerNumber, packages: "1", grossWeight: "100", volume: "1" });
+    cargoLines.containers.mockResolvedValue([row("c1", "MSCU1111111"), row("c2", "MSCU2222222"), row("c3", "")]);
+    const line = (containerId: string | null, adr: object = {}) => ({ shipmentId: A, containerId, pieces: 1, weightPerPcKg: "100", volumePerPcM3: "1", adrUn: null, adrClass: null, adrPackingGroup: null, adrLimitedQuantity: false, ...adr });
+    const goodsOf = async (...lines: object[]) => {
+      cargoLines.dimensions.mockResolvedValueOnce(lines);
+      return (await service.get(SAILING, COMPANY)).masterJob!.containers.map((c) => c.parts![0]!.adr);
+    };
+    const un = { adrUn: "1263", adrClass: "3" };
+    expect(await goodsOf(line("c1", un), line("c2"))).toEqual([["UN 1263 · class 3"], []]);
+    // Not known: in no container, in one that is not listed, or one more dangerous line that does not say what it is.
+    expect(await goodsOf(line(null, un), line("c2"))).toEqual([undefined, undefined]);
+    expect(await goodsOf(line("c3", un), line("c2"))).toEqual([undefined, undefined]);
+    expect(await goodsOf(line("c1", un), line("c2", { adrLimitedQuantity: true }))).toEqual([undefined, undefined]);
+    expect(await goodsOf(line("c1", un), line("c2", { adrPackingGroup: "II" }))).toEqual([undefined, undefined]);
+    expect(await goodsOf(line("c1"), line("c2"))).toEqual([undefined, undefined]);
+  });
+
   it("is none when the Master Job was deleted since", async () => {
     repo.get.mockResolvedValue(sailing({ masterJobId: "mj-gone" }));
     masterJobService.get.mockRejectedValue(APIError.notFound("Master job not found"));

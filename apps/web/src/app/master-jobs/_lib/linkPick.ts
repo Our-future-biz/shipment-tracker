@@ -28,8 +28,12 @@ const placeKey = (place: string | null | undefined) => {
   return (/\(([^()]+)\)$/.exec(t)?.[1] ?? t).trim().toUpperCase();
 };
 
-/** Whether a shipment goes between the master job's ports; one port alone is compared by itself. */
-export function onRoute(masterJob: { pol?: string | null; pod?: string | null }, s: { pol?: string | null; pod?: string | null }): boolean {
+type Route = { pol?: string | null; pod?: string | null; tradeDirection?: string | null };
+
+/** Whether a shipment goes between the master job's ports, and not in another Trade Direction; one port alone is compared by itself. */
+export function onRoute(masterJob: Route, s: Route): boolean {
+  const [direction, its] = [masterJob, s].map((r) => (r.tradeDirection ?? "").trim().toLowerCase());
+  if (direction && its && direction !== its) return false;
   const pairs = [[masterJob.pol, s.pol], [masterJob.pod, s.pod]].filter(([port]) => placeKey(port));
   return pairs.length > 0 && pairs.every(([port, its]) => placeKey(port) === placeKey(its));
 }

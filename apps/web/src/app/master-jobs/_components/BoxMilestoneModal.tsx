@@ -8,7 +8,7 @@ import { useMasterJobBoxActions, type MasterJobTrackedBox } from "@/hooks/useMas
 import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
 import { addDays, businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { differsWords, recordable, replacedDays } from "../_lib/trackedBox";
+import { BOX_GONE, differsWords, recordable, replacedDays } from "../_lib/trackedBox";
 
 interface BoxMilestoneModalProps {
   masterJobId: string;
@@ -27,6 +27,7 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
   const seen = recordable(refused ? boxes : opened);
   const box = seen.find((b) => b.containerNumber === containerNumber);
   const milestone = box?.milestones.find((m) => m.kind === kind);
+  const name = opened.find((b) => b.containerNumber === containerNumber)?.milestones.find((m) => m.kind === kind)?.label;
   const [typed, setTyped] = useState<Dayjs | null | undefined>(undefined);
   const day = typed !== undefined ? (typed?.format("YYYY-MM-DD") ?? "") : (milestone?.day ?? "");
   const [all, setAll] = useState(false);
@@ -60,7 +61,7 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
       open
       onClose={onClose}
       closable={!setMilestone.isPending}
-      title={milestone?.label ?? "Milestone"}
+      title={name ?? "Milestone"}
       subtitle={containerNumber}
       footer={
         <div className="flex items-center gap-2">
@@ -80,7 +81,8 @@ export function BoxMilestoneModal({ masterJobId, containerNumber, kind, boxes, o
     >
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
-        {refused && replaced.length === 0 && <Alert type="warning" showIcon message={milestone ? `Now: ${milestone.day ? formatDate(milestone.day) : "not recorded"}` : "The container is no longer here"} description="Saving puts the value below in its place." />}
+        {refused && !milestone && <Alert type="warning" showIcon message="The container is no longer here" description={BOX_GONE} />}
+        {refused && milestone && replaced.length === 0 && <Alert type="warning" showIcon message={`Now: ${milestone.day ? formatDate(milestone.day) : "not recorded"}`} description="Saving puts the value below in its place." />}
         {takingBack ? (
           <div>
             <label htmlFor="milestone-reason" className={LABEL_TEXT}>Why is it taken back</label>

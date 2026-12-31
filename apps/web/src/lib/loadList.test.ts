@@ -154,6 +154,16 @@ describe("the manifest", () => {
     expect(second!.totals).toMatchObject({ colli: 1, weightKg: 100 });
   });
 
+  it("marks the dangerous goods of a shipment on two containers on the one they are in, and on both while that is not known", () => {
+    const marksOf = (first: object, second: object) => {
+      const part = { shipmentId: "a", colli: 1, weightKg: 120, volumeCbm: 0.5 };
+      const both = { ...mj, containers: [{ ...mj.containers[0]!, shipmentIds: ["a"], parts: [{ ...part, ...first }] }, { ...mj.containers[1]!, shipmentIds: ["a"], parts: [{ ...part, ...second }] }] };
+      return manifestsOf(sailingOf, "S", [ship("a")], [{ ...rows[0]!, dangerous: true, adr: ["UN 1263 · class 3"] }], both, "2026-11-26").map((l) => l.rows[0]!.marks);
+    };
+    expect(marksOf({ adr: ["UN 1263 · class 3"] }, { adr: [] })).toEqual([["Part shipment", "DG UN 1263 · class 3"], ["Part shipment"]]);
+    expect(marksOf({}, {})).toEqual([["Part shipment", "DG UN 1263 · class 3"], ["Part shipment", "DG UN 1263 · class 3"]]);
+  });
+
   it("says a shipment on two containers is ready only when its part on each of them is", () => {
     const split = (second: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[], more = {}) =>
       manifestMissingOf(

@@ -24,5 +24,5 @@ it("keeps a line per change under the change's own id, at the moment it was made
     { id: "h1", userId: "u1", field: "buyingCost", oldValue: "Freight · real 900.00 EUR", newValue: "Freight · real 950.00 EUR", changedAt: at },
     { id: "h2", userId: "u1", field: "sellingCost", oldValue: "Freight · 1200.00 EUR", newValue: null, changedAt: at },
   ]);
-  expect(["buyingCost", "sellingCost", "costsCopied"].map(historyLabel)).toEqual(["Buying cost", "Selling cost", "Costs copied"]);
+  expect(["buyingCost", "sellingCost", "costsCopied"].map((field) => historyLabel(field))).toEqual(["Buying cost", "Selling cost", "Costs copied"]);
 });

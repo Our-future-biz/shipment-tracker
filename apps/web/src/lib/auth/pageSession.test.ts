@@ -302,6 +302,20 @@ describe("a page whose session ended, signed in again in another tab (SAL-0365, 
       expect(page.sessionToken()).toBe(jwt("user-ann", 2));
     });
 
+    it("is known as ended, not signed out, by a page with nothing typed: the login page says so (S-31b)", async () => {
+      const { other, page } = await twoTabs({ typed: false });
+      expect(page.endedInAnotherTab()).toBe(false);
+      other.dropSessionToken({ pageStays: true });
+      expect(page.pageSessionChanged()).toBe(true);
+      expect(page.endedInAnotherTab()).toBe(true);
+    });
+
+    it("is no ended session when the other tab signed out", async () => {
+      const { other, page } = await twoTabs({ typed: false });
+      other.dropSessionToken();
+      expect([page.pageSessionChanged(), page.endedInAnotherTab()]).toEqual([true, false]);
+    });
+
     it("also when the other tab was refused as it loaded, and when the user signed in before this one looked", async () => {
       const { other, page, ended } = await twoTabs();
       other.dropSessionToken({ refused: true });

@@ -72,6 +72,7 @@ describe("a job's history", () => {
     const tick = entry({ field: "task:exp_booked_line", label: "Task tick taken back: exp_booked_line" });
     expect(historyLabel(tick)).toBe("Task tick taken back: Booked with shipping line");
     expect(historyLabel(tick, { freightMode: "Air Freight", tradeDirection: "Export" })).toBe("Task tick taken back: Booked with airline");
+    expect(historyLabel(entry({ field: "task:exp_booked_line", label: "Task ticked: exp_booked_line" }))).toBe("Task ticked: Booked with shipping line");
     expect(historyLabel(entry({ field: "task:gone", label: "Task tick taken back: gone" }))).toBe("Task tick taken back: gone");
   });
 

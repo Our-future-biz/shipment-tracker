@@ -161,7 +161,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
           <Tooltip title={`${on.serviceLabel} · ${on.fill ? fillWords(on.fill) : "box not read"}`}>
             <Link href={sailingHref(on)} className={`${className} !rounded-r-none max-sm:!h-auto max-sm:min-h-8 max-sm:min-w-0 max-sm:!shrink max-sm:flex-wrap max-sm:!justify-start max-sm:gap-y-0 max-sm:py-1`} aria-label={`Co-Loading sailing ${sailingChipWords(on, formatDate)}`}>
               <span className="text-slate-500">Co-Loading</span>
-              <span className="font-semibold">{sailingTitle(on)}</span>
+              <span className="min-w-0 text-left font-semibold max-sm:whitespace-normal max-sm:break-words">{sailingTitle(on)}</span>
               {on.cutoffDate && (
                 <span className={(!sailingDeparted(on, today) && CUTOFF_TONE[cutoffState(on.cutoffDate, today)]) || "text-slate-500"}>cut-off {formatDate(on.cutoffDate)}</span>
               )}

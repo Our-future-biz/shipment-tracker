@@ -107,6 +107,10 @@ describe("a change in a job's history", () => {
     expect(read(change("status", "Cancelled Shipment", "Cancelled Shipment"))).toEqual([]);
   });
 
+  it("is no tick the app set as a filing was marked as sent", () => {
+    expect(read(change("task:exp_vgm_filed", null, "ticked: VGM marked as sent on MCZ1"))).toEqual([]);
+  });
+
   it("is a tick taken back, with the task and the manager's reason", () => {
     expect(read(change("task:customs_cleared", "ticked", "taken back: ticked on the wrong job"))).toEqual([["tick_taken_back", 'Tick "customs_cleared" taken back: ticked on the wrong job']]);
   });

@@ -27,7 +27,7 @@
  * the same haléř (B23): both are the one sum.
  */
 
-import { chargeLabel } from "@/lib/chargeCodes";
+import { chargeLabel, toChargeCode } from "@/lib/chargeCodes";
 import { amountFilledIn, money, num, round2 } from "@/lib/money";
 
 /**
@@ -59,6 +59,12 @@ export const realCounts = (r: Pick<BuyingRow, "realAmount">): boolean => amountF
  * cost (the server's lib/jobCostTotals replacedEstimates; Council Outlay 17, R2). A real cost typed on it since counts.
  */
 export const estimateReplaced = (r: Pick<BuyingRow, "realAmount" | "replacedByMasterJob">): boolean => !!r.replacedByMasterJob && !realCounts(r);
+
+/** What a cost is told apart by: its charge, and "other" by its description too (the server's jobCostTotals chargeKey). */
+const chargeOf = (r: Pick<BuyingRow, "category" | "description">): string => {
+  const code = toChargeCode(r.category);
+  return code === "other" ? `other ${r.description.trim().toLowerCase()}` : code;
+};
 
 /** A currency's rate against CZK. null = no rate for this currency. */
 function rateOf(currency: string, rates: Rates): number | null {
@@ -98,6 +104,8 @@ export interface BuyingRow {
   lateRealCostOpen?: boolean;
   /** A quote's estimate whose charge has come at its real cost from the master job, as the server says. */
   replacedByMasterJob?: boolean;
+  /** A master job's share, its split's own row. */
+  masterJobShare?: boolean;
   /** A master job's share its split sells on by itself. */
   chargedOn?: boolean;
 }
@@ -220,6 +228,9 @@ export function computeCosts(
   // A figure filled in that counts - a real cost of 0 too: the Report shows 0.00 then, not "—" (SHP-1193).
   let hasFigure = false;
 
+  // What the quote estimated of a charge the master job has brought: the share's own estimate is the same cost once more.
+  const quoted = new Set(buying.filter(estimateReplaced).map(chargeOf));
+
   for (const r of buying) {
     // a row = quantity × unit price, an empty quantity = 1, a typed 0 = 0
     const est = num(r.estAmount) * qtyOrOne(r.estQty);
@@ -266,7 +277,7 @@ export function computeCosts(
       estimateLeftOutCount += 1;
       continue;
     }
-    estTotal += estC;
+    if (!r.masterJobShare || !quoted.has(chargeOf(r))) estTotal += estC;
 
     // Real − Estimated and its marks: only when both are filled in, an estimate or a real cost of 0 too.
     if (amountFilledIn(r.estAmount) && realFilled) {

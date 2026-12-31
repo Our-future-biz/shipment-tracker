@@ -187,7 +187,13 @@ export async function followBoxesInTurn(
     }
   }
   const eventsBefore = stored.map((e) => ({ ...e, containerNumber: numberBefore(e) }));
-  for (const [kind, of] of changed) await settleTicks(tx, { events: eventsBefore, numbersOf: before }, numbersOf, [...of].map((id) => byId.get(id)!), kind, { companyID: companyId, userID: userId });
+  const [factsBefore, actor] = [{ events: eventsBefore, numbersOf: before }, { companyID: companyId, userID: userId }];
+  // One newly in a container that has no milestone yet: its tick was of the containers it had before.
+  const newlyIn = [...had.keys()].filter((id) => byId.has(id) && numbersOf.get(id)?.some((n) => isNew(id, n)));
+  for (const [kind, of] of changed) {
+    await settleTicks(tx, factsBefore, numbersOf, [...of].map((id) => byId.get(id)!), kind, actor);
+    await settleTicks(tx, factsBefore, numbersOf, newlyIn.filter((id) => !of.has(id)).map((id) => byId.get(id)!), kind, actor, { onlyReopen: true });
+  }
 }
 
 /** Writes the free time on the rows that have another, with a line in each shipment's log. Whether any had. */
@@ -213,15 +219,18 @@ interface TickFacts {
   numbersOf: HadContainers;
 }
 
-/** A shipment's checklist tick of the milestone is true once each of its containers has it, and goes when that is no longer so. */
-export async function settleTicks(tx: Tx, before: TickFacts, numbersNow: HadContainers, houses: readonly ShipmentRecord[], kind: string, actor: { companyID: string; userID: string }): Promise<void> {
+/**
+ * A shipment's checklist tick of the milestone is true once each of its containers has it, and goes when that is no longer
+ * so. `onlyReopen`: nothing was recorded of it, so no tick is set - one taken back by hand stays so.
+ */
+export async function settleTicks(tx: Tx, before: TickFacts, numbersNow: HadContainers, houses: readonly ShipmentRecord[], kind: string, actor: { companyID: string; userID: string }, { onlyReopen = false } = {}): Promise<void> {
   if (houses.length === 0 || !isBoxKind(kind)) return;
   const after = await shipmentTrackingEventRepository.ofKinds(houses.map((h) => h.id), actor.companyID, [kind], tx);
   for (const house of houses) {
     const [had, has] = [everyBoxHas(before.numbersOf.get(house.id) ?? [], before.events, house.id, kind), everyBoxHas(numbersNow.get(house.id) ?? [], after, house.id, kind)];
     for (const taskKey of ticksOfEvent(kind, house)) {
-      if (has) await shipmentTaskRepository.upsert(house.id, actor.companyID, taskKey, true, actor.userID, tx);
-      else if (had) await shipmentTaskRepository.reopen(house.id, actor.companyID, taskKey, tx);
+      if (has && !onlyReopen) await shipmentTaskRepository.upsert(house.id, actor.companyID, taskKey, true, actor.userID, tx);
+      else if (had && !has) await shipmentTaskRepository.reopen(house.id, actor.companyID, taskKey, tx);
     }
   }
 }

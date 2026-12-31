@@ -323,6 +323,8 @@ class MasterJobCostRepository {
     before?: BeforeLineWrite,
   ): Promise<MasterJobCostRecord | null> {
     return lineWrite(async (tx) => {
+      // Waits for an invoice posting onto this line, or it for this: a change let through beside it was lost.
+      await tx.execute(lockMasterJobCosts(masterJobId));
       await before?.(tx);
       const { containerNumber } = values;
       const containerSetAt = containerNumber === undefined ? {} : { containerSetAt: sql`case when ${t.containerNumber} is distinct from ${containerNumber} then clock_timestamp() else ${t.containerSetAt} end` };

@@ -72,7 +72,7 @@ const kilos = (kg: number) => `${kg.toLocaleString("en-US")} kg`;
 // Why a container line is not priced by its own weight, in words; null when it is.
 function weightNote(c: RailPricedContainer): string | null {
   if (c.tareKg === null) return `${c.type}: not in the container tare list, so its gross weight is unknown - the lightest weight band of its length is used`;
-  if (c.cargoKg === null) return `${c.type}: no cargo weight in Cargo details - the lightest weight band of its length is used; enter the weight for the right price`;
+  if (c.cargoKg === null) return `${c.type}: no cargo weight given - the lightest weight band of its length is used; enter the weight for the right price`;
   return null;
 }
 
@@ -299,7 +299,7 @@ class RailTariffService {
     if (!isRealYmd(req.date)) throw APIError.invalidArgument("The date must be a day YYYY-MM-DD");
     const country = (req.country ?? "CZ").trim().toUpperCase();
     if (!/^[A-Z]{2}$/.test(country)) throw APIError.invalidArgument("The country is a 2-letter code, e.g. CZ");
-    if (!req.containers.length) throw APIError.invalidArgument("Add the containers in Cargo details first");
+    if (!req.containers.length) throw APIError.invalidArgument("Add the containers first");
     if (req.containers.length > 20) throw APIError.invalidArgument("At most 20 container lines are priced at once");
     for (const c of req.containers) {
       if (!Number.isInteger(c.qty) || c.qty < 1 || c.qty > 999) throw APIError.invalidArgument(`${c.type}: the number of containers must be 1 to 999`);

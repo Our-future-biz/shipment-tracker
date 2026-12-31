@@ -122,6 +122,8 @@ interface AppGridProps<T> {
   hideExport?: boolean;
   /** In place of the rows when there are none at all: the words, or why they could not be read (LoadFailed). While they load, or when a search hides them, the grid says that itself. */
   emptyText?: ReactNode;
+  /** In place of "Nothing matches" when a search or a filter hides every row: where else to look. */
+  noMatchText?: ReactNode;
   /** Changes to this reset paging (e.g. an outside filter). */
   resetKey?: unknown;
   /**
@@ -175,6 +177,7 @@ export function AppGrid<T extends object>({
   exportFilePrefix,
   hideExport,
   emptyText = "No records found",
+  noMatchText = NOTHING_MATCHES,
   resetKey,
   rememberFilters = false,
   addedLater = NONE_ADDED_LATER,
@@ -360,7 +363,7 @@ export function AppGrid<T extends object>({
   const totalRows = filtered.length;
   // Not "nothing here yet" (or a count of 0) before the rows are read, nor when there are rows that a search or a filter hides.
   const firstLoad = !!loading && rows.length === 0;
-  const noRowsText = firstLoad ? "Loading…" : rows.length > 0 ? NOTHING_MATCHES : emptyText;
+  const noRowsText = firstLoad ? "Loading…" : rows.length > 0 ? noMatchText : emptyText;
   const nothingRead = (firstLoad || !!loadFailed) && allRows.length === 0;
   const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
   const safePage = Math.min(currentPage, pageCount);

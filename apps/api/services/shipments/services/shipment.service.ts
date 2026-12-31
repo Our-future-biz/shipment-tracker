@@ -21,6 +21,7 @@ import { masterJobContainerRepository } from "../repositories/masterJobContainer
 import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
 import { BOOKING_TYPE } from "../lib/housePapers";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
+import { movedFreeTime } from "../lib/masterJobBoxes";
 import { MASTER_JOB_EVENTS, containerChanges } from "../lib/masterJobHistory";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRefCounterRepository } from "../repositories/shipmentRefCounter.repository";
@@ -84,7 +85,7 @@ import { bookedDimensionsFromQuote } from "../lib/bookedDimensions";
 import { jobFieldShown, jobPortText } from "../lib/jobPorts";
 import { changesTaxDate } from "../lib/taxDate";
 import { withOpenInvoice } from "../lib/openInvoices";
-import { houseLoadTypeProblem, houseModeProblem, linkKindProblem, linkModeProblem, masterJobKind, masterJobMode, reviveModeProblem } from "../lib/masterJobKind";
+import { houseLoadTypeProblem, houseModeProblem, housesDirection, linkKindProblem, linkModeProblem, masterJobKind, masterJobMode, reviveModeProblem } from "../lib/masterJobKind";
 import { customsOfficeForProcedure, customsOfficeLockRefusal, customsOfficeRefusal } from "../lib/customsOffice";
 import {
   approvedByLockRefusal,
@@ -502,7 +503,13 @@ async function linkTargetOf(masterJobId: string, companyId: string): Promise<Lin
   const masterJob = isUuid(masterJobId) ? await masterJobRepository.getByIdForCompany(masterJobId, companyId) : null;
   if (!masterJob) return undefined;
   const houses = await shipmentRepository.findByMasterJobId(masterJobId, companyId);
-  return { pol: masterJob.pol, pod: masterJob.pod, loadType: masterJobKind(masterJob, houses)?.loadType ?? "", freightMode: masterJobMode(masterJob.freightMode, houses) };
+  return {
+    pol: masterJob.pol,
+    pod: masterJob.pod,
+    loadType: masterJobKind(masterJob, houses)?.loadType ?? "",
+    freightMode: masterJobMode(masterJob.freightMode, houses),
+    tradeDirection: masterJob.tradeDirection.trim() || housesDirection(houses),
+  };
 }
 
 type EnrichedShipment = ReturnType<typeof enrich> & {
@@ -2238,6 +2245,13 @@ class ShipmentService {
           recordedBefore = await recordedOfBoxes(tx, [id], companyId, list);
         }
         await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true, extras.cargoOfRemovedTo);
+        if (recordedBefore) {
+          for (const { from, to, clear } of movedFreeTime(recordedBefore.rows, await containerRepository.listByShipmentId(id, companyId, tx))) {
+            const { freeTimeDays, freeTimeFrom, lastFreeDay } = from;
+            await containerRepository.setFreeTime(id, companyId, [to], { freeTimeDays, freeTimeFrom, lastFreeDay }, tx);
+            if (clear) await containerRepository.setFreeTime(id, companyId, [clear], { freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: null }, tx);
+          }
+        }
         const listsAfter = await this.detailRowLists(tx, id, companyId);
         for (const change of detailRowChanges(listsBefore, listsAfter)) {
           await audit(change.field, change.oldValue, change.newValue);

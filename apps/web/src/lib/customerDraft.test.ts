@@ -315,6 +315,15 @@ describe("a notice worth sending (Council Outlay 17, H4)", () => {
     expect(of({}, "cs").facts).toContain("Loď: MSC ANNA 445W\nKontejnery: MSDU2778315\nPočet kusů: 1 200\nHmotnost: 2 345 kg\nObjem: 12,5 m³");
   });
 
+  // L-06b: entered in Dimensions only, or typed rounded beside them.
+  it("takes the weight and the volume from Dimensions, else from the Description lines", () => {
+    const line = { pieces: "3", weightPerPcKg: "1250.5", volumePerPcM3: "1.25", lengthCm: "", widthCm: "", heightCm: "" };
+    const facts = of({ pcs: "3", totalWeightTons: null, totalVolumeCbm: null, cargoDimensions: [line] }, "cs").facts.replace(/\u00a0/g, " ");
+    expect(facts).toContain("Počet kusů: 3\nHmotnost: 3 751,5 kg\nObjem: 3,75 m³");
+    expect(of({ pcs: "3", totalWeightTons: "3", cargoDimensions: [line] }).facts).toContain("Weight: 3,751.5 kg");
+    expect(of({ totalWeightTons: null, cargoItems: [{ grossWeight: "40" }, { grossWeight: "2.5" }] }).facts).toContain("Weight: 42.5 kg");
+  });
+
   it("speaks of an air waybill and a flight by air, and of no vessel on a road job", () => {
     const air = of({ freightMode: "Air Freight", vessel: "LH8400" }).facts;
     expect(air).toContain("House AWB: HBL77\nFlight: LH8400");

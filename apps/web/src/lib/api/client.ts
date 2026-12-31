@@ -21349,7 +21349,7 @@ export namespace interfaces {
             /**
              * `parts`: what this container holds of the shipments on more than one of them; a figure not known is 0. Left out when it has none, and by an older API.
              */
-            containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[] }[]
+            containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number; adr?: string[] }[] }[]
             /**
              * What the sailing has otherwise and may be written onto the Master Job and its shipments. Left out by an older API.
              */
@@ -29024,6 +29024,7 @@ export namespace interfaces {
             colli: number
             weightKg: number
             volumeCbm: number
+            adr?: string[]
         }[]
 
         /**

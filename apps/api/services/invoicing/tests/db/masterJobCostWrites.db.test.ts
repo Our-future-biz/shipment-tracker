@@ -47,6 +47,23 @@ describe("a line of a master job's costs", () => {
     expect(await repo.createFirst(companyId, randomUUID(), [])).toEqual([]);
   });
 
+  it("waits for another write of the master job's costs, as an invoice posted onto it does (J-11u)", async () => {
+    const [companyId, mj] = [randomUUID(), randomUUID()];
+    const line = await repo.create(companyId, mj, { description: "freight" });
+    const order: string[] = [];
+    let begun = () => {};
+    const started = new Promise<void>((resolve) => (begun = resolve));
+    const first = repo.update(line!.id, companyId, mj, { realAmount: "100.00" }, {}, async () => {
+      begun();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      order.push("first");
+    });
+    await started;
+    await Promise.all([first, repo.update(line!.id, companyId, mj, { vendor: "Maersk" }, {}, async () => void order.push("second"))]);
+    expect(order).toEqual(["first", "second"]);
+    expect(await repo.get(line!.id, companyId, mj)).toMatchObject({ realAmount: "100.00", vendor: "Maersk" });
+  });
+
   it("is deleted only as it was shown, its excluded shipments too, and what goes with the delete stays when it is not", async () => {
     const [companyId, mj, out] = [randomUUID(), randomUUID(), randomUUID()];
     const line = await repo.create(companyId, mj, { description: "freight", realAmount: "100.00", excludedShipmentIds: [out] });

@@ -452,6 +452,24 @@ describe("a container's milestones follow the container, and only it", () => {
     expect([await eventsOf(a.id), await ticksOf(a.id)]).toEqual([[], []]);
   });
 
+  it("take the HUB tick back when the shipment gets a second container that has not arrived (K-11k)", async () => {
+    const { mj, a, b, me } = await setUp();
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    await masterJobService.setContainers(mj.id, me.companyID, [line(BOX, [a.id, b.id]), line(OTHER, [a.id])], EVA, editor);
+    expect([await ticksOf(a.id), await ticksOf(b.id)]).toEqual([[], [expect.stringContaining("imp_arrived_hub")]]);
+    // The day itself stays with the container that arrived.
+    expect(await eventsOf(a.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+  });
+
+  it("keep the free time of a number typed again on another row, and leave none on the row without one (K-11j)", async () => {
+    const { companyId, a } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    const save = (containers: object[]) => shipmentService.update(a.id, companyId, { containers: containers.map((c) => ({ sealNumber: "", type: "40' HC", ...c })) } as never, EVA, "manager");
+    const [row] = await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id));
+    await db.update(containerTable).set({ freeTimeDays: 7, lastFreeDay: "2026-12-28" }).where(eq(containerTable.id, row!.id));
+    await save([{ id: row!.id, containerNumber: "" }, { containerNumber: BOX }]);
+    expect((await freeTimeOf(a.id)).sort()).toEqual([["", null, null], [BOX, 7, "2026-12-28"]]);
+  });
+
   it("stay each container's own when a shipment's two numbers change places and another shipment is in one of them", async () => {
     const { companyId, mj, a, b, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
     await set(mj.id, companyId, line(BOX, [a.id, b.id]), line(OTHER, [a.id]));

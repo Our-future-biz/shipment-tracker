@@ -514,6 +514,7 @@ export function MasterJobsList({ masterJobs, isLoading, isError, loadError, stal
       storageKey="master-jobs"
       exportFilePrefix="master-jobs"
       emptyText={emptyText}
+      noMatchText={emptyText}
       resetKey={searchParams.toString()}
       rememberFilters
     />

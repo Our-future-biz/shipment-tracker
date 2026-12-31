@@ -27,7 +27,8 @@ export function MasterJobMarks({ marks, most, onOpen }: { marks: Mark[]; most?: 
             e.stopPropagation();
             onOpen(m);
           }}
-          className={`${PILL_CLASS} border-0 cursor-pointer ${m.tone === "red" ? "bg-red-100 text-red-700 hover:bg-red-200" : "bg-amber-100 text-amber-700 hover:bg-amber-200"}`}
+          // On the page a long one takes a second line; in the list a row keeps to one.
+          className={`${PILL_CLASS} ${most === undefined ? "max-w-full !whitespace-normal text-left" : ""} border-0 cursor-pointer ${m.tone === "red" ? "bg-red-100 text-red-700 hover:bg-red-200" : "bg-amber-100 text-amber-700 hover:bg-amber-200"}`}
         >
           {m.text}
         </button>

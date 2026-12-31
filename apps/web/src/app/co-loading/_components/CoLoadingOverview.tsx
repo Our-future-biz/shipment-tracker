@@ -109,7 +109,7 @@ export function CoLoadingOverview() {
           </div>
         </div>
 
-        <nav aria-label="Views" className="flex gap-0 border-b border-slate-200">
+        <nav aria-label="Views" className="flex gap-0 max-sm:flex-wrap border-b border-slate-200">
           {(
             [
               ["services", "Services"],

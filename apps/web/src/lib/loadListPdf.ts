@@ -107,7 +107,9 @@ export function cellLines(lines: readonly string[], max = MAX_LINES): string[] {
 }
 
 /** A volume to the third decimal the CSV file has too, so the printed rows add up to the printed total. */
-const volumeText = (cbm: number) => cbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const volumeText = (cbm: number) => cbm.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: false });
+/** A count or a weight without a thousands comma, as the other papers have it: abroad "2,000" reads as two. */
+const plainText = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 1, useGrouping: false });
 
 const cellsOf = (r: LoadListRow): string[] => [
   String(r.no),
@@ -115,9 +117,9 @@ const cellsOf = (r: LoadListRow): string[] => [
   r.houseBol,
   r.shipper,
   r.consignee,
-  r.colli > 0 ? r.colli.toLocaleString("en-US") : "",
+  r.colli > 0 ? plainText(r.colli) : "",
   r.packages,
-  r.weightKg > 0 ? r.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }) : "",
+  r.weightKg > 0 ? plainText(r.weightKg) : "",
   r.volumeCbm > 0 ? volumeText(r.volumeCbm) : "",
   r.cargo,
   r.hsCode,
@@ -229,7 +231,7 @@ export function buildLoadListPdf(lists: LoadList | readonly LoadList[], fonts?: 
   list.rows.forEach((r) => drawRow(cellsOf(r)));
   const t = list.totals;
   drawRow(
-    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", t.colli.toLocaleString("en-US"), "", t.weightKg.toLocaleString("en-US", { maximumFractionDigits: 1 }), volumeText(t.volumeCbm), "", "", "", "", ""],
+    ["", `Total: ${t.shipments} ${t.shipments === 1 ? "shipment" : "shipments"}`, "", "", "", plainText(t.colli), "", plainText(t.weightKg), volumeText(t.volumeCbm), "", "", "", "", ""],
     true,
   );
   // A note under the table, in the font set for it.

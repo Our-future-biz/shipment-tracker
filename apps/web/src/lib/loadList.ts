@@ -256,6 +256,8 @@ export interface ContainerPart {
   colli: number;
   weightKg: number;
   volumeCbm: number;
+  /** The dangerous goods in it; left out when it is not known which container they are in. */
+  adr?: readonly string[];
 }
 
 /** The mark of a shipment on more than one container: its row counts this container's part only. */
@@ -312,8 +314,8 @@ export function manifestsOf(
   const split = new Set(boxRows.map((r) => r.shipmentId).filter((id) => masterJob.containers.filter((c) => c.shipmentIds.includes(id)).length > 1));
   const partOf = (row: BoxRow, c: ManifestMasterJob["containers"][number]): BoxRow => {
     if (!split.has(row.shipmentId)) return row;
-    const part = c.parts?.find((p) => p.shipmentId === row.shipmentId) ?? { colli: 0, weightKg: 0, volumeCbm: 0 };
-    return { ...row, colli: part.colli, weightKg: part.weightKg, volumeCbm: part.volumeCbm, weightMissing: !(part.weightKg > 0), volumeMissing: !(part.volumeCbm > 0) };
+    const part = c.parts?.find((p) => p.shipmentId === row.shipmentId) ?? { colli: 0, weightKg: 0, volumeCbm: 0, adr: undefined };
+    return { ...row, colli: part.colli, weightKg: part.weightKg, volumeCbm: part.volumeCbm, weightMissing: !(part.weightKg > 0), volumeMissing: !(part.volumeCbm > 0), ...(part.adr ? { dangerous: part.adr.length > 0, adr: [...part.adr] } : {}) };
   };
   const lists = masterJob.containers.map((c) =>
     of(

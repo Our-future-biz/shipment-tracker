@@ -366,6 +366,9 @@ export function houseContainerLines(
     const rows = house.filter((l) => numberOf(l) === oldNumberOf(c));
     if (oldNumberOf(c) === numberOf(c) && stays("sealNumber") && stays("type")) return rows;
     const corrected = rows.length === 0 && was && had.includes(was) ? correctedOnHouse(oldNumberOf(c)) : undefined;
+    // Corrected on the shipment into another container the master job lists: the row is in that one, and the old number is
+    // not given back beside it (containerDifferences says it is no longer on the shipment).
+    if (rows.length === 0 && was && had.includes(was) && house.some((l) => listed.has(numberOf(l)) && !masters.has(numberOf(l)) && !!former.get(l.id ?? "")?.has(oldNumberOf(c)))) return [];
     const match = rows.at(-1) ?? house.find((l) => numberOf(l) === numberOf(c)) ?? corrected;
     if (match) taken.add(match);
     const kept =(key: "sealNumber" | "type") => {

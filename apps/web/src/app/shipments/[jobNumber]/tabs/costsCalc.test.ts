@@ -367,6 +367,14 @@ describe("a quote's estimate the master job has brought at its real cost", () =>
     expect(t.buyRowTotals).toEqual({ quoted: 800, share: 914 });
   });
 
+  it("is what was estimated of the charge: the share's own estimate is not added to it (J-X02)", () => {
+    const estimated = { ...share, masterJobShare: true, estAmount: "377" };
+    const other = buy({ id: "other", category: "thc_destination", estAmount: "50", estCurrency: "EUR", realCurrency: "EUR", masterJobShare: true });
+    expect(computeCosts([quoted, estimated, other], [revenue], "EUR", RATES)).toMatchObject({ estTotal: 850, buyTotal: 964, rxeTotal: 537 });
+    // Not replaced, both are costs still to come.
+    expect(computeCosts([{ ...quoted, replacedByMasterJob: false }, { ...estimated, realAmount: "" }], [], "EUR", RATES).estTotal).toBe(1177);
+  });
+
   it("agrees with the server's totals of the same rows", () => {
     const rows = [
       { ...quoted, estQty: null, realQty: null, realAmount: null, sourceQuoteNumber: "QCZLCL1", sourceMasterJobRef: null },

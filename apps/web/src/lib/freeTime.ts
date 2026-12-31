@@ -57,13 +57,14 @@ export function clockStatus(c: ClockWords): { text: string; tone: "red" | "amber
 const squeezed = (s: string) => s.replace(/\s+/g, "").toUpperCase();
 
 /**
- * Whether a detention cost line is already on Costs for this box: a line of the detention code that
- * names the container (however spaced), or, on a job of one box, any detention line - its words may
- * have been rewritten since.
+ * Whether a detention cost line is already on Costs for this box: a line of the detention code that is
+ * of the container - a master job's line says which, and keeps to it when the number is corrected - or
+ * else names it (however spaced), or, on a job of one box, any detention line - its words may have been
+ * rewritten since.
  */
-export function detentionLineOn(lines: readonly { category: string; description: string | null }[], containerNumber: string, boxes: number, code: string): boolean {
+export function detentionLineOn(lines: readonly { category: string; description: string | null; containerNumber?: string }[], containerNumber: string, boxes: number, code: string): boolean {
   const detention = lines.filter((l) => l.category === code);
   if (boxes === 1 && detention.length > 0) return true;
   const number = squeezed(containerNumber);
-  return !!number && detention.some((l) => squeezed(l.description ?? "").includes(number));
+  return !!number && detention.some((l) => (l.containerNumber?.trim() ? squeezed(l.containerNumber) === number : squeezed(l.description ?? "").includes(number)));
 }

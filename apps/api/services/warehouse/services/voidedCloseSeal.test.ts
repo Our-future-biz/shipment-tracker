@@ -53,6 +53,22 @@ describe("the void of an export box's close", () => {
     expect(lastEvent()).toMatchObject({ kind: "sealTakenOff", label: "Seal S1 taken off master job MCZ1" });
   });
 
+  // M-20c: the voided close left its seal in the register.
+  it("puts back the seal the register had before the close, but not over one typed since or a close that did not keep it", async () => {
+    sealBack.mockResolvedValue({ mczNumber: "MCZ1", previous: "S1", onShipments: [] });
+    const closedWith = (seal: string, close: object) => (box.row = { ...box.row, seal, closedAt: new Date("2026-12-28T08:00:00Z"), events: [{ kind: "close", ...close }] });
+    const label = "Stuffing closed — seal S1";
+    closedWith("S1", { label, previous: "" });
+    await voidClose();
+    expect(box.row).toMatchObject({ closedAt: null, seal: "" });
+    closedWith("TYPED", { label, previous: "" });
+    await voidClose();
+    expect(box.row.seal).toBe("TYPED");
+    closedWith("S1", { label });
+    await voidClose();
+    expect(box.row.seal).toBe("S1");
+  });
+
   it("says in the history when another seal was typed on the master job since: it stays", async () => {
     sealBack.mockResolvedValue({ mczNumber: "MCZ1", previous: "TYPED", onShipments: [] });
     expect((await voidClose()).notice).toBe("Seal S1 is no longer on master job MCZ1: it holds TYPED, which stays.");

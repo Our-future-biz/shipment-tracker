@@ -42,7 +42,8 @@ export function PersonCell({ value, label, editable, style, onCommit }: PersonCe
           size="small"
           autoFocus
           defaultOpen
-          className="w-full min-w-[200px]"
+          // As wide as its column: wider, the next cell lay over its clear button.
+          className="w-full"
           popupMatchSelectWidth={false}
           aria-label={label}
           value={value}

@@ -1,6 +1,7 @@
 import type { ShipmentItem } from "@/hooks/useShipments";
 import type { TrackingMilestone } from "@/hooks/useShipmentTracking";
-import { fmtNum, shipmentDeclaredFigures } from "@/lib/cargo";
+import { shipmentCargoFigures } from "@/components/warehouse/remeasuredLines";
+import { fmtNum, num, shipmentDeclaredFigures } from "@/lib/cargo";
 import { formatDate } from "@/lib/date";
 import { CUSTOMS_DOCUMENT_TYPES } from "@/lib/documentTypes";
 import type { CustomsStatus } from "@/lib/enums";
@@ -231,8 +232,10 @@ export function draftValues(
   const air = isAirJob(shipment);
   // Its own vessel is the old sailing's once it was moved in Co-Loading; a week is no vessel's name.
   const vessel = fromSailing ? (sailingWeek(sailing.vessel) ? "" : sailingTitle(sailing)) : sailingTitle({ vessel: shipment.vessel ?? "", voyage: air ? "" : (shipment.voyage ?? "") });
-  const cargo = shipmentDeclaredFigures(shipment);
-  const figure = (value: string | null | undefined, unit: string) => (Number(value) > 0 ? `${numberIn[language](Number(value))}${unit}` : "");
+  // Its Dimensions lines come before the typed totals, as on its own page; a weight in neither, from its Description lines.
+  const cargo = shipmentCargoFigures(shipment);
+  const kg = cargo.weightKg || (shipment.cargoItems ?? []).reduce((sum, i) => sum + num(i.grossWeight), 0);
+  const figure = (value: number, unit: string) => (value > 0 ? `${numberIn[language](value)}${unit}` : "");
   const papers = missingPapers(shipment).map((paper) => PAPER_WORDS[language][paper]);
   const leavesOn = sailing ? sailing.departureDate : etd;
   const leaves = leavesOn ? `${DEPARTING[language]} ${formatDate(leavesOn)}` : "";
@@ -242,9 +245,9 @@ export function draftValues(
     [air ? labels.houseAwb : labels.houseBol, (shipment.houseBolNumber ?? "").trim()],
     [air ? labels.flight : labels.vessel, isRoadJob(shipment) ? "" : vessel],
     [labels.containers, containers],
-    [labels.colli, figure(cargo.packages, "")],
-    [labels.weight, figure(cargo.grossWeight, " kg")],
-    [labels.volume, figure(cargo.volume, " m³")],
+    [labels.colli, figure(Number(shipmentDeclaredFigures(shipment).packages), "")],
+    [labels.weight, figure(kg, " kg")],
+    [labels.volume, figure(cargo.volumeCbm, " m³")],
     [labels.route, [shipment.pol, shipment.pod].filter(Boolean).join(" → ")],
     departed?.actual ? [labels.atd, formatDate(departed.actual)] : [labels.etd, formatDate(etd)],
     arrived?.actual ? [labels.ata, formatDate(arrived.actual)] : [labels.eta, day("eta")],

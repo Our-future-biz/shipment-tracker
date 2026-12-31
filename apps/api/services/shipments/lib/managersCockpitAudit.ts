@@ -73,7 +73,7 @@ export interface HistoryRow {
   changedAt: Date;
 }
 
-/** A tick taken back is kept under "task:<its key>" (services/task.service reopen). */
+/** A tick taken back is kept under "task:<its key>" (services/task.service reopen); one the app set, with no old value (services/masterJobFilings). */
 const TASK_FIELD_PREFIX = "task:";
 
 /** The kinds read off the job's history. */
@@ -193,7 +193,7 @@ function historyEntry(row: HistoryRow, rows: readonly HistoryRow[], emailOf: Rea
       // the same field, with the dismissal as its old value: only the dismissal counts.
       return before ? null : { key: "cutoff_dismissed", what: `Missed cut-off dismissed · ${after}` };
     default:
-      return row.field.startsWith(TASK_FIELD_PREFIX) ? { key: "tick_taken_back", what: `Tick "${row.field.slice(TASK_FIELD_PREFIX.length)}" ${after || "taken back"}` } : null;
+      return row.field.startsWith(TASK_FIELD_PREFIX) && before ? { key: "tick_taken_back", what: `Tick "${row.field.slice(TASK_FIELD_PREFIX.length)}" ${after || "taken back"}` } : null;
   }
 }
 

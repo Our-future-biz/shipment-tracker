@@ -46,13 +46,13 @@ const keyInWords = (field: string): string =>
         .replace(/^./, (c) => c.toUpperCase())
     : field;
 
-/** The start of the key a tick taken back is kept under; the task's key follows. */
+/** The start of the key a tick taken back, or set by the app, is kept under; the task's key follows. */
 const TASK_FIELD = "task:";
 
-/** A tick taken back, by its task's name: the server's label knows the task by its key only. "" for any other entry. */
-const tickLabel = (field: string, job?: JobMode): string => {
+/** A tick taken back or set, by its task's name: the server's label says which, and knows the task by its key only. "" for any other entry. */
+const tickLabel = ({ field, label }: Pick<Entry, "field" | "label">, job?: JobMode): string => {
   const task = field.startsWith(TASK_FIELD) ? taskLabel(field.slice(TASK_FIELD.length), job) : null;
-  return task ? `Task tick taken back: ${task}` : "";
+  return task ? `${label?.startsWith("Task ticked") ? "Task ticked" : "Task tick taken back"}: ${task}` : "";
 };
 
 /**
@@ -61,7 +61,7 @@ const tickLabel = (field: string, job?: JobMode): string => {
  * the job page names by the job's freight mode (`job`) is named so here too: an air job's vessel is its Flight.
  */
 export const historyLabel = (entry: Pick<Entry, "field" | "label">, job?: JobMode): string =>
-  tickLabel(entry.field, job) || entry.label?.trim() || LIST_TITLES[entry.field] || modeLabel(entry.field, FIELD_TITLES.get(entry.field) ?? "", job) || keyInWords(entry.field);
+  tickLabel(entry, job) || entry.label?.trim() || LIST_TITLES[entry.field] || modeLabel(entry.field, FIELD_TITLES.get(entry.field) ?? "", job) || keyInWords(entry.field);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

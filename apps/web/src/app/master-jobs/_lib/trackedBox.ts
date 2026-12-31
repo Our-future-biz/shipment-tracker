@@ -43,6 +43,9 @@ export const vgmWords = (w: AtWarehouse): string => (w.vgmSentAt ? `VGM sent ${d
 /** The containers a save can go to: with a shipment to keep it on, all of them the person's to change. */
 export const recordable = (boxes: readonly Box[]): Box[] => boxes.filter((b) => b.mayRecord);
 
+/** Of a container gone from the list once a save was refused: there is nothing left to save onto. */
+export const BOX_GONE = "Its number was corrected or it was taken off: close this window and open the container again.";
+
 /** What a save for these containers writes over, a container a line: those that have another day than the one typed. */
 export const replacedDays = (boxes: readonly Box[], kind: string, day: string): string[] =>
   boxes.flatMap((b) => {

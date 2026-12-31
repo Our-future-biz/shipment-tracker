@@ -887,7 +887,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 <WarningOutlined className={WARNING_ICON} />
                 <span className={WARNING_TEXT}>
                   <strong>{containerCosts(lostContainers)}: no shipment is in this container</strong>, so nobody can carry the cost, and the split is not processed while a
-                  shipment still has a part of it. Pick its container again if its number was changed, tick the shipments in it on MBL Details, or pick All containers.
+                  shipment still has a part of it. Pick its container again if its number was changed, tick the shipments in it on Container Details, or pick All containers.
                 </span>
               </div>
             )}
@@ -896,7 +896,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 <WarningOutlined className={WARNING_ICON} />
                 <span className={WARNING_TEXT}>
                   <strong>{containerCosts(emptyContainers)}: no shipment is in this container</strong>, so
-                  none carries the cost. Tick the shipments in it on MBL Details, or pick All containers.
+                  none carries the cost. Tick the shipments in it on Container Details, or pick All containers.
                 </span>
               </div>
             )}

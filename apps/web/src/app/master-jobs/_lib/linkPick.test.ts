@@ -23,5 +23,7 @@ it("a route is the same by its ports' codes, whatever they are called", () => {
   expect(onRoute(mj, { pol: "Ningbo (CNNGB)", pod: "Hamburg (DEHAM)" })).toBe(false);
   expect(onRoute(mj, { pol: "", pod: "Hamburg (DEHAM)" })).toBe(false);
   expect(onRoute({ pol: "", pod: "hamburg" }, { pol: "x", pod: "Hamburg" })).toBe(true);
+  expect(onRoute({ ...mj, tradeDirection: "Import" }, { ...mj, tradeDirection: "Export" })).toBe(false);
+  expect(onRoute({ ...mj, tradeDirection: "Import" }, { ...mj, tradeDirection: "" })).toBe(true);
   expect(onRoute({ pol: "", pod: null }, { pol: "", pod: "" })).toBe(false);
 });

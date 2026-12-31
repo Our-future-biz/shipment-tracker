@@ -111,6 +111,11 @@ function cleanAmounts<T extends object>(params: T): T {
 const CELL = "px-[6px] py-[6px] border-b border-slate-100 align-middle";
 /** Splits estimated from real buying costs: a thick line down the whole table. */
 const SPLIT = "border-l-[3px] border-l-slate-900";
+/** An amount its box may cut, for the hover: from 100,000.00 on; undefined for one that fits. */
+const wholeAmount = (stored: string): string | undefined => {
+  const shown = amountInBox(stored);
+  return shown.length > 9 ? shown : undefined;
+};
 /** A read-only row's value (Trucking, invoiced): plain text, readable by screen readers, as tall
  *  as a field, its text where a field's is (an input's 8px padding + 1px border). */
 const READ = "block min-h-[30px] px-[9px] py-[5px] text-[13px] text-slate-900";
@@ -1121,6 +1126,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       className={`${FIELD} text-right${est}`}
                       {...closed(locked || estClosed)}
                       stored={r.estAmount}
+                      title={wholeAmount(r.estAmount)}
                       inputMode="decimal"
                       aria-label="Est. Amount"
                       onKeyDown={(e) => { onlyNumbers(e); toCurOnEnter(e); }}
@@ -1161,7 +1167,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                         title={
                           [
                             // An amount longer than its box is read in full on hover.
-                            r.realAmount.length > 12 ? amountInBox(r.realAmount) : "",
+                            wholeAmount(r.realAmount),
                             t.buyRowOver[r.id] ? "Real Cost is higher than Estimated" : t.buyRowUnder[r.id] ? "Real Cost is lower than Estimated" : "",
                             realCostLocked ? rowTitle : "",
                           ].filter(Boolean).join(". ") || undefined
@@ -1528,6 +1534,7 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                       className={`${FIELD} text-right${fld}`}
                       {...closed(locked)}
                       stored={r.amount}
+                      title={wholeAmount(r.amount)}
                       inputMode="decimal"
                       onKeyDown={onlyNumbers}
                       onShown={showBox(r.id, "amount")}

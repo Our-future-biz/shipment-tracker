@@ -11,6 +11,7 @@ import {
 } from "@ant-design/icons";
 import dayjs from "dayjs";
 import type { ShipmentItem } from "@/hooks/useShipments";
+import { useUnsavedGuard } from "@/hooks/useUnsavedGuard";
 import { useCoverNotesBell, useCoverNotesMarkRead, useShipmentNotes, type ShipmentNote } from "@/hooks/useShipmentNotes";
 import { businessToday, formatDate, formatDateTime } from "@/lib/date";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -73,6 +74,8 @@ export function NotesTab({
   const [due, setDue] = useState<dayjs.Dayjs | null>(null);
   const [details, setDetails] = useState("");
   const [withDetails, setWithDetails] = useState(false);
+  // Typed and not added: asked about before it is left, and kept when the sign-in ends (S-31b).
+  useUnsavedGuard(!add.isPending && !!(title.trim() || details.trim() || due), "shipment-to-do");
   const [viewing, setViewing] = useState<ShipmentNote | null>(null);
   const [editing, setEditing] = useState<ShipmentNote | null>(null);
   const [deleting, setDeleting] = useState<ShipmentNote | null>(null);

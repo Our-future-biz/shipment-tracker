@@ -228,6 +228,12 @@ function takeSessionEndedElsewhere(stored: string | null): void {
   if (stored === null) reportPageSessionEnd();
 }
 
+/** Whether the server ended this page's session, as another tab found: the page loaded again opens the login page, which says so. */
+export function endedInAnotherTab(): boolean {
+  const mine = sessionToken();
+  return mine !== null && readStorage(KEY) === null && readStorage(REFUSED_KEY) === signatureOf(mine);
+}
+
 /**
  * Whether the storage now holds another session than the one this page works in: another tab
  * signed out, signed in or chose another company. False when the storage cannot be read: nothing

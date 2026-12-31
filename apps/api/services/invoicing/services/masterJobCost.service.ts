@@ -808,7 +808,7 @@ class MasterJobCostService {
               const stuck = lost.find((l) => carried.has(masterJobRef(masterJobId, l.id)));
               if (stuck) {
                 throw APIError.failedPrecondition(
-                  `${lineName(stuck)} is a cost of container ${stuck.containerNumber}, which no shipment of the master job is in, so the split was not processed. Pick its container again, tick the shipments in it on MBL Details, or pick All containers`,
+                  `${lineName(stuck)} is a cost of container ${stuck.containerNumber}, which no shipment of the master job is in, so the split was not processed. Pick its container again, tick the shipments in it on Container Details, or pick All containers`,
                 );
               }
             }

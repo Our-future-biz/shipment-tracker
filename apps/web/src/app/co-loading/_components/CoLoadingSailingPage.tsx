@@ -183,7 +183,11 @@ export function CoLoadingSailingPage() {
                 <Fact label="Cut-off · Departure">
                   {/* The arrival under the dates: the Master Job's ATA or carrier's ETA, else worked out from the service's transit days (Owl Council 2, S7; Test Council S2-12). */}
                   <span className="flex min-w-0 flex-col">
-                    {text(`${formatDate(sailing.cutoffDate) || "—"} · ${formatDate(sailing.departureDate) || "—"}`)}
+                    {/* Two lines where one has no room: cut off, the departure was not to be read on a phone. */}
+                    <span className="flex flex-wrap gap-x-1">
+                      <span className="whitespace-nowrap">{formatDate(sailing.cutoffDate) || "—"} ·</span>
+                      <span className="whitespace-nowrap">{formatDate(sailing.departureDate) || "—"}</span>
+                    </span>
                     {arrival && <span className="truncate text-[12px] font-normal text-slate-500" title={arrival}>{arrival}</span>}
                   </span>
                 </Fact>

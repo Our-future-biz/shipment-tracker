@@ -537,6 +537,7 @@ export interface LinkTarget {
   pod: string;
   loadType: string;
   freightMode: string;
+  tradeDirection: string;
 }
 
 // A place by the code in its last brackets ("Shanghai (CNSHA)"), without one by its text (the web's master-jobs/_lib/linkPick placeKey).
@@ -545,8 +546,8 @@ const placeKey = (value: SQL): SQL => sql`upper(trim(COALESCE(substring(${value}
 const firstWord = (value: SQL): SQL => sql`replace(split_part(lower(trim(COALESCE(${value}, ''))), ' ', 1), 'ocean', 'sea')`;
 
 /**
- * Which shipments a master job's linking window lists first (Council Outlay 17, H6): 0 on no master job, of its Load Type
- * and Freight Mode and on its route; 1 the same on another route; 2 not of its kind; 3 cancelled, or on another master job.
+ * Which shipments a master job's linking window lists first (Council Outlay 17, H6): 0 on no master job, of its Load Type,
+ * Freight Mode and Trade Direction and on its route; 1 the same on another route; 2 not of its kind; 3 cancelled, or on another master job.
  * Only an order: what may be linked is lib/masterJobKind's to say.
  */
 export function likelyRank(target: LinkTarget): SQL {
@@ -555,7 +556,8 @@ export function likelyRank(target: LinkTarget): SQL {
   const fits = (own: SQL, wanted: SQL, given: string) => (given.trim() ? sql`(${own} = '' OR ${own} = ${wanted})` : sql`true`);
   const kind = fits(sql`lower(trim(COALESCE(${shipmentTable.loadType}, '')))`, sql`lower(trim(${target.loadType}::text))`, target.loadType);
   const mode = fits(firstWord(sql`${shipmentTable.freightMode}`), firstWord(sql`${target.freightMode}::text`), target.freightMode);
-  return sql`CASE WHEN ${shipmentTable.masterJobId} IS NOT NULL OR ${shipmentTable.status} = ${CANCELLED_STATUS} THEN 3 WHEN NOT (${kind} AND ${mode}) THEN 2 WHEN ${sameRoute} THEN 0 ELSE 1 END`;
+  const direction = fits(sql`lower(trim(COALESCE(${shipmentTable.tradeDirection}, '')))`, sql`lower(trim(${target.tradeDirection}::text))`, target.tradeDirection);
+  return sql`CASE WHEN ${shipmentTable.masterJobId} IS NOT NULL OR ${shipmentTable.status} = ${CANCELLED_STATUS} THEN 3 WHEN NOT (${kind} AND ${mode} AND ${direction}) THEN 2 WHEN ${sameRoute} THEN 0 ELSE 1 END`;
 }
 
 export interface ShipmentListFilters {

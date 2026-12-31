@@ -88,12 +88,13 @@ describe("the shipments likely to go on a master job", () => {
     await house(companyId, "OTHER ROUTE", { pol: "Ningbo (CNNGB)" });
     await house(companyId, "FULL LOAD", { loadType: "Full Load" });
     await house(companyId, "BY RAIL", { freightMode: "Rail Freight" });
+    await house(companyId, "EXPORT", { tradeDirection: "Export" });
     await house(companyId, "CANCELLED", { status: CANCELLED_STATUS });
     await house(companyId, "ON ANOTHER", { masterJobId: other.id });
     await house(companyId, "ON IT", { masterJobId: mj.id });
     const jobs = async (more: object = {}) => (await list(companyId, { notOnMasterJob: mj.id, likelyFirst: true, ...more })).data.map((s) => s.jobNumber);
-    expect(await jobs()).toEqual(["NO MODE", "SAME ROUTE", "OTHER ROUTE", "BY RAIL", "FULL LOAD", "ON ANOTHER", "CANCELLED"]);
-    expect([await jobs({ limit: 3 }), await jobs({ limit: 3, offset: 3 })]).toEqual([["NO MODE", "SAME ROUTE", "OTHER ROUTE"], ["BY RAIL", "FULL LOAD", "ON ANOTHER"]]);
+    expect(await jobs()).toEqual(["NO MODE", "SAME ROUTE", "OTHER ROUTE", "EXPORT", "BY RAIL", "FULL LOAD", "ON ANOTHER", "CANCELLED"]);
+    expect([await jobs({ limit: 3 }), await jobs({ limit: 3, offset: 3 })]).toEqual([["NO MODE", "SAME ROUTE", "OTHER ROUTE"], ["EXPORT", "BY RAIL", "FULL LOAD"]]);
     expect(await jobs({ search: "route" })).toEqual(["SAME ROUTE", "OTHER ROUTE"]);
     // Without it, the newest first as before.
     expect((await jobs({ likelyFirst: false }))[0]).toBe("ON ANOTHER");

@@ -71,6 +71,21 @@ export const sameFreeTime = (a: MasterJobBoxFreeTime, b: MasterJobBoxFreeTime): 
   a.freeTimeDays === b.freeTimeDays && a.lastFreeDayStated === b.lastFreeDayStated && (a.freeTimeDays === null || a.freeTimeFrom === b.freeTimeFrom);
 export const hasFreeTime = (r: FreeTimeRow): boolean => r.freeTimeDays !== null || !!r.lastFreeDay;
 
+/**
+ * The free time of a container whose number was typed again on another of the shipment's rows, onto that row: it is the
+ * same container (K-11j). Only from a row left without a number or gone, onto one with no free time. `clear`: the row
+ * without a number it goes off; null when that is gone.
+ */
+export function movedFreeTime<R extends FreeTimeRow & { id: string; containerNumber: string }>(before: readonly R[], after: readonly R[]): { from: R; to: string; clear: string | null }[] {
+  return after.flatMap((row) => {
+    if (!row.containerNumber || hasFreeTime(row)) return [];
+    const from = before.find((b) => b.containerNumber === row.containerNumber && hasFreeTime(b));
+    if (!from || from.id === row.id) return [];
+    const left = after.find((r) => r.id === from.id);
+    return left?.containerNumber ? [] : [{ from, to: row.id, clear: left?.id ?? null }];
+  });
+}
+
 /** One free time of a container from its shipments' (D15): a day the carrier stated before a count, the earliest or the shortest first. */
 export function boxFreeTime(rows: readonly (FreeTimeRow & { jobNumber: string })[]): { freeTime: MasterJobBoxFreeTime; differs: string[] } {
   const rank = (r: FreeTimeRow) => `${r.lastFreeDay ?? "9999-99-99"} ${String(r.freeTimeDays ?? 999).padStart(3, "0")}`;

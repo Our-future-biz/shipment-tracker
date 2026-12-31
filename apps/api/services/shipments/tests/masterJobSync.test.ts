@@ -269,7 +269,8 @@ describe("houseContainerLines", () => {
       const own = line("ABCU1111111", { id: "own" });
       expect(sync([own], { sealNumber: "S7" })).toEqual([expect.objectContaining({ containerNumber: "TESU4000006", sealNumber: "S7" }), own]);
       const listed = [{ ...given[0]!, sealNumber: "S7" }, { containerNumber: "TESU4000011", sealNumber: "X", type: "", shipmentIds: [] }];
-      expect(houseContainerLines("a", [row], listed, given, new Map(), former)).toEqual([expect.objectContaining({ containerNumber: "TESU4000006" }), row]);
+      // The old number was given back beside it at the master job's next save (S-05f).
+      expect(houseContainerLines("a", [row], listed, given, new Map(), former)).toBeNull();
     });
 
     it("is read from the history, past an entry that cannot be read", () => {

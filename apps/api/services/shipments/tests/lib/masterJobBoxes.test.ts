@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxFreeTime, boxMilestone, eventsOfBox, everyBoxHas, freeTimeText, orderRefusal, sameFreeTime, type BoxEvent } from "../../lib/masterJobBoxes";
+import { boxFreeTime, boxMilestone, eventsOfBox, everyBoxHas, freeTimeText, movedFreeTime, orderRefusal, sameFreeTime, type BoxEvent } from "../../lib/masterJobBoxes";
 import { mayStrike } from "../../lib/trackingEvents";
 
 const BOX = "MSKU1234565";
@@ -12,6 +12,22 @@ const event = (shipmentId: string, occurredOn: string, over: Partial<BoxEvent> =
 const a = { id: "a", jobNumber: "CZLCL1", containerCount: 1 };
 const b = { id: "b", jobNumber: "CZLCL2", containerCount: 2 };
 const milestone = (events: BoxEvent[], houses = [a, b]) => boxMilestone("discharged", BOX, houses, events, (id) => (id === "u1" ? "Eva" : ""), sea);
+
+describe("the free time of a number typed again on another row (K-11j)", () => {
+  const row = (id: string, containerNumber: string, freeTimeDays: number | null = null) => ({ id, containerNumber, freeTimeDays, freeTimeFrom: "discharge", lastFreeDay: null });
+  const had = row("one", BOX, 7);
+
+  it("goes with the number, off the row left without one or gone", () => {
+    expect(movedFreeTime([had], [row("one", "", 7), row("two", BOX)])).toEqual([{ from: had, to: "two", clear: "one" }]);
+    expect(movedFreeTime([had], [row("two", BOX)])).toEqual([{ from: had, to: "two", clear: null }]);
+  });
+
+  it("stays on a row that has a number, and is not written over another free time", () => {
+    expect(movedFreeTime([had], [had, row("two", "")])).toEqual([]);
+    expect(movedFreeTime([had, row("two", OTHER)], [row("one", OTHER, 7), row("two", BOX)])).toEqual([]);
+    expect(movedFreeTime([had], [row("one", "", 7), row("two", BOX, 5)])).toEqual([]);
+  });
+});
 
 describe("a container's milestone, read from its shipments", () => {
   it("is none while no shipment has it", () => {

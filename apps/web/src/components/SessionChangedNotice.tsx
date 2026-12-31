@@ -6,7 +6,7 @@ import { AppModal } from "@/components/AppModal";
 import { actingCompanyStoredHere, forgetChoiceStoredHere } from "@/lib/actingCompany";
 import { leaveAppTold, somethingUnsaved, stayAfterAll } from "@/lib/confirmLeave";
 import { keepReturnPath } from "@/lib/auth/returnTo";
-import { noteSessionEnded, onPageSessionChange, onPageSessionEnd, pageSessionChanged, pageTakenByAnotherUser, pageUser, sessionToken } from "@/lib/auth/pageSession";
+import { endedInAnotherTab, noteSessionEnded, onPageSessionChange, onPageSessionEnd, pageSessionChanged, pageTakenByAnotherUser, pageUser, sessionToken } from "@/lib/auth/pageSession";
 
 // Long enough to read the notice, short enough that nobody works on in a page about to go.
 const RELOAD_AFTER_MS = 2000;
@@ -14,9 +14,10 @@ const RELOAD_AFTER_MS = 2000;
 const RELOAD_UNSAVED_AFTER_MS = 60_000;
 
 // Another user's session starts on their own first page, not on the one the user before left here.
-const reload = () => {
+const reload = (unsaved: boolean) => {
   // The notice has named the unsaved changes: the browser does not ask about them once more.
   leaveAppTold();
+  if (endedInAnotherTab()) noteSessionEnded(unsaved);
   if (pageTakenByAnotherUser()) window.location.replace("/dashboard");
   else window.location.reload();
 };
@@ -93,7 +94,7 @@ export function SessionChangedNotice() {
 
   useEffect(() => {
     if (!changed) return;
-    const timer = window.setTimeout(reload, unsaved ? RELOAD_UNSAVED_AFTER_MS : RELOAD_AFTER_MS);
+    const timer = window.setTimeout(() => reload(unsaved), unsaved ? RELOAD_UNSAVED_AFTER_MS : RELOAD_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [changed, unsaved]);
 
@@ -125,13 +126,13 @@ export function SessionChangedNotice() {
   return (
     <AppModal
       open={changed}
-      onClose={reload}
+      onClose={() => reload(unsaved)}
       closable={false}
       maskClosable={false}
       size="small"
       title={switchedHere ? "You now work as another company" : "Your session changed in another tab"}
       footer={
-        <Button type="primary" onClick={reload}>
+        <Button type="primary" onClick={() => reload(unsaved)}>
           Reload now
         </Button>
       }

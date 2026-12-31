@@ -9,8 +9,9 @@ import { isUuid } from "../../../lib/uuid";
 import { shipmentService } from "./shipment.service";
 
 const DAY_MS = 86_400_000;
-// The changes read at most; a person is put on far fewer shipments within the bell's days.
-const LIMIT = 200;
+// The changes read at most: several hand-overs of the most jobs one takes (lib/handOver HAND_OVER_MAX_JOBS), with the
+// jobs of their master jobs. The controller's MaxLen of the ids marked as read is the same.
+const LIMIT = 1000;
 
 class CoverBellService {
   /** The shipments somebody else made this user cover lately, with their open to-dos if any (lib/coverBell). */

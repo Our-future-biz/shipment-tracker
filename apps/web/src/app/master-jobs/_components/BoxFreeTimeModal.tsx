@@ -8,7 +8,7 @@ import { useMasterJobBoxActions, type MasterJobTrackedBox } from "@/hooks/useMas
 import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
 import { FREE_TIME_FROM_OPTIONS, freeTimeNow } from "@/lib/freeTime";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { recordable, replacedFreeTimes } from "../_lib/trackedBox";
+import { BOX_GONE, recordable, replacedFreeTimes } from "../_lib/trackedBox";
 
 interface BoxFreeTimeModalProps {
   masterJobId: string;
@@ -72,7 +72,14 @@ export function BoxFreeTimeModal({ masterJobId, containerNumber, boxes, onClose 
     >
       <div className="space-y-3">
         {error && <Alert type="error" showIcon message={error} />}
-        {refused && <Alert type="warning" showIcon message={now ? `Now: ${chosen.map((b) => `${b.containerNumber}: ${freeTimeNow(b.freeTime)}`).join("; ")}` : "The container is no longer here"} description="Saving puts the values below in its place." />}
+        {refused && (
+          <Alert
+            type="warning"
+            showIcon
+            message={now ? `Now: ${chosen.map((b) => `${b.containerNumber}: ${freeTimeNow(b.freeTime)}`).join("; ")}` : "The container is no longer here"}
+            description={now ? "Saving puts the values below in its place." : BOX_GONE}
+          />
+        )}
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="box-free-days" className={LABEL_TEXT}>Free days</label>

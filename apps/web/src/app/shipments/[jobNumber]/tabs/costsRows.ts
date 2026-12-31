@@ -58,6 +58,7 @@ export const buyRowsOf = (costs: InvoicingData["costs"] | undefined): BuyingRow[
     supplierInvoiceId: c.supplierInvoiceId ?? null,
     lateRealCostOpen: !!c.lateRealCostOpen,
     replacedByMasterJob: !!c.replacedByMasterJob,
+    masterJobShare: !!c.sourceMasterJobRef,
     chargedOn: !!c.chargedOn,
   }));
 

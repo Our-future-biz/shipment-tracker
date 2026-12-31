@@ -22,6 +22,8 @@ describe("a history entry's label", () => {
     expect(historyLabel("documentDeleted")).toBe("Approved document deleted");
     expect(historyLabel("customsStatusByDocuments")).toBe("Customs Status, following the documents");
     expect(historyLabel("task:pod")).toBe("Task tick taken back: pod");
+    expect(historyLabel("task:pod", "taken back: wrong job")).toBe("Task tick taken back: pod");
+    expect(historyLabel("task:exp_vgm_filed", "ticked: VGM marked as sent on MCZ1")).toBe("Task ticked: exp_vgm_filed");
     expect(historyLabel("trackingEvent:hold")).toBe(`Tracking event: ${TRACKING_KINDS.hold.label}`);
     expect(historyLabel("trackingEvent:no_longer_a_kind")).toBe("Tracking event: no_longer_a_kind");
   });

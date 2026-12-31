@@ -950,6 +950,8 @@ class ContainerService {
         by,
         ...(opts.recordedAt ? { detail: offlineDetail(at, now) } : {}),
         ...(requestId ? { requestId } : {}),
+        // The register's seal before, for a void of this close.
+        ...(kind === "close" ? { previous: c.seal } : {}),
       };
       const day = pragueDate(at);
       const set: Record<string, unknown> = { [col]: at, updatedBy: by };
@@ -1765,7 +1767,12 @@ class ContainerService {
       const set: Record<string, unknown> = { [col]: null, updatedBy: by };
       if (kind === "gateIn") set.gatedIn = sql`CASE WHEN ${ct.gatedIn} = ${pragueDate(value)} THEN '' ELSE ${ct.gatedIn} END`;
       if (kind === "gateOut") set.gatedOut = sql`CASE WHEN ${ct.gatedOut} = ${pragueDate(value)} THEN '' ELSE ${ct.gatedOut} END`;
-      if (kind === "close") set.closedBy = "";
+      if (kind === "close") {
+        set.closedBy = "";
+        // The seal goes with the close that put it on, unless another was typed since.
+        const closing = [...c.events].reverse().find((e) => e.kind === kind);
+        if (closing?.previous !== undefined && closing.label === `${STAMP_LABEL.close} — seal ${c.seal}`) set.seal = closing.previous;
+      }
       if (kind === "gateOut" && containerKind(c.direction) === "export") {
         // The positions that left with this gate-out (same container, same time).
         const left = await this.leftWith(tx, c, companyId);

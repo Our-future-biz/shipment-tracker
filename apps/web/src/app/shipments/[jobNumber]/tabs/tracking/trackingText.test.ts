@@ -145,6 +145,12 @@ describe("a detention line already on Costs", () => {
   it("is any detention line on a job of one box, whatever its words now", () => {
     expect(detentionLineOn([line("Demurrage, rewritten")], "MSDU2778315", 1, "container_detention")).toBe(true);
   });
+  it("is the line of the container, whatever number its words still have (K-11g)", () => {
+    const corrected = [{ ...line("Detention MSDU2778315: 14 days"), containerNumber: "TGHU2205539" }];
+    expect(detentionLineOn(corrected, "TGHU2205539", 2, "container_detention")).toBe(true);
+    expect(detentionLineOn(corrected, "MSDU2778315", 2, "container_detention")).toBe(false);
+    expect(detentionLineOn([{ ...line("Detention MSDU2778315: 14 days"), containerNumber: "" }], "MSDU2778315", 2, "container_detention")).toBe(true);
+  });
   it("is never a line of another charge", () => {
     expect(detentionLineOn([line("MSDU2778315 storage", "storage")], "MSDU2778315", 1, "container_detention")).toBe(false);
   });

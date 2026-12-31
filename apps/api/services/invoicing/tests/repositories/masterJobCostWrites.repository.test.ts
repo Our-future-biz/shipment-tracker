@@ -117,9 +117,9 @@ describe("the approval a line's write takes back", () => {
   const takeBack = (tx: Parameters<typeof supplierInvoiceRepository.decide>[5]) =>
     supplierInvoiceRepository.decide(COMPANY, { id: INVOICE, status: "approved", version: 3 }, { status: "booked" }, { action: "line_changed" }, undefined, tx).then(() => undefined);
 
-  it("is taken back first in the line's transaction, under the company's supplier-invoice lock, and commits with the line", async () => {
+  it("is taken back in the line's transaction before the line, under the master job's costs lock and the company's supplier-invoice lock, and commits with the line", async () => {
     await expect(repo.update("a", COMPANY, MASTER, { realAmount: "1150" }, { realAmount: "1200.00" }, takeBack)).resolves.toMatchObject({ id: "new" });
-    expect(steps()).toEqual(["begin", "savepoint sp1", "lock supplier-invoice", 'update "supplier_invoice"', 'insert into', "release savepoint", 'update "master_job_cost"', "commit"]);
+    expect(steps()).toEqual(["begin", "lock master-job-costs", "savepoint sp1", "lock supplier-invoice", 'update "supplier_invoice"', 'insert into', "release savepoint", 'update "master_job_cost"', "commit"]);
   });
 
   it("is rolled back with a line changed meanwhile: nothing written, and the save answered as refused", async () => {

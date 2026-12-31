@@ -709,7 +709,7 @@ class OceanTariffService {
     if (!isLocode(podCode) || (!req.comparePols && !isLocode(polCode))) {
       throw APIError.invalidArgument("Choose the Port of Loading and Port of Discharge (UN/LOCODE places)");
     }
-    if (!req.containers.length) throw APIError.invalidArgument("Add the containers in Cargo details first");
+    if (!req.containers.length) throw APIError.invalidArgument("Add the containers first");
     if (req.containers.length > MAX_CONTAINER_LINES) throw APIError.invalidArgument(`At most ${MAX_CONTAINER_LINES} container lines are priced at once`);
     if (req.containers.some((c) => !Number.isInteger(c.qty) || c.qty < 1 || c.qty > 999)) throw APIError.invalidArgument("A number of containers must be 1 to 999");
 

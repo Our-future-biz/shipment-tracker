@@ -30,7 +30,7 @@ export const coverNotesMarkRead = api(
 
 interface CoverNotesMarkAllReadRequest {
   /** The shipments of the line, at most as many as the bell lists. */
-  shipmentIds: string[] & MaxLen<200>;
+  shipmentIds: string[] & MaxLen<1000>;
 }
 
 // The bell's line was opened - of one shipment, or of a whole hand-over: it is no longer listed for this user.

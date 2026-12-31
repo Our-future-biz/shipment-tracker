@@ -573,7 +573,7 @@ export interface MasterJobPaperContainer {
   type: string;
   shipmentIds: string[];
   /** Of the shipments that are on more than one container, what this one holds. */
-  parts: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[];
+  parts: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number; adr?: string[] }[];
   /** The VGM our warehouse sent for it; null for none. `differs`: the container weighs another figure since. */
   vgm: { kg: number; by: string; at: string; differs: boolean } | null;
   /** The VGM typed for it in the container plan; null for none. */
@@ -3244,8 +3244,9 @@ export interface SailingMasterJob {
     /**
      * Its containers as the Master Job shows them: number, seal, type and the shipments on each. `parts`: what this
      * container holds of the shipments that are on more than one of them; one with no figures of its own is left out.
+     * `adr`: the dangerous goods in it, as the shipment's row names them; left out when it is not known which container they are in.
      */
-    containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number }[] }[];
+    containers: { containerNumber: string; sealNumber: string; type: string; shipmentIds: string[]; parts?: { shipmentId: string; colli: number; weightKg: number; volumeCbm: number; adr?: string[] }[] }[];
     /** What the sailing has otherwise and may be written onto the Master Job and its shipments: the field, in words, with what the Master Job holds ("" for nothing) and what the sailing gives. */
     changes: { field: string; label: string; old: string; next: string }[];
     /** What differs and is only shown: the ports, the HUB, the ATD. */

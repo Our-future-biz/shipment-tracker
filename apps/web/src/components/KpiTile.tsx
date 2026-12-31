@@ -67,11 +67,12 @@ export function KpiTile({ label, wrapLabel = false, value, tone, hint, wrapHint,
 
   if (!onClick) return <div className={centered ? `${KPI_TILE_CLASS} flex flex-col` : KPI_TILE_CLASS}>{content}</div>;
 
+  // A button centres what is in it: kept to the top, its label is in line with the tiles beside it.
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`${KPI_TILE_CLASS} block w-full text-left cursor-pointer transition-colors hover:border-indigo-300 hover:bg-indigo-50/40`}
+      className={`${KPI_TILE_CLASS} flex flex-col items-stretch justify-start w-full text-left cursor-pointer transition-colors hover:border-indigo-300 hover:bg-indigo-50/40`}
     >
       {content}
     </button>

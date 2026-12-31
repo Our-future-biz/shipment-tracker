@@ -68,14 +68,18 @@ const OWN_PREFIXES: readonly { prefix: string; label: string }[] = [
   { prefix: "trackingEvent:", label: "Tracking event" },
 ];
 
-/** The label of a key the app writes itself; null for a field of the job (the web labels it). */
-export function historyLabel(field: string): string | null {
+/** The start of the value a tick the app set itself is kept with (services/masterJobFilings markSent); one taken back says "taken back". */
+const TICKED = "ticked";
+
+/** The label of a key the app writes itself; null for a field of the job (the web labels it). `newValue`: tells a tick set from one taken back. */
+export function historyLabel(field: string, newValue: string | null = null): string | null {
   if (field in OWN_LABELS) return OWN_LABELS[field]!;
   const own = OWN_PREFIXES.find((p) => field.startsWith(p.prefix));
   if (!own) return null;
   const key = field.slice(own.prefix.length);
   // An event by its name; a task by its key, which the web's checklist names.
-  return `${own.label}: ${isTrackingKind(key) ? TRACKING_KINDS[key].label : key}`;
+  const label = own.prefix === "task:" && newValue?.startsWith(TICKED) ? "Task ticked" : own.label;
+  return `${label}: ${isTrackingKind(key) ? TRACKING_KINDS[key].label : key}`;
 }
 
 /** A value as the page gets it: whole up to HISTORY_VALUE_MAX characters (a record: HISTORY_RECORD_MAX), cut with "…" beyond. */
@@ -120,7 +124,7 @@ export function historyEntry(row: HistoryRowRead, who: ReadonlyMap<string, { nam
   return {
     id: row.id,
     field: row.field,
-    label: historyLabel(row.field),
+    label: historyLabel(row.field, row.newValue),
     oldValue: oldValue.value,
     newValue: newValue.value,
     cut: oldValue.cut || newValue.cut,
