@@ -373,6 +373,21 @@ export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds" |
   return housesInContainer(line.containerNumber, houses).filter((h) => !h.cancelled && !out.has(h.shipmentId));
 }
 
+/** What the shipments carry of a line, in cents: its real cost, and its estimate while it has none. Null without either. */
+export const countedCents = (line: Pick<SplitLineInput, "estQty" | "estAmount" | "realQty" | "realAmount">): number | null =>
+  lineTotalCents(line.realAmount, line.realQty) ?? lineTotalCents(line.estAmount, line.estQty);
+
+/** The shipments with a weight in a line's split, whatever it costs: none while the line is out of it. */
+export function weighingIn(line: Pick<SplitLineInput, "splitMethod" | "inSplit" | "excludedShipmentIds" | "containerNumber">, houses: SplitHouse[]): string[] {
+  if (line.inSplit === false) return [];
+  const inSplit = housesInSplit(line, houses);
+  const weights = splitWeights(line.splitMethod, inSplit);
+  return inSplit.filter((_, i) => weights[i]! > 0).map((h) => h.shipmentId);
+}
+
+/** The shipments that carry a part of a line: none while it costs nothing. */
+export const carriersOf = (line: SplitLineInput, houses: SplitHouse[]): string[] => (countedCents(line) ? weighingIn(line, houses) : []);
+
 /** How the billed shipments stand in the split. */
 export interface SplitStanding {
   /** Every share a billed shipment carries, on the master job or not: it stays as it was billed */

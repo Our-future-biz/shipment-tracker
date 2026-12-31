@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
 import { bookingClosed, type BookingFields } from "../../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
-import { coLoadingAgentBookingRepository as repo } from "../../repositories/coLoadingAgentBooking.repository";
+import { coLoadingAgentBookingRepository as repo, SHIPMENTS_TO_BOOK_MAX } from "../../repositories/coLoadingAgentBooking.repository";
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingAgentBookingTable as bookings } from "../../schemas/coLoadingAgentBooking.schema";
 import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
@@ -25,10 +25,19 @@ const openOnly = (s: { stage: string }) => {
   if (closed) throw new Error(closed);
 };
 const newSailing = async (companyId: string, stage = "open") => (await db.insert(sailings).values({ companyId, serviceId: randomUUID(), vessel: "WEEK 2", pol: "A", pod: "B", hub: "C", containerType: "40' HC", stage }).returning())[0]!;
+/** What a service of this lane takes: newShipment's own Service Name, direction and mode. */
+const LANE = { serviceName: "ISHA", mode: "sea_lcl", direction: "import" };
 const newShipment = async (companyId: string, agentId: string, more: Partial<typeof shipmentTable.$inferInsert> = {}) =>
-  (await db.insert(shipmentTable).values({ companyId, jobNumber: `T${randomUUID().slice(0, 8)}`, tradeDirection: "Import", agentId, ...more }).returning())[0]!;
-const book = (sailingId: string, companyId: string, agent: string, shipmentId: string | null = null, kind = shipmentId ? "nominated" : "routed") =>
-  repo.create({ sailingId, agentCustomerId: agent, kind, shipmentId, jobNumber: "", fields }, companyId, BY, openOnly);
+  (await db.insert(shipmentTable).values({ companyId, jobNumber: `T${randomUUID().slice(0, 8)}`, tradeDirection: "Import", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", agentId, ...more }).returning())[0]!;
+const send = (sailingId: string, companyId: string, agent: string, shipmentId: string | null = null, kind = shipmentId ? "nominated" : "routed", requestId?: string) =>
+  repo.create({ sailingId, agentCustomerId: agent, kind, shipmentId, jobNumber: "", fields, requestId }, companyId, BY, openOnly);
+/** One that is no second send. */
+const book = async (...of: Parameters<typeof send>) => {
+  const made = await send(...of);
+  if (typeof made !== "string" && "earlier" in made) throw new Error("booked before");
+  return made;
+};
+const offered = async (agent: string, companyId: string) => (await repo.shipmentsToBook(agent, companyId, LANE)).shipments.map((x) => x.id);
 
 describe("a handling agent's booking", () => {
   it("is kept with its figures and money, waits on its sailing, and stands in the history without the money", async () => {
@@ -56,17 +65,88 @@ describe("a handling agent's booking", () => {
     const [mine, rival, linked] = [await newShipment(companyId, agent), await newShipment(companyId, randomUUID()), await newShipment(companyId, agent)];
     await newShipment(companyId, agent, { status: CANCELLED_STATUS });
     await db.insert(links).values({ companyId, sailingId: other.id, shipmentId: linked.id });
-    expect((await repo.shipmentsToBook(agent, companyId)).map((x) => x.id)).toEqual([mine.id]);
-    expect((await repo.shipmentsToBook(agent, companyId)).map((x) => x.id)).not.toContain(rival.id);
+    expect(await offered(agent, companyId)).toEqual([mine.id]);
+    expect(await repo.shipmentToBook(mine.id.toUpperCase(), agent, companyId)).toMatchObject({ id: mine.id });
+    for (const id of [rival.id, linked.id, "abc"]) expect(await repo.shipmentToBook(id, agent, companyId)).toBeNull();
     const twice = await Promise.all([book(s.id, companyId, agent, mine.id), book(other.id, companyId, agent, mine.id)]);
     expect(twice.filter((r) => r === "taken")).toHaveLength(1);
-    expect(await repo.shipmentsToBook(agent, companyId)).toEqual([]);
+    expect(await offered(agent, companyId)).toEqual([]);
+    expect(await repo.shipmentToBook(mine.id, agent, companyId)).toBeNull();
     const at = (twice[0] === "taken" ? other : s).id;
     const now = async () => (await repo.waitingOf([at], companyId)).get(at)![0]!;
     await db.insert(links).values({ companyId, sailingId: other.id, shipmentId: mine.id });
     expect(await now()).toMatchObject({ jobNumber: mine.jobNumber, onSailingId: other.id });
     await db.update(shipmentTable).set({ status: CANCELLED_STATUS }).where(eq(shipmentTable.id, mine.id));
     expect((await now()).shipmentGone).toBe(true);
+  });
+
+  it("offers the shipments of the service's own lane before it stops at the newest, says when older ones are left out, and books one of those by its id", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const old = await newShipment(companyId, agent, { serviceName: " isha ", createdAt: new Date("2026-01-01T08:00:00Z") });
+    // As many newer ones of another lane as the list holds: they do not push it out.
+    const many = (serviceName: string, n: number) =>
+      db.insert(shipmentTable).values(Array.from({ length: n }, () => ({ companyId, jobNumber: `T${randomUUID().slice(0, 13)}`, tradeDirection: "Import", serviceName, freightMode: "Sea Freight", loadType: "LCL", agentId: agent })));
+    await many("OTHER", SHIPMENTS_TO_BOOK_MAX);
+    await newShipment(companyId, agent, { tradeDirection: "Export" });
+    await newShipment(companyId, agent, { loadType: "Full Load" });
+    expect(await repo.shipmentsToBook(agent, companyId, LANE)).toEqual({ shipments: [expect.objectContaining({ id: old.id })], more: false });
+    await many("ISHA", SHIPMENTS_TO_BOOK_MAX);
+    const { shipments, more } = await repo.shipmentsToBook(agent, companyId, LANE);
+    expect([shipments.length, more, shipments.some((x) => x.id === old.id)]).toEqual([SHIPMENTS_TO_BOOK_MAX, true, false]);
+    expect(await repo.shipmentToBook(old.id, agent, companyId)).toMatchObject({ id: old.id });
+  });
+
+  it("is made once for one request id, also by two sends at one moment, and a send without one is a booking of its own", async () => {
+    const [companyId, agent, request] = [randomUUID(), randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const form = (who = agent, sailing = s) => send(sailing.id, companyId, who, null, "routed", request);
+    const both = (await Promise.all([form(), form()])).map((made) => (typeof made === "string" ? { gone: made } : "earlier" in made ? { earlier: made.earlier } : { made }));
+    const one = both.find((b) => b.made)!.made!;
+    // The other gets the first one's, and is told so.
+    expect(both.find((b) => !b.made)).toMatchObject({ earlier: { id: one.id } });
+    const other = await newSailing(companyId);
+    expect(await form(agent, other)).toMatchObject({ earlier: { id: one.id, sailingId: s.id } });
+    expect(await repo.byRequest(request, agent, companyId)).toMatchObject({ id: one.id });
+    expect(await db.select().from(changes).where(and(eq(changes.sailingId, s.id), eq(changes.kind, "agent_booking")))).toHaveLength(1);
+    // Withdrawn since: a late second send does not book it again.
+    await repo.change(one, null, one.updatedAt.toISOString(), "", BY, () => undefined);
+    expect(await form()).toMatchObject({ earlier: { id: one.id, status: "withdrawn" } });
+    // Another agent's or company's request id says nothing here.
+    for (const [who, company] of [[randomUUID(), companyId], [agent, randomUUID()]] as const) expect(await repo.byRequest(request, who, company)).toBeNull();
+    expect(await form(randomUUID())).toMatchObject({ status: "waiting" });
+    // An older page sends none: each is kept.
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly);
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, openOnly);
+    expect((await repo.waitingOf([s.id], companyId)).get(s.id)).toHaveLength(3);
+  });
+
+  it("holds the limit of those that wait for bookings sent at one moment", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const sent = await Promise.allSettled(
+      Array.from({ length: 6 }, () =>
+        repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_sailing, waiting) => {
+          if (waiting >= 2) throw new Error("too many");
+        }),
+      ),
+    );
+    expect(sent.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+    expect((await repo.waitingOf([s.id], companyId)).get(s.id)).toHaveLength(2);
+  });
+
+  it("is told to whoever sets its sailing's stage, until it is answered", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    const made = await book(s.id, companyId, randomUUID());
+    if (typeof made === "string") throw new Error(made);
+    const told = async () => {
+      let n = -1;
+      await coLoadingSailingRepository.setStageRecorded(s.id, companyId, "departed", BOSS, (_now, _unmarked, _row, waiting) => ((n = waiting), null), { cancelledStatus: CANCELLED_STATUS, markLoaded: () => false });
+      return n;
+    };
+    expect(await told()).toBe(1);
+    await repo.refuse(made, made.updatedAt.toISOString(), "Full", "", BOSS);
+    expect(await told()).toBe(0);
   });
 
   it("is changed only as it was shown, by one of two saves at one moment, and only while it waits", async () => {
@@ -212,7 +292,7 @@ describe("a handling agent's booking", () => {
     const kept = await db.select().from(changes).where(and(eq(changes.sailingId, s.id), eq(changes.changedByName, "Boss")));
     expect(kept.map((k) => k.newNote)).toEqual([`Agent booking refused: nominated, ${mine.jobNumber}, 4 colli, 1,200.5 kg, 5.125 cbm. Reason: Too late`]);
     // The shipment is free to be booked again.
-    expect((await repo.shipmentsToBook(agent, companyId)).map((x) => x.id)).toEqual([mine.id]);
+    expect(await offered(agent, companyId)).toEqual([mine.id]);
   });
 
   it("is told on the bell to the maker of its sailing or service, and to a manager for every sailing", async () => {

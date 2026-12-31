@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, numeric, uuid, integer, boolean, index, foreignKey } from "drizzle-orm/pg-core";
+import { pgTable, text, numeric, uuid, integer, boolean, timestamp, index, foreignKey } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 import { supplierInvoiceTable } from "./supplierInvoice.schema";
 
@@ -39,6 +39,8 @@ export const masterJobCostTable = pgTable(
     excludedShipmentIds: text("excluded_shipment_ids").array().notNull().default(sql`'{}'::text[]`),
     /** The one container the cost is of, as normalizeContainerNumber writes it: only its shipments share it. "" = the whole master job. */
     containerNumber: text("container_number").notNull().default(""),
+    /** When somebody last picked another container (or the line this one is a copy of did); null = as the line was created with. */
+    containerSetAt: timestamp("container_set_at", { withTimezone: true }),
     /** Charged on to the customers at cost: each share gets a selling row of the same amount. */
     chargeOn: boolean("charge_on").notNull().default(false),
     sortOrder: integer("sort_order").notNull().default(0),

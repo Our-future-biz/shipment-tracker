@@ -98,10 +98,28 @@ describe("the issued customs invoice number", () => {
     await save("FV-3", "2026-12-20");
     expect(await now()).toMatchObject({ currency: "CZK", fxDate: "2026-12-20" });
     await expect(customsInvoiceRepository.setCurrency(shipmentId, companyId, "USD", refuse)).rejects.toThrow("refused");
+    // A picked currency stays when the number is taken off.
+    await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, "", fine);
+    expect(await now()).toMatchObject({ currency: "CZK", fxDate: null });
     // Another company's row of the same shipment is its own; a deleted one starts anew.
     expect(await customsInvoiceRepository.getInvoice(shipmentId, randomUUID())).toBeNull();
     await customsInvoiceRepository.softDeleteForShipment(shipmentId, companyId);
     await customsInvoiceRepository.setCurrency(shipmentId, companyId, "USD", fine);
     expect(await now()).toMatchObject({ issuedInvoiceNumber: "", currency: "USD", fxDate: null });
+  });
+
+  it("lets go of a currency nobody picked when the number is taken off", async () => {
+    const { companyId, shipmentId } = ids();
+    const save = (number: string, currency: string) => customsInvoiceRepository.upsertInvoice(shipmentId, companyId, number, fine, { currency, fxDate: "2026-12-10", roePct: "0" });
+    await save("FV-1", "EUR");
+    // The number corrected is still the same invoice.
+    await save("FV-2", "CZK");
+    expect(await customsInvoiceRepository.getInvoice(shipmentId, companyId)).toMatchObject({ currency: "EUR" });
+    expect(await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, "", fine)).toMatchObject({ currency: "", fxDate: null });
+    // The job bills in another currency by now: the next number takes that one.
+    expect(await save("FV-3", "CZK")).toMatchObject({ currency: "CZK" });
+    // Picked while the invoice has its number: a choice from then on.
+    await customsInvoiceRepository.setCurrency(shipmentId, companyId, "USD", fine);
+    expect(await customsInvoiceRepository.upsertInvoice(shipmentId, companyId, "", fine)).toMatchObject({ currency: "USD" });
   });
 });

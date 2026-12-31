@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
-const { world, EVA } = vi.hoisted(() => ({
+const { world, renameCosts, EVA } = vi.hoisted(() => ({
+  renameCosts: vi.fn(async (_req: object) => undefined),
   world: { boxes: [] as object[], warehouseDown: false },
   EVA: "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a13",
 }));
@@ -15,7 +16,7 @@ vi.mock("~encore/clients", () => {
       companyUsers: async () => ({ users }),
     },
     customers: { _internalCustomerRefs: async () => ({ customers: [] }) },
-    invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalOpenInvoiceShipments: async () => ({ shipmentIds: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }), _internalMasterJobShipmentLeft: async () => ({}), invoicingMasterJobCosts: async () => ({ lines: [], split: { leftCarrying: [] } }) },
+    invoicing: { openInvoiceCount: async () => ({ count: 0 }), _internalOpenInvoiceShipments: async () => ({ shipmentIds: [] }), _internalInvoicedShipments: async () => ({ shipmentIds: [] }), _internalMasterJobShipmentLeft: async () => ({}), _internalRenameMasterJobContainers: renameCosts, invoicingMasterJobCosts: async () => ({ lines: [], split: { leftCarrying: [] } }) },
     holidays: { _internalHolidaysNational: async () => ({ days: [] }) },
     trucking: {},
     quotes: {},
@@ -39,6 +40,7 @@ import { shipmentTable } from "../../schemas/shipment.schema";
 import { masterJobService } from "../../services/masterJob.service";
 import { masterJobCarrierPapersService } from "../../services/masterJobCarrierPapers.service";
 import { masterJobContainerPlanService as service } from "../../services/masterJobContainerPlan.service";
+import { shipmentService } from "../../services/shipment.service";
 
 // The containers of a master job before they have a number, against the shipments database (Council Outlay 17, E5).
 
@@ -108,14 +110,22 @@ describe("a master job's container plan", () => {
     await expect(service.giveNumber(mj.id, me, row!.id, OTHER, "")).rejects.toThrow("correct it in Container Details");
   });
 
-  it("takes the number of a container typed in Container Details already, without touching it", async () => {
+  it("takes the number of a container typed in Container Details already: fills what is blank there, and says what it keeps", async () => {
     const { companyId, mj, a, b, me } = await setUp();
     await masterJobService.setContainers(mj.id, companyId, [{ containerNumber: BOX, sealNumber: "OWN", type: "40' HC", shipmentIds: [b.id] }], EVA, editor, []);
     await service.save(mj.id, me, [planned({ shipmentIds: [a.id] }), planned()], []);
     const { rows } = await service.get(mj.id, me);
-    await service.giveNumber(mj.id, me, rows[0]!.id, BOX, "S9");
+    // By the job numbers they have now: linking them made them CZLCL.
+    const jobs = new Map((await db.select().from(shipmentTable).where(eq(shipmentTable.companyId, companyId))).map((s) => [s.id, s.jobNumber]));
+    expect(await service.giveNumber(mj.id, me, rows[0]!.id, BOX, "S9")).toEqual(["Seal Number: OWN, not S9", `Shipments: ${jobs.get(b.id)}, not ${jobs.get(a.id)}`]);
     expect((await masterJobService.get(mj.id, companyId)).containers).toMatchObject([{ containerNumber: BOX, sealNumber: "OWN", shipmentIds: [b.id] }]);
     await expect(service.giveNumber(mj.id, me, rows[1]!.id, BOX, "")).rejects.toThrow("another container of the plan");
+    const now = (await masterJobService.get(mj.id, companyId)).containers;
+    await masterJobService.setContainers(mj.id, companyId, [...now, { containerNumber: OTHER, sealNumber: "", type: "", shipmentIds: [] }], EVA, editor, now);
+    await service.save(mj.id, me, [rows[0]!, { ...rows[1]!, shipmentIds: [a.id] }], (await service.get(mj.id, me)).rows);
+    expect(await service.giveNumber(mj.id, me, rows[1]!.id, OTHER, "S7")).toEqual([]);
+    expect((await masterJobService.get(mj.id, companyId)).containers.find((c) => c.containerNumber === OTHER)).toMatchObject({ sealNumber: "S7", type: "40' HC", shipmentIds: [a.id] });
+    expect(await boxesOf(a.id)).toEqual([[OTHER, "40' HC"]]);
   });
 
   it("follows a number corrected in Container Details, says one that is gone, and lets it get another", async () => {
@@ -126,6 +136,8 @@ describe("a master job's container plan", () => {
     const now = (await masterJobService.get(mj.id, companyId)).containers;
     await masterJobService.setContainers(mj.id, companyId, [{ ...now[0]!, containerNumber: OTHER }], EVA, editor, now, [{ from: BOX, to: OTHER }]);
     expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER }], missing: [] });
+    // Its cost lines follow it: Invoicing is told once.
+    expect(renameCosts.mock.calls.filter(([r]) => (r as { masterJobId: string }).masterJobId === mj.id).map(([r]) => r)).toEqual([{ companyId, masterJobId: mj.id, changeId: expect.any(String), correctedAt: expect.any(String), renames: [{ from: BOX, to: OTHER }] }]);
     await masterJobService.setContainers(mj.id, companyId, [], EVA, editor, (await masterJobService.get(mj.id, companyId)).containers);
     expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER }], missing: [OTHER] });
     await service.giveNumber(mj.id, me, row!.id, BOX, "");
@@ -141,6 +153,27 @@ describe("a master job's container plan", () => {
     await service.giveNumber(mj.id, me, rows[1]!.id, BOX, "");
     expect(await boxesOf(a.id)).toEqual([[BOX, "40' HC"]]);
     expect((await service.get(mj.id, me)).missing).toEqual([]);
+  });
+
+  it("follows a number corrected on the shipment's own page of a Full Load, there and on the cost lines", async () => {
+    const { companyId, mj, a, b, me } = await setUp("Full Load");
+    await service.save(mj.id, me, [planned({ shipmentIds: [a.id], tareKg: 3900 })], []);
+    const [row] = (await service.get(mj.id, me)).rows;
+    await service.giveNumber(mj.id, me, row!.id, BOX, "");
+    const given = (await masterJobService.get(mj.id, companyId)).containers;
+    await masterJobService.setContainers(mj.id, companyId, [{ ...given[0]!, shipmentIds: [a.id, b.id] }], EVA, editor, given);
+    const correct = async (shipmentId: string) => {
+      const [line] = await db.select().from(containerTable).where(and(eq(containerTable.shipmentId, shipmentId), isNull(containerTable.deletedAt)));
+      const { id, sealNumber, type, teu, packages, packageType, grossWeight, volume } = line!;
+      await shipmentService.update(shipmentId, companyId, { containers: [{ id, containerNumber: OTHER, sealNumber, type, teu, packages, packageType, grossWeight, volume }] }, EVA, "manager");
+    };
+    const told = () => renameCosts.mock.calls.map(([r]) => r as { masterJobId: string }).filter((r) => r.masterJobId === mj.id);
+    // The other shipment still has the old number: it is that container's until it is corrected there too.
+    await correct(b.id);
+    expect([(await service.get(mj.id, me)).rows[0]!.containerNumber, told()]).toEqual([BOX, []]);
+    await correct(a.id);
+    expect(await service.get(mj.id, me)).toMatchObject({ rows: [{ containerNumber: OTHER, tareKg: 3900 }], missing: [] });
+    expect(told()).toMatchObject([{ companyId, renames: [{ from: BOX, to: OTHER }] }]);
   });
 
   it("forgets a shipment that left, and is refused to one who may not change the shipments and to another company", async () => {

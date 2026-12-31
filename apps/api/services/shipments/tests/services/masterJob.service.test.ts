@@ -10,7 +10,7 @@ vi.mock("~encore/clients", () => ({
   warehouse: { _internalContainersOfMasterJobs: vi.fn() },
 }));
 // The line asking to process the split again goes into the leaving house's chat.
-vi.mock("../../services/masterJobBoxFollow", () => ({ followBoxesInTurn: vi.fn(), numbersByHouse: () => new Map() }));
+vi.mock("../../services/masterJobBoxFollow", () => ({ followBoxesInTurn: vi.fn(), recordedOfBoxes: vi.fn(async () => ({ numbers: new Map(), rows: [] })), numbersByHouse: () => new Map() }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 vi.mock("encore.dev/log", () => ({ default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -22,7 +22,8 @@ vi.mock("../../repositories/masterJob.repository", () => ({
 vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: { add: vi.fn() } }));
 vi.mock("../../services/masterJobHistory.service", () => ({ masterJobHistoryService: { noteOf: vi.fn(async () => ({ note: "", byName: "", at: null, ofSailing: false, ownNote: "" })) } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: {} }));
-vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { renumber: vi.fn() } }));
+const renames = vi.hoisted(() => ({ renameContainersInTurn: vi.fn(async (_tx: unknown, _masterJob: unknown, renamed: ReadonlyMap<string, string>) => renamed.size > 0), deliverContainerRenames: vi.fn() }));
+vi.mock("../../services/masterJobRenames.service", () => renames);
 vi.mock("../../repositories/masterJobHouseKinds.repository", () => ({ masterJobHouseKindsRepository: { ofMasterJobs: vi.fn(async () => new Map()) } }));
 // Where it stands is worked out by itself (tests/services/masterJobState.service.test.ts).
 vi.mock("../../services/masterJobState.service", () => {
@@ -427,7 +428,11 @@ describe("a save that writes onto the houses", () => {
   });
 
   it("checks every house on its own, before a caller writes anything", async () => {
-    await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user)).rejects.toMatchObject({ code: "permission_denied", message: expect.stringContaining("CZ2") });
+    await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, user)).rejects.toMatchObject({
+      code: "permission_denied",
+      // It may be about a shipment nothing is written on (a cancelled one, for Rolled), so it does not speak of a save that would change it.
+      message: "Only the user in Handled By or Holiday Cover, or a manager, can change CZ2, and this is for a person who can change every shipment of the master job",
+    });
     vi.mocked(shipmentRepository.findByMasterJobId).mockClear();
     await expect(masterJobService.assertMayChangeEveryHouse(JOB, COMPANY, { userID: USER, role: "manager" })).resolves.toBeUndefined();
     expect(shipmentRepository.findByMasterJobId).not.toHaveBeenCalled();
@@ -1398,6 +1403,9 @@ describe("a master job's containers and its shipments' as one save", () => {
     store([was]);
     await save([box("MSKU1234565", { id: undefined, shipmentIds: [S] })], [was], [{ from: "MSKU1234560", to: "MSKU1234565" }]);
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", containerNumber: "MSKU1234565", packages: "12", grossWeight: "3400" })]);
+    // The container plan and Invoicing's cost lines follow it, as the person who corrected it.
+    expect(renames.renameContainersInTurn).toHaveBeenLastCalledWith(expect.anything(), { id: JOB, companyId: COMPANY }, new Map([["MSKU1234565", "MSKU1234560"]]), { userId: USER, role: user.role });
+    expect(renames.deliverContainerRenames).toHaveBeenCalledExactlyOnceWith(JOB);
     await save([box("MSKU1234565", { id: was.id, shipmentIds: [S] })], [was]);
     expect(houseRows()).toEqual([expect.objectContaining({ id: "c1", containerNumber: "MSKU1234565" })]);
     // Another container in its place is another container: it takes what stood on it, its cargo lines too (MJ31 fault 32).

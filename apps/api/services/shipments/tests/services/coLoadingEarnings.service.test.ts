@@ -504,7 +504,7 @@ describe("setting a container's box costs", () => {
     boxCosts.repo.save.mockRejectedValue(new boxCosts.BoxCostsChangedMeanwhile("Eva Malá"));
     await expect(service.saveBoxCosts(SAILING, 1, lines, shown, MANAGER)).rejects.toMatchObject({
       code: "failed_precondition",
-      message: "These costs were changed meanwhile by Eva Malá. Nothing was saved: close the dialog and open it again to see them.",
+      message: "These costs were changed meanwhile by Eva Malá. Nothing was saved: the dialog now shows what is stored, with your changes kept - check them and save again.",
     });
   });
 

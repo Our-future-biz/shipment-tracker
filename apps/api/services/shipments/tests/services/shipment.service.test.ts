@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // What the shipments service does about the sales quote a shipment names - on create, on a
 // changed Sales Number and on delete - run for real against stand-ins for its repositories, for
 // the other services and for the service that tells quotes about their shipments.
-vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [] } }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { withVessels: async () => [], list: async () => [], forgetTick: async () => undefined } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/clients", () => ({
@@ -60,12 +60,14 @@ vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAtt
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { create: vi.fn(), listByShipmentId: vi.fn() } }));
 vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepository: { upsert: vi.fn(), reopen: vi.fn() } }));
 vi.mock("../../repositories/shipmentTrackingEvent.repository", () => ({
-  shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn(), renumberContainers: vi.fn() },
+  shipmentTrackingEventRepository: { findSameDay: vi.fn(async () => null), add: vi.fn(), resolveOpen: vi.fn(), supersede: vi.fn(), settle: vi.fn(), latestPerShipment: vi.fn(async () => new Map()), factsOfKinds: vi.fn(), ofKinds: vi.fn(async () => []), renumberContainers: vi.fn() },
 }));
 vi.mock("../../repositories/masterJobHistory.repository", () => ({ masterJobHistoryRepository: { add: vi.fn() } }));
+vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: vi.fn(async () => []) } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { mczNumbersByIds: vi.fn(), carrierReleases: vi.fn(async () => new Map()), getByIdForCompany: vi.fn(), lockLive: vi.fn() } }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { forgetLeftBehind: vi.fn(), leftBehindOfEach: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/masterJobDocument.repository", () => ({ masterJobDocumentRepository: { withType: vi.fn(async () => new Set()) } }));
+vi.mock("../../services/masterJobRenames.service", () => ({ renameContainersInTurn: vi.fn(async () => false), deliverContainerRenames: vi.fn() }));
 // The push service reads an accepted agent booking's charges from it.
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: vi.fn() } }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: { peek: vi.fn() } }));
@@ -2085,8 +2087,8 @@ describe("softDelete", () => {
     expect(deliverShipmentEvents).not.toHaveBeenCalled();
   });
 
-  // Like the cancel (system-31 fault 59): a loaded consignment was left with no job to bill.
-  it("refuses while Trucking has a consignment of the job in work, and deletes when none is or Trucking can't be asked", async () => {
+  // Unlike the cancel, also one delivered and not billed yet: either would be left with no job to bill.
+  it("refuses while Trucking has a consignment of the job in work or not billed yet, and deletes when none is or Trucking can't be asked", async () => {
     const consignment = { ref: "TCZ2026000048", customerId: "c-alfa", customerName: "Alfa" };
     const asked = vi.mocked(trucking._internalTruckingJobConsignments);
     stored.set(SHIPMENT, row());
@@ -2095,8 +2097,13 @@ describe("softDelete", () => {
       code: "failed_precondition",
       message: "Cancel consignment TCZ2026000048 in Trucking first: it is still in work on this job",
     });
-    expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
     asked.mockResolvedValue({ consignments: [{ ...consignment, delivered: true }] });
+    await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: "Consignment TCZ2026000048 in Trucking is delivered and not billed yet: finish its POD check in Trucking so it is Ready to bill first",
+    });
+    expect(repository.softDeleteWithEvent).not.toHaveBeenCalled();
+    asked.mockResolvedValue({ consignments: [] });
     await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).resolves.toBeUndefined();
     asked.mockRejectedValue(new Error("down"));
     await expect(shipmentService.softDelete(SHIPMENT, COMPANY, USER)).resolves.toBeUndefined();
@@ -2330,7 +2337,7 @@ describe("shipmentsNamingQuotes", () => {
 
 describe("setMasterJobInTurn", () => {
   const audit = vi.mocked(shipmentAuditRepository.create);
-  const set = (from: string | null, to: { id: string; mczNumber: string } | null) => shipmentService.setMasterJobInTurn(TX as never, { id: SHIPMENT, companyId: COMPANY, masterJobId: from, jobNumber: "CZLCL00000001" }, to, USER);
+  const set = (from: string | null, to: { id: string; mczNumber: string } | null) => shipmentService.setMasterJobInTurn(TX as never, { id: SHIPMENT, companyId: COMPANY, masterJobId: from, jobNumber: "CZLCL00000001", tradeDirection: "Export", freightMode: "Sea Freight", department: "" }, to, USER);
 
   it("puts, moves and takes off, each with its line in the shipment's History (MJ30-0787, MJ30-1300)", async () => {
     vi.mocked(masterJobRepository.mczNumbersByIds).mockResolvedValue(new Map([["mj-1", "MCZ00000001"]]));

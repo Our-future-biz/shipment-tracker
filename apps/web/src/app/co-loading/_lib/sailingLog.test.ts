@@ -63,6 +63,13 @@ describe("taking a shipment off a sailing that has left", () => {
     expect(sailedToldWords({ sailed }, ["a", "c"])).toBe("CZLCL1, CZLCL3: the customers were already told that they sailed on this sailing. Tell them if they did not.");
     expect(sailedToldWords({ sailed }, ["b"])).toBeNull();
     expect(sailedToldWords(null, ["a"])).toBeNull();
+    expect(sailedToldWords({ sailed }, ["b"], true)).toBeNull();
+  });
+
+  it("says that the notices could not be read, rather than nothing as when nobody was told", () => {
+    expect(sailedToldWords(null, ["a"], true)).toBe("Whether the customer was already told that the cargo sailed could not be read: look at Customers to tell on the sailing first.");
+    expect(sailedToldWords(null, ["a", "b"], true)).toMatch(/^Whether the customers were already told/);
+    expect(sailedToldWords(null, [], true)).toBeNull();
   });
 });
 

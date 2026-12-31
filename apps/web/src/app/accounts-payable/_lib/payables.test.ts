@@ -44,6 +44,7 @@ import {
   type PayableInvoice,
 } from "./payables";
 import type { interfaces } from "@/lib/api/client";
+import { formatAmount } from "@/lib/money";
 
 const invoice = (over: Partial<PayableInvoice> = {}): PayableInvoice => ({
   id: "inv-1",
@@ -189,13 +190,23 @@ describe("tabs", () => {
   it("says Trucking's part under the To pay and Overdue tiles, never 'none overdue' beside an overdue haulier invoice (Council Outlay 16, F7)", () => {
     const counts = { all: 0, toPay: 0, overdue: 0, toApprove: 0, refused: 0, claimed: 0, paid: 0, expected: 0 };
     const late = haulier({ id: "h-2", daysOverdue: 9 });
-    const hints = (invoices: PayableHaulier[], over: Partial<typeof counts> = {}, overdue: { currency: string; amount: number }[] = [], status: "included" | "unavailable" = "included") => payableTileHints({ ...counts, ...over }, overdue, { status, invoices });
+    const hints = (invoices: PayableHaulier[], over: Partial<typeof counts> = {}, overdue: { currency: string; amount: number; estimated?: boolean }[] = [], status: "included" | "unavailable" = "included") => payableTileHints({ ...counts, ...over }, { toPay: overdue, overdue }, { status, invoices });
     expect(hints([haulier(), late])).toEqual({ toPay: "0 approved + 2 from Trucking · with VAT where known · Trucking's not in this sum", overdue: "1 from Trucking" });
     // One that may have been paid before payments were noted is not to pay, as in Trucking.
     expect(hints([haulier({ paymentTracked: false })]).toPay).toBe("0 approved · with VAT where known");
     expect(hints([])).toEqual({ toPay: "0 approved · with VAT where known", overdue: "none overdue" });
     expect(hints([late], { overdue: 1 }, [{ currency: "EUR", amount: 100 }]).overdue).toMatch(/EUR · 1 from Trucking$/);
     expect(hints([], {}, [], "unavailable").overdue).toBe("Trucking's not read");
+  });
+
+  it("says a sum with an estimate at the ČNB rate in it is one, never a figure to pay", () => {
+    const counts = { all: 1, toPay: 1, overdue: 1, toApprove: 0, refused: 0, claimed: 0, paid: 0, expected: 0 };
+    const sums = [{ currency: "CZK", amount: 26, estimated: true }, { currency: "EUR", amount: 5 }];
+    const hints = payableTileHints(counts, { toPay: sums, overdue: sums }, { status: "included", invoices: [] });
+    expect(hints).toEqual({
+      toPay: "1 approved · with VAT where known · partly an estimate at the ČNB rate",
+      overdue: `${formatAmount(26, "CZK")} (an estimate at the ČNB rate in it) · ${formatAmount(5, "EUR")}`,
+    });
   });
 
   it("says Trucking's part under Due this week, and counts in words with the right number", () => {

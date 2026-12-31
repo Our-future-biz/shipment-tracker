@@ -64,7 +64,7 @@ const buildColumns = (levelLabel: (code: string) => string): AppGridColumn<Inter
     text: (c) => c.description,
     render: (_, c) => <span className={c.notPriced ? "font-semibold text-red-600" : undefined}>{c.description}</span>,
   },
-  { key: "amount", title: "Amount CZK", text: (c) => formatMoney(c.amount, c.currency), sorter: (a, b) => a.amount - b.amount },
+  { key: "amount", title: "Amount CZK", text: (c) => formatMoney(c.amount, c.currency), money: (c) => ({ amount: c.amount, currency: c.currency }), sorter: (a, b) => a.amount - b.amount },
 ];
 
 interface InternalMonthDetailProps {

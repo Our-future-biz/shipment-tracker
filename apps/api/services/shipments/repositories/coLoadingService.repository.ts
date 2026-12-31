@@ -1,8 +1,9 @@
-import { and, asc, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
-import { db } from "../db/db";
+import { and, asc, count, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
+import { db, type Tx } from "../db/db";
 import { changesBetween, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
+import { coLoadingAgentBookingTable as agentBookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import { coLoadingChangeRepository } from "./coLoadingChange.repository";
 import {
@@ -13,6 +14,22 @@ import {
 
 /** A write no person is named for. */
 const NOBODY: ChangedBy = { id: null, name: "" };
+
+/** Sees how many bookings wait on the service's sailings and throws to refuse: nothing is written then. */
+type WaitingJudge = (waitingBookings: number) => void;
+
+/**
+ * How many agents' bookings wait on the service's live sailings - of this agent, when one is given. Read once the service
+ * is locked: a new booking holds the service too (coLoadingAgentBooking.repository create), so none comes in after it.
+ */
+async function bookingsWaiting(tx: Tx, serviceId: string, companyId: string, agentCustomerId?: string): Promise<number> {
+  const [row] = await tx
+    .select({ n: count() })
+    .from(agentBookings)
+    .innerJoin(sailings, and(eq(sailings.id, agentBookings.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+    .where(and(eq(agentBookings.companyId, companyId), eq(sailings.serviceId, serviceId), eq(agentBookings.status, "waiting"), isNull(agentBookings.deletedAt), agentCustomerId ? eq(agentBookings.agentCustomerId, agentCustomerId) : undefined));
+  return row?.n ?? 0;
+}
 
 // Co-Loading's services (lib/coLoadingService), always read within one company.
 class CoLoadingServiceRepository {
@@ -47,12 +64,14 @@ class CoLoadingServiceRepository {
   /**
    * Closes the service or reopens it, and keeps who did in its history: reopening clears who closed it from the row.
    * The service as it is now, null when not found. One that stands so already keeps who closed it first.
+   * `judge`: asked before it is closed.
    */
-  async setClosed(id: string, companyId: string, closed: boolean, by: ChangedBy): Promise<CoLoadingServiceRecord | null> {
+  async setClosed(id: string, companyId: string, closed: boolean, by: ChangedBy, judge?: WaitingJudge): Promise<CoLoadingServiceRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt));
       const [now] = await tx.select().from(services).where(live).for("update");
       if (!now || (now.closedAt !== null) === closed) return now ?? null;
+      if (closed && judge) judge(await bookingsWaiting(tx, id, companyId));
       const at = new Date();
       const [row] = await tx
         .update(services)
@@ -68,7 +87,7 @@ class CoLoadingServiceRepository {
    * Writes some of a service's fields; the service as it is now, null when not found (or `only` does not hold). The
    * row is locked first: when `differs` says it is no longer what the dialog showed, ChangedMeanwhile is thrown and
    * nothing is written, so of two saves at one moment the second sees the first. What `changed` names is kept in
-   * the service's history with the write, by whom.
+   * the service's history with the write, by whom. `check` reads what else the write rests on under the lock, and throws to refuse.
    */
   private async write(
     id: string,
@@ -77,13 +96,14 @@ class CoLoadingServiceRepository {
     differs: (now: CoLoadingServiceRecord) => boolean,
     by: ChangedBy,
     changed: (now: CoLoadingServiceRecord) => KeptChange[],
-    { byOf = () => "", only }: { byOf?: (now: CoLoadingServiceRecord) => string; only?: SQL } = {},
+    { byOf = () => "", only, check }: { byOf?: (now: CoLoadingServiceRecord) => string; only?: SQL; check?: (tx: Tx, now: CoLoadingServiceRecord) => Promise<void> } = {},
   ): Promise<CoLoadingServiceRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt));
       const [now] = await tx.select().from(services).where(live).for("update");
       if (!now) return null;
       if (differs(now)) throw new ChangedMeanwhile(byOf(now));
+      await check?.(tx, now);
       const [row] = await tx.update(services).set({ updatedAt: new Date(), ...set }).where(and(live, only)).returning();
       if (row) await coLoadingChangeRepository.record(tx, companyId, id, changed(now), by);
       return row ?? null;
@@ -115,10 +135,23 @@ class CoLoadingServiceRepository {
     return this.write(id, companyId, { transitDays, hubDays }, (now) => !!expected && transitDiffers(now, expected), by, (now) => changesBetween(now, { transitDays, hubDays }, { transitDays: "transit_days", hubDays: "hub_days" }));
   }
 
-  /** Sets the service's handling agent (null for none). `nameOf`: what each company is called now, for the history. */
-  async setHandlingAgent(id: string, companyId: string, handlingAgentId: string | null, nameOf: (customerId: string | null) => string, expected?: string | null, by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
-    return this.write(id, companyId, { handlingAgentId }, (now) => expected !== undefined && now.handlingAgentId !== expected, by, (now) =>
-      now.handlingAgentId === handlingAgentId ? [] : [{ kind: HANDLING_AGENT_KIND, oldValue: nameOf(now.handlingAgentId), newValue: nameOf(handlingAgentId) }],
+  /**
+   * Sets the service's handling agent (null for none). `nameOf`: what each company is called now, for the history.
+   * `judge`: asked when another agent takes over, with how many bookings of the one it had wait.
+   */
+  async setHandlingAgent(id: string, companyId: string, handlingAgentId: string | null, nameOf: (customerId: string | null) => string, expected?: string | null, by: ChangedBy = NOBODY, judge?: WaitingJudge): Promise<CoLoadingServiceRecord | null> {
+    return this.write(
+      id,
+      companyId,
+      { handlingAgentId },
+      (now) => expected !== undefined && now.handlingAgentId !== expected,
+      by,
+      (now) => (now.handlingAgentId === handlingAgentId ? [] : [{ kind: HANDLING_AGENT_KIND, oldValue: nameOf(now.handlingAgentId), newValue: nameOf(handlingAgentId) }]),
+      {
+        check: async (tx, now) => {
+          if (judge && now.handlingAgentId && now.handlingAgentId !== handlingAgentId) judge(await bookingsWaiting(tx, id, companyId, now.handlingAgentId));
+        },
+      },
     );
   }
 

@@ -92,6 +92,22 @@ it("saves a field of MBL Details to the master job it was typed in, not to the o
   expect(view).toMatch(/<MblDetailsTab key=\{mj\.id\} masterJob=\{mj\} onSave=\{\(data\) => updateMasterJob\.mutateAsync\(\{ id: mj\.id, data \}\)\} \/>/);
 });
 
+// The costs' drawer of offers and the ticks of the link picker went over to the master job Back opened, and were saved there.
+it("keys every tab of a master job by it, so what is typed in one never goes over to another", () => {
+  const view = readFileSync(join(__dirname, "MasterJobsView.tsx"), "utf8");
+  for (const tab of ["ContainerPlanCard", "MasterJobShipments", "MasterJobCostsTab", "MasterJobDocumentsTab", "MasterJobTrackingTab", "MasterJobHistoryTab", "MblDetailsTab"]) {
+    expect(view, tab).toMatch(new RegExp(`<${tab}\\s+key=\\{mj\\.id\\}`));
+  }
+});
+
+// A refusal read as "not certain", and a lost answer as "not added".
+it("tells a refused copy or adding of estimates from one whose answer was lost", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+  expect(read("CopyEstimates.tsx")).toMatch(/answerLost\(err\)\s*\? `It is not known whether [^`]*`\s*: `The estimated costs could not be copied/);
+  expect(read("NewMasterJobDialog.tsx")).toMatch(/answerLost\(err\)\s*\? `[^`]*it is not known whether the estimated costs [^`]*`\s*: `[^`]*the estimated costs could not be copied/);
+  expect(read("TariffEstimates.tsx")).toMatch(/answerLost\(err\)\s*\? `It is not known whether [^`]*`\s*: `The estimates could not be added/);
+});
+
 describe("Container Details", () => {
   const card = readFileSync(join(__dirname, "MasterJobContainers.tsx"), "utf8");
 

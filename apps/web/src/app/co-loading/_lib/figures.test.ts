@@ -48,7 +48,7 @@ describe("Co-Loading figures", () => {
 
 describe("a text that is no one number is said, never saved as a part of it", () => {
   it("tells it from a number typed the Czech or the English way, and from an emptied field", () => {
-    for (const text of ["2 x 450", "450,-", "1.250.000", "18-20", "80-85", "abc"]) expect(notOneNumber(text), text).toBe(`"${text}" is not one number`);
+    for (const text of ["2 x 450", "450,-", "1.250.000", "18-20", "80-85", "24000-26000", "abc"]) expect(notOneNumber(text), text).toBe(`"${text}" is not one number`);
     for (const text of ["", "  ", "85", "2 592,45", "2,592.45", "-3", "1,234,567", "12,5"]) expect(notOneNumber(text), text).toBeNull();
     expect(notOneNumber("x".repeat(80))).toBe(`"${"x".repeat(30)}…" is not one number`);
   });

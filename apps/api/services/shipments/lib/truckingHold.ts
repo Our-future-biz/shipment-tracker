@@ -2,14 +2,15 @@
 // ordered on a cancelled job, or stay with the old customer's price on a job of another one (mock-test
 // run of system-28, TRC-2676 / TRC-2678). So Shipments refuses a cancel while Trucking still has a
 // consignment of the job in work (not cancelled, not delivered), and a new customer while one is not
-// billed yet (delivered but not Ready to bill counts too). Deleting the job is held as its cancel is. Pure.
+// billed yet (delivered but not Ready to bill counts too). Deleting the job is refused while either is there:
+// a cancelled job still bills what was delivered, a deleted one has nothing left to bill it to. Pure.
 
 /** A consignment of the job Trucking has not finished with: in work, or delivered and not billed yet. */
 export interface HeldConsignment {
   ref: string;
   customerId: string;
   customerName: string;
-  /** Delivered, not Ready to bill yet: it no longer holds a cancel, still holds a new customer (absent = in work). */
+  /** Delivered, not Ready to bill yet: it no longer holds a cancel, still holds a new customer and a delete (absent = in work). */
   delivered?: boolean;
 }
 
@@ -17,6 +18,18 @@ export interface HeldConsignment {
 export const TRUCKING_HOLD_UNCHECKED = "whether Trucking still has consignments on the job could not be checked; the write goes through";
 
 const refsOf = (list: readonly HeldConsignment[]) => list.map((c) => c.ref).join(", ");
+
+/** Why the job may not be deleted, or null when it may: what is in work is cancelled first, what was delivered is billed first. */
+export function truckingDeleteRefusal(held: readonly HeldConsignment[]): string | null {
+  const delivered = held.filter((c) => c.delivered);
+  const cancelFirst = truckingHoldRefusal({ cancelling: true, customerChanging: false, newCustomerId: null }, held);
+  if (!delivered.length) return cancelFirst;
+  const billFirst =
+    delivered.length === 1
+      ? `Consignment ${delivered[0]!.ref} in Trucking is delivered and not billed yet: finish its POD check in Trucking so it is Ready to bill first`
+      : `Consignments ${refsOf(delivered)} in Trucking are delivered and not billed yet: finish their POD checks in Trucking so they are Ready to bill first`;
+  return cancelFirst ? `${cancelFirst}. ${billFirst}` : billFirst;
+}
 
 /** Why the write may not cancel the job or change its customer, or null when it may. */
 export function truckingHoldRefusal(

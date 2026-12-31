@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 
 import { db } from "../../db/db";
 import { ChangedMeanwhile } from "../../lib/coLoadingMeanwhile";
+import { coLoadingAgentBookingRepository as bookings } from "../../repositories/coLoadingAgentBooking.repository";
 import { coLoadingChangeRepository } from "../../repositories/coLoadingChange.repository";
 import { coLoadingServiceRepository as repo } from "../../repositories/coLoadingService.repository";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
@@ -130,5 +131,59 @@ describe("a service's handling agent", () => {
     expect(await repo.setHandlingAgent(s.id, randomUUID(), null, nameOf)).toBeNull();
     await expect(repo.setHandlingAgent(s.id, companyId, randomUUID(), nameOf, null)).rejects.toBeInstanceOf(ChangedMeanwhile);
     expect((await repo.get(s.id, companyId))?.handlingAgentId).toBe(agent);
+  });
+});
+
+// A booking of the agent that waits takes room in the box and is answered by our people: it holds the service open and its agent.
+describe("a service with bookings of its handling agent waiting", () => {
+  const BY = { id: randomUUID(), name: "Jana Nová" };
+  const fields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+  const none = (waiting: number) => {
+    if (waiting > 0) throw new Error(`${waiting} waiting`);
+  };
+  const setUp = async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const service = await newService(companyId, { handlingAgentId: agent });
+    const [sailing] = await db.insert(sailings).values({ companyId, serviceId: service.id, vessel: "WEEK 2", pol: "A", pod: "B", hub: "C", containerType: "40' HC", stage: "open" }).returning();
+    const book = (agentCustomerId = agent) =>
+      bookings.create({ sailingId: sailing!.id, agentCustomerId, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_sailing, _waiting, now) => {
+        if (!now || now.closedAt || now.handlingAgentId !== agentCustomerId) throw new Error("not the agent's");
+      });
+    return { companyId, agent, service, sailing: sailing!, book };
+  };
+  const nameOf = () => "";
+
+  it("is neither closed nor given another agent until they are answered", async () => {
+    const { companyId, agent, service, book } = await setUp();
+    const made = await book();
+    if (typeof made === "string" || "earlier" in made) throw new Error("not booked");
+    const other = randomUUID();
+    await expect(repo.setHandlingAgent(service.id, companyId, other, nameOf, agent, BY, none)).rejects.toThrow("1 waiting");
+    await expect(repo.setHandlingAgent(service.id, companyId, null, nameOf, agent, BY, none)).rejects.toThrow("1 waiting");
+    await expect(repo.setClosed(service.id, companyId, true, BY, none)).rejects.toThrow("1 waiting");
+    expect(await repo.get(service.id, companyId)).toMatchObject({ handlingAgentId: agent, closedAt: null });
+    expect(await coLoadingChangeRepository.list(companyId, service.id)).toEqual([]);
+    // The same agent saved again changes nothing, so nothing is asked.
+    expect(await repo.setHandlingAgent(service.id, companyId, agent, nameOf, agent, BY, none)).toMatchObject({ handlingAgentId: agent });
+    await bookings.refuse(made, made.updatedAt.toISOString(), "Full", "", BY);
+    expect(await repo.setHandlingAgent(service.id, companyId, other, nameOf, agent, BY, none)).toMatchObject({ handlingAgentId: other });
+    expect((await repo.setClosed(service.id, companyId, true, BY, none))?.closedAt).toBeInstanceOf(Date);
+  });
+
+  it("does not count those of a removed sailing or of another service", async () => {
+    const { companyId, agent, service, sailing, book } = await setUp();
+    await book();
+    await db.update(sailings).set({ serviceId: randomUUID() }).where(eq(sailings.id, sailing.id));
+    expect(await repo.setHandlingAgent(service.id, companyId, null, nameOf, agent, BY, none)).toMatchObject({ handlingAgentId: null });
+    await db.update(sailings).set({ serviceId: service.id, deletedAt: new Date() }).where(eq(sailings.id, sailing.id));
+    expect((await repo.setClosed(service.id, companyId, true, BY, none))?.closedAt).toBeInstanceOf(Date);
+  });
+
+  it("lets either the booking or the change of agent through at one moment, never both", async () => {
+    for (const write of ["agent", "close"] as const) {
+      const { companyId, agent, service, book } = await setUp();
+      const results = await Promise.allSettled([book(), write === "agent" ? repo.setHandlingAgent(service.id, companyId, randomUUID(), nameOf, agent, BY, none) : repo.setClosed(service.id, companyId, true, BY, none)]);
+      expect(results.map((r) => r.status).sort(), write).toEqual(["fulfilled", "rejected"]);
+    }
   });
 });

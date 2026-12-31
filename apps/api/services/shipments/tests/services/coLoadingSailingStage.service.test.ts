@@ -77,11 +77,11 @@ const sailing = (more = {}) => ({
   ...more,
 });
 
-/** The stand-in's turn under the lock: the judge sees `now` with `unmarked` counted shipments not marked; what it returns is recorded. */
-const underLock = (now: ReturnType<typeof sailing>, unmarked = 0) => {
+/** The stand-in's turn under the lock: the judge sees `now` with `unmarked` counted shipments not marked and `waiting` bookings of the agent; what it returns is recorded. */
+const underLock = (now: ReturnType<typeof sailing>, unmarked = 0, waiting = 0) => {
   const seen: { change: { newNote: string } | null; marks: { departureOnLeaving?: string } | null } = { change: null, marks: null };
-  repo.setStageRecorded.mockImplementation(async (_id: string, _c: string, stage: string, _by: unknown, judge: (s: string, n: number, row: object) => { newNote: string } | null, marks: { departureOnLeaving?: string }) => {
-    seen.change = judge(now.stage, unmarked, now);
+  repo.setStageRecorded.mockImplementation(async (_id: string, _c: string, stage: string, _by: unknown, judge: (s: string, n: number, row: object, waiting: number) => { newNote: string } | null, marks: { departureOnLeaving?: string }) => {
+    seen.change = judge(now.stage, unmarked, now, waiting);
     seen.marks = marks;
     return { ...now, stage };
   });
@@ -117,6 +117,18 @@ describe("a stage change (Test Council S1-Q2, S1-12, S2-08)", () => {
   it("refuses the confirmation when more shipments are unmarked than the dialog showed", async () => {
     underLock(sailing(), 3);
     await expect(service.setStage(SAILING, "departed", USER, { markLoaded: true, unmarkedSeen: 2, departureDate: "2026-11-25" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("not 2 as the dialog showed") });
+  });
+
+  it("does not leave while bookings of its handling agent wait, whatever is confirmed: they could only be refused after it", async () => {
+    const leave = () => service.setStage(SAILING, "departed", MANAGER, { markLoaded: true, unmarkedSeen: 0, departureDate: "2026-11-25" });
+    const seen = underLock(sailing(), 0, 2);
+    await expect(leave()).rejects.toMatchObject({ code: "failed_precondition", message: "This sailing has 2 bookings of its handling agent waiting: accept or refuse them first." });
+    expect(seen.change).toBeNull();
+    // Closing it for cargo is no leaving: they are still answered after it.
+    underLock(sailing({ stage: "open" }), 0, 2);
+    expect((await service.setStage(SAILING, "closed", USER)).stage).toBe("closed");
+    underLock(sailing());
+    expect((await leave()).stage).toBe("departed");
   });
 
   it("refuses the day it left and the clearing of the ATD when the stage is already the one asked for: nothing follows a change that was not made", async () => {

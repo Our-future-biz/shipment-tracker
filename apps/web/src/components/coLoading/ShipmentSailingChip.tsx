@@ -95,7 +95,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const [picked, setPicked] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  // What it counts in the box it is on: that is what a move brings to the other one.
+  // What it counts in the box it is on: that is what a move brings to the other one (ownCargo while that box is not read).
   const { box: boxNow } = useSailingUtilization(dialog === "move" ? (place?.on?.id ?? "") : "");
   const { box: boxThere, isError: boxThereFailed } = useSailingUtilization(dialog === "move" || dialog === "put" ? (picked ?? "") : "");
   useEffect(() => {
@@ -126,7 +126,8 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   // Putting it on a sailing closed for cargo asks why (Council Outlay 14, C3).
   const moveTo = dialog === "move" ? choices.find((c) => c.id === picked) : undefined;
   // Put in a box it would overfill: warned with the figures, as Link shipments does.
-  const putWarning = dialog === "put" ? putFillWords(boxThere, boxThereFailed, choices.find((c) => c.id === picked), movedCargo([{ counted: shipment.status !== CANCELLED_STATUS, ...boxCargoOf(shipment) }])) : null;
+  const ownCargo = [{ counted: shipment.status !== CANCELLED_STATUS, ...boxCargoOf(shipment) }];
+  const putWarning = dialog === "put" ? putFillWords(boxThere, boxThereFailed, choices.find((c) => c.id === picked), movedCargo(ownCargo)) : null;
   const pickedNeedsReason = choices.some((c) => c.id === picked && linkNeedsReason(c));
 
   const confirm = async () => {
@@ -141,8 +142,9 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         for (const note of result.notes) message.warning(note);
       } else {
         if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
-        await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
+        const { notes } = await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
         message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}`);
+        for (const note of notes ?? []) message.warning(note);
       }
       setDialog(null);
     } catch (err) {
@@ -243,7 +245,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
               ))}
             </div>
           )}
-          <MoveFillNote {...moveFillWords(boxThere, moveTo, movedCargo((boxNow?.rows ?? []).filter((r) => r.shipmentId === shipment.id)))} />
+          <MoveFillNote {...moveFillWords(boxThere, boxThereFailed, moveTo, movedCargo(boxNow ? boxNow.rows.filter((r) => r.shipmentId === shipment.id) : ownCargo))} />
           <MoveFillNote warning={putWarning} after={null} />
           {(dialog === "move" || (dialog === "put" && pickedNeedsReason)) && choices.length > 0 && (
             <label className="flex flex-col gap-1.5">

@@ -30,9 +30,9 @@ const buildColumns = (view: MarginView): AppGridColumn<MarginRow>[] => [
     render: (_, r) => <span className="font-medium text-slate-900">{r.label}</span>,
   },
   { key: "consignments", title: "Consignments", align: "right", text: (r) => String(r.consignments), sorter: (a, b) => a.consignments - b.consignments },
-  { key: "sell", title: "Sell", align: "right", text: (r) => formatMoney(r.sellCzk, "CZK"), sorter: (a, b) => a.sellCzk - b.sellCzk, render: (_, r) => money(r.sellCzk) },
-  { key: "buy", title: "Buy", align: "right", text: (r) => formatMoney(r.buyCzk, "CZK"), sorter: (a, b) => a.buyCzk - b.buyCzk, render: (_, r) => money(r.buyCzk) },
-  { key: "margin", title: "Margin", align: "right", text: (r) => marginText(r.marginCzk), sorter: (a, b) => a.marginCzk - b.marginCzk, render: (_, r) => <MarginCell value={r.marginCzk} /> },
+  { key: "sell", title: "Sell", align: "right", text: (r) => formatMoney(r.sellCzk, "CZK"), money: (r) => ({ amount: r.sellCzk, currency: "CZK" }), sorter: (a, b) => a.sellCzk - b.sellCzk, render: (_, r) => money(r.sellCzk) },
+  { key: "buy", title: "Buy", align: "right", text: (r) => formatMoney(r.buyCzk, "CZK"), money: (r) => ({ amount: r.buyCzk, currency: "CZK" }), sorter: (a, b) => a.buyCzk - b.buyCzk, render: (_, r) => money(r.buyCzk) },
+  { key: "margin", title: "Margin", align: "right", text: (r) => marginText(r.marginCzk), money: (r) => ({ amount: r.marginCzk, currency: "CZK" }), sorter: (a, b) => a.marginCzk - b.marginCzk, render: (_, r) => <MarginCell value={r.marginCzk} /> },
   {
     key: "marginPercent",
     title: "Margin %",

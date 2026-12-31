@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, isNull } from "drizzle-orm";
 
 // Shipments answers with the master jobs a test sets up; a job's rates are 25 CZK for a euro, today's 24.
-const fake = vi.hoisted(() => ({ masters: new Map<string, { shipmentId: string; jobNumber: string; freightTon: number; cancelled?: boolean }[]>() }));
+const fake = vi.hoisted(() => ({ masters: new Map<string, { shipmentId: string; jobNumber: string; freightTon: number; cancelled?: boolean; containers?: { containerNumber: string; freightTon: number }[] }[]>() }));
 vi.mock("~encore/clients", () => {
   const job = (id: string) => ({ id, mczNumber: `MCZ-${id.slice(0, 4)}`, tradeDirection: "Import", estimatedDeparture: null, actualDeparture: null, estimatedArrival: null, actualArrival: "2026-11-20", houses: fake.masters.get(id)! });
   return {
@@ -189,7 +189,81 @@ describe("a cost charged on to the customers (M5)", () => {
     }
     await expect(masterJobCostService.remove(companyId, masterJobId, l.id, randomUUID(), {}, "user")).rejects.toMatchObject({ code: "permission_denied" });
     await change({ description: "Demurrage of 5 days" }, "user");
+    // The amount changed, and split another way: both shipments still carry it.
+    await change({ realAmount: "45.00", splitMethod: "shipment" }, "user");
+    // Another container, none of its amount left, or a weightless shipment split by W/M: some of them carry it no more.
+    const both = fake.masters.get(masterJobId)!;
+    fake.masters.set(masterJobId, [{ ...both[0]!, containers: [{ containerNumber: "MSKU1234565", freightTon: 2 }] }, { ...both[1]!, freightTon: 0 }]);
+    for (const input of [{ containerNumber: "MSKU1234565" }, { realAmount: "0", estAmount: "0" }, { splitMethod: "wm" }]) {
+      await expect(change(input, "user"), JSON.stringify(input)).rejects.toMatchObject({ code: "permission_denied" });
+    }
+    await change({ splitMethod: "wm" }, "manager");
     await change({ chargeOn: false }, "manager");
+  });
+
+  it("can't be taken off the one shipment not billed by an amount the billed one carries whole", async () => {
+    const { companyId, masterJobId, houses } = setUp();
+    const l = await add(companyId, masterJobId, { category: "seal_fee", estAmount: null, realAmount: "450.00", chargeOn: true });
+    const change = (input: object, role: string) => masterJobCostService.update(companyId, masterJobId, l.id, input, randomUUID(), role);
+    const selling = async () => (await masterJobCostRepository.soldAtCost(db, companyId, masterJobId)).map((r) => r.shipmentId).sort();
+    await masterJobCostService.process(companyId, masterJobId);
+    await bill(companyId, houses[0]!.shipmentId);
+    await expect(change({ realAmount: "300.00" }, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    await masterJobCostService.process(companyId, masterJobId);
+    expect(await selling()).toEqual(houses.map((h) => h.shipmentId).sort());
+    await change({ realAmount: "300.00" }, "manager");
+    await masterJobCostService.process(companyId, masterJobId);
+    expect(await selling()).toEqual([houses[0]!.shipmentId]);
+  });
+
+  it("of a container no shipment is in stops the split only once a shipment has a part of it", async () => {
+    const { companyId, masterJobId } = setUp();
+    await add(companyId, masterJobId, { realAmount: "300.00" });
+    await add(companyId, masterJobId, { category: "container_demurrage", realAmount: "30.00", chargeOn: true, containerNumber: "MSKU1234566" });
+    await masterJobCostService.process(companyId, masterJobId);
+    const rows = await db.select().from(c).where(and(eq(c.companyId, companyId), isNull(c.deletedAt)));
+    expect(rows.map((r) => [r.category, r.realAmount]).sort()).toEqual([["ocean_freight", "100.00"], ["ocean_freight", "200.00"]]);
+  });
+
+  it("stays with its shipments and on their billing when its container's number is corrected", async () => {
+    const [wrong, right] = ["MSKU1234566", "MSKU1234565"];
+    const { companyId, masterJobId, houses } = setUp();
+    const inBox = (containerNumber: string) => fake.masters.set(masterJobId, houses.map((h) => ({ ...h, containers: [{ containerNumber, freightTon: h.freightTon }] })));
+    inBox(wrong);
+    const l = await add(companyId, masterJobId, { category: "container_demurrage", realAmount: "30.00", chargeOn: true, containerNumber: wrong });
+    await masterJobCostService.process(companyId, masterJobId);
+    const rows = async () => ({
+      shares: (await db.select().from(c).where(and(eq(c.companyId, companyId), isNull(c.deletedAt)))).map((r) => [r.id, r.realAmount]).sort(),
+      selling: (await db.select().from(s).where(and(eq(s.companyId, companyId), isNull(s.deletedAt)))).map((r) => [r.id, r.amount]).sort(),
+    });
+    const before = await rows();
+    expect([before.shares.length, before.selling.length]).toEqual([2, 2]);
+    inBox(right);
+    // The new number has not reached the costs yet: nothing is taken off for it.
+    await expect(masterJobCostService.process(companyId, masterJobId)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(wrong) });
+    expect(await rows()).toEqual(before);
+    await masterJobCostService.renameContainers(companyId, masterJobId, "change-1", new Date().toISOString(), [{ from: wrong, to: "msku 123456-5" }]);
+    expect((await masterJobCostRepository.get(l.id, companyId, masterJobId))!.containerNumber).toBe(right);
+    await masterJobCostService.process(companyId, masterJobId);
+    expect(await rows()).toEqual(before);
+  });
+
+  it("is written once: the split processed again with nothing changed writes nothing", async () => {
+    const { companyId, masterJobId } = setUp();
+    const l = await add(companyId, masterJobId, { category: "seal_fee", realAmount: "30.00", chargeOn: true });
+    const wrote = vi.spyOn(masterJobCostRepository, "replaceSplitRows");
+    const process = async () => {
+      await masterJobCostService.process(companyId, masterJobId);
+      return wrote.mock.results.at(-1)!.value as Promise<boolean>;
+    };
+    try {
+      expect(await process()).toBe(true);
+      expect(await process()).toBe(false);
+      await db.update(m).set({ realAmount: "60.00" }).where(eq(m.id, l.id));
+      expect(await process()).toBe(true);
+    } finally {
+      wrote.mockRestore();
+    }
   });
 
   it("has a selling line at cost on each shipment, and none once it is no longer charged on", async () => {

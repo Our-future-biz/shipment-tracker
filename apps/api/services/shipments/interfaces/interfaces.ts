@@ -525,6 +525,12 @@ export interface MasterJobContainerPlan {
   refusal: string;
 }
 
+/** The plan after a container got its number. */
+export interface MasterJobContainerNumberGiven extends MasterJobContainerPlan {
+  /** What was not written, as the container was there already with another value: "Seal Number: OWN, not S9" */
+  notWritten: string[];
+}
+
 /** What the papers for the carrier are made from (Council Outlay 17, E2). */
 export interface MasterJobCarrierPapers {
   masterJob: {
@@ -4164,8 +4170,10 @@ export interface BoxCostChange {
    * "invoices_in": a manager's "All invoices are in" of a box cost ticked (the cost and its invoices in the new note) or
    * taken back (in the old note) (Review 2 money M2).
    * "costs_checked": a manager checked the box costs for the departure date in the new note, and left them as they are.
+   * "agent_booking": a handling agent's booking, the whole sentence in the new note. "load_state": shipments marked in the
+   * box, how many in the new amount and the mark in the new note.
    */
-  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked";
+  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state";
   oldAmount: number | null;
   oldCurrency: string;
   oldNote: string;

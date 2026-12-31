@@ -9,6 +9,7 @@ import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
+import { bookingsWaitRefusal } from "../lib/coLoadingSailing";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
 import { coLoadingChangeRepository } from "../repositories/coLoadingChange.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
@@ -50,6 +51,12 @@ const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => 
     if (err instanceof ChangedMeanwhile) throw APIError.failedPrecondition(changedMeanwhileWords(what, err.by));
     throw err;
   }
+};
+
+/** Refuses while agents' bookings wait on the service's sailings: judged under the service's lock (repo). */
+const requireNoneWaiting = (waiting: number): void => {
+  const refusal = bookingsWaitRefusal("This service", waiting);
+  if (refusal) throw APIError.failedPrecondition(refusal);
 };
 
 type KeptRow = Pick<CoLoadingChangeRecord, "id" | "kind" | "oldValue" | "newValue" | "changedAt" | "changedByName">;
@@ -175,7 +182,8 @@ class CoLoadingServiceService {
   /**
    * Names the service's handling agent, a company with the Handling agent role in the Customer Database, or takes it
    * off (null). Not while the service is closed. `expected`: the one the dialog showed. A company that loses the role
-   * stays the agent of the services that name it already, until another is named.
+   * stays the agent of the services that name it already, until another is named. Not while bookings of the one it had
+   * wait: that agent would no longer see them, nor could withdraw them.
    */
   async setHandlingAgent(id: string, handlingAgentId: string | null, companyId: string, expected?: string | null, userId?: string): Promise<CoLoadingServiceItem> {
     if (handlingAgentId !== null && !isUuid(handlingAgentId)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
@@ -185,7 +193,7 @@ class CoLoadingServiceService {
     if (wanted !== null && wanted !== service.handlingAgentId && !(await this.isHandlingAgent(wanted))) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     if (wanted !== null && !names.has(wanted)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const nameOf = (customerId: string | null) => (customerId === null ? "" : (names.get(customerId) ?? "a company no longer in the Customer Database"));
-    const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId)));
+    const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId), requireNoneWaiting));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }
@@ -215,12 +223,12 @@ class CoLoadingServiceService {
     }
   }
 
-  /** Closes the service: its tile is hidden from users, nothing new goes in until it is reopened. */
+  /** Closes the service: its tile is hidden from users, nothing new goes in until it is reopened. Not while agents' bookings wait: none is accepted on a closed service. */
   async close(id: string, actor: { userID: string; companyID: string }): Promise<CoLoadingServiceItem> {
     const row = await this.row(id, actor.companyID);
     // Closing a closed one again keeps who closed it first and when.
     if (row.closedAt) return toItem(row);
-    const closed = await repo.setClosed(id, actor.companyID, true, await whoIs(actor.userID));
+    const closed = await repo.setClosed(id, actor.companyID, true, await whoIs(actor.userID), requireNoneWaiting);
     if (!closed) throw APIError.notFound("Service not found");
     return toItem(closed);
   }

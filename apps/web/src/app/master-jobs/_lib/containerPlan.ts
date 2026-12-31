@@ -48,6 +48,10 @@ export function withNumbers(rows: readonly PlanRow[], now: readonly Planned[]): 
   return rows.map((r) => ({ ...r, containerNumber: numbers.get(r.id ?? "") ?? r.containerNumber }));
 }
 
+/** What is said when a container has its number and was in Container Details already with values of its own (`notWritten`). */
+export const keptOwnWords = (number: string, notWritten: readonly string[]): string =>
+  `${number} was in Container Details already and keeps what it has there. ${notWritten.join(". ")}. Correct it there if it is wrong.`;
+
 /** What keeps a row from being saved; "" for nothing. */
 export function planRowProblem({ tare, vgm }: Pick<PlanRow, "tare" | "vgm">): string {
   const [empty, full] = [kgOf(tare), kgOf(vgm)];

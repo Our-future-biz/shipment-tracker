@@ -38,6 +38,11 @@ describe("the job page (user council O24, x2, M23, O25, c4)", () => {
     expect(source("tabs/CustomsTab.tsx")).toMatch(/documents\.length === 0 && documentsLoading\s*\?\s*"Loading documents…"/);
   });
 
+  // Shown as Missing, it asked for a second booking confirmation beside the one on the master job.
+  it("does not call the booking confirmation missing while the master job's papers are not read", () => {
+    expect(source("tabs/DocumentsTab.tsx")).toMatch(/<RequiredMilestones [^\n]*loading=\{!listRead \|\| masterPapers\.isLoading \|\| masterPapers\.isLoadingError\}/);
+  });
+
   // The server refuses a save made from older lines only when it is told which lines those were (SH30-5566).
   it("sends each save of a Cargo Details table with the lines it was made from", () => {
     const cargo = source("tabs/CargoDetailsTab.tsx");

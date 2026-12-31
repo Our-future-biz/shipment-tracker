@@ -5,6 +5,7 @@ import { Button } from "antd";
 import { SearchSelect } from "@/components/SearchSelect";
 import { useCopyMasterJobCosts, useMasterJobs, type MasterJobItem } from "@/hooks/useMasterJobs";
 import { apiErrorMessage } from "@/lib/api";
+import { answerLost } from "@/lib/masterJobLink";
 import { useMessages } from "@/lib/toast";
 import { HINT } from "@/styles/ui";
 import { copyFromGroups } from "../_lib/copyFrom";
@@ -23,7 +24,11 @@ export function CopyEstimates({ masterJob }: { masterJob: MasterJobItem }) {
       if (lines.length > 0) message.success(`Estimated costs copied from ${name}`);
       else message.info(`${name} has no estimated costs to copy`);
     } catch (err) {
-      message.error(`It is not certain that the estimated costs were copied: ${apiErrorMessage(err)}`);
+      message.error(
+        answerLost(err)
+          ? `It is not known whether the estimated costs were copied: ${apiErrorMessage(err)}. Check the costs here before you copy again`
+          : `The estimated costs could not be copied: ${apiErrorMessage(err)}`,
+      );
     }
   };
   return (

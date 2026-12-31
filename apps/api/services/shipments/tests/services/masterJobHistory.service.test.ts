@@ -48,9 +48,10 @@ describe("a master job's history", () => {
     expect(history.page.mock.calls.map((c) => c[4])).toEqual([["cost", "split"], []]);
   });
 
-  it("names who made each change: a user, one who left, the app itself", async () => {
+  it("names who made each change: a user, one deactivated since too, one who can't be found, the app itself", async () => {
     history.page.mockResolvedValue([row("a"), row("b", { userId: "gone" }), row("c", { userId: null })]);
     expect((await masterJobHistoryService.page(JOB, actor("user"))).entries.map((e) => e.userName)).toEqual(["Jan Novák", "former user", "The app"]);
+    expect(userLookup).toHaveBeenCalledWith({ ids: [JAN, "gone"], orSuperadmin: true, withDeactivated: true });
     // The names could not be read: the history comes all the same.
     userLookup.mockRejectedValue(new Error("down"));
     expect((await masterJobHistoryService.page(JOB, actor("user"))).entries.map((e) => e.userName)).toEqual(["", "", "The app"]);

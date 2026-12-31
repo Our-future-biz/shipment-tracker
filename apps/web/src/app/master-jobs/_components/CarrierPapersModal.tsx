@@ -13,7 +13,7 @@ import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { downloadCarrierPaperPdf } from "../_lib/carrierPaperPdf";
-import { VGM_METHODS, manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, usualVgm, vgmListOf, type CarrierPapers, type TypedForSi, type TypedForVgm } from "../_lib/carrierPapers";
+import { VGM_METHODS, manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, usualVgm, vgmKey, vgmListOf, type CarrierPapers, type TypedForSi, type TypedForVgm } from "../_lib/carrierPapers";
 
 type Kind = "si" | "vgm" | "manifest";
 const KINDS: { key: Kind; label: string }[] = [
@@ -123,13 +123,16 @@ function Papers({ papers, onClose }: { papers: CarrierPapers; onClose: () => voi
                 <Select aria-label="Method" className="w-full" allowClear value={vgm.method || undefined} onChange={(method?: string) => setVgm({ ...vgm, method: method ?? "" })} options={VGM_METHODS.map((value) => ({ value }))} />
               </div>
             </div>
-            {papers.containers.map((c, i) => (
-              <label key={i} className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className="w-[150px] font-medium text-slate-900">{c.containerNumber || `Container ${i + 1}`}</span>
-                <Input className="!w-[140px]" inputMode="decimal" suffix="kg" maxLength={20} aria-label={`VGM of ${c.containerNumber || `container ${i + 1}`}`} value={vgm.kg[i] ?? String(usualVgm(c) ?? "")} onChange={(e) => setVgm({ ...vgm, kg: { ...vgm.kg, [i]: e.target.value } })} />
-                <span className={HINT}>{vgmSource(c, vgm.kg[i])}</span>
-              </label>
-            ))}
+            {papers.containers.map((c, i) => {
+              const key = vgmKey(c, i);
+              return (
+                <label key={key} className="flex flex-wrap items-center gap-2 text-[13px]">
+                  <span className="w-[150px] font-medium text-slate-900">{c.containerNumber || `Container ${i + 1}`}</span>
+                  <Input className="!w-[140px]" inputMode="decimal" suffix="kg" maxLength={20} aria-label={`VGM of ${c.containerNumber || `container ${i + 1}`}`} value={vgm.kg[key] ?? String(usualVgm(c) ?? "")} onChange={(e) => setVgm({ ...vgm, kg: { ...vgm.kg, [key]: e.target.value } })} />
+                  <span className={HINT}>{vgmSource(c, vgm.kg[key])}</span>
+                </label>
+              );
+            })}
             {!papers.warehouseRead && <Alert type="warning" showIcon message="The Warehouse could not be asked for the VGMs it sent." />}
           </>
         )}

@@ -5,7 +5,7 @@ import { Button, Checkbox, Dropdown, Input, Radio, Tooltip } from "antd";
 import { CheckOutlined, DownOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { Pill } from "@/components/Pill";
-import { useSailingDeparture, useSailingScreening, useSailingStage, useSailingUtilization, type SailingStageInput } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsToDecide, useSailingDeparture, useSailingScreening, useSailingStage, useSailingUtilization, type SailingStageInput } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
@@ -28,6 +28,7 @@ import {
   type OffSailingAnswer,
   type OffSailingGiven,
 } from "../_lib/loadState";
+import { waitingBookingsWords } from "../_lib/attention";
 import { atdDoneWords, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
 
 const HINTS: Record<SailingStage, string> = {
@@ -61,6 +62,7 @@ type Asked = { stage: SailingStage; kind: "leave" | "back" | "reason" };
 //   house (S1-04). Only the houses the person agreed to are taken off the Master Job, and whether a
 //   house on it but on no sailing sailed in this box is asked (Review R1-M2). A shipment's status is
 //   not changed here: its own page offers it.
+// - It does not leave while bookings of its handling agent wait: nobody could accept them any more.
 // - With a screening match aboard, closing for cargo and leaving are a manager's, with the reason (S2-Q2).
 export function SailingStageControl({ sailing, readOnly, isManager }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null }; readOnly: boolean; isManager: boolean }) {
   const stage = stageOf(sailing);
@@ -73,6 +75,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const { screening } = useSailingScreening(sailing.id);
   const screeningHits = knownScreeningHits(screening);
   const context = { unmarked: unmarkedCount(rows), isManager, screeningHits };
+  const { bookings: waiting } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState<string | null>(null);
   // On leaving: the day it left, and what goes with it.
@@ -236,6 +239,11 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                 The customers of the shipments marked <b>Loaded</b> are the ones to tell that their cargo sailed. Was anything left behind? Then choose <b>Not yet</b>, mark it <b>Short-shipped</b> on Linked shipments and set the stage again.
               </p>
               {marks.now && <p className="m-0 text-slate-500">{marks.now}</p>}
+              {waiting.length > 0 && (
+                <p className="m-0 text-red-600" role="alert">
+                  {waitingBookingsWords(waiting.length)} on Box utilization before the sailing leaves.
+                </p>
+              )}
               <div className="flex flex-col gap-1.5 border-t border-slate-100 pt-2">
                 <label className="flex flex-wrap items-center gap-2">
                   <span>The day it left</span>

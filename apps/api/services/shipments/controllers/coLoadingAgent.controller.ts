@@ -45,6 +45,8 @@ export interface AgentBookingCreateRequest extends BookingFieldsRequest {
   kind: string & MaxLen<20>;
   /** One of our shipments that names the agent (coLoadingAgentShipments); null for cargo we do not have yet. */
   shipmentId: (string & MaxLen<36>) | null;
+  /** Made by the form when it opens, the same on a second send: one form books once. A page from before it sends none. */
+  requestId?: string & MaxLen<36>;
 }
 
 export interface AgentBookingChangeRequest extends BookingFieldsRequest {
@@ -53,17 +55,18 @@ export interface AgentBookingChangeRequest extends BookingFieldsRequest {
   expected: string & MaxLen<40>;
 }
 
+/** `more`: only the newest are listed, older ones are left out. */
 export const coLoadingAgentShipments = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/agent/sailings/:id/shipments" },
-  async ({ id }: { id: string }): Promise<{ data: AgentShipmentToBook[] }> => {
-    return { data: await coLoadingAgentService.shipmentsToBook(id, getAuthData()!) };
+  async ({ id }: { id: string }): Promise<{ data: AgentShipmentToBook[]; more: boolean }> => {
+    return coLoadingAgentService.shipmentsToBook(id, getAuthData()!);
   },
 );
 
 export const coLoadingAgentBook = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/bookings" },
-  async ({ id, kind, shipmentId, ...input }: AgentBookingCreateRequest): Promise<{ id: string }> => {
-    return coLoadingAgentService.book(id, kind, shipmentId, input, getAuthData()!);
+  async ({ id, kind, shipmentId, requestId, ...input }: AgentBookingCreateRequest): Promise<{ id: string }> => {
+    return coLoadingAgentService.book(id, kind, shipmentId, input, getAuthData()!, requestId);
   },
 );
 

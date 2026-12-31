@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Spin } from "antd";
+import { Button, Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
 import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
@@ -74,7 +74,7 @@ export function CoLoadingSailingPage() {
   // The browser tab: the sailing first, then its service, as several services sail in one week.
   useTabTitle(sailing ? [sailingTitle(sailing), service?.name].filter(Boolean).join(" · ") : undefined, "Co-Loading");
   // How full the box is stands in the header on every tab.
-  const { box } = useSailingUtilization(sailing?.id ?? "");
+  const { box, isError: boxFailed, refetch: refetchBox } = useSailingUtilization(sailing?.id ?? "");
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -106,7 +106,7 @@ export function CoLoadingSailingPage() {
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
   // its customers not told and its short-shipped cargo (Owl Council 2, S2, L6). Managers also hear of a box with no costs close to departure.
   const flags =
-    sailing && box
+    sailing && (box || boxFailed)
       ? sailingPageAttention(sailing, box, screeningForMarks(screening, screeningFailed), businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
       : [];
   const openTab = (key: string) => {
@@ -217,6 +217,14 @@ export function CoLoadingSailingPage() {
                 <span className={LABEL_TEXT}>Needs a look</span>
                 <AttentionChips flags={flags} />
               </div>
+            )}
+            {!box && boxFailed && (
+              <p role="alert" className="m-0 mt-2.5 text-[13px] text-amber-700">
+                The box could not be read: how full it is, and whether cancelled or dangerous cargo is in it, is not known.{" "}
+                <Button size="small" onClick={() => void refetchBox()}>
+                  Try again
+                </Button>
+              </p>
             )}
 
             {/* Tabs, in the master job header's look */}

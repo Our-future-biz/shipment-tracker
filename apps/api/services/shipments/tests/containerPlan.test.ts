@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlannedContainer } from "../interfaces/interfaces";
-import { planChanges, planProblem, samePlan } from "../lib/containerPlan";
+import { fillFromPlan, planChanges, planProblem, samePlan } from "../lib/containerPlan";
 
 const A = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a13";
 const row = (over: Partial<PlannedContainer> = {}): PlannedContainer => ({ id: A, containerNumber: "", type: "40' HC", shipmentIds: [], emptyPickup: null, loadingDay: null, gateIn: null, tareKg: null, vgmKg: null, ...over });
@@ -52,5 +52,30 @@ describe("planChanges", () => {
       { field: "containerPlan", subject: "no. 3", oldValue: null, newValue: "no type" },
       { field: "containerPlan", subject: "MSKU1234565", oldValue: "40' HC", newValue: null },
     ]);
+  });
+});
+
+describe("fillFromPlan", () => {
+  const JOBS = new Map([["a", "CZFCL00000001"], ["b", "CZFCL00000002"]]);
+  const there = { containerNumber: "MSKU1234565", sealNumber: "", type: "", shipmentIds: [] as string[] };
+  const typed = { sealNumber: " S9 ", type: "40' HC", shipmentIds: ["a"] };
+
+  it("fills what is blank on the container that is there already", () => {
+    expect(fillFromPlan(there, typed, JOBS)).toEqual({ line: { ...there, sealNumber: "S9", type: "40' HC", shipmentIds: ["a"] }, notWritten: [] });
+  });
+
+  it("keeps what the container has of its own, and says what was not written", () => {
+    const own = { ...there, sealNumber: "OWN", type: "20' DC", shipmentIds: ["b"] };
+    expect(fillFromPlan(own, typed, JOBS)).toEqual({
+      line: null,
+      notWritten: ["Seal Number: OWN, not S9", "Type: 20' DC, not 40' HC", "Shipments: CZFCL00000002, not CZFCL00000001"],
+    });
+    // One filled, the other kept.
+    expect(fillFromPlan({ ...own, type: "" }, typed, JOBS)).toMatchObject({ line: { sealNumber: "OWN", type: "40' HC" }, notWritten: [expect.stringContaining("Seal"), expect.stringContaining("Shipments")] });
+  });
+
+  it("has nothing to say when the same is there, or nothing was typed", () => {
+    expect(fillFromPlan({ ...there, sealNumber: "s9", type: "20' DC", shipmentIds: ["b", "a"] }, { ...typed, type: "20' GP" }, JOBS)).toEqual({ line: null, notWritten: [] });
+    expect(fillFromPlan({ ...there, sealNumber: "OWN", type: "20' DC", shipmentIds: ["b"] }, { sealNumber: "", type: "", shipmentIds: [] }, JOBS)).toEqual({ line: null, notWritten: [] });
   });
 });

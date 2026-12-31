@@ -11,7 +11,8 @@ vi.mock("@/lib/files", async (original) => ({ ...(await original<object>()), fil
 
 import { APIError, ErrCode } from "@/lib/api";
 import { fileOrFind } from "@/lib/fileOnce";
-import { answerLost, createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "./lostAnswer";
+import { answerLost } from "@/lib/masterJobLink";
+import { createOrSay, fileOnce, showsWrite, WriteUnclearError, writeOrReadAgain } from "./lostAnswer";
 
 const lost = new TypeError("Failed to fetch");
 const refused = new APIError(400, { code: ErrCode.InvalidArgument, message: "ETA is not a date" });

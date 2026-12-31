@@ -48,9 +48,10 @@ export const seenOf = (rows: readonly interfaces.SailingNoticeRow[], ticked: rea
 
 /**
  * What taking these shipments off a sailing that has left warns of: the ones whose customer is recorded as told that the
- * cargo sailed (Customers to tell). Null when none was, or while the notices are not read. A warning only.
+ * cargo sailed (Customers to tell). Null when none was, or while the notices are being read; not read (`failed`), that is said. A warning only.
  */
-export function sailedToldWords(notices: Pick<interfaces.SailingCustomerNotices, "sailed"> | null, shipmentIds: readonly string[]): string | null {
+export function sailedToldWords(notices: Pick<interfaces.SailingCustomerNotices, "sailed"> | null, shipmentIds: readonly string[], failed = false): string | null {
+  if (!notices && failed && shipmentIds.length > 0) return `Whether the ${shipmentIds.length === 1 ? "customer was" : "customers were"} already told that the cargo sailed could not be read: look at Customers to tell on the sailing first.`;
   const told = (notices?.sailed ?? []).filter((r) => r.told !== null && shipmentIds.includes(r.shipmentId));
   if (told.length === 0) return null;
   const one = told.length === 1;

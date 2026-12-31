@@ -73,6 +73,12 @@ describe("setting a sailing's stage", () => {
     expect(stageMoveRefusal("departed", "departed", { ...user, unmarked: 9 })).toBeNull();
   });
 
+  it("does not leave while bookings of its handling agent wait, and asks nothing of them otherwise", () => {
+    expect(stageMoveRefusal("closed", "departed", { ...user, isManager: true, markLoaded: true, waitingBookings: 1 })).toEqual({ refused: "This sailing has 1 booking of its handling agent waiting: accept or refuse it first." });
+    expect(stageMoveRefusal("open", "closed", { ...user, waitingBookings: 1 })).toBeNull();
+    expect(stageMoveRefusal("departed", "arrived", { ...user, waitingBookings: 1 })).toBeNull();
+  });
+
   it("goes back from a stage after it has left only for a manager or an admin", () => {
     expect(stageMoveRefusal("departed", "closed", user)).toEqual({ denied: "This sailing is set to Departed: only managers and admins set it back." });
     expect(stageMoveRefusal("devanned", "arrived", user)).toEqual({ denied: "This sailing is set to Devanned: only managers and admins set it back." });

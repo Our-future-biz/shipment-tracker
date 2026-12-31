@@ -2,6 +2,7 @@
 // out (useCustomerListMoney). What is not known is never a 0: it says why, sorts last and is written "not known".
 import type { CustomerItem } from "@/hooks/useCustomers";
 import type { CustomerListMoney } from "@/hooks/useCustomerShipmentFinancials";
+import type { CsvMoney } from "@/lib/csv";
 import { fmtMoney, marginPct } from "./customerMoney";
 
 export type RowMoney =
@@ -36,7 +37,9 @@ export function rowMoney(item: CustomerListMoney | undefined, { isLoading, isErr
 /** The margin in percent; null when the money is not known, or without revenue: nothing to take a percentage of. */
 export const rowMargin = (m: RowMoney | undefined): number | null => (m?.state === "known" && m.revenue ? marginPct(m.revenue, m.profit) : null);
 
-/** The text the filters match and the CSV holds. */
+/** The amount the CSV holds; null while it is not known. */
+export const moneyAmount = (m: RowMoney | undefined, pick: "revenue" | "profit"): CsvMoney | null => (m?.state === "known" ? { amount: m[pick], currency: m.currency } : null);
+/** The text the filters match, and the CSV holds for one not known. */
 export const moneyText = (m: RowMoney | undefined, pick: "revenue" | "profit"): string => (m?.state === "known" ? fmtMoney(m[pick], m.currency) : NOT_KNOWN);
 export const marginText = (m: RowMoney | undefined): string => (m?.state === "known" ? String(rowMargin(m) ?? "") : NOT_KNOWN);
 

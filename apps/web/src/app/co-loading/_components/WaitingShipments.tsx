@@ -11,7 +11,7 @@ import { businessToday, formatDate } from "@/lib/date";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { boxCargoOf, cutoffWarning, fillWords, overfillWarning, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
+import { boxCargoOf, cutoffWarning, fillWords, putFillWords, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
 import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sailingTitle, stageBehind, stageOf } from "../_lib/sailings";
 
 // "Not on a sailing yet" on a service's page (Council Outlay 14, A5): the service's shipments that
@@ -45,7 +45,7 @@ export function WaitingShipments({
   const [reason, setReason] = useState("");
   // The soonest sailing is the one offered, a late one only when there is no other, until another is picked; one that left the list is forgotten.
   const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
-  const { box } = useSailingUtilization(target?.id ?? "");
+  const { box, isError: boxFailed } = useSailingUtilization(target?.id ?? "");
   // A shipment linked meanwhile leaves the list: its tick goes with it.
   useEffect(() => {
     setTicked((prev) => (prev.every((id) => waiting.some((s) => s.id === id)) ? prev : prev.filter((id) => waiting.some((s) => s.id === id))));
@@ -67,7 +67,7 @@ export function WaitingShipments({
     },
     { shipments: 0, weightKg: 0, volumeCbm: 0 },
   );
-  const overfill = box && target && box.containerType === target.containerType ? overfillWarning(box, added) : null;
+  const overfill = picked.length > 0 ? putFillWords(box, boxFailed, target ?? undefined, added) : null;
   const pastCutoff = target ? cutoffWarning(target.cutoffDate, today, formatDate(target.cutoffDate)) : null;
   const allTicked = waiting.length > 0 && ticked.length === waiting.length;
   const late = target !== null && linkNeedsReason(target);
@@ -75,9 +75,10 @@ export function WaitingShipments({
   const put = async () => {
     if (!target || picked.length === 0) return;
     try {
-      await link.mutateAsync({ sailingId: target.id, shipmentIds: picked.map((s) => s.id), reason: late ? reason.trim() : undefined });
+      const { notes } = await link.mutateAsync({ sailingId: target.id, shipmentIds: picked.map((s) => s.id), reason: late ? reason.trim() : undefined });
       setReason("");
       message.success(`${picked.length === 1 ? picked[0]!.jobNumber : `${picked.length} shipments`} put on ${sailingTitle(target)}`);
+      for (const note of notes ?? []) message.warning(note);
       setTicked([]);
     } catch (err) {
       message.error(apiErrorMessage(err));

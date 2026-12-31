@@ -11,19 +11,19 @@ Related: [Service Architecture](service_architecture_patterns.md), [Code Standar
 | Encore primitive | Import | In this app |
 |---|---|---|
 | Service | `new Service("…")` from `encore.dev/service` | 15 services, one `encore.service.ts` each in `apps/api/services/<name>/` |
-| API endpoint | `api(...)`, `api.raw(...)` from `encore.dev/api` | about 970 endpoints in about 430 controller files |
+| API endpoint | `api(...)`, `api.raw(...)` from `encore.dev/api` | one endpoint or a few per controller file, in each service's `controllers/` |
 | Auth handler + gateway | `authHandler`, `Gateway` | `apps/api/lib/auth.handler.ts` |
 | SQL database | `new SQLDatabase("…")` from `encore.dev/storage/sqldb` | 13 (extraction and bell have none), used through Drizzle |
-| Pub/Sub | `Topic`, `Subscription` from `encore.dev/pubsub` | 6 topics, 18 subscriptions |
-| Cron | `CronJob` from `encore.dev/cron` | 17 jobs |
+| Pub/Sub | `Topic`, `Subscription` from `encore.dev/pubsub` | each service's `topics.ts` and `subscriptions/` |
+| Cron | `CronJob` from `encore.dev/cron` | each service's `crons/` (in `customers` and `quotes` the `_cron…` controllers) |
 | Object storage | `Bucket` from `encore.dev/storage/objects` | 8 buckets in `storage/` folders |
-
-The numbers above were counted in December 2026. The exact, current lists are generated from the code in [Backend Inventory](inventory.md) (`pnpm inventory`).
 | Secrets | `secret("…")` from `encore.dev/config` | `JWT_SECRET`, `ANTHROPIC_API_KEY` |
 | Logging | `log` from `encore.dev/log` | everywhere |
 | Request validation | `MinLen`, `MaxLen`, `Min`, `Max`, `MatchesRegexp` from `encore.dev/validate` | on request interfaces |
 | Service clients | `~encore/clients` | every call between services |
 | Auth data | `getAuthData()` from `~encore/auth` | controllers (and `requireRole`) |
+
+The exact, current lists and their counts are generated from the code in [Backend Inventory](inventory.md) (`pnpm inventory`).
 
 `~encore/clients` and `~encore/auth` are generated into `apps/api/encore.gen/`, which is gitignored. Tests resolve `~encore` to that folder through the alias in `apps/api/vitest.config.ts`.
 
@@ -75,7 +75,7 @@ The call is typed from the target endpoint's request and response, and goes over
 ## Pub/Sub and cron
 
 - A `Topic` is published with `await topic.publish(event)`, and a `Subscription` handler is called for each event, at least once. Subscriptions are named `<subscriber>-<topic>`, for example `"fx-shipment-deleted"`.
-- A `CronJob` calls an endpoint on a schedule (`every: "1m"` or `schedule: "<cron>"`, in UTC). **Cron jobs do not fire under `encore run`.** So the services start local timers that do the same work (`startShipmentEventTimer`, `startShipmentPushTimer`, `startAbsenceCoverTimer`, `startQuoteEventTimer`, `startCustomerEventTimer`, `startOutboxTimer`, `startFxScheduler`, `startFollowupTimer`, `startCustomsFollowTimer`, `startStorageSettledTimer`, `startLocalTariffCheck`). Most of them stay off under Vitest. Six jobs have no timer and run only in the cloud (listed in [Service Architecture](service_architecture_patterns.md#scheduled-jobs)); locally a manager runs the hourly `shipments-quote-links-reconcile` with `POST /shipment-quote-links/sync`.
+- A `CronJob` calls an endpoint on a schedule (`every: "1m"` or `schedule: "<cron>"`, in UTC). **Cron jobs do not fire under `encore run`.** So the services start local timers that do the same work (`startShipmentEventTimer`, `startShipmentPushTimer`, `startContainerRenameTimer`, `startAbsenceCoverTimer`, `startQuoteEventTimer`, `startCustomerEventTimer`, `startOutboxTimer`, `startFxScheduler`, `startFollowupTimer`, `startCustomsFollowTimer`, `startStorageSettledTimer`, `startLocalTariffCheck`). Most of them stay off under Vitest. Some jobs have no timer and run only in the cloud (listed in [Service Architecture](service_architecture_patterns.md#scheduled-jobs)); locally a manager runs the hourly `shipments-quote-links-reconcile` with `POST /shipment-quote-links/sync`.
 
 ---
 

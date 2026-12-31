@@ -1,16 +1,19 @@
-import { and, asc, count, eq, inArray, isNotNull, isNull, like, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull, like, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { CHARGE_CODES } from "../../../lib/chargeCodes";
 import { db } from "../db/db";
 import { invoiceCostTable, type InvoiceCostRecord, type NewInvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable } from "../schemas/invoiceSellingCost.schema";
 import { masterJobCostTable as t, type MasterJobCostRecord, type NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
+import { masterJobContainerRenameTable } from "../schemas/masterJobContainerRename.schema";
 import { supplierInvoiceTable as si } from "../schemas/supplierInvoice.schema";
 import type { MasterJobOwedRow } from "../lib/supplierCosts";
 import {
   masterJobIdOfRef,
-  masterJobRef, masterJobRefPrefix,
+  masterJobRefPrefix,
   notBilled,
   planSoldAtCost,
+  soldAtCostInSync,
   soldAtCostRows,
   splitRowColumns,
   splitRowUnchanged,
@@ -18,6 +21,7 @@ import {
   SPLIT_SORT_BASE,
   waivedShares,
   type CarriedShare,
+  type CurrentSoldAtCostRow,
   type SoldAtCostPlan,
   type SoldAtCostRow,
   type SplitFacts,
@@ -31,8 +35,10 @@ import type { AfterSellingSetWrite } from "./sellingCost.repository";
 
 export type { SplitRowValues };
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Reader = typeof db | Tx;
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Reader = typeof db | Tx;
+
+const CODES = CHARGE_CODES.map((c) => c.code);
 
 const lineOf = (id: string, companyId: string, masterJobId: string) =>
   and(eq(t.id, id), eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt));
@@ -158,8 +164,8 @@ async function waivedOf(reader: Reader, companyId: string, masterJobId: string) 
 }
 
 class MasterJobCostRepository {
-  async list(companyId: string, masterJobId: string): Promise<MasterJobCostRecord[]> {
-    return db
+  async list(companyId: string, masterJobId: string, reader: Reader = db): Promise<MasterJobCostRecord[]> {
+    return reader
       .select()
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)))
@@ -298,6 +304,12 @@ class MasterJobCostRepository {
     return row ?? null;
   }
 
+  /** The line as it is now, held until its write ends (after the write's other locks: billingCurrencyLock.repository). */
+  async getHeld(tx: Tx, id: string, companyId: string, masterJobId: string): Promise<MasterJobCostRecord | null> {
+    const [row] = await tx.select().from(t).where(lineOf(id, companyId, masterJobId)).limit(1).for("update");
+    return row ?? null;
+  }
+
   /**
    * `asRead`: the columns the write was judged on - a line whose one of them changed since is not written (null).
    * `before` runs first in the write's transaction: rolled back with a line not written, committed with one written.
@@ -312,7 +324,9 @@ class MasterJobCostRepository {
   ): Promise<MasterJobCostRecord | null> {
     return lineWrite(async (tx) => {
       await before?.(tx);
-      const [row] = await tx.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(id, companyId, masterJobId), ...stillAs(asRead))).returning();
+      const { containerNumber } = values;
+      const containerSetAt = containerNumber === undefined ? {} : { containerSetAt: sql`case when ${t.containerNumber} is distinct from ${containerNumber} then clock_timestamp() else ${t.containerSetAt} end` };
+      const [row] = await tx.update(t).set({ ...values, ...containerSetAt, updatedAt: new Date() }).where(and(lineOf(id, companyId, masterJobId), ...stillAs(asRead))).returning();
       return row;
     });
   }
@@ -327,7 +341,7 @@ class MasterJobCostRepository {
     companyId: string,
     masterJobId: string,
     invoiceNumber: string,
-    plan: (lines: MasterJobCostRecord[]) => Promise<{ line: MasterJobCostRecord | null; values: Partial<NewMasterJobCostRecord>; before: BeforeLineWrite }>,
+    plan: (lines: MasterJobCostRecord[], tx: Tx) => Promise<{ line: MasterJobCostRecord | null; values: Partial<NewMasterJobCostRecord>; before: BeforeLineWrite }>,
   ): Promise<MasterJobCostRecord | null> {
     return lineWrite(async (tx) => {
       await tx.execute(lockMasterJobCosts(masterJobId));
@@ -337,17 +351,48 @@ class MasterJobCostRepository {
         .from(t)
         .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), isNull(t.deletedAt)))
         .orderBy(asc(t.sortOrder), asc(t.createdAt));
-      const { line, values, before } = await plan(lines);
+      const { line, values, before } = await plan(lines, tx);
       await before(tx);
       if (line) {
-        const { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId } = line;
-        const asRead = { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId };
+        // How it is split too: `plan` judged by it who may be left out.
+        const { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId, inSplit, splitMethod, containerNumber } = line;
+        const asRead = { category, realAmount, realQty, realCurrency, invoiceNumber: number, supplierInvoiceId, inSplit, splitMethod, containerNumber };
         const [row] = await tx.update(t).set({ ...values, updatedAt: new Date() }).where(and(lineOf(line.id, companyId, masterJobId), ...stillAs(asRead))).returning();
         return row;
       }
       const sortOrder = lines.reduce((last, l) => Math.max(last, l.sortOrder), -1) + 1;
       const [row] = await tx.insert(t).values({ ...values, sortOrder, companyId, masterJobId }).returning();
       return row;
+    });
+  }
+
+  /**
+   * Corrects the container numbers the live lines name, all at once: each line goes by the number it had before any of
+   * them. Written once for a `changeId`. A line that named its container after `correctedAt` stays: it is of the container
+   * that has the number now. Answers the lines it changed, before and after.
+   */
+  async renameContainers(companyId: string, masterJobId: string, changeId: string, correctedAt: Date, newNumbers: ReadonlyMap<string, string>): Promise<{ before: MasterJobCostRecord; after: MasterJobCostRecord }[]> {
+    return db.transaction(async (tx) => {
+      await tx.execute(lockMasterJobCosts(masterJobId));
+      await supplierInvoicesLock(tx, companyId);
+      const [first] = await tx.insert(masterJobContainerRenameTable).values({ companyId, changeId, masterJobId }).onConflictDoNothing().returning();
+      if (!first || newNumbers.size === 0) return [];
+      const lines = await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.companyId, companyId), eq(t.masterJobId, masterJobId), inArray(t.containerNumber, [...newNumbers.keys()]), lte(sql`coalesce(${t.containerSetAt}, ${t.createdAt})`, correctedAt.toISOString()), isNull(t.deletedAt)))
+        .orderBy(asc(t.sortOrder), asc(t.createdAt))
+        .for("update");
+      const changed: { before: MasterJobCostRecord; after: MasterJobCostRecord }[] = [];
+      for (const before of lines) {
+        const [after] = await tx
+          .update(t)
+          .set({ containerNumber: newNumbers.get(before.containerNumber)!, updatedAt: new Date() })
+          .where(lineOf(before.id, companyId, masterJobId))
+          .returning();
+        changed.push({ before, after: after! });
+      }
+      return changed;
     });
   }
 
@@ -361,14 +406,14 @@ class MasterJobCostRepository {
    * that carry a share, and every share a billed one carries - one that left keeps what it carried
    * (dropSplitRowsOutside), one still on it keeps it too. Once its invoice is credited it is billed no more.
    */
-  async billedStanding(companyId: string, masterJobId: string, houseIds: string[]): Promise<{ carried: CarriedShare[]; billed: Set<string> }> {
+  async billedStanding(companyId: string, masterJobId: string, houseIds: string[], reader: Reader = db): Promise<{ carried: CarriedShare[]; billed: Set<string> }> {
     const c = invoiceCostTable;
-    const rows = await db
+    const rows = await reader
       .select({ shipmentId: c.shipmentId, ref: c.sourceMasterJobRef, est: c.estAmount, estCurrency: c.estCurrency, real: c.realAmount, realCurrency: c.realCurrency })
       .from(c)
       .where(liveSplitRows(companyId, masterJobId))
       .orderBy(asc(c.shipmentId), asc(c.sortOrder));
-    const billed = await invoiceRepository.billedShipmentIds([...houseIds, ...rows.map((r) => r.shipmentId)], companyId);
+    const billed = await invoiceRepository.billedShipmentIds([...houseIds, ...rows.map((r) => r.shipmentId)], companyId, reader);
     const prefix = masterJobRefPrefix(masterJobId);
     return { billed, carried: rows.filter((r) => billed.has(r.shipmentId)).map(({ ref, ...r }) => ({ ...r, lineId: ref!.slice(prefix.length) })) };
   }
@@ -459,21 +504,23 @@ class MasterJobCostRepository {
     );
   }
 
-  /** Whether the line is on the customers' billing: a selling row of it on one of the shipments, or on one of `among`. */
-  async isChargedOn(companyId: string, masterJobId: string, lineId: string, among?: readonly string[]): Promise<boolean> {
-    if (among && !among.length) return false;
-    const s = invoiceSellingCostTable;
-    const [row] = await db
-      .select({ id: s.id })
-      .from(s)
-      .where(and(eq(s.companyId, companyId), eq(s.sourceMasterJobRef, masterJobRef(masterJobId, lineId)), isNull(s.deletedAt), among ? inArray(s.shipmentId, [...among]) : undefined))
-      .limit(1);
-    return !!row;
+  /** The live selling rows the master job's split keeps on the shipments. */
+  async soldAtCost(reader: Reader, companyId: string, masterJobId: string): Promise<CurrentSoldAtCostRow[]> {
+    return currentSoldAtCost(reader, companyId, masterJobId);
+  }
+
+  /** The lines the shipments carry a part of, buying or selling, by their refs. */
+  async carriedRefs(reader: Reader, companyId: string, masterJobId: string): Promise<{ shipmentId: string; ref: string }[]> {
+    const c = invoiceCostTable;
+    const buying = await reader.select({ shipmentId: c.shipmentId, ref: c.sourceMasterJobRef }).from(c).where(liveSplitRows(companyId, masterJobId));
+    const selling = await currentSoldAtCost(reader, companyId, masterJobId);
+    return [...buying.map((r) => ({ shipmentId: r.shipmentId, ref: r.ref! })), ...selling.map((r) => ({ shipmentId: r.shipmentId, ref: r.sourceMasterJobRef! }))];
   }
 
   /**
    * Every live share of the company's shipments beside each real cost of the shipment's own for the same charge (not
-   * Trucking's rows: the split leaves out what Trucking keeps). Which of them may be one cost is lib/countedTwice's to say.
+   * Trucking's rows: the split leaves out what Trucking keeps). A category written before the catalogue ("rail freight") may
+   * be the other's code, so it is brought too. Which of them may be one cost is lib/countedTwice's to say.
    */
   async sharesBesideOwnCosts(companyId: string): Promise<{ share: InvoiceCostRecord; own: InvoiceCostRecord }[]> {
     const share = alias(invoiceCostTable, "share");
@@ -486,7 +533,7 @@ class MasterJobCostRepository {
         and(
           eq(own.companyId, companyId),
           eq(own.shipmentId, share.shipmentId),
-          eq(own.category, share.category),
+          or(eq(own.category, share.category), notInArray(own.category, CODES), notInArray(share.category, CODES)),
           isNull(own.deletedAt),
           isNull(own.sourceMasterJobRef),
           isNull(own.sourceTruckingRef),
@@ -551,13 +598,13 @@ class MasterJobCostRepository {
 
   /**
    * Writes the selling rows the shares call for, under the shipments' locks the split holds (lockShipments).
-   * Rows on an issued invoice stay, and a billed shipment's rows all do.
+   * Rows on an issued invoice stay, and a billed shipment's rows all do. Answers whether it wrote any.
    */
-  private async writeSoldAtCost(tx: Tx, companyId: string, masterJobId: string, rows: SplitRowValues[], billed: ReadonlySet<string>): Promise<void> {
+  private async writeSoldAtCost(tx: Tx, companyId: string, masterJobId: string, rows: SplitRowValues[], billed: ReadonlySet<string>): Promise<boolean> {
     const wanted = notBilled(soldAtCostRows(rows), billed);
     // Read under the shipments' locks, so an approval answered meanwhile is kept, not overwritten.
     const current = notBilled(await currentSoldAtCost(tx, companyId, masterJobId), billed);
-    if (!wanted.length && !current.length) return;
+    if (!wanted.length && !current.length) return false;
     const invoiced = await invoicedAmong(tx, companyId, new Set(current.map((r) => r.shipmentId)));
     const { idOf, copied } = await buyingSharesOf(tx, companyId, masterJobId);
     const plan: SoldAtCostPlan = planSoldAtCost(current, wanted, invoiced, new Set([...copied, ...waivedShares(await waivedOf(tx, companyId, masterJobId), wanted)]));
@@ -587,6 +634,7 @@ class MasterJobCostRepository {
       await tx.update(s).set({ ...others, ...(keepAmount ? {} : { amount, amountOverrideCost: null }), updatedAt: now }).where(live([id]));
     }
     if (plan.add.length) await tx.insert(s).values(plan.add.map((row) => ({ ...columns(row), companyId, shipmentId: row.shipmentId })));
+    return !soldAtCostInSync(plan);
   }
 
   /**
@@ -598,15 +646,17 @@ class MasterJobCostRepository {
    * two writes can't interleave, the one that writes last has read the lines as they are then, and no
    * invoice is issued or credited between what the rows were worked out on and the write.
    * A billed shipment (lib/billedLock) is left as it is, buying and selling: splitState names it.
-   * `after` runs in the same transaction (the shares of a paid invoice's line are paid too).
+   * `after` runs in the same transaction (the shares of a paid invoice's line are paid too). `rows` reads with that
+   * transaction: a second connection asked for while the locks are held could wait for those that wait for them.
+   * Answers whether a shipment's costs changed by it.
    */
   async replaceSplitRows(
     companyId: string,
     masterJobId: string,
-    prepare: () => Promise<{ shipmentIds: string[]; rows: () => Promise<SplitRowValues[]> }>,
+    prepare: () => Promise<{ shipmentIds: string[]; rows: (tx: Tx) => Promise<SplitRowValues[]> }>,
     after?: (tx: Tx) => Promise<void>,
-  ): Promise<void> {
-    await db.transaction(async (tx) => {
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
       await tx.execute(lockMasterJobCosts(masterJobId));
       const { shipmentIds, rows: compute } = await prepare();
       const c = invoiceCostTable;
@@ -614,7 +664,7 @@ class MasterJobCostRepository {
       const carrying = await tx.selectDistinct({ shipmentId: c.shipmentId }).from(c).where(liveSplitRows(companyId, masterJobId));
       const selling = await currentSoldAtCost(tx, companyId, masterJobId);
       await lockShipments(tx, companyId, [...shipmentIds, ...[...carrying, ...selling].map((r) => r.shipmentId)]);
-      const computed = await compute();
+      const computed = await compute(tx);
       const now = new Date();
       const carried = await tx.select().from(c).where(liveSplitRows(companyId, masterJobId));
       const sold = await currentSoldAtCost(tx, companyId, masterJobId);
@@ -629,6 +679,7 @@ class MasterJobCostRepository {
         else byKey.set(key, row);
       }
       const fresh: NewInvoiceCostRecord[] = [];
+      let updated = false;
       for (const row of rows) {
         const values = splitRowColumns(row);
         const key = `${row.shipmentId} ${row.sourceMasterJobRef}`;
@@ -640,13 +691,15 @@ class MasterJobCostRepository {
         byKey.delete(key);
         if (!splitRowUnchanged(current, row)) {
           await tx.update(c).set({ ...values, updatedAt: now }).where(and(eq(c.id, current.id), eq(c.companyId, companyId)));
+          updated = true;
         }
       }
       gone.push(...[...byKey.values()].map((r) => r.id));
       if (gone.length) await tx.update(c).set({ deletedAt: now, updatedAt: now }).where(and(inArray(c.id, gone), eq(c.companyId, companyId)));
       if (fresh.length) await tx.insert(c).values(fresh);
-      await this.writeSoldAtCost(tx, companyId, masterJobId, rows, billed);
+      const soldChanged = await this.writeSoldAtCost(tx, companyId, masterJobId, rows, billed);
       await after?.(tx);
+      return updated || gone.length > 0 || fresh.length > 0 || soldChanged;
     });
   }
 }

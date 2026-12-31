@@ -45,6 +45,9 @@ const lackedBy = (what: string, jobNumbers: readonly string[]): string[] => {
   return jobs.length > 0 ? [`${what}: ${jobs.join(", ")}`] : [];
 };
 
+/** What a typed weight is kept by: the container's number, so that a list read again never puts it beside another one; its place while it has none. */
+export const vgmKey = (c: Pick<interfaces.MasterJobPaperContainer, "containerNumber">, i: number): string => c.containerNumber.trim() || `#${i}`;
+
 const containerName = (c: Pick<interfaces.MasterJobPaperContainer, "containerNumber">, i: number) => c.containerNumber.trim() || `container ${i + 1}`;
 
 function voyageMissing({ vessel, voyage, freightMode }: CarrierPapers["masterJob"]): string[] {
@@ -180,8 +183,8 @@ export function shippingInstructionOf(papers: CarrierPapers, typed: TypedForSi, 
 export const VGM_METHODS = ["Method 1 (weighed)", "Method 2 (calculated)"];
 
 export interface TypedForVgm {
-  /** As typed, by the container's place in the list; left out, the warehouse's own VGM stands. */
-  kg: Readonly<Record<number, string>>;
+  /** As typed, by the container (`vgmKey`); left out, the warehouse's own VGM stands. */
+  kg: Readonly<Record<string, string>>;
   method: string;
   /** The person who answers for the weights to the carrier. */
   person: string;
@@ -200,7 +203,7 @@ export const usualVgm = (c: Pick<interfaces.MasterJobPaperContainer, "vgm" | "pl
 export function vgmListOf(papers: CarrierPapers, typed: TypedForVgm, madeOn: string, formatDay: FormatDay): MadePaper {
   const { masterJob: mj, containers } = papers;
   const cargo = manifestOf(papers, madeOn, formatDay);
-  const weights = containers.map((c, i) => (typed.kg[i] === undefined ? usualVgm(c) : typedKg(typed.kg[i])));
+  const weights = containers.map((c, i) => (typed.kg[vgmKey(c, i)] === undefined ? usualVgm(c) : typedKg(typed.kg[vgmKey(c, i)]!)));
   return {
     paper: {
       title: `VGM ${mj.mczNumber}`,
@@ -234,7 +237,7 @@ export function vgmListOf(papers: CarrierPapers, typed: TypedForVgm, madeOn: str
           ...(c.containerNumber.trim() ? [] : [`Number of container ${i + 1}`]),
           ...(kg === null ? [`VGM of ${name}`] : []),
           ...(kg !== null && kg <= inside ? [`VGM of ${name}: ${kg} kg is not more than its cargo alone (${inside} kg)`] : []),
-          ...(typed.kg[i] === undefined && c.vgm?.differs ? [`VGM of ${name}: the warehouse has weighed another figure since it was sent`] : []),
+          ...(typed.kg[vgmKey(c, i)] === undefined && c.vgm?.differs ? [`VGM of ${name}: the warehouse has weighed another figure since it was sent`] : []),
         ];
       }),
       ...(typed.method ? [] : ["Method"]),

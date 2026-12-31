@@ -8,7 +8,7 @@ import { useMasterJobBoxActions, type MasterJobTrackedBox } from "@/hooks/useMas
 import { ErrCode, apiErrorMessage, isAPIError } from "@/lib/api";
 import { FREE_TIME_FROM_OPTIONS, freeTimeNow } from "@/lib/freeTime";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { recordable } from "../_lib/trackedBox";
+import { recordable, replacedFreeTimes } from "../_lib/trackedBox";
 
 interface BoxFreeTimeModalProps {
   masterJobId: string;
@@ -34,13 +34,14 @@ export function BoxFreeTimeModal({ masterJobId, containerNumber, boxes, onClose 
   const [error, setError] = useState<string | null>(null);
 
   const chosen = all ? seen : box ? [box] : [];
+  const free = { freeTimeDays: days, freeTimeFrom: from, lastFreeDayStated: stated ? stated.format("YYYY-MM-DD") : "" };
+  // The other containers' own: this one's is in the fields. After a refusal what each has now is said above.
+  const replaced = refused ? [] : replacedFreeTimes(chosen.filter((b) => b !== box), free);
   const save = () => {
     setError(null);
     setFreeTime.mutate(
       {
-        freeTimeDays: days,
-        freeTimeFrom: from,
-        lastFreeDayStated: stated ? stated.format("YYYY-MM-DD") : "",
+        ...free,
         boxes: chosen.map((b) => ({ containerNumber: b.containerNumber, seen: b.freeTime })),
       },
       {
@@ -93,6 +94,7 @@ export function BoxFreeTimeModal({ masterJobId, containerNumber, boxes, onClose 
             The same for all {seen.length} containers
           </Checkbox>
         )}
+        {replaced.length > 0 && <Alert type="warning" showIcon message="Saving replaces the free time there is now" description={replaced.map((r) => <div key={r}>{r}</div>)} />}
       </div>
     </AppModal>
   );

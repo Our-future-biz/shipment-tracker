@@ -17,6 +17,7 @@ import { db } from "../../db/db";
 import { masterJobCostService } from "../../services/masterJobCost.service";
 import { masterJobInvoiceService } from "../../services/masterJobInvoice.service";
 import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
+import { truckingLinesRepository } from "../../repositories/truckingLines.repository";
 import { invoiceCostTable as c } from "../../schemas/invoiceCost.schema";
 import { masterJobCostTable as m } from "../../schemas/masterJobCost.schema";
 import { supplierInvoiceTable as si } from "../../schemas/supplierInvoice.schema";
@@ -46,7 +47,7 @@ beforeEach(() => {
 const input = (over: Partial<MasterJobInvoiceInput> = {}): MasterJobInvoiceInput => ({
   category: "ocean_freight", total: "1200.00", currency: "EUR", invoiceNumber: "MSC-77", vendor: "MSC", splitMethod: "wm", supplierCustomerId: MSC, requireSupplier: true, ...over,
 });
-const post = (over: Partial<MasterJobInvoiceInput> = {}, on = mj) => masterJobInvoiceService.post(company, on, input(over));
+const post = (over: Partial<MasterJobInvoiceInput> = {}, on = mj, role?: string) => masterJobInvoiceService.post(company, on, input(over), "", role);
 const addLine = async (over: Partial<typeof m.$inferInsert> = {}) =>
   (await db.insert(m).values({ companyId: company, masterJobId: mj, category: "ocean_freight", vendor: "MSC", estAmount: "1000.00", estCurrency: "EUR", realCurrency: "EUR", ...over }).returning())[0]!;
 const lines = async () =>
@@ -144,6 +145,34 @@ describe("an invoice read for a master job", () => {
     ]);
     expect(await lines()).toEqual([["1000.00", null, ""]]);
     expect(await invoices()).toEqual([]);
+  });
+
+  it("says Trucking keeps the cost only when it is this invoice's own, not another line's", async () => {
+    await addLine();
+    await addLine({ category: "road_freight", vendor: "Haulier", realAmount: "90.00" });
+    vi.spyOn(truckingLinesRepository, "keptBuyingCodes").mockResolvedValueOnce(new Set([`${a} road_freight`]));
+    const dry = await post({ dryRun: true });
+    expect(dry.parts.map((p) => [p.amount, p.byTrucking])).toEqual([["600.00", false], ["600.00", false]]);
+  });
+
+  it("takes a charged-on cost off a customer's billing by a manager only", async () => {
+    await addLine({ category: "container_demurrage", chargeOn: true });
+    await masterJobCostService.process(company, mj);
+    const onto = (over: Partial<MasterJobInvoiceInput>, role: string) => post({ category: "container_demurrage", ...over }, mj, role);
+    await expect(onto({ excludedShipmentIds: [b] }, "user")).rejects.toMatchObject({ code: "permission_denied" });
+    expect(await lines()).toEqual([["1000.00", null, ""]]);
+    expect(await invoices()).toEqual([]);
+    await onto({ excludedShipmentIds: [b] }, "manager");
+    expect(await lines()).toEqual([["1000.00", "1200.00", "MSC-77"]]);
+  });
+
+  it("goes onto a charged-on cost by anybody when the shipments left out never carried it", async () => {
+    const box = { containerNumber: "MSKU1234565", freightTon: 1 };
+    houses.mockResolvedValue({ houses: [{ shipmentId: a, jobNumber: "CZ00000001", freightTon: 1, containers: [box] }, { shipmentId: b, jobNumber: "CZ00000002", freightTon: 1, containers: [] }], byChargeableWeight: false });
+    await addLine({ category: "container_demurrage", chargeOn: true, containerNumber: box.containerNumber });
+    await masterJobCostService.process(company, mj);
+    await post({ category: "container_demurrage", excludedShipmentIds: [b] }, mj, "user");
+    expect(await lines()).toEqual([["1000.00", "1200.00", "MSC-77"]]);
   });
 
   it("keeps a line taken out of the split on the master job", async () => {

@@ -308,6 +308,9 @@ export function invalidateAfterMasterJobLink(queryClient: QueryClient, refetchTy
   queryClient.invalidateQueries({ queryKey: ["shipment-tasks"], refetchType });
   queryClient.invalidateQueries({ queryKey: customerShipmentFinancialsKeys.all, refetchType });
   queryClient.invalidateQueries({ queryKey: invoicingKeys.all, refetchType });
+  // Charges shared out of the master job go with it too: the Invoicing queue and the invoice preview are made of them.
+  queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.queueAll, refetchType });
+  queryClient.invalidateQueries({ queryKey: INVOICE_KEYS.previewAll, refetchType });
   return queryClient.invalidateQueries({ queryKey: ["shipments"], refetchType });
 }
 

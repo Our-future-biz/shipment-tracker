@@ -139,7 +139,7 @@ interface OrgPlacement {
 
 export const AGENT_ROLE_FIXED = "An agent's account cannot be made another role, nor another account an agent's: create a new account instead";
 export const AGENT_COMPANY_NEEDED = "Choose the agent's company in the Customer Database";
-export const AGENT_COMPANY_UNKNOWN = "The agent's company is not in the Customer Database";
+export const AGENT_COMPANY_UNKNOWN = "The agent's company is not an approved handling agent in the Customer Database: give it the Handling agent role first";
 
 // An agent is a person of another company: in none of this one's departments or branches, and reporting to nobody.
 function assertAgentPlacement(role: string, input: OrgPlacement): void {
@@ -211,7 +211,8 @@ class AuthService {
     return this.#toInfo(created);
   }
 
-  // The company of an agent's account, checked in the company's Customer Database; null for any other role.
+  // The company of an agent's account, checked in the company's Customer Database; null for any other role. An approved
+  // handling agent, as a Co-Loading service takes no other: an account of any other company would have an empty portal.
   async #agentCompany(companyId: string, role: string, agentCustomerId: string | null | undefined): Promise<string | null> {
     if (role !== AGENT_ROLE) {
       if (agentCustomerId) throw APIError.invalidArgument("Only an agent's account has an agent's company");
@@ -221,8 +222,8 @@ class AuthService {
     if (!id) throw APIError.invalidArgument(AGENT_COMPANY_NEEDED);
     if (!isUuid(id)) throw APIError.invalidArgument(AGENT_COMPANY_UNKNOWN);
     // As the company the account is made in: a superadmin may make one for another than they work as.
-    const { customers: found } = await customers._internalCustomerRefs({ customerIds: [id] }, asCompany(companyId));
-    const company = found.find((c) => sameUser(c.id, id));
+    const { companies } = await customers._internalCompaniesWithRole({ role: "handling_agent", ids: [id] }, asCompany(companyId));
+    const company = companies.find((c) => sameUser(c.id, id) && c.approvalStatus === "");
     if (!company) throw APIError.invalidArgument(AGENT_COMPANY_UNKNOWN);
     return company.id;
   }
@@ -278,7 +279,9 @@ class AuthService {
     if (patch.role !== undefined && (patch.role === AGENT_ROLE) !== (target.role === AGENT_ROLE)) throw APIError.failedPrecondition(AGENT_ROLE_FIXED);
     assertAgentPlacement(target.role, patch);
     const changes: UserPatch = {};
-    if (patch.agentCustomerId !== undefined) changes.agentCustomerId = await this.#agentCompany(companyId, target.role, patch.agentCustomerId);
+    // The company it has already is not checked again: one that lost the role since must not refuse a new name or password.
+    const sameCompany = !!target.agentCustomerId && sameUser(patch.agentCustomerId ?? "", target.agentCustomerId);
+    if (patch.agentCustomerId !== undefined && !sameCompany) changes.agentCustomerId = await this.#agentCompany(companyId, target.role, patch.agentCustomerId);
     if (patch.displayName !== undefined) changes.displayName = patch.displayName;
     if (patch.role !== undefined) changes.role = patch.role;
     if (patch.password) {

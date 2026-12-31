@@ -250,6 +250,7 @@ function BoxCosts({
       <BoxCostChanges sailingId={sailingId} several={several} />
       {edited && (
         <BoxCostsModal
+          key={edited.containerNo}
           open
           onClose={() => setEditing(null)}
           sailingId={sailingId}

@@ -58,6 +58,19 @@ describe("the shipments that may carry a cost twice", () => {
     expect(await db.select().from(c).where(eq(c.companyId, company)).orderBy(c.id)).toEqual(before);
   });
 
+  it("are found where one of the two costs has its category as it was written before the catalogue", async () => {
+    const company = randomUUID();
+    await add(company, S1, part({ category: "rail_freight" }));
+    await add(company, S1, { ...read, category: "Rail freight" });
+    await add(company, S2, part({ category: "others" }));
+    await add(company, S2, { ...read, category: "other" });
+    // Another charge, in its older words.
+    await add(company, S3, part({ category: "rail_freight" }));
+    await add(company, S3, { ...read, category: "Road freight" });
+    vi.spyOn(invoiceRepository, "billedShipmentIds").mockResolvedValue(new Set());
+    expect((await countedTwiceService.list(manager(company))).map((i) => [i.shipmentId, i.category]).sort()).toEqual([[S1, "rail_freight"], [S2, "other"]].sort());
+  });
+
   it("are gone once the master job's part has the real cost of another invoice, or the shipment's own is deleted", async () => {
     const company = randomUUID();
     const share = await add(company, S1, part());

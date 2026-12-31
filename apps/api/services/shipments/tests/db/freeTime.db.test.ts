@@ -58,6 +58,17 @@ describe("free time", () => {
     expect(row).toMatchObject({ sealNumber: "S1", freeTimeDays: 7, freeTimeFrom: "gate_out", lastFreeDay: "2026-11-20" });
   });
 
+  it("keeps the first of two saves at the same moment, and refuses the second, which was shown the days before it", async () => {
+    const s = await newJob();
+    const seen = [{ containerId: s.box.id, freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: null }];
+    const save = (freeTimeDays: number) => trackingService.setFreeTime(s.id, s.actor, { containerIds: [s.box.id], freeTimeDays, freeTimeFrom: "discharge", lastFreeDay: null, replaces: seen });
+    const done = await Promise.allSettled([save(5), save(7)]);
+    expect(done.map((d) => d.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(done.find((d) => d.status === "rejected")).toMatchObject({ reason: { code: "aborted" } });
+    const log = await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, s.id), eq(shipmentAuditTable.field, "freeTime")));
+    expect(log).toHaveLength(1);
+  });
+
   it("refuses a box of another job", async () => {
     const s = await newJob();
     const other = await newJob(s.companyId, "MSKU1234565");

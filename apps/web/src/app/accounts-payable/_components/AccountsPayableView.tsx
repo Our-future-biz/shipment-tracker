@@ -106,7 +106,7 @@ export function AccountsPayableView() {
   const totals = data?.totals;
   const counts = data?.counts;
   const overdue = counts ? tabCount("overdue", counts, hauliers) : undefined;
-  const hints = data ? payableTileHints(data.counts, data.totals.overdue, data.haulier) : undefined;
+  const hints = data ? payableTileHints(data.counts, data.totals, data.haulier) : undefined;
   const resetKey = `${tab}|${JSON.stringify(filters)}|${JSON.stringify(controls.filters)}`;
 
   return (

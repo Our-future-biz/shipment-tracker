@@ -206,6 +206,12 @@ export interface PayableAmount {
   estimated?: boolean;
 }
 
+/** What to pay per currency; a sum with an estimate in it is marked as one. */
+export function sumPayable(amounts: readonly PayableAmount[]): { currency: string; amount: number; estimated?: boolean }[] {
+  const estimated = new Set(amounts.filter((a) => a.estimated).map((a) => a.currency));
+  return sumByCurrency([...amounts]).map((sum) => (estimated.has(sum.currency) ? { ...sum, estimated: true } : sum));
+}
+
 type DocumentTotals = { kind: string; currency: string; totalNet: string | null; vatAmount: string | null; totalGross: string | null };
 type LineAmount = { currency: string; amount: number };
 

@@ -32,7 +32,7 @@ export function useTruckingUnsent(about: { consignmentId?: string; tripId?: stri
       void queryClient.invalidateQueries({ queryKey: truckingKeys.trips() });
     },
   });
-  return { updates: query.data?.updates ?? [], sendAgain };
+  return { updates: query.data?.updates ?? [], readFailed: query.isLoadingError, readError: query.error, readAgain: query.refetch, sendAgain };
 }
 
 /** What shipments could not pass on to Trucking, the warehouse and Invoicing: one shipment's, or the company's. */
@@ -49,7 +49,7 @@ export function useShipmentsUnsent(shipmentId: string | undefined, manager: bool
     // Refused as nothing failed (another manager was first): read again too.
     onSettled: () => queryClient.invalidateQueries({ queryKey: all }),
   });
-  return { unsent: query.data?.unsent ?? [], sendAgain };
+  return { unsent: query.data?.unsent ?? [], readFailed: query.isLoadingError, readError: query.error, readAgain: query.refetch, sendAgain };
 }
 
 /** A gate record's failed shipment updates and gate events; only fetched for managers. */
@@ -68,7 +68,7 @@ export function useGateUnsent(movementId: string, manager: boolean) {
       queryClient.setQueryData(key, { unsent: res.unsent });
     },
   });
-  return { unsent: query.data?.unsent ?? null, sendAgain };
+  return { unsent: query.data?.unsent ?? null, readFailed: query.isLoadingError, readError: query.error, readAgain: query.refetch, sendAgain };
 }
 
 /** A company's and its contacts' changes not passed on for good: on its own record, for managers only. */

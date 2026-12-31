@@ -1,6 +1,7 @@
 import { isRealYmd } from "../../../lib/businessDate";
+import { containerType } from "../../../lib/containerTares";
 import { isUuid } from "../../../lib/uuid";
-import type { PlannedContainer, PlannedContainerInput } from "../interfaces/interfaces";
+import type { MasterJobContainerLine, PlannedContainer, PlannedContainerInput } from "../interfaces/interfaces";
 import { MASTER_JOB_EVENTS, type MasterJobChange } from "./masterJobHistory";
 import { czDay } from "./trackingEvents";
 
@@ -66,4 +67,32 @@ export function planChanges(before: readonly PlannedContainer[], after: readonly
     }),
     ...before.flatMap((row, i) => (kept.has(row.id) ? [] : [line(row, i, row, null)])),
   ];
+}
+
+/**
+ * A planned container's number is a container the master job has already: what was typed with it and planned fills what is
+ * blank there. What has another value there stays, and is named in `notWritten`. `line` is null when there is nothing to fill.
+ */
+export function fillFromPlan(
+  there: MasterJobContainerLine,
+  typed: Pick<MasterJobContainerLine, "sealNumber" | "type" | "shipmentIds">,
+  jobNumbers: ReadonlyMap<string, string>,
+): { line: MasterJobContainerLine | null; notWritten: string[] } {
+  const [seal, type] = [typed.sealNumber.trim(), typed.type.trim()];
+  const line = {
+    ...there,
+    sealNumber: there.sealNumber.trim() || seal,
+    type: there.type.trim() || type,
+    shipmentIds: there.shipmentIds.length > 0 ? there.shipmentIds : typed.shipmentIds,
+  };
+  const jobs = (ids: readonly string[]) => ids.map((id) => jobNumbers.get(id) ?? "a shipment").sort().join(", ");
+  const left = typed.shipmentIds.filter((id) => !line.shipmentIds.includes(id));
+  return {
+    line: line.sealNumber !== there.sealNumber || line.type !== there.type || line.shipmentIds !== there.shipmentIds ? line : null,
+    notWritten: [
+      ...(seal && seal.toUpperCase() !== line.sealNumber.trim().toUpperCase() ? [`Seal Number: ${line.sealNumber}, not ${seal}`] : []),
+      ...(type && containerType(type) !== containerType(line.type) ? [`Type: ${line.type}, not ${type}`] : []),
+      ...(left.length > 0 ? [`Shipments: ${jobs(line.shipmentIds)}, not ${jobs(left)}`] : []),
+    ],
+  };
 }

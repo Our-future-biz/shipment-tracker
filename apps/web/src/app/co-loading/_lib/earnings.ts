@@ -231,12 +231,12 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "note") return c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared";
   if (c.kind === "master_job") return `Master Job: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   // A handling agent's booking in the portal: the server keeps the whole sentence, without its money.
-  if ((c.kind as string) === "agent_booking") return c.newNote;
+  if (c.kind === "agent_booking") return c.newNote;
   if (c.kind === "check") return c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}`;
   // A manager's "All invoices are in" of a box cost (Review 2 money M2): the cost and its invoices are in the notes.
   if (c.kind === "invoices_in") return c.newNote ? `"All invoices are in" ticked${c.oldNote ? " again" : ""} - ${c.newNote}` : `"All invoices are in" taken back - ${c.oldNote}`;
   // Shipments marked in the box (Owl Council 2, L1): how many in the amount, the mark in the note.
-  if ((c.kind as string) === "load_state") return `${c.newAmount === 1 ? "1 shipment" : `${c.newAmount ?? 0} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf({ loadState: c.newNote })]}`;
+  if (c.kind === "load_state") return `${c.newAmount === 1 ? "1 shipment" : `${c.newAmount ?? 0} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf({ loadState: c.newNote })]}`;
   // The sailing's own facts (Edit sailing): old and new words.
   const fact = SAILING_FACT_LABEL[c.kind];
   if (fact) return `${fact}: ${c.oldNote || "none"} → ${c.newNote || "none"}`;

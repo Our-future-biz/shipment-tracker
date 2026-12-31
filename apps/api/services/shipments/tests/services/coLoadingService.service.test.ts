@@ -199,7 +199,14 @@ describe("closing and reopening a service", () => {
   it("closes an open one as the manager who does it", async () => {
     repo.setClosed.mockResolvedValue(row({ closedAt: new Date(), closedByName: "Jana Nová" }));
     await service.close(SERVICE, MANAGER);
-    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, true, JANA);
+    expect(repo.setClosed).toHaveBeenCalledWith(SERVICE, COMPANY, true, JANA, expect.any(Function));
+  });
+
+  it("is refused while bookings of its handling agent wait: the agent could not follow them any more", async () => {
+    repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => (args[4] as (waiting: number) => void)(2));
+    await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 2 bookings of its handling agent waiting: accept or refuse them first." });
+    repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => ((args[4] as (waiting: number) => void)(0), row({ closedAt: new Date() })));
+    await expect(service.close(SERVICE, MANAGER)).resolves.toMatchObject({ id: SERVICE });
   });
 
   it("reopens a closed one, and leaves an open one as it is", async () => {
@@ -429,9 +436,17 @@ describe("a service's handling agent", () => {
     repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
     expect((await service.setHandlingAgent(SERVICE, AGENT.toUpperCase(), COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
     expect(customers._internalCompaniesWithRole).toHaveBeenCalledWith({ role: "handling_agent", ids: [AGENT] });
-    expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA);
+    expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA, expect.any(Function));
     const nameOf = repo.setHandlingAgent.mock.calls[0]![3] as (id: string | null) => string;
     expect([nameOf(OLD), nameOf(AGENT), nameOf(null), nameOf("gone")]).toEqual(["Old Agency", "Shanghai Agency", "", "a company no longer in the Customer Database"]);
+  });
+
+  it("is not changed while bookings of the present one wait: they would stay in the box, seen by nobody at the other end", async () => {
+    repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
+    repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => (args[6] as (waiting: number) => void)(1));
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 booking of its handling agent waiting: accept or refuse it first." });
+    repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => ((args[6] as (waiting: number) => void)(0), row({ handlingAgentId: AGENT })));
+    expect((await service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
   });
 
   it("is refused when it is no company of ours, or is no id at all", async () => {

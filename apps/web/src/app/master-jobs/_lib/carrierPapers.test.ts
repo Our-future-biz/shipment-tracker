@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCarrierPaperPdf } from "./carrierPaperPdf";
-import { manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, vgmListOf, type CarrierPapers } from "./carrierPapers";
+import { manifestLacks, manifestOf, manifestText, paperCells, paperText, shippingInstructionOf, typedKg, usualFreight, vgmKey, vgmListOf, type CarrierPapers } from "./carrierPapers";
 
 const TODAY = "2026-12-30";
 const day = (d: string) => d.split("-").reverse().join(".");
@@ -86,9 +86,17 @@ describe("the VGM list", () => {
   it("takes the warehouse's weight until another is typed", () => {
     const p = papers({ containers: [box("MSKU1234565", ["1", "2"], { vgm: sent })] });
     expect(vgmListOf(p, typed, TODAY, day)).toMatchObject({ missing: [], paper: { rows: [["MSKU1234565", "S1", "40' HC", 24350]] } });
-    expect(vgmListOf(p, { ...typed, kg: { 0: "24 400,5" } }, TODAY, day).paper.rows[0]![3]).toBe(24400.5);
-    expect(vgmListOf(p, { ...typed, kg: { 0: "" } }, TODAY, day).missing).toEqual(["VGM of MSKU1234565"]);
+    expect(vgmListOf(p, { ...typed, kg: { MSKU1234565: "24 400,5" } }, TODAY, day).paper.rows[0]![3]).toBe(24400.5);
+    expect(vgmListOf(p, { ...typed, kg: { MSKU1234565: "" } }, TODAY, day).missing).toEqual(["VGM of MSKU1234565"]);
     expect([typedKg("abc"), typedKg("0"), typedKg(" 24 350 ")]).toEqual([null, null, 24350]);
+  });
+
+  it("keeps a typed weight with its container when a colleague takes the first one off the list", () => {
+    const [first, second, unnumbered] = [box("MSKU1234565", ["1"]), box("TCLU7654320", ["2"]), box("", [])];
+    const kg = { [vgmKey(first, 0)]: "24000", [vgmKey(second, 1)]: "25000", [vgmKey(unnumbered, 2)]: "26000" };
+    const weights = (...containers: (typeof first)[]) => vgmListOf(papers({ containers }), { ...typed, kg }, TODAY, day).paper.rows.map((r) => r[3]);
+    expect(weights(first, second, unnumbered)).toEqual([24000, 25000, 26000]);
+    expect(weights(second)).toEqual([25000]);
   });
 
   it("says when a weight cannot be right, or the warehouse has weighed another since", () => {
@@ -113,6 +121,6 @@ describe("the VGM of a container planned before it had a number", () => {
   it("is taken from the plan while the warehouse sent none, and a typed one goes over both", () => {
     const list = (over: object, kg = {}) => vgmListOf(papers({ containers: [box("MSKU1234565", ["1"], over)] }), { kg, method: "Method 1 (weighed)", person: "Eva" }, TODAY, day).paper.rows[0]![3];
     const vgm = { kg: 24000, by: "Eva", at: "", differs: false };
-    expect([list({ plannedVgmKg: 24350 }), list({ plannedVgmKg: 24350, vgm }), list({ plannedVgmKg: 24350, vgm }, { 0: "23 900" }), list({})]).toEqual([24350, 24000, 23900, ""]);
+    expect([list({ plannedVgmKg: 24350 }), list({ plannedVgmKg: 24350, vgm }), list({ plannedVgmKg: 24350, vgm }, { MSKU1234565: "23 900" }), list({})]).toEqual([24350, 24000, 23900, ""]);
   });
 });

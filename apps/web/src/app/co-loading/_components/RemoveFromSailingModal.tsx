@@ -52,8 +52,8 @@ export function RemoveFromSailingModal({ open, onClose, sailing, shipmentIds, wh
   const asks = !!sailing && removalNeedsReason(sailing);
   const name = sailing ? sailingTitle(sailing) : "the sailing";
   // Read only for a sailing that has left, while the dialog is open. A warning: it holds nothing up.
-  const { notices } = useSailingNotices(open && sailing && stageHasLeft(sailing) ? sailing.id : "");
-  const told = sailedToldWords(notices, shipmentIds);
+  const { notices, isError: noticesFailed } = useSailingNotices(open && sailing && stageHasLeft(sailing) ? sailing.id : "");
+  const told = sailedToldWords(notices, shipmentIds, noticesFailed);
 
   const handleRemove = async () => {
     if (asks && !reason.trim()) return setError(several ? "Say why the shipments are taken off." : "Say why the shipment is taken off.");

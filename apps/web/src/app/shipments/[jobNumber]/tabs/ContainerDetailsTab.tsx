@@ -217,6 +217,8 @@ export function ContainerDetailsTab({
   const shipmentRef = useRef(shipment);
   shipmentRef.current = shipment;
   const changeAsk = useContainerChangeAsk(shipment);
+  const isAskingRef = useRef(changeAsk.isAsking);
+  isAskingRef.current = changeAsk.isAsking;
   const { masterJob, containerDifferences } = useMasterJob(shipment.masterJobId || null);
   const differs = containerDifferences.filter((d) => d.shipmentId === shipment.id);
   const pendingWrites = useIsMutating({ mutationKey: SHIPMENT_WRITE_KEY });
@@ -224,7 +226,7 @@ export function ContainerDetailsTab({
   // here that was not part of that save keeps what was typed into it and stays open.
   const resync = (force: boolean, refusedIds?: Set<string | undefined>) => {
     const local = rowsRef.current;
-    const typing = changeAsk.isAsking() || editingRef.current.size > 0 || numberProblems(local, baseContainers.current).size > 0;
+    const typing = isAskingRef.current() || editingRef.current.size > 0 || numberProblems(local, baseContainers.current).size > 0;
     const saved = shipmentRef.current.containers ?? [];
     const redraw = force || !typing;
     baseContainers.current = heldContainers(baseContainers.current, saved, { redraw });

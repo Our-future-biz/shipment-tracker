@@ -103,7 +103,7 @@ async function withOthers(emailOf: Users, ids: readonly string[]): Promise<Users
   const found = new Map(emailOf);
   try {
     for (let i = 0; i < missing.length; i += LOOKUP_AT_ONCE) {
-      const { users } = await auth.userLookup({ ids: missing.slice(i, i + LOOKUP_AT_ONCE), orSuperadmin: true });
+      const { users } = await auth.userLookup({ ids: missing.slice(i, i + LOOKUP_AT_ONCE), orSuperadmin: true, withDeactivated: true });
       for (const u of users) found.set(u.id, u.email.trim().toLowerCase().endsWith(SYSTEM_EMAIL) ? u.name : u.email.trim().toLowerCase());
     }
   } catch (err) {

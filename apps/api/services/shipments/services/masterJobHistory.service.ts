@@ -65,7 +65,7 @@ class MasterJobHistoryService {
   private async whoOf(ids: readonly string[]): Promise<Map<string, { name: string; email: string }> | null> {
     if (ids.length === 0) return new Map();
     try {
-      const { users } = await auth.userLookup({ ids: [...new Set(ids)], orSuperadmin: true });
+      const { users } = await auth.userLookup({ ids: [...new Set(ids)], orSuperadmin: true, withDeactivated: true });
       return new Map(users.map((u) => [u.id, { name: u.name, email: u.email }]));
     } catch (err) {
       log.warn(err, "the people of a master job's history could not be read");

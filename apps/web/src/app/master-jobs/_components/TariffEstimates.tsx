@@ -15,6 +15,7 @@ import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { businessToday, formatDate } from "@/lib/date";
 import { useLatestRates } from "@/lib/fx";
+import { answerLost } from "@/lib/masterJobLink";
 import { fmtMoney } from "@/lib/money";
 import { sentence } from "@/lib/sentence";
 import { TARIFF_PORTS } from "@/lib/tariffPorts";
@@ -122,7 +123,12 @@ function Offers({ kind, masterJob, initial, untyped, onClose }: { kind: Kind; ma
         message.success(`${o.lines.length} estimated ${o.lines.length === 1 ? "cost" : "costs"} added from ${o.supplier}`);
         onClose();
       },
-      onError: (err) => message.error(`The estimates were not added: ${apiErrorMessage(err)}`),
+      onError: (err) =>
+        message.error(
+          answerLost(err)
+            ? `It is not known whether the estimates were added: ${apiErrorMessage(err)}. Check the costs before you add them again`
+            : `The estimates could not be added: ${apiErrorMessage(err)}`,
+        ),
     });
   };
   const setBox = (i: number, patch: Partial<PricedBoxes>) => setBoxes((all) => all.map((b, at) => (at === i ? { ...b, ...patch } : b)));

@@ -8,6 +8,7 @@ import { hasEveryWord } from "../../../lib/mainSearch";
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
 import type { BoxCostChange, BoxUtilization, BoxWaitingBooking, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, CoLoadingSettings, SailingEarnings, SailingProfit, SailingPlanCargo, SailingRemovedShipment, SearchCoLoadingItem, ServiceTrend, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
 import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostsOf, checkBoxCosts, serviceDefaultCosts, type BoxCostLineInput, type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
+import { changedMeanwhileWords } from "../lib/coLoadingMeanwhile";
 import { canManageServices } from "../lib/coLoadingService";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { sailingEarnings, sailingProfit, type ShipmentMoney } from "../lib/coLoadingEarnings";
@@ -272,7 +273,8 @@ const storedCost = (r: { containerNo: number; kind: string; amount: string | nul
 /**
  * The fill of a sailing's containers together, on this service, holding these shipments, planned to the company's share of their volume. A cancelled
  * one is listed, not counted; one of another kind than the box is for is counted and remarked on. A sailing that has
- * left is measured by the share and the inland weight it left with, whatever they are today (owner's decision, 29 Dec 2026). * `waiting`: agents' bookings that take room in it (waitingInBoxes), given where the room left is shown - not for its
+ * left is measured by the share and the inland weight it left with, whatever they are today (owner's decision, 29 Dec 2026).
+ * `waiting`: agents' bookings that take room in it (waitingInBoxes), given where the room left is shown - not for its
  * money, nor for telling that cargo took it over.
  */
 export const fillOf = (
@@ -741,7 +743,7 @@ class CoLoadingSailingService {
     } catch (err) {
       // Somebody else saved this container's costs since the dialog read them (K12): nothing is overwritten unseen.
       if (err instanceof BoxCostsChangedMeanwhile)
-        throw APIError.failedPrecondition(`These costs were changed meanwhile${err.by ? ` by ${err.by}` : ""}. Nothing was saved: close the dialog and open it again to see them.`);
+        throw APIError.failedPrecondition(changedMeanwhileWords("These costs were", err.by));
       throw err;
     }
   }
@@ -899,10 +901,11 @@ class CoLoadingSailingService {
   /**
    * Sets the sailing's stage by hand (Council Outlay 14, C3): Open, Closed for cargo, Departed,
    * Arrived, Devanned. Not while the service is closed. The change goes into the sailing's record of
-   * changes. Two rules of Owl Council 2, both judged under the sailing's lock:
+   * changes. Three rules, all judged under the sailing's lock:
    * - It leaves (Departed or later) only once every counted shipment is marked Loaded or
    *   Short-shipped; with `markLoaded` the ones not marked yet are marked Loaded in the same turn -
    *   the word of whoever sets the stage (L1).
+   * - It does not leave while agents' bookings wait on it: they are answered first.
    * - Once it has left, only a manager or an admin sets it back to an earlier stage (C11).
    * Test Council S1, S2: the confirmed count of unmarked shipments must still hold (S1-12); a sailing
    * leaves with the day it left - given, it becomes its departure date in the same turn, and one with
@@ -929,7 +932,7 @@ class CoLoadingSailingService {
       actor.companyID,
       stage,
       by,
-      (now, unmarked, nowRow) => {
+      (now, unmarked, nowRow, waitingBookings) => {
         const judged = stageChange(now, stage, screeningHits > 0 && reason ? screeningGoAheadNote(reason) : screeningUnread && goesAhead(now, stage) ? SCREENING_UNREAD_NOTE : "");
         if ("error" in judged) throw APIError.invalidArgument(judged.error);
         // The stage is already this one - a colleague's change won, or the call was sent again: nothing is recorded,
@@ -938,7 +941,7 @@ class CoLoadingSailingService {
         if (!judged.change && opts.departureDate) throw APIError.failedPrecondition(`This sailing is set to ${isSailingStage(now) ? SAILING_STAGE_LABEL[now] : now} already: no actual departure was written. Read the sailing again.`);
         if (!judged.change && opts.clearAtd) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
         if (!judged.change || !isSailingStage(stage)) return judged.change;
-        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason, screeningUnread });
+        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason, screeningUnread, waitingBookings });
         if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
         if (refusal) throw APIError.failedPrecondition(refusal.refused);
         // A set-back of a sailing that has left asks whether its ATD is cleared (S1-08): a call that says nothing

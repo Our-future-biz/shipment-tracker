@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { bookedTypes, planChanged, planInput, planMoved, planRow, planRowHints, planRowProblem, planRowsOf, plansContainers, withNumbers } from "./containerPlan";
+import { bookedTypes, keptOwnWords, planChanged, planInput, planMoved, planRow, planRowHints, planRowProblem, planRowsOf, plansContainers, withNumbers } from "./containerPlan";
 
 const saved = (over: Partial<interfaces.PlannedContainer> = {}): interfaces.PlannedContainer => ({ id: "a", containerNumber: "", type: "40' HC", shipmentIds: ["s1"], emptyPickup: "2027-01-04", loadingDay: null, gateIn: null, tareKg: 3900, vgmKg: null, ...over });
 const LINKED = new Set(["s1", "s2"]);
@@ -45,5 +45,13 @@ describe("which master jobs are asked for a plan", () => {
   it("are those we load, not by air", () => {
     const asked = (tradeDirection: string, freightMode: string) => plansContainers({ tradeDirection, freightMode });
     expect([asked("Export", "Sea Freight"), asked("", ""), asked("Export", "Rail Freight"), asked("Import", "Sea Freight"), asked("Export", "Air Freight")]).toEqual([true, true, true, false, false]);
+  });
+});
+
+describe("a number of a container that was there already", () => {
+  it("says what the container keeps, and what was not written there", () => {
+    expect(keptOwnWords("MSKU1234565", ["Seal Number: OWN, not S9", "Shipments: CZFCL2, not CZFCL1"])).toBe(
+      "MSKU1234565 was in Container Details already and keeps what it has there. Seal Number: OWN, not S9. Shipments: CZFCL2, not CZFCL1. Correct it there if it is wrong.",
+    );
   });
 });

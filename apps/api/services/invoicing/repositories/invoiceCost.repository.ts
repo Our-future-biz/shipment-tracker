@@ -38,9 +38,10 @@ const deletedLineOf = (id: string, companyId: string, shipmentId: string) =>
  * comes back and the save is refused as changed meanwhile (mock council S1-06). `openInvoiceId`, for a late real cost
  * put right while its supplier invoice waits for approval (lib/billedLock "open"): the line is still on that invoice
  * and it is still booked and unpaid when written, so an approval or a payment landing between the read and the write
- * lets no change through (system-21 mock council review).
+ * lets no change through (system-21 mock council review). `supplierInvoiceId` with `invoiceNumber`: the invoice Accounts
+ * Payable was asked about (beforeLineChange), so a line that came to another one since - a paid one - is not written.
  */
-export type RealCostAsRead = Partial<Pick<InvoiceCostRecord, "realQty" | "realAmount" | "realCurrency" | "estQty" | "estAmount" | "estCurrency" | "category" | "description" | "vendor" | "invoiceNumber">> & { openInvoiceId?: string };
+export type RealCostAsRead = Partial<Pick<InvoiceCostRecord, "realQty" | "realAmount" | "realCurrency" | "estQty" | "estAmount" | "estCurrency" | "category" | "description" | "vendor" | "invoiceNumber" | "supplierInvoiceId">> & { openInvoiceId?: string };
 const asReadOf = (read: RealCostAsRead | undefined) =>
   read
     ? [
@@ -54,6 +55,7 @@ const asReadOf = (read: RealCostAsRead | undefined) =>
         read.description !== undefined ? eq(t.description, read.description) : undefined,
         read.vendor !== undefined ? eq(t.vendor, read.vendor) : undefined,
         read.invoiceNumber !== undefined ? eq(t.invoiceNumber, read.invoiceNumber) : undefined,
+        read.supplierInvoiceId !== undefined ? sql`${t.supplierInvoiceId} IS NOT DISTINCT FROM ${read.supplierInvoiceId}::uuid` : undefined,
         read.openInvoiceId !== undefined
           ? sql`EXISTS (SELECT 1 FROM supplier_invoice h WHERE h.id = ${t.supplierInvoiceId} AND h.id = ${read.openInvoiceId}::uuid AND h.company_id = ${t.companyId} AND h.deleted_at IS NULL AND h.status = 'booked' AND h.paid_on IS NULL)`
           : undefined,
@@ -258,8 +260,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   }
 
   /** Whether the shipment has a live buying line copied from a quote: its estimate is then the quote's alone. */
-  async hasQuoteRows(companyId: string, shipmentId: string): Promise<boolean> {
-    const [row] = await this.db
+  async hasQuoteRows(companyId: string, shipmentId: string, reader: Reader = db): Promise<boolean> {
+    const [row] = await reader
       .select({ id: t.id })
       .from(t)
       .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), isNull(t.deletedAt), ne(t.sourceQuoteNumber, "")))
@@ -268,9 +270,9 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   }
 
   /** What these shipments have from their quotes, beside the charges a master job's shares have brought (lib/quoteStanding). */
-  async quoteStandingOf(companyId: string, shipmentIds: string[]): Promise<QuoteStanding> {
+  async quoteStandingOf(companyId: string, shipmentIds: string[], reader: Reader = db): Promise<QuoteStanding> {
     if (!shipmentIds.length) return quoteStandingOf([]);
-    const rows = await this.db
+    const rows = await reader
       .select({
         shipmentId: t.shipmentId, category: t.category, description: t.description, sourceQuoteNumber: t.sourceQuoteNumber, sourceMasterJobRef: t.sourceMasterJobRef,
         estQty: t.estQty, estAmount: t.estAmount, estCurrency: t.estCurrency, realQty: t.realQty, realAmount: t.realAmount, realCurrency: t.realCurrency,
@@ -300,8 +302,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
   }
 
   /** A live line of the shipment that may be written here (not one of Trucking's), or null. */
-  async findLine(id: string, companyId: string, shipmentId: string): Promise<InvoiceCostRecord | null> {
-    const [row] = await this.db.select().from(t).where(lineOf(id, companyId, shipmentId)).limit(1);
+  async findLine(id: string, companyId: string, shipmentId: string, reader: Reader = db): Promise<InvoiceCostRecord | null> {
+    const [row] = await reader.select().from(t).where(lineOf(id, companyId, shipmentId)).limit(1);
     return row ?? null;
   }
 
@@ -375,13 +377,12 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     }, (row) => !!row && row !== "replaced");
   }
 
-  async softDeleteLine(id: string, companyId: string, shipmentId: string): Promise<boolean> {
-    const rows = await this.db
-      .update(t)
-      .set({ deletedAt: new Date(), updatedAt: new Date() })
-      .where(lineOf(id, companyId, shipmentId))
-      .returning({ id: t.id });
-    return rows.length > 0;
+  /**
+   * Deletes a line still as it was read, `before` first in its transaction, as updateLineAfter: false, with what `before`
+   * did rolled back, when it was changed meanwhile or is gone.
+   */
+  async softDeleteLineAfter(id: string, companyId: string, shipmentId: string, asRead: RealCostAsRead, before: BeforeLineWrite): Promise<boolean> {
+    return (await this.updateLineAfter(id, companyId, shipmentId, { deletedAt: new Date() }, undefined, asRead, before)) !== null;
   }
 
   /**
@@ -438,7 +439,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
 
   /**
    * One invoice's buying rows, all or none, written under the shipments' trucking-lines locks taken in
-   * one order (so two writers can't wait on each other). Once they are held `check` runs, and then a
+   * one order (so two writers can't wait on each other). Once they are held `check` runs in their transaction, and then a
    * row of this invoice number under the same charge, unless `allowRepeat`: a second post of the same
    * invoice waits for the first and sees its rows, so it is refused ("repeated") instead of counted
    * twice. With `fillEstimates` a row's real cost goes onto the open estimate row of its shipment and
@@ -455,7 +456,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       vendor: string;
       fillEstimates: boolean;
       allowRepeat: boolean;
-      check: () => Promise<void>;
+      check: (tx: Tx) => Promise<void>;
       /** The supplier picked for the invoice (Accounts Payable D13): every row written links it */
       supplierCustomerId?: string | null;
       /** The invoice came (D6): every row written is ticked Received, stamped now unless it was already */
@@ -472,7 +473,7 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
       for (const id of shipmentIds) await billingCurrencyLock(tx, companyId, id, "shared");
       for (const id of shipmentIds) await truckingLinesLock(tx, id);
       await opts.before?.(tx);
-      await opts.check();
+      await opts.check(tx);
       if (!opts.allowRepeat) {
         const earlier = new Set((await this.ofInvoiceNumber(companyId, shipmentIds, invoiceNumber, tx)).filter((r) => isSameDocument(r, opts.creditNote === true)).map((r) => `${r.shipmentId} ${r.category}`));
         if (rows.some((r) => earlier.has(`${r.shipmentId} ${r.category}`))) return "repeated";
@@ -541,8 +542,8 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
    * rows of an invoice or credit note read line by line (postedFromLines): a later invoice never
    * overwrites them, and a credit is never taken for the real cost a shipment already has.
    */
-  async findByCategory(shipmentId: string, companyId: string, category: string, invoice?: { number: string; supplierCustomerId?: string | null }): Promise<InvoiceCostRecord | null> {
-    const [row] = await this.db
+  async findByCategory(shipmentId: string, companyId: string, category: string, invoice?: { number: string; supplierCustomerId?: string | null }, reader: Reader = db): Promise<InvoiceCostRecord | null> {
+    const [row] = await reader
       .select()
       .from(t)
       .where(
@@ -565,12 +566,16 @@ class InvoiceCostRepository extends TenantRepository<typeof t> {
     return row ?? null;
   }
 
-  /** The shipment's live lines of a charge code that have a real cost, wherever they came from, in Costs Breakdown's order. */
-  async realCostsOfCategory(shipmentId: string, companyId: string, category: string): Promise<InvoiceCostRecord[]> {
+  /**
+   * These shipments' own live lines of any of these charge codes that have a real cost, in Costs Breakdown's order: a
+   * master job's share is no cost of theirs.
+   */
+  async ownRealCostsOf(companyId: string, shipmentIds: string[], categories: string[]): Promise<InvoiceCostRecord[]> {
+    if (!shipmentIds.length || !categories.length) return [];
     return this.db
       .select()
       .from(t)
-      .where(and(eq(t.companyId, companyId), eq(t.shipmentId, shipmentId), eq(t.category, category), isNull(t.deletedAt), isNotNull(t.realAmount)))
+      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, shipmentIds), inArray(t.category, categories), isNull(t.deletedAt), isNotNull(t.realAmount), isNull(t.sourceMasterJobRef)))
       .orderBy(asc(t.sortOrder), asc(t.createdAt));
   }
 

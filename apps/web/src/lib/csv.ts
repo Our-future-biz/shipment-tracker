@@ -2,6 +2,7 @@
 // protects whoever opens it - is decided in one place.
 
 import { saveBlob } from "./files";
+import { roundCents } from "./money";
 
 // What stands between the cells of a row: a Czech Excel parts the columns of a file it opens by a semicolon, and reads
 // a comma as the decimal sign (owner's decision, 29 Dec 2026).
@@ -40,6 +41,35 @@ function csvCell(value: string): string {
 export function csvNumber(value: number | string): string {
   const text = String(value);
   return PLAIN_NUMBER.test(text) ? text.replace(".", ",") : text;
+}
+
+/** An amount and its currency, for a file that has them in two columns. */
+export interface CsvMoney {
+  amount: number;
+  currency: string;
+}
+
+/** What a file needs of a table's column. */
+export interface CsvColumn<T> {
+  title: string;
+  /** A column set to the right holds figures: they are written with the decimal comma, every other one as the text it is. */
+  align?: string;
+  text: (row: T) => string;
+  /**
+   * The amount of a money column: written as a plain number ("12500,00") with its currency in the next column, as a
+   * spreadsheet cannot add up "12,500 EUR". Null when the row has none: its text is written instead.
+   */
+  money?: (row: T) => CsvMoney | null;
+}
+
+/** A table's rows as a CSV file has them: the headings, then a line per row. */
+export function csvTable<T>(rows: readonly T[], cols: readonly CsvColumn<T>[]): string[][] {
+  const cells = (row: T, col: CsvColumn<T>): string[] => {
+    if (!col.money) return [col.align === "right" ? csvNumber(col.text(row)) : String(col.text(row))];
+    const money = col.money(row);
+    return money ? [csvNumber(roundCents(money.amount).toFixed(2)), money.currency] : [col.text(row), ""];
+  };
+  return [cols.flatMap((c) => (c.money ? [c.title, `Currency (${c.title})`] : [c.title])), ...rows.map((row) => cols.flatMap((c) => cells(row, c)))];
 }
 
 /** The text of a CSV file: one line per row, the headings being the first. */

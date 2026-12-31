@@ -1,7 +1,7 @@
 import { api } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { MasterJobContainerPlan, PlannedContainer, PlannedContainerInput } from "../interfaces/interfaces";
+import type { MasterJobContainerNumberGiven, MasterJobContainerPlan, PlannedContainer, PlannedContainerInput } from "../interfaces/interfaces";
 import { masterJobContainerPlanService as service } from "../services/masterJobContainerPlan.service";
 
 /** The containers planned on a master job, before they have a number and after. */
@@ -34,11 +34,11 @@ interface MasterJobPlannedContainerNumberRequest {
   sealNumber: string & MaxLen<100>;
 }
 
-/** Gives a planned container its number: it is then in Container Details and on its shipments too. Answers the plan as it is now. */
+/** Gives a planned container its number: it is then in Container Details and on its shipments too. Answers the plan as it is now, and what a container that was there already keeps of its own. */
 export const masterJobPlannedContainerNumber = api(
   { expose: true, auth: true, method: "PUT", path: "/master-jobs/:masterJobId/container-plan/:rowId/number" },
-  async ({ masterJobId, rowId, containerNumber, sealNumber }: MasterJobPlannedContainerNumberRequest): Promise<MasterJobContainerPlan> => {
-    await service.giveNumber(masterJobId, getAuthData()!, rowId, containerNumber, sealNumber);
-    return service.get(masterJobId, getAuthData()!);
+  async ({ masterJobId, rowId, containerNumber, sealNumber }: MasterJobPlannedContainerNumberRequest): Promise<MasterJobContainerNumberGiven> => {
+    const notWritten = await service.giveNumber(masterJobId, getAuthData()!, rowId, containerNumber, sealNumber);
+    return { ...(await service.get(masterJobId, getAuthData()!)), notWritten };
   },
 );

@@ -5,7 +5,9 @@ import { canManageSales, shipmentFromQuoteBlocked, shipmentFromQuoteRefusal, shi
 import { isSalesReference, plainSalesReference, sameSalesReference } from "../../../lib/salesReference";
 import log from "encore.dev/log";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
-import { followBoxesInTurn } from "./masterJobBoxFollow";
+import { followBoxesInTurn, recordedOfBoxes, type RecordedOfBoxes } from "./masterJobBoxFollow";
+import { reopenTicksOfLeft, type TickedShipment } from "./masterJobFilingTicks";
+import { deliverContainerRenames, renameContainersInTurn } from "./masterJobRenames.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
 import { auth, customers, invoicing, quotes, warehouse } from "~encore/clients";
@@ -15,6 +17,7 @@ import type { Tx } from "../db/db";
 import { shipmentRepository, ATTENTION_TILE, INVOICING_FILTERS_WITH_LATE_CHARGES, type NewShipmentData, type ShipmentReference } from "../repositories/shipment.repository";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
+import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
 import { masterJobDocumentRepository } from "../repositories/masterJobDocument.repository";
 import { BOOKING_TYPE } from "../lib/housePapers";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
@@ -2138,6 +2141,10 @@ class ShipmentService {
     let pushesOwed = false;
     // The numbers of the containers it had, when a person's save of its own page changed them; the master job's own saves see to it themselves.
     let hadBoxes: ContainerLine[] | undefined;
+    // Those whose number this write corrects, old to new.
+    let renumbered: ReadonlyMap<string, string> = new Map();
+    let recordedBefore: RecordedOfBoxes | undefined;
+    let renamesOwed = false;
     // Its Load Type is chosen once, so it is read before the turn.
     const onFullLoad = containers !== undefined && role !== undefined && !!existing.masterJobId && (await masterJobRepository.getByIdForCompany(existing.masterJobId, companyId))?.loadType === FULL_LOAD;
     // What its master job recorded of its containers follows them (masterJobBoxFollow); also onto one that counts again.
@@ -2145,8 +2152,9 @@ class ShipmentService {
       const revived = isCancelledStatus(existing.status) && !isCancelledStatus(row.status);
       if (!row.masterJobId || (!hadBoxes && !revived)) return;
       const had = hadBoxes ?? (await containerRepository.listByShipmentId(id, companyId, tx));
-      await followBoxesInTurn(tx, row.masterJobId, companyId, new Map([[id, had.map((c) => c.containerNumber)]]), userId, revived);
-      if (hadBoxes && onFullLoad) await this.recordContainersOfFullLoad(tx, row, row.masterJobId, hadBoxes, userId);
+      await followBoxesInTurn(tx, row.masterJobId, companyId, new Map([[id, had.map((c) => c.containerNumber)]]), userId, { joining: revived, corrected: renumbered, was: recordedBefore });
+      // Only on the master job this turn holds: one it was moved to meanwhile was not judged.
+      if (hadBoxes && onFullLoad && row.masterJobId === existing.masterJobId) renamesOwed = await this.recordContainersOfFullLoad(tx, row, row.masterJobId, hadBoxes, renumbered, { userId, role });
     };
     // The cargo lines before and after, when this write filled in the UN number and class of dangerous goods (cargoChanged).
     let detailsFilled: CargoLinesSave | undefined;
@@ -2225,12 +2233,19 @@ class ShipmentService {
       }
       if (hasDetailRows(rows)) {
         const listsBefore = await this.detailRowLists(tx, id, companyId);
+        if (containers !== undefined && role !== undefined) {
+          const list = existing.masterJobId && !onFullLoad ? await masterJobContainerRepository.listByMasterJobId(existing.masterJobId, companyId, tx) : null;
+          recordedBefore = await recordedOfBoxes(tx, [id], companyId, list);
+        }
         await this.writeDetailRows(tx, id, companyId, rows, extras.keepCargoOfRemovedContainers === true, extras.cargoOfRemovedTo);
         const listsAfter = await this.detailRowLists(tx, id, companyId);
         for (const change of detailRowChanges(listsBefore, listsAfter)) {
           await audit(change.field, change.oldValue, change.newValue);
         }
-        if (containers !== undefined && role !== undefined) hadBoxes = listsBefore.containers;
+        if (containers !== undefined && role !== undefined) {
+          hadBoxes = listsBefore.containers;
+          renumbered = renumberedContainers(hadBoxes.map((c) => ({ id: c.id!, containerNumber: c.containerNumber })), containers);
+        }
         const cargoLines = { before: listsBefore.cargoDimensions, after: listsAfter.cargoDimensions };
         if (goodsCompleted(cargoLines).length > 0) detailsFilled = cargoLines;
       }
@@ -2278,6 +2293,7 @@ class ShipmentService {
     const finish = async (): Promise<void> => {
       // Sent after the commit; what can't go now is retried by the push outbox's cron. Never throws.
       if (pushesOwed) await deliverShipmentPushes(id);
+      if (renamesOwed) await deliverContainerRenames(existing.masterJobId!);
       // Recalc for the new customer, and for the old one when the link moved.
       const newCustomerId = "customerId" in shipmentData ? shipmentData.customerId : existing.customerId;
       await this.recalcCustomerRollups(newCustomerId, companyId);
@@ -2309,7 +2325,8 @@ class ShipmentService {
         updated = await inTurn(tx);
       },
       finish,
-      masterJobId: changesKind ? (existing.masterJobId ?? undefined) : undefined,
+      // Held for a corrected number too: whether another shipment has the old one, and the order the corrections are sent in.
+      masterJobId: changesKind || onFullLoad ? (existing.masterJobId ?? undefined) : undefined,
     };
   }
 
@@ -2570,13 +2587,30 @@ class ShipmentService {
     return had;
   }
 
-  /** A Full Load master job's containers are its shipments' own: what a person changes of them on the shipment's page is in its History too. */
-  private async recordContainersOfFullLoad(tx: Tx, { id, companyId }: ShipmentRecord, masterJobId: string, had: readonly ContainerLine[], userId: string): Promise<void> {
+  /**
+   * A Full Load master job's containers are its shipments' own: what a person changes of them on the shipment's page is in
+   * its History too, and a number corrected there (`renumbered`, old to new) is corrected wherever the master job names
+   * the container - unless another shipment still has the old one: then it is that one's. Whether Invoicing is owed it.
+   */
+  private async recordContainersOfFullLoad(
+    tx: Tx,
+    { id, companyId }: ShipmentRecord,
+    masterJobId: string,
+    had: readonly ContainerLine[],
+    renumbered: ReadonlyMap<string, string>,
+    by: { userId: string; role?: string },
+  ): Promise<boolean> {
     const houses = await shipmentRepository.findByMasterJobId(masterJobId, companyId, tx);
     const rows = await containerRepository.listByShipmentIds(houses.map((h) => h.id), companyId, tx);
     const before = [...rows.filter((r) => r.shipmentId !== id), ...had.map((c) => ({ shipmentId: id, containerNumber: c.containerNumber, sealNumber: c.sealNumber, type: c.type }))];
     const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
-    await masterJobHistoryRepository.add(tx, { companyId, masterJobId, userId }, containerChanges(containersFromHouses(before), containersFromHouses(rows), new Map(), jobNumbers));
+    const [was, now] = [containersFromHouses(before), containersFromHouses(rows)];
+    const others = new Set(rows.filter((r) => r.shipmentId !== id).map((r) => normalizeContainerNumber(r.containerNumber)));
+    const renamed = new Map([...renumbered].filter(([from]) => !others.has(from)).map(([from, to]) => [to, from]));
+    // One corrected into a container the master job had already is no line of its own: that one's shipments change, and the old one goes.
+    const oneLine = new Map([...renamed].filter(([to]) => renumbered.has(to) || !was.some((c) => c.containerNumber === to)));
+    await masterJobHistoryRepository.add(tx, { companyId, masterJobId, userId: by.userId }, containerChanges(was, now, oneLine, jobNumbers));
+    return renameContainersInTurn(tx, { id: masterJobId, companyId }, renamed, by);
   }
 
   async softDelete(id: string, companyId: string, userId?: string, role?: string): Promise<void> {
@@ -3063,8 +3097,9 @@ class ShipmentService {
   /**
    * In the shipment's write turn, with the new master job held (masterJobRepository.turn): puts it on this master job,
    * or takes it off its own (null), with a line in its history by `userId` of the one it was on and the one it is on now.
+   * The checklist ticks the old one's filings made go with it.
    */
-  async setMasterJobInTurn(tx: Tx, shipment: Pick<ShipmentRecord, "id" | "companyId" | "masterJobId" | "jobNumber">, to: Pick<MasterJobRecord, "id" | "mczNumber"> | null, userId: string): Promise<void> {
+  async setMasterJobInTurn(tx: Tx, shipment: Pick<ShipmentRecord, "masterJobId" | "jobNumber"> & TickedShipment, to: Pick<MasterJobRecord, "id" | "mczNumber"> | null, userId: string): Promise<void> {
     if ((shipment.masterJobId ?? null) === (to?.id ?? null)) return;
     const { id, companyId } = shipment;
     const from = shipment.masterJobId ? ((await masterJobRepository.mczNumbersByIds([shipment.masterJobId], companyId, tx)).get(shipment.masterJobId) ?? null) : null;
@@ -3072,7 +3107,10 @@ class ShipmentService {
     await coLoadingSailingRepository.forgetLeftBehind(tx, id, companyId);
     await shipmentAuditRepository.create({ companyId, shipmentId: id, userId, field: "masterJobMczNumber", oldValue: from, newValue: to?.mczNumber ?? null }, tx);
     const line = { subject: shipment.jobNumber, oldValue: null, newValue: null };
-    if (shipment.masterJobId) await masterJobHistoryRepository.add(tx, { companyId, masterJobId: shipment.masterJobId, userId }, [{ ...line, field: MASTER_JOB_EVENTS.shipmentOff, newValue: to && `Moved to ${to.mczNumber}` }]);
+    if (shipment.masterJobId) {
+      await reopenTicksOfLeft(tx, shipment.masterJobId, from ?? "", shipment, userId);
+      await masterJobHistoryRepository.add(tx, { companyId, masterJobId: shipment.masterJobId, userId }, [{ ...line, field: MASTER_JOB_EVENTS.shipmentOff, newValue: to && `Moved to ${to.mczNumber}` }]);
+    }
     if (to) await masterJobHistoryRepository.add(tx, { companyId, masterJobId: to.id, userId }, [{ ...line, field: MASTER_JOB_EVENTS.shipmentOn, newValue: from && `From ${from}` }]);
   }
 }

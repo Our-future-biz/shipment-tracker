@@ -76,12 +76,13 @@ const COLUMNS: AppGridColumn<HaulierInvoice>[] = [
         formatDate(i.dueDate) || dash
       ),
   },
-  { key: "net", title: "Without VAT", text: (i) => formatMoney(i.totalNet, i.currency), sorter: (a, b) => a.totalNet - b.totalNet },
-  { key: "withVat", title: "With VAT", text: (i) => formatMoney(i.totalGross, i.currency), sorter: (a, b) => a.totalGross - b.totalGross },
+  { key: "net", title: "Without VAT", text: (i) => formatMoney(i.totalNet, i.currency), money: (i) => ({ amount: i.totalNet, currency: i.currency }), sorter: (a, b) => a.totalNet - b.totalNet },
+  { key: "withVat", title: "With VAT", text: (i) => formatMoney(i.totalGross, i.currency), money: (i) => ({ amount: i.totalGross, currency: i.currency }), sorter: (a, b) => a.totalGross - b.totalGross },
   {
     key: "difference",
     title: "Difference",
     text: (i) => differenceText(i.difference, i.currency),
+    money: (i) => ({ amount: i.difference, currency: i.currency }),
     sorter: (a, b) => Math.abs(a.difference) - Math.abs(b.difference),
     render: (_, i) => <span className={i.difference ? "font-semibold text-amber-700" : "text-emerald-700"}>{differenceText(i.difference, i.currency)}</span>,
   },

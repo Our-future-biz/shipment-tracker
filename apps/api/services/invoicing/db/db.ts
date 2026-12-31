@@ -13,6 +13,7 @@ import * as invoiceProfileSchema from "../schemas/invoiceProfile.schema";
 import * as invoiceSchema from "../schemas/invoice.schema";
 import * as invoiceFollowupOutboxSchema from "../schemas/invoiceFollowupOutbox.schema";
 import * as masterJobCostSchema from "../schemas/masterJobCost.schema";
+import * as masterJobContainerRenameSchema from "../schemas/masterJobContainerRename.schema";
 import * as sellingAmountRequestSchema from "../schemas/sellingAmountRequest.schema";
 
 export const DB = new SQLDatabase("invoicing", {
@@ -35,6 +36,7 @@ export const db = drizzle(pool, {
     ...invoiceSchema,
     ...invoiceFollowupOutboxSchema,
     ...masterJobCostSchema,
+    ...masterJobContainerRenameSchema,
     ...sellingAmountRequestSchema,
   },
 });

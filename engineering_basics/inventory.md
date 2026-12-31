@@ -8,15 +8,15 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 15 |
 | Databases | 13 |
-| Tables | 201 |
-| Migrations | 64 |
+| Tables | 203 |
+| Migrations | 67 |
 | Endpoints the web can call (`expose: true`) | 889 |
 | …of which public (`auth` not `true`) | 31 |
-| Internal endpoints (`expose: false`) | 177 |
+| Internal endpoints (`expose: false`) | 179 |
 | Pub/Sub topics | 8 |
 | Pub/Sub subscriptions | 20 |
-| Cron jobs | 19 |
-| Outbox tables | 8 |
+| Cron jobs | 20 |
+| Outbox tables | 9 |
 | Buckets | 8 |
 | Secrets | 2 |
 
@@ -33,11 +33,11 @@ Every service registers a guard that runs before each endpoint the web can call.
 | `extraction` | — | `warehouseRoleGuard` | 13 / 0 | 0 | 0 |
 | `fx` | `fx` | `warehouseRoleGuard` | 11 / 3 | 5 | 2 |
 | `holidays` | `holidays` | `warehouseRoleGuard`, `badIdGuard` | 6 / 2 | 2 | 2 |
-| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 119 / 33 | 32 | 5 |
+| `invoicing` | `invoicing` | `warehouseRoleGuard`, `badIdGuard` | 119 / 34 | 33 | 7 |
 | `loadingPlanner` | `loadingPlanner` | `warehouseRoleGuard` | 8 / 1 | 2 | 1 |
 | `quotes` | `quotes` | `warehouseRoleGuard` | 39 / 11 | 8 | 1 |
 | `sales` | `sales` | `warehouseRoleGuard`, `badIdGuard` | 19 / 0 | 3 | 1 |
-| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 230 / 58 | 47 | 18 |
+| `shipments` | `shipments` | `warehouseRoleGuard`, `badIdGuard` | 230 / 59 | 48 | 19 |
 | `tariffs` | `tariffs` | `warehouseRoleGuard` | 39 / 2 | 11 | 2 |
 | `trucking` | `trucking` | `warehouseRoleGuard` | 150 / 23 | 38 | 20 |
 | `warehouse` | `warehouse` | `own middleware (inline)` | 135 / 16 | 23 | 3 |
@@ -118,6 +118,7 @@ Cron jobs do not fire under `encore run`. Locally, some services start a timer i
 | `quotes-tariff-check` | `quotes` | `0 2 * * *` | Check the tariffs of quotes not yet sent | `/internal/quotes/tariff-check` (`_cronTariffCheck`) |
 | `shipments-absence-cover` | `shipments` | `every 15m` | Set and clear the Holiday Cover of absences | `/internal/shipments/absence-cover/run` (`_cronAbsenceCover`) |
 | `shipments-event-outbox` | `shipments` | `every 1m` | Publish shipment deletes | `/internal/shipments/event-outbox/deliver` (`_cronShipmentEventOutbox`) |
+| `shipments-master-job-rename-outbox` | `shipments` | `every 1m` | Pass corrected container numbers to the cost lines | `/internal/shipments/master-job-rename-outbox/deliver` (`_cronMasterJobRenameOutbox`) |
 | `shipments-push-outbox` | `shipments` | `every 1m` | Pass shipment changes to Trucking and the warehouse | `/internal/shipments/push-outbox/deliver` (`_cronShipmentPushOutbox`) |
 | `shipments-quote-links-reconcile` | `shipments` | `every 1h` | Reconcile quote ↔ shipment links | `/internal/shipments/quote-links/reconcile` (`_cronQuoteLinksReconcile`) |
 | `shipments-user-links` | `shipments` | `30 2 * * *` | Link Handled By and Holiday Cover to their users | `/internal/shipments/user-links/backfill` (`_cronShipmentUserLinks`) |
@@ -138,6 +139,7 @@ Tables that spread `outboxColumns` (`lib/outbox/outbox.columns.ts`): what a serv
 |---|---|---|
 | `customer_event_outbox` | `customers` | `services/customers/schemas/customerEventOutbox.schema.ts` |
 | `invoice_followup_outbox` | `invoicing` | `services/invoicing/schemas/invoiceFollowupOutbox.schema.ts` |
+| `master_job_rename_outbox` | `shipments` | `services/shipments/schemas/masterJobRenameOutbox.schema.ts` |
 | `quote_event_outbox` | `quotes` | `services/quotes/schemas/quoteEventOutbox.schema.ts` |
 | `shipment_event_outbox` | `shipments` | `services/shipments/schemas/shipmentEventOutbox.schema.ts` |
 | `shipment_push_outbox` | `shipments` | `services/shipments/schemas/shipmentPushOutbox.schema.ts` |
@@ -178,7 +180,7 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 | `APP_URL` | `lib/appUrl.ts`, `services/fx/services/fxAlert.service.ts`, `services/trucking/encore.service.ts` |
 | `EMAIL_FROM` | `lib/email.ts` |
 | `JWT_SECRET` | `services/auth/services/auth.service.ts` |
-| `VITEST` | `services/customers/services/customerEvents.service.ts`, `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
+| `VITEST` | `services/customers/services/customerEvents.service.ts`, `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/masterJobRenames.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
 | `WAREHOUSE_EMAIL_SIGNATURE` | `services/warehouse/services/emailSupplier.service.ts` |
 
 ## Public endpoints

@@ -109,6 +109,25 @@ describe("marking a filing as sent", () => {
   });
 
   // Checked on 30 Dec 2026: a tick somebody set again by hand went with the mark.
+  it("opens the ticks again of a shipment that leaves, by itself or to another master job, and never one a person set", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const editor = { userID: EVA, role: "manager" };
+    const c = await house(companyId, "CZLCL00000003");
+    await masterJobService.linkShipments(mj.id, companyId, [c.id], EVA, { editor });
+    await db.insert(shipmentTaskTable).values({ companyId, shipmentId: c.id, taskKey: "exp_si_filed", completed: true, completedAt: NOW, completedById: EVA });
+    await service.markSent(mj.id, me, "siClosing", NOW);
+    expect([await ticks(a.id), await ticks(b.id)]).toEqual([["exp_si_filed"], ["exp_si_filed"]]);
+    await masterJobService.unlinkShipment(mj.id, companyId, b.id, EVA);
+    // The SI of the next master job is another one: a is not on it as filed.
+    const next = await masterJobRepository.createWithMczNumber(companyId, "", { ...SEA, ...DATES });
+    await masterJobService.linkShipments(next.id, companyId, [a.id], EVA, { editor });
+    await masterJobService.unlinkShipment(mj.id, companyId, c.id, EVA);
+    expect([await ticks(a.id), await ticks(b.id), await ticks(c.id)]).toEqual([[], [], ["exp_si_filed"]]);
+    // Back on it, its task is still for a person to tick.
+    await masterJobService.linkShipments(mj.id, companyId, [b.id], EVA, { editor });
+    expect(await ticks(b.id)).toEqual([]);
+  });
+
   it("leaves the tick a person took off and set again after it, also when it was sent again meanwhile", async () => {
     const { companyId, mj, a, b, me } = await setUp();
     await service.markSent(mj.id, me, "siClosing", NOW);

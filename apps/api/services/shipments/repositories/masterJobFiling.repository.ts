@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { FilingKey } from "../lib/managersCockpit";
 import { masterJobTable } from "../schemas/masterJob.schema";
@@ -39,6 +39,14 @@ class MasterJobFilingRepository {
     await this.takeOff(tx, values.companyId, values.masterJobId, values.filing);
     const [row] = await tx.insert(t).values(values).returning();
     return row!;
+  }
+
+  /** The mark no longer answers for a tick on this shipment; it still says the shipment was in the box it was sent for. */
+  async forgetTick(tx: Tx, id: string, companyId: string, shipmentId: string): Promise<void> {
+    await tx
+      .update(t)
+      .set({ tickedIds: sql`array_remove(${t.tickedIds}, ${shipmentId}::uuid)`, updatedAt: new Date() })
+      .where(and(live(companyId), eq(t.id, id)));
   }
 
   async takeOff(tx: Tx, companyId: string, masterJobId: string, filing: FilingKey): Promise<void> {

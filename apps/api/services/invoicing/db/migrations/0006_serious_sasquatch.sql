@@ -1,0 +1,1 @@
+ALTER TABLE "master_job_cost" ADD COLUMN "container_set_at" timestamp with time zone;

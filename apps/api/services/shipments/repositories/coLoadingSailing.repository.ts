@@ -172,6 +172,12 @@ const unmarkedOf = (sailingId: string, companyId: string, cancelledStatus: strin
     sql`EXISTS (SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.id} = ${links.shipmentId} AND ${shipmentTable.companyId} = ${links.companyId} AND ${shipmentTable.deletedAt} IS NULL AND ${shipmentTable.status} <> ${cancelledStatus})`,
   )!;
 
+/** How many agents' bookings wait on the sailing. Under its lock: a new one holds the sailing too (heldLive). */
+async function bookingsWaiting(tx: Tx, sailingId: string, companyId: string): Promise<number> {
+  const [row] = await tx.select({ n: count() }).from(agentBookings).where(and(eq(agentBookings.companyId, companyId), eq(agentBookings.sailingId, sailingId), eq(agentBookings.status, "waiting"), isNull(agentBookings.deletedAt)));
+  return row?.n ?? 0;
+}
+
 /**
  * The live sailings of these ids, held with a lock that a removal of one (removeJudged), an Edit
  * sailing and a save of its box costs wait for - and that waits for them: what is judged under it
@@ -273,15 +279,15 @@ class CoLoadingSailingRepository {
    * departure date in the same turn when the change makes it leave (Test Council S1-Q2 (b)) - the
    * date moved is recorded as Edit sailing records it, and so is the cut-off, moved to that day when it
    * was after it; set back, it gets the planned ones again (datesBeforeLeaving), recorded too. A sailing that leaves keeps the planning share and the inland weight it left with, and one set
-   * back goes by today's again (figuresOnLeaving). `judge` also sees the whole row. The sailing
-   * as it is now; null when it is not found.
+   * back goes by today's again (figuresOnLeaving). `judge` also sees the whole row and how many
+   * agents' bookings wait on the sailing. The sailing as it is now; null when it is not found.
    */
   async setStageRecorded(
     id: string,
     companyId: string,
     stage: string,
     by: { id: string; name: string },
-    judge: (now: string, unmarked: number, row: CoLoadingSailingRecord) => SailingChange | null,
+    judge: (now: string, unmarked: number, row: CoLoadingSailingRecord, waitingBookings: number) => SailingChange | null,
     marks: { cancelledStatus: string; markLoaded: (now: string) => boolean; departureOnLeaving?: string } = { cancelledStatus: "", markLoaded: () => false },
   ): Promise<CoLoadingSailingRecord | null> {
     return db.transaction(async (tx) => {
@@ -290,7 +296,7 @@ class CoLoadingSailingRepository {
       if (!now) return null;
       const unmarked = unmarkedOf(id, companyId, marks.cancelledStatus);
       const [open] = await tx.select({ n: count() }).from(links).where(unmarked);
-      const change = judge(now.stage, open?.n ?? 0, now);
+      const change = judge(now.stage, open?.n ?? 0, now, await bookingsWaiting(tx, id, companyId));
       if (!change) return now;
       if (marks.markLoaded(now.stage)) {
         const at = new Date();
@@ -672,8 +678,8 @@ class CoLoadingSailingRepository {
       const [masterJob] = now.masterJobId
         ? await tx.select({ mczNumber: masterJobTable.mczNumber }).from(masterJobTable).where(and(eq(masterJobTable.id, now.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
         : [];
-      const [booked] = await tx.select({ n: count() }).from(agentBookings).where(and(eq(agentBookings.companyId, companyId), eq(agentBookings.sailingId, id), eq(agentBookings.status, "waiting"), isNull(agentBookings.deletedAt)));
-      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null, linked?.cancelled ?? 0, booked?.n ?? 0);
+      const waitingBookings = await bookingsWaiting(tx, id, companyId);
+      judge(linked?.n ?? 0, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx), masterJob?.mczNumber ?? null, linked?.cancelled ?? 0, waitingBookings);
       const at = new Date();
       await tx.update(sailings).set({ deletedAt: at, updatedAt: at }).where(live);
       const words = removedSailingWords(now, isSailingStage(now.stage) ? SAILING_STAGE_LABEL[now.stage] : now.stage);

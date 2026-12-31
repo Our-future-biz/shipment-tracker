@@ -264,6 +264,10 @@ describe("a container's milestones follow the container, and only it", () => {
     expect(await eventsOf(b.id)).toEqual([["discharged", "", "2026-12-10", "user"]]);
     expect(await ticksOf(b.id)).not.toContain("imp_arrived_hub");
     expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+    // Also off one with a container of its own that has no number yet.
+    await db.insert(containerTable).values({ companyId, shipmentId: a.id, containerNumber: "", type: "40' HC" });
+    await masterJobService.unlinkShipment(mj.id, companyId, a.id, EVA);
+    expect([await eventsOf(a.id), await ticksOf(a.id)]).toEqual([[], []]);
   });
 
   it("go with a shipment to the other container: its tick is true only when that one arrived", async () => {
@@ -290,6 +294,191 @@ describe("a container's milestones follow the container, and only it", () => {
     await save([]);
     expect([await eventsOf(late.id), await ticksOf(late.id)]).toEqual([[], []]);
     expect([await eventsOf(a.id), await eventsOf(b.id)].map((e) => e.length)).toEqual([1, 1]);
+  });
+
+  it("reach a shipment whose number is corrected into a container others are in, and nobody by a correction of all of them", async () => {
+    const { companyId, mj, a, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    await service.setFreeTime(mj.id, me, { freeTimeDays: 7, freeTimeFrom: "discharge", lastFreeDayStated: "", boxes: [{ containerNumber: BOX, seen: { freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDayStated: "" } }] });
+    const late = await house(companyId, "CZFCL00000003", { loadType: "Full Load" });
+    await masterJobService.linkShipments(mj.id, companyId, [late.id], EVA, { editor });
+    const save = (containers: object[]) => shipmentService.update(late.id, companyId, { containers } as never, EVA, "manager");
+    await save([{ containerNumber: OTHER, sealNumber: "", type: "40' HC" }]);
+    expect([await eventsOf(late.id), await ticksOf(late.id)]).toEqual([[], []]);
+    const [row] = await db.select().from(containerTable).where(eq(containerTable.shipmentId, late.id));
+    await save([{ id: row!.id, containerNumber: BOX, sealNumber: "", type: "40' HC" }]);
+    expect(await eventsOf(late.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+    expect(await ticksOf(late.id)).toContain("imp_arrived_hub");
+    expect(await freeTimeOf(late.id)).toEqual(await freeTimeOf(a.id));
+    expect((await freeTimeOf(late.id))[0]![1]).toBe(7);
+  });
+
+  /** What `days` of free time from discharge, and a milestone's day, make of a container on the master job. */
+  const facts = async (mjId: string, me: ReturnType<typeof manager>, containerNumber: string, day: string, days: number) => {
+    await service.setMilestone(mjId, me, { kind: "hub_arrived", day, boxes: [{ containerNumber, seen: "" }] }, NOW);
+    await service.setFreeTime(mjId, me, { freeTimeDays: days, freeTimeFrom: "discharge", lastFreeDayStated: "", boxes: [{ containerNumber, seen: { freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDayStated: "" } }] });
+  };
+  const arrived = (containerNumber: string, day: string) => [["hub_arrived", containerNumber, day, "master_job"]];
+  const strikes = async (shipmentId: string) =>
+    (await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, shipmentId), eq(shipmentAuditTable.field, "trackingEvent:hub_arrived")))).map((r) => r.newValue);
+
+  // The days of the number it had by mistake were taken along, and passed on as the container's: the last ones written.
+  it("are those of the container a shipment is corrected into, not of the number it had by mistake", async () => {
+    const { companyId, mj, a, b, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    const late = await house(companyId, "CZFCL00000003", { loadType: "Full Load" });
+    await masterJobService.linkShipments(mj.id, companyId, [late.id], EVA, { editor });
+    const save = (containers: object[]) => shipmentService.update(late.id, companyId, { containers } as never, EVA, "manager");
+    await save([{ containerNumber: OTHER, sealNumber: "", type: "40' HC" }]);
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await facts(mj.id, me, OTHER, "2026-12-18", 3);
+    await trackingService.record(late.id, me, { kind: "discharged", occurredOn: "2026-12-10", containerNumber: OTHER });
+    const [row] = await db.select().from(containerTable).where(eq(containerTable.shipmentId, late.id));
+    await save([{ id: row!.id, containerNumber: BOX, sealNumber: "", type: "40' HC" }]);
+    // What somebody recorded on the shipment itself goes on with its number.
+    expect((await eventsOf(late.id)).sort()).toEqual([["discharged", BOX, "2026-12-10", "user"], ...arrived(BOX, "2026-12-20")]);
+    expect(await freeTimeOf(late.id)).toEqual([[BOX, 7, null]]);
+    expect(await strikes(late.id)).toEqual([`struck: it was recorded of ${OTHER}, and the container is ${BOX}`]);
+    expect([await eventsOf(a.id), await eventsOf(b.id)]).toEqual([arrived(BOX, "2026-12-20"), arrived(BOX, "2026-12-20")]);
+    expect((await service.get(mj.id, me, NOW)).boxes[0]!.milestones.find((m) => m.kind === "hub_arrived")).toMatchObject({ day: "2026-12-20", differs: [] });
+  });
+
+  it("are the container's own on the master job's Container Details too, and go with a tick that is not true of it", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const apart = [line(BOX, [a.id]), line(OTHER, [b.id])];
+    await set(mj.id, companyId, ...apart);
+    await facts(mj.id, me, OTHER, "2026-12-18", 3);
+    await db.update(containerTable).set({ freeTimeDays: 7 }).where(eq(containerTable.shipmentId, a.id));
+    expect(await ticksOf(b.id)).toContain("imp_arrived_hub");
+    await masterJobService.setContainers(mj.id, companyId, [line(BOX, [a.id, b.id])], EVA, editor, apart, [{ from: OTHER, to: BOX }]);
+    expect([await eventsOf(b.id), await ticksOf(b.id), await freeTimeOf(b.id)]).toEqual([[], [], [[BOX, 7, null]]]);
+    expect(await eventsOf(a.id)).toEqual([]);
+  });
+
+  it("stay the container's when its row is removed and another is corrected into its number at once, on either screen", async () => {
+    for (const onShipment of [true, false]) {
+      const load = onShipment ? { loadType: "Full Load" } : {};
+      const { companyId, mj, a, b, me } = await setUp(load, load);
+      const both = [line(OTHER, [a.id]), line(BOX, [a.id, b.id])];
+      await set(mj.id, companyId, ...both);
+      await facts(mj.id, me, BOX, "2026-12-20", 7);
+      await facts(mj.id, me, OTHER, "2026-12-18", 3);
+      const row = (await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id))).find((c) => c.containerNumber === OTHER)!;
+      if (onShipment) await shipmentService.update(a.id, companyId, { containers: [{ id: row.id, containerNumber: BOX, sealNumber: "", type: "40' HC" }] } as never, EVA, "manager");
+      else await masterJobService.setContainers(mj.id, companyId, [line(BOX, [a.id, b.id])], EVA, editor, both, [{ from: OTHER, to: BOX }]);
+      expect([await eventsOf(a.id), await eventsOf(b.id)]).toEqual([arrived(BOX, "2026-12-20"), arrived(BOX, "2026-12-20")]);
+      expect([await freeTimeOf(a.id), await freeTimeOf(b.id)]).toEqual([[[BOX, 7, null]], [[BOX, 7, null]]]);
+      expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+    }
+  });
+
+  it("stay the only shipment's own, of the container and not of the number corrected into it", async () => {
+    const { companyId, mj, a, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    await set(mj.id, companyId, line(OTHER, [a.id]), line(BOX, [a.id]));
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await facts(mj.id, me, OTHER, "2026-12-18", 3);
+    const row = (await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id))).find((c) => c.containerNumber === OTHER)!;
+    await shipmentService.update(a.id, companyId, { containers: [{ id: row.id, containerNumber: BOX, sealNumber: "", type: "40' HC" }] } as never, EVA, "manager");
+    expect([await eventsOf(a.id), await freeTimeOf(a.id)]).toEqual([arrived(BOX, "2026-12-20"), [[BOX, 7, null]]]);
+  });
+
+  it("go with a container corrected and given to another shipment in one save", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const now = [line(BOX, [b.id])];
+    await set(mj.id, companyId, ...now);
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await masterJobService.setContainers(mj.id, companyId, [line(OTHER, [a.id])], EVA, editor, now, [{ from: BOX, to: OTHER }]);
+    expect([await eventsOf(a.id), await freeTimeOf(a.id)]).toEqual([arrived(OTHER, "2026-12-20"), [[OTHER, 7, null]]]);
+    expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+    expect([await eventsOf(b.id), await ticksOf(b.id)]).toEqual([[], []]);
+  });
+
+  // A shipment in BOX, whose number goes to another container in the same save: it is in that other one now.
+  it("are those of the container that has the number now, for a shipment that stays on the number", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const now = [line(BOX, [a.id]), line(OTHER, [b.id])];
+    await set(mj.id, companyId, ...now);
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await facts(mj.id, me, OTHER, "2026-12-18", 3);
+    const THIRD = "TCLU4265447";
+    await masterJobService.setContainers(mj.id, companyId, [line(THIRD, []), line(BOX, [a.id, b.id])], EVA, editor, now, [{ from: BOX, to: THIRD }, { from: OTHER, to: BOX }]);
+    expect([await eventsOf(a.id), await eventsOf(b.id)]).toEqual([arrived(BOX, "2026-12-18"), arrived(BOX, "2026-12-18")]);
+    expect([await freeTimeOf(a.id), await freeTimeOf(b.id)]).toEqual([[[BOX, 3, null]], [[BOX, 3, null]]]);
+  });
+
+  // Linked with a row of the same number and not given it on the master job: the correction there does not reach its row.
+  it("stay on a shipment whose own row the master job's correction leaves as it is", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const now = [line(BOX, [a.id])];
+    await set(mj.id, companyId, ...now);
+    await db.delete(containerTable).where(eq(containerTable.shipmentId, b.id));
+    await db.insert(containerTable).values({ companyId, shipmentId: b.id, containerNumber: BOX, type: "40' HC" });
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await masterJobService.setContainers(mj.id, companyId, [line(OTHER, [a.id])], EVA, editor, now, [{ from: BOX, to: OTHER }]);
+    expect([await eventsOf(a.id), await freeTimeOf(a.id)]).toEqual([arrived(OTHER, "2026-12-20"), [[OTHER, 7, null]]]);
+    expect([await eventsOf(b.id), await freeTimeOf(b.id), await strikes(b.id)]).toEqual([arrived(BOX, "2026-12-20"), [[BOX, 7, null]], []]);
+    expect(await ticksOf(b.id)).toContain("imp_arrived_hub");
+  });
+
+  // The number was corrected on one shipment first, so it is on a row already, and is the same container all the same.
+  it("stay when the number is corrected on one shipment first, then on the master job or on the other shipment", async () => {
+    for (const onMasterJob of [true, false]) {
+      const { companyId, mj, a, b, me } = await setUp();
+      const correct = async (id: string) => {
+        const [row] = await db.select().from(containerTable).where(eq(containerTable.shipmentId, id));
+        await shipmentService.update(id, companyId, { containers: [{ id: row!.id, containerNumber: OTHER, sealNumber: "", type: "40' HC" }] } as never, EVA, "manager");
+      };
+      await correct(a.id);
+      await facts(mj.id, me, BOX, "2026-12-20", 7);
+      expect([await eventsOf(a.id), await eventsOf(b.id)]).toEqual([[], arrived(BOX, "2026-12-20")]);
+      if (onMasterJob) await masterJobService.setContainers(mj.id, companyId, [line(OTHER, [a.id, b.id])], EVA, editor, [line(BOX, [a.id, b.id])], [{ from: BOX, to: OTHER }]);
+      else await correct(b.id);
+      expect([await eventsOf(b.id), await freeTimeOf(b.id)]).toEqual([arrived(OTHER, "2026-12-20"), [[OTHER, 7, null]]]);
+      expect(await ticksOf(b.id)).toContain("imp_arrived_hub");
+    }
+  });
+
+  it("take the tick with them from a shipment that has a container without a number too", async () => {
+    const { companyId, mj, a, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    const other = await house(companyId, "CZFCL00000003", { loadType: "Full Load" });
+    await masterJobService.linkShipments(mj.id, companyId, [other.id], EVA, { editor });
+    const save = (id: string, containers: object[]) => shipmentService.update(id, companyId, { containers: containers.map((c) => ({ sealNumber: "", type: "40' HC", ...c })) } as never, EVA, "manager");
+    await save(other.id, [{ containerNumber: OTHER }]);
+    const [row] = await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id));
+    await save(a.id, [{ id: row!.id, containerNumber: BOX }, { containerNumber: "" }]);
+    const blank = (await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id))).find((c) => !c.containerNumber)!;
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+    await save(a.id, [{ id: row!.id, containerNumber: OTHER }, { id: blank.id, containerNumber: "" }]);
+    expect([await eventsOf(a.id), await ticksOf(a.id)]).toEqual([[], []]);
+  });
+
+  it("stay each container's own when a shipment's two numbers change places and another shipment is in one of them", async () => {
+    const { companyId, mj, a, b, me } = await setUp({ loadType: "Full Load" }, { loadType: "Full Load" });
+    await set(mj.id, companyId, line(BOX, [a.id, b.id]), line(OTHER, [a.id]));
+    await facts(mj.id, me, BOX, "2026-12-20", 7);
+    await facts(mj.id, me, OTHER, "2026-12-18", 3);
+    const rows = await db.select().from(containerTable).where(eq(containerTable.shipmentId, a.id));
+    const swapped = rows.map((r) => ({ id: r.id, containerNumber: r.containerNumber === BOX ? OTHER : BOX, sealNumber: "", type: "40' HC" }));
+    await shipmentService.update(a.id, companyId, { containers: swapped } as never, EVA, "manager");
+    expect((await eventsOf(a.id)).sort()).toEqual([...arrived(BOX, "2026-12-20"), ...arrived(OTHER, "2026-12-18")]);
+    expect((await freeTimeOf(a.id)).sort()).toEqual([[BOX, 7, null], [OTHER, 3, null]]);
+    expect(await ticksOf(a.id)).toContain("imp_arrived_hub");
+    expect([await eventsOf(b.id), await freeTimeOf(b.id)]).toEqual([arrived(BOX, "2026-12-20"), [[BOX, 7, null]]]);
+  });
+
+  it("reach the shipments of a container corrected on the master job into one there was already, and bring back nothing struck", async () => {
+    const { companyId, mj, a, b, me } = await setUp();
+    const at = { userID: EVA, role: "manager" };
+    const apart = [line(BOX, [a.id]), line(OTHER, [b.id])];
+    await masterJobService.setContainers(mj.id, companyId, apart, EVA, at);
+    await record(mj, me, "hub_arrived", "2026-12-20");
+    expect(await eventsOf(b.id)).toEqual([]);
+    await masterJobService.setContainers(mj.id, companyId, [line(BOX, [a.id, b.id])], EVA, at, apart, [{ from: OTHER, to: BOX }]);
+    expect(await eventsOf(b.id)).toEqual([["hub_arrived", BOX, "2026-12-20", "master_job"]]);
+    // Struck on one, then the number corrected for both: the same container, so it stays off.
+    await db.update(events).set({ deletedAt: new Date() }).where(eq(events.shipmentId, b.id));
+    await masterJobService.setContainers(mj.id, companyId, [line(OTHER, [a.id, b.id])], EVA, at, undefined, [{ from: BOX, to: OTHER }]);
+    expect([await eventsOf(a.id), await eventsOf(b.id)]).toEqual([[["hub_arrived", OTHER, "2026-12-20", "master_job"]], []]);
   });
 
   it("reach a cancelled shipment that counts again", async () => {

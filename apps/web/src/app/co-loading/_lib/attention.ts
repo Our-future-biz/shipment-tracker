@@ -201,11 +201,12 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
  * sailing - which brings the board's own counts of its customers still to tell and its short-shipped
  * cargo, and its service's direction - its box and its parties' screening. What the board counts is
  * taken as the server gives it, never counted again here, so the header says what the board says.
- * `today` and `boxCostsSet` as sailingAttention takes them.
+ * `today` and `boxCostsSet` as sailingAttention takes them. `box` null: it could not be read, so the marks that need it
+ * (its fill, its cancelled and its dangerous cargo) are left out; the page says so.
  */
-export function sailingPageAttention(sailing: AttentionSailing, box: BoxUtilization, screening: AttentionSailing["screening"], today: string, boxCostsSet?: boolean): AttentionFlag[] {
+export function sailingPageAttention(sailing: AttentionSailing, box: BoxUtilization | null, screening: AttentionSailing["screening"], today: string, boxCostsSet?: boolean): AttentionFlag[] {
   return sailingAttention(
-    { ...sailing, fill: fillOfBox(box), cancelled: box.notCounted, dangerous: box.rows.filter((r) => isAboard(r) && r.dangerous).length, screening: screening ?? null },
+    { ...sailing, fill: box && fillOfBox(box), cancelled: box?.notCounted, dangerous: box?.rows.filter((r) => isAboard(r) && r.dangerous).length, screening: screening ?? null },
     today,
     boxCostsSet,
   );
@@ -240,17 +241,22 @@ export function lateSailingsFlag(sailings: readonly { stage?: string | null; dep
 /** At most this many sailings are named in one line of a question. */
 const NAMED = 10;
 
+/** The start of a sentence: bookings of the handling agent that wait for our answer, which the server asks for first. */
+export const waitingBookingsWords = (n: number): string => (n === 1 ? "1 booking of the handling agent waits: accept or refuse it" : `${n} bookings of the handling agent wait: accept or refuse them`);
+
 /**
  * What closing a service warns of: its sailings still Open or Closed for cargo and those on the water, by name - they are
- * gone from "Sailings to come" for everyone while it is closed. "" when it has none. A warning only.
+ * gone from "Sailings to come" for everyone while it is closed - and the `waiting` bookings of its handling agent:
+ * closing is refused until they are answered. "" when it has none.
  */
-export function closingWarning(sailings: readonly { stage?: string | null; vessel: string; voyage: string }[], direction: string): string {
+export function closingWarning(sailings: readonly { stage?: string | null; vessel: string; voyage: string }[], direction: string, waiting = 0): string {
+  const bookings = waiting > 0 ? `${waitingBookingsWords(waiting)} before the service is closed.` : "";
   const names = (list: typeof sailings) => `${list.slice(0, NAMED).map(sailingTitle).join(", ")}${list.length > NAMED ? ` and ${list.length - NAMED} more` : ""}`;
   const ahead = sailings.filter((s) => !stageHasLeft(s));
   const water = sailings.filter((s) => onTheWater({ stage: s.stage, direction }));
   const parts = [ahead.length > 0 && `still Open or Closed for cargo: ${names(ahead)}`, water.length > 0 && `on the water: ${names(water)}`].filter(Boolean);
-  if (parts.length === 0) return "";
-  return `It has sailings ${parts.join("; ")}. While the service is closed, ${ahead.length + water.length === 1 ? "it disappears" : "they disappear"} from "Sailings to come" for everyone, managers too.`;
+  if (parts.length === 0) return bookings;
+  return `${bookings && `${bookings} `}It has sailings ${parts.join("; ")}. While the service is closed, ${ahead.length + water.length === 1 ? "it disappears" : "they disappear"} from "Sailings to come" for everyone, managers too.`;
 }
 
 /** The board's order: by cut-off, the soonest first; a sailing with no cut-off by its departure; the ones with neither last. */

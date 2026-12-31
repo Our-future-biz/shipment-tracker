@@ -305,13 +305,15 @@ export function fillAfterWords(box: BoxUtilization, added: AddedCargo): string |
   return meters.length > 0 ? `After the move: ${meters.join(", ")}` : null;
 }
 
-/** What the move dialogs say of the sailing picked: the warning, else its fill after the move. Nothing while its box is not read, or was read before its container type was changed: its limits are the old ones. */
-export function moveFillWords(box: BoxUtilization | null, target: { containerType: string } | undefined, added: AddedCargo): { warning: string | null; after: string | null } {
-  if (!box || !target || box.containerType !== target.containerType) return { warning: null, after: null };
+/** What the move dialogs say of the sailing picked: the warning, else its fill after the move, or that its box could not be read (`failed`). Nothing while its box is being read, or was read before its container type was changed: its limits are the old ones. */
+export function moveFillWords(box: BoxUtilization | null, failed: boolean, target: { containerType: string } | undefined, added: AddedCargo): { warning: string | null; after: string | null } {
+  if (!target) return { warning: null, after: null };
+  if (!box) return { warning: failed ? roomUnknownWords(null, true) : null, after: null };
+  if (box.containerType !== target.containerType) return { warning: null, after: null };
   return { warning: overfillWarning(box, added, "move"), after: fillAfterWords(box, added) };
 }
 
-/** What "Put on a sailing" says of the sailing picked for one shipment: the warning Link shipments gives, or that its box could not be read. Nothing before a sailing is picked, or for a box read before its container type was changed. */
+/** What "Put on a sailing" and a service's waiting shipments say of the sailing picked: the warning Link shipments gives, or that its box could not be read. Nothing before a sailing is picked, or for a box read before its container type was changed. */
 export function putFillWords(box: BoxUtilization | null, failed: boolean, target: { containerType: string } | undefined, added: AddedCargo): string | null {
   if (!target) return null;
   if (!box) return failed ? roomUnknownWords(null, true) : null;

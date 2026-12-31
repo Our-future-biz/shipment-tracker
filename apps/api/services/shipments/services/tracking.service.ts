@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { db } from "../db/db";
+import type { Tx } from "../db/db";
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { trucking } from "~encore/clients";
@@ -318,15 +318,15 @@ class TrackingService {
     }
     if (lastFreeDays.some((l) => !isRealYmd(l.day))) throw APIError.invalidArgument("The last free day must be a day as YYYY-MM-DD");
     if (lastFreeDays.length > 0 && !clockApplies(shipment)) throw APIError.failedPrecondition("Only an import by sea or rail runs a free time clock");
-    const freeTimeBoxes: { day: string; boxes: ContainerRecord[] }[] = [];
-    for (const l of lastFreeDays) freeTimeBoxes.push({ day: l.day, boxes: await this.chosenBoxes(shipmentId, companyId, l.containerIds) });
+    const freeTimeBoxes: ContainerRecord[][] = [];
+    for (const l of lastFreeDays) freeTimeBoxes.push(await this.chosenBoxes(shipmentId, companyId, l.containerIds));
     const effects = facts.map((fact) => documentEffect(fact.kind as TrackingKind, shipment, fact.occurredOn));
     const other = (saw: string | undefined, now: string | null | undefined) => saw !== undefined && saw.trim() !== (now ?? "").trim();
     if (
       facts.some((fact, i) => effects[i]!.mode === "apply" && other(fact.replaces, heldBy(shipment, effects[i]!.field))) ||
       other(vesselChange?.replaces?.vessel, shipment.vessel) ||
       other(vesselChange?.replaces?.voyage, shipment.voyage) ||
-      lastFreeDays.some((l, i) => freeTimeBoxes[i]!.boxes.some((box) => other(l.replaces, box.lastFreeDay)))
+      lastFreeDays.some((l, i) => freeTimeBoxes[i]!.some((box) => other(l.replaces, box.lastFreeDay)))
     ) {
       throw APIError.aborted(changedRefusal(shipment.jobNumber));
     }
@@ -343,7 +343,7 @@ class TrackingService {
       if (shipment.masterJobId && vesselOnMaster) await masterJobService.update(shipment.masterJobId, companyId, { vessel, voyage }, actor.userID, this.editorOf(actor));
       else await shipmentService.update(shipmentId, companyId, { vessel, voyage }, actor.userID, actor.role, undefined, undefined, { expected: { vessel: shipment.vessel, voyage: shipment.voyage } });
     }
-    for (const l of freeTimeBoxes) await this.writeFreeTime(shipmentId, actor, l.boxes, { lastFreeDay: l.day });
+    for (const l of lastFreeDays) await this.writeFreeTime(shipment, actor, l.containerIds, { lastFreeDay: l.day }, (box) => other(l.replaces, box.lastFreeDay));
     // The exceptions this keeping adds, each once: a notice may tell the same of several boxes.
     const reported = new Map<string, { label: string; day: string; note: string }>();
     for (const [i, fact] of facts.entries()) {
@@ -370,8 +370,11 @@ class TrackingService {
         const added = await shipmentTrackingEventRepository.addOnce({ ...details, companyId, shipmentId, kind, occurredOn: fact.occurredOn });
         if (added && isExceptionKind(kind)) reported.set(`${kind}:${note}`, { label: TRACKING_KINDS[kind].label, day: fact.occurredOn, note });
       }
-      const closes = effect.mode === "propose" ? undefined : EXCEPTIONS_CLOSED_BY[kind];
+      // A proposal closes and ticks nothing until somebody accepts it; the rest does as one recorded by hand (record).
+      if (effect.mode === "propose") continue;
+      const closes = EXCEPTIONS_CLOSED_BY[kind];
       if (closes) await shipmentTrackingEventRepository.resolveOpen(shipmentId, companyId, closes, actor.userID);
+      for (const taskKey of ticksOfEvent(kind, shipment, containerNumber)) await shipmentTaskRepository.upsert(shipmentId, companyId, taskKey, true, actor.userID);
     }
     // Told in the chat as one recorded by hand is; the same notice kept again adds none, so it tells nothing more.
     for (const exception of reported.values()) await this.tellChat(shipment, companyId, actor.userID, exception);
@@ -390,27 +393,35 @@ class TrackingService {
     if (freeTimeDays !== null && (!Number.isInteger(freeTimeDays) || freeTimeDays < 0 || freeTimeDays > 365)) throw APIError.invalidArgument("Free days must be a whole number from 0 to 365");
     if (!(FREE_TIME_FROM as readonly string[]).includes(freeTimeFrom)) throw APIError.invalidArgument("Free time counts from discharge or from leaving the terminal");
     if (lastFreeDay !== null && !isRealYmd(lastFreeDay)) throw APIError.invalidArgument("The last free day must be a day as YYYY-MM-DD");
-    const boxes = await this.chosenBoxes(shipmentId, actor.companyID, input.containerIds);
     const otherThan = (seen: FreeTimeSeen, box: ContainerRecord) =>
       seen.freeTimeDays !== (box.freeTimeDays ?? null) || seen.freeTimeFrom !== box.freeTimeFrom || seen.lastFreeDay !== (box.lastFreeDay ?? null);
-    if (boxes.some((box) => input.replaces?.some((seen) => seen.containerId === box.id && otherThan(seen, box)))) {
-      throw APIError.aborted(changedRefusal(shipment.jobNumber));
-    }
-    await this.writeFreeTime(shipmentId, actor, boxes, { freeTimeDays, freeTimeFrom, lastFreeDay });
+    const changed = (box: ContainerRecord) => !!input.replaces?.some((seen) => seen.containerId === box.id && otherThan(seen, box));
+    await this.writeFreeTime(shipment, actor, input.containerIds, { freeTimeDays, freeTimeFrom, lastFreeDay }, changed);
   }
 
   /** The shipment's own boxes of these ids; refused when any is not one of them. */
-  private async chosenBoxes(shipmentId: string, companyId: string, containerIds: readonly string[]): Promise<ContainerRecord[]> {
-    const boxes = await containerRepository.listByShipmentId(shipmentId, companyId);
+  private async chosenBoxes(shipmentId: string, companyId: string, containerIds: readonly string[], tx?: Tx): Promise<ContainerRecord[]> {
+    const boxes = await containerRepository.listByShipmentId(shipmentId, companyId, tx);
     const chosen = containerIds.map((id) => boxes.find((b) => b.id === id));
     if (chosen.length === 0 || chosen.some((b) => !b)) throw APIError.invalidArgument("Choose the shipment's own containers");
     return chosen as ContainerRecord[];
   }
 
-  /** Writes free time on the boxes, with who did it in the shipment's log. */
-  private async writeFreeTime(shipmentId: string, actor: TrackingActor, chosen: readonly ContainerRecord[], values: FreeTimeValues): Promise<void> {
+  /**
+   * Writes free time on the boxes, with who did it in the shipment's log, as they are in the shipment's write turn: of two
+   * saves at once the second sees the first's (`changed`: not as the person was shown it, so nothing is saved).
+   */
+  private async writeFreeTime(
+    { id: shipmentId, jobNumber }: ShipmentRecord,
+    actor: TrackingActor,
+    containerIds: readonly string[],
+    values: FreeTimeValues,
+    changed: (box: ContainerRecord) => boolean,
+  ): Promise<void> {
     const companyId = actor.companyID;
-    await db.transaction(async (tx) => {
+    await shipmentRepository.writeTurn(shipmentId, companyId, async (tx) => {
+      const chosen = await this.chosenBoxes(shipmentId, companyId, containerIds, tx);
+      if (chosen.some(changed)) throw APIError.aborted(changedRefusal(jobNumber));
       await containerRepository.setFreeTime(shipmentId, companyId, chosen.map((b) => b.id), values, tx);
       for (const box of chosen) {
         const before = freeTimeText(box);

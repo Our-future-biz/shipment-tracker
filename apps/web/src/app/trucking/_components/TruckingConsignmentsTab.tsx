@@ -43,6 +43,7 @@ import { WORKLIST_PAGE } from "../_lib/tabs";
 
 const STATUSES = Object.keys(CONSIGNMENT_STATUS_CHIP) as ConsignmentStatus[];
 const stop = (e: React.MouseEvent) => e.stopPropagation();
+const czk = (amount: number | null) => (amount === null ? null : { amount, currency: "CZK" });
 
 const buildColumns = (levelLabel: (code: string | null) => string): AppGridColumn<ConsignmentListItem>[] => [
   {
@@ -149,11 +150,12 @@ const buildColumns = (levelLabel: (code: string | null) => string): AppGridColum
       ),
   },
   { key: "haulier", title: "Haulier", text: (c) => c.haulierName ?? "", render: (_, c) => c.haulierName || dash },
-  { key: "sell", title: "Sell CZK", text: (c) => formatMoney(c.sellCzk, "CZK"), sorter: (a, b) => byNumber(a.sellCzk, b.sellCzk) },
+  { key: "sell", title: "Sell CZK", text: (c) => formatMoney(c.sellCzk, "CZK"), money: (c) => czk(c.sellCzk), sorter: (a, b) => byNumber(a.sellCzk, b.sellCzk) },
   {
     key: "buy",
     title: "Buy CZK",
     text: (c) => formatMoney(c.buyCzk, "CZK"),
+    money: (c) => czk(c.buyCzk),
     sorter: (a, b) => byNumber(a.buyCzk, b.buyCzk),
     render: (_, c) =>
       c.buyCzk == null ? (

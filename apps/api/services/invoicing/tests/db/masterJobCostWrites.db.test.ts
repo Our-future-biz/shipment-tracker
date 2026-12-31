@@ -7,6 +7,7 @@ import { sellingAmountRequestRepository } from "../../repositories/sellingAmount
 import { invoiceCostTable } from "../../schemas/invoiceCost.schema";
 import { invoiceSellingCostTable } from "../../schemas/invoiceSellingCost.schema";
 import { masterJobCostTable } from "../../schemas/masterJobCost.schema";
+import { supplierInvoiceTable } from "../../schemas/supplierInvoice.schema";
 
 // Two people on one line of a master job's Costs Breakdown, and a line sent twice (MJ31), against the invoicing database.
 // Runs only under `encore test` (INVOICING_DB_TESTS=1 encore test services/invoicing/tests/db).
@@ -58,6 +59,64 @@ describe("a line of a master job's costs", () => {
     expect((await repo.get(beside!.id, companyId, mj))!.vendor).toBe("written");
     expect(await linesOf(companyId, mj)).toEqual([["beside", null, 1]]);
     expect((await repo.addedLine(line!.id, companyId, mj))?.deletedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("the container numbers of a master job corrected", () => {
+  const [A, B, C] = ["MSKU1234565", "TCLU1234568", "CAIU9876540"];
+
+  it("are corrected on the live lines all at once, a swap too, and once however often the change is sent", async () => {
+    const [companyId, mj] = [randomUUID(), randomUUID()];
+    const add = (over: object, company = companyId, on = mj) => repo.create(company, on, { realAmount: "100.00", ...over });
+    await add({ description: "one", containerNumber: A });
+    await add({ description: "two", containerNumber: B });
+    await add({ description: "whole" });
+    const deleted = await add({ description: "deleted", containerNumber: A });
+    await repo.softDelete(deleted!.id, companyId, mj);
+    const others = [await add({ containerNumber: A }, randomUUID()), await add({ containerNumber: A }, companyId, randomUUID())];
+    const boxes = async () => Object.fromEntries((await repo.list(companyId, mj)).map((l) => [l.description, l.containerNumber]));
+    const swap = new Map([[A, B], [B, A]]);
+
+    const changed = await repo.renameContainers(companyId, mj, "swap", new Date(), swap);
+    expect(changed.map((l) => [l.before.containerNumber, l.after.containerNumber])).toEqual([[A, B], [B, A]]);
+    expect(await boxes()).toEqual({ one: B, two: A, whole: "" });
+    // Delivered again, also twice at once: not swapped back.
+    expect(await repo.renameContainers(companyId, mj, "swap", new Date(), swap)).toEqual([]);
+    const twice = () => repo.renameContainers(companyId, mj, "then", new Date(), new Map([[A, C]]));
+    expect((await Promise.all([twice(), twice()])).map((l) => l.length).sort()).toEqual([0, 1]);
+    expect(await boxes()).toEqual({ one: B, two: C, whole: "" });
+    for (const line of [deleted, ...others]) {
+      const [row] = await db.select().from(masterJobCostTable).where(eq(masterJobCostTable.id, line!.id));
+      expect(row!.containerNumber).toBe(A);
+    }
+  });
+
+  it("delivered late leave the lines that named their container after the correction", async () => {
+    const [companyId, mj] = [randomUUID(), randomUUID()];
+    const corrected = new Date();
+    const at = (minutes: number) => new Date(corrected.getTime() + minutes * 60_000);
+    const add = (description: string, createdAt: Date, containerNumber: string) => repo.create(companyId, mj, { description, containerNumber, createdAt, realAmount: "100.00" });
+    await add("before", at(-2), A);
+    await add("after", at(2), A);
+    const picked = await add("picked again after", at(-2), C);
+    await repo.update(picked!.id, companyId, mj, { containerNumber: A });
+    // Saved with the container it had: no container picked.
+    const saved = await add("only saved after", at(-2), A);
+    await repo.update(saved!.id, companyId, mj, { containerNumber: A, realAmount: "120.00" });
+    await repo.renameContainers(companyId, mj, "late", corrected, new Map([[A, B]]));
+    expect(Object.fromEntries((await repo.list(companyId, mj)).map((l) => [l.description, l.containerNumber]))).toEqual({
+      before: B, after: A, "picked again after": A, "only saved after": B,
+    });
+  });
+
+  it("are corrected on a line of a paid invoice too, whose approval stays", async () => {
+    const [companyId, mj, id] = [randomUUID(), randomUUID(), randomUUID()];
+    await db.insert(supplierInvoiceTable).values({ id, companyId, vendor: "MSC", supplierKey: "n:msc", invoiceNumber: "MSC-1", numberKey: "MSC-1", status: "approved", decidedAt: new Date(), paidOn: "2026-12-29" });
+    await repo.create(companyId, mj, { realAmount: "100.00", invoiceNumber: "MSC-1", supplierInvoiceId: id, containerNumber: A });
+    await repo.renameContainers(companyId, mj, "paid", new Date(), new Map([[A, B]]));
+    expect(await repo.list(companyId, mj)).toEqual([expect.objectContaining({ containerNumber: B, realAmount: "100.00", supplierInvoiceId: id })]);
+    const [invoice] = await db.select().from(supplierInvoiceTable).where(eq(supplierInvoiceTable.id, id));
+    expect(invoice).toMatchObject({ status: "approved", paidOn: "2026-12-29" });
   });
 });
 

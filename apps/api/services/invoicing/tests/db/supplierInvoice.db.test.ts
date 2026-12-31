@@ -9,6 +9,7 @@ import { and, eq, isNull } from "drizzle-orm";
 
 import { db } from "../../db/db";
 import { supplierInvoiceRepository as repo } from "../../repositories/supplierInvoice.repository";
+import { supplierInvoicesLock } from "../../repositories/billingCurrencyLock.repository";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { invoiceCostRepository } from "../../repositories/invoiceCost.repository";
 import { masterJobCostRepository } from "../../repositories/masterJobCost.repository";
@@ -373,7 +374,11 @@ describe("a refusal taking the lines off (takeLinesOff)", () => {
     const ml = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, estAmount: "95.00", estCurrency: "EUR" });
     const mlTyped = await masterLine(a, { invoiceNumber: "R-1", supplierInvoiceId: id, category: "other", realAmount: "70.00" });
 
-    const { kept, masterLines } = await db.transaction((tx) => repo.takeLinesOff(tx, a, id));
+    const { kept, jobLines, masterLines } = await db.transaction((tx) => repo.takeLinesOff(tx, a, id));
+    // The jobs' lines whole, before and after: their History tells them.
+    expect(jobLines).toHaveLength(2);
+    expect(jobLines.find((l) => l.before.id === estimated.id)).toMatchObject({ before: { realAmount: "100.00", invoiceNumber: "R-1" }, after: { id: estimated.id, estAmount: "90.00", realAmount: null, invoiceNumber: "" } });
+    expect(jobLines.find((l) => l.before.id === typed.id)).toMatchObject({ before: { realAmount: "20.00" }, after: null });
     // The master jobs' lines whole, as they were: their history tells them.
     expect(masterLines.map((l) => [l.id, l.estAmount, l.realAmount]).sort()).toEqual([[ml.id, "95.00", "100.00"], [mlTyped.id, null, "70.00"]].sort());
 
@@ -545,6 +550,14 @@ describe("an invoice put right on its lines", () => {
     const { l, id } = await booked(a);
     expect(await repo.touchBooked(a, id)).toBe(true);
     expect(await repo.touchBooked(randomUUID(), id)).toBe(false);
+    // In a line's write that is not kept, it goes back with it.
+    const versionOf = async () => (await repo.byId(a, id))!.version;
+    const before = await versionOf();
+    await db.transaction(async (tx) => {
+      expect(await repo.touchBooked(a, id, tx)).toBe(true);
+      throw new Error("not written");
+    }).catch(() => undefined);
+    expect(await versionOf()).toBe(before);
     await decided(id, { status: "approved" });
     expect(await repo.touchBooked(a, id)).toBe(false);
     expect(await repo.otherLines(a, id, l.id)).toBe(false);
@@ -554,7 +567,7 @@ describe("an invoice put right on its lines", () => {
 });
 
 describe("an approved invoice whose approval only a line change undid (owner's decision, 23 Dec 2026)", () => {
-  const actor = (companyID: string) => ({ companyID, userID: "" });
+  const actor = (companyID: string) => ({ companyID, userID: "", email: "" });
   /** An invoice with `n` lines on one job, approved, then waiting again for a line change. */
   const undone = async (n: number) => {
     const a = randomUUID();
@@ -619,7 +632,7 @@ describe("an approved invoice whose approval only a line change undid (owner's d
 });
 
 describe("a line of an approved invoice saved (its approval taken back in the line's own write)", () => {
-  const actor = (companyID: string) => ({ companyID, userID: "" });
+  const actor = (companyID: string) => ({ companyID, userID: "", email: "" });
   type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
 
   it("keeps the approval when a job's line is refused as changed meanwhile, and waits again once it is written", async () => {
@@ -664,8 +677,120 @@ describe("a line of an approved invoice saved (its approval taken back in the li
   });
 });
 
+describe("a line's write while its invoice is decided on another connection", () => {
+  const actor = (companyID: string) => ({ companyID, userID: "", email: "" });
+  type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+  type Tx = Parameters<typeof supplierInvoicesLock>[0];
+  const approvedWith = async (count: number) => {
+    const a = randomUUID();
+    const shipmentId = randomUUID();
+    const lines = [];
+    for (let i = 0; i < count; i++) lines.push(await costLine(a, { shipmentId, invoiceNumber: "AT-1" }));
+    await repo.sync(a, { shipmentIds: [shipmentId] }, ORIGIN);
+    const read = await Promise.all(lines.map((l) => line(l.id)));
+    const id = read[0]!.supplierInvoiceId!;
+    await decided(id, { status: "approved", decidedBy: "boss@test.cz", decidedAt: new Date() });
+    return { a, id, read };
+  };
+  /** The writes are started while the company's supplier invoices are held, and end once `first` is committed. */
+  const startedDuring = async <T,>(a: string, first: (tx: Tx) => Promise<unknown>, writes: () => Promise<T>[]) => {
+    let ended = false;
+    const { started } = await db.transaction(async (tx) => {
+      await supplierInvoicesLock(tx, a);
+      const all = Promise.allSettled(writes()).finally(() => (ended = true));
+      await first(tx);
+      await new Promise((done) => setTimeout(done, 300));
+      expect(ended).toBe(false);
+      return { started: all };
+    });
+    return started;
+  };
+  const asReadOf = (l: Awaited<ReturnType<typeof line>>) => ({ supplierInvoiceId: l.supplierInvoiceId, invoiceNumber: l.invoiceNumber });
+
+  it("does not take the payment off a line whose invoice was marked paid meanwhile", async () => {
+    const { a, id, read } = await approvedWith(1);
+    const l = read[0]!;
+    const pay = async (tx: Tx) => {
+      await tx.update(t).set({ paidOn: "2026-11-15" }).where(eq(t.id, id));
+      await tx.update(c).set({ paidOn: "2026-11-15" }).where(eq(c.id, l.id));
+    };
+    const [unticked] = await startedDuring(a, pay, () => [
+      invoiceCostRepository.updateLineAfter(l.id, a, l.shipmentId, { received: false, paidOn: null }, undefined, asReadOf(l), (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), l as unknown as Line, { received: false }, {}, tx),
+      ),
+    ]);
+    expect(unticked).toMatchObject({ status: "rejected", reason: { code: "failed_precondition", message: expect.stringContaining("is marked paid") } });
+    expect(await line(l.id)).toMatchObject({ received: true, paidOn: "2026-11-15" });
+  });
+
+  it("does not leave an approved invoice without a line when its last two are deleted at once", async () => {
+    const { a, id, read } = await approvedWith(2);
+    const results = await startedDuring(a, async () => undefined, () =>
+      read.map((l) => invoiceCostRepository.softDeleteLineAfter(l.id, a, l.shipmentId, asReadOf(l), (tx) => supplierInvoiceService.beforeLineChange(actor(a), l as unknown as Line, "delete", {}, tx))),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toEqual([{ status: "fulfilled", value: true }]);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "failed_precondition", message: expect.stringContaining("the only cost line") } });
+    expect((await Promise.all(read.map((l) => line(l.id)))).filter((l) => !l.deletedAt)).toHaveLength(1);
+    expect(await invoice(id)).toMatchObject({ status: "booked" });
+  });
+});
+
+describe("a line that came to another invoice between its read and its write", () => {
+  const actor = (companyID: string) => ({ companyID, userID: "", email: "" });
+  type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
+
+  it("is neither deleted nor changed on a job, and the approval of the one it was read on stays", async () => {
+    const a = randomUUID();
+    const l = await costLine(a, { invoiceNumber: "JB-1" });
+    const beside = await costLine(a, { shipmentId: l.shipmentId, invoiceNumber: "JB-1" });
+    const paid = await costLine(a, { shipmentId: l.shipmentId, invoiceNumber: "JB-2" });
+    await repo.sync(a, { shipmentIds: [l.shipmentId] }, ORIGIN);
+    const [id, paidId] = [(await line(l.id)).supplierInvoiceId!, (await line(paid.id)).supplierInvoiceId!];
+    await decided(id, { status: "approved", decidedBy: "boss@test.cz", decidedAt: new Date() });
+    const read = await line(l.id);
+    const asRead = { supplierInvoiceId: read.supplierInvoiceId, invoiceNumber: read.invoiceNumber };
+    const remove = () => invoiceCostRepository.softDeleteLineAfter(l.id, a, l.shipmentId, asRead, (tx) => supplierInvoiceService.beforeLineChange(actor(a), read as unknown as Line, "delete", {}, tx));
+    const save = () =>
+      invoiceCostRepository.updateLineAfter(l.id, a, l.shipmentId, { realAmount: "120.00" }, undefined, asRead, (tx) =>
+        supplierInvoiceService.beforeLineChange(actor(a), read as unknown as Line, { realAmount: "120.00" }, {}, tx),
+      );
+    await db.update(c).set({ invoiceNumber: "JB-2", supplierInvoiceId: paidId }).where(eq(c.id, l.id));
+    expect(await remove()).toBe(false);
+    expect(await save()).toBeNull();
+    expect(await line(l.id)).toMatchObject({ deletedAt: null, realAmount: read.realAmount, supplierInvoiceId: paidId });
+    expect(await invoice(id)).toMatchObject({ status: "approved", decidedBy: "boss@test.cz" });
+    expect(await eventsOf(id)).not.toContain("line_changed");
+    // As it was read, it goes, and the invoice waits for approval again for the line beside it.
+    await db.update(c).set({ invoiceNumber: "JB-1", supplierInvoiceId: id }).where(eq(c.id, l.id));
+    expect(await remove()).toBe(true);
+    expect((await line(beside.id)).deletedAt).toBeNull();
+    expect(await invoice(id)).toMatchObject({ status: "booked" });
+    // On none when read (NULL compared as a value): a line that came to one since is not deleted either.
+    const free = await costLine(a, { shipmentId: l.shipmentId, invoiceNumber: "" });
+    const none = { supplierInvoiceId: null, invoiceNumber: "" };
+    await db.update(c).set({ supplierInvoiceId: paidId }).where(eq(c.id, free.id));
+    expect(await invoiceCostRepository.softDeleteLineAfter(free.id, a, l.shipmentId, none, async () => undefined)).toBe(false);
+    await db.update(c).set({ supplierInvoiceId: null }).where(eq(c.id, free.id));
+    expect(await invoiceCostRepository.softDeleteLineAfter(free.id, a, l.shipmentId, none, async () => undefined)).toBe(true);
+  });
+
+  it("is neither deleted nor changed on a master job", async () => {
+    const a = randomUUID();
+    const l = await masterLine(a, { invoiceNumber: "JB-3" });
+    const paid = await masterLine(a, { masterJobId: l.masterJobId, invoiceNumber: "JB-4" });
+    await repo.sync(a, { masterJobIds: [l.masterJobId] }, ORIGIN);
+    const read = await master(l.id);
+    const asRead = { supplierInvoiceId: read.supplierInvoiceId, invoiceNumber: read.invoiceNumber };
+    const paidId = (await master(paid.id)).supplierInvoiceId!;
+    await db.update(m).set({ invoiceNumber: "JB-4", supplierInvoiceId: paidId }).where(eq(m.id, l.id));
+    expect(await masterJobCostRepository.softDelete(l.id, a, l.masterJobId, asRead)).toBe(false);
+    expect(await masterJobCostRepository.update(l.id, a, l.masterJobId, { realAmount: "120.00" }, asRead)).toBeNull();
+    expect(await master(l.id)).toMatchObject({ deletedAt: null, realAmount: read.realAmount });
+  });
+});
+
 describe("a line coming to an approved invoice (its approval taken back in the line's own write)", () => {
-  const actor = (companyID: string) => ({ companyID, userID: "" });
+  const actor = (companyID: string) => ({ companyID, userID: "", email: "" });
   type Line = Parameters<typeof supplierInvoiceService.beforeLineChange>[1];
   /** An invoice of one job's line, approved by a manager. */
   const approved = async (a: string, invoiceNumber: string) => {

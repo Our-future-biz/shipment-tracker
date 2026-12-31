@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Button, type GetRef, type InputNumber } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
@@ -8,7 +9,7 @@ import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { inlandWeightProblem } from "../_lib/figures";
+import { inlandWeightProblem, notOneNumber } from "../_lib/figures";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useMeanwhileForm } from "./useMeanwhileForm";
 
@@ -30,7 +31,14 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
   const shown = edited.shown.kg;
 
   // Not clamped by the box itself: a figure out of range is said to be, never quietly changed to another (group run 9 Dec, LP-216).
-  const problem = inlandWeightProblem(kg);
+  // A text that is no one number ("24000-26000") is said too, and Save waits for a number. The field's onInput comes
+  // after its onChange, so the text stands until the next figure is read.
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    if (open) setTyped("");
+  }, [open]);
+  const unread = notOneNumber(typed);
+  const problem = unread ? `${unread}: type one number.` : inlandWeightProblem(kg);
 
   const handleSave = async () => {
     try {
@@ -72,7 +80,11 @@ export function InlandWeightModal({ open, onClose, service }: InlandWeightModalP
             controls={false}
             placeholder="none"
             value={kg}
-            onChange={(weight) => edited.set({ kg: weight })}
+            onChange={(weight) => {
+              edited.set({ kg: weight });
+              setTyped("");
+            }}
+            onInput={setTyped}
             className="!w-full"
           />
           {problem ? (

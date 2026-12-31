@@ -53,6 +53,9 @@ export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBoo
 /** A row of the money nothing was typed in: left out of what is sent. */
 const untouched = (c: ChargeForm) => !c.what.trim() && c.amount === null;
 
+/** A dangerous goods class as the server takes it (api lib/coLoadingBooking checkBooking): "3", "6.1", "1.4G". */
+const ADR_CLASS = /^[1-9](\.[1-9][A-Z]?)?$/i;
+
 /** Why the form is not sent yet, or null. `named`: its cargo is one of our shipments, whose parties are not typed. */
 export function bookingProblem(f: BookingForm, named: boolean): string | null {
   if (!named && !f.shipper.trim()) return "Give the shipper.";
@@ -61,7 +64,7 @@ export function bookingProblem(f: BookingForm, named: boolean): string | null {
   if (!(f.weightKg !== null && f.weightKg > 0)) return "Give the weight in kg, above 0.";
   if (!(f.volumeCbm !== null && f.volumeCbm > 0)) return "Give the volume in cbm, above 0.";
   if (f.dangerous && !/^(un\s*)?\d{4}$/i.test(f.adrUn.trim())) return "Dangerous goods: give the UN number, 4 digits (e.g. 1203).";
-  if (f.dangerous && !f.adrClass.trim()) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
+  if (f.dangerous && !ADR_CLASS.test(f.adrClass.trim())) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
   if (f.kind !== "routed") return null;
   const typed = f.charges.filter((c) => !untouched(c));
   if (typed.length === 0) return "A routed shipment needs its revenue, its collectables or both.";

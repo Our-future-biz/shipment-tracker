@@ -4,6 +4,12 @@ import { describe, expect, it } from "vitest";
 
 // What the Co-Loading screens wire up, read from their source: what the pure helpers' tests can't show (review of system-25).
 const source = (file: string) => readFileSync(join(__dirname, file), "utf8");
+const chip = () => readFileSync(join(__dirname, "../../../components/coLoading/ShipmentSailingChip.tsx"), "utf8");
+const hook = (name: string) => {
+  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+  const from = hooks.indexOf(`export function ${name}(`);
+  return hooks.slice(from, hooks.indexOf("\n}\n", from));
+};
 
 describe("the Co-Loading screens' wiring", () => {
   // What a decimal comma typed in a figure reads as is tested in _lib/figures.test.ts. That the money and whole-number
@@ -26,8 +32,31 @@ describe("the Co-Loading screens' wiring", () => {
     expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(3);
   });
 
+  it("says the handling agent's waiting bookings before the agent is changed, the service is closed or the sailing leaves", () => {
+    expect(source("HandlingAgentModal.tsx")).toMatch(/shown !== null && waiting > 0 && \([\s\S]*?waitingBookingsWords\(waiting\)/);
+    expect(source("CoLoadingServicePage.tsx")).toMatch(/: closingWarning\(\s*sailings,\s*service\.direction,\s*waiting\.reduce/);
+    expect(source("SailingStageControl.tsx")).toMatch(/\{leaving && \([\s\S]*?waitingBookingsWords\(waiting\.length\)/);
+  });
+
+  it("sends one request id for each opening of the agent's booking form, so a second send books nothing twice", () => {
+    const modal = readFileSync(join(__dirname, "../agent/_components/AgentBookingModal.tsx"), "utf8");
+    // Made where the form is opened, and nowhere else.
+    expect(modal.match(/requestId\.current = /g)).toHaveLength(1);
+    expect(modal).toMatch(/if \(!open\) return;[\s\S]*?requestId\.current = [\s\S]*?\}, \[open\]\);/);
+    expect(modal).toMatch(/book\.mutateAsync\(\{[^\n]*requestId: requestId\.current/);
+    expect(modal).toMatch(/candidates\.more && /);
+  });
+
   it("holds a save of box costs or money settings until an amount that reads two ways was said", () => {
     for (const file of ["BoxCostsModal.tsx", "ServiceMoneyModal.tsx"]) expect(source(file), file).toMatch(/if \(read\.hold\([^\n]+\) return;\s*try \{/);
+  });
+
+  it("Set costs keeps an amount out of range as typed and says it, and takes in a colleague's change after a refusal (_lib/boxCostForm)", () => {
+    const modal = source("BoxCostsModal.tsx");
+    expect(modal).toMatch(/max=\{COST_MAX\}\s+keepOutOfRange/);
+    expect(modal).toMatch(/const problem = costsProblem\(form\) \?\? [^\n]+\s+if \(problem\) return setError\(problem\);/);
+    expect(modal.match(/refused\(err\);/g)).toHaveLength(2);
+    expect(modal).toMatch(/edited\.refused\(apiErrorMessage\(err\)\)/);
   });
 
   it("asks What if I add this for its rate in the currency its sum is made in", () => {
@@ -42,9 +71,9 @@ describe("the Co-Loading screens' wiring", () => {
 
   it("sends a box cost rounded as its field shows it, counts no currency of a cost not set as a change, and keeps the form on a double-click on Cancel (CO31-2075, CO31-2193, CO31-2091)", () => {
     const modal = source("BoxCostsModal.tsx");
-    expect(modal).toMatch(/amount: l\.amount === null \? null : round2\(l\.amount\)/);
-    expect(modal).toMatch(/lines: sent, expected: opened/);
-    expect(modal).toMatch(/const same = [^\n]+ => !figuresDiffer\(a, b\) &&/);
+    // The rounding, what it was shown and the currency of a cost not set: _lib/boxCostForm, tested there.
+    expect(modal).toMatch(/\.\.\.costsRequest\(edited\)/);
+    expect(modal).toMatch(/const dirty = costsChanged\(edited\)/);
     expect(modal).toMatch(/onClick=\{\(e\) => !isSecondClick\(e\) && close\(\)\}/);
   });
 
@@ -104,7 +133,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   });
 
   it("a refresh that fails keeps what was read, said by the one shared line", () => {
-    for (const name of ["SailingsBoard", "CoLoadingOverview", "CoLoadingServicePage", "CoLoadingSailings", "ServiceTrendCard", "ServiceMonthsCard", "ServiceFillersCard", "SailingLogTab"]) {
+    for (const name of ["SailingsBoard", "CoLoadingOverview", "CoLoadingServicePage", "CoLoadingSailings", "ServiceTrendCard", "ServiceMonthsCard", "ServiceFillersCard", "SailingLogTab", "AgentBookingsCard"]) {
       expect(source(`${name}.tsx`), name).toMatch(/\{refreshFailed && /);
       expect(source(`${name}.tsx`), name).toMatch(/<RefreshFailed [^>]*onRetry=\{refetch\}/);
     }
@@ -187,6 +216,36 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     expect(page).not.toMatch(/useSailingNotices|notToldOf|shortShippedOf/);
   });
 
+  it("a box that could not be read is said, on the sailing's header and wherever shipments are put or moved", () => {
+    const page = source("CoLoadingSailingPage.tsx");
+    expect(page).toMatch(/sailing && \(box \|\| boxFailed\)/);
+    expect(page).toMatch(/\{!box && boxFailed && \([\s\S]{0,200}The box could not be read/);
+    expect(source("WaitingShipments.tsx")).toMatch(/putFillWords\(box, boxFailed, /);
+    expect(source("MoveShipmentModal.tsx")).toMatch(/moveFillWords\(targetBox, targetFailed, /);
+    // The shipment's own cargo while the box it is in is not read: never 0.
+    expect(chip()).toMatch(/moveFillWords\(boxThere, boxThereFailed, moveTo, movedCargo\(boxNow \? [^\n]+ : ownCargo\)\)/);
+    // An empty list whose refresh failed is not "no agent booking waits".
+    expect(source("AgentBookingsCard.tsx")).toMatch(/!made && !asked\) return refreshFailed \? <RefreshFailed /);
+  });
+
+  it("a link's notes are said wherever shipments are put on a sailing", () => {
+    for (const [name, file] of [["WaitingShipments", source("WaitingShipments.tsx")], ["ShipmentSailingChip", chip()]] as const)
+      expect(file, name).toMatch(/const \{ notes \} = await link\.mutateAsync\([^\n]+\);\s+(setReason\(""\);\s+)?message\.success\([^\n]+\);\s+for \(const note of notes \?\? \[\]\) message\.warning\(note\);/);
+  });
+
+  it("every write that changes a Master Job's shipments reads the Master Jobs again, where they stand too (afterShipmentSailingWrite)", () => {
+    for (const name of ["useSailingStage", "useLinkToSailing", "useDecideAgentBooking", "useSailingMasterJob"]) expect(hook(name), name).toMatch(/afterShipmentSailingWrite\(qc\)/);
+    expect(hook("useSailingShipmentLinks")).toMatch(/const settleAll = \(\) => afterShipmentSailingWrite\(qc\)/);
+    expect(hook("useSailingShipmentFacts")).toMatch(/invalidateMasterJobViews\(qc, "none"\)/);
+  });
+
+  it("Inland weight says a text that is no one number, and Save waits", () => {
+    const modal = source("InlandWeightModal.tsx");
+    expect(modal).toMatch(/onInput=\{setTyped\}/);
+    expect(modal).toMatch(/const unread = notOneNumber\(typed\);\s+const problem = unread \? /);
+    expect(modal).toMatch(/disabled=\{kg === shown \|\| problem !== null\}/);
+  });
+
   it("a shipment's page marks the screening its sailing read carries by shipmentScreeningMarks: not read is said, a known match stays red (Test Council S2-15, Review 2 minor 8)", () => {
     const mark = readFileSync(join(__dirname, "../../../components/coLoading/ShipmentScreeningMark.tsx"), "utf8");
     expect(mark).toMatch(/const \{ known, notRead \} = shipmentScreeningMarks\(screening, screening\.read !== false\)/);
@@ -238,17 +297,12 @@ describe("the medium faults of the system-31 run", () => {
 
   it("marks a shipment that no longer matches the service, and warns of a customer told that it sailed", () => {
     expect(source("SailingShipmentsTab.tsx")).toMatch(/notThisServiceWords\(s, \{ serviceName, mode: serviceMode, direction: serviceDirection \}\)/);
-    expect(source("RemoveFromSailingModal.tsx")).toMatch(/sailedToldWords\(notices, shipmentIds\)/);
+    expect(source("RemoveFromSailingModal.tsx")).toMatch(/sailedToldWords\(notices, shipmentIds, noticesFailed\)/);
   });
 });
 
 // The low faults of that run in the dialogs, the board and the cards: each screen's call of the helper its fix lives in.
 describe("the low faults of the system-31 run: dialogs, board and cards", () => {
-  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
-  const hook = (name: string) => {
-    const from = hooks.indexOf(`export function ${name}(`);
-    return hooks.slice(from, hooks.indexOf("\n}\n", from));
-  };
   const tellCustomer = readFileSync(join(__dirname, "../../../components/TellCustomerModal.tsx"), "utf8");
 
   it("a dialog with something typed asks before it closes, and does not close while it saves (CO31-0184, 0186, 0794, 0970, 0986, 2739)", () => {

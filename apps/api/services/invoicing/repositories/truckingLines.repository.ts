@@ -636,9 +636,9 @@ class TruckingLinesRepository {
   }
 
   /** Whether Trucking keeps a live buying row of any of these codes on the shipment. */
-  async hasBuyingOfCategories(companyId: string, shipmentId: string, categories: string[]): Promise<boolean> {
+  async hasBuyingOfCategories(companyId: string, shipmentId: string, categories: string[], reader: Reader = db): Promise<boolean> {
     const c = invoiceCostTable;
-    const [row] = await db
+    const [row] = await reader
       .select({ id: c.id })
       .from(c)
       .where(and(eq(c.companyId, companyId), eq(c.shipmentId, shipmentId), inArray(c.category, categories), isNull(c.deletedAt), like(c.sourceTruckingRef, "trucking:%")))
@@ -647,10 +647,10 @@ class TruckingLinesRepository {
   }
 
   /** Of these shipments, the charge codes (of `categories`) Trucking keeps live buying rows of, as "shipmentId category" keys. */
-  async keptBuyingCodes(companyId: string, shipmentIds: string[], categories: string[]): Promise<Set<string>> {
+  async keptBuyingCodes(companyId: string, shipmentIds: string[], categories: string[], reader: Reader = db): Promise<Set<string>> {
     if (!shipmentIds.length || !categories.length) return new Set();
     const c = invoiceCostTable;
-    const rows = await db
+    const rows = await reader
       .selectDistinct({ shipmentId: c.shipmentId, category: c.category })
       .from(c)
       .where(and(eq(c.companyId, companyId), inArray(c.shipmentId, shipmentIds), inArray(c.category, categories), isNull(c.deletedAt), like(c.sourceTruckingRef, "trucking:%")));

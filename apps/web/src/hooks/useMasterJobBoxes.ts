@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, apiErrorMessage } from "@/lib/api";
 import type { controllers, interfaces } from "@/lib/api/client";
 import { DETENTION_CODE, detentionLineText } from "@/lib/freeTime";
-import { writeOrLookAgain } from "@/lib/masterJobLink";
+import { answerLost, writeOrLookAgain } from "@/lib/masterJobLink";
 import { useMessages } from "@/lib/toast";
 import { uuid } from "@/lib/uuid";
 import { masterJobCostsKey, refreshAfterMasterJobCosts } from "./useProcessMasterJobSplit";
@@ -84,7 +84,11 @@ export function useAddMasterJobDetention(masterJobId: string) {
       refreshAfterMasterJobCosts(queryClient);
     },
     onError: (err) => {
-      message.error(`Could not add the detention: ${apiErrorMessage(err)}`);
+      message.error(
+        answerLost(err)
+          ? `It is not known whether the detention was added: ${apiErrorMessage(err)}. Check the Costs Breakdown before you add it again`
+          : `Could not add the detention: ${apiErrorMessage(err)}`,
+      );
       void queryClient.invalidateQueries({ queryKey: costsKey });
     },
   });

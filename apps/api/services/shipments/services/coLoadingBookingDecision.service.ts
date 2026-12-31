@@ -64,19 +64,14 @@ class CoLoadingBookingDecisionService {
   }
 
   private async agentNames(rows: readonly { agentCustomerId: string }[]): Promise<Map<string, string>> {
-    const ids = [...new Set(rows.map((b) => b.agentCustomerId))];
-    const found = await Promise.all(
-      ids.map(async (id): Promise<[string, string]> => {
-        try {
-          return [id, (await customers.customerGet({ id })).customer.companyName];
-        } catch (err) {
-          // The booking is decided without it: who booked it is said beside.
-          log.warn(err, "Co-Loading: an agent's company was not read", { agentCustomerId: id });
-          return [id, ""];
-        }
-      }),
-    );
-    return new Map(found);
+    try {
+      const { customers: found } = await customers._internalCustomerRefs({ customerIds: [...new Set(rows.map((b) => b.agentCustomerId))] });
+      return new Map(found.map((c) => [c.id, c.companyName]));
+    } catch (err) {
+      // The booking is decided without it: who booked it is said beside.
+      log.warn(err, "Co-Loading: the agents' companies were not read");
+      return new Map();
+    }
   }
 
   /** The bell: a manager hears of every sailing's waiting bookings, anybody else of those of a sailing or service they made. */

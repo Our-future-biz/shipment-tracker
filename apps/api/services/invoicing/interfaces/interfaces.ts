@@ -1831,8 +1831,8 @@ export interface PayablesResponse {
   claimsRead: boolean;
   haulier: { status: "included" | "unavailable"; invoices: PayableHaulierItem[]; truncated: boolean };
   counts: PayableCounts;
-  /** Per currency: what is still to pay and what of it is overdue (each invoice's `payable`), and what is expected (without VAT) */
-  totals: { toPay: { currency: string; amount: number }[]; overdue: { currency: string; amount: number }[]; expected: { currency: string; amount: number }[] };
+  /** Per currency: what is still to pay and what of it is overdue (each invoice's `payable`; `estimated`: an estimate at the ČNB rate is in it), and what is expected (without VAT) */
+  totals: { toPay: { currency: string; amount: number; estimated?: boolean }[]; overdue: { currency: string; amount: number; estimated?: boolean }[]; expected: { currency: string; amount: number }[] };
   dueThisWeek: number;
   /** Trucking's approved haulier invoices due in the same days, which dueThisWeek does not count */
   dueThisWeekTrucking: number;

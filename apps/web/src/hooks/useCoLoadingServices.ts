@@ -34,6 +34,8 @@ export interface RollOptions {
 
 /** What linking shipments to a sailing or taking them off leaves stale: see useSailingShipmentLinks. */
 export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) {
+  // A removal may take the shipment off the sailing's Master Job too (Test Council S1-01).
+  invalidateMasterJobViews(qc);
   return Promise.all([
     // The shipments lists: the sailing's Linked shipments and what Link shipments offers are both lists of them.
     qc.invalidateQueries({ queryKey: ["shipments"] }),
@@ -42,8 +44,6 @@ export function invalidateAfterSailingLinks(qc: QueryClient, sailingId: string) 
     qc.invalidateQueries({ queryKey: sailingKey(sailingId) }),
     // The service's list of sailings shows each box's fill too.
     qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }),
-    // A removal may take the shipment off the sailing's Master Job too (Test Council S1-01).
-    qc.invalidateQueries({ queryKey: ["master-jobs"] }),
   ]);
 }
 
@@ -406,7 +406,7 @@ export function useSailingStage(id: string) {
     // then on, written to its Master Job and its loaded shipments (L13; Test Council S1-01, S1-02, S1-Q2) - so the shipments lists are read
     // again too, and the Master Jobs.
     mutationFn: (input: SailingStageInput) => api.shipments.coLoadingSailingStage(id, input),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]),
+    onSuccess: () => afterShipmentSailingWrite(qc),
     onError: () => afterStageRefused(qc, id),
   });
 }
@@ -465,9 +465,10 @@ export const shipmentSailingKind = (s: { serviceName?: string | null; freightMod
 const shipmentSailingKey = (shipmentId: string, kind: string) => [...LIST_KEY, "of-shipment", shipmentId, kind];
 
 /**
- * What a link, a move or a removal from a shipment's own page leaves stale: all of Co-Loading (both boxes of a move) and
- * the shipments lists, and the Master Jobs - a move from there always takes the shipment off the old sailing's Master
- * Job, and a removal does when its dialog's tick says so (Test Council S1-01, S2-06).
+ * What a write that may touch several sailings, their shipments and their Master Jobs leaves stale: a link, a move or a
+ * removal wherever it is made, a stage set, an agent's booking decided. All of Co-Loading (both boxes of a move), the
+ * shipments lists, and the Master Jobs with where they stand: a move from a shipment's page always takes the shipment off
+ * the old sailing's Master Job, and a removal does when its dialog's tick says so (Test Council S1-01, S2-06).
  */
 export const afterShipmentSailingWrite = (qc: QueryClient) => {
   invalidateMasterJobViews(qc);
@@ -584,7 +585,7 @@ export function useSailingShipmentLinks(sailingId: string) {
     onError: refused,
   });
   // The shipment leaves this sailing for another: both boxes change, and the old Master Job when it is taken off it - all of Co-Loading is read again.
-  const settleAll = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
+  const settleAll = () => afterShipmentSailingWrite(qc);
   const move = useMutation({
     mutationFn: (input: { shipmentId: string; toSailingId: string; reason: string } & RollOptions) =>
       api.shipments.coLoadingSailingMoveShipment(sailingId, input.shipmentId, { toSailingId: input.toSailingId, reason: input.reason, copyFacts: input.copyFacts, leaveMasterJob: input.leaveMasterJob }),
@@ -608,7 +609,7 @@ export function useSailingShipmentLinks(sailingId: string) {
 /** Linking shipments to whichever sailing is picked: for a list that is not one sailing's own (a service's waiting shipments). */
 export function useLinkToSailing() {
   const qc = useQueryClient();
-  const settle = () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: LIST_KEY })]);
+  const settle = () => afterShipmentSailingWrite(qc);
   return useMutation({
     mutationFn: (input: { sailingId: string; shipmentIds: string[]; reason?: string }) => api.shipments.coLoadingSailingLinkShipments(input.sailingId, { shipmentIds: input.shipmentIds, reason: input.reason }),
     onSuccess: settle,
@@ -670,7 +671,7 @@ export type AgentAnsweredBooking = interfaces.AgentAnsweredBooking;
 export type AgentBookingInput = interfaces.AgentBookingInput;
 export type AgentShipmentToBook = interfaces.AgentShipmentToBook;
 
-/** The shipments naming the agent that they may book on this sailing, read while the form is open. */
+/** The shipments naming the agent that they may book on this sailing, read while the form is open. `more`: only the newest are in it. */
 export function useAgentShipments(sailingId: string, enabled: boolean) {
   const query = useQuery({
     queryKey: [...LIST_KEY, "agent", "own", sailingId, "shipments"],
@@ -678,14 +679,14 @@ export function useAgentShipments(sailingId: string, enabled: boolean) {
     enabled,
     staleTime: 0,
   });
-  return { shipments: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
+  return { shipments: query.data?.data ?? [], more: query.data?.more ?? false, isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
 }
 
 /** The agent's bookings on a sailing. Everything of Co-Loading is read again after each, a refused one too: the page then shows what it met. */
 export function useAgentBooking() {
   const qc = useQueryClient();
   const onSettled = () => qc.invalidateQueries({ queryKey: LIST_KEY });
-  const book = useMutation({ mutationFn: ({ sailingId, ...input }: AgentBookingInput & { sailingId: string; kind: string; shipmentId: string | null }) => api.shipments.coLoadingAgentBook(sailingId, input), onSettled });
+  const book = useMutation({ mutationFn: ({ sailingId, ...input }: AgentBookingInput & { sailingId: string; kind: string; shipmentId: string | null; requestId?: string }) => api.shipments.coLoadingAgentBook(sailingId, input), onSettled });
   const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentBookingChange(id, input), onSettled });
   const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentBookingWithdraw(id, { expected }), onSettled });
   return { book, change, withdraw };
@@ -701,7 +702,7 @@ export function useAgentBookingsToDecide(sailingId: string) {
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
-  return { bookings: query.data ?? [], isError: query.isError && query.data === undefined, error: query.error, refetch: query.refetch };
+  return { bookings: query.data ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
 
 const AGENT_BOOKINGS_WAITING_KEY = ["co-loading-agent-bookings-waiting"] as const;
@@ -711,8 +712,7 @@ export function useDecideAgentBooking() {
   const qc = useQueryClient();
   const onSettled = () => {
     void qc.invalidateQueries({ queryKey: AGENT_BOOKINGS_WAITING_KEY });
-    void qc.invalidateQueries({ queryKey: ["shipments"] });
-    return qc.invalidateQueries({ queryKey: LIST_KEY });
+    return afterShipmentSailingWrite(qc);
   };
   const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason?: string }) => api.shipments.coLoadingAgentBookingAccept(id, params), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentBookingRefuse(id, params), onSettled });
@@ -785,10 +785,13 @@ export function useSailingShipmentFacts(sailingId: string) {
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
-  // The shipments change: their lists and pages are read again, and the comparison with them.
+  // The shipments change: their lists and pages are read again, and the comparison with them; the Master Jobs they are on when next shown.
   const copy = useMutation({
     mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingSailingCopyToShipments(sailingId, { shipmentIds }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: sailingKey(sailingId) })]),
+    onSuccess: () => {
+      invalidateMasterJobViews(qc, "none");
+      return Promise.all([qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: sailingKey(sailingId) })]);
+    },
   });
   // A failed first read is said (isLoadingError): no facts then is not "nothing differs". A failed refresh keeps them as last read.
   return { facts: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isLoadingError, error: query.error, copy };
@@ -844,10 +847,13 @@ export function useSailingMasterJob(id: string) {
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingMasterJob(id), enabled: !!id, staleTime: 0, refetchOnWindowFocus: true });
   const settle = (now: interfaces.SailingMasterJob) => {
     qc.setQueryData(key, now);
-    return Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments"] }), qc.invalidateQueries({ queryKey: ["master-jobs"] })]);
+    return afterShipmentSailingWrite(qc);
   };
   // A refused change may still have changed something (a Master Job made, its shipments not linked): read again either way.
-  const reread = () => qc.invalidateQueries({ queryKey: key });
+  const reread = () => {
+    invalidateMasterJobViews(qc);
+    return qc.invalidateQueries({ queryKey: key });
+  };
   const create = useMutation({ mutationFn: (picked: MasterJobPick) => api.shipments.coLoadingSailingMasterJobSet(id, picked), onSuccess: settle, onError: reread });
   const link = useMutation({ mutationFn: (mczNumber: string) => api.shipments.coLoadingSailingMasterJobSet(id, { mczNumber }), onSuccess: settle, onError: reread });
   // Both name the Master Job the card showed: with another one by now they are refused.

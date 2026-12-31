@@ -74,8 +74,8 @@ const COLUMNS: AppGridColumn<HaulierScore>[] = [
     sorter: (a, b) => a.takenOff - b.takenOff,
     render: (_, h) => (h.takenOff > 0 ? <span className="font-semibold text-amber-700">{h.takenOff} taken off</span> : <span className="text-slate-500">0</span>),
   },
-  { key: "cost", title: "Cost", align: "right", text: (h) => formatMoney(h.costCzk, "CZK"), sorter: (a, b) => a.costCzk - b.costCzk },
-  { key: "costPerKg", title: "Cost per kg", align: "right", text: (h) => perKgText(h.costPerKg), sorter: (a, b) => byNullable(a.costPerKg, b.costPerKg) },
+  { key: "cost", title: "Cost", align: "right", text: (h) => formatMoney(h.costCzk, "CZK"), money: (h) => ({ amount: h.costCzk, currency: "CZK" }), sorter: (a, b) => a.costCzk - b.costCzk },
+  { key: "costPerKg", title: "Cost per kg", align: "right", text: (h) => perKgText(h.costPerKg), money: (h) => (h.costPerKg === null ? null : { amount: h.costPerKg, currency: "CZK/kg" }), sorter: (a, b) => byNullable(a.costPerKg, b.costPerKg) },
   {
     key: "invoicesBlocked",
     title: "Invoices blocked",
@@ -89,6 +89,7 @@ const COLUMNS: AppGridColumn<HaulierScore>[] = [
     title: "Invoice differences",
     align: "right",
     text: (h) => formatMoney(h.invoiceDifferenceCzk, "CZK"),
+    money: (h) => ({ amount: h.invoiceDifferenceCzk, currency: "CZK" }),
     sorter: (a, b) => a.invoiceDifferenceCzk - b.invoiceDifferenceCzk,
   },
 ];

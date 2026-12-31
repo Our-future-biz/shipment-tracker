@@ -7,25 +7,16 @@ import { DecimalInput } from "@/components/DecimalInput";
 import { useSailingBoxCosts } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { round2 } from "@/lib/money";
 import { isSecondClick } from "@/lib/swallowSecondClick";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { boxCostForm, costsChanged, costsRequest, figuresChanged } from "../_lib/boxCostForm";
 import { BOX_COST_CURRENCIES, BOX_COST_LABEL, type BoxCostKind } from "../_lib/earnings";
+import { costNowWords, COST_MAX, costsProblem, MONEY_KINDS, type MoneyLine } from "../_lib/serviceMoney";
 import { AmountRead, AmountsHeld } from "./AmountRead";
+import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useAmountsRead, type AmountField } from "./useAmountsRead";
-
-interface Line {
-  kind: BoxCostKind;
-  amount: number | null;
-  currency: string;
-  note: string;
-}
-const lineOf = (l: interfaces.BoxCostLine): Line => ({ kind: l.kind, amount: l.amount, currency: l.currency, note: l.note });
-/** Whether an amount or its currency differs: a note alone needs no reason. */
-const figuresDiffer = (a: Line[], b: Line[]) => a.some((l, i) => l.amount !== b[i]!.amount || (l.amount !== null && l.currency !== b[i]!.currency));
-/** Nothing to save: also where only the currency of a cost with no amount differs, which the server keeps nothing of (CO31-2193). */
-const same = (a: Line[], b: Line[]) => !figuresDiffer(a, b) && a.every((l, i) => l.note.trim() === b[i]!.note);
+import { useMeanwhileForm } from "./useMeanwhileForm";
 
 interface BoxCostsModalProps {
   open: boolean;
@@ -50,37 +41,30 @@ interface BoxCostsModalProps {
 export function BoxCostsModal({ open, onClose, sailingId, container, containerType, several, unconfirmed = [], hasLeft = false }: BoxCostsModalProps) {
   const save = useSailingBoxCosts(sailingId);
   const message = useMessages();
-  const stored = container.lines.map(lineOf);
-  const [lines, setLines] = useState<Line[]>(stored);
-  // The costs as they were when the dialog opened: a refresh behind it must not move them.
-  const [opened, setOpened] = useState<Line[]>(stored);
+  // The costs as they were when the dialog opened: a read behind it does not move them. After a save refused over a
+  // colleague's change they are taken in: what was typed stays, the rest follows, and the next save goes over them.
+  const edited = useMeanwhileForm(open, boxCostForm(container.lines));
+  const { form, shown } = edited;
+  const lines = MONEY_KINDS.map((kind) => form[kind]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setLines(container.lines.map(lineOf));
-    setOpened(container.lines.map(lineOf));
     setReason("");
+    setError(null);
     read.reset();
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, container.containerNo]);
-  const set = (kind: BoxCostKind, more: Partial<Line>) => {
+  }, [open]);
+  const set = (kind: BoxCostKind, more: Partial<MoneyLine>) => {
     setLeaving(false);
-    setLines((all) => all.map((l) => (l.kind === kind ? { ...l, ...more } : l)));
+    setError(null);
+    edited.set({ [kind]: { ...form[kind], ...more } });
   };
   // Closing with figures typed and not saved asks once: the second try closes.
   const [leaving, setLeaving] = useState(false);
-  const dirty = !same(lines, opened);
+  const dirty = costsChanged(edited);
   const [reason, setReason] = useState("");
-  const needsReason = hasLeft && figuresDiffer(lines, opened);
-  // A fresh read arriving while the dialog is open and nothing is typed (the one after a refused save, LP-280) is taken.
-  const storedKey = JSON.stringify(stored);
-  useEffect(() => {
-    if (!open || dirty) return;
-    setLines(JSON.parse(storedKey) as Line[]);
-    setOpened(JSON.parse(storedKey) as Line[]);
-    // Only a new read sets this off.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storedKey]);
+  const needsReason = hasLeft && figuresChanged(edited);
   const close = () => {
     if (save.isPending) return;
     if (dirty && !leaving) return setLeaving(true);
@@ -91,32 +75,38 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
 
   // An amount that reads two ways says how it was read before it is saved (useAmountsRead).
   const read = useAmountsRead();
-  const amountOf = (l: Line): AmountField => ({ field: l.kind, what: BOX_COST_LABEL[l.kind], value: l.amount, currency: l.currency });
+  const amountOf = (l: MoneyLine): AmountField => ({ field: l.kind, what: BOX_COST_LABEL[l.kind], value: l.amount, currency: l.currency });
 
   const handleSave = async () => {
     setLeaving(false);
-    if (needsReason && !reason.trim()) return void message.error("This sailing has left: say why its box costs change.");
+    // A figure out of range is said, never saved as 0 or as the limit.
+    const problem = costsProblem(form) ?? (needsReason && !reason.trim() ? "This sailing has left: say why its box costs change." : null);
+    if (problem) return setError(problem);
+    setError(null);
     if (read.hold(lines.map(amountOf))) return;
     try {
-      // With what the dialog showed when it opened: a save over costs somebody changed meanwhile is refused.
-      // Rounded as the field itself does once it is left: Enter sends the amount while it is still being typed (CO31-2075).
-      const sent = lines.map((l) => ({ ...l, amount: l.amount === null ? null : round2(l.amount), note: l.note.trim() }));
-      await save.mutateAsync({ containerNo: container.containerNo, lines: sent, expected: opened, ...(needsReason ? { reason: reason.trim() } : {}) });
+      await save.mutateAsync({ containerNo: container.containerNo, ...costsRequest(edited), ...(needsReason ? { reason: reason.trim() } : {}) });
       message.success(`Costs of ${name} saved`);
       onClose();
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      refused(err);
     }
+  };
+  const refused = (err: unknown) => {
+    setError(apiErrorMessage(err));
+    edited.refused(apiErrorMessage(err));
   };
   // Nothing typed, and defaults nobody has confirmed: they can be confirmed as they are.
   const confirmable = !dirty && unconfirmed.length > 0;
   const handleConfirm = async () => {
+    setError(null);
+    const { expected } = costsRequest(edited);
     try {
-      await save.mutateAsync({ containerNo: container.containerNo, lines: opened, expected: opened, confirm: true });
+      await save.mutateAsync({ containerNo: container.containerNo, lines: expected, expected, confirm: true });
       message.success(`Costs of ${name} confirmed`);
       onClose();
     } catch (err) {
-      message.error(apiErrorMessage(err));
+      refused(err);
     }
   };
 
@@ -160,11 +150,12 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
         {lines.map((line) => (
           <fieldset key={line.kind} className="m-0 grid grid-cols-[minmax(0,1fr)_96px] gap-x-2 gap-y-1.5 border-0 p-0 sm:grid-cols-[150px_96px_minmax(0,1fr)]">
             <legend className={`${LABEL_TEXT} mb-1.5 p-0`}>{BOX_COST_LABEL[line.kind]}</legend>
-            {/* The app's own number field: it reads an amount typed the Czech way ("2100,50") as 2,100.50, not 210,050. */}
+            {/* The app's own number field: it reads an amount typed the Czech way ("2100,50") as 2,100.50, not 210,050. One out of range stays and Save says so. */}
             <DecimalInput
               aria-label={`${BOX_COST_LABEL[line.kind]}: amount`}
               min={0}
-              max={99999999.99}
+              max={COST_MAX}
+              keepOutOfRange
               precision={2}
               controls={false}
               placeholder="e.g. 2,100.00"
@@ -208,6 +199,7 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
               value={reason}
               onChange={(e) => {
                 setLeaving(false);
+                setError(null);
                 setReason(e.target.value);
               }}
             />
@@ -217,6 +209,12 @@ export function BoxCostsModal({ open, onClose, sailingId, container, containerTy
           Leave empty what you do not know yet. Type 0 if there is no cost. Every change is recorded with your name. The trunk haul to the hub belongs under Origin Costs, not on
           the shipments.
         </p>
+        <ChangedMeanwhile now={edited.changed.map((kind) => costNowWords(shown[kind]))} typed={dirty} />
+        {error && (
+          <p className="m-0 text-[13px] text-red-600" role="alert">
+            {error}
+          </p>
+        )}
       </div>
     </AppModal>
   );

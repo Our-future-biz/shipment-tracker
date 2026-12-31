@@ -50,21 +50,53 @@ export const numbersByHouse = (rows: readonly ContainerRecord[]): Map<string, st
   return out;
 };
 
-/** The numbers of the containers each shipment of a write had before it, a corrected number as it is now. */
+/** The numbers of the containers each shipment of a write had before it. */
 export type HadContainers = ReadonlyMap<string, readonly string[]>;
 
+/** What was recorded of the containers of a write's shipments, as it stood before the write. */
+export interface RecordedOfBoxes {
+  /** The number each event named: the write corrects it with the container's. */
+  numbers: ReadonlyMap<string, string>;
+  rows: readonly ContainerRecord[];
+  /** The numbers its master job listed; null on a Full Load, whose containers are its shipments' own. */
+  listed: ReadonlySet<string> | null;
+}
+
+const NOTHING_RECORDED: RecordedOfBoxes = { numbers: new Map(), rows: [], listed: null };
+
+/** `list`: the master job's own list of containers before the write; null on a Full Load. */
+export async function recordedOfBoxes(tx: Tx, shipmentIds: readonly string[], companyId: string, list: readonly { containerNumber: string }[] | null): Promise<RecordedOfBoxes> {
+  const events = await shipmentTrackingEventRepository.ofKinds(shipmentIds, companyId, BOX_KINDS, tx);
+  return {
+    numbers: new Map(events.map((e) => [e.id, e.containerNumber])),
+    rows: await containerRepository.listByShipmentIds([...shipmentIds], companyId, tx),
+    listed: list && new Set(list.map((c) => normalizeContainerNumber(c.containerNumber))),
+  };
+}
+
 /**
- * In the turn that changed which containers these shipments (`had`, held by the turn) are in. One newly in a container
+ * In the turn that changed which containers these shipments (`hadNumbers`, held by the turn) are in. One newly in a container
  * gets what the master job recorded of it and has not itself, and its free time; what somebody struck or cleared on one
  * that was in it already stays off. What the master job recorded of a container goes off a shipment no longer in it, or
  * that did not sail in it: it was never that shipment's. `joining`: they are new in all of theirs - put on the master job,
- * or counted in it again.
+ * or counted in it again. `corrected`: the numbers the write corrected on them, old to new: the same container still, unless
+ * there was one of the new number already - then it is that one, and what was recorded under the old number goes. `was`:
+ * what was recorded before the write, for one that changes containers.
  */
-export async function followBoxesInTurn(tx: Tx, masterJobId: string | null, companyId: string, had: HadContainers, userId: string, joining = false): Promise<void> {
-  if (had.size === 0) return;
+export async function followBoxesInTurn(
+  tx: Tx,
+  masterJobId: string | null,
+  companyId: string,
+  hadNumbers: HadContainers,
+  userId: string,
+  { joining = false, corrected = new Map(), was = NOTHING_RECORDED }: { joining?: boolean; corrected?: ReadonlyMap<string, string>; was?: RecordedOfBoxes } = {},
+): Promise<void> {
+  if (hadNumbers.size === 0) return;
+  // A container without a number yet has no milestones, and no part in a tick (numbersByHouse).
+  const before = new Map([...hadNumbers].map(([id, numbers]) => [id, numbers.filter(Boolean)]));
   const counted = masterJobId ? await countedHouses(masterJobId, companyId, tx) : [];
   const houses = [...counted];
-  for (const id of had.keys()) {
+  for (const id of before.keys()) {
     const other = counted.some((h) => h.id === id) ? null : await shipmentRepository.getInTurn(tx, id, companyId);
     if (other) houses.push(other);
   }
@@ -75,27 +107,61 @@ export async function followBoxesInTurn(tx: Tx, masterJobId: string | null, comp
   const byId = new Map(houses.map((h) => [h.id, h]));
   // Still on the master job and not counted there, though neither cancelled nor Trucking's: left behind (Short-shipped).
   const behind = new Set(houses.filter((h) => masterJobId && h.masterJobId === masterJobId && !counted.includes(h) && !isCancelledStatus(h.status) && !isTruckingJob(h)).map((h) => h.id));
+  // A row the write left as it was, though the master job corrected its number: the shipment's own, not given to it there.
+  // Not when another container has that number now: the shipment is in that one.
+  const correctedTo = new Set(corrected.values());
+  const stays = (id: string, number: string) =>
+    !correctedTo.has(number) && was.rows.some((r) => r.shipmentId === id && r.containerNumber === number && rows.some((now) => now.id === r.id && now.containerNumber === number));
+  const correctionOf = (id: string, number: string) => (before.has(id) && !stays(id, number) ? corrected.get(number) : undefined);
+  const had = new Map([...before].map(([id, numbers]) => [id, numbers.map((n) => correctionOf(id, normalizeContainerNumber(n)) ?? n)]));
+  // A shipment of this write whose own number was corrected away is in it no more; one the write does not change was in what it is in.
+  const keptIt = (id: string, number: string) => (before.has(id) ? !correctionOf(id, number) && before.get(id)!.includes(number) : !!numbersOf.get(id)?.includes(number));
+  // A number the master job did not list was typed on a shipment before it was corrected there: the same container.
+  const stands = (number: string) => (!was.listed || was.listed.has(number)) && counted.some((h) => keptIt(h.id, number));
+  // Numbers that changed places while a shipment beside is in one of them: each container stands under its own.
+  const swapStands = (number: string) => {
+    const round = [number];
+    for (let next = corrected.get(number); next && !round.includes(next); next = corrected.get(next)) round.push(next);
+    return corrected.get(round.at(-1)!) === number && round.some(stands);
+  };
+  const stoodAlready = (number: string) => stands(number) || swapStands(number);
+  const swappedIn = (id: string, number: string) => !!before.get(id)?.includes(number) && swapStands(number);
+  const wasInIt = (id: string, number: string) => keptIt(id, number) || swappedIn(id, number);
+  const numberBefore = (e: ShipmentTrackingEventRecord) => was.numbers.get(e.id) ?? e.containerNumber;
+  // The number its container has now: also one the write took off the shipment and corrected at once, whose events it left as they were.
+  const numberNow = (e: ShipmentTrackingEventRecord) => (numberBefore(e) === e.containerNumber && correctionOf(e.shipmentId, e.containerNumber)) || e.containerNumber;
+  const ofAnother = (e: ShipmentTrackingEventRecord) => numberBefore(e) !== e.containerNumber && (wasInIt(e.shipmentId, e.containerNumber) || stoodAlready(e.containerNumber));
   const gone = stored.filter(
-    (e) => had.has(e.shipmentId) && e.source === "master_job" && e.containerNumber && (behind.has(e.shipmentId) || !numbersOf.get(e.shipmentId)?.includes(e.containerNumber)),
+    (e) => had.has(e.shipmentId) && e.source === "master_job" && e.containerNumber && (behind.has(e.shipmentId) || !numbersOf.get(e.shipmentId)?.includes(numberNow(e)) || ofAnother(e)),
   );
   await shipmentTrackingEventRepository.takeOff(gone.map((e) => e.id), companyId, tx);
   for (const e of gone) {
-    const why = behind.has(e.shipmentId) ? `it did not sail in ${e.containerNumber}` : `the shipment is not in ${e.containerNumber}`;
+    const why = behind.has(e.shipmentId)
+      ? `it did not sail in ${e.containerNumber}`
+      : ofAnother(e)
+        ? `it was recorded of ${numberBefore(e)}, and the container is ${e.containerNumber}`
+        : `the shipment is not in ${numberNow(e)}`;
     await shipmentAuditRepository.create({ companyId, shipmentId: e.shipmentId, userId, field: `trackingEvent:${e.kind}`, oldValue: e.occurredOn, newValue: `struck: ${why}` }, tx);
   }
   const changed = new Map(BOX_KINDS.map((kind) => [kind as string, new Set(gone.filter((e) => e.kind === kind).map((e) => e.shipmentId))]));
   const events = stored.filter((e) => !gone.includes(e));
-  const isNew = (shipmentId: string, number: string) => had.has(shipmentId) && (joining || !had.get(shipmentId)!.includes(number));
+  const correctedInto = (shipmentId: string, number: string) => !!before.get(shipmentId)?.some((n) => correctionOf(shipmentId, normalizeContainerNumber(n)) === number);
+  const cameInto = (shipmentId: string, number: string) => correctedInto(shipmentId, number) && !wasInIt(shipmentId, number) && stoodAlready(number);
+  const isNew = (shipmentId: string, number: string) => had.has(shipmentId) && (joining || !had.get(shipmentId)!.includes(number) || cameInto(shipmentId, number));
+  // Its row stayed and is of another container now, so the free time on it is the former one's.
+  const formerFreeTime = (shipmentId: string, number: string) =>
+    (correctedInto(shipmentId, number) && (wasInIt(shipmentId, number) || stoodAlready(number))) ||
+    (!!correctionOf(shipmentId, number) && !!before.get(shipmentId)?.includes(number) && !had.get(shipmentId)!.includes(number));
   for (const box of boxesOf(containersFromHouses(rows), counted, rows)) {
     const { containerNumber } = box;
     for (const kind of BOX_KINDS) {
       // Also as one that left it in this very write had it: two shipments swapped keep each container's days.
-      const [recorded] = stored
-        .filter((e) => e.kind === kind && e.source === "master_job" && e.containerNumber === containerNumber)
+      const ofIt = stored
+        .filter((e) => e.kind === kind && e.source === "master_job" && (stoodAlready(containerNumber) ? numberBefore(e) : numberNow(e)) === containerNumber)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-      if (!recorded) continue;
       for (const house of box.houses) {
-        if (!isNew(house.id, containerNumber) || events.some((e) => e.shipmentId === house.id && e.kind === kind && (!e.containerNumber || e.containerNumber === containerNumber))) continue;
+        const recorded = isNew(house.id, containerNumber) ? ofIt[0] : swappedIn(house.id, containerNumber) ? ofIt.find((e) => e.shipmentId === house.id) : undefined;
+        if (!recorded || events.some((e) => e.shipmentId === house.id && e.kind === kind && (!e.containerNumber || e.containerNumber === containerNumber))) continue;
         await shipmentTrackingEventRepository.add(
           { companyId, shipmentId: house.id, kind, containerNumber, occurredOn: recorded.occurredOn, source: "master_job", recordedById: recorded.recordedById },
           tx,
@@ -103,12 +169,25 @@ export async function followBoxesInTurn(tx: Tx, masterJobId: string | null, comp
         changed.get(kind)!.add(house.id);
       }
     }
-    const [given, missing] = [box.rows.filter(hasFreeTime), box.rows.filter((r) => !hasFreeTime(r) && isNew(r.shipmentId, containerNumber) && clockApplies(byId.get(r.shipmentId)!))];
-    if (given.length === 0 || missing.length === 0) continue;
-    const { freeTime } = boxFreeTime(given);
-    await giveFreeTime(tx, companyId, userId, missing, { freeTimeDays: freeTime.freeTimeDays, freeTimeFrom: freeTime.freeTimeFrom, lastFreeDay: freeTime.lastFreeDayStated || null });
+    // The container's rows as they were, for one whose own went off its shipment in this very write.
+    const wereIt = was.rows
+      .filter((r) => counted.some((h) => h.id === r.shipmentId))
+      .filter((r) => (stoodAlready(containerNumber) || wasInIt(r.shipmentId, containerNumber) ? r.containerNumber : (correctionOf(r.shipmentId, r.containerNumber) ?? r.containerNumber)) === containerNumber)
+      .map((r) => ({ ...r, jobNumber: byId.get(r.shipmentId)?.jobNumber ?? "" }));
+    const others = box.rows.filter((r) => hasFreeTime(r) && !formerFreeTime(r.shipmentId, containerNumber));
+    for (const row of box.rows) {
+      const former = formerFreeTime(row.shipmentId, containerNumber);
+      if (!clockApplies(byId.get(row.shipmentId)!) || !(former || (!hasFreeTime(row) && isNew(row.shipmentId, containerNumber)))) continue;
+      // What it had there itself comes first. With none known of the container, what the row has stays: somebody may have typed it.
+      const own = former ? wereIt.filter((r) => r.shipmentId === row.shipmentId) : [];
+      const given = [own, others, wereIt].map((of) => of.filter(hasFreeTime)).find((of) => of.length > 0);
+      if (!given) continue;
+      const { freeTime } = boxFreeTime(given);
+      await giveFreeTime(tx, companyId, userId, [row], { freeTimeDays: freeTime.freeTimeDays, freeTimeFrom: freeTime.freeTimeFrom, lastFreeDay: freeTime.lastFreeDayStated || null });
+    }
   }
-  for (const [kind, of] of changed) await settleTicks(tx, { events: stored, numbersOf: had }, numbersOf, [...of].map((id) => byId.get(id)!), kind, { companyID: companyId, userID: userId });
+  const eventsBefore = stored.map((e) => ({ ...e, containerNumber: numberBefore(e) }));
+  for (const [kind, of] of changed) await settleTicks(tx, { events: eventsBefore, numbersOf: before }, numbersOf, [...of].map((id) => byId.get(id)!), kind, { companyID: companyId, userID: userId });
 }
 
 /** Writes the free time on the rows that have another, with a line in each shipment's log. Whether any had. */

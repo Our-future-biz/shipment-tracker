@@ -1,16 +1,12 @@
-import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/api";
 import { WriteUnclearError } from "@/lib/fileOnce";
+import { answerLost } from "@/lib/masterJobLink";
 import { sameAsOnFile } from "./extraction";
 
 export { fileOnce, WriteUnclearError } from "@/lib/fileOnce";
 
 // A write whose answer was lost may be saved all the same: what is there is read again and said, never that
 // nothing was written.
-
-const UNCLEAR_CODES: ReadonlySet<string> = new Set([ErrCode.Unknown, ErrCode.Internal, ErrCode.DeadlineExceeded, ErrCode.Canceled]);
-
-/** Whether a write failed without the server refusing it: it may have been saved. */
-export const answerLost = (err: unknown): boolean => !isAPIError(err) || UNCLEAR_CODES.has(err.code);
 
 /** Writes, and gives the record as it is after it. With the answer lost it is read again, and stands when `landed` finds the write on it. */
 export async function writeOrReadAgain<T>(

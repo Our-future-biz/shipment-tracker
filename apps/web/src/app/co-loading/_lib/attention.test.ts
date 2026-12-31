@@ -116,6 +116,11 @@ describe("closing a service with work under way (Co-Loading medium fault 3)", ()
     expect(closingWarning([at("WEEK 48", "departed"), at("WEEK 47", "arrived")], "export")).toMatch(/on the water: WEEK 48\. .*it disappears/);
   });
 
+  it("asks for the waiting bookings of its handling agent first, with or without sailings to name", () => {
+    expect(closingWarning([], "import", 1)).toBe("1 booking of the handling agent waits: accept or refuse it before the service is closed.");
+    expect(closingWarning([at("WEEK 52", "open")], "import", 2)).toMatch(/^2 bookings of the handling agent wait: accept or refuse them before the service is closed\. It has sailings still Open/);
+  });
+
   it("says nothing without any, and counts the rest of many", () => {
     expect(closingWarning([at("WEEK 40", "devanned")], "import")).toBe("");
     expect(closingWarning(Array.from({ length: 12 }, (_, i) => at(`W${i + 1}`, "open")), "import")).toMatch(/W9, W10 and 2 more\./);
@@ -212,6 +217,14 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
     const coming = { cutoffDate: "2026-12-03", departureDate: "2026-12-10", stage: "open" as const };
     const boxComing = { ...box, rows: [row({ dangerous: true, loadState: "booked" }), row({ counted: false })] } as unknown as BoxUtilization;
     expect(sailingPageAttention(coming, boxComing, null, TODAY).map((f) => f.key)).toEqual(["dangerous", "cancelled"]);
+  });
+
+  it("without the box, which could not be read, still gives the marks that do not need it, and no other", () => {
+    const hit = { unscreened: 0, hits: 1 };
+    const gone = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed" as const, direction: "import", shortShipped: 1 };
+    expect(sailingPageAttention(gone, null, hit, TODAY).map((f) => f.key)).toEqual(["screening-hit", "short"]);
+    const coming = { ...sailing({ cutoffDate: "2026-11-20", fill: fill({ missing: 2 }), cancelled: 1, dangerous: 1 }), stage: "open" as const };
+    expect(sailingPageAttention(coming, null, hit, TODAY).map((f) => f.key)).toEqual(["screening-hit", "cutoff"]);
   });
 });
 

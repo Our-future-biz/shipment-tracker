@@ -21,6 +21,15 @@ describe("Invoicing job view wiring", () => {
     expect(source("queueColumns.tsx")).toMatch(/linesInvoicedCell\(r\)/);
   });
 
+  it("says the job's costs could not be loaded instead of comparing the quote's profit with 0", () => {
+    const view = source("InvoicingView.tsx");
+    const facts = view.slice(view.indexOf("function QuoteProfitFacts"));
+    const [unread, compared] = [facts.indexOf('jobTotals.kind === "no-costs"'), facts.indexOf("money(cmp.quoteProfit)")];
+    expect(unread).toBeGreaterThan(0);
+    expect(unread).toBeLessThan(compared);
+    expect(facts).toContain("The job&apos;s costs could not be loaded");
+  });
+
   it("takes a Billed job as released for billing, not warned about as no Billing (mock test run)", () => {
     const panel = source("InvoicePanel.tsx");
     const found = /const isBillingStatus = [^\n]*?\/(\^[^\n]*?\$)\/\.test/.exec(panel);

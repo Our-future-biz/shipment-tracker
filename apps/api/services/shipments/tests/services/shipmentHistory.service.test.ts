@@ -25,10 +25,10 @@ describe("a job's history", () => {
   it("asks for one entry more than a page holds, and hands the last one shown as the next page's start", async () => {
     const page = await shipmentHistoryService.page("c1", JOB, { limit: 2 });
     expect(repo.page).toHaveBeenCalledWith(JOB, "c1", 3, null);
-    // u2 is not found: a user since removed.
+    // u2 can't be found at all; one deactivated since is asked for, and named.
     expect(page.entries.map((e) => [e.id, e.userName])).toEqual([["a3", "Eva"], ["a2", "former user"]]);
     expect(page).toMatchObject({ nextBefore: "a2", namesKnown: true });
-    expect(auth.userLookup).toHaveBeenCalledWith({ ids: ["u1", "u2"], orSuperadmin: true });
+    expect(auth.userLookup).toHaveBeenCalledWith({ ids: ["u1", "u2"], orSuperadmin: true, withDeactivated: true });
   });
 
   it("says when there is no older page, and goes on from `before`", async () => {

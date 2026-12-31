@@ -6,7 +6,7 @@ import { isNoticeChannel, noteTypeOf } from "../lib/customerNotice";
 import { changedSinceSeen, isSailingNoticeKind, NOTICE_NOTE_MAX, noticeSubject, recordRefusal, rolledRows, sailedRows, type SeenRow, type ToldNotice } from "../lib/coLoadingNotices";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
-import { userNameOf } from "../lib/userName";
+import { userNamesOf } from "../lib/userName";
 import { coLoadingLogRepository as logRepo } from "../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository as sailingRepo } from "../repositories/coLoadingSailing.repository";
 import { shipmentCustomerNoticeRepository as noticeRepo } from "../repositories/shipmentCustomerNotice.repository";
@@ -30,8 +30,7 @@ class CoLoadingNoticesService {
    */
   private async told(shipmentIds: string[], kind: string, companyId: string): Promise<{ told: ToldNotice[]; latest: Map<string, string> }> {
     const notices = await noticeRepo.ofKind(shipmentIds, kind, companyId);
-    const names = new Map<string, string>();
-    for (const id of new Set(notices.flatMap((n) => n.toldById ?? []))) names.set(id, await userNameOf(id).catch(() => ""));
+    const names = await userNamesOf(notices.map((n) => n.toldById));
     const latest = new Map<string, string>();
     // The latest first (ofKind): the first of each shipment is its latest.
     for (const n of notices) if (!latest.has(n.shipmentId)) latest.set(n.shipmentId, n.id);

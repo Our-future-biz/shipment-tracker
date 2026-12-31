@@ -457,8 +457,9 @@ export function DocumentsTab({ shipment }: { shipment: ShipmentItem }) {
       </section>
 
       {/* The required documents as milestones, in a card of their own (as the shipment's progress bar). */}
+      {/* The master job's papers not read is not "no booking" either: its booking confirmation may stand for this one. */}
       <section aria-labelledby="req-docs-title" className={`${CARD} px-4 pt-3.5 pb-3`} {...dropProps}>
-        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead || masterPapers.isLoading} wanted={requiredDocumentTypes(shipment, byType)} />
+        <RequiredMilestones byType={byType} onPick={openPicker} loading={!listRead || masterPapers.isLoading || masterPapers.isLoadingError} wanted={requiredDocumentTypes(shipment, byType)} />
       </section>
 
       <MasterJobPapersCard papers={masterPapers} preview={filePreview} />

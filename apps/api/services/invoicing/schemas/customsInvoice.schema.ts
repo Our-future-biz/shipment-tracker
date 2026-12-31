@@ -1,4 +1,4 @@
-import { pgTable, text, numeric, uuid, integer, date, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, boolean, numeric, uuid, integer, date, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // Lines of the Invoicing tab in Customs: what customs work is billed, by category.
@@ -30,6 +30,8 @@ export const customsInvoiceTable = pgTable(
     issuedInvoiceNumber: text("issued_invoice_number").notNull().default(""),
     // The one currency its total is in; "" while none was picked: the job's billing currency then.
     currency: text("currency").notNull().default(""),
+    // The currency was not picked: it was kept with the number, and goes with it.
+    currencyKeptAtIssue: boolean("currency_kept_at_issue").notNull().default(false),
     // The day of the ČNB rate and the ROE % its lines were converted at, kept once it has its number, so its total
     // stays as it was issued. Null before (services/customsConversion).
     fxDate: date("fx_date", { mode: "string" }),

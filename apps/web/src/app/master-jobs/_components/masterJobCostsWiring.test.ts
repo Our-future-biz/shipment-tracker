@@ -135,6 +135,11 @@ describe("the money step (Council Outlay 17, step 9)", () => {
     for (const part of ["<CostVendorCell", "<CopyEstimates", "<MasterJobResultCard", "housesInContainer("]) expect(tab).toContain(part);
   });
 
+  it("says which costs name a container no shipment is in, a cancelled one neither, and what that stops", () => {
+    expect(tab).toMatch(/const lostContainers = [^\n]+housesInContainer\(l\.containerNumber, houses\)\.length === 0 && \(amountFilledIn/);
+    expect(tab).toMatch(/containerCosts\(lostContainers\)\}: no shipment is in this container<\/strong>, so nobody can carry the cost, and the split is not processed while/);
+  });
+
   it("leaves a share its split sells on out of Copy from buying on the shipment", () => {
     const costs = readFileSync(join(__dirname, "../../shipments/[jobNumber]/tabs/CostsTab.tsx"), "utf8");
     expect(costs).toMatch(/chargedOn/);

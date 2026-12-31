@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { APIError } from "encore.dev/api";
 import { auth } from "~encore/clients";
 import { AGENT_ROLE } from "../../../lib/agentRole";
@@ -11,6 +12,7 @@ import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking } from "../repositories/coLoadingAgentBooking.repository";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
+import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -128,48 +130,69 @@ class CoLoadingAgentService {
     return new Map(shipments.map((s) => [s.id, { jobNumber: s.jobNumber, refusal: linkRefusal({ ...s, onSailing: onSailing.get(s.id) ?? null }, service.serviceName, sailingId, service.mode, service.direction) }]));
   }
 
-  /** Our shipments that name the agent and may be booked on this sailing as nominated cargo, with the cargo they have. */
-  async shipmentsToBook(id: string, caller: Caller): Promise<AgentShipmentToBook[]> {
+  /** Our shipments that name the agent and may be booked on this sailing as nominated cargo, with the cargo they have, the newest first. `more`: older ones are left out. */
+  async shipmentsToBook(id: string, caller: Caller): Promise<{ data: AgentShipmentToBook[]; more: boolean }> {
     const { companyID: companyId } = caller;
     const agent = await this.bookingAgent(caller);
     const { row, service } = await this.found(id, agent, companyId);
-    const shipments = await bookingRepo.shipmentsToBook(agent, companyId);
+    const { shipments, more } = await bookingRepo.shipmentsToBook(agent, companyId, service);
     const ids = shipments.map((s) => s.id);
     const [judged, cargo] = await Promise.all([this.refusalsOf(ids, row.id, service, companyId), repo.cargoOfShipments(ids, companyId)]);
-    return shipments.flatMap((s): AgentShipmentToBook[] => {
+    const data = shipments.flatMap((s): AgentShipmentToBook[] => {
       const [verdict, own] = [judged.get(s.id), cargo.get(s.id)];
       if (!verdict || verdict.refusal || !own) return [];
       const { colli, weightKg, volumeCbm } = boxFigures(own);
       return [{ id: s.id, jobNumber: verdict.jobNumber, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli, weightKg, volumeCbm, dangerous: own.dangerous.trim().toLowerCase() === "yes" }];
     });
+    return { data, more };
   }
 
-  /** Books cargo on a sailing: it takes its room in the box at once and waits for our people. */
-  async book(id: string, kind: string, shipmentId: string | null, input: AgentBookingInput, caller: Caller): Promise<{ id: string }> {
+  /**
+   * Books cargo on a sailing: it takes its room in the box at once and waits for our people. `requestId`: the form's own
+   * id, the same on a second send after a lost answer, which gets the booking made then; none from an older page.
+   */
+  async book(id: string, kind: string, shipmentId: string | null, input: AgentBookingInput, caller: Caller, requestId?: string): Promise<{ id: string }> {
     const { companyID: companyId } = caller;
     const agent = await this.bookingAgent(caller);
     const { row, service } = await this.found(id, agent, companyId);
     if (!isBookingKind(kind)) throw APIError.invalidArgument("A shipment is either Nominated or Routed.");
+    if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
     if (shipmentId && kind !== "nominated") throw APIError.invalidArgument("Only a nominated booking names one of our shipments.");
     let fields = this.checked(kind, input, !!shipmentId);
     let jobNumber = "";
+    // Asked before the shipment is judged: the first send's own booking is why it cannot be booked again.
+    const typed = { sailingId: row.id, kind, shipmentId: shipmentId?.toLowerCase() ?? null, fields };
+    const sentAlready = async () => {
+      const sent = requestId ? await bookingRepo.byRequest(requestId, agent, companyId) : null;
+      return sent && { id: this.sentBefore(sent, typed) };
+    };
+    const sent = await sentAlready();
+    if (sent) return sent;
     if (shipmentId) {
       // One not the agent's own is not found, whatever it is: nothing is told about it.
-      const named = (await bookingRepo.shipmentsToBook(agent, companyId)).find((s) => s.id === shipmentId.toLowerCase());
+      const named = await bookingRepo.shipmentToBook(shipmentId, agent, companyId);
+      const verdict = named && (await this.refusalsOf([named.id], row.id, service, companyId)).get(named.id);
+      if (!named || !verdict || verdict.refusal) {
+        // The first send may have been written since it was asked for above.
+        const sentMeanwhile = await sentAlready();
+        if (sentMeanwhile) return sentMeanwhile;
+      }
       if (!named) throw APIError.notFound("This shipment cannot be booked: it is booked or on a sailing already, or it no longer names your company.");
-      const verdict = (await this.refusalsOf([named.id], row.id, service, companyId)).get(named.id);
       if (!verdict || verdict.refusal) throw APIError.failedPrecondition(verdict?.refusal ?? "This shipment cannot be booked.");
       jobNumber = verdict.jobNumber;
       // Its parties are the shipment's own, not what was typed.
       fields = { ...fields, shipper: named.shipper, consignee: named.consignee };
     }
-    const outcome = await bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields }, companyId, await this.by(caller), (sailing, waiting) => {
+    const outcome = await bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service) => {
+      // Closed, or given to another agent, since it was read above: gone from this agent's portal.
+      if (!service || service.closedAt || service.handlingAgentId !== agent) throw APIError.notFound("Sailing not found");
       this.requireOpen(sailing.stage);
       if (waiting >= WAITING_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting on this sailing: no more can be added until some are accepted.`);
     });
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "taken") throw APIError.alreadyExists("This shipment is booked already.");
-    return { id: outcome.id };
+    // The first send was still being written when this one was read.
+    return { id: "earlier" in outcome ? this.sentBefore(outcome.earlier, typed) : outcome.id };
   }
 
   /** Changes a booking that still waits, while the sailing is open. Its kind and the shipment it names stay. */
@@ -194,6 +217,24 @@ class CoLoadingAgentService {
     await this.found(booking.sailingId, agent, caller.companyID);
     const jobNumber = booking.shipmentId ? ((await repo.shipmentsToLink([booking.shipmentId], caller.companyID))[0]?.jobNumber ?? "") : "";
     return { booking, jobNumber };
+  }
+
+  /**
+   * The booking a lost answer was about. What was changed in the form since is not written, and a booking withdrawn or
+   * refused since holds no room any more: either is said rather than taken for booked.
+   */
+  private sentBefore(sent: CoLoadingAgentBookingRecord, { sailingId, kind, shipmentId, fields }: { sailingId: string; kind: BookingKind; shipmentId: string | null; fields: BookingFields }): string {
+    if (sent.status === "withdrawn" || sent.status === "refused") throw APIError.failedPrecondition(`This booking was sent already and has been ${sent.status} since: to book the cargo again, close this form and open a new one.`);
+    if (sent.sailingId !== sailingId) throw APIError.failedPrecondition("This booking was sent already, for another sailing: close this form and look for it there.");
+    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm) };
+    // The parties of a booking that names a shipment are the shipment's own. One of new cargo names its shipment once it is accepted.
+    const { shipper, consignee, ...cargo } = fields;
+    const typed = shipmentId ? cargo : { ...cargo, shipper, consignee };
+    const sameShipment = sent.shipmentId === shipmentId || (shipmentId === null && sent.status === "accepted");
+    const same = sent.kind === kind && sameShipment && (Object.keys(typed) as (keyof typeof typed)[]).every((k) => isDeepStrictEqual(typed[k], kept[k]));
+    if (!same && sent.status === "accepted") throw APIError.failedPrecondition("This booking was sent already, before your last changes, and has been accepted: close this form and send the changes to the forwarder.");
+    if (!same) throw APIError.failedPrecondition("This booking was sent already, before your last changes: close this form and change the booking on the sailing's page.");
+    return sent.id;
   }
 
   private checked(kind: BookingKind, input: AgentBookingInput, named: boolean): BookingFields {

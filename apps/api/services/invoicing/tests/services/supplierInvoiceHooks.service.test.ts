@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The hooks of Accounts Payable in the job's buying-cost writes (services/invoicing): each write asks
 // services/supplierInvoice before it changes a line of a supplier invoice and matches the lines after it; and a
@@ -113,19 +113,14 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
             .sort((a, b) => a.sortOrder - b.sortOrder)[0] ?? null
         );
       },
-      async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
-        return rows.filter((r) => !r.deletedAt && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
-      },
       async hasQuoteRows() {
         return false;
       },
       async findLine(id: string, companyId: string, shipmentId: string) {
         return rows.find((r) => live(r, id, companyId, shipmentId)) ?? null;
       },
-      async softDeleteLine(id: string, companyId: string, shipmentId: string) {
-        const row = rows.find((r) => live(r, id, companyId, shipmentId));
-        if (row) row.deletedAt = new Date();
-        return !!row;
+      async softDeleteLineAfter(id: string, companyId: string, shipmentId: string, asRead: unknown, before: (tx: unknown) => Promise<void>) {
+        return (await this.updateLineAfter(id, companyId, shipmentId, { deletedAt: new Date() }, undefined, asRead, before)) !== null;
       },
       async updateLine(id: string, companyId: string, shipmentId: string, data: Partial<Row>) {
         const row = rows.find((r) => live(r, id, companyId, shipmentId));
@@ -174,7 +169,7 @@ const live = () => rows.filter((r) => !r.deletedAt);
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const SHIP_A = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
 const INV = "5d0c7a1e-3b2f-4e6d-9a8c-1f2e3d4c5b6a";
-const actor = { companyID: COMPANY, userID: "u-clerk" };
+const actor = { companyID: COMPANY, userID: "u-clerk", email: "" };
 // What each ask was given, as it was then (the stand-in's rows are changed in place by the write after it).
 const asked: { actor: unknown; line: Record<string, unknown>; changes: unknown }[] = [];
 const lastAsked = () => asked.at(-1)!;
@@ -253,6 +248,66 @@ describe("adding, changing, deleting and restoring a buying line", () => {
     expect(live()).toHaveLength(1);
     expect(ap.afterLineWrite).toHaveBeenLastCalledWith(actor, { shipmentIds: [SHIP_A] }, "typed");
   });
+
+  it("takes an approval back in the delete's own write, and rolls it back with a delete that removed nothing", async () => {
+    const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+    ap.beforeLineChange.mockClear();
+    ap.afterLineWrite.mockClear();
+    // Refused both times: the line keeps moving under it.
+    const spy = vi.spyOn(costRepo.invoiceCostRepository, "softDeleteLineAfter").mockImplementation(async (_id, _company, _shipment, _asRead, before) => {
+      await before(WRITE_TX as never);
+      rolledBack.push(WRITE_TX);
+      return false;
+    });
+    await expect(invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A, "u-clerk")).rejects.toMatchObject({ code: "aborted" });
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+    expect(ap.beforeLineChange.mock.calls.map((call) => call[4])).toEqual([WRITE_TX, WRITE_TX]);
+    expect(rolledBack).toEqual([WRITE_TX, WRITE_TX]);
+    expect(live()).toHaveLength(1);
+    expect(ap.afterLineWrite).not.toHaveBeenCalled();
+  });
+
+  // The write is held to the invoice Accounts Payable was asked about: a paid one the line came to since is asked about too.
+  describe("a line that came to another supplier invoice while it was judged", () => {
+    const joinsPaidInvoice = async () => {
+      const line = await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "ocean_freight", realAmount: "100.00", invoiceNumber: "FV-1" }, "u-clerk");
+      const read = costRepo.invoiceCostRepository.findLine.bind(costRepo.invoiceCostRepository);
+      vi.spyOn(costRepo.invoiceCostRepository, "findLine").mockImplementationOnce(async (...args) => {
+        const asRead = await read(...args);
+        rows[0]!.supplierInvoiceId = INV;
+        refuseNext.value = true;
+        return asRead && { ...asRead, supplierInvoiceId: null };
+      });
+      ap.beforeLineChange.mockReset().mockImplementation(async (_who: unknown, l: { supplierInvoiceId: string | null }) => {
+        if (l.supplierInvoiceId === INV) throw Object.assign(new Error("paid"), { code: "failed_precondition" });
+      });
+      ap.afterLineWrite.mockClear();
+      return line;
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is not deleted when that one is paid", async () => {
+      const line = await joinsPaidInvoice();
+      await expect(invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A, "u-clerk")).rejects.toMatchObject({ code: "failed_precondition" });
+      expect(live()).toHaveLength(1);
+      expect(ap.afterLineWrite).not.toHaveBeenCalled();
+    });
+
+    it("is not changed when that one is paid", async () => {
+      const line = await joinsPaidInvoice();
+      await expect(invoicingService.updateBuyingCost(line.id, COMPANY, SHIP_A, { realAmount: "120.00" }, "u-clerk")).rejects.toMatchObject({ code: "failed_precondition" });
+      expect(rows[0]!.realAmount).toBe("100.00");
+    });
+
+    it("is deleted when that one lets it go, asked about it as it is now", async () => {
+      const line = await joinsPaidInvoice();
+      ap.beforeLineChange.mockReset().mockResolvedValue(undefined);
+      await invoicingService.deleteBuyingCost(line.id, COMPANY, SHIP_A, "u-clerk");
+      expect(ap.beforeLineChange.mock.calls.map((call) => (call[1] as { supplierInvoiceId: string | null }).supplierInvoiceId)).toEqual([null, INV]);
+      expect(live()).toHaveLength(0);
+    });
+  });
 });
 
 // Accounts Payable's take-back runs in the line's own write: a write refused or failing there keeps the approval.
@@ -287,14 +342,21 @@ describe("the approval the other buying writes take back", () => {
   it("a cost posted by its charge code: in the lock's transaction, its write in it too, both gone when the write fails", async () => {
     await invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "950.00", realCurrency: "EUR", invoiceNumber: "F-1" }, "u-clerk");
     expect(takenIn()).toEqual([WRITE_TX]);
-    // The line it goes onto deleted between the plan and the write: refused, the take-back with it.
+    // The line it goes onto changed between the plan and the write: refused, the take-back with it.
     const spy = vi.spyOn(costRepo.invoiceCostRepository, "updateLine").mockResolvedValueOnce(null);
-    await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "960.00", invoiceNumber: "F-1" }, "u-clerk")).rejects.toMatchObject({ code: "not_found" });
+    await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "960.00", invoiceNumber: "F-1" }, "u-clerk")).rejects.toMatchObject({ code: "aborted" });
     expect(spy.mock.lastCall?.[6]).toBe(WRITE_TX);
     spy.mockRestore();
     expect(takenIn()).toEqual([WRITE_TX, WRITE_TX]);
     expect(rolledBack).toEqual([WRITE_TX]);
     expect(live()).toEqual([expect.objectContaining({ realAmount: "950.00" })]);
+    // Deleted in between: said so.
+    vi.spyOn(costRepo.invoiceCostRepository, "updateLine").mockImplementationOnce(async () => {
+      rows[0]!.deletedAt = new Date();
+      return null;
+    });
+    await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "ocean_freight", { realAmount: "960.00", invoiceNumber: "F-1" }, "u-clerk")).rejects.toMatchObject({ code: "not_found" });
+    vi.restoreAllMocks();
   });
 });
 

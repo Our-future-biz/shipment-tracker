@@ -160,10 +160,14 @@ export function statementCsv(s: Statement, language: StatementLanguage): string[
 
 // The same escaping as the web's CSV writer (web/src/lib/csv): every cell quoted, its quotes doubled, and text that a
 // spreadsheet would run as a formula (=, +, -, @ first) given an apostrophe in front, a plain negative number kept.
+// Digits that are no number (a payment reference starting with 0, or longer than a spreadsheet shows whole) are given as
+// a formula of that very text (="00000028").
 const RUN_AS_FORMULA = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^-?\d+([.,]\d+)?$/;
+const DIGITS_AS_TEXT = /^(0\d+(\.\d+)?|\d{12,})$/;
 const csvCell = (value: string) => {
   const raw = String(value ?? "");
+  if (DIGITS_AS_TEXT.test(raw)) return `"=""${raw}"""`;
   const text = RUN_AS_FORMULA.test(raw) && !PLAIN_NUMBER.test(raw) ? `'${raw}` : raw;
   return `"${text.replace(/"/g, '""')}"`;
 };

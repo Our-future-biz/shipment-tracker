@@ -332,7 +332,7 @@ export function MasterJobsView() {
               </div>
             ) : shownTab === "shipments" ? (
               // The houses on this master job, with Add and Remove: who they are (Details) or where each
-              // one stands (Status), switched inside the card.
+              // one stands (Status), switched inside the card. Keyed: the shipments ticked to link belong to this master job.
               <MasterJobCard
                 id={MJ_ANCHORS.shipments}
                 icon={<InboxOutlined />}
@@ -340,6 +340,7 @@ export function MasterJobsView() {
                 bodyClassName={CARD_BODY_PADDED}
               >
                 <MasterJobShipments
+                  key={mj.id}
                   masterJob={mj}
                   shipments={detail.shipments}
                   bolWord={masterBolWord(masterJobNamesOf(mj))}
@@ -348,7 +349,8 @@ export function MasterJobsView() {
                 />
               </MasterJobCard>
             ) : shownTab === "costs" ? (
-              <MasterJobCostsTab masterJob={mj} bolWord={masterBolWord(masterJobNamesOf(mj))} />
+              // Keyed: the offers of Estimates from Tariffs, and a line whose adding got no answer, belong to this master job.
+              <MasterJobCostsTab key={mj.id} masterJob={mj} bolWord={masterBolWord(masterJobNamesOf(mj))} />
             ) : shownTab === "documents" ? (
               // The master job's own files, apart from its houses' documents. Keyed: files waiting in the
               // box (and the search) belong to this master job and never carry over to the next one opened.

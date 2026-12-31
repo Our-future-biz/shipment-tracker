@@ -23,9 +23,9 @@ import { masterJobNumberFor } from "../lib/masterJobNumber";
 import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
-import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { masterJobHistoryService } from "./masterJobHistory.service";
-import { followBoxesInTurn, numbersByHouse, type HadContainers } from "./masterJobBoxFollow";
+import { followBoxesInTurn, numbersByHouse, recordedOfBoxes, type HadContainers } from "./masterJobBoxFollow";
+import { deliverContainerRenames, renameContainersInTurn } from "./masterJobRenames.service";
 import { masterJobStandings, standingOfNew } from "./masterJobState.service";
 import { masterJobHouseKindsRepository } from "../repositories/masterJobHouseKinds.repository";
 import { changesTaxDate } from "../lib/taxDate";
@@ -265,10 +265,12 @@ interface ContainersWrite {
 /** What a container's seals are on some of its shipments, where another than the master job's line has. */
 export type ShipmentSeals = readonly { shipmentId: string; seal: string }[];
 
-/** The numbers of the containers these shipments have; `renamed`: as the write corrects them, the new one to the old. */
-function hadContainers(shipmentIds: readonly string[], rows: readonly ContainerRecord[], renamed: ReadonlyMap<string, string> = new Map()): HadContainers {
-  const [numbers, now] = [numbersByHouse(rows), new Map([...renamed].map(([to, from]) => [from, to]))];
-  return new Map(shipmentIds.map((id) => [id, (numbers.get(id) ?? []).map((n) => now.get(normalizeContainerNumber(n)) ?? n)]));
+const onlyTheirs = (jobNumbers: readonly string[]): string => `Only the user in Handled By or Holiday Cover, or a manager, can change ${jobNumbers.join(", ")}`;
+
+/** The numbers of the containers these shipments have. */
+function hadContainers(shipmentIds: readonly string[], rows: readonly ContainerRecord[]): HadContainers {
+  const numbers = numbersByHouse(rows);
+  return new Map(shipmentIds.map((id) => [id, numbers.get(id) ?? []]));
 }
 
 /** A container list with its corrected numbers: the new one to the one it was. */
@@ -841,7 +843,7 @@ class MasterJobService {
 
   // What follows the commit of the houses' writes (pushes, the customers' figures, a Co-Loading box). The save stands
   // whatever becomes of it, so one that fails neither stops the others nor makes the answer an error.
-  private async finishAll(masterJobId: string, updates: readonly (PreparedUpdate | null)[]): Promise<void> {
+  private async finishAll(masterJobId: string, updates: readonly (Pick<PreparedUpdate, "finish"> | null)[]): Promise<void> {
     for (const update of updates) {
       await update?.finish().catch((err: unknown) => log.warn(err, "master job: what follows a shipment's save was not done", { masterJobId }));
     }
@@ -1000,7 +1002,7 @@ class MasterJobService {
     editor: MasterJobEditor | undefined,
     change: (now: MasterJobContainerLine[], onMasterJob: ReadonlySet<string>, houseRows: readonly ContainerRecord[], fullLoad: boolean) => ContainerChange | null | Promise<ContainerChange | null>,
     prepared: PreparedHouses,
-  ): Promise<PreparedUpdate[] | null> {
+  ): Promise<Pick<PreparedUpdate, "finish">[] | null> {
     const row = await this.require(masterJobId, companyId);
     const { id } = row;
     const houses = await shipmentRepository.findByMasterJobId(id, companyId);
@@ -1058,12 +1060,14 @@ class MasterJobService {
       }
       // A Full Load has no list of its own (it is read from the houses), so nothing is stored.
       if (!fullLoad) await masterJobContainerRepository.replaceInTurn(tx, id, companyId, lines);
-      await masterJobPlannedContainerRepository.renumber(tx, id, companyId, wanted.renamed);
+      const renamesOwed = await renameContainersInTurn(tx, { id, companyId }, wanted.renamed, { userId, role: editor?.role });
       const jobNumbers = new Map(houses.map((h) => [h.id, h.jobNumber]));
       await masterJobHistoryRepository.add(tx, { companyId, masterJobId: id, userId }, containerChanges(previous, lines, wanted.renamed, jobNumbers));
+      const was = await recordedOfBoxes(tx, houseIds, companyId, fullLoad ? null : previous);
       for (const update of updates) await update.write(tx);
-      await followBoxesInTurn(tx, id, companyId, hadContainers(houseIds, houseRows, wanted.renamed), userId);
-      return updates;
+      await followBoxesInTurn(tx, id, companyId, hadContainers(houseIds, houseRows), userId, { corrected: new Map([...wanted.renamed].map(([to, from]) => [from, to])), was });
+      // Sent after the commit; what can't go now is retried by the outbox's cron.
+      return renamesOwed ? [...updates, { finish: async () => void (await deliverContainerRenames(id)) }] : updates;
     });
   }
 
@@ -1165,7 +1169,7 @@ class MasterJobService {
       }
       // One that was on it already keeps what was struck there.
       for (const [newHere, of] of [[true, joins], [false, shipments.filter((s) => s.masterJobId === id)]] as const) {
-        await followBoxesInTurn(tx, id, companyId, new Map(of.map((s) => [s.id, had.get(s.id)!])), userId, newHere);
+        await followBoxesInTurn(tx, id, companyId, new Map(of.map((s) => [s.id, had.get(s.id)!])), userId, { joining: newHere });
       }
       return joining;
     });
@@ -1198,7 +1202,7 @@ class MasterJobService {
       const now = await shipmentRepository.getInTurn(tx, shipmentId, companyId);
       // Put elsewhere meanwhile: that link saw to it.
       if (now?.masterJobId !== masterJobId) return;
-      await followBoxesInTurn(tx, masterJobId, companyId, hadContainers([shipmentId], await containerRepository.listByShipmentId(shipmentId, companyId, tx)), userId, true);
+      await followBoxesInTurn(tx, masterJobId, companyId, hadContainers([shipmentId], await containerRepository.listByShipmentId(shipmentId, companyId, tx)), userId, { joining: true });
     });
   }
 
@@ -1531,10 +1535,16 @@ class MasterJobService {
     return rows.map((r) => JSON.stringify(r)).sort().join();
   }
 
-  /** Refuses, naming them, a person who may not change the details of every house of the master job. */
+  /**
+   * Refuses, naming those in the way, a person who may not change the details of every house of the master job: for what
+   * stands for all of them (D21), also where the save itself writes nothing on one of them.
+   */
   async assertMayChangeEveryHouse(id: string, companyId: string, editor: MasterJobEditor): Promise<void> {
     if (isDetailsManager(editor.role)) return;
-    await this.assertMayChangeHouses(await shipmentRepository.findByMasterJobId(id, companyId), editor);
+    const refused = await this.housesNotTheirs(await shipmentRepository.findByMasterJobId(id, companyId), editor);
+    if (refused.length > 0) {
+      throw APIError.permissionDenied(`${onlyTheirs(refused)}, and this is for a person who can change every shipment of the master job`);
+    }
   }
 
   private async assertMayChangeHouses(
@@ -1543,15 +1553,19 @@ class MasterJobService {
     prepared = new PreparedHouses(),
   ): Promise<void> {
     if (isDetailsManager(editor.role)) return;
+    const refused = await this.housesNotTheirs(houses, editor, prepared);
+    if (refused.length > 0) {
+      throw APIError.permissionDenied(`${onlyTheirs(refused)}, so this master job save would change ${refused.length === 1 ? "a shipment" : "shipments"} you can't`);
+    }
+  }
+
+  /** The job numbers of those whose details the person may not change. */
+  private async housesNotTheirs(houses: readonly { jobNumber: string; personInCharge: string; holidayCover: string }[], editor: MasterJobEditor, prepared = new PreparedHouses()): Promise<string[]> {
     const refused: string[] = [];
     for (const house of houses) {
       if (!(await shipmentService.mayChangeDetails(house, editor.userID, editor.role, prepared.emailOf(editor.userID)))) refused.push(house.jobNumber);
     }
-    if (refused.length > 0) {
-      throw APIError.permissionDenied(
-        `Only the user in Handled By or Holiday Cover, or a manager, can change ${refused.join(", ")}, so this master job save would change ${refused.length === 1 ? "a shipment" : "shipments"} you can't`,
-      );
-    }
+    return refused;
   }
 
   /**

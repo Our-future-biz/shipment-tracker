@@ -133,17 +133,17 @@ export function dueWeekHint(data: Pick<interfaces.PayablesResponse, "dueThisWeek
 /**
  * What stands under the To pay and Overdue tiles. Their figures count as the pills do, Trucking's haulier invoices
  * among them; the sums are the supplier invoices' alone (D17), so the haulier ones are said apart, never "none overdue"
- * beside a pill that counts one (Council Outlay 16, F7).
+ * beside a pill that counts one (Council Outlay 16, F7). A sum with an estimate at the ČNB rate in it says so.
  */
-export function payableTileHints(counts: interfaces.PayableCounts, overdue: Amounts, haulier: Pick<interfaces.PayablesResponse["haulier"], "status" | "invoices">): { toPay: string; overdue: string } {
+export function payableTileHints(counts: interfaces.PayableCounts, totals: Pick<interfaces.PayablesResponse["totals"], "toPay" | "overdue">, haulier: Pick<interfaces.PayablesResponse["haulier"], "status" | "invoices">): { toPay: string; overdue: string } {
   const unread = haulier.status !== "included";
   const inTrucking = (tab: PayableTab) => (unread ? 0 : haulier.invoices.filter((h) => inTab(haulierRow(h), tab)).length);
   const [toPay, late] = [inTrucking("to_pay"), inTrucking("overdue")];
   const join = (...parts: (string | false)[]) => parts.filter(Boolean).join(" · ");
   const notRead = unread && "Trucking's not read";
   return {
-    toPay: join(`${counts.toPay} approved${toPay > 0 ? ` + ${toPay} from Trucking` : ""}`, "with VAT where known", toPay > 0 && "Trucking's not in this sum", notRead),
-    overdue: join(...overdue.map((a) => formatAmount(a.amount, a.currency)), late > 0 && `${late} from Trucking`, counts.overdue + late === 0 && !unread && "none overdue", notRead),
+    toPay: join(`${counts.toPay} approved${toPay > 0 ? ` + ${toPay} from Trucking` : ""}`, "with VAT where known", totals.toPay.some((a) => a.estimated) && "partly an estimate at the ČNB rate", toPay > 0 && "Trucking's not in this sum", notRead),
+    overdue: join(...totals.overdue.map((a) => `${formatAmount(a.amount, a.currency)}${a.estimated ? " (an estimate at the ČNB rate in it)" : ""}`), late > 0 && `${late} from Trucking`, counts.overdue + late === 0 && !unread && "none overdue", notRead),
   };
 }
 

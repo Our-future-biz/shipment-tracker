@@ -39,6 +39,7 @@ export default function PlatformCompanyUsersPage() {
         currentUserId={user?.id ?? ""}
         currentUserRole={user?.role ?? ""}
         orgUnits={isOwnCompany ? orgUnits : undefined}
+        otherCompany={!isOwnCompany}
         createUser={cu.createUser}
         updateUser={cu.updateUser}
         deleteUser={cu.deleteUser}

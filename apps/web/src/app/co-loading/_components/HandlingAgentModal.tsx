@@ -3,11 +3,12 @@
 import { Button } from "antd";
 import { AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AppModal } from "@/components/AppModal";
-import { useCoLoadingHandlingAgent } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsWaiting, useCoLoadingHandlingAgent } from "@/hooks/useCoLoadingServices";
 import { useCustomer } from "@/hooks/useCustomers";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
+import { waitingBookingsWords } from "../_lib/attention";
 import { agentEnd } from "../_lib/services";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useMeanwhileForm } from "./useMeanwhileForm";
@@ -27,6 +28,8 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
   const { agent } = edited.form;
   const shown = edited.shown.agent;
   const { customer: stored } = useCustomer(open ? shown : null);
+  // The bell's list, up to a minute old: said before Save, and the server judges.
+  const waiting = useAgentBookingsWaiting().reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0);
 
   const handleSave = async () => {
     try {
@@ -62,6 +65,11 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
           Agent at the {agentEnd(service.direction)}
         </label>
         <AgentCompanySelect id="co-loading-handling-agent" handlingAgents clearable value={agent ?? undefined} onChange={(customerId) => edited.set({ agent: customerId ?? null })} />
+        {shown !== null && waiting > 0 && (
+          <p className="m-0 text-[13px] text-amber-700" role="status">
+            {waitingBookingsWords(waiting)} before the agent is changed: only the agent who sent them can follow them.
+          </p>
+        )}
         <ChangedMeanwhile now={edited.changed.map(() => `Handling agent is now ${shown === null ? "none" : (stored?.companyName ?? "another company")}`)} />
         <p className={`${HINT} m-0`}>A company with the Handling agent role in the Customer Database. Leave it empty when the service has no handling agent.</p>
       </div>

@@ -7,7 +7,7 @@ import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { AgentCompanyName } from "@/components/AgentCompanySelect";
 import { Pill } from "@/components/Pill";
-import { useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsWaiting, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -41,6 +41,7 @@ export function CoLoadingServicePage() {
   const { service, isLoading, notFound, isError, refreshFailed, error, refetch } = useCoLoadingService(serviceId);
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
+  const waiting = useAgentBookingsWaiting();
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const [inlandOpen, setInlandOpen] = useState(false);
@@ -56,11 +57,15 @@ export function CoLoadingServicePage() {
 
   const onClose = () => {
     if (!service) return;
-    // The work under way that closing hides: said, not refused.
+    // The work under way that closing hides: said, not refused - only bookings of the agent that wait are, by the server.
     const warning =
       sailingsLoading || sailingsFailed
         ? 'Its sailings are not read, so check them first: while the service is closed, those still to come or on the water disappear from "Sailings to come" for everyone, managers too.'
-        : closingWarning(sailings, service.direction);
+        : closingWarning(
+            sailings,
+            service.direction,
+            waiting.reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0),
+          );
     modal.confirm({
       title: `Close "${service.name}"?`,
       content: (

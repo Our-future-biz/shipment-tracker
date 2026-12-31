@@ -31,6 +31,8 @@ export const coLoadingAgentBookingTable = pgTable(
     adrClass: text("adr_class").notNull().default(""),
     // On a routed booking: what we earn from the agent (revenue) and what we collect from the consignee for it (collectable).
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
+    // Made by the form when it opens and kept over a retry: a send whose answer was lost is not booked twice. Null from a page that sends none.
+    requestId: uuid("request_id"),
     createdById: uuid("created_by_id"),
     createdByName: text("created_by_name").notNull().default(""),
     // Who of our people accepted or refused it, when, and the reason: always given with a refusal, and on an acceptance once the sailing is closed for cargo.
@@ -45,6 +47,7 @@ export const coLoadingAgentBookingTable = pgTable(
     index("co_loading_agent_booking_sailing_idx").on(table.companyId, table.sailingId, table.status),
     // A shipment waits in one booking at a time.
     uniqueIndex("co_loading_agent_booking_one_shipment").on(table.companyId, table.shipmentId).where(sql`status = 'waiting' AND deleted_at IS NULL`),
+    uniqueIndex("co_loading_agent_booking_request").on(table.companyId, table.agentCustomerId, table.requestId).where(sql`deleted_at IS NULL`),
     check("co_loading_agent_booking_kind_check", sql`${table.kind} IN ('nominated', 'routed')`),
     check("co_loading_agent_booking_status_check", sql`${table.status} IN ('waiting', 'accepted', 'refused', 'withdrawn')`),
   ],

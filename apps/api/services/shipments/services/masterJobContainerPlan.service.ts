@@ -3,7 +3,7 @@ import { isUuid } from "../../../lib/uuid";
 import type { Tx } from "../db/db";
 import type { MasterJobContainerPlan, PlannedContainer, PlannedContainerInput } from "../interfaces/interfaces";
 import { isValidContainerNumber, normalizeContainerNumber } from "../lib/cargoProjection";
-import { planChanges, planProblem, samePlan } from "../lib/containerPlan";
+import { fillFromPlan, planChanges, planProblem, samePlan } from "../lib/containerPlan";
 import { MASTER_JOB_EVENTS } from "../lib/masterJobHistory";
 import { changedRefusal } from "../lib/writtenValues";
 import { masterJobRepository } from "../repositories/masterJob.repository";
@@ -80,10 +80,11 @@ class MasterJobContainerPlanService {
 
   /**
    * A planned container gets its number: it becomes one of the master job's containers with its type and shipments, as if
-   * typed in Container Details, and keeps its days and weights here. In two writes, the containers' first: sent again
-   * after the second failed, it finds the container there and only writes the number.
+   * typed in Container Details, and keeps its days and weights here. One that is there already gets only what it has blank;
+   * answers what was not written there (fillFromPlan). In two writes, the containers' first: sent again after the second
+   * failed, it finds the container there and only writes the number.
    */
-  async giveNumber(id: string, actor: Actor, rowId: string, number: string, seal: string): Promise<void> {
+  async giveNumber(id: string, actor: Actor, rowId: string, number: string, seal: string): Promise<string[]> {
     const containerNumber = normalizeContainerNumber(number);
     if (!containerNumber || !isValidContainerNumber(number)) throw APIError.invalidArgument(`Container number "${number}" must be 4 letters followed by 7 digits (e.g. MSKU1234565)`);
     const { masterJob, containers } = await masterJobService.get(id, actor.companyID);
@@ -91,11 +92,11 @@ class MasterJobContainerPlanService {
     const row = this.judged(plan, rowId, containerNumber, new Set(containers.map((c) => normalizeContainerNumber(c.containerNumber))));
     const refusal = await masterJobEditRefusal(masterJob.id, actor.companyID, actor);
     if (refusal) throw APIError.permissionDenied(refusal);
-    if (row.containerNumber !== containerNumber && !containers.some((c) => normalizeContainerNumber(c.containerNumber) === containerNumber)) {
-      const on = idsOf(await shipmentRepository.findByMasterJobId(masterJob.id, actor.companyID));
-      const line = { containerNumber, sealNumber: seal.trim(), type: row.type, shipmentIds: row.shipmentIds.filter((s) => on.has(s)) };
-      await masterJobService.setContainers(masterJob.id, actor.companyID, [...containers, line], actor.userID, actor, containers);
-    }
+    const jobNumbers = new Map((await shipmentRepository.findByMasterJobId(masterJob.id, actor.companyID)).map((h) => [h.id, h.jobNumber]));
+    const typed = { containerNumber, sealNumber: seal.trim(), type: row.type, shipmentIds: row.shipmentIds.filter((s) => jobNumbers.has(s)) };
+    const there = containers.find((c) => normalizeContainerNumber(c.containerNumber) === containerNumber);
+    const { line, notWritten } = there ? fillFromPlan(there, typed, jobNumbers) : { line: typed, notWritten: [] };
+    if (line) await masterJobService.setContainers(masterJob.id, actor.companyID, there ? containers.map((c) => (c === there ? line : c)) : [...containers, line], actor.userID, actor, containers);
     await this.write(id, actor, async (tx, now, _houses, masterJobId) => {
       // Another number than the one judged above was given to it meanwhile.
       const current = this.judged(now, rowId, containerNumber, new Set(now.flatMap((r) => (r.containerNumber !== row.containerNumber ? [r.containerNumber] : []))));
@@ -106,6 +107,7 @@ class MasterJobContainerPlanService {
         { field: MASTER_JOB_EVENTS.containerPlan, subject: `no. ${place}`, oldValue: current.containerNumber || "no number yet", newValue: `number ${containerNumber}` },
       ]);
     });
+    return notWritten;
   }
 
   /** The row the number is for; refused when it is gone, has another number of a container still there, or the number is another row's. */

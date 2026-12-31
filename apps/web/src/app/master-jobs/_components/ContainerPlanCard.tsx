@@ -15,7 +15,7 @@ import { containerCheckDigitOk, containerNumberInput, isValidContainerNumber, no
 import { isCancelled } from "@/lib/enums";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LABEL_TEXT, TH } from "@/styles/ui";
-import { PLAN_DAYS, bookedTypes, planChanged, planInput, planMoved, planRow, planRowHints, planRowProblem, planRowsOf, plansContainers, withNumbers, type PlanRow } from "../_lib/containerPlan";
+import { PLAN_DAYS, bookedTypes, keptOwnWords, planChanged, planInput, planMoved, planRow, planRowHints, planRowProblem, planRowsOf, plansContainers, withNumbers, type PlanRow } from "../_lib/containerPlan";
 import { MasterJobCard } from "./MasterJobFields";
 
 const TD = "px-1.5 py-1.5 align-top text-[13px] text-slate-700";
@@ -247,8 +247,9 @@ function NumberModal({ masterJobId, row, onClose }: { masterJobId: string; row: 
     give.mutate(
       { rowId: row.id!, containerNumber: number, sealNumber: typed.sealNumber },
       {
-        onSuccess: () => {
-          message.success(`${number} is in Container Details now`);
+        onSuccess: ({ notWritten }) => {
+          if (notWritten.length > 0) message.warning(keptOwnWords(number, notWritten));
+          else message.success(`${number} is in Container Details now`);
           onClose();
         },
       },

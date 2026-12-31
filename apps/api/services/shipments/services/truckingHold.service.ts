@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { trucking } from "~encore/clients";
 import { asCompany } from "../../../lib/internalCall";
 import { isCancelling } from "../lib/fieldDefaults";
-import { TRUCKING_HOLD_UNCHECKED, truckingHoldRefusal, type HeldConsignment } from "../lib/truckingHold";
+import { TRUCKING_HOLD_UNCHECKED, truckingDeleteRefusal, truckingHoldRefusal, type HeldConsignment } from "../lib/truckingHold";
 
 /** A job as it is and the fields a write sets on it (only the two the check is about). */
 interface JobWrite {
@@ -26,26 +26,25 @@ export async function assertNoTruckingHold(companyId: string, shipmentId: string
   const newCustomerId = "customerId" in data ? (data.customerId ?? null) : (existing.customerId ?? null);
   const customerChanging = newCustomerId !== (existing.customerId ?? null);
   if (!cancelling && !customerChanging) return;
-  await refuseWhileHeld(companyId, shipmentId, { cancelling, customerChanging, newCustomerId });
+  await refuseWhileHeld(companyId, shipmentId, { cancelling, customerChanging }, (held) => truckingHoldRefusal({ cancelling, customerChanging, newCustomerId }, held));
 }
 
 /**
- * Refuses deleting a job while Trucking has a consignment of it in work, as cancelling the job is refused: a loaded
- * one would be left with no job to bill.
+ * Refuses deleting a job while Trucking has a consignment of it in work, or delivered and not billed yet: it would be
+ * left with no job to bill.
  */
 export const assertDeletableInTrucking = (companyId: string, shipmentId: string): Promise<void> =>
-  refuseWhileHeld(companyId, shipmentId, { cancelling: true, customerChanging: false, newCustomerId: null });
+  refuseWhileHeld(companyId, shipmentId, { deleting: true }, truckingDeleteRefusal);
 
-async function refuseWhileHeld(companyId: string, shipmentId: string, change: Parameters<typeof truckingHoldRefusal>[0]): Promise<void> {
-  const { cancelling, customerChanging } = change;
+async function refuseWhileHeld(companyId: string, shipmentId: string, change: Record<string, boolean>, refusalOf: (held: readonly HeldConsignment[]) => string | null): Promise<void> {
   let held: HeldConsignment[];
   try {
     ({ consignments: held } = await trucking._internalTruckingJobConsignments({ shipmentId }, asCompany(companyId)));
   } catch (err) {
-    if (unreachable(err)) log.warn(err, `trucking hold: ${TRUCKING_HOLD_UNCHECKED}`, { shipmentId, cancelling, customerChanging });
-    else log.error(err, `trucking hold: Trucking's job consignments call failed; ${TRUCKING_HOLD_UNCHECKED}`, { shipmentId, cancelling, customerChanging });
+    if (unreachable(err)) log.warn(err, `trucking hold: ${TRUCKING_HOLD_UNCHECKED}`, { shipmentId, ...change });
+    else log.error(err, `trucking hold: Trucking's job consignments call failed; ${TRUCKING_HOLD_UNCHECKED}`, { shipmentId, ...change });
     return;
   }
-  const refusal = truckingHoldRefusal(change, held);
+  const refusal = refusalOf(held);
   if (refusal) throw APIError.failedPrecondition(refusal);
 }

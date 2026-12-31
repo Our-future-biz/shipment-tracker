@@ -2,21 +2,23 @@ import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { fx, shipments } from "~encore/clients";
 import { normalizeContainerNumber } from "../../../lib/containerNumber";
+import { chargeLabel } from "../../../lib/chargeCodes";
 import { compareJobNumbers } from "../../../lib/jobNumber";
 import { canDecideQuoteInquiry } from "../../../lib/salesPolicy";
 import { isUuid } from "../../../lib/uuid";
-import { masterJobCostRepository, type BeforeLineWrite, type SplitRowValues } from "../repositories/masterJobCost.repository";
+import { masterJobCostRepository, type BeforeLineWrite, type Reader, type SplitRowValues, type Tx } from "../repositories/masterJobCost.repository";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import { truckingLinesRepository } from "../repositories/truckingLines.repository";
 import { sameCostCodes } from "../utils/truckingLines.utils";
 import { assertNotKeptByTrucking, assertSupplierCompany, buyingChanges, unlinkOnVendorChange, withLiveSuppliers } from "./invoicing.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
 import { invoiceElsewhere, namesItsInvoice } from "./invoiceAlsoOn";
+import { lineEditorOf } from "./lineEditor";
 import { masterJobLineText } from "../lib/costHistory";
 import { tellMasterJobCostHistory } from "./costHistory.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
-import { carriedCost, carriedUncounted, chargedOnByDefault, chargeOnAfter, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, shareLine, splitStandingOf, splitWeights, type CarriedShare, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
+import { carriedCost, carriedUncounted, carriersOf, chargedOnByDefault, chargeOnAfter, countedCents, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, planSoldAtCost, shareLine, soldAtCostRows, splitStandingOf, weighingIn, type CarriedShare, type CurrentSoldAtCostRow, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
 import { asReadNow, changedNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
 import { chargeKey } from "../lib/jobCostTotals";
 import { chargeOn, chargesToBring, quotedShares, type QuoteStanding } from "../lib/quoteStanding";
@@ -44,6 +46,9 @@ import type {
 
 /** More than any container number has. */
 const CONTAINER_CHARS = 20;
+
+/** A container number as a line keeps it. */
+const lineContainer = (raw: string) => normalizeContainerNumber(raw).slice(0, CONTAINER_CHARS);
 
 const SPLIT_METHODS: readonly MasterJobSplitMethod[] = ["wm", "shipment"];
 
@@ -81,7 +86,7 @@ export function changesOf(input: MasterJobCostInput): Partial<NewMasterJobCostRe
   return {
     ...line,
     ...(input.splitMethod !== undefined ? { splitMethod: input.splitMethod } : {}),
-    ...(input.containerNumber !== undefined ? { containerNumber: normalizeContainerNumber(input.containerNumber).slice(0, CONTAINER_CHARS) } : {}),
+    ...(input.containerNumber !== undefined ? { containerNumber: lineContainer(input.containerNumber) } : {}),
   } as Partial<NewMasterJobCostRecord>;
 }
 
@@ -117,15 +122,68 @@ const notDeleted = (now: MasterJobCostRecord, shown: MasterJobLineAsRead) => {
   );
 };
 
+/** Whether this person may take a cost off the customers' billing. A call from inside the app (no role) may. */
+const mayStopCharging = (role: string | undefined) => role === undefined || canDecideQuoteInquiry(role);
+
+/** What says which shipments sell a line on, beside those taken out of it and its charge. */
+const CARRY_FIELDS = ["chargeOn", "inSplit", "splitMethod", "containerNumber", "estAmount", "estQty", "realAmount", "realQty"] as const;
+
 /**
- * A cost charged on is a manager's to take off the customers' billing, as its selling row on a shipment is: the line no
- * longer charged on, out of the split or deleted, or some shipments taken out of it. A call from inside the app (no role) may.
+ * A cost charged on is a manager's to take off the customers' billing, as its selling row on a shipment is: so a change of
+ * a line, or its deletion (`change` null), after which processing the split would take away a selling row it leaves now
+ * (sellingTakenOff). Judged on the lines as they are in the write, after its other locks. A shipment moved to another
+ * container or off the master job is no change of a cost: the split follows the cargo, whoever processes it. A call from
+ * inside the app (no role) may.
  */
-async function assertMayStopCharging(companyId: string, line: MasterJobCostRecord, role: string | undefined, leftOut?: readonly string[]): Promise<void> {
-  if (role === undefined || canDecideQuoteInquiry(role) || !line.chargeOn || !line.inSplit) return;
-  if (!(await masterJobCostRepository.isChargedOn(companyId, line.masterJobId, line.id, leftOut))) return;
+export async function assertMayStopCharging(
+  tx: Tx,
+  { companyId, masterJobId, id, role }: { companyId: string; masterJobId: string; id: string; role: string | undefined },
+  change: Partial<MasterJobCostRecord> | null,
+  houses: SplitHouse[],
+): Promise<void> {
+  if (mayStopCharging(role)) return;
+  const line = await masterJobCostRepository.getHeld(tx, id, companyId, masterJobId);
+  if (!line) return;
+  const carrying = new Set(houses.filter((h) => !h.cancelled).map((h) => h.shipmentId));
+  const selling = (await masterJobCostRepository.soldAtCost(tx, companyId, masterJobId)).filter((r) => carrying.has(r.shipmentId));
+  if (selling.length === 0) return;
+  const lines = await masterJobCostRepository.list(companyId, masterJobId, tx);
+  const after = lines.flatMap((l) => (l.id !== line.id ? [l] : change ? [{ ...l, ...change }] : []));
+  const given = await splitGivenOf(companyId, masterJobId, [...lines, ...after], houses, tx);
+  const already = sellingTakenOff(given, masterJobId, lines, houses, selling);
+  const lost = sellingTakenOff(given, masterJobId, after, houses, selling).find((r) => !already.includes(r));
+  if (!lost) return;
+  // Still the shipment's to carry, and sold no more: only the quote it is priced from takes it off.
+  const its = after.find((l) => masterJobRef(masterJobId, l.id) === lost.sourceMasterJobRef);
+  if (its?.chargeOn && given.quotes.priced.has(lost.shipmentId) && carriersOf(its, houses).includes(lost.shipmentId)) {
+    throw APIError.permissionDenied(
+      `${lineName(its)} is charged on to a customer whose shipment is priced from a quote, and only while the charge has a real cost here: only a manager can take it off their billing`,
+    );
+  }
   throw APIError.permissionDenied("This cost is charged on to the customers already: only a manager can take it off their billing");
 }
+
+/**
+ * Of these selling rows of the master job's shipments, those that go once the split of these lines is processed. A line
+ * whose container no shipment is in is taken as one of all of them: its number is corrected before a part of it moves
+ * (process), so what it says besides is what counts.
+ */
+function sellingTakenOff(given: SplitGiven, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[], selling: CurrentSoldAtCostRow[]): CurrentSoldAtCostRow[] {
+  const judged = lines.map((l) => (containerLost(l, houses) ? { ...l, containerNumber: "" } : l));
+  const { shares, wouldGet } = splitFrom(given, judged, houses);
+  const gone = new Set(planSoldAtCost(selling, soldAtCostRows(splitRows(masterJobId, judged, [...shares, ...wouldGet], new Map())), new Set()).remove);
+  return selling.filter((r) => gone.has(r.id));
+}
+
+/**
+ * Whether a line in the split costs something and names a container no shipment is in, as after a number changed on one
+ * side only. A cancelled shipment's container is one of the master job still; with no shipments there is nothing to match.
+ */
+const containerLost = (l: MasterJobCostRecord, houses: SplitHouse[]): boolean =>
+  l.inSplit && !!l.containerNumber && countedCents(l) != null && houses.length > 0 && housesInContainer(l.containerNumber, houses).length === 0;
+
+/** A line in a refusal. */
+const lineName = (line: MasterJobCostRecord) => line.description || (line.category && chargeLabel(line.category)) || "A cost";
 
 const TOO_HIGH = "quantity × amount comes to more than 999,999,999,999.99";
 
@@ -146,6 +204,8 @@ const copyOf = (line: MasterJobCostRecord, houses: SplitHouse[]): Partial<NewMas
   splitMethod: line.splitMethod,
   inSplit: line.inSplit,
   containerNumber: line.containerNumber,
+  // Named when its line was: a number corrected since is corrected on the copy too (renameContainers).
+  containerSetAt: line.containerSetAt ?? line.createdAt,
   chargeOn: line.chargeOn,
   excludedShipmentIds: excludedAmong(line.excludedShipmentIds, houses, line.splitMethod, line.containerNumber),
 });
@@ -187,8 +247,8 @@ const truckingKey = (shipmentId: string, code: string) => `${shipmentId} ${code}
 type SplitView = Omit<MasterJobCostsView, "vsEstimate" | "totalVsEstimate">;
 
 /** The day each supplier invoice of these lines was marked paid; an unpaid one has none. */
-const paidDaysOf = (companyId: string, lines: MasterJobCostRecord[]): Promise<Map<string, string>> =>
-  supplierInvoiceRepository.paidDays(companyId, [...new Set(lines.map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))]);
+const paidDaysOf = (companyId: string, lines: MasterJobCostRecord[], reader?: Reader): Promise<Map<string, string>> =>
+  supplierInvoiceRepository.paidDays(companyId, [...new Set(lines.map((l) => l.supplierInvoiceId).filter((id): id is string => !!id))], reader);
 
 /**
  * The shares as rows of the shipments' Costs Breakdowns. A share of a line whose supplier invoice is paid is received,
@@ -300,15 +360,18 @@ export const fromElsewhere =
  * quote's estimate no longer counts and it gets the lines of the charge still estimated too; a shipment whose cost of the line's
  * code Trucking keeps gets no part (the haulier's cost is there from the trip and would count twice). A billed
  * shipment keeps the shares it carries, and the others split the rest (lib/masterJobSplit shareLine).
+ * `reader`: the transaction of a write that works it out while it holds its locks (so one read after the other).
  */
-export async function splitOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[]): Promise<Split> {
+export async function splitOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[], reader?: Reader): Promise<Split> {
+  return splitFrom(await splitGivenOf(companyId, masterJobId, lines, houses, reader), lines, houses);
+}
+
+async function splitGivenOf(companyId: string, masterJobId: string, lines: MasterJobCostRecord[], houses: SplitHouse[], reader?: Reader): Promise<SplitGiven> {
   const ids = houses.map((h) => h.shipmentId);
-  const [{ carried, billed }, quotes, keptByTrucking] = await Promise.all([
-    masterJobCostRepository.billedStanding(companyId, masterJobId, ids),
-    invoiceCostRepository.quoteStandingOf(companyId, ids),
-    truckingLinesRepository.keptBuyingCodes(companyId, ids, codesOfLines(lines)),
-  ]);
-  return splitFrom({ carried, billed, quotes, keptByTrucking }, lines, houses);
+  const { carried, billed } = await masterJobCostRepository.billedStanding(companyId, masterJobId, ids, reader);
+  const quotes = await invoiceCostRepository.quoteStandingOf(companyId, ids, reader);
+  const keptByTrucking = await truckingLinesRepository.keptBuyingCodes(companyId, ids, codesOfLines(lines), reader);
+  return { carried, billed, quotes, keptByTrucking };
 }
 
 /** splitOf, from what was read already. */
@@ -380,12 +443,10 @@ function elsewhereOf(
   missing: (shipmentId: string) => { est: boolean; real: boolean },
 ): MasterJobShareElsewhere[] {
   const real = lineTotalCents(line.realAmount, line.realQty) != null;
-  if (!real && lineTotalCents(line.estAmount, line.estQty) == null) return [];
-  const inSplit = housesInSplit(line, houses);
-  const weights = splitWeights(line.splitMethod, inSplit);
-  return inSplit.flatMap(({ shipmentId }, i): MasterJobShareElsewhere[] => {
+  if (countedCents(line) == null) return [];
+  return weighingIn(line, houses).flatMap((shipmentId): MasterJobShareElsewhere[] => {
     const none = missing(shipmentId);
-    if (!(weights[i]! > 0) || !(real ? none.real : none.est)) return [];
+    if (!(real ? none.real : none.est)) return [];
     // What Trucking keeps is off both sides; a quote gives the estimate only (a billed one keeps it beside a real cost).
     return [{ lineId: line.id, shipmentId, by: has(line, shipmentId).real ? "trucking" : "quote" }];
   });
@@ -439,17 +500,25 @@ async function stillCarriedOf(carried: CarriedShare[]): Promise<MasterJobStillCa
     .sort(byJobNumber);
 }
 
-/** Refuses a line Trucking already keeps on one of the shipments that would carry a part of it. */
+/** Refuses a line Trucking already keeps on one of the shipments that would carry a part of it. `tx`: the write's transaction, once its locks are held. */
 export async function assertNotKeptByTruckingFor(
   companyId: string,
   houses: SplitHouse[],
   line: Pick<MasterJobCostRecord, "category" | "splitMethod"> & Partial<Pick<MasterJobCostRecord, "inSplit" | "excludedShipmentIds" | "containerNumber">>,
+  tx?: Reader,
 ): Promise<void> {
   if (!line.category || line.inSplit === false) return;
-  const inSplit = housesInSplit(line, houses);
-  const weights = splitWeights(line.splitMethod, inSplit);
-  await assertNotKeptByTrucking(companyId, inSplit.filter((_, i) => weights[i]! > 0).map((h) => h.shipmentId), line.category);
+  const held = tx ? [{ reader: tx, jobNumbers: jobNumbersIn(houses) }] : [];
+  await assertNotKeptByTrucking(companyId, weighingIn(line, houses), line.category, ...held);
 }
+
+/** What a line's write is held to: the parts the screen told, and the supplier invoice Accounts Payable is asked about. */
+const judgedOn = (current: MasterJobCostRecord, shown: MasterJobLineAsRead): Partial<MasterJobCostRecord> => ({
+  ...asReadNow(current, shown),
+  supplierInvoiceId: current.supplierInvoiceId,
+  invoiceNumber: current.invoiceNumber,
+});
+const onAnotherInvoice = (read: MasterJobCostRecord, now: MasterJobCostRecord): boolean => read.supplierInvoiceId !== now.supplierInvoiceId || read.invoiceNumber !== now.invoiceNumber;
 
 /** Where the shipments stand against the split as it is now. */
 const standingOf = (companyId: string, masterJobId: string, lines: MasterJobCostRecord[], shared: Split, paidOn: ReadonlyMap<string, string>) =>
@@ -522,7 +591,8 @@ class MasterJobCostService {
     const withId = id ? { id } : {};
     // The invoice the line comes to, approved, is approved again: taken back in the line's own write, so a copy refused
     // there keeps the approval.
-    const before: BeforeLineWrite = (tx) => supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, { supplierInvoiceId: null, masterJobId }, values, {}, tx);
+    const editor = await lineEditorOf(companyId, actorUserId);
+    const before: BeforeLineWrite = (tx) => supplierInvoiceService.beforeLineChange(editor, { supplierInvoiceId: null, masterJobId }, values, {}, tx);
     // A copy is worked out again from the line as it is under the lock: a colleague's change since the page was loaded is
     // copied too, not what the page showed (fault 44).
     const added = !above
@@ -545,7 +615,7 @@ class MasterJobCostService {
     }
     await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: "", after: masterJobLineText(added, jobNumbersIn(houses)) }]);
     // A master job's invoice is one row of Accounts Payable, payable once (D16).
-    await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
+    await supplierInvoiceService.afterLineWrite(editor, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
   }
 
@@ -620,8 +690,11 @@ class MasterJobCostService {
     return this.view(companyId, masterJobId);
   }
 
-  /** `role`: of the person who changes it (assertMayStopCharging). */
-  async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = "", role?: string): Promise<MasterJobCostsView> {
+  /**
+   * `role`: of the person who changes it (assertMayStopCharging). `again`: judged a second time, as the line came to another
+   * supplier invoice while it was judged the first.
+   */
+  async update(companyId: string, masterJobId: string, id: string, input: MasterJobCostUpdate, actorUserId = "", role?: string, again = false): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const { excludedShipmentIds, was, ...fields } = input;
@@ -639,28 +712,37 @@ class MasterJobCostService {
     if (lineMovedOn(current, shown, { ...changes, excludedShipmentIds } as MasterJobLineAsRead)) throw APIError.aborted(LINE_CHANGED);
     await assertSupplierCompany(changes.supplierCustomerId, current.supplierCustomerId);
     assertLineTotals({ ...current, ...changes }, changes);
-    const newCodeOrSplit = changes.category !== undefined || changes.splitMethod !== undefined || !!changes.containerNumber;
-    const houses = excludedShipmentIds !== undefined || newCodeOrSplit ? await housesOf(masterJobId) : [];
-    if (excludedShipmentIds !== undefined) changes.excludedShipmentIds = excludedAmong(excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod, changes.containerNumber ?? current.containerNumber);
-    if (changes.chargeOn === false || changes.inSplit === false) await assertMayStopCharging(companyId, current, role);
-    else if (changes.excludedShipmentIds) await assertMayStopCharging(companyId, current, role, changes.excludedShipmentIds.filter((h) => !current.excludedShipmentIds.includes(h)));
+    const newContainer = changes.containerNumber !== undefined && changes.containerNumber !== current.containerNumber;
+    const newCodeOrSplit = changes.category !== undefined || changes.splitMethod !== undefined || newContainer;
+    const next = { ...current, ...changes } as MasterJobCostRecord;
+    const newCharge = chargeKey(next.category, next.description) !== chargeKey(current.category, current.description);
+    const asksWhoCarries = !mayStopCharging(role) && (excludedShipmentIds !== undefined || newCharge || CARRY_FIELDS.some((f) => changes[f] !== undefined));
+    const houses = excludedShipmentIds !== undefined || newCodeOrSplit || asksWhoCarries ? await housesOf(masterJobId) : [];
+    // Those taken out before are looked at again for another container or split method: they may be all that carry it now.
+    if (excludedShipmentIds !== undefined || newContainer || changes.splitMethod !== undefined) {
+      const excluded = excludedAmong(excludedShipmentIds ?? current.excludedShipmentIds, houses, changes.splitMethod ?? current.splitMethod, changes.containerNumber ?? current.containerNumber);
+      if (excludedShipmentIds !== undefined) next.excludedShipmentIds = changes.excludedShipmentIds = excluded;
+    }
     // A new charge code or split is checked against Trucking (a line out of the split has no shares to check). A share
     // Trucking keeps is left out of the split (splitOf) and marked so on the screen, so the line's other fields, taking a
     // shipment out and in again, and putting a line back in the split as it was taken out (fault 132), stay possible.
-    const next = { ...current, ...changes } as MasterJobCostRecord;
     if (next.category && newCodeOrSplit) await assertNotKeptByTruckingFor(companyId, houses, next);
     // An approved invoice the line is on, or comes to, is approved again - in the line's own write: a write refused as
     // changed meanwhile keeps the approval, and one that goes through never leaves the invoice approved unseen.
-    const row = await masterJobCostRepository.update(id, companyId, masterJobId, changes, asReadNow(current, shown), (tx) =>
-      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], changes, {}, tx),
-    );
+    const editor = await lineEditorOf(companyId, actorUserId);
+    const row = await masterJobCostRepository.update(id, companyId, masterJobId, changes, judgedOn(current, shown), async (tx) => {
+      await supplierInvoiceService.beforeLineChange(editor, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], changes, {}, tx);
+      if (asksWhoCarries) await assertMayStopCharging(tx, { companyId, masterJobId, id, role }, changes, houses);
+    });
     if (!row) {
-      if (await masterJobCostRepository.get(id, companyId, masterJobId)) throw APIError.aborted(LINE_CHANGED);
-      throw APIError.notFound("Master job cost not found");
+      const now = await masterJobCostRepository.get(id, companyId, masterJobId);
+      if (!now) throw APIError.notFound("Master job cost not found");
+      if (!again && onAnotherInvoice(current, now)) return this.update(companyId, masterJobId, id, input, actorUserId, role, true);
+      throw APIError.aborted(LINE_CHANGED);
     }
     const names = houses.length > 0 ? jobNumbersIn(houses) : await namesLeftOut(masterJobId, current);
     await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: masterJobLineText(current, names), after: masterJobLineText(row, names) }]);
-    await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
+    await supplierInvoiceService.afterLineWrite(editor, { masterJobIds: [masterJobId] }, "master_job");
     const view = await this.view(companyId, masterJobId);
     if (!namesItsInvoice(changes, current)) return view;
     // Said once saved, as on a job's own line: the invoice the line is on now may be on other jobs too.
@@ -670,26 +752,30 @@ class MasterJobCostService {
     return { ...view, lines: view.lines.map((l) => (l.id === row.id ? { ...l, ...elsewhere } : l)) };
   }
 
-  /** `was`: what the screen showed of the line; one a colleague changed since is not deleted unseen (decision 1, fault 5). */
-  async remove(companyId: string, masterJobId: string, id: string, actorUserId = "", was: MasterJobCostWas = {}, role?: string): Promise<MasterJobCostsView> {
+  /** `was`: what the screen showed of the line; one a colleague changed since is not deleted unseen (decision 1, fault 5). `again`: as in update. */
+  async remove(companyId: string, masterJobId: string, id: string, actorUserId = "", was: MasterJobCostWas = {}, role?: string, again = false): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
     if (!isUuid(id)) throw APIError.notFound("Master job cost not found");
     const current = await masterJobCostRepository.get(id, companyId, masterJobId);
     if (!current) throw APIError.notFound("Master job cost not found");
     const shown = was as MasterJobLineAsRead;
     if (lineMovedOn(current, shown, {})) throw notDeleted(current, shown);
-    await assertMayStopCharging(companyId, current, role);
+    const houses = mayStopCharging(role) ? [] : await housesNow(masterJobId);
     // An approval it takes back goes with the delete, and stays when the line was changed meanwhile, as in update.
-    const deleted = await masterJobCostRepository.softDelete(id, companyId, masterJobId, asReadNow(current, shown), (tx) =>
-      supplierInvoiceService.beforeLineChange({ companyID: companyId, userID: actorUserId }, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete", {}, tx),
-    );
+    const editor = await lineEditorOf(companyId, actorUserId);
+    const deleted = await masterJobCostRepository.softDelete(id, companyId, masterJobId, judgedOn(current, shown), async (tx) => {
+      await supplierInvoiceService.beforeLineChange(editor, current as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], "delete", {}, tx);
+      await assertMayStopCharging(tx, { companyId, masterJobId, id, role }, null, houses);
+    });
     if (!deleted) {
       const now = await masterJobCostRepository.get(id, companyId, masterJobId);
-      throw now ? notDeleted(now, shown) : APIError.notFound("Master job cost not found");
+      if (!now) throw APIError.notFound("Master job cost not found");
+      if (!again && onAnotherInvoice(current, now)) return this.remove(companyId, masterJobId, id, actorUserId, was, role, true);
+      throw notDeleted(now, shown);
     }
     const names = await namesLeftOut(masterJobId, current);
     await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before: masterJobLineText(current, names), after: "" }]);
-    await supplierInvoiceService.afterLineWrite({ companyID: companyId, userID: actorUserId }, { masterJobIds: [masterJobId] }, "master_job");
+    await supplierInvoiceService.afterLineWrite(editor, { masterJobIds: [masterJobId] }, "master_job");
     return this.view(companyId, masterJobId);
   }
 
@@ -697,22 +783,36 @@ class MasterJobCostService {
    * Processes the split: works every line's shares out over the master job's shipments as they are
    * now and writes them into the shipments' Costs Breakdowns, replacing the previous shares
    * (splitOf); a billed shipment keeps its own. Worked out under the master job's and the shipments' locks, so the write that comes last read
-   * the latest lines. Nothing else puts a cost on a shipment.
+   * the latest lines. Nothing else puts a cost on a shipment. Refused while a shipment carries a part of a line whose
+   * container no shipment is in: it would go for a number that does not match.
    */
   async process(companyId: string, masterJobId: string): Promise<MasterJobCostsView> {
     masterJobId = masterJobIdOf(masterJobId);
-    await masterJobCostRepository.replaceSplitRows(
+    const changed = await masterJobCostRepository.replaceSplitRows(
       companyId,
       masterJobId,
       async () => {
         const houses = await housesOf(masterJobId);
         return {
           shipmentIds: houses.map((h) => h.shipmentId),
-          rows: async () => {
-            const lines = await masterJobCostRepository.list(companyId, masterJobId);
+          rows: async (tx) => {
+            const lines = await masterJobCostRepository.list(companyId, masterJobId, tx);
             const tooHigh = lines.find((l) => l.inSplit && (lineTooHigh(l.estAmount, l.estQty) || lineTooHigh(l.realAmount, l.realQty)));
-            if (tooHigh) throw APIError.failedPrecondition(`${tooHigh.description || tooHigh.category || "A cost"}: ${TOO_HIGH}. Correct the line first`);
-            return splitRows(masterJobId, lines, (await splitOf(companyId, masterJobId, lines, houses)).shares, await paidDaysOf(companyId, lines));
+            if (tooHigh) throw APIError.failedPrecondition(`${lineName(tooHigh)}: ${TOO_HIGH}. Correct the line first`);
+            const { shares, billed } = await splitOf(companyId, masterJobId, lines, houses, tx);
+            const lost = lines.filter((l) => containerLost(l, houses));
+            if (lost.length > 0) {
+              // One cancelled or billed is no reason: the first carries nothing whatever the number, the second keeps its part.
+              const written = new Set(houses.filter((h) => !h.cancelled && !billed.includes(h.shipmentId)).map((h) => h.shipmentId));
+              const carried = new Set((await masterJobCostRepository.carriedRefs(tx, companyId, masterJobId)).filter((r) => written.has(r.shipmentId)).map((r) => r.ref));
+              const stuck = lost.find((l) => carried.has(masterJobRef(masterJobId, l.id)));
+              if (stuck) {
+                throw APIError.failedPrecondition(
+                  `${lineName(stuck)} is a cost of container ${stuck.containerNumber}, which no shipment of the master job is in, so the split was not processed. Pick its container again, tick the shipments in it on MBL Details, or pick All containers`,
+                );
+              }
+            }
+            return splitRows(masterJobId, lines, shares, await paidDaysOf(companyId, lines, tx));
           },
         };
       },
@@ -720,9 +820,28 @@ class MasterJobCostService {
       (tx) => supplierInvoiceRepository.sharesFollowPaid(tx, companyId, { masterJobId }),
     );
     const view = await this.view(companyId, masterJobId);
+    // Processed again with nothing to write: nothing to tell.
+    if (!changed) return view;
     const carrying = new Set(view.shares.map((s) => s.shipmentId)).size;
     await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "split", before: "", after: `Carried by ${carrying} ${carrying === 1 ? "shipment" : "shipments"}` }]);
     return view;
+  }
+
+  /**
+   * Container numbers corrected on the master job, corrected on the lines that name them. Only the name changes, so an
+   * approved or paid supplier invoice does not stand in the way, and an approval stays. `correctedAt` (ISO): a container
+   * named after it is the one the master job has now, though the correction arrives only later.
+   */
+  async renameContainers(companyId: string, masterJobId: string, changeId: string, correctedAt: string, renames: readonly { from: string; to: string }[]): Promise<void> {
+    masterJobId = masterJobIdOf(masterJobId);
+    if (!changeId) throw APIError.invalidArgument("changeId is required");
+    const at = new Date(correctedAt);
+    if (Number.isNaN(at.getTime())) throw APIError.invalidArgument("correctedAt must be a time");
+    const newNumbers = new Map(renames.map((r) => [lineContainer(r.from), lineContainer(r.to)] as const).filter(([from, to]) => from && to && from !== to));
+    const changed = await masterJobCostRepository.renameContainers(companyId, masterJobId, changeId, at, newNumbers);
+    if (!changed.length) return;
+    const names = await namesLeftOut(masterJobId, { excludedShipmentIds: changed.flatMap((c) => c.before.excludedShipmentIds) });
+    await tellMasterJobCostHistory(companyId, masterJobId, changed.map(({ before, after }) => ({ what: "line", before: masterJobLineText(before, names), after: masterJobLineText(after, names) })));
   }
 
   /**

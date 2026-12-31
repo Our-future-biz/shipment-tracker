@@ -20,6 +20,7 @@ import type { ShipmentRecord } from "../schemas/shipment.schema";
 import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
 import { companyHolidays } from "./companyHolidays";
 import { masterJobEditRefusal } from "./masterJobEditRefusal";
+import { isTickOf, reopenTickOf } from "./masterJobFilingTicks";
 import { asItGoes } from "./masterJobState.service";
 import { countedHouses } from "./masterJobBoxFollow";
 
@@ -30,9 +31,6 @@ interface Actor {
 }
 
 const dayAt = async (companyId: string, now: Date) => opsDay(now, (await companyHolidays(companyId, businessDay(now))) ?? []);
-
-/** Whether a tick set at `at` can be the mark's own: one a person set after it is theirs. */
-const isTickOf = (mark: { createdAt: Date }, at: Date | null | undefined): boolean => !!at && at <= mark.createdAt;
 
 // The filings of a master job marked as sent, once for every shipment in its box (Council Outlay 17, E1). The app files
 // nothing: it keeps somebody's word, ticks the shipments' checklists and quiets their alerts. A shipment's own statuses
@@ -104,9 +102,7 @@ class MasterJobFilingsService {
       const [mark] = (await masterJobFilingRepository.list(companyId, [masterJob.id], tx)).filter((f) => f.filing === filing);
       if (mark?.id !== markId) throw APIError.aborted(changedRefusal(masterJob.mczNumber));
       for (const house of await shipmentRepository.findByMasterJobId(masterJob.id, companyId, tx)) {
-        const taskKey = mark.tickedIds.includes(house.id) ? taskOfFiling(filing, { ...house, vgm: "", ams: "pending" }) : null;
-        if (!taskKey || !isTickOf(mark, (await shipmentTaskRepository.tickedAmong([house.id], companyId, taskKey, tx)).get(house.id)) || !(await shipmentTaskRepository.reopen(house.id, companyId, taskKey, tx))) continue;
-        await shipmentAuditRepository.create({ companyId, shipmentId: house.id, userId: actor.userID, field: `task:${taskKey}`, oldValue: "ticked", newValue: `taken back: ${name} not sent on ${masterJob.mczNumber}` }, tx);
+        await reopenTickOf(tx, mark, house, actor.userID, `${name} not sent on ${masterJob.mczNumber}`);
       }
       await masterJobFilingRepository.takeOff(tx, companyId, masterJob.id, filing);
       await masterJobHistoryRepository.add(tx, { companyId, masterJobId: masterJob.id, userId: actor.userID }, [

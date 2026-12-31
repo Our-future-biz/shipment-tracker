@@ -111,6 +111,7 @@ The outbox tables:
 | `warehouse_gate_event_outbox` (warehouse) | publishes `warehouse-gate-stamped` |
 | `warehouse_shipment_outbox` (warehouse) | calls Shipments: received / released dates and plates from gate stamps |
 | `shipment_push_outbox` (shipments) | calls Trucking, Warehouse and Invoicing: a job's changes passed on to its consignments and gate records, and a new customer to its billing currency |
+| `master_job_rename_outbox` (shipments) | calls Invoicing: a corrected container number of a master job, passed on to its cost lines in the order of the corrections; a refused one is tried again every hour and never given up |
 | `trucking_outbox` (trucking) | calls Shipments, Invoicing and the warehouse: planned dates and plates, delivered date, Billing, Trucking cost lines, POD files, expected arrivals |
 | `invoice_followup_outbox` (invoicing) | calls Customers and Shipments after an invoice or credit note is issued: the customer's invoice list, the Credited mark, the shipment's statuses |
 

@@ -49,6 +49,8 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
   const [leaving, setLeaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const nextKey = useRef(CHARGES_MAX);
+  // One id for each opening, the same on every send of it: a send whose answer was lost is not booked twice. None over plain http.
+  const requestId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!open) return;
     setForm(bookingForm(booking));
@@ -56,6 +58,7 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
     setProblem(null);
     setLeaving(false);
     setDirty(false);
+    requestId.current = "randomUUID" in crypto ? crypto.randomUUID() : undefined;
     read.reset();
     // Only opening sets this off: a refresh behind the form never undoes what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,7 +100,7 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
     if (read.hold(amountsUsed)) return;
     try {
       if (shown) await change.mutateAsync({ id: shown.id, expected: shown.updatedAt, ...bookingRequest(form) });
-      else await book.mutateAsync({ sailingId: sailing.id, kind: form.kind, shipmentId: form.shipmentId, ...bookingRequest(form) });
+      else await book.mutateAsync({ sailingId: sailing.id, kind: form.kind, shipmentId: form.shipmentId, requestId: requestId.current, ...bookingRequest(form) });
       message.success(shown ? "Booking changed" : "Booking sent: it waits to be accepted");
       onClose();
     } catch (err) {
@@ -181,6 +184,7 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
               placeholder={candidates.isLoading ? "Loading…" : candidates.shipments.length === 0 ? "None to pick: type the cargo below" : "Pick a shipment, or type the cargo below"}
               options={candidates.shipments.map((s) => ({ value: s.id, label: [s.jobNumber || "(no number yet)", s.shipper, s.consignee].filter(Boolean).join(" · ") }))}
             />
+            {candidates.more && <span className={HINT}>Only the newest shipments are listed: ask us about an older one, or type its cargo below.</span>}
             {candidates.isError && <span className="text-[12px] text-red-600">The shipments could not be read: {apiErrorMessage(candidates.error)}</span>}
           </div>
         )}

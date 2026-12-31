@@ -213,9 +213,12 @@ describe("a box's fill in short", () => {
     expect(fillAfterWords(filled, { shipments: 0, weightKg: 0, volumeCbm: 0 })).toBeNull();
     // Nothing for a box not read, or read before its container type was changed.
     const one = { shipments: 1, weightKg: 2100, volumeCbm: 0 };
-    expect(moveFillWords(filled, { containerType: filled.containerType }, one).after).toMatch(/^After the move: /);
-    expect(moveFillWords(filled, { containerType: "another" }, one)).toEqual({ warning: null, after: null });
-    expect(moveFillWords(null, { containerType: filled.containerType }, one)).toEqual({ warning: null, after: null });
+    expect(moveFillWords(filled, false, { containerType: filled.containerType }, one).after).toMatch(/^After the move: /);
+    expect(moveFillWords(filled, false, { containerType: "another" }, one)).toEqual({ warning: null, after: null });
+    expect(moveFillWords(null, false, { containerType: filled.containerType }, one)).toEqual({ warning: null, after: null });
+    // Not read: said, so no warning is not taken for "it fits".
+    expect(moveFillWords(null, true, { containerType: filled.containerType }, one)).toEqual({ warning: roomUnknownWords(null, true), after: null });
+    expect(moveFillWords(null, true, undefined, one)).toEqual({ warning: null, after: null });
   });
 
   it("says of a sailing picked in Put on a sailing what Link shipments says", () => {

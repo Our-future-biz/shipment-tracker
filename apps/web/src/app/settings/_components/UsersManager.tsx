@@ -93,6 +93,7 @@ export function UsersManager({
   orgUnits,
   handledByWarning: warnOfJobs = false,
   away: showAway = false,
+  otherCompany = false,
   createUser,
   updateUser,
   deleteUser,
@@ -118,6 +119,9 @@ export function UsersManager({
   // to be recorded, changed or deleted. Only where the users are the signed-in user's own company's:
   // the absences are read in that company.
   away?: boolean;
+  // The users are of another company than the signed-in user works as now: an agent's company is in that company's
+  // Customer Database, which is not the one read here, so it is neither looked up nor picked.
+  otherCompany?: boolean;
   createUser: (input: NewUserInput) => Promise<unknown>;
   updateUser: (args: { id: string; input: UpdateUserInput }) => Promise<unknown>;
   deleteUser: (id: string) => Promise<unknown>;
@@ -217,9 +221,11 @@ export function UsersManager({
       </>
     );
   };
-  const agentCompanyField = (
-    <Form.Item name="agentCustomerId" label="Agent's company" extra="The company in the Customer Database this person works for." rules={[{ required: true, message: "Choose the agent's company" }]}>
-      <AgentCompanySelect />
+  const agentCompanyField = otherCompany ? (
+    <div className={`mb-4 ${HINT}`}>To see or change the agent&apos;s company, switch to this company in the header first.</div>
+  ) : (
+    <Form.Item name="agentCustomerId" label="Agent's company" extra="The handling agent in the Customer Database this person works for." rules={[{ required: true, message: "Choose the agent's company" }]}>
+      <AgentCompanySelect handlingAgents />
     </Form.Item>
   );
   // Who the user reports to: never themselves. Asked only when editing (the user exists by then).
@@ -316,7 +322,7 @@ export function UsersManager({
           {v || <span className={EMPTY}>—</span>}
           {r.agentCustomerId && (
             <div className="text-[12px] leading-4 text-slate-500">
-              <AgentCompanyName customerId={r.agentCustomerId} />
+              {otherCompany ? "Agent's company: switch to this company to see it" : <AgentCompanyName customerId={r.agentCustomerId} />}
             </div>
           )}
         </>

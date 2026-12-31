@@ -329,6 +329,13 @@ export function sailingEdit(
 }
 
 /**
+ * Why nothing is done to `what` ("This sailing", "This service") while agents' bookings wait on it, or null: the agent
+ * could no longer reach them, or they could no longer be accepted.
+ */
+export const bookingsWaitRefusal = (what: string, waiting: number): string | null =>
+  waiting > 0 ? `${what} has ${waiting} ${waiting === 1 ? "booking" : "bookings"} of its handling agent waiting: accept or refuse ${waiting === 1 ? "it" : "them"} first.` : null;
+
+/**
  * Why a sailing cannot be removed, or null when it can (Council Outlay 14, D4): one made by mistake
  * goes, by a manager or admin, while it holds no shipment, no Master Job and no box cost. Anything it
  * holds stays. `masterJob`: the MCZ number of its live Master Job; a deleted one holds nothing.
@@ -346,8 +353,8 @@ export function sailingRemovalRefusal(
     const what = `${linked} ${allCancelled ? "cancelled " : ""}${linked === 1 ? "shipment" : "shipments"}`;
     return { refused: `This sailing ${allCancelled ? "still " : ""}has ${what} linked${cancelled > 0 && !allCancelled ? ` (${cancelled} of them cancelled)` : ""}: move or remove ${linked === 1 ? "it" : "them"}${allCancelled ? " on Linked shipments" : ""} first.` };
   }
-  const waiting = sailing.waitingBookings ?? 0;
-  if (waiting > 0) return { refused: `This sailing has ${waiting} ${waiting === 1 ? "booking" : "bookings"} of its handling agent waiting: accept or refuse ${waiting === 1 ? "it" : "them"} first.` };
+  const waits = bookingsWaitRefusal("This sailing", sailing.waitingBookings ?? 0);
+  if (waits) return { refused: waits };
   if (sailing.masterJob) return { refused: `This sailing has the Master Job ${sailing.masterJob}: unlink it on Linked shipments first.` };
   if (sailing.costedContainers.length > 0) return { refused: "This sailing has box costs: clear them first." };
   return null;

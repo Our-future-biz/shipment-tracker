@@ -4,7 +4,7 @@
 // no longer Open only with a reason, and a sailing that has left is set back by a manager only
 // (C11). Pure, so it is tested without the database.
 
-import { isSailingStage, SAILING_STAGE_LABEL, SAILING_STAGES, stageHasLeft, type SailingChangeNote, type SailingStage } from "./coLoadingSailing";
+import { bookingsWaitRefusal, isSailingStage, SAILING_STAGE_LABEL, SAILING_STAGES, stageHasLeft, type SailingChangeNote, type SailingStage } from "./coLoadingSailing";
 
 /** Booked: it has a place in the box. In hub: its cargo is at the place the box is packed. Loaded: it went into the box. Short-shipped: it was left behind. */
 export const LOAD_STATES = ["booked", "in_hub", "loaded", "short_shipped"] as const;
@@ -47,6 +47,8 @@ export const SCREENING_UNREAD_NOTE = "the parties' sanctions screening could not
  *   (`markLoaded`) - so "sailed" is somebody's word about each one, never a guess about all. When
  *   the dialog says how many it confirmed (`unmarkedSeen`), only that many: a shipment a colleague
  *   linked or marked after it opened is not marked Loaded unseen (Test Council S1-12).
+ * - Leaving while agents' bookings wait on it (`waitingBookings`): once it has left they can only be
+ *   refused, so cargo that sailed would have no shipment and no charges.
  * - Back to an earlier stage once it has left: managers and admins only. What customers were told,
  *   and the sailing's Earnings, rest on it having left.
  * - Closed for cargo, or leaving, while a party aboard matched in sanctions screening
@@ -58,12 +60,14 @@ export const SCREENING_UNREAD_NOTE = "the parties' sanctions screening could not
 export function stageMoveRefusal(
   now: string,
   next: SailingStage,
-  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string; screeningUnread?: boolean },
+  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string; screeningUnread?: boolean; waitingBookings?: number },
 ): { denied: string } | { refused: string } | null {
   if (next === now) return null;
   const back = isSailingStage(now) && SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
   if (stageHasLeft(now) && back && !context.isManager) return { denied: `This sailing is set to ${stageWords(now)}: only managers and admins set it back.` };
   const leaving = isLeaving(now, next);
+  const waits = leaving ? bookingsWaitRefusal("This sailing", context.waitingBookings ?? 0) : null;
+  if (waits) return { refused: waits };
   if (leaving && context.unmarked > 0 && !context.markLoaded)
     return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped yet. Mark what was left behind as Short-shipped, then set the stage and confirm that the rest was loaded.` };
   if (leaving && context.markLoaded && context.unmarkedSeen !== undefined && context.unmarkedSeen !== context.unmarked)

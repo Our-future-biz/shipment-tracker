@@ -4240,8 +4240,9 @@ export namespace shipments {
 
         /**
          * The agent books cargo on a sailing: it takes its room in the box at once and waits for our people. `shipmentId`: one of coLoadingAgentShipments, or null.
+         * `requestId`: the form's own id, the same on a second send: a send whose answer was lost is not booked twice.
          */
-        public async coLoadingAgentBook(id: string, params: interfaces.AgentBookingInput & { kind: string; shipmentId: string | null }): Promise<{ id: string }> {
+        public async coLoadingAgentBook(id: string, params: interfaces.AgentBookingInput & { kind: string; shipmentId: string | null; requestId?: string }): Promise<{ id: string }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/bookings`, JSON.stringify(params))
             return await resp.json() as { id: string }
         }
@@ -4293,11 +4294,11 @@ export namespace shipments {
         }
 
         /**
-         * Our shipments that name the agent and may be booked on this sailing as nominated cargo. For the agent's account only.
+         * Our shipments that name the agent and may be booked on this sailing as nominated cargo, the newest first. `more`: older ones are left out. For the agent's account only.
          */
-        public async coLoadingAgentShipments(id: string): Promise<{ data: interfaces.AgentShipmentToBook[] }> {
+        public async coLoadingAgentShipments(id: string): Promise<{ data: interfaces.AgentShipmentToBook[]; more: boolean }> {
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings/${encodeURIComponent(id)}/shipments`)
-            return await resp.json() as { data: interfaces.AgentShipmentToBook[] }
+            return await resp.json() as { data: interfaces.AgentShipmentToBook[]; more: boolean }
         }
 
         /**
@@ -5277,12 +5278,12 @@ export namespace shipments {
         }
 
         /**
-         * Gives a planned container its number: it is then in Container Details and on its shipments too. Answers the plan as it is now.
+         * Gives a planned container its number: it is then in Container Details and on its shipments too. Answers the plan as it is now, and what a container that was there already keeps of its own.
          */
-        public async masterJobPlannedContainerNumber(masterJobId: string, rowId: string, params: controllers.MasterJobPlannedContainerNumberRequest): Promise<interfaces.MasterJobContainerPlan> {
+        public async masterJobPlannedContainerNumber(masterJobId: string, rowId: string, params: controllers.MasterJobPlannedContainerNumberRequest): Promise<interfaces.MasterJobContainerNumberGiven> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/master-jobs/${encodeURIComponent(masterJobId)}/container-plan/${encodeURIComponent(rowId)}/number`, JSON.stringify(params))
-            return await resp.json() as interfaces.MasterJobContainerPlan
+            return await resp.json() as interfaces.MasterJobContainerNumberGiven
         }
 
         /**
@@ -20228,7 +20229,7 @@ export namespace interfaces {
         /**
          * A box cost, or a change of the sailing that moves them: "containers" (numbers in the amounts) or "departure" (dates in the notes).
          */
-        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked"
+        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state"
         oldAmount: number | null
         oldCurrency: string
         oldNote: string
@@ -28554,6 +28555,27 @@ export namespace interfaces {
     }
 
     /**
+     * The plan after a container got its number.
+     */
+    export interface MasterJobContainerNumberGiven {
+        /**
+         * What was not written, as the container was there already with another value: "Seal Number: OWN, not S9"
+         */
+        notWritten: string[]
+
+        rows: PlannedContainer[]
+        /**
+         * Numbers of the plan that are no container of the master job any more
+         */
+        missing: string[]
+
+        /**
+         * Why this person can't change it; "" when they may
+         */
+        refusal: string
+    }
+
+    /**
      * What the papers for the carrier are made from (Council Outlay 17, E2).
      */
     export interface MasterJobCarrierPapers {
@@ -31163,16 +31185,18 @@ export namespace interfaces {
         }
         counts: PayableCounts
         /**
-         * Per currency: what is still to pay and what of it is overdue (each invoice's `payable`), and what is expected (without VAT)
+         * Per currency: what is still to pay and what of it is overdue (each invoice's `payable`; `estimated`: an estimate at the ČNB rate is in it), and what is expected (without VAT)
          */
         totals: {
             toPay: {
                 currency: string
                 amount: number
+                estimated?: boolean
             }[]
             overdue: {
                 currency: string
                 amount: number
+                estimated?: boolean
             }[]
             expected: {
                 currency: string

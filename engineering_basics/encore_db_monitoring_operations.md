@@ -78,10 +78,12 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 | `warehouse-storage-settled` | warehouse | every 1 h | Sets "Storage settled" back to Pending when storage becomes chargeable | Timer |
 | `invoicing-followups` | invoicing | every 1 min | Sends what issued invoices and credit notes owe the customers and shipments services | Timer |
 | `shipments-push-outbox` | shipments | every 1 min | Passes a job's changes on to Trucking and the gate records, with retries | Timer |
+| `shipments-master-job-rename-outbox` | shipments | every 1 min | Passes container numbers corrected on a master job on to its cost lines, with retries | Timer |
 | `shipments-absence-cover` | shipments | every 15 min | Sets and clears Holiday Cover while a user is away | Timer |
 | `shipments-user-links` | shipments | `30 2 * * *` | Fills the user ids beside Handled By and Holiday Cover | None (cloud only) |
 | `invoicing-receivable-reminders` | invoicing | `0 9 * * *` | Automatic payment reminders 1 and 2 (none while e-mail is off) | None (cloud only) |
 | `trucking-vat-register` | trucking | every 24 h | Reads the Czech VAT register for hauliers with unpaid invoices | None: a manager uses "Check the VAT register" |
+| `trucking-accrual-month` | trucking | `0 20 * * *` | Closes last month's haulier accrual from its 3rd working day, for each company where no manager has | None: a manager closes the month in Trucking |
 | `trucking-retention` | trucking | every 24 h | Removes stop contacts and drivers' details 12 months after delivery, portal login IPs after 6 | None: "Clear now" in Trucking Settings |
 | `warehouse-handover-retention` | warehouse | every 24 h | Removes the driver's name, ID characters and signature 12 months after a release | None (cloud only) |
 
@@ -97,7 +99,7 @@ Cron jobs are declared with `new CronJob(...)` from `encore.dev/cron`. Their sch
 
   | Database | Tables |
   |---|---|
-  | `shipments` | `shipment_event_outbox`, `shipment_push_outbox` |
+  | `shipments` | `shipment_event_outbox`, `shipment_push_outbox`, `master_job_rename_outbox` |
   | `quotes` | `quote_event_outbox` |
   | `customers` | `customer_event_outbox` |
   | `trucking` | `trucking_outbox` |

@@ -41,7 +41,7 @@ export function useGiveContainerNumber(masterJobId: string) {
   return useMutation({
     mutationFn: ({ rowId, containerNumber, sealNumber }: { rowId: string; containerNumber: string; sealNumber: string }) =>
       api.shipments.masterJobPlannedContainerNumber(masterJobId, rowId, { containerNumber, sealNumber }),
-    onSuccess: (now) => queryClient.setQueryData(planKey(masterJobId), now),
+    onSuccess: ({ notWritten: _, ...now }) => queryClient.setQueryData<MasterJobContainerPlan>(planKey(masterJobId), now),
     onSettled: () => afterHousesWrite(queryClient),
   });
 }

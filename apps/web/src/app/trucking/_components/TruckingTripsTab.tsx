@@ -112,7 +112,7 @@ const buildColumns = (
   },
   { key: "trailer", title: "Trailer plate", text: (t) => t.trailerPlate, defaultVisible: false },
   { key: "driver", title: "Driver", text: (t) => [t.driverName, t.driverPhone].filter(Boolean).join(" · ") },
-  { key: "buy", title: "Buy", text: (t) => (t.buy ? formatMoney(t.buy.total, t.buy.currency) : ""), sorter: (a, b) => (a.buy?.totalCzk ?? 0) - (b.buy?.totalCzk ?? 0) },
+  { key: "buy", title: "Buy", text: (t) => (t.buy ? formatMoney(t.buy.total, t.buy.currency) : ""), money: (t) => (t.buy ? { amount: t.buy.total, currency: t.buy.currency } : null), sorter: (a, b) => (a.buy?.totalCzk ?? 0) - (b.buy?.totalCzk ?? 0) },
   { key: "order", title: RECORDED_AS_SENT, text: orderText, render: (_, t) => orderText(t) || dash },
   {
     key: "confirmed",

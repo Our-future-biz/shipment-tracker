@@ -33,6 +33,7 @@ import {
   recordNumberKey,
   sameNumberOf,
   sumByCurrency,
+  sumPayable,
   supplierKeyOf,
   vatStopOf,
   type EarlierNumber,
@@ -41,9 +42,11 @@ import {
   type SupplierOfLine,
 } from "../lib/supplierInvoices";
 import { supplierInvoiceRepository as repo, type SyncScope, type Tx } from "../repositories/supplierInvoice.repository";
+import { supplierInvoicesLock } from "../repositories/billingCurrencyLock.repository";
 import { invoiceRepository } from "../repositories/invoice.repository";
-import { masterJobLineText } from "../lib/costHistory";
-import { tellMasterJobCostHistory } from "./costHistory.service";
+import { buyingLineText, masterJobLineText } from "../lib/costHistory";
+import { tellCostHistory, tellMasterJobCostHistory } from "./costHistory.service";
+import type { LineEditor } from "./lineEditor";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
 import type { InvoiceCostRecord } from "../schemas/invoiceCost.schema";
 import type { MasterJobCostRecord } from "../schemas/masterJobCost.schema";
@@ -508,7 +511,7 @@ class SupplierInvoiceService {
     const toPay = open.filter((i) => i.status === "approved" && i.kind === "invoice");
     const overdue = open.filter((i) => i.daysOverdue > 0);
     const weekEnd = addDays(today, 7);
-    const flat = (rows: PayableInvoiceItem[]) => sumByCurrency(rows.flatMap((r) => r.payable));
+    const flat = (rows: PayableInvoiceItem[]) => sumPayable(rows.flatMap((r) => r.payable));
     return {
       invoices,
       expected,
@@ -757,6 +760,7 @@ class SupplierInvoiceService {
     if (h.status === "refused") throw APIError.failedPrecondition("This invoice is refused already");
     if (h.paidOn) throw APIError.failedPrecondition(`This invoice is marked paid (${dayText(h.paidOn)}): take the payment back first`);
     const by = await userEmailOf(actor.userID);
+    let jobLines: { before: InvoiceCostRecord; after: InvoiceCostRecord | null }[] = [];
     let masterLines: MasterJobCostRecord[] = [];
     const row = await repo.decide(
       actor.companyID,
@@ -765,11 +769,15 @@ class SupplierInvoiceService {
       { action: "refused", fromStatus: h.status, toStatus: "refused", byUserId: actor.userID, by, reason: why },
       async (tx) => {
         const taken = await repo.takeLinesOff(tx, actor.companyID, h.id);
-        masterLines = taken.masterLines;
+        ({ jobLines, masterLines } = taken);
         await repo.storeRefusedLines(tx, actor.companyID, h.id, taken.kept);
       },
     );
     if (!row) throw changedMeanwhile();
+    for (const shipmentId of new Set(jobLines.map((l) => l.before.shipmentId))) {
+      const own = jobLines.filter((l) => l.before.shipmentId === shipmentId);
+      await tellCostHistory(actor.companyID, shipmentId, own.map((l) => ({ what: "buying", before: buyingLineText(l.before), after: l.after ? buyingLineText(l.after) : "" })));
+    }
     for (const line of masterLines) {
       // The shipments left out of its split stay as they were, so they are not named.
       const was = { ...line, excludedShipmentIds: [] };
@@ -1112,13 +1120,13 @@ class SupplierInvoiceService {
    * for it later would be approved and paid by no manager.
    * `creditNote`: the new line is a credit note's, which is a record of its own beside the invoice of its number.
    * `checkOnly`: only refuses what would be refused and takes no approval back, for several lines written together.
-   * `tx`: the line write's own transaction, which has written nothing yet - the approval is taken back in it, so a write
-   * then refused (changed meanwhile, its line gone) or failing keeps it, and one that commits takes it back with it. It
-   * takes the company's supplier-invoice lock there, after the write's other locks and before its first row (the one
+   * `tx`: the line write's own transaction, which has written nothing yet - everything is read in it and the approval is
+   * taken back in it, so a write then refused (changed meanwhile, its line gone) or failing keeps it, and one that commits
+   * takes it back with it. It takes the company's supplier-invoice lock there, after the write's other locks and before its first row (the one
    * lock order: repositories/billingCurrencyLock).
    */
   async beforeLineChange(
-    actor: Pick<Actor, "userID" | "companyID">,
+    actor: LineEditor,
     line: { supplierInvoiceId: string | null } & Record<string, unknown>,
     changes: Record<string, unknown> | "delete",
     opts: { keepDecided?: boolean; creditNote?: boolean; checkOnly?: boolean } = {},
@@ -1139,7 +1147,7 @@ class SupplierInvoiceService {
    * and the change is refused (lib/billedLock, system-21 mock council review).
    */
   private async beforeLeaving(
-    actor: Pick<Actor, "userID" | "companyID">,
+    actor: LineEditor,
     line: { supplierInvoiceId: string } & Record<string, unknown>,
     changes: Record<string, unknown> | "delete",
     opts: { keepDecided?: boolean; creditNote?: boolean; checkOnly?: boolean } = {},
@@ -1152,7 +1160,9 @@ class SupplierInvoiceService {
     // Unticking Received takes a payment back with it: not on a paid invoice either.
     const unreceived = changes !== "delete" && changes.received === false && line.received === true;
     if (!changed.length && !unreceived) return;
-    let h = await repo.byId(actor.companyID, line.supplierInvoiceId);
+    // Judged as it is once whoever decides or pays it, or takes another line off it, is done.
+    if (tx) await supplierInvoicesLock(tx, actor.companyID);
+    let h = await repo.byId(actor.companyID, line.supplierInvoiceId, tx);
     // An invoice a manager approved does not vanish with its last line - deleted, given another number, or gone to
     // another invoice of its new supplier - nor once a change of a line undid the approval, until a manager has
     // decided again (owner's decision, 23 Dec 2026).
@@ -1161,18 +1171,18 @@ class SupplierInvoiceService {
       const leaves =
         changes === "delete" ||
         (changes.invoiceNumber !== undefined && invoiceNumberKey(String(changes.invoiceNumber ?? "")) !== invoiceNumberKey(String(line.invoiceNumber ?? ""))) ||
-        (changed.some((k) => SUPPLIER_FIELDS.has(k)) && !!(await this.invoiceItJoins(actor.companyID, line, changes, opts)));
-      return leaves && !!lineId && !(await repo.otherLines(actor.companyID, line.supplierInvoiceId, lineId));
+        (changed.some((k) => SUPPLIER_FIELDS.has(k)) && !!(await this.invoiceItJoins(actor.companyID, line, changes, opts, tx)));
+      return leaves && !!lineId && !(await repo.otherLines(actor.companyID, line.supplierInvoiceId, lineId, tx));
     };
-    if (h?.status === "booked" && !h.paidOn && changed.length && (await repo.approvalUndone(actor.companyID, h.id)) && (await lastLeaves())) {
+    if (h?.status === "booked" && !h.paidOn && changed.length && (await repo.approvalUndone(actor.companyID, h.id, tx)) && (await lastLeaves())) {
       throw APIError.failedPrecondition(
         `This is the only cost line of supplier invoice ${h.invoiceNumber}, which a manager approved before a line of it changed: a manager refuses the invoice on Finance → Accounts Payable first, or approves it again and takes the approval back`,
       );
     }
     if (h?.status === "booked" && !h.paidOn && changed.length && !opts.checkOnly) {
-      if (await repo.touchBooked(actor.companyID, h.id)) return;
+      if (await repo.touchBooked(actor.companyID, h.id, tx)) return;
       // Decided meanwhile: as it is now.
-      h = await repo.byId(actor.companyID, h.id);
+      h = await repo.byId(actor.companyID, h.id, tx);
     }
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
@@ -1190,7 +1200,7 @@ class SupplierInvoiceService {
   }
 
   /** The live invoice, other than its own, a new or changed line comes to, as the sync matches it; null when it stays or comes to none yet. */
-  private async invoiceItJoins(companyId: string, line: { supplierInvoiceId: string | null } & Record<string, unknown>, changes: Record<string, unknown>, opts: { creditNote?: boolean } = {}): Promise<string | null> {
+  private async invoiceItJoins(companyId: string, line: { supplierInvoiceId: string | null } & Record<string, unknown>, changes: Record<string, unknown>, opts: { creditNote?: boolean } = {}, tx?: Tx): Promise<string | null> {
     const next = { ...line, ...changes } as Record<string, unknown>;
     const numberKey = invoiceNumberKey(String(next.invoiceNumber ?? ""));
     if (!numberKey) return null;
@@ -1208,13 +1218,13 @@ class SupplierInvoiceService {
     // that names its supplier by text only stays on an invoice linked to one, whatever the text says.
     if (line.supplierInvoiceId && sameNumber) {
       if (sameSupplier) return null;
-      if (!isCost && !will.supplierCustomerId && !(await repo.byId(companyId, line.supplierInvoiceId))?.supplierKey.startsWith("n:")) return null;
+      if (!isCost && !will.supplierCustomerId && !(await repo.byId(companyId, line.supplierInvoiceId, tx))?.supplierKey.startsWith("n:")) return null;
     }
     // A master job's line with a typed supplier joins the linked invoice its siblings are on first, as the sync matches it.
     const masterJobId = !isCost && !will.supplierCustomerId && typeof next.masterJobId === "string" ? next.masterJobId : "";
     const idOfKind = async (kind: "invoice" | "credit_note") =>
-      (masterJobId ? await repo.idOfMasterSibling(companyId, masterJobId, String(next.vendor ?? ""), numberKey, kind) : null) ??
-      (await repo.idOf(companyId, will, numberKey, kind));
+      (masterJobId ? await repo.idOfMasterSibling(companyId, masterJobId, String(next.vendor ?? ""), numberKey, kind, tx) : null) ??
+      (await repo.idOf(companyId, will, numberKey, kind, tx));
     // As the sync matches it (lib/supplierInvoices joinsCreditNote): a credit note's row, or a minus, comes to the
     // credit note of the number - a minus with none, or posted from an invoice's lines, is a line of the invoice.
     const creditRow = opts.creditNote === true || isCreditNoteRow({ postedFromLines: next.postedFromLines === true, realAmount: (next.realAmount as string | null) ?? null, description: String(next.description ?? "") });
@@ -1227,15 +1237,16 @@ class SupplierInvoiceService {
    * paid), an approved one is approved again before the line joins it (D8, D11).
    */
   private async beforeJoining(
-    actor: Pick<Actor, "userID" | "companyID">,
+    actor: LineEditor,
     line: { supplierInvoiceId: string | null } & Record<string, unknown>,
     changes: Record<string, unknown>,
     opts: { creditNote?: boolean; checkOnly?: boolean } = {},
     tx?: Tx,
   ) {
-    const id = await this.invoiceItJoins(actor.companyID, line, changes, opts);
+    const id = await this.invoiceItJoins(actor.companyID, line, changes, opts, tx);
     if (!id) return;
-    const h = await repo.byId(actor.companyID, id);
+    if (tx) await supplierInvoicesLock(tx, actor.companyID);
+    const h = await repo.byId(actor.companyID, id, tx);
     if (!h || h.status === "refused") return;
     if (h.paidOn) {
       throw APIError.failedPrecondition(`Supplier invoice ${h.invoiceNumber} is marked paid already (${dayText(h.paidOn)}): a line can't join it. Take the payment back on Finance → Accounts Payable first`);
@@ -1310,7 +1321,7 @@ class SupplierInvoiceService {
    * leaves them, retireShipment). A failure throws, so the subscription tries again.
    */
   async beforeShipmentRetired(companyId: string, shipmentId: string): Promise<void> {
-    const actor = { companyID: companyId, userID: "" };
+    const actor: LineEditor = { companyID: companyId, userID: "", email: "" };
     for (const h of await this.invoicesOfShipment(companyId, shipmentId)) {
       if (h.paidOn) {
         log.warn("a deleted job's lines leave a supplier invoice marked paid", { companyId, shipmentId, invoiceId: h.id });
@@ -1324,14 +1335,8 @@ class SupplierInvoiceService {
    * Sends an approved invoice back to be approved; refused (to be tried again) when it changed meanwhile and still is
    * approved. `tx`: the line write's transaction it is sent back in (beforeLineChange).
    */
-  private async backToBooked(actor: Pick<Actor, "userID" | "companyID">, h: SupplierInvoiceRecord, payload: Record<string, unknown>, tx?: Tx): Promise<void> {
-    let by = "";
-    try {
-      by = await userEmailOf(actor.userID);
-    } catch {
-      by = "";
-    }
-    const event = { action: "line_changed" as const, fromStatus: "approved", toStatus: "booked", byUserId: actor.userID || null, by, reason: "A line changed after approval", payload };
+  private async backToBooked(actor: LineEditor, h: SupplierInvoiceRecord, payload: Record<string, unknown>, tx?: Tx): Promise<void> {
+    const event = { action: "line_changed" as const, fromStatus: "approved", toStatus: "booked", byUserId: actor.userID || null, by: actor.email, reason: "A line changed after approval", payload };
     if (await repo.decide(actor.companyID, h, NOT_DECIDED, event, undefined, tx)) return;
     // Changed meanwhile: as it is now.
     const now = await repo.byId(actor.companyID, h.id, tx);
@@ -1345,18 +1350,12 @@ class SupplierInvoiceService {
    * that came onto an approved, unpaid invoice sends it back to be approved. Never fails the write: what it
    * misses is gathered when Accounts Payable is opened.
    */
-  async afterLineWrite(actor: Pick<Actor, "userID" | "companyID">, scope: SyncScope, source: SupplierInvoiceSource): Promise<string[]> {
+  async afterLineWrite(actor: LineEditor, scope: SyncScope, source: SupplierInvoiceSource): Promise<string[]> {
     try {
-      let email = "";
-      try {
-        email = actor.userID ? await userEmailOf(actor.userID) : "";
-      } catch {
-        email = "";
-      }
       const { touched, gained } = await repo.sync(actor.companyID, scope, {
         source,
         userId: actor.userID || null,
-        userEmail: email,
+        userEmail: actor.email,
         // Nobody's write on a job: its lines went with it (beforeShipmentRetired).
         ...(!actor.userID && "shipmentIds" in scope ? { jobDeleted: true } : {}),
       });

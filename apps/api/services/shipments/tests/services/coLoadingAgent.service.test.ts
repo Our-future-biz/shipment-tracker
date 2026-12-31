@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn() }));
 const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
-const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), create: vi.fn(), change: vi.fn() }));
+const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), shipmentToBook: vi.fn(), byRequest: vi.fn(), create: vi.fn(), change: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth }));
@@ -101,12 +101,19 @@ describe("the agent's bookings", () => {
   const SHIPMENT = "eeeeeeee-5555-4555-8555-555555555555";
   const input = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", charges: [] };
   const named = { id: SHIPMENT, jobNumber: "CZ1", status: "Booked", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Import" };
+  const own = { id: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "" };
+  const REQUEST = "99999999-7777-4777-8777-777777777777";
+  type Judge = (sailing: { stage: string }, waiting: number, service?: { closedAt: Date | null; handlingAgentId: string | null }) => void;
+  /** The service as it is under the lock: open, and still the agent's. */
+  const LANE = { closedAt: null, handlingAgentId: MINE };
   const booking = { id: "ffffffff-6666-4666-8666-666666666666", companyId: COMPANY, sailingId: SAILING, kind: "nominated", shipmentId: null };
   beforeEach(() => {
     repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", stage: "open" });
     repo.shipmentsToLink.mockResolvedValue([named]);
-    bookings.shipmentsToBook.mockResolvedValue([{ id: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "" }]);
-    bookings.create.mockImplementation(async (_v: unknown, _c: string, _by: unknown, judge: (s: { stage: string }, n: number) => void) => (judge({ stage: "open" }, 0), { id: "new" }));
+    bookings.shipmentsToBook.mockResolvedValue({ shipments: [own], more: false });
+    bookings.shipmentToBook.mockResolvedValue(own);
+    bookings.byRequest.mockResolvedValue(null);
+    bookings.create.mockImplementation(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open" }, 0, LANE), { id: "new" }));
     bookings.get.mockResolvedValue(booking);
     bookings.change.mockResolvedValue(booking);
   });
@@ -129,7 +136,10 @@ describe("the agent's bookings", () => {
   it("take the parties of the shipment named, and only a shipment offered to the agent", async () => {
     await service.book(SAILING, "nominated", SHIPMENT, input, agent);
     expect(bookings.create.mock.calls[0]![0]).toMatchObject({ shipmentId: SHIPMENT, jobNumber: "CZ1", fields: { shipper: "Real Shipper", consignee: "Real Consignee" } });
-    bookings.shipmentsToBook.mockResolvedValue([]);
+    // Asked for by its id, never looked for in the list, which stops at the newest.
+    expect(bookings.shipmentToBook).toHaveBeenCalledWith(SHIPMENT, MINE, COMPANY);
+    expect(bookings.shipmentsToBook).not.toHaveBeenCalled();
+    bookings.shipmentToBook.mockResolvedValue(null);
     await expect(service.book(SAILING, "nominated", SHIPMENT, input, agent)).rejects.toMatchObject({ code: "not_found" });
     await expect(service.book(SAILING, "routed", SHIPMENT, input, agent)).rejects.toMatchObject({ code: "invalid_argument" });
     await expect(service.book(SAILING, "gift", null, input, agent)).rejects.toMatchObject({ code: "invalid_argument" });
@@ -137,17 +147,91 @@ describe("the agent's bookings", () => {
 
   it("offer only the shipments the sailing's service takes", async () => {
     repo.cargoOfShipments.mockResolvedValue(new Map([[SHIPMENT, { pcs: "4", totalWeightTons: "1.2", totalVolumeCbm: "5.5", cargoDimensions: [], containers: [], dangerous: "Yes", freightMode: "Sea Freight" }]]));
-    expect(await service.shipmentsToBook(SAILING, agent)).toEqual([{ id: SHIPMENT, jobNumber: "CZ1", shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "", colli: 4, weightKg: 1200, volumeCbm: 5.5, dangerous: true }]);
+    expect(await service.shipmentsToBook(SAILING, agent)).toEqual({ data: [{ id: SHIPMENT, jobNumber: "CZ1", shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "", colli: 4, weightKg: 1200, volumeCbm: 5.5, dangerous: true }], more: false });
+    expect(bookings.shipmentsToBook).toHaveBeenCalledWith(MINE, COMPANY, expect.objectContaining({ serviceName: "ISHA", mode: "sea_lcl", direction: "import" }));
     repo.shipmentsToLink.mockResolvedValue([{ ...named, serviceName: "Other lane" }]);
-    expect(await service.shipmentsToBook(SAILING, agent)).toEqual([]);
+    bookings.shipmentsToBook.mockResolvedValue({ shipments: [own], more: true });
+    // Older ones left out are said, also when none of the read ones can be booked.
+    expect(await service.shipmentsToBook(SAILING, agent)).toEqual({ data: [], more: true });
   });
 
   it("are refused on a sailing closed meanwhile, and past the most that wait", async () => {
-    const judged = (stage: string, n: number) => bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: (s: { stage: string }, n: number) => void) => (judge({ stage }, n), { id: "new" }));
+    const judged = (stage: string, n: number) => bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage }, n, LANE), { id: "new" }));
     judged("closed", 0);
     await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/closed for cargo/) });
     judged("open", 100);
     await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition" });
+  });
+
+  it("are not found once the service was closed or given to another agent under the form", async () => {
+    for (const now of [{ ...LANE, closedAt: new Date() }, { ...LANE, handlingAgentId: THEIRS }, undefined]) {
+      bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open" }, 0, now), { id: "new" }));
+      await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "not_found" });
+    }
+  });
+
+  it("are made once for one opened form: the second send gets the booking of the first", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "waiting", shipmentId: null, weightKg: "100.0", volumeCbm: "1.000" };
+    await service.book(SAILING, "nominated", null, input, agent, REQUEST);
+    expect(bookings.create.mock.calls[0]![0]).toMatchObject({ requestId: REQUEST });
+    bookings.create.mockClear();
+    bookings.byRequest.mockResolvedValue(sent);
+    expect(await service.book(SAILING, "nominated", null, input, agent, REQUEST)).toEqual({ id: "first" });
+    expect(bookings.byRequest).toHaveBeenCalledWith(REQUEST, MINE, COMPANY);
+    // One of our shipments is booked by the first send, so it is not offered any more: still the same answer.
+    bookings.byRequest.mockResolvedValue({ ...sent, shipmentId: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee" });
+    bookings.shipmentToBook.mockResolvedValue(null);
+    expect(await service.book(SAILING, "nominated", SHIPMENT, input, agent, REQUEST)).toEqual({ id: "first" });
+    // Accepted before the second send: it names the shipment it became.
+    bookings.byRequest.mockResolvedValue({ ...sent, status: "accepted", shipmentId: SHIPMENT });
+    expect(await service.book(SAILING, "nominated", null, input, agent, REQUEST)).toEqual({ id: "first" });
+    expect(bookings.create).not.toHaveBeenCalled();
+  });
+
+  it("say that a form changed after its lost answer was not saved, and refuse a request id that is none", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "waiting", shipmentId: null, weightKg: "100.0", volumeCbm: "1.000" };
+    bookings.byRequest.mockResolvedValue(sent);
+    for (const [kind, shipmentId, now] of [["nominated", null, { ...input, colli: 2 }], ["nominated", null, { ...input, consignee: "Other" }], ["nominated", SHIPMENT, input]] as const)
+      await expect(service.book(SAILING, kind, shipmentId, now, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("was sent already") });
+    await expect(service.book(SAILING, "nominated", null, input, agent, "abc")).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(bookings.create).not.toHaveBeenCalled();
+  });
+
+  it("are not taken for booked once the first send's was withdrawn or refused, or was for another sailing", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "waiting", shipmentId: null, weightKg: "100.0", volumeCbm: "1.000" };
+    for (const [over, words] of [[{ status: "withdrawn" }, "withdrawn since"], [{ status: "refused" }, "refused since"], [{ sailingId: "other" }, "another sailing"]] as const) {
+      bookings.byRequest.mockResolvedValue({ ...sent, ...over });
+      await expect(service.book(SAILING, "nominated", null, input, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining(words) });
+    }
+    expect(bookings.create).not.toHaveBeenCalled();
+  });
+
+  it("judge the first send's booking the same when it was still being written as the second was read", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "waiting", shipmentId: null, weightKg: "100.0", volumeCbm: "1.000" };
+    bookings.byRequest.mockResolvedValue(null);
+    bookings.create.mockResolvedValueOnce({ earlier: sent });
+    expect(await service.book(SAILING, "nominated", null, input, agent, REQUEST)).toEqual({ id: "first" });
+    bookings.create.mockResolvedValueOnce({ earlier: { ...sent, colli: 9 } });
+    await expect(service.book(SAILING, "nominated", null, input, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("was sent already") });
+  });
+
+  // Two sends at once: neither was there when the second asked, and the first has taken the shipment since.
+  it("get the first send's booking when it took the shipment while the second was read", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "waiting", shipmentId: SHIPMENT, weightKg: "100.0", volumeCbm: "1.000" };
+    bookings.byRequest.mockReset().mockResolvedValueOnce(null).mockResolvedValue(sent);
+    bookings.shipmentToBook.mockResolvedValue(null);
+    expect(await service.book(SAILING, "nominated", SHIPMENT, input, agent, REQUEST)).toEqual({ id: "first" });
+    expect(bookings.create).not.toHaveBeenCalled();
+    // Taken by another form's booking, or sent by an older page: refused as before.
+    bookings.byRequest.mockReset().mockResolvedValue(null);
+    await expect(service.book(SAILING, "nominated", SHIPMENT, input, agent, REQUEST)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.book(SAILING, "nominated", SHIPMENT, input, agent)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("send the changes of one accepted meanwhile to the forwarder: the agent can't change it any more", async () => {
+    const sent = { ...input, id: "first", sailingId: SAILING, kind: "nominated", status: "accepted", shipmentId: SHIPMENT, weightKg: "100.0", volumeCbm: "1.000" };
+    bookings.byRequest.mockResolvedValue(sent);
+    await expect(service.book(SAILING, "nominated", null, { ...input, colli: 2 }, agent, REQUEST)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("has been accepted: close this form and send the changes to the forwarder") });
   });
 
   it("say why a change or a withdrawal was not made", async () => {

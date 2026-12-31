@@ -343,7 +343,7 @@ describe("the rows behind a count", () => {
     });
     const list = await managersAuditRows(COMPANY, "deleted", NOW, USERS);
     // Only the ids the company's users did not name are looked up - among the superadmins too, as the job's History tab does.
-    expect(clients.auth.userLookup).toHaveBeenCalledExactlyOnceWith({ ids: ["u-super", "u-system", "u-gone"], orSuperadmin: true });
+    expect(clients.auth.userLookup).toHaveBeenCalledExactlyOnceWith({ ids: ["u-super", "u-system", "u-gone"], orSuperadmin: true, withDeactivated: true });
     expect(list.rows.map((r) => [r.shipmentId, r.who])).toEqual([
       ["id-1", "super@home.cz"],
       ["id-2", "Trucking (system)"],

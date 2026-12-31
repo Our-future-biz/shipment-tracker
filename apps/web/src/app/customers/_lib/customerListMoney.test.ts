@@ -14,7 +14,7 @@ describe("the money of the Customer Database list", () => {
   it("is what the server worked out from Costs, in the currency it did it in - also in the CSV", () => {
     // The company's currency was changed after the figures were read: they are not relabelled.
     const c = row(rowMoney(answer, READ), { currency: "CZK" });
-    expect(customerCsvRows([c], ["totalRevenue", "totalProfit", "margin"], "Customer")[1]).toEqual([expect.stringMatching(/200.*EUR/), expect.stringMatching(/50.*EUR/), "25"]);
+    expect(customerCsvRows([c], ["totalRevenue", "totalProfit", "margin"], "Customer")[1]).toEqual(["200,00", "EUR", "50,00", "EUR", "25"]);
   });
 
   it("is never a 0 while it is not known: loading, failed, or a shipment with no rate", () => {
@@ -23,6 +23,7 @@ describe("the money of the Customer Database list", () => {
     const noRate = rowMoney({ ...answer, revenue: null, profit: null, unvalued: 2, missingCurrencies: ["USD"] }, READ);
     expect(noRate).toEqual({ state: "unknown", why: "2 shipments could not be valued: no ČNB rate for USD" });
     for (const key of ["totalRevenue", "totalProfit", "margin"]) expect(customerCellText(row(noRate), key)).toBe("not known");
+    expect(customerCsvRows([row(noRate)], ["totalRevenue"], "Customer")[1]).toEqual(["not known", ""]);
   });
 
   it("has no margin without revenue, as on the company's page", () => {

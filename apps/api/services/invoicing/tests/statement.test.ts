@@ -122,6 +122,8 @@ describe("statementCsv", () => {
   it("quotes every cell and keeps a spreadsheet from running a formula", () => {
     const text = csvText([["=HYPERLINK(1)", "-5,00", 'a "b"']]);
     expect(text).toBe('﻿"\'=HYPERLINK(1)";"-5,00";"a ""b"""');
+    // A payment reference keeps its zeros and all its digits; an amount below 1 stays a number.
+    expect(csvText([["00000028", "123456789012", "0,50"]]).slice(1)).toBe('"=""00000028""";"=""123456789012""";"0,50"');
   });
 });
 

@@ -31,6 +31,7 @@ import {
   onOtherInvoice,
   paymentProblem,
   sumByCurrency,
+  sumPayable,
   supplierKeyOf,
   type SupplierFactsLike,
 } from "../lib/supplierInvoices";
@@ -237,6 +238,15 @@ describe("supplierKeyOf / invoiceKeyOf", () => {
     expect(invoiceKeyOf({ invoiceNumber: "   ", supplierCustomerId: SUPPLIER, haulierId: null, vendor: "" })).toBeNull();
     expect(invoiceKeyOf({ invoiceNumber: "", supplierCustomerId: null, haulierId: null, vendor: "MSC" })).toBeNull();
     expect(invoiceNumberKey("ab 12\t3")).toBe("AB123");
+  });
+});
+
+describe("sumPayable", () => {
+  it("marks a currency's sum with an estimate in it, and only that one", () => {
+    expect(sumPayable([{ currency: "CZK", amount: 26, withVat: false, estimated: true }, { currency: "CZK", amount: 100, withVat: true }, { currency: "EUR", amount: 5, withVat: true }])).toEqual([
+      { currency: "CZK", amount: 126, estimated: true },
+      { currency: "EUR", amount: 5 },
+    ]);
   });
 });
 

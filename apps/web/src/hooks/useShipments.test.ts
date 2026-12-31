@@ -125,6 +125,14 @@ describe("what a shipment write leaves stale", () => {
   it("a link to a master job or off one: the job's Buying and Profit too, in the list and on its page, as its share of the costs comes and goes", () => {
     expect(invalidatedBy(invalidateAfterMasterJobLink)).toEqual(expect.arrayContaining([[...customerShipmentFinancialsKeys.all], [...invoicingKeys.all]]));
   });
+
+  it("a link to a master job or off one: the Invoicing queue and the invoice preview too, only marked stale when asked so", () => {
+    expect(invalidatedBy(invalidateAfterMasterJobLink)).toEqual(expect.arrayContaining([["invoice-queue"], ["invoice-preview"]]));
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue();
+    void invalidateAfterMasterJobLink(queryClient, "none");
+    expect(invalidate.mock.calls.every(([filters]) => filters?.refetchType === "none")).toBe(true);
+  });
 });
 
 afterEach(() => {

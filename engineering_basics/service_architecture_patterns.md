@@ -144,6 +144,7 @@ When a change must reach a topic or another service even if that is down right n
 | `warehouse_gate_event_outbox` | `warehouse-gate-stamped` events | `warehouse-shipment-outbox` (the same run delivers both) |
 | `warehouse_shipment_outbox` | gate dates written to the shipment | `warehouse-shipment-outbox` |
 | `shipment_push_outbox` | a job's changes passed on to Trucking and the warehouse gate records, and a new customer to Invoicing's billing currency | `shipments-push-outbox` |
+| `master_job_rename_outbox` | a corrected container number of a master job, passed on to Invoicing's cost lines | `shipments-master-job-rename-outbox` |
 | `trucking_outbox` | pick-up and delivery dates, plates, and the move to Billing written to the job | `trucking-shipment-outbox` |
 | `invoice_followup_outbox` | an issued invoice's follow-ups (customer invoice list, shipment status) | `invoicing-followups` |
 
@@ -180,7 +181,7 @@ A cron job is a `CronJob` that calls an `expose: false` endpoint named `_cron…
 
 Cron endpoints take no input and are idempotent: a run that finds nothing due does nothing.
 
-Cron jobs don't fire under `encore run`. The outbox services, the customs follow, storage settled, absence cover, the ČNB import and the tariff check start a local timer instead (see [Start-up](service_startup_handler_onstart.md)). The others run only in the cloud: `shipments-quote-links-reconcile`, `shipments-user-links`, `trucking-retention`, `trucking-vat-register`, `warehouse-handover-retention` and `invoicing-receivable-reminders`. Test those through their own tests or by calling their service code.
+Cron jobs don't fire under `encore run`. The outbox services, the customs follow, storage settled, absence cover, the ČNB import and the tariff check start a local timer instead (see [Start-up](service_startup_handler_onstart.md)). The others run only in the cloud: `shipments-quote-links-reconcile`, `shipments-user-links`, `trucking-accrual-month`, `trucking-retention`, `trucking-vat-register`, `warehouse-handover-retention` and `invoicing-receivable-reminders`. Test those through their own tests or by calling their service code.
 
 ---
 

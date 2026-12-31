@@ -14,6 +14,7 @@ import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
 import { tableCbm, tableFreightTons, tableKg } from "../_lib/boxUtilization";
 import { stageHasLeft } from "../_lib/sailings";
 import { DecideBookingModal } from "./DecideBookingModal";
+import { RefreshFailed } from "./ReadFailed";
 
 type Booking = interfaces.AgentBookingToDecide;
 
@@ -26,7 +27,7 @@ interface AgentBookingsCardProps {
 // What handling agents booked in the portal and nobody decided yet. Those with room in the box are in the meters above;
 // one that is not counted any more (the sailing left, its shipment went elsewhere) says why, and is still to be refused.
 export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardProps) {
-  const { bookings, isError, error, refetch } = useAgentBookingsToDecide(sailing.id);
+  const { bookings, isError, error, refreshFailed, refetch } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const left = stageHasLeft(sailing);
@@ -43,10 +44,12 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
       </p>
     );
   const alsoInBox = noAccept && bookings.some((b) => b.inBox) ? " One whose shipment is in the box already can still be accepted." : "";
-  if (bookings.length === 0 && !made && !asked) return null;
+  // None as last read, and the refresh failed: one may have come in since.
+  if (bookings.length === 0 && !made && !asked) return refreshFailed ? <RefreshFailed what="agent bookings" onRetry={refetch} boxed /> : null;
 
   return (
     <SectionCard title="Agent bookings waiting" bodyClassName="p-0" extra={<CountChip count={bookings.length} />}>
+      {refreshFailed && <RefreshFailed what="agent bookings" onRetry={refetch} />}
       {made && (
         <p className="m-0 border-b border-slate-100 px-4 py-3 text-[13px] text-slate-700" role="status">
           Accepted as{" "}

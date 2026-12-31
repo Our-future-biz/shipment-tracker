@@ -38,13 +38,14 @@ Symptoms:
 - A trucking date, plate, Billing or Costs line does not reach the job.
 - A gate stamp does not update the shipment.
 - A change on the job does not reach Trucking or the gate record, or a new customer does not move the job's billing currency (`shipment_push_outbox`).
+- A container number corrected on a master job stays the old one on its cost lines (`master_job_rename_outbox`).
 - An issued invoice's status does not reach the customer or the shipment.
 - A deleted shipment or a renamed quote is still seen in other services.
 
 To check:
 
-- Search the logs for `for good` (a row given up on: "failed for good", "not published for good", "not passed on for good", "was not sent for good"), `waiting longer than expected` (Trucking and the gate), and `run failed` (a whole delivery, publish or push run that stopped on an error).
-- Count the outbox rows by status (SQL in the database doc). A `pending` row whose `next_attempt_at` is long past means no delivery is running.
+- Search the logs for `for good` (a row given up on: "failed for good", "not published for good", "not passed on for good", "was not sent for good"), `tried again in an hour` (a corrected container number, which is never given up on), `waiting longer than expected` (Trucking and the gate), and `run failed` (a whole delivery, publish or push run that stopped on an error).
+- Count the outbox rows by status (SQL in the database doc). A `pending` row whose `next_attempt_at` is long past means no delivery is running. In `master_job_rename_outbox` nothing ends as `failed`: look for `pending` rows with many `attempts` and a `last_error`.
 - Consignments show "Not sent to the job" under Needs attention. A manager can use **Send again** on a consignment, a trip, a gate record or a company in the Customer Database (its changes and its contacts', `POST /customers/:id/send-again`). What a shipment could not pass on, its deletion too, shows as "Not sent" on the shipment and on Shipments → Managers, with the same button (`POST /shipments/:shipmentId/send-again`): it sends the shipment's values of now.
 
 ### ČNB exchange rates

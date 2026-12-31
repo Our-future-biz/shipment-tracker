@@ -954,8 +954,8 @@ export function DocumentReadingWorkflow() {
   // Where a post is booked on Finance → Accounts Payable (D6), and whether its PDF is kept there (D18).
   const payablesNote = (done: { supplierInvoiceId: string | null; docFiled: boolean }) =>
     done.supplierInvoiceId ? ` Booked on Accounts Payable as Received${done.docFiled ? ", with its PDF" : ""}.` : "";
-  // A master job is named only once it exists (picked, created or found): a new one's number is a
-  // preview until then (mock test run F3: "Master Job MCZ…" named one that was never made).
+  // A master job is named only once it exists (picked, created or found): a new one has no number until
+  // then (mock test run F3: "Master Job MCZ…" named one that was never made).
   const masterJobNamed = masterMode === "existing" || !!batchJob;
   // The server numbers a new one when it is created; its letters are its Load Type's, once that is filed.
   const masterJobShown = masterJobNamed ? activeMcz : `New master job, MCZ${newMczLetters([mblTicked["Load Type"] ? mblInfo?.["Load Type"] : ""])}…`;
@@ -1068,8 +1068,8 @@ export function DocumentReadingWorkflow() {
     return hasShipmentInput && (shipmentMode === "new" || !!targetShipmentId);
   })();
 
-  // Nothing of an earlier pre-alert read stays: a new read starts on the next free MCZ, without the
-  // earlier Master B/L's details or House B/Ls, and a batch still on its way for it is dropped.
+  // Nothing of an earlier pre-alert read stays: a new read starts without the earlier master job's
+  // number, its Master B/L's details or House B/Ls, and a batch still on its way for it is dropped.
   const resetPipeline = () => {
     pipelineRun.current = { sessionId: "", batchIndex: 0 };
     setPipelineSessionId("");

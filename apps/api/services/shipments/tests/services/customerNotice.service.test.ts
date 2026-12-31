@@ -11,7 +11,7 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ customers: customersClient }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: shipments }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: notices }));
-vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
+vi.mock("../../lib/userName", () => ({ userNamesOf: async (ids: string[]) => new Map(ids.map((id) => [id, "Jana Nová"])) }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: logRepo }));
 vi.mock("../../repositories/shipmentTask.repository", () => ({ shipmentTaskRepository: tasks }));

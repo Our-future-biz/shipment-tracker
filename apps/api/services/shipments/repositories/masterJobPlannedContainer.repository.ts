@@ -43,9 +43,12 @@ class MasterJobPlannedContainerRepository {
     if (renamed.size === 0) return;
     const now = new Map([...renamed].map(([to, from]) => [from, to]));
     // Read first: two numbers can have been swapped.
-    for (const row of await this.list(masterJobId, companyId, tx)) {
+    const rows = await this.list(masterJobId, companyId, tx);
+    // Two rows never share a number: one corrected into a container the plan has already stays, shown as gone.
+    const kept = new Set(rows.map((r) => r.containerNumber).filter((n) => !now.has(n)));
+    for (const row of rows) {
       const to = now.get(row.containerNumber);
-      if (row.containerNumber && to) await this.setNumber(tx, row.id, masterJobId, companyId, to);
+      if (row.containerNumber && to && !kept.has(to)) await this.setNumber(tx, row.id, masterJobId, companyId, to);
     }
   }
 }

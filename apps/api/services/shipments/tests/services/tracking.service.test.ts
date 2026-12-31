@@ -14,7 +14,6 @@ const masterJobs = vi.hoisted(() => ({ update: vi.fn(), assertMayChangeEveryHous
 const comments = vi.hoisted(() => ({ postExceptionNotice: vi.fn() }));
 const attachments = vi.hoisted(() => ({ addFromModule: vi.fn() }));
 const containers = vi.hoisted(() => ({ listByShipmentId: vi.fn(async () => [] as object[]), setFreeTime: vi.fn(), byNumbers: vi.fn() }));
-const dbTx = vi.hoisted(() => ({ transaction: vi.fn() }));
 const events = vi.hoisted(() => ({
   listByShipmentId: vi.fn(),
   getLive: vi.fn(),
@@ -46,7 +45,6 @@ vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmen
 vi.mock("../../services/comment.service", () => ({ commentService: comments }));
 vi.mock("../../services/attachment.service", () => ({ attachmentService: attachments }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: containers }));
-vi.mock("../../db/db", () => ({ db: dbTx }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: vi.fn(async () => ({ id: "m1" })) } }));
 
 const sailings = vi.hoisted(() => ({ leftBehindOf: vi.fn(async () => new Set<string>()) }));
@@ -706,7 +704,6 @@ describe("a read document", () => {
     }
     expect(service.update).not.toHaveBeenCalled();
     expect(containers.setFreeTime).not.toHaveBeenCalled();
-    dbTx.transaction.mockImplementation(async (run: (tx: object) => unknown) => run({}));
     await keep([eta("2026-12-30")], { ...vessel("EVER GIVEN"), ...lastFree("2026-11-25") });
     expect(service.update).toHaveBeenCalledTimes(2);
     expect(containers.setFreeTime).toHaveBeenCalledTimes(1);
@@ -732,6 +729,13 @@ describe("a read document", () => {
     await expect(keep([], { vesselChange, lastFreeDays: [{ day: "2026-11-20", containerIds: ["a"] }] })).rejects.toThrow("sea or rail");
     expect(service.update).not.toHaveBeenCalled();
     expect(containers.setFreeTime).not.toHaveBeenCalled();
+  });
+
+  it("ticks the checklist as one recorded by hand does: not for one container of several, nor for a proposal", async () => {
+    await keep([{ kind: "terminal_out", occurredOn: "2026-11-05", containerNumber: "CSQU3054383" }, { kind: "arrived", occurredOn: "2026-11-05" }]);
+    expect(taskRows.upsert).not.toHaveBeenCalled();
+    await keep([{ kind: "terminal_out", occurredOn: "2026-11-05" }]);
+    expect(taskRows.upsert.mock.calls).toEqual([["s1", "c1", "imp_departed_port", true, "u1"]]);
   });
 
   it("keeps a hold read again on another day only once: its id has no day", async () => {
@@ -767,13 +771,12 @@ describe("free time", () => {
   const input = { containerIds: ["a"], freeTimeDays: 14, freeTimeFrom: "discharge", lastFreeDay: null };
   beforeEach(() => {
     containers.listByShipmentId.mockResolvedValue([box("a"), box("b")]);
-    dbTx.transaction.mockImplementation(async (run: (tx: object) => unknown) => run({}));
   });
 
   it("is set by the details rule, and logged", async () => {
     await trackingService.setFreeTime("s1", ACTOR, input);
-    expect(containers.setFreeTime).toHaveBeenCalledWith("s1", "c1", ["a"], { freeTimeDays: 14, freeTimeFrom: "discharge", lastFreeDay: null }, {});
-    expect(auditRows.create).toHaveBeenCalledWith(expect.objectContaining({ field: "freeTime", oldValue: "BOXa: none", newValue: "BOXa: 14 d from discharge" }), {});
+    expect(containers.setFreeTime).toHaveBeenCalledWith("s1", "c1", ["a"], { freeTimeDays: 14, freeTimeFrom: "discharge", lastFreeDay: null }, TX);
+    expect(auditRows.create).toHaveBeenCalledWith(expect.objectContaining({ field: "freeTime", oldValue: "BOXa: none", newValue: "BOXa: 14 d from discharge" }), TX);
     service.mayChangeDetails.mockResolvedValue(false);
     await expect(trackingService.setFreeTime("s1", ACTOR, input)).rejects.toThrow();
   });
@@ -797,6 +800,22 @@ describe("free time", () => {
     expect(containers.setFreeTime).not.toHaveBeenCalled();
     await both(21);
     expect(containers.setFreeTime).toHaveBeenCalledTimes(1);
+  });
+
+  it("judges and logs the boxes as they are in the shipment's write turn, not as they were read before it", async () => {
+    let now = [box("a")];
+    containers.listByShipmentId.mockImplementation(async () => now);
+    const seen = { containerId: "a", freeTimeDays: null, freeTimeFrom: "discharge", lastFreeDay: null };
+    // A colleague's save lands while this one waits for its turn.
+    shipments.writeTurn.mockImplementation(async (_shipmentId, _companyId, work) => {
+      now = [{ ...box("a"), freeTimeDays: 7 as never }];
+      return work(TX);
+    });
+    await expect(trackingService.setFreeTime("s1", ACTOR, { ...input, replaces: [seen] })).rejects.toMatchObject({ code: "aborted" });
+    expect(containers.setFreeTime).not.toHaveBeenCalled();
+    now = [box("a")];
+    await trackingService.setFreeTime("s1", ACTOR, input);
+    expect(auditRows.create).toHaveBeenCalledWith(expect.objectContaining({ oldValue: "BOXa: 7 d from discharge", newValue: "BOXa: 14 d from discharge" }), TX);
   });
 
   it("logs nothing when nothing changed", async () => {

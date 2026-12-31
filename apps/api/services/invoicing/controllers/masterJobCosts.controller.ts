@@ -126,8 +126,10 @@ interface PostMasterJobInvoiceRequest extends MasterJobInvoiceInput {
  */
 export const invoicingMasterJobInvoicePost = api(
   { expose: true, auth: true, method: "POST", path: "/invoicing/master-jobs/:masterJobId/invoice" },
-  async ({ masterJobId, ...input }: PostMasterJobInvoiceRequest): Promise<MasterJobInvoiceResult> =>
-    masterJobInvoiceService.post(getAuthData()!.companyID, masterJobId, input, getAuthData()!.userID),
+  async ({ masterJobId, ...input }: PostMasterJobInvoiceRequest): Promise<MasterJobInvoiceResult> => {
+    const { companyID, userID, role } = getAuthData()!;
+    return masterJobInvoiceService.post(companyID, masterJobId, input, userID, role);
+  },
 );
 
 interface CountedTwiceResponse {

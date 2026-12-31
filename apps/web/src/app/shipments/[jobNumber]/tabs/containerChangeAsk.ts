@@ -7,12 +7,16 @@ import { isCancelled } from "@/lib/enums";
 import { salesReferenceLocked } from "@/lib/shipmentEditRule";
 import { houseReleaseWords } from "../freightModeFields";
 
-/** Why a change of the shipment's containers is asked about first, in words after "This shipment"; none is no reason. */
+/**
+ * Why a change of the shipment's containers is asked about first, in words after "This shipment"; none is no reason.
+ * `openInvoice` is null while its invoices are not read, or could not be: that is asked about too, not taken for none.
+ */
 export function containerChangeReasons(
   shipment: Pick<ShipmentItem, "status" | "invoicingStatus" | "houseBolRelease" | "freightMode">,
-  openInvoice: boolean,
+  openInvoice: boolean | null,
 ): string[] {
-  const invoiced = salesReferenceLocked(shipment.invoicingStatus) ? "is invoiced" : openInvoice ? "has an open invoice" : "";
+  const openWords = openInvoice === null ? "may have an open invoice (its invoices are not read)" : openInvoice ? "has an open invoice" : "";
+  const invoiced = salesReferenceLocked(shipment.invoicingStatus) ? "is invoiced" : openWords;
   return [
     isCancelled(shipment.status) ? "is cancelled" : "",
     invoiced,
@@ -35,7 +39,7 @@ export function containerChangeWarning(reasons: readonly string[]): string {
 export function useContainerChangeAsk(shipment: ShipmentItem) {
   const { modal } = App.useApp();
   const { data: docs } = useInvoiceDocList(shipment.id);
-  const reasons = containerChangeReasons(shipment, (docs?.invoices ?? []).some(isOpenInvoice));
+  const reasons = containerChangeReasons(shipment, docs ? docs.invoices.some(isOpenInvoice) : null);
   const agreed = useRef(new Set<string>());
   const asking = useRef<Promise<boolean> | null>(null);
   const answered = () => reasons.forEach((r) => agreed.current.add(r));

@@ -56,7 +56,7 @@ describe("retiring a deleted shipment", () => {
       expect(before).toBeLessThan(d);
       expect(d).toBeLessThan(after);
     }
-    expect(ap.afterLineWrite).toHaveBeenCalledWith({ companyID: COMPANY, userID: "" }, { shipmentIds: [SHIPMENT] }, "typed");
+    expect(ap.afterLineWrite).toHaveBeenCalledWith({ companyID: COMPANY, userID: "", email: "" }, { shipmentIds: [SHIPMENT] }, "typed");
     expect(log.warn).not.toHaveBeenCalled();
   });
 

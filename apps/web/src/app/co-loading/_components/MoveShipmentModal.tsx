@@ -53,7 +53,7 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, l
   const others = sailingsInOrder(sailings, today).coming.filter((s) => s.id !== sailing.id);
   const [to, setTo] = useState<string | null>(null);
   const target = open ? others.find((s) => s.id === to) : undefined;
-  const { box: targetBox } = useSailingUtilization(target?.id ?? "");
+  const { box: targetBox, isError: targetFailed } = useSailingUtilization(target?.id ?? "");
   const late = target ? lateWords(target, today) : "";
   const [reason, setReason] = useState("");
   const [options, setOptions] = useState<RollOptions>({ copyFacts: true, leaveMasterJob: true });
@@ -138,7 +138,7 @@ export function MoveShipmentModal({ open, onClose, sailing, shipment, several, l
                 </span>
               </p>
             )}
-            <MoveFillNote {...moveFillWords(targetBox, target, cargo)} />
+            <MoveFillNote {...moveFillWords(targetBox, targetFailed, target, cargo)} />
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>
               <Input.TextArea

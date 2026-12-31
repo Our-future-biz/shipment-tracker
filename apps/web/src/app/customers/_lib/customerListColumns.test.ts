@@ -28,6 +28,13 @@ describe("customerCsvRows", () => {
     ]);
   });
 
+  it("writes the credit limit as a number a spreadsheet can add up, its currency in a column of its own", () => {
+    const rows = customerCsvRows([customer({ creditLimit: 12500, currency: "EUR" }), customer({ creditLimit: 0, currency: "CZK" })], ["creditLimit"], "Customer");
+    expect(rows).toEqual([["Credit Limit", "Currency (Credit Limit)"], ["12500,00", "EUR"], ["", ""]]);
+    // The filters still match what is shown.
+    expect(customerCellText(customer({ creditLimit: 12500, currency: "EUR" }), "creditLimit")).toBe("12,500 EUR");
+  });
+
   it("leaves out a column the list does not know", () => {
     const rows = customerCsvRows([customer({ companyName: "Acme", city: "Brno" })], [NAME_COLUMN_KEY, "registryStatus", "city"], "Company");
     expect(rows).toEqual([

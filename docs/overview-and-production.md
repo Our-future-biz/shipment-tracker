@@ -7,8 +7,8 @@
 ## 1. TL;DR
 
 - **What it is:** the operations system of a small Czech freight forwarder. It covers sea/air/road shipments, quotes and sales CRM, customers, invoicing (accounts receivable and payable), trucking with hauliers, warehousing, tariffs and ČNB exchange rates. It is **multi-tenant**: one backend serves several companies, and every row belongs to exactly one company.
-- **Stack:** an **Encore.ts** backend (TypeScript, 14 services, 13 Postgres databases through **Drizzle ORM**, Pub/Sub, cron jobs, object storage) and a **Next.js 15 / React 19** frontend (antd 5, Tailwind 4, TanStack Query). It is a pnpm monorepo.
-- **Size:** about 320k lines in the API (~970 endpoints, 367 migrations, ~670 test files) and about 270k lines in the web app (~410 test files).
+- **Stack:** an **Encore.ts** backend (TypeScript, 15 services, 13 Postgres databases through **Drizzle ORM**, Pub/Sub, cron jobs, object storage) and a **Next.js 15 / React 19** frontend (antd 5, Tailwind 4, TanStack Query). It is a pnpm monorepo.
+- **Size:** about 320k lines in the API and about 270k lines in the web app, tests included. The endpoints, migrations, topics and cron jobs are counted from the code in [`engineering_basics/inventory.md`](../engineering_basics/inventory.md).
 - **Where it runs today:**
   - local Macs, through `run-local.sh` / `Spustit Shipment Tracker.command` with Docker;
   - the Encore Cloud free **staging** environment (`https://staging-shipment-tracker-ysci.encr.app`);
@@ -92,10 +92,10 @@ flowchart LR
   haulier((Haulier / customer<br/>public links)) --> web
   web -- "HTTPS · Authorization: Bearer JWT<br/>X-Acting-Company (superadmin)" --> gw
   subgraph api["apps/api · Encore.ts"]
-    gw["Gateway + auth handler<br/>lib/auth.handler.ts"] --> svc["14 services<br/>controllers → services → repositories"]
+    gw["Gateway + auth handler<br/>lib/auth.handler.ts"] --> svc["15 services<br/>controllers → services → repositories"]
     svc <-- "~encore/clients<br/>(typed internal calls)" --> svc
-    svc -- "6 topics / 18 subscriptions" --> ps[["Pub/Sub"]]
-    cron["17 cron jobs"] --> svc
+    svc -- "topics / subscriptions" --> ps[["Pub/Sub"]]
+    cron["cron jobs"] --> svc
   end
   svc --> db[("Postgres<br/>13 databases")]
   svc --> obj[("Object storage<br/>8 buckets")]
@@ -110,7 +110,7 @@ flowchart LR
 | `customers` | `customers` | The Customer Database. It holds companies that are customers and/or suppliers. The customer role is shown as "Direct Account". Supplier roles are haulier, shipping line, rail operator, first / last mile haulier, co-loader, agent and handling agent; a Co-Loading service's handling agent is chosen from the last. It also holds contacts, addresses, credit limits, supplier approval and rating, and the sanctions-screening record, which is entered by hand. It looks companies up in ARES and checks the VAT register, and it hands out self-registration links. |
 | `quotes` | `quotes` | Sales quotations. Each quote is a jsonb document that moves from draft to won/lost, with margin guardrails, revisions (`-R1`), a chat and attachments. |
 | `sales` | `sales` | The CRM layer over quotes: the pipeline (computed, never stored), the managers' cockpit, follow-up tasks, and T&C and e-mail templates. |
-| `shipments` | `shipments` | **The core: the job file.** It holds shipments (house B/L) and master jobs (master B/L), with their tasks, chat, documents, tracking, cut-offs, customs, claims, approvals and customer links. It also hosts the **Co-Loading** module (sailings and boxes). This is about 94k lines and about 234 endpoints. |
+| `shipments` | `shipments` | **The core: the job file.** It holds shipments (house B/L) and master jobs (master B/L), with their tasks, chat, documents, tracking, cut-offs, customs, claims, approvals and customer links. It also hosts the **Co-Loading** module (sailings and boxes). It is the largest service: its endpoints are counted in [the inventory](../engineering_basics/inventory.md). |
 | `invoicing` | `invoicing` | A job's money: the Costs Breakdown (buying/selling, estimate/real), Czech tax invoices and credit notes (PDF), Accounts Payable and Receivable, bank-statement matching (CAMT.053), the Pohoda accounting export and job-profit reports. |
 | `fx` | `fx` | The ČNB daily rate import, the company ROE % markup, and the exchange rate **locked per job** at ATA/ATD. |
 | `tariffs` | `tariffs` | Supplier price lists (rail, collection, ocean). A user uploads Excel or CSV, the AI reads the layout, and a manager approves the version before it prices quotes. |
@@ -119,6 +119,7 @@ flowchart LR
 | `loadingPlanner` | `loadingPlanner` | Container stuffing plans. The browser calculates them and shows a 3D view, and a plan can be linked to a shipment, quote or sailing. |
 | `holidays` | `holidays` | Public holidays per country, imported from a sheet or read by AI. They feed the working-day calculations. |
 | `extraction` | — | Claude reads documents (bookings, B/Ls, supplier invoices, customs, pre-alerts, cargo lists) into fields. It has no database; the browser posts the results to the owning service. |
+| `bell` | — | The bell in the top bar: one read in place of one per kind of notice. It keeps no data; each part comes from the service that owns it. |
 | `automation` | `automation` | A stub. It logs changes to watched shipment fields. No rules run yet. |
 
 ### How the services talk to each other
@@ -133,7 +134,8 @@ flowchart LR
 | `shipment-deleted` | shipments (outbox) | fx, invoicing, trucking, warehouse |
 | `shipment-parties-changed` | shipments | warehouse |
 | `customer-changed` / `contact-changed` | customers | quotes, sales, shipments, trucking |
-| `quote-renamed` | quotes (outbox) | customers, invoicing, sales, shipments, trucking |
+| `quote-renamed` | quotes (outbox) | customers, invoicing, loadingPlanner, sales, shipments, trucking |
+| `shipment-costs-changed` / `master-job-costs-changed` | invoicing | shipments (a line of the shipment's or the master job's history) |
 | `warehouse-gate-stamped` | warehouse (outbox) | trucking |
 
 ---
@@ -214,11 +216,11 @@ flowchart LR
 | Warehouse position | `WCZ…` |
 | Internal statement (trucking) | `ICZ…` |
 
-### Scheduled jobs (19, all times UTC)
+### Scheduled jobs (all times UTC)
 
 | Job | Every | Does |
 |---|---|---|
-| `shipments-event-outbox`, `shipments-push-outbox`, `quotes-event-outbox`, `customers-event-outbox`, `trucking-shipment-outbox`, `warehouse-shipment-outbox`, `invoicing-followups` | 1 min | Deliver the outboxes. In-process timers also run them, and `SKIP LOCKED` keeps the timer and the cron apart. |
+| `shipments-event-outbox`, `shipments-push-outbox`, `shipments-master-job-rename-outbox`, `quotes-event-outbox`, `customers-event-outbox`, `trucking-shipment-outbox`, `warehouse-shipment-outbox`, `invoicing-followups` | 1 min | Deliver the outboxes. In-process timers also run them, and `SKIP LOCKED` keeps the timer and the cron apart. |
 | `warehouse-customs-follow` | 5 min | Pulls customs status from shipments. |
 | `shipments-absence-cover` | 15 min | Sets and clears Holiday Cover from absences. |
 | `fx-cnb-import` | 13:00–15:30 on weekdays | ČNB fixing. It alerts admins if the fixing is still missing after 16:00 Prague time. |
@@ -260,9 +262,10 @@ flowchart LR
 |---|---|
 | `superadmin` | Platform operators (about 3 people) in the internal "Platform" company. They see **every** company through a company switcher: the web sends `X-Acting-Company`, and the auth handler turns it into the request's `companyID` for superadmins only. This role can only be created with `scripts/provision-superadmin.ts`, never through the API. |
 | `admin` | Full control of their own company, including user management. |
-| `manager` | Day-to-day operations, approvals (for example a second manager on trucking price rises), and limited user management (standard users only). |
+| `manager` | Day-to-day operations, approvals (for example a second manager on trucking price rises), and limited user management (standard users and handling agents' accounts only). |
 | `user` | Operational access. |
 | `warehouse` | A warehouse floor account. It reaches only Warehouse's floor mode. Every other service refuses it through the `warehouseRoleGuard` middleware. |
+| `agent` | A handling agent's account: a person of another company, tied to one company with the Handling agent role in the Customer Database. It reaches only its own session and the agent portal's sailings and bookings (`apps/api/lib/agentRole.ts`). The same guard refuses it everything else. |
 
 Endpoints call `requireRole(...)`. Identity always comes from the token, never from the request body.
 
@@ -342,7 +345,7 @@ This is the least work. The app is built around Encore primitives, and Encore Cl
 
 - Encore **Pro** is **$49 per member per month**, plus **$99/month per cloud environment**, plus **$2.50/month per resource per environment**, plus the GCP/AWS bill itself.
 - "Deploy to your own AWS & GCP" needs Pro, and there is a 14-day trial.
-- With 13 databases, 8 buckets, 6 topics, 18 subscriptions and 17 cron jobs, check what Encore counts as a "resource" before you commit.
+- Take the numbers of databases, buckets, topics, subscriptions and cron jobs from [the inventory](../engineering_basics/inventory.md), and check what Encore counts as a "resource" before you commit.
 
 **Backend + database steps:**
 
@@ -417,7 +420,7 @@ This is cheaper per month, but it is **real engineering work** for this app:
   - object storage (`gcs`, or `s3`, including S3-compatible stores such as Cloudflare R2);
   - secrets (values or `$env`).
 - **Migrations are not applied** by the image. They are drizzle-format files (`0000_name.sql` + `meta/_journal.json`), so you need your own runner that writes Encore's `schema_migrations`.
-- **Cron jobs are not triggered.** Encore's docs say to call each cron endpoint from your own scheduler, and the endpoint must be public and require authentication. Our 17 `_cron…` endpoints are internal (`expose: false`), so this means code changes. The outbox timers do run in-process.
+- **Cron jobs are not triggered.** Encore's docs say to call each cron endpoint from your own scheduler, and the endpoint must be public and require authentication. Our `_cron…` endpoints are internal (`expose: false`), so this means code changes. The outbox timers do run in-process.
 - You also own the host, TLS, scaling, logs, metrics and tracing.
 
 Verdict: launch on Encore Cloud (§8.2). Move to self-hosting later only if the Encore bill becomes a problem.

@@ -16,6 +16,12 @@ describe("the agent's booking form", () => {
     expect(bookingProblem({ ...ready, dangerous: true, adrUn: "UN 1263", adrClass: "3" }, false)).toBeNull();
   });
 
+  it("takes a dangerous goods class only as the server does", () => {
+    const withClass = (adrClass: string) => bookingProblem({ ...ready, dangerous: true, adrUn: "1263", adrClass }, false);
+    for (const adrClass of ["3", " 6.1 ", "1.4G", "1.4g"]) expect(withClass(adrClass), adrClass).toBeNull();
+    for (const adrClass of ["", "10", "0", "3.", "class 3"]) expect(withClass(adrClass), adrClass).toBe("Dangerous goods: give the class (e.g. 3 or 6.1).");
+  });
+
   it("asks a routed shipment for its money, leaves out rows nobody typed in, and sends none for a nominated one", () => {
     const routed: BookingForm = { ...ready, kind: "routed" };
     expect(bookingProblem(routed, false)).toMatch(/revenue, its collectables or both/);

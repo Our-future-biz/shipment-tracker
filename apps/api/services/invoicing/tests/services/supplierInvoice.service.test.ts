@@ -39,7 +39,8 @@ const repo = vi.hoisted(() => ({
 }));
 vi.mock("../../repositories/supplierInvoice.repository", () => ({ supplierInvoiceRepository: repo }));
 const told = vi.hoisted(() => vi.fn());
-vi.mock("../../services/costHistory.service", () => ({ tellMasterJobCostHistory: told }));
+const toldJob = vi.hoisted(() => vi.fn());
+vi.mock("../../services/costHistory.service", () => ({ tellCostHistory: toldJob, tellMasterJobCostHistory: told }));
 // The day each job was first billed (arrived after billing): none billed unless a test says so.
 vi.mock("../../repositories/invoice.repository", () => ({ invoiceRepository: { firstBilledOn: vi.fn(async () => new Map()) } }));
 const costs = vi.hoisted(() => ({ listByShipmentId: vi.fn() }));
@@ -75,7 +76,7 @@ const SUPPLIER = "3f2b8c1a-0d4e-4c55-9a7b-1e2d3c4b5a69";
 const SHIP_A = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c01";
 const SHIP_B = "7b0e4d53-08a5-4e5e-9a0b-0e2f6a1f1c02";
 const LINE = "9a1c6f8e-2b7d-4c1e-8f3a-5d6b7c8e9f01";
-const TX = { tx: true };
+const TX = { tx: true, execute: vi.fn(async () => undefined) };
 
 const manager = { userID: "u-boss", companyID: COMPANY, role: "manager" };
 const clerk = { userID: "u-clerk", companyID: COMPANY, role: "user" };
@@ -226,7 +227,7 @@ beforeEach(() => {
   repo.approvalUndone.mockResolvedValue(false);
   repo.earlierNumbers.mockResolvedValue(new Map());
   repo.approvedWithDocument.mockResolvedValue(null);
-  repo.takeLinesOff.mockResolvedValue({ masterLines: [], kept: [{ table: "invoice_cost", lineId: LINE, ownerId: SHIP_A, category: "ocean_freight", description: "", realQty: null, realAmount: "1000.00", realCurrency: "EUR" }] });
+  repo.takeLinesOff.mockResolvedValue({ jobLines: [], masterLines: [], kept: [{ table: "invoice_cost", lineId: LINE, ownerId: SHIP_A, category: "ocean_freight", description: "", realQty: null, realAmount: "1000.00", realCurrency: "EUR" }] });
   repo.decide.mockImplementation(async (_company: string, current: Header, values: Record<string, unknown>, _event: unknown, work?: (tx: unknown) => Promise<void>) => {
     if (work) await work(TX);
     return { ...current, ...values, version: current.version + 1 };
@@ -392,7 +393,7 @@ describe("refuse", () => {
 
   it("tells the history of each master job whose line it took off: back to its estimate, or gone (Council Outlay 17, S4)", async () => {
     const line = { category: "ocean_freight", description: "", vendor: "Maersk", estQty: null, estAmount: "900.00", estCurrency: "EUR", realQty: null, realAmount: "1000.00", realCurrency: "EUR", invoiceNumber: "F-1", splitMethod: "wm", inSplit: true, excludedShipmentIds: ["s1"] };
-    repo.takeLinesOff.mockResolvedValue({ kept: [], masterLines: [{ ...line, masterJobId: "mj-1" }, { ...line, masterJobId: "mj-2", estAmount: null }] });
+    repo.takeLinesOff.mockResolvedValue({ kept: [], jobLines: [], masterLines: [{ ...line, masterJobId: "mj-1" }, { ...line, masterJobId: "mj-2", estAmount: null }] });
     await service.refuse(manager, INV, 3, "Wrong rate");
     expect(told.mock.calls).toEqual([
       [COMPANY, "mj-1", [{ what: "line", before: expect.stringMatching(/estimate 900\.00 EUR · real 1000\.00 EUR · Maersk · invoice F-1/), after: expect.stringMatching(/estimate 900\.00 EUR · Maersk · split/) }]],
@@ -403,6 +404,31 @@ describe("refuse", () => {
     repo.decide.mockResolvedValueOnce(null);
     await expect(service.refuse(manager, INV, 3, "Wrong rate")).rejects.toMatchObject({ code: "aborted" });
     expect(told).not.toHaveBeenCalled();
+  });
+
+  it("tells the History of each job whose lines it took off: back to the estimate, or gone, once for the job", async () => {
+    const line = { shipmentId: SHIP_A, category: "ocean_freight", description: "", vendor: "MSC", estQty: null, estAmount: "900.00", estCurrency: "EUR", realQty: null, realAmount: "1000.00", realCurrency: "EUR", invoiceNumber: "FV-1" };
+    const typed = { ...line, category: "thc", estAmount: null, realAmount: "20.00" };
+    repo.takeLinesOff.mockResolvedValue({
+      kept: [],
+      masterLines: [],
+      jobLines: [
+        { before: line, after: { ...line, realAmount: null, invoiceNumber: "" } },
+        { before: typed, after: null },
+        { before: { ...typed, shipmentId: SHIP_B }, after: null },
+      ],
+    });
+    toldJob.mockClear();
+    await service.refuse(manager, INV, 3, "Wrong rate");
+    const gone = { what: "buying", before: expect.stringMatching(/real 20\.00 EUR · MSC · invoice FV-1$/), after: "" };
+    expect(toldJob.mock.calls).toEqual([
+      [COMPANY, SHIP_A, [{ what: "buying", before: expect.stringMatching(/estimate 900\.00 EUR · real 1000\.00 EUR · MSC · invoice FV-1$/), after: expect.stringMatching(/estimate 900\.00 EUR · MSC$/) }, gone]],
+      [COMPANY, SHIP_B, [gone]],
+    ]);
+    toldJob.mockClear();
+    repo.decide.mockResolvedValueOnce(null);
+    await expect(service.refuse(manager, INV, 3, "Wrong rate")).rejects.toMatchObject({ code: "aborted" });
+    expect(toldJob).not.toHaveBeenCalled();
   });
 
   it("refuses an approved invoice too, but not a paid or a refused one", async () => {
@@ -789,7 +815,7 @@ describe("forMe (the bell, D10)", () => {
 });
 
 describe("beforeLineChange", () => {
-  const actor = { userID: "u-clerk", companyID: COMPANY };
+  const actor = { userID: "u-clerk", companyID: COMPANY, email: "u-clerk@test.cz" };
   const line = (over: Record<string, unknown> = {}) => costLine(over) as unknown as Parameters<typeof service.beforeLineChange>[1];
 
   it("does nothing for a line on no supplier invoice", async () => {
@@ -812,7 +838,7 @@ describe("beforeLineChange", () => {
     for (const change of ["delete", { invoiceNumber: "FV-2" }, { invoiceNumber: "" }] as const) {
       await expect(service.beforeLineChange(actor, line(), change, { checkOnly: true })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/only cost line of supplier invoice FV-1/) });
     }
-    expect(repo.otherLines).toHaveBeenCalledWith(COMPANY, INV, LINE);
+    expect(repo.otherLines).toHaveBeenCalledWith(COMPANY, INV, LINE, undefined);
     // The same number written another way stays on it; its amount may still change, for a new approval.
     await service.beforeLineChange(actor, line(), { invoiceNumber: "fv-1" }, { checkOnly: true });
     await service.beforeLineChange(actor, line(), { realAmount: "900.00" });
@@ -860,7 +886,7 @@ describe("beforeLineChange", () => {
     await service.beforeLineChange(actor, line(), { realAmount: "9000.00" }, { checkOnly: true });
     expect(repo.touchBooked).not.toHaveBeenCalled();
     await service.beforeLineChange(actor, line(), { realAmount: "9000.00" });
-    expect(repo.touchBooked).toHaveBeenCalledWith(COMPANY, INV);
+    expect(repo.touchBooked).toHaveBeenCalledWith(COMPANY, INV, undefined);
     expect(repo.decide).not.toHaveBeenCalled();
     // Approved between the read and that: sent back as an approved one is.
     repo.touchBooked.mockResolvedValue(false);
@@ -892,7 +918,7 @@ describe("beforeLineChange", () => {
   it("sends an approved invoice back to be approved before a change of what it bills", async () => {
     repo.byId.mockResolvedValue(header({ status: "approved", decidedByUserId: "u-boss" }));
     await service.beforeLineChange(actor, line(), { realAmount: "1100.00", realCurrency: "EUR" });
-    expect(repo.byId).toHaveBeenCalledWith(COMPANY, INV);
+    expect(repo.byId).toHaveBeenCalledWith(COMPANY, INV, undefined);
     expect(lastDecision().values).toEqual({ status: "booked", decidedByUserId: null, decidedBy: "", decidedAt: null, decisionReason: "", selfDecision: false });
     expect(lastDecision().event).toMatchObject({ action: "line_changed", fromStatus: "approved", toStatus: "booked", byUserId: "u-clerk", by: "u-clerk@test.cz", payload: { line: LINE, changed: ["realAmount"] } });
   });
@@ -912,11 +938,14 @@ describe("beforeLineChange", () => {
     expect(repo.decide).not.toHaveBeenCalled();
   });
 
-  it("sends it back when a line goes, and still when who changed it can't be read", async () => {
+  // Auth asked here would be asked while the write holds the company's supplier-invoice lock (services/lineEditor).
+  it("sends it back when a line goes, noted under the name it is given: it asks auth for none", async () => {
     repo.byId.mockResolvedValue(header({ status: "approved" }));
-    users.userEmailOf.mockRejectedValue(new Error("auth down"));
-    await service.beforeLineChange({ userID: "", companyID: COMPANY }, line(), "delete");
+    await service.beforeLineChange({ userID: "", companyID: COMPANY, email: "" }, line(), "delete");
     expect(lastDecision().event).toMatchObject({ byUserId: null, by: "", payload: { changed: ["deleted"] } });
+    await service.beforeLineChange(actor, line(), "delete", {}, TX as unknown as Parameters<typeof service.beforeLineChange>[4]);
+    expect(lastDecision().event).toMatchObject({ byUserId: "u-clerk", by: "u-clerk@test.cz" });
+    expect(users.userEmailOf).not.toHaveBeenCalled();
   });
 
   it("leaves an approved invoice approved when only Received is unticked or nothing it bills changes", async () => {
@@ -996,6 +1025,21 @@ describe("beforeLineChange", () => {
     expect(repo.decide).toHaveBeenCalledTimes(1);
   });
 
+  // On a second connection each of these would wait for one while the write holds its locks (and the invoice's row).
+  it("reads and writes everything in the line write's transaction when given one", async () => {
+    const tx = TX as unknown as Parameters<typeof service.beforeLineChange>[4];
+    // A master job's line has no shipment: it is what makes it look for its siblings' invoice first.
+    const master = { id: LINE, supplierInvoiceId: INV, masterJobId: "mj1", vendor: "MSC", invoiceNumber: "FV-1", realAmount: "50.00" } as Parameters<typeof service.beforeLineChange>[1];
+    repo.byId.mockResolvedValue(header({ status: "booked" }));
+    repo.approvalUndone.mockResolvedValue(true);
+    repo.otherLines.mockResolvedValue(true);
+    await service.beforeLineChange(actor, master, { invoiceNumber: "FV-2" }, {}, tx);
+    for (const read of [repo.byId, repo.approvalUndone, repo.otherLines, repo.touchBooked, repo.idOfMasterSibling, repo.idOf]) {
+      expect(read).toHaveBeenCalled();
+      for (const call of read.mock.calls as unknown[][]) expect(call.at(-1)).toBe(TX);
+    }
+  });
+
   // A master job's line names its supplier by text: once its invoice is linked, a new line of it joins it there.
   describe("a new line of a master job whose invoice is linked to a supplier", () => {
     const masterLine = { supplierInvoiceId: null, masterJobId: "mj1" } as Parameters<typeof service.beforeLineChange>[1];
@@ -1005,7 +1049,7 @@ describe("beforeLineChange", () => {
       repo.idOfMasterSibling.mockResolvedValue(INV);
       repo.byId.mockResolvedValue(header({ status: "approved", paidOn: "2026-11-10" }));
       await expect(service.beforeLineChange(actor, masterLine, values)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/marked paid already/) });
-      expect(repo.idOfMasterSibling).toHaveBeenCalledWith(COMPANY, "mj1", "MSC", "FV1", "invoice");
+      expect(repo.idOfMasterSibling).toHaveBeenCalledWith(COMPANY, "mj1", "MSC", "FV1", "invoice", undefined);
       expect(repo.idOf).not.toHaveBeenCalled();
     });
 
@@ -1031,13 +1075,13 @@ describe("beforeLineChange", () => {
 
     it("goes by its supplier text when no sibling's invoice is linked", async () => {
       await service.beforeLineChange(actor, masterLine, values);
-      expect(repo.idOf).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ vendor: "MSC", supplierCustomerId: null, ownerId: "mj1" }), "FV1", "invoice");
+      expect(repo.idOf).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ vendor: "MSC", supplierCustomerId: null, ownerId: "mj1" }), "FV1", "invoice", undefined);
     });
   });
 });
 
 describe("afterLineWrite", () => {
-  const actor = { userID: "u-clerk", companyID: COMPANY };
+  const actor = { userID: "u-clerk", companyID: COMPANY, email: "u-clerk@test.cz" };
 
   it("matches the lines again, as who wrote them, and answers the invoices it touched", async () => {
     repo.sync.mockResolvedValue({ touched: [INV, OTHER_INV], gained: [] });
@@ -1054,12 +1098,10 @@ describe("afterLineWrite", () => {
     await expect(service.afterLineWrite(actor, { shipmentIds: [SHIP_A] }, "typed")).resolves.toEqual([]);
   });
 
-  it("matches still when who wrote it can't be read, and without asking when nobody is known", async () => {
-    users.userEmailOf.mockRejectedValueOnce(new Error("auth down"));
-    await service.afterLineWrite(actor, { shipmentIds: [SHIP_A] }, "typed");
+  it("matches still when who wrote it could not be read, and when nobody is known", async () => {
+    await service.afterLineWrite({ ...actor, email: "" }, { shipmentIds: [SHIP_A] }, "typed");
     expect(repo.sync).toHaveBeenLastCalledWith(COMPANY, { shipmentIds: [SHIP_A] }, { source: "typed", userId: "u-clerk", userEmail: "" });
-    users.userEmailOf.mockClear();
-    await service.afterLineWrite({ userID: "", companyID: COMPANY }, { shipmentIds: [SHIP_A] }, "typed");
+    await service.afterLineWrite({ userID: "", companyID: COMPANY, email: "" }, { shipmentIds: [SHIP_A] }, "typed");
     expect(users.userEmailOf).not.toHaveBeenCalled();
     expect(repo.sync).toHaveBeenLastCalledWith(COMPANY, { shipmentIds: [SHIP_A] }, { source: "typed", userId: null, userEmail: "", jobDeleted: true });
   });
@@ -1121,6 +1163,16 @@ describe("payables (the page)", () => {
     expect(page.invoices[0]).toMatchObject({ amounts: [{ currency: "EUR", amount: 1000 }], payable: [{ currency: "EUR", amount: 1210, withVat: true }], totalNet: "1000.00", totalGross: "1210.00" });
     expect(page.totals.toPay).toEqual([{ currency: "EUR", amount: 1210 }]);
     expect(page.totals.overdue).toEqual([{ currency: "EUR", amount: 1210 }]);
+  });
+
+  it("marks what is overdue as an estimate while an invoice in two currencies has no total of its own", async () => {
+    repo.list.mockResolvedValue([header({ id: H(1), status: "booked", currency: "CZK", dueDate: "2026-11-10" })]);
+    repo.costLinesOf.mockResolvedValue([
+      costLine({ id: "l1", supplierInvoiceId: H(1), realAmount: "15000.00", realCurrency: "CZK" }),
+      costLine({ id: "l2", supplierInvoiceId: H(1), realAmount: "200.00", realCurrency: "EUR" }),
+    ]);
+    clients.fxRatesOn.mockResolvedValue({ rates: [{ currency: "EUR", rate: 25 }] });
+    expect((await service.payables(manager)).totals.overdue).toEqual([{ currency: "CZK", amount: 20000, estimated: true }]);
   });
 
   it("gathers older lines first, then counts and totals per currency what is to pay, overdue and expected", async () => {

@@ -31,11 +31,13 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
   });
 
   it("linking or taking off shipments reads again the Master Job card, the history and the customers to tell - not only the fill", () => {
-    const { qc, stale } = holding([...VIEWS.map((v) => sailingKey("s1", v)), sailingKey("s2", "master-job"), [...CO_LOADING_KEY, "sailings", "svc"], ["shipments", "list"]]);
+    const { qc, stale } = holding([...VIEWS.map((v) => sailingKey("s1", v)), sailingKey("s2", "master-job"), [...CO_LOADING_KEY, "sailings", "svc"], ["shipments", "list"], ["master-jobs", "list"], ["master-job-tracking", "m1"]]);
     void invalidateAfterSailingLinks(qc, "s1");
     for (const view of VIEWS) expect(stale(sailingKey("s1", view)), view).toBe(true);
     expect(stale([...CO_LOADING_KEY, "sailings", "svc"])).toBe(true);
     expect(stale(["shipments", "list"])).toBe(true);
+    expect(stale(["master-jobs", "list"])).toBe(true);
+    expect(stale(["master-job-tracking", "m1"])).toBe(true);
     // Another sailing's views are not this sailing's.
     expect(stale(sailingKey("s2", "master-job"))).toBe(false);
   });

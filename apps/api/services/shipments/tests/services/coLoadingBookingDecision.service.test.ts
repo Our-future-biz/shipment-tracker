@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const customers = vi.hoisted(() => ({ customerGet: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn() }));
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(), cargoOfShipments: vi.fn(async () => new Map()), leftBehindAmong: vi.fn() }));
 const roll = vi.hoisted(() => ({ backInBox: vi.fn() }));
 const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), getOfCompany: vi.fn(), hold: vi.fn(), accept: vi.fn(), acceptInBox: vi.fn(), refuse: vi.fn(), waitingSailings: vi.fn() }));
@@ -205,7 +205,7 @@ describe("refusing, the list and the bell", () => {
 
   it("lists a booking without its agent's name when that cannot be read", async () => {
     bookings.waitingOf.mockResolvedValue(new Map([[SAILING, [{ ...booking(), jobNumber: "", shipmentGone: false, onSailingId: null }]]]));
-    customers.customerGet.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({ customer: { companyName: "Sino" } });
+    customers._internalCustomerRefs.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({ customers: [{ id: AGENT, companyName: "Sino" }], contacts: [] });
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ id: ID, agentName: "", charges: [{ amount: 100 }], updatedAt: SHOWN, notCounted: "", shipment: null }]);
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ agentName: "Sino" }]);
   });
@@ -215,7 +215,7 @@ describe("refusing, the list and the bell", () => {
     const cargo = (adrUn: string, adrClass: string) => new Map([[OURS, { totalWeightTons: "1", totalVolumeCbm: "2", packages: "1", containers: [], cargoDimensions: [{ ...line, adrUn, adrClass }] }]]);
     const b = { ...booking({ kind: "nominated", shipmentId: OURS, dangerous: true, adrUn: "1263", adrClass: "3" }), jobNumber: "CZ7", shipmentGone: false, onSailingId: SAILING };
     bookings.waitingOf.mockResolvedValue(new Map([[SAILING, [b]]]));
-    customers.customerGet.mockResolvedValue({ customer: { companyName: "Sino" } });
+    customers._internalCustomerRefs.mockResolvedValue({ customers: [{ id: AGENT, companyName: "Sino" }], contacts: [] });
     repo.cargoOfShipments.mockResolvedValueOnce(cargo("", "") as never);
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ inBox: true, declaredGoods: "write", ownAdr: [] }]);
     bookings.waitingOf.mockResolvedValue(new Map([[SAILING, [{ ...b, onSailingId: null }]]]));

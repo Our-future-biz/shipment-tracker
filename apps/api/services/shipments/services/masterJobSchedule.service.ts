@@ -44,7 +44,7 @@ export interface NewSchedule {
   /** The values the page showed of the fields sent: another one by now refuses the save. */
   expected?: Record<string, string>;
   reason?: string;
-  /** The cargo goes with a later sailing: kept as "Rolled" on every shipment. */
+  /** The cargo goes with a later sailing: kept as "Rolled" on every shipment that is to sail (countedHouses). */
   rolled?: boolean;
 }
 
@@ -66,7 +66,8 @@ class MasterJobScheduleService {
     assertMaxChars(why, SCHEDULE_REASON_MAX, "The reason");
     if (rolled && !why) throw APIError.invalidArgument("Rolled needs a reason");
     if (rolled && masterJob.actualDeparture) throw APIError.failedPrecondition(`${masterJob.mczNumber} has an ATD already, so it can't be rolled`);
-    // The dates alone are held to the shipments they are written on; Rolled goes on all of them.
+    // The dates alone are held to the shipments they are written on. Rolled is said of the whole master job, so it is for
+    // who may change all of its shipments (D21), also one it is not kept on (cancelled, short-shipped, a Trucking job).
     if (rolled) await masterJobService.assertMayChangeEveryHouse(masterJob.id, companyId, actor);
     const occurredOn = businessDay(now);
     let told: Awaited<ReturnType<typeof countedHouses>> = [];

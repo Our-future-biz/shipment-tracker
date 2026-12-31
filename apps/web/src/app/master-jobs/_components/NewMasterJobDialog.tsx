@@ -74,7 +74,11 @@ export function NewMasterJobDialog({ open, from, onClose, onCreated }: NewMaster
           const { lines } = await copyCosts.mutateAsync({ to: masterJob.id, from: from.id });
           costs = lines.length > 0 ? ", with the estimated costs" : `. ${from.mczNumber} has no estimated costs, so none were copied`;
         } catch (err) {
-          message.warning(`${masterJob.mczNumber} was created, but it is not certain that the estimated costs were copied: ${apiErrorMessage(err)}. Check its Costs Breakdown.`);
+          message.warning(
+            answerLost(err)
+              ? `${masterJob.mczNumber} was created, but it is not known whether the estimated costs were copied: ${apiErrorMessage(err)}. Check its Costs Breakdown.`
+              : `${masterJob.mczNumber} was created, but the estimated costs could not be copied: ${apiErrorMessage(err)}`,
+          );
         }
       }
       message.success(`${masterJob.mczNumber} created${from ? ` as a copy of ${from.mczNumber}${costs}` : ""}`);

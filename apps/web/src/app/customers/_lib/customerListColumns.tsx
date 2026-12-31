@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Tooltip } from "antd";
 import type { CustomerItem } from "@/hooks/useCustomers";
 import { businessDayOf, formatDate } from "@/lib/date";
-import { csvNumber } from "@/lib/csv";
+import { csvTable, type CsvMoney } from "@/lib/csv";
 import { CustomerAccountTypeBadge } from "../_components/CustomerAccountTypeBadge";
 import { CustomerStatusDot } from "../_components/CustomerStatusDot";
 import { CustomerRoleBadges } from "../_components/CustomerRoleBadges";
@@ -13,7 +13,7 @@ import { UserNameText } from "../_components/UserNameText";
 import { matchesGridFilters } from "@/components/gridFilters";
 import { CUSTOMER_LABELS, CUSTOMER_ROLE_LABELS, CUSTOMER_ROLES, CUSTOMER_STATUSES, PAYMENT_TERMS } from "./constants";
 import { hasSupplierRole, type ListView } from "./customerListViews";
-import { marginText, moneyText, rowMargin, type CustomerListRow, type RowMoney } from "./customerListMoney";
+import { marginText, moneyAmount, moneyText, rowMargin, type CustomerListRow, type RowMoney } from "./customerListMoney";
 import { fmtMoney } from "./customerMoney";
 import { EMPTY_CELL } from "./customerTable";
 
@@ -34,6 +34,8 @@ export interface CustomerListColumn {
   sort?: { key: SortKey; firstClick: "ascend" | "descend" };
   render: (customer: CustomerListRow) => ReactNode;
   text: (customer: CustomerListRow) => string;
+  /** A money column's amount, which the CSV export writes as a number beside its currency (lib/csv). */
+  money?: (customer: CustomerListRow) => CsvMoney | null;
   options?: readonly string[];
 }
 
@@ -194,6 +196,7 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     render: (c) => (c.creditLimit > 0 ? money(c.creditLimit, c.currency) : EMPTY_CELL),
     // Filters match the text as shown ("12,500 EUR"), so what the user reads is what they can type.
     text: (c) => (c.creditLimit > 0 ? fmtMoney(c.creditLimit, c.currency) : ""),
+    money: (c) => (c.creditLimit > 0 ? { amount: c.creditLimit, currency: c.currency } : null),
   },
   // Revenue, Profit and Margin are rolled up from the company's shipments' Costs at ČNB rates, in its own currency,
   // the same figures as on its page (customerListMoney): cancelled shipments left out, sorted per currency.
@@ -205,6 +208,7 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     sort: { key: "revenue", firstClick: "descend" },
     render: (c) => costsFigure(c.money, (m) => money(m.revenue, m.currency)),
     text: (c) => moneyText(c.money, "revenue"),
+    money: (c) => moneyAmount(c.money, "revenue"),
   },
   {
     key: "totalProfit",
@@ -213,6 +217,7 @@ export const CUSTOMER_LIST_COLUMNS: CustomerListColumn[] = [
     align: "right",
     render: (c) => costsFigure(c.money, (m) => money(m.profit, m.currency)),
     text: (c) => moneyText(c.money, "profit"),
+    money: (c) => moneyAmount(c.money, "profit"),
   },
   {
     key: "margin",
@@ -327,12 +332,9 @@ export const matchesCustomerFilters = (customer: CustomerListRow, filters: reado
 
 /**
  * A CSV file of these customers in the columns shown, in their order: the headings, then a line per
- * customer with the text the filters match. The name column is headed as the view calls it.
+ * customer with the text the filters match, an amount as a number beside its currency. The name column is headed as the view calls it.
  */
 export function customerCsvRows(customers: readonly CustomerListRow[], keys: readonly string[], nameTitle: string): string[][] {
   const columns = keys.flatMap((key) => CUSTOMER_COLUMN_MAP.get(key) ?? []);
-  return [
-    columns.map((c) => (c.key === NAME_COLUMN_KEY ? nameTitle : c.title)),
-    ...customers.map((customer) => columns.map((c) => (c.align === "right" ? csvNumber(c.text(customer)) : c.text(customer)))),
-  ];
+  return csvTable(customers, columns.map((c) => (c.key === NAME_COLUMN_KEY ? { ...c, title: nameTitle } : c)));
 }

@@ -1,5 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { csvNumber, csvText, downloadCsv } from "./csv";
+import { csvNumber, csvTable, csvText, downloadCsv } from "./csv";
+
+describe("csvTable", () => {
+  interface Row { name: string; cost: number | null; pcs: string }
+  const cols = [
+    { title: "Name", text: (r: Row) => r.name },
+    { title: "Cost", align: "right", text: (r: Row) => (r.cost === null ? "—" : `${r.cost.toLocaleString("en-US")} CZK`), money: (r: Row) => (r.cost === null ? null : { amount: r.cost, currency: "CZK" }) },
+    { title: "Weight", align: "right", text: (r: Row) => r.pcs },
+  ];
+
+  it("writes an amount as a number a spreadsheet can add up, its currency in the next column", () => {
+    expect(csvTable([{ name: "8471.30", cost: 12500, pcs: "1.5" }, { name: "B", cost: -1200.456, pcs: "" }], cols)).toEqual([
+      ["Name", "Cost", "Currency (Cost)", "Weight"],
+      ["8471.30", "12500,00", "CZK", "1,5"],
+      ["B", "-1200,46", "CZK", ""],
+    ]);
+  });
+
+  it("writes the text of a money column in a row with no amount", () => {
+    expect(csvTable([{ name: "A", cost: null, pcs: "1" }], cols)[1]).toEqual(["A", "—", "", "1"]);
+  });
+});
 
 describe("csvText", () => {
   it("quotes every cell and doubles its quotes", () => {

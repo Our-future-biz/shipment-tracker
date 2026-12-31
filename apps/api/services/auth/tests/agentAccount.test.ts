@@ -5,7 +5,7 @@ vi.mock("encore.dev/config", () => ({ secret: () => () => "test-secret" }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => null }));
 vi.mock("../services/announcement.service", () => ({ announcementService: { waiveEarlier: vi.fn() } }));
-const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn() }));
+const customers = vi.hoisted(() => ({ _internalCompaniesWithRole: vi.fn() }));
 vi.mock("~encore/clients", () => ({ customers }));
 const users = vi.hoisted(() => ({
   getByIdInCompany: vi.fn(),
@@ -24,6 +24,7 @@ import { AGENT_COMPANY_NEEDED, AGENT_COMPANY_UNKNOWN, AGENT_ROLE_FIXED, authServ
 
 const CO = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a02";
 const OTHER_CO = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a03";
+const WAITING = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a04";
 const manager = { userID: "m1", role: "manager" };
 const admin = { userID: "a1", role: "admin" };
 const wanted = { email: "agent@agency.example", password: "a-long-test-value", displayName: "Agent", role: "agent", agentCustomerId: CO };
@@ -36,7 +37,10 @@ beforeEach(() => {
   users.softDeleteInCompany.mockResolvedValue(true);
   users.create.mockImplementation(async (row: object) => ({ id: "new", departmentId: null, branchId: null, reportsToUserId: null, ...row }));
   users.updateInCompany.mockImplementation(async (id: string, companyId: string, patch: object) => ({ ...agentRow, id, companyId, ...patch }));
-  customers._internalCustomerRefs.mockImplementation(async ({ customerIds }: { customerIds: string[] }) => ({ customers: customerIds.filter((id) => id === CO).map((id) => ({ id })), contacts: [] }));
+  // The handling agents of the Customer Database: CO approved, WAITING not yet. OTHER_CO is none.
+  customers._internalCompaniesWithRole.mockImplementation(async ({ ids }: { ids: string[] }) => ({
+    companies: [{ id: CO, approvalStatus: "" }, { id: WAITING, approvalStatus: "pending" }].filter((c) => ids.includes(c.id)),
+  }));
 });
 
 describe("a handling agent's account", () => {
@@ -50,17 +54,18 @@ describe("a handling agent's account", () => {
     await expect(authService.agentCompanyOf("c2", "ag1")).resolves.toBeNull();
   });
 
-  it("is made by a manager as by an admin, tied to a company of the Customer Database of the company it is made in", async () => {
+  it("is made by a manager as by an admin, tied to a handling agent of the Customer Database of the company it is made in", async () => {
     for (const actor of [manager, admin]) {
       await expect(authService.createUser("c1", actor, wanted)).resolves.toMatchObject({ role: "agent", agentCustomerId: CO });
     }
-    expect(customers._internalCustomerRefs).toHaveBeenCalledWith({ customerIds: [CO] }, { authData: { userID: "", companyID: "c1", role: "user" } });
+    expect(customers._internalCompaniesWithRole).toHaveBeenCalledWith({ role: "handling_agent", ids: [CO] }, { authData: { userID: "", companyID: "c1", role: "user" } });
   });
 
-  it("is refused without its company, or with one that is not in the Customer Database", async () => {
+  it("is refused without its company, or with one that is no approved handling agent in the Customer Database", async () => {
     await expect(authService.createUser("c1", admin, { ...wanted, agentCustomerId: undefined })).rejects.toThrow(AGENT_COMPANY_NEEDED);
     await expect(authService.createUser("c1", admin, { ...wanted, agentCustomerId: "abc" })).rejects.toThrow(AGENT_COMPANY_UNKNOWN);
     await expect(authService.createUser("c1", admin, { ...wanted, agentCustomerId: OTHER_CO })).rejects.toThrow(AGENT_COMPANY_UNKNOWN);
+    await expect(authService.createUser("c1", admin, { ...wanted, agentCustomerId: WAITING })).rejects.toThrow(AGENT_COMPANY_UNKNOWN);
     expect(users.create).not.toHaveBeenCalled();
   });
 
@@ -79,6 +84,15 @@ describe("a handling agent's account", () => {
     await expect(authService.updateUser("ag1", "c1", manager, { displayName: "New name" })).resolves.toMatchObject({ displayName: "New name", agentCustomerId: CO });
     await expect(authService.updateUser("ag1", "c1", manager, { agentCustomerId: null })).rejects.toThrow(AGENT_COMPANY_NEEDED);
     await expect(authService.deactivateUser("ag1", "c1", manager)).resolves.toBeUndefined();
+  });
+
+  it("moves only to an approved handling agent, and is still edited when its own company has lost the role", async () => {
+    users.getByIdInCompany.mockResolvedValue({ ...agentRow, agentCustomerId: OTHER_CO });
+    await expect(authService.updateUser("ag1", "c1", admin, { agentCustomerId: WAITING })).rejects.toThrow(AGENT_COMPANY_UNKNOWN);
+    expect(users.updateInCompany).not.toHaveBeenCalled();
+    await expect(authService.updateUser("ag1", "c1", admin, { displayName: "New name", agentCustomerId: OTHER_CO })).resolves.toMatchObject({ displayName: "New name" });
+    expect(users.updateInCompany.mock.calls.at(-1)?.[2]).not.toHaveProperty("agentCustomerId");
+    await expect(authService.updateUser("ag1", "c1", admin, { agentCustomerId: CO })).resolves.toMatchObject({ agentCustomerId: CO });
   });
 
   it("never becomes a colleague's account, nor a colleague's one an agent's", async () => {

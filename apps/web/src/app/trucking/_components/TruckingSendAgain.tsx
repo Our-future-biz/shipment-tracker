@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadFailed } from "@/components/LoadFailed";
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useTruckingUnsent } from "@/hooks/useSendAgain";
@@ -16,7 +17,14 @@ interface TruckingSendAgainProps {
 // and "Send again", which sends them once more (logged in the history).
 export const TruckingSendAgain = ({ consignmentId, tripId, manager }: TruckingSendAgainProps) => {
   const toast = useToast();
-  const { updates, sendAgain } = useTruckingUnsent({ consignmentId, tripId }, manager);
+  const { updates, readFailed, readError, readAgain, sendAgain } = useTruckingUnsent({ consignmentId, tripId }, manager);
+  // Not read is not "everything was sent".
+  if (manager && readFailed)
+    return (
+      <div className="mb-3">
+        <LoadFailed what="the updates that were not sent" error={apiErrorMessage(readError)} onRetry={() => void readAgain()} />
+      </div>
+    );
   if (!manager || !updates.length) return null;
   const what = [...new Set(updates.map((u) => (tripId ? `${u.consignmentRef}: ${u.what}` : u.what)))].join(", ");
   const lastError = updates.at(-1)?.lastError ?? "";

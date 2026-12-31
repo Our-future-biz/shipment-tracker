@@ -18,6 +18,9 @@ type Reader = typeof db | Tx;
 /** What a customs invoice keeps from the moment it has its number: the currency and the rate its total was issued at. */
 export type CustomsInvoiceRate = { currency: string; fxDate: string; roePct: string };
 
+/** No currency picked, and none kept. */
+const NO_CURRENCY = { currency: "", currencyKeptAtIssue: false };
+
 // Every query also matches the shipment, so a line id from one shipment can't touch another's.
 const lineOf = (id: string, companyId: string, shipmentId: string) =>
   and(
@@ -139,7 +142,8 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
 
   /**
    * The shipment's number; `check` sees the one it has now ("" for none), under the row's lock, and throws to refuse
-   * the change. `rate` is kept with the number unless a rate is kept already; without a number none is.
+   * the change. `rate` is kept with the number unless a rate is kept already; without a number none is, nor its currency
+   * unless somebody picked it.
    */
   async upsertInvoice(
     shipmentId: string,
@@ -150,8 +154,9 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
   ): Promise<CustomsInvoiceRecord> {
     return this.write(shipmentId, companyId, (now) => {
       check(now?.issuedInvoiceNumber ?? "");
-      if (!issuedInvoiceNumber) return { issuedInvoiceNumber, fxDate: null, roePct: null };
-      return !rate || now?.fxDate ? { issuedInvoiceNumber } : { issuedInvoiceNumber, ...rate, currency: now?.currency || rate.currency };
+      if (!issuedInvoiceNumber) return { issuedInvoiceNumber, fxDate: null, roePct: null, ...(now?.currencyKeptAtIssue ? NO_CURRENCY : {}) };
+      if (!rate || now?.fxDate) return { issuedInvoiceNumber };
+      return { issuedInvoiceNumber, ...rate, ...(now?.currency ? { currency: now.currency } : { currencyKeptAtIssue: true }) };
     });
   }
 
@@ -159,7 +164,7 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
   async setCurrency(shipmentId: string, companyId: string, currency: string, check: (now: string) => void): Promise<CustomsInvoiceRecord> {
     return this.write(shipmentId, companyId, (now) => {
       check(now?.currency ?? "");
-      return { currency };
+      return { currency, currencyKeptAtIssue: false };
     });
   }
 
@@ -170,7 +175,7 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
   private async write(
     shipmentId: string,
     companyId: string,
-    change: (now: CustomsInvoiceRecord | null) => Partial<Pick<CustomsInvoiceRecord, "issuedInvoiceNumber" | "currency" | "fxDate" | "roePct">>,
+    change: (now: CustomsInvoiceRecord | null) => Partial<Pick<CustomsInvoiceRecord, "issuedInvoiceNumber" | "currency" | "currencyKeptAtIssue" | "fxDate" | "roePct">>,
   ): Promise<CustomsInvoiceRecord> {
     const mine = and(eq(customsInvoiceTable.companyId, companyId), eq(customsInvoiceTable.shipmentId, shipmentId));
     return db.transaction(async (tx) => {
@@ -180,7 +185,7 @@ class CustomsInvoiceRepository extends TenantRepository<typeof customsInvoiceTab
         .onConflictDoNothing({ target: [customsInvoiceTable.companyId, customsInvoiceTable.shipmentId] });
       const [now] = await tx.select().from(customsInvoiceTable).where(mine).for("update");
       const values = change(now && !now.deletedAt ? now : null);
-      const anew = now?.deletedAt ? { issuedInvoiceNumber: "", currency: "", fxDate: null, roePct: null } : {};
+      const anew = now?.deletedAt ? { issuedInvoiceNumber: "", ...NO_CURRENCY, fxDate: null, roePct: null } : {};
       const [row] = await tx
         .update(customsInvoiceTable)
         .set({ ...anew, ...values, updatedAt: new Date(), deletedAt: null })

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { LoadFailed } from "@/components/LoadFailed";
 import { apiErrorMessage } from "@/lib/api";
 import { useToast } from "@/lib/toast";
 import { useShipmentsUnsent } from "@/hooks/useSendAgain";
@@ -16,7 +17,14 @@ interface ShipmentSendAgainProps {
 // so they still hold the old value, and "Send again", which gives them the shipment's value of now.
 export const ShipmentSendAgain = ({ shipmentId, manager }: ShipmentSendAgainProps) => {
   const toast = useToast();
-  const { unsent, sendAgain } = useShipmentsUnsent(shipmentId, manager);
+  const { unsent, readFailed, readError, readAgain, sendAgain } = useShipmentsUnsent(shipmentId, manager);
+  // Not read is not "everything was sent".
+  if (manager && readFailed)
+    return (
+      <div className="mb-3">
+        <LoadFailed what="the changes that were not sent" error={apiErrorMessage(readError)} onRetry={() => void readAgain()} />
+      </div>
+    );
   if (!manager || !unsent.length) return null;
 
   const handleSendAgain = (id: string) =>

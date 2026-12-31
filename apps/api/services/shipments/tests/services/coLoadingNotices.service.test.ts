@@ -7,7 +7,7 @@ const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ customers: customerLog }));
-vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
+vi.mock("../../lib/userName", () => ({ userNamesOf: async (ids: (string | null)[]) => new Map(ids.flatMap((id) => (id && id !== "u-gone" ? [[id, "Jana Nová"]] : []))) }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: logRepo }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: notices }));
@@ -157,6 +157,13 @@ describe("recording that a sailing's customers were told", () => {
     expect((await service.list(SAILING, COMPANY)).rolled[0]).toMatchObject({ movedTo: "WEEK 1", told: null });
     await service.record(SAILING, { kind: "rolled", shipmentIds: [B], channel: "email" }, USER);
     expect(notices.createForShipments).toHaveBeenCalledWith(COMPANY, [expect.objectContaining({ subject: "Rolled from MSC Anna 445W to WEEK 1" })], new Map([[B, "n-1"]]));
+  });
+
+  it("shows who told each customer, and nobody where that account is not found", async () => {
+    for (const [toldById, toldByName] of [["u-1", "Jana Nová"], ["u-gone", ""], [null, ""]] as const) {
+      notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "sailed" ? [{ id: "n-1", shipmentId: A, createdAt: new Date("2026-11-23T09:00:00Z"), toldById, channel: "email" }] : []));
+      expect((await service.list(SAILING, COMPANY)).sailed.find((r) => r.shipmentId === A)?.told).toMatchObject({ byName: toldByName });
+    }
   });
 
   it("is not found for another company's sailing", async () => {

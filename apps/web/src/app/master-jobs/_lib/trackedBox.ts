@@ -1,5 +1,6 @@
 import type { interfaces } from "@/lib/api/client";
 import { businessDayOf, formatDate } from "@/lib/date";
+import { freeTimeNow } from "@/lib/freeTime";
 
 // The words of a master job's Tracking tab (Council Outlay 17, B1-B3). Pure.
 
@@ -49,4 +50,13 @@ export const replacedDays = (boxes: readonly Box[], kind: string, day: string): 
     if (!m || !day) return [];
     const words = [m.day && m.day !== day ? formatDate(m.day) : "", ...m.differs.filter((d) => d.day && d.day !== day).map((d) => `${d.jobNumber}: ${formatDate(d.day)}`)].filter(Boolean);
     return words.length > 0 ? [`${b.containerNumber}: ${words.join(", ")}`] : [];
+  });
+
+/** What one free time for these containers writes over, a container a line: those that have another one, or a shipment with another. */
+export const replacedFreeTimes = (boxes: readonly Box[], free: interfaces.MasterJobBoxFreeTime): string[] =>
+  boxes.flatMap(({ containerNumber, freeTime: now, freeTimeDiffers }) => {
+    const none = now.freeTimeDays === null && !now.lastFreeDayStated;
+    const same = now.freeTimeDays === free.freeTimeDays && now.lastFreeDayStated === free.lastFreeDayStated && (now.freeTimeDays === null || now.freeTimeFrom === free.freeTimeFrom);
+    const words = [none || same ? "" : freeTimeNow(now), freeTimeDiffers.length > 0 ? `another on ${freeTimeDiffers.join(", ")}` : ""].filter(Boolean);
+    return words.length > 0 ? [`${containerNumber}: ${words.join(", ")}`] : [];
   });

@@ -255,7 +255,9 @@ function QuoteProfitFacts({ shipment }: ShipmentProps) {
   const leftOut = jobTotals.kind === "ready" ? jobTotals.leftOut : null;
 
   let profit: React.ReactNode = EMPTY_CELL;
-  if (ref && (quote.isLoading || jobTotals.kind === "wait" || ratesLoading)) profit = <span className="text-slate-500">…</span>;
+  // Without the job's costs its profit reads 0, which is no figure to compare the quote's with.
+  if (ref && jobTotals.kind === "no-costs") profit = <span className="text-slate-500 truncate" title="The job's costs could not be loaded">The job&apos;s costs could not be loaded</span>;
+  else if (ref && (quote.isLoading || jobTotals.kind === "wait" || ratesLoading)) profit = <span className="text-slate-500">…</span>;
   else if (ref && ratesError) profit = <span className="text-slate-500 truncate" title="The job's exchange rates could not be loaded">The job&apos;s exchange rates could not be loaded</span>;
   else if (ref && leftOut) profit = <span className="text-slate-500 truncate" title={leftOutText(leftOut)}>No ČNB rate for {leftOut.currencies.join(", ")}</span>;
   else if (ref && !quoteData) profit = <span className="text-slate-500 truncate" title="The quote could not be read">The quote could not be read</span>;

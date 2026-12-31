@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { differsWords, recordable, replacedDays, vgmWords, warehouseWarnings, warehouseWords } from "./trackedBox";
+import { differsWords, recordable, replacedDays, replacedFreeTimes, vgmWords, warehouseWarnings, warehouseWords } from "./trackedBox";
 
 const w = (over: Partial<interfaces.MasterJobWarehouseBox> = {}): interfaces.MasterJobWarehouseBox => ({
   id: "w1", number: "MSKU1234565", kind: "import", status: "Arrived", gateInAt: "2026-12-20T08:00:00Z", gateOutAt: null, houses: 4, housesDone: 3, vgmSentAt: null, vgmDiffers: false, sealOnPapers: "", sealArrived: "", ...over,
@@ -34,6 +34,14 @@ describe("what a save writes over", () => {
     expect(replacedDays(boxes, "discharged", "2026-12-12")).toEqual(["A: 10.12.2026", "C: CZLCL2: 11.12.2026"]);
     expect(replacedDays(boxes, "discharged", "")).toEqual([]);
     expect(differsWords(boxes[2]!.milestones[0]!)).toBe("CZLCL2: 11.12.2026, CZLCL3: none");
+  });
+
+  it("is each other container's own free time, also a day the carrier stated", () => {
+    const free = (freeTimeDays: number | null, lastFreeDayStated = "", freeTimeFrom = "discharge") => ({ freeTimeDays, freeTimeFrom, lastFreeDayStated });
+    const at = (containerNumber: string, freeTime: ReturnType<typeof free>, freeTimeDiffers: string[] = []) => ({ containerNumber, freeTime, freeTimeDiffers }) as unknown as interfaces.MasterJobTrackedBox;
+    const boxes = [at("A", free(null, "", "gate_out")), at("B", free(null, "2026-12-20")), at("C", free(7)), at("D", free(10)), at("E", free(10, "", "gate_out")), at("F", free(10), ["CZLCL2"])];
+    expect(replacedFreeTimes(boxes, free(10))).toEqual(["B: carrier's date 20.12.2026", "C: 7 d from discharge", "E: 10 d from leaving the terminal", "F: another on CZLCL2"]);
+    expect(replacedFreeTimes([boxes[1]!], free(null, "2026-12-20", "gate_out"))).toEqual([]);
   });
 
   it("goes to no container without a shipment", () => {

@@ -5,7 +5,7 @@ import { assertMaxChars } from "../../../lib/textLength";
 import { LOGGED_NOTICE_KINDS, NOTICE_KINDS, TICK_NOTICES, noticeTaskOf, communicationLogText, datesInMessageOf, datesToTell, isNoticeChannel, isNoticeDay, isNoticeKind, noteTypeOf, toldWhen, type NoticeChannel, type NoticeDates, type NoticeKind } from "../lib/customerNotice";
 import { isSailingNoticeKind, sameThingSince } from "../lib/coLoadingNotices";
 import { stageHasLeft } from "../lib/coLoadingSailing";
-import { userNameOf } from "../lib/userName";
+import { userNamesOf } from "../lib/userName";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository } from "../repositories/coLoadingSailing.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
@@ -105,7 +105,7 @@ class CustomerNoticeService {
     if (!written) throw APIError.notFound("Shipment not found");
     if ("row" in written) return written.row;
     const { told } = written;
-    const by = told.toldById ? await userNameOf(told.toldById).catch(() => "") : "";
+    const by = (await userNamesOf([told.toldById])).get(told.toldById ?? "");
     throw APIError.aborted(
       `${by || "Somebody"} already told the customer this (${NOTICE_KINDS[notice.kind]}) on ${toldWhen(told.createdAt)}. Nothing was recorded now: record it again if you told them once more.`,
     ).withDetails({ alreadyTold: { id: told.id } });

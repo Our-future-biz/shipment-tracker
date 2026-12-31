@@ -132,9 +132,6 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
       async findByCategory(shipmentId: string, companyId: string, category: string) {
         return rows.find((r) => r.shipmentId === shipmentId && r.companyId === companyId && r.category === category) ?? null;
       },
-      async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
-        return rows.filter((r) => !r.deletedAt && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
-      },
       async hasQuoteRows(companyId: string, shipmentId: string) {
         return rows.some((r) => r.shipmentId === shipmentId && r.companyId === companyId && r.sourceQuoteNumber !== "");
       },
@@ -143,7 +140,8 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
         const row = rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && !r.deletedAt);
         return row ? { ...row } : null;
       },
-      async softDeleteLine(id: string, companyId: string, shipmentId: string) {
+      async softDeleteLineAfter(id: string, companyId: string, shipmentId: string, _asRead: unknown, before: (tx: unknown) => Promise<void>) {
+        await before(TX);
         const row = rows.find((r) => r.id === id && r.companyId === companyId && r.shipmentId === shipmentId && !r.deletedAt);
         if (row) row.deletedAt = new Date();
         return !!row;
@@ -204,6 +202,8 @@ import * as costRepo from "../../repositories/invoiceCost.repository";
 import { invoicingService } from "../../services/invoicing.service";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
+import { truckingLinesRepository } from "../../repositories/truckingLines.repository";
+import { assertShipmentExists } from "../../../../lib/shipmentRefs";
 
 const rows = (costRepo as unknown as { rows: { shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; vendor: string; invoiceNumber: string; realCostAt?: Date | null }[] }).rows;
 
@@ -238,6 +238,33 @@ describe("guards against counting a Trucking cost twice", () => {
 });
 
 describe("upsertCost", () => {
+  // Under the shipment's locks another connection or another service would be waited for with them held.
+  it("reads all it needs under the locks in their transaction, asking no other service", async () => {
+    await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "customs", estAmount: "40.00" });
+    const { invoiceCostRepository } = costRepo;
+    const reads = [vi.spyOn(invoiceCostRepository, "findByCategory"), vi.spyOn(invoiceCostRepository, "hasQuoteRows")];
+    const kept = vi.spyOn(truckingLinesRepository, "hasBuyingOfCategories");
+    await invoicingService.upsertCost(SHIP_A, COMPANY, "customs", { realAmount: "50.00", invoiceNumber: "F-1" }, "u1");
+    for (const read of reads) {
+      expect(read).toHaveBeenCalled();
+      for (const call of read.mock.calls as unknown[][]) expect(call.at(-1)).toBe(TX);
+    }
+    expect(kept.mock.calls.map((call) => call[3])).toEqual([undefined, TX]);
+    // Trucking's cost landing between the look and the locks: refused naming the job read before them.
+    kept.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const asked = vi.mocked(assertShipmentExists);
+    vi.spyOn(truckingLinesRepository, "withShipmentLock").mockImplementationOnce(async (_c, _s, work) => {
+      asked.mockClear();
+      return work(TX as never);
+    });
+    await expect(invoicingService.upsertCost(SHIP_A, COMPANY, "customs", { realAmount: "60.00" }, "u1")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("Job CZ00000001 has its customs cost from Trucking"),
+    });
+    expect(asked).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it("posts a real cost onto the estimate of its code: one row, counted once", async () => {
     await invoicingService.addBuyingCost(SHIP_A, COMPANY, { category: "road_freight", estAmount: "900.00", estCurrency: "EUR" });
     await invoicingService.upsertCost(SHIP_A, COMPANY, "road_freight", { realAmount: "950.00", realCurrency: "EUR", invoiceNumber: "F-1" });

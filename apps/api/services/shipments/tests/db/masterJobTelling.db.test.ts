@@ -142,6 +142,16 @@ describe("a new schedule", () => {
     expect((await toTell(mj.id, companyId)).map((c) => c.rolled)).toEqual([false, true]);
   });
 
+  it("is no Rolled for one who may not change every shipment, also with a date every department may change", async () => {
+    const others = { personInCharge: "adam@test.cz" };
+    const { mj, a, b, me } = await setUp({ a: others, b: others });
+    const user = { ...me, role: "user" };
+    await expect(masterJobScheduleService.save(mj.id, user, { fields: { etaWarehouse: "2027-02-03" }, reason: "No space", rolled: true }, NOW)).rejects.toMatchObject({ code: "permission_denied" });
+    for (const s of [a, b]) expect((await eventsOf(s.id)).map(([kind]) => kind)).not.toContain("rolled");
+    // The date by itself is theirs to save.
+    expect(await masterJobScheduleService.save(mj.id, user, { fields: { etaWarehouse: "2027-02-03" }, reason: "No space" }, NOW)).toEqual({ changed: true, rolled: 0 });
+  });
+
   it("is refused without a reason, once it left, changed meanwhile, empty, or for another company; saved again it marks nothing", async () => {
     const { companyId, mj, a, me } = await setUp();
     await expect(masterJobScheduleService.save(mj.id, me, { fields, rolled: true }, NOW)).rejects.toMatchObject({ code: "invalid_argument" });

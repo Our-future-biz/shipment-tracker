@@ -91,7 +91,7 @@ export function historyLimit(asked: number | undefined): number {
   return Math.min(HISTORY_PAGE_MAX, Math.max(1, Math.floor(asked)));
 }
 
-/** How a user is named who is no longer found: auth's look-up leaves out removed users, and auth has no read that keeps them. */
+/** How a user is named who can't be found at all: one deactivated since is still found, and named (auth.userLookup withDeactivated). */
 export const FORMER_USER = "former user";
 
 type HistoryRowRead = { id: string; userId: string; field: string; oldValue: string | null; newValue: string | null; changedAt: Date };
@@ -109,7 +109,7 @@ export const absenceCoverSaves = (rows: readonly HistoryRowRead[]): ReadonlySet<
 
 /**
  * A row read, as the page shows it, with who by name and e-mail. `who`: the users the look-up found,
- * by id; one it did not find has left ("former user"). Null when the look-up failed: then nobody is named.
+ * by id; one it did not find is a "former user". Null when the look-up failed: then nobody is named.
  * A row of a save of the Holiday Cover's job (`coverSaves`, absenceCoverSaves) is named as that job.
  */
 export function historyEntry(row: HistoryRowRead, who: ReadonlyMap<string, { name: string; email: string }> | null, coverSaves: ReadonlySet<string> = new Set()): ShipmentHistoryEntry {

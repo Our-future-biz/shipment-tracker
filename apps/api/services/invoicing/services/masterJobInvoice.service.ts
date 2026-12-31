@@ -7,12 +7,13 @@ import { linesForInvoice, placeForInvoice } from "../lib/masterJobInvoice";
 import { carriedOff, chargedOnByDefault, lineTotalCents, type SplitHouse } from "../lib/masterJobSplit";
 import { bookedWhere, lineAmount, sameInvoiceLines } from "../lib/supplierInvoices";
 import { invoiceCostRepository } from "../repositories/invoiceCost.repository";
-import { masterJobCostRepository } from "../repositories/masterJobCost.repository";
+import { masterJobCostRepository, type Reader } from "../repositories/masterJobCost.repository";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
 import type { MasterJobCostRecord, NewMasterJobCostRecord } from "../schemas/masterJobCost.schema";
 import { sameCostCodes } from "../utils/truckingLines.utils";
 import { assertSupplierCompany, bookedAlready, companyIdOf, readDetails, unlinkOnVendorChange } from "./invoicing.service";
-import { assertLineTotals, assertNotKeptByTruckingFor, changesOf, excludedAmong, masterJobIdOf, splitHousesOf, splitOf } from "./masterJobCost.service";
+import { lineEditorOf } from "./lineEditor";
+import { assertLineTotals, assertMayStopCharging, assertNotKeptByTruckingFor, changesOf, excludedAmong, masterJobIdOf, splitHousesOf, splitOf } from "./masterJobCost.service";
 import { masterJobLineText } from "../lib/costHistory";
 import { tellMasterJobCostHistory } from "./costHistory.service";
 import { supplierInvoiceService } from "./supplierInvoice.service";
@@ -76,24 +77,17 @@ async function partsOf(companyId: string, masterJobId: string, line: MasterJobCo
     const own = kept.filter((c) => c.shipmentId === shipmentId);
     return own.length ? (own.reduce((cents, c) => cents + carriedOff(line, c), 0) / 100).toFixed(2) : null;
   };
-  const codes = sameCostCodes(line.category);
-  return Promise.all(
-    houses.map(async ({ shipmentId }) => {
-      const billed = split.billed.includes(shipmentId);
-      const amount = billed ? keptBy(shipmentId) : (split.shares.find((s) => s.shipmentId === shipmentId && s.lineId === line.id)?.real ?? null);
-      const rows = amount === null ? [] : (await Promise.all(codes.map((code) => invoiceCostRepository.realCostsOfCategory(shipmentId, companyId, code)))).flat();
-      return {
-        shipmentId,
-        amount,
-        billed,
-        byTrucking: split.elsewhere.some((e) => e.shipmentId === shipmentId && e.by === "trucking"),
-        // A master job's share is no cost of its own: this line's goes with the split, another line's is another cost.
-        own: rows
-          .filter((r) => !r.sourceMasterJobRef)
-          .map((r) => ({ realAmount: lineAmount(r.realAmount, r.realQty).toFixed(2), realCurrency: r.realCurrency, invoiceNumber: r.invoiceNumber })),
-      };
-    }),
-  );
+  const parts = houses.map(({ shipmentId }) => {
+    const billed = split.billed.includes(shipmentId);
+    const amount = billed ? keptBy(shipmentId) : (split.shares.find((s) => s.shipmentId === shipmentId && s.lineId === line.id)?.real ?? null);
+    return { shipmentId, amount, billed, byTrucking: split.elsewhere.some((e) => e.lineId === line.id && e.shipmentId === shipmentId && e.by === "trucking") };
+  });
+  const carrying = parts.filter((p) => p.amount !== null).map((p) => p.shipmentId);
+  const own = await invoiceCostRepository.ownRealCostsOf(companyId, carrying, sameCostCodes(line.category));
+  return parts.map((p) => ({
+    ...p,
+    own: own.filter((r) => r.shipmentId === p.shipmentId).map((r) => ({ realAmount: lineAmount(r.realAmount, r.realQty).toFixed(2), realCurrency: r.realCurrency, invoiceNumber: r.invoiceNumber })),
+  }));
 }
 
 class MasterJobInvoiceService {
@@ -101,10 +95,10 @@ class MasterJobInvoiceService {
    * Posts the invoice onto the master job's own cost line of the charge, or only answers what it comes to (`dryRun`).
    * The line is chosen under the master job's and the invoice number's locks (lib/masterJobInvoice), so a second post of
    * the same invoice sees the first. The amount is the whole amount: never times the quantity the line was estimated by.
+   * `role`: of the person who posts it (assertMayStopCharging).
    */
-  async post(companyId: string, masterJobId: string, input: MasterJobInvoiceInput, actorUserId = ""): Promise<MasterJobInvoiceResult> {
+  async post(companyId: string, masterJobId: string, input: MasterJobInvoiceInput, actorUserId = "", role?: string): Promise<MasterJobInvoiceResult> {
     masterJobId = masterJobIdOf(masterJobId);
-    const actor = { companyID: companyId, userID: actorUserId };
     const code = toChargeCode(input.category);
     if (!code) throw APIError.invalidArgument("Pick the cost category");
     const invoiceNumber = input.invoiceNumber.trim();
@@ -129,8 +123,8 @@ class MasterJobInvoiceService {
     const fresh = () => ({ ...valuesOnto(null), category: code, chargeOn: chargedOnByDefault(code) });
 
     // The same supplier's invoice of the number booked already: on this master job under the charge, or anywhere else.
-    const booked = async () => {
-      const found = sameInvoiceLines(await supplierInvoiceRepository.linesOfNumber(companyId, invoiceNumber), { supplierCustomerId, vendor, creditNote: false }).filter(
+    const booked = async (reader?: Reader) => {
+      const found = sameInvoiceLines(await supplierInvoiceRepository.linesOfNumber(companyId, invoiceNumber, reader), { supplierCustomerId, vendor, creditNote: false }).filter(
         // A number typed ahead of its amount is the line the invoice goes onto.
         (l) => !(l.masterJobId === masterJobId && l.realAmount === null),
       );
@@ -156,9 +150,10 @@ class MasterJobInvoiceService {
       };
     }
 
+    const editor = await lineEditorOf(companyId, actorUserId);
     let onto: MasterJobCostRecord | null = null;
-    const written = await masterJobCostRepository.postInvoice(companyId, masterJobId, invoiceNumber, async (lines) => {
-      const { here, elsewhere } = await booked();
+    const written = await masterJobCostRepository.postInvoice(companyId, masterJobId, invoiceNumber, async (lines, tx) => {
+      const { here, elsewhere } = await booked(tx);
       if ((here.length || elsewhere.length) && !input.allowRepeat) {
         throw bookedAlready("Invoice", invoiceNumber, elsewhere.length ? bookedWhere(elsewhere, houses.map((h) => h.shipmentId)) : "this master job under the same charge");
       }
@@ -168,17 +163,18 @@ class MasterJobInvoiceService {
       onto = place.line;
       const write = onto ? { ...valuesOnto(onto), ...unlinkOnVendorChange(onto, values) } : fresh();
       // As a line added or split another way by hand (masterJobCostService): Trucking's own cost would count beside it.
-      if (!onto || onto.splitMethod !== values.splitMethod) await assertNotKeptByTruckingFor(companyId, houses, { ...(onto ?? {}), ...write } as MasterJobCostRecord);
+      if (!onto || onto.splitMethod !== values.splitMethod) await assertNotKeptByTruckingFor(companyId, houses, { ...(onto ?? {}), ...write } as MasterJobCostRecord, tx);
       return {
         line: onto,
         values: write,
         // Not onto a paid invoice; an approved one is approved again: the one its supplier has of the number, and the one the line is on or comes to.
         before: async (tx) => {
           if (supplierCustomerId) {
-            await supplierInvoiceService.beforeLineChange(actor, { supplierInvoiceId: null, shipmentId: "" }, { invoiceNumber, vendor, supplierCustomerId }, {}, tx);
+            await supplierInvoiceService.beforeLineChange(editor, { supplierInvoiceId: null, shipmentId: "" }, { invoiceNumber, vendor, supplierCustomerId }, {}, tx);
           }
           const line = onto ?? { supplierInvoiceId: null, masterJobId };
-          await supplierInvoiceService.beforeLineChange(actor, line as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], write, {}, tx);
+          await supplierInvoiceService.beforeLineChange(editor, line as unknown as Parameters<typeof supplierInvoiceService.beforeLineChange>[1], write, {}, tx);
+          if (onto) await assertMayStopCharging(tx, { companyId, masterJobId, id: onto.id, role }, write, houses);
         },
       };
     });
@@ -188,10 +184,10 @@ class MasterJobInvoiceService {
     const before = onto ? masterJobLineText(onto, names) : "";
     await tellMasterJobCostHistory(companyId, masterJobId, [{ what: "line", before, after: masterJobLineText(written, names) }]);
 
-    await supplierInvoiceService.afterLineWrite(actor, { masterJobIds: [masterJobId] }, "reading");
+    await supplierInvoiceService.afterLineWrite(editor, { masterJobIds: [masterJobId] }, "reading");
     const row = await masterJobCostRepository.get(written.id, companyId, masterJobId);
     const supplierInvoiceId = row?.supplierInvoiceId
-      ? await supplierInvoiceService.keepReadOfMasterLine(actor, row.supplierInvoiceId, supplierCustomerId ? { id: supplierCustomerId, name: vendor } : null, readDetails(input))
+      ? await supplierInvoiceService.keepReadOfMasterLine(editor, row.supplierInvoiceId, supplierCustomerId ? { id: supplierCustomerId, name: vendor } : null, readDetails(input))
       : null;
     return {
       lines: [],

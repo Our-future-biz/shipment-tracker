@@ -105,9 +105,6 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
     async findByCategory(shipmentId: string, companyId: string, category: string) {
       return rows.find((r) => live(r, companyId) && r.shipmentId === shipmentId && r.category === category && !r.sourceTruckingRef && !r.sourceMasterJobRef && !r.postedFromLines) ?? null;
     },
-    async realCostsOfCategory(shipmentId: string, companyId: string, category: string) {
-      return rows.filter((r) => live(r, companyId) && r.shipmentId === shipmentId && r.companyId === companyId && r.category === category && r.realAmount);
-    },
     async hasQuoteRows(companyId: string, shipmentId: string) {
       return rows.some((r) => live(r, companyId) && r.shipmentId === shipmentId && r.sourceQuoteNumber !== "");
     },
@@ -126,12 +123,12 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
       companyId: string,
       invoiceNumber: string,
       written: { shipmentId: string; category: string; description: string; realAmount: string; realCurrency: string }[],
-      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: () => Promise<void>; creditNote?: boolean; before?: (tx: unknown) => Promise<void> },
+      opts: { vendor: string; fillEstimates: boolean; allowRepeat: boolean; check: (tx: unknown) => Promise<void>; creditNote?: boolean; before?: (tx: unknown) => Promise<void> },
     ) {
       // As the repository runs it: the locks, Accounts Payable's hook, the check again; a refusal there, or a repeat, rolls it all back.
       await opts.before?.(TX);
       try {
-        await opts.check();
+        await opts.check(TX);
       } catch (err) {
         ended.push("rolled back");
         throw err;
@@ -163,6 +160,8 @@ import * as costRepo from "../../repositories/invoiceCost.repository";
 import { invoicingService } from "../../services/invoicing.service";
 import { supplierInvoiceService } from "../../services/supplierInvoice.service";
 import { supplierInvoiceRepository } from "../../repositories/supplierInvoice.repository";
+import { truckingLinesRepository } from "../../repositories/truckingLines.repository";
+import { assertShipmentExists } from "../../../../lib/shipmentRefs";
 
 type StoredRow = { vendor: string; shipmentId: string; category: string; estAmount: string | null; realAmount: string | null; invoiceNumber: string; description: string; postedFromLines: boolean };
 const store = costRepo as unknown as { rows: StoredRow[]; add: (values: Record<string, unknown>) => StoredRow };
@@ -419,6 +418,28 @@ describe("the approval a post takes back (Accounts Payable)", () => {
     await post();
     expect(asked().mock.calls.map((call) => call[4])).toEqual([TX]);
     expect(ended).toEqual(["committed"]);
+  });
+
+  // Under the shipments' locks another connection or another service would be waited for with them held.
+  it("checks again under the locks in their transaction, asking no other service", async () => {
+    const kept = vi.spyOn(truckingLinesRepository, "hasBuyingOfCategories");
+    const numbered = vi.mocked(supplierInvoiceRepository.linesOfNumber);
+    numbered.mockClear();
+    await post();
+    expect(kept.mock.calls.map((call) => call[3])).toEqual([undefined, TX]);
+    expect(numbered.mock.calls.map((call) => call[2])).toEqual([undefined, TX]);
+    // Trucking's cost landing between the look and the locks: refused naming the job read before them.
+    rows.length = 0;
+    ended.length = 0;
+    const looked = vi.mocked(assertShipmentExists);
+    kept.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      looked.mockClear();
+      return true;
+    });
+    await expect(post()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("Job CZ00000001 has its ocean freight cost from Trucking") });
+    expect(looked).not.toHaveBeenCalled();
+    expect(ended).toEqual(["rolled back"]);
+    kept.mockRestore();
   });
 
   it("goes with a post refused under the locks: a repeat that landed meanwhile, or the invoice booked elsewhere meanwhile", async () => {

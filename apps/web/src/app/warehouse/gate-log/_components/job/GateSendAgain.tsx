@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadFailed } from "@/components/LoadFailed";
 import { useToast } from "@/lib/toast";
 import { useGateUnsent } from "@/hooks/useSendAgain";
 import { errorMessage } from "../../_lib/gate";
@@ -14,7 +15,14 @@ interface GateSendAgainProps {
 // updates (dates, plate) and the events for Trucking — and "Send again" (logged).
 export const GateSendAgain = ({ movementId, manager }: GateSendAgainProps) => {
   const toast = useToast();
-  const { unsent, sendAgain } = useGateUnsent(movementId, manager);
+  const { unsent, readFailed, readError, readAgain, sendAgain } = useGateUnsent(movementId, manager);
+  // Not read is not "everything was sent".
+  if (manager && readFailed)
+    return (
+      <div className="mb-3">
+        <LoadFailed what="what was not sent" error={errorMessage(readError, "Failed to load")} onRetry={() => void readAgain()} />
+      </div>
+    );
   if (!manager || !unsent) return null;
   const what = [...unsent.shipmentUpdates, ...unsent.gateEvents.map((e) => `${e} for Trucking`)].join(", ");
 

@@ -413,8 +413,11 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
   const carriersInLine = (l: Line) => carriersOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // Only a shipment still in a W/M line's split is missing a share by having no W/M.
   const noWm = counted.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId) && countedOf(l).some((c) => c.shipmentId === h.shipmentId)));
-  // A cost of a container no shipment is in: nobody can carry it.
-  const emptyContainers = splitLines.filter((l) => l.containerNumber && counted.length > 0 && countedOf(l).length === 0);
+  // A cost of a container no shipment is in, a cancelled one neither: the server does not process the split while a shipment still has a part of it.
+  const lostContainers = splitLines.filter((l) => l.containerNumber && houses.length > 0 && housesInContainer(l.containerNumber, houses).length === 0 && (amountFilledIn(l.estAmount) || amountFilledIn(l.realAmount)));
+  // Any other cost of a container nobody who counts is in: nobody can carry it.
+  const emptyContainers = splitLines.filter((l) => l.containerNumber && counted.length > 0 && countedOf(l).length === 0 && !lostContainers.includes(l));
+  const containerCosts = (of: Line[]) => of.map((l) => `${l.category ? chargeLabel(l.category) : "A cost"} (${l.containerNumber})`).join(", ");
   const totalWm = counted.reduce((sum, h) => sum + h.freightTon, 0);
   // Every shipment still in the line's split unlinked since (or, by W/M, left with no W/M): its cost
   // lands on nobody. A W/M line no shipment has a W/M for is the "no W/M" warning's.
@@ -879,11 +882,20 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 </span>
               </div>
             )}
+            {lostContainers.length > 0 && (
+              <div className={`${WARNING_BANNER} mx-4 mt-3`}>
+                <WarningOutlined className={WARNING_ICON} />
+                <span className={WARNING_TEXT}>
+                  <strong>{containerCosts(lostContainers)}: no shipment is in this container</strong>, so nobody can carry the cost, and the split is not processed while a
+                  shipment still has a part of it. Pick its container again if its number was changed, tick the shipments in it on MBL Details, or pick All containers.
+                </span>
+              </div>
+            )}
             {emptyContainers.length > 0 && (
               <div className={`${WARNING_BANNER} mx-4 mt-3`}>
                 <WarningOutlined className={WARNING_ICON} />
                 <span className={WARNING_TEXT}>
-                  <strong>{emptyContainers.map((l) => `${l.category ? chargeLabel(l.category) : "A cost"} (${l.containerNumber})`).join(", ")}: no shipment is in this container</strong>, so
+                  <strong>{containerCosts(emptyContainers)}: no shipment is in this container</strong>, so
                   none carries the cost. Tick the shipments in it on MBL Details, or pick All containers.
                 </span>
               </div>
