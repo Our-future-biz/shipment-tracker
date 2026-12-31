@@ -43,6 +43,7 @@ export default function PlatformCompanyUsersPage() {
         createUser={cu.createUser}
         updateUser={cu.updateUser}
         deleteUser={cu.deleteUser}
+        makePasswordLink={cu.makePasswordLink}
       />
     </div>
   );

@@ -105,15 +105,20 @@ export class UserRepository extends BaseRepository<typeof userTable> {
     return row ?? null;
   }
 
-  // A new password raises the token version: every token issued before is refused from then on.
+  // A new password, or its removal (an agent's reset), raises the token version: every token issued before is refused from then on.
   async updateInCompany(id: string, companyId: string, patch: UserPatch) {
-    const signOut = patch.passwordHash ? { tokenVersion: sql`${userTable.tokenVersion} + 1` } : {};
+    const signOut = patch.passwordHash !== undefined ? { tokenVersion: sql`${userTable.tokenVersion} + 1` } : {};
     const [row] = await this.db
       .update(userTable)
       .set({ ...patch, ...signOut, updatedAt: new Date() })
       .where(and(eq(userTable.id, id), eq(userTable.companyId, companyId), isNull(userTable.deletedAt), person))
       .returning();
     return row ?? null;
+  }
+
+  // A handling agent signed in: shown beside its account (updated_at stays: nobody changed the account).
+  async signedIn(id: string, at: Date): Promise<void> {
+    await this.db.update(userTable).set({ lastSignedInAt: at }).where(eq(userTable.id, id));
   }
 
   // A user who no longer manages (deactivated, or now a standard user) is nobody's "Reports to".

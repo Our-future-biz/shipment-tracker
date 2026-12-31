@@ -84,6 +84,11 @@ call (`expose: false`) are not held to it.
   `/co-loading/agent/sailings`, its own bookings: book, change, withdraw, and its queue on import services, below). An endpoint on that list must answer only what the
   agent's own company (`app_user.agent_customer_id`, read with `auth._internalAgentCompany`, never
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
+  Its password is its own: nobody of us types one. A manager makes a one-time link (`auth.userPasswordLink`,
+  72 hours, only the SHA-256 kept, `lib/oneTimeToken.ts`), the public `/auth/password-link` calls check that token,
+  and the agent changes the password later with `POST /auth/me/password` (on the list above). Once the server can
+  e-mail (`emailConfigured()`), its sign-in also asks for a code from its mailbox (`/auth/login/code`), and a code
+  that cannot be sent refuses the sign-in.
   Only the agent's account books (`shipments/lib/coLoadingBooking.ts`); our own people read the portal as
   an agent. A waiting booking counts in the box's meters, never among its shipments, Earnings or W/M.
   It never passes what the containers really hold, and none is made or changed once the sailing's departure day

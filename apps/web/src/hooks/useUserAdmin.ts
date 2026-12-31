@@ -11,7 +11,8 @@ export type CompanyRow = services.CompanyInfo;
 
 export interface NewUserInput {
   email: string;
-  password: string;
+  /** Needed, but for role "agent", which sets its own through a link. */
+  password?: string;
   displayName?: string;
   role?: string;
   departmentId?: string | null;
@@ -53,6 +54,7 @@ export const useCompanyUsers = () => {
     mutationFn: ({ id, input }: { id: string; input: UpdateUserInput }) => api.auth.userUpdate(id, input),
     ...afterWrite,
   });
+  const passwordLink = useMutation({ mutationFn: (id: string) => api.auth.userPasswordLink(id), ...afterWrite });
   const remove = useMutation({ mutationFn: (id: string) => api.auth.userDelete(id), ...afterWrite });
 
   return {
@@ -64,6 +66,7 @@ export const useCompanyUsers = () => {
     createUser: create.mutateAsync,
     updateUser: update.mutateAsync,
     deleteUser: remove.mutateAsync,
+    makePasswordLink: passwordLink.mutateAsync,
   };
 };
 
@@ -118,6 +121,7 @@ export const usePlatformCompanyUsers = (companyId: string) => {
       api.auth.companyUserUpdate(companyId, id, input),
     ...afterWrite,
   });
+  const passwordLink = useMutation({ mutationFn: (id: string) => api.auth.companyUserPasswordLink(companyId, id), ...afterWrite });
   const remove = useMutation({
     mutationFn: (id: string) => api.auth.companyUserDelete(companyId, id),
     ...afterWrite,
@@ -132,5 +136,6 @@ export const usePlatformCompanyUsers = (companyId: string) => {
     createUser: create.mutateAsync,
     updateUser: update.mutateAsync,
     deleteUser: remove.mutateAsync,
+    makePasswordLink: passwordLink.mutateAsync,
   };
 };

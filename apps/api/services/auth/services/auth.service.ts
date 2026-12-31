@@ -3,7 +3,11 @@ import { hash, verify } from "@node-rs/argon2";
 import { APIError } from "encore.dev/api";
 import { secret } from "encore.dev/config";
 import { customers } from "~encore/clients";
+import log from "encore.dev/log";
 import { SignJWT, jwtVerify } from "jose";
+import { appUrl } from "../../../lib/appUrl";
+import { emailConfigured, sendEmail } from "../../../lib/email";
+import { hashToken, looksLikeToken, newToken } from "../../../lib/oneTimeToken";
 import { isLocked, passwordRefusal, throttleKey, type FailureRule } from "../../../lib/loginRules";
 import { isCompanyRole, isAdminLevel } from "../../../lib/rbac";
 import { isUuid } from "../../../lib/uuid";
@@ -14,7 +18,9 @@ import { constraintOf, isUniqueViolation } from "../../../lib/db/errors";
 import { loginThrottleRepository } from "../repositories/loginThrottle.repository";
 import { userRepository, type UserPatch } from "../repositories/user.repository";
 import { companyRepository } from "../repositories/company.repository";
-import type { AdminContact, UserRef } from "../interfaces/interfaces";
+import { agentAccessRepository } from "../repositories/agentAccess.repository";
+import { agentAccess, CODE_INVALID, CODE_MINUTES, CODE_TRIES, codeMail, hashCode, LINK_HOURS, LINK_INVALID, maskedEmail, newCode, passwordLinkMail, passwordLinkUrl } from "../lib/agentAccess";
+import type { AdminContact, AgentAccess, CodeAsked, PasswordLinkInfo, PasswordLinkMade, UserRef } from "../interfaces/interfaces";
 import { departmentRepository, branchRepository, inOrgUnitTurn, type OrgUnitTurn } from "../repositories/orgUnit.repository";
 import { announcementService } from "./announcement.service";
 import { ownCompanyToLookIn, type LookupCaller } from "../lib/selfLookup";
@@ -32,6 +38,8 @@ const TOKEN_EXPIRY = "24h";
 const LOCK_MS = 15 * 60 * 1000;
 const IP_RULE: FailureRule = { max: 30, windowMs: LOCK_MS, baseLockMs: LOCK_MS, maxLockMs: 24 * 60 * 60 * 1000 };
 const ACCOUNT_RULE: FailureRule = { max: 10, windowMs: LOCK_MS, baseLockMs: LOCK_MS, maxLockMs: 60 * 60 * 1000 };
+// The codes e-mailed to one agent: at most 5 in 15 minutes, so nobody with the password fills its mailbox.
+const CODE_SEND_RULE: FailureRule = { max: 6, windowMs: LOCK_MS, baseLockMs: LOCK_MS, maxLockMs: LOCK_MS };
 const LOGIN_FAILED = "Invalid email or password";
 export const TOO_MANY_LOGINS = "Too many failed sign-ins. Please wait a few minutes and try again.";
 
@@ -95,6 +103,15 @@ export interface AuthUserInfo {
   reportsToUserId: string | null;
   /** The company in the Customer Database a handling agent's account (role "agent") works for; null for everybody else. */
   agentCustomerId: string | null;
+  /** The users list only: how a handling agent's account stands; null for everybody else. */
+  access?: AgentAccess | null;
+}
+
+/** A sign-in's answer: the session, or for a handling agent the code that is asked for first. */
+export interface SignInAnswer {
+  token?: string;
+  user?: SessionUser;
+  code?: CodeAsked;
 }
 
 // A superadmin's account (password, role, deactivation) is changed only by a superadmin, never by
@@ -138,6 +155,7 @@ interface OrgPlacement {
 }
 
 export const AGENT_ROLE_FIXED = "An agent's account cannot be made another role, nor another account an agent's: create a new account instead";
+export const AGENT_SETS_PASSWORD = "A handling agent sets its own password: make a link for it instead of typing one";
 export const AGENT_COMPANY_NEEDED = "Choose the agent's company in the Customer Database";
 export const AGENT_COMPANY_UNKNOWN = "The agent's company is not an approved handling agent in the Customer Database: give it the Handling agent role first";
 
@@ -157,7 +175,7 @@ class AuthService {
    * locked bucket refuses even the right password. Every attempt - unknown e-mail included - counts
    * in both and costs the same argon2 work; a successful one is given back.
    */
-  async login(email: string, password: string, client: LoginClient = { ip: "", ipTrusted: false }): Promise<{ token: string; user: SessionUser }> {
+  async login(email: string, password: string, client: LoginClient = { ip: "", ipTrusted: false }): Promise<SignInAnswer> {
     const now = new Date();
     const address = email.toLowerCase().trim();
     const accountKey = `acct:${address}`;
@@ -183,11 +201,54 @@ class AuthService {
     }
     if (!(await verify(found.passwordHash, password).catch(() => false))) throw APIError.unauthenticated(LOGIN_FAILED);
     await Promise.all([loginThrottleRepository.clearFailures(accountKey), ...buckets.filter(([key]) => key !== accountKey).map(([key]) => loginThrottleRepository.giveBack(key))]);
-    const token = await this.#createToken(found.id, found.companyId, found.role, found.tokenVersion);
-    return {
-      token,
-      user: await this.#session(found),
-    };
+    // A handling agent is asked for a code from its mailbox too, once the server can e-mail (Council Outlay 18, S5).
+    if (found.role === AGENT_ROLE && emailConfigured()) return { code: await this.#askCode(found, now) };
+    return this.#signedIn(found);
+  }
+
+  async #signedIn(u: UserFields & { tokenVersion: number }): Promise<{ token: string; user: SessionUser }> {
+    if (u.role === AGENT_ROLE) await userRepository.signedIn(u.id, new Date());
+    return { token: await this.#createToken(u.id, u.companyId, u.role, u.tokenVersion), user: await this.#session(u) };
+  }
+
+  /** Counts one attempt under `key`; refused while it is locked, or once this one passes the limit. */
+  async #count(key: string, rule: FailureRule, now: Date): Promise<void> {
+    const [counter] = await loginThrottleRepository.byKeys([key]);
+    if ((counter && isLocked(counter, now)) || isLocked(await loginThrottleRepository.fail(key, now, rule), now)) throw APIError.resourceExhausted(TOO_MANY_LOGINS);
+  }
+
+  async #askCode(u: { id: string; email: string; tokenVersion: number }, now: Date): Promise<CodeAsked> {
+    await this.#count(`codemail:${u.id}`, CODE_SEND_RULE, now);
+    const { token, hash: tokenHash } = newToken();
+    const code = newCode();
+    await agentAccessRepository.putCode({ userId: u.id, tokenHash, codeHash: hashCode(token, code), tokenVersion: u.tokenVersion, expiresAt: new Date(now.getTime() + CODE_MINUTES * 60_000) });
+    const { sent } = await sendEmail(codeMail(u.email, code));
+    if (!sent) {
+      await agentAccessRepository.dropCode(tokenHash);
+      throw APIError.unavailable("The sign-in code could not be e-mailed. Try again in a few minutes.");
+    }
+    return { token, sentTo: maskedEmail(u.email) };
+  }
+
+  /**
+   * The code e-mailed after the right password. At most 5 tries a code and 10 wrong ones in 15 minutes an account;
+   * a wrong, old or used one is the same refusal.
+   */
+  async loginWithCode(token: string, code: string): Promise<{ token: string; user: SessionUser }> {
+    const refused = () => APIError.unauthenticated(CODE_INVALID);
+    if (!looksLikeToken(token)) throw refused();
+    const now = new Date();
+    const tokenHash = hashToken(token);
+    const asked = await agentAccessRepository.tryCode(tokenHash, CODE_TRIES, now);
+    if (!asked) throw refused();
+    const key = `code:${asked.userId}`;
+    await this.#count(key, ACCOUNT_RULE, now);
+    if (asked.codeHash !== hashCode(token, code.replace(/\s/g, ""))) throw refused();
+    if (!(await agentAccessRepository.dropCode(tokenHash))) throw refused();
+    const found = await userRepository.getById(asked.userId);
+    if (!found || found.role !== AGENT_ROLE || found.tokenVersion !== asked.tokenVersion) throw refused();
+    await loginThrottleRepository.clearFailures(key);
+    return this.#signedIn(found);
   }
 
   // Creates a user inside the given company. companyId always comes from the caller's
@@ -195,20 +256,99 @@ class AuthService {
   //
   // Authorization: only admins may assign a role other than "user" and "agent" — a manager cannot
   // mint admins or other managers (privilege escalation).
+  //
+  // A handling agent's account is made without a password: the answer holds the link its owner sets one through
+  // (Council Outlay 18, S1).
   async createUser(
     companyId: string,
-    actor: { role: string },
-    input: { email: string; password: string; displayName?: string; role?: string; agentCustomerId?: string | null } & OrgPlacement,
-  ): Promise<AuthUserInfo> {
+    actor: { userID: string; role: string },
+    input: { email: string; password?: string; displayName?: string; role?: string; agentCustomerId?: string | null } & OrgPlacement,
+  ): Promise<{ user: AuthUserInfo; passwordLink: PasswordLinkMade | null }> {
     const { email, role } = await this.#checkNewUser(actor, input);
     assertAgentPlacement(role, input);
     const agentCustomerId = await this.#agentCompany(companyId, role, input.agentCustomerId);
-    const passwordHash = await hash(input.password);
+    if (role === AGENT_ROLE) {
+      const { token, link } = this.#newLink(actor.userID);
+      const agent = await agentAccessRepository.createWithLink({ companyId, email, passwordHash: "", displayName: input.displayName ?? "", role, agentCustomerId }, link);
+      await announcementService.waiveEarlier(companyId, agent.id, null);
+      return { user: this.#toInfo(agent), passwordLink: await this.#linkMade(agent, token, link.expiresAt) };
+    }
+    const passwordHash = await hash(input.password!);
     const created = await this.#withPlacement(companyId, input, undefined, (placement, users) =>
       users.create({ ...placement, companyId, email, passwordHash, displayName: input.displayName ?? "", role, agentCustomerId } as never),
     );
     await announcementService.waiveEarlier(companyId, created.id, null);
-    return this.#toInfo(created);
+    return { user: this.#toInfo(created), passwordLink: null };
+  }
+
+  #newLink(createdBy: string): { token: string; link: { tokenHash: string; expiresAt: Date; createdBy: string } } {
+    const { token, hash: tokenHash } = newToken();
+    return { token, link: { tokenHash, expiresAt: new Date(Date.now() + LINK_HOURS * 3_600_000), createdBy } };
+  }
+
+  /** The link for whoever made it to copy, e-mailed to the agent as well once the server can e-mail. */
+  async #linkMade(agent: { email: string; companyId: string }, token: string, expiresAt: Date): Promise<PasswordLinkMade> {
+    const url = passwordLinkUrl(appUrl(), token);
+    const emailed = emailConfigured() && (await sendEmail(passwordLinkMail(agent.email, (await this.#companyName(agent.companyId)) ?? "", url))).sent;
+    return { url, expiresAt: expiresAt.toISOString(), emailed };
+  }
+
+  /**
+   * A new link for a handling agent's account (managers, admins): the password it had stops working and it is signed
+   * out everywhere. A link made before ends.
+   */
+  async newPasswordLink(id: string, companyId: string, actor: { userID: string }): Promise<PasswordLinkMade> {
+    const target = await userRepository.getByIdInCompany(id, companyId);
+    if (!target) throw userNotFound();
+    if (target.role !== AGENT_ROLE) throw APIError.failedPrecondition("Only a handling agent sets its password through a link");
+    const { token, link } = this.#newLink(actor.userID);
+    const agent = await agentAccessRepository.resetWithLink(target.id, companyId, link);
+    if (!agent) throw userNotFound();
+    forgetSession(agent.id);
+    log.info("an agent's password link was made", { userId: agent.id, by: actor.userID });
+    return this.#linkMade(agent, token, link.expiresAt);
+  }
+
+  async #usableLink(token: unknown, now: Date) {
+    const found = looksLikeToken(token) ? await agentAccessRepository.usableLink(hashToken(token), now) : null;
+    if (!found) throw APIError.notFound(LINK_INVALID);
+    return found;
+  }
+
+  /** Whose account a link is for; reading it does not use it up. */
+  async passwordLinkInfo(token: unknown): Promise<PasswordLinkInfo> {
+    const { user } = await this.#usableLink(token, new Date());
+    return { email: user.email, ourCompany: (await this.#companyName(user.companyId)) ?? "" };
+  }
+
+  /** The agent sets its password through its link, which then works no more. A password that breaks the rules leaves the link usable. */
+  async setPasswordByLink(token: unknown, password: string): Promise<void> {
+    const now = new Date();
+    const { link, user } = await this.#usableLink(token, now);
+    assertPassword(password, user.email);
+    if (!(await agentAccessRepository.setByLink(link, await hash(password), now))) throw APIError.notFound(LINK_INVALID);
+    // Failed sign-ins with the password before no longer hold the new one up.
+    await loginThrottleRepository.clearFailures(`acct:${user.email.toLowerCase()}`);
+    forgetSession(user.id);
+  }
+
+  /**
+   * A handling agent changes its own password with the one it has: signed out everywhere else, and the answer is the
+   * session that goes on here. Everybody else's is changed by an admin or a manager, as before.
+   */
+  async changeOwnPassword(userId: string, companyId: string, current: string, next: string): Promise<string> {
+    const found = await userRepository.getByIdInCompany(userId, companyId);
+    if (!found || found.role !== AGENT_ROLE) throw APIError.permissionDenied("Only a handling agent changes its password here");
+    const key = `own:${found.id}`;
+    await this.#count(key, ACCOUNT_RULE, new Date());
+    if (!found.passwordHash || !(await verify(found.passwordHash, current).catch(() => false))) throw APIError.invalidArgument("The current password is not right");
+    await loginThrottleRepository.clearFailures(key);
+    assertPassword(next, found.email);
+    if (next === current) throw APIError.invalidArgument("The new password is the one you have");
+    const updated = await userRepository.updateInCompany(found.id, companyId, { passwordHash: await hash(next), passwordOwnAt: new Date() });
+    if (!updated) throw userNotFound();
+    forgetSession(found.id);
+    return this.#createToken(updated.id, updated.companyId, updated.role, updated.tokenVersion);
   }
 
   // The company of an agent's account, checked in the company's Customer Database; null for any other role. An approved
@@ -230,12 +370,17 @@ class AuthService {
 
   // What a new user is checked for before anything is written (the company's placement apart):
   // the address normalised and still free, the password, and a role the actor may give.
-  async #checkNewUser(actor: { role: string }, input: { email: string; password: string; role?: string }): Promise<{ email: string; role: string }> {
+  async #checkNewUser(actor: { role: string }, input: { email: string; password?: string; role?: string }): Promise<{ email: string; role: string }> {
     const email = input.email.toLowerCase().trim();
-    if (!email || !input.password) {
-      throw APIError.invalidArgument("email and password are required");
+    if (input.role === AGENT_ROLE) {
+      if (!email) throw APIError.invalidArgument("email is required");
+      if (input.password) throw APIError.invalidArgument(AGENT_SETS_PASSWORD);
+    } else {
+      if (!email || !input.password) {
+        throw APIError.invalidArgument("email and password are required");
+      }
+      assertPassword(input.password, email);
     }
-    assertPassword(input.password, email);
     // Taken by a person, it would stop the company's service identity from being made (ensureSystemUser).
     if (email.endsWith(SYSTEM_EMAIL_DOMAIN)) throw APIError.invalidArgument("This e-mail address is reserved for the system");
     const role = input.role ?? "user";
@@ -285,6 +430,7 @@ class AuthService {
     if (patch.displayName !== undefined) changes.displayName = patch.displayName;
     if (patch.role !== undefined) changes.role = patch.role;
     if (patch.password) {
+      if (target.role === AGENT_ROLE) throw APIError.invalidArgument(AGENT_SETS_PASSWORD);
       assertPassword(patch.password, target.email);
       // A new password also signs the user out everywhere (the repository raises token_version).
       changes.passwordHash = await hash(patch.password);
@@ -373,9 +519,12 @@ class AuthService {
   }
 
   // Scoped to the caller's company — the users directory never spans companies.
-  async listUsers(companyId: string): Promise<AuthUserInfo[]> {
+  // How the agents' accounts stand is for the office, not for a warehouse hand (`actorRole`).
+  async listUsers(companyId: string, actorRole: string): Promise<AuthUserInfo[]> {
     const rows = await userRepository.listByCompany(companyId);
-    return rows.map((u) => this.#toInfo(u));
+    if (actorRole === WAREHOUSE_ROLE) return rows.map((u) => this.#toInfo(u));
+    const live = await agentAccessRepository.liveLinks(companyId, rows.filter((u) => u.role === AGENT_ROLE).map((u) => u.id), new Date());
+    return rows.map((u) => ({ ...this.#toInfo(u), access: agentAccess(u, live.get(u.id) ?? null) }));
   }
 
   /** The token's claims if its signature and expiry hold; a token from before "tv" existed is version 0. */

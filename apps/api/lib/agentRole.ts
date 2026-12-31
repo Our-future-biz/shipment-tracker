@@ -11,6 +11,8 @@ export const AGENT_ROLE = "agent";
 export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // Its own session, read again whenever the page is loaded: answers only with the caller's own user and company.
   { method: "GET", path: /^\/auth\/me\/?$/ },
+  // A new password of its own, with the one it has (auth ownPassword.controller).
+  { method: "POST", path: /^\/auth\/me\/password\/?$/ },
   // The portal's sailings, of the services that name its company (shipments coLoadingAgent.controller): figures and its own shipments and bookings, no money but what it booked itself.
   { method: "GET", path: /^\/co-loading\/agent\/sailings\/?$/ },
   { method: "GET", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/?$/i },

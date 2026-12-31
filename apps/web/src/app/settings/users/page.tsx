@@ -41,6 +41,7 @@ export default function CompanyUsersPage() {
         createUser={cu.createUser}
         updateUser={cu.updateUser}
         deleteUser={cu.deleteUser}
+        makePasswordLink={cu.makePasswordLink}
       />
     </div>
   );

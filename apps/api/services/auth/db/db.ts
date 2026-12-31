@@ -9,6 +9,7 @@ import * as announcementSchema from "../schemas/announcement.schema";
 import * as locationSchema from "../schemas/location.schema";
 import * as loginThrottleSchema from "../schemas/loginThrottle.schema";
 import * as locationPickSchema from "../schemas/locationPick.schema";
+import * as agentAccessSchema from "../schemas/agentAccess.schema";
 import * as userAbsenceSchema from "../schemas/userAbsence.schema";
 
 export const DB = new SQLDatabase("auth", {
@@ -17,4 +18,4 @@ export const DB = new SQLDatabase("auth", {
 
 const pool = servicePool(DB.connectionString);
 
-export const db = drizzle(pool, { schema: { ...companySchema, ...userSchema, ...columnTemplateSchema, ...orgUnitSchema, ...announcementSchema, ...locationSchema, ...loginThrottleSchema, ...locationPickSchema, ...userAbsenceSchema } });
+export const db = drizzle(pool, { schema: { ...companySchema, ...userSchema, ...columnTemplateSchema, ...orgUnitSchema, ...announcementSchema, ...locationSchema, ...loginThrottleSchema, ...locationPickSchema, ...userAbsenceSchema, ...agentAccessSchema } });

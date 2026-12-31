@@ -6,7 +6,7 @@ import { API_BASE } from "@/lib/api";
 import { actingCompanyId, clearActingCompany, withActingCompany } from "@/lib/actingCompany";
 import { confirmLeaveApp } from "@/lib/confirmLeave";
 import { forgetReturnPath, rememberUser } from "@/lib/auth/returnTo";
-import { signIn } from "@/lib/auth/signIn";
+import { SIGN_IN_UNREACHABLE, signIn } from "@/lib/auth/signIn";
 import { dropSessionToken, actingCompanyRefused, clearSessionEndedNote, noteSessionEnded, sessionCheckOutcome, sessionToken, startSession } from "@/lib/auth/pageSession";
 
 
@@ -28,6 +28,12 @@ export interface WorkingCompany {
   switched: boolean;
 }
 
+/** The password was right; a handling agent then gives the code e-mailed to it. */
+export interface CodeAsked {
+  token: string;
+  sentTo: string;
+}
+
 interface AuthContextValue {
   user: AuthUser | null;
   /** Known once the session is restored; null right after a sign-in (the user's own company). */
@@ -45,7 +51,13 @@ interface AuthContextValue {
   refreshUser: () => Promise<void>;
   loginError: string | null;
   isLoggingIn: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** Signs in; the answer is the code asked for first, for a handling agent once the server can e-mail, else null. */
+  login: (email: string, password: string) => Promise<CodeAsked | null>;
+  loginWithCode: (token: string, code: string) => Promise<void>;
+  /** Forgets why the last sign-in was refused. */
+  clearLoginError: () => void;
+  /** Goes on with a new token of the same user (the agent changed its password). */
+  renewSession: (token: string) => void;
   logout: () => void;
 }
 
@@ -59,7 +71,10 @@ const AuthContext = createContext<AuthContextValue>({
   refreshUser: async () => {},
   loginError: null,
   isLoggingIn: false,
-  login: async () => {},
+  login: async () => null,
+  loginWithCode: async () => {},
+  clearLoginError: () => {},
+  renewSession: () => {},
   logout: () => {},
 });
 
@@ -177,11 +192,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     }
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const enter = useCallback(async (path: string, given: Parameters<typeof signIn>[1]): Promise<CodeAsked | null> => {
     setLoginError(null);
     setIsLoggingIn(true);
     try {
-      const data = await signIn<{ token: string; user: AuthUser }>(`${API_BASE}/auth/login`, email, password);
+      const data = await signIn<{ token: string; user: AuthUser } | { code: CodeAsked }>(`${API_BASE}${path}`, given);
+      if ("code" in data && data.code) return data.code;
+      if (!("token" in data)) throw new Error(SIGN_IN_UNREACHABLE);
       // A new session starts in the user's own company, whatever was chosen in this browser before.
       // This page signs its requests with the new token from now on; other tabs are loaded again.
       clearActingCompany();
@@ -198,6 +215,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
           if (me.ok && sessionToken() === data.token) setCompany((await me.json()).company ?? null);
         })
         .catch(() => undefined);
+      return null;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Login failed";
       setLoginError(msg);
@@ -205,6 +223,13 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
     } finally {
       setIsLoggingIn(false);
     }
+  }, []);
+  const login = useCallback((email: string, password: string) => enter("/auth/login", { email, password }), [enter]);
+  const loginWithCode = useCallback(async (token: string, code: string) => void (await enter("/auth/login/code", { token, code })), [enter]);
+  const clearLoginError = useCallback(() => setLoginError(null), []);
+  const renewSession = useCallback((next: string) => {
+    startSession(next);
+    setToken(next);
   }, []);
 
   const logout = useCallback(() => {
@@ -221,7 +246,7 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, company, token, isLoading, serverUnreachable, retrySession, refreshUser, loginError, isLoggingIn, login, logout }}>
+    <AuthContext.Provider value={{ user, company, token, isLoading, serverUnreachable, retrySession, refreshUser, loginError, isLoggingIn, login, loginWithCode, clearLoginError, renewSession, logout }}>
       {children}
     </AuthContext.Provider>
   );

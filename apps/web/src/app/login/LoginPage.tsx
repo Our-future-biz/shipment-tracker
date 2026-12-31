@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { Form, Input, Button, Alert } from "antd";
 import { LockOutlined, MailOutlined } from "@ant-design/icons";
-import { useAuth } from "@/lib/auth/AuthContext";
+import { useAuth, type CodeAsked } from "@/lib/auth/AuthContext";
 import { sessionEndedNoted, unsavedWhenEnded } from "@/lib/auth/pageSession";
 import { CARD, HINT, LABEL_TEXT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 
 export const LoginPage = () => {
-  const { login, loginError, isLoggingIn } = useAuth();
+  const { login, loginWithCode, clearLoginError, loginError, isLoggingIn } = useAuth();
+  // A handling agent's second step: the code e-mailed after the right password.
+  const [asked, setAsked] = useState<CodeAsked | null>(null);
   const [form] = Form.useForm();
   // Why this page opened, when nobody signed out.
   const [sessionEnded] = useState(sessionEndedNoted);
@@ -16,11 +18,24 @@ export const LoginPage = () => {
 
   const handleSubmit = async (values: { email: string; password: string }) => {
     try {
-      await login(values.email.trim(), values.password);
+      setAsked(await login(values.email.trim(), values.password));
       // Login succeeded → AppShell, which now knows the user, leads on
     } catch {
       // error displayed via loginError
     }
+  };
+
+  const handleCode = async ({ code }: { code: string }) => {
+    if (!asked) return;
+    try {
+      await loginWithCode(asked.token, code);
+    } catch {
+      // error displayed via loginError
+    }
+  };
+  const startAgain = () => {
+    setAsked(null);
+    clearLoginError();
   };
 
   return (
@@ -55,7 +70,22 @@ export const LoginPage = () => {
           />
         )}
 
-        <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
+        {asked && (
+          <Form layout="vertical" onFinish={handleCode} requiredMark={false}>
+            <p className="mt-0 mb-4 text-[13px] text-slate-700">We sent a 6-digit code to {asked.sentTo}. It is valid for 10 minutes.</p>
+            <Form.Item name="code" label={<span className={LABEL_TEXT}>Code from the e-mail</span>} rules={[{ required: true, message: "Please enter the code" }]}>
+              <Input inputMode="numeric" autoComplete="one-time-code" maxLength={10} autoFocus size="large" />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" loading={isLoggingIn} block size="large">
+              Sign In
+            </Button>
+            <Button type="link" onClick={startAgain} disabled={isLoggingIn} block className="mt-2">
+              Back, or send a new code
+            </Button>
+          </Form>
+        )}
+
+        <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false} hidden={!!asked}>
           <Form.Item
             name="email"
             label={<span className={LABEL_TEXT}>Email</span>}

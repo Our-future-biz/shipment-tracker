@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, uuid, boolean, integer, index, uniqueIndex, check } from "drizzle-orm/pg-core";
+import { pgTable, text, uuid, boolean, integer, timestamp, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantIndex } from "../../../lib/db/defaults";
 import { companyTable } from "./company.schema";
 import { departmentTable, branchTable } from "./orgUnit.schema";
@@ -30,6 +30,10 @@ export const userTable = pgTable(
     // Carried in every token as "tv"; a token with another number is refused. Raised when the
     // password changes or the user is deactivated, which signs them out everywhere.
     tokenVersion: integer("token_version").notNull().default(0),
+    // A handling agent's account only: when its owner last set the password themselves (null: one of us typed it, or
+    // there is none yet), and when it last signed in. Nothing of the kind is kept of the company's own people.
+    passwordOwnAt: timestamp("password_own_at", { withTimezone: true }),
+    lastSignedInAt: timestamp("last_signed_in_at", { withTimezone: true }),
   },
   (table) => [
     ...defaultTableIndexes("app_user", table),

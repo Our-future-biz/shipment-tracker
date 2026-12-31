@@ -6,6 +6,38 @@ export interface ColumnTemplateItem {
   columns: string[];
 }
 
+/** How a handling agent's account stands. */
+export interface AgentAccess {
+  /** "none": it cannot sign in until the password is set through a link; "ours": one of us typed it; "own": its owner set it. */
+  password: "none" | "ours" | "own";
+  /** Until when a link that sets the password can be used; null without one. */
+  linkExpiresAt: string | null;
+  /** Null: never, or not since this is kept (31 Dec 2026). */
+  lastSignedInAt: string | null;
+}
+
+/** A link just made for a handling agent to set its own password. Shown once: only its hash is kept. */
+export interface PasswordLinkMade {
+  url: string;
+  expiresAt: string;
+  /** The app e-mailed it to the agent as well. */
+  emailed: boolean;
+}
+
+/** What the page of a password link says before anything is typed. */
+export interface PasswordLinkInfo {
+  email: string;
+  ourCompany: string;
+}
+
+/** The password was right; the code e-mailed to the agent is asked for next. */
+export interface CodeAsked {
+  /** Sent back with the code. */
+  token: string;
+  /** The mailbox, its name hidden: "w***@agency.example". */
+  sentTo: string;
+}
+
 /** Who receives system alerts (e.g. missing ČNB rates). */
 /** A live user as other services see it: the name for their logs and the current role. */
 export interface UserRef {

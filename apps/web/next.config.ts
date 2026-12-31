@@ -88,6 +88,11 @@ const nextConfig: NextConfig = {
         source: "/register/:path*",
         headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
       },
+      {
+        // A handling agent's one-time link to set its password.
+        source: "/set-password/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
     ];
   },
 };

@@ -17,6 +17,7 @@ import { BTN, CARD, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
 import { askedOf } from "../_lib/agentQueue";
 import { agentEnd, canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
+import { AgentAccountsLine } from "./AgentAccountsLine";
 import { AgentQueueCard } from "./AgentQueueCard";
 import { HandlingAgentModal } from "./HandlingAgentModal";
 import { InlandWeightModal } from "./InlandWeightModal";
@@ -186,7 +187,7 @@ export function CoLoadingServicePage() {
             {service.transitDays !== null && <p className={`${PAGE_SUBTITLE} m-0`}>Transit: {transitWords(service)}.</p>}
             {service.handlingAgentId !== null && (
               <p className={`${PAGE_SUBTITLE} m-0 [overflow-wrap:anywhere]`}>
-                Handling agent at the {agentEnd(service.direction)}: <AgentCompanyName customerId={service.handlingAgentId} />
+                Handling agent at the {agentEnd(service.direction)}: <AgentCompanyName customerId={service.handlingAgentId} /> · <AgentAccountsLine customerId={service.handlingAgentId} />
               </p>
             )}
             <HandlingAgentModal open={agentOpen} onClose={() => setAgentOpen(false)} service={service} />

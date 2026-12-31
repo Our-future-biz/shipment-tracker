@@ -6,13 +6,14 @@ import { Button, Modal, Form, Input, Select } from "antd";
 import { LoadFailed } from "@/components/LoadFailed";
 import { SearchSelect } from "@/components/SearchSelect";
 import { Table } from "@/components/Table";
-import { PlusOutlined, EditOutlined, StopOutlined } from "@ant-design/icons";
+import { PlusOutlined, EditOutlined, KeyOutlined, StopOutlined } from "@ant-design/icons";
 import type { ColumnsType } from "antd/es/table";
 import { useToast } from "@/lib/toast";
 import { apiErrorMessage } from "@/lib/api";
 import { WarningConfirm } from "@/components/finance/ReleasePaymentWarning";
 import { useHandledByCount } from "@/hooks/useShipmentManagerActions";
 import { useAbsences } from "@/hooks/useAbsences";
+import { accessWords } from "@/lib/agentAccess";
 import { AGENT_ROLE, isAgentAccount } from "@/lib/agentAccount";
 import { businessToday } from "@/lib/date";
 import { foldIncludesWords } from "@/lib/fold";
@@ -22,12 +23,14 @@ import { Badge, type Tone } from "@/components/Badge";
 import { SectionCard } from "@/components/SectionCard";
 import { EMPTY, HINT, LINK, LINK_PLAIN } from "@/styles/ui";
 import type { ManagedUser, NewUserInput, UpdateUserInput } from "@/hooks/useUserAdmin";
+import type { services } from "@/lib/api/client";
 import type { UserOrgUnits } from "@/hooks/useUserOrgUnits";
 import { userChanges } from "../_lib/userEdit";
 import { userActionRefusals } from "../_lib/userRules";
 import { awaySummary } from "../_lib/absences";
 import { AgentCompanyName, AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AwayDialog } from "./AwayDialog";
+import { PasswordLinkDialog } from "./PasswordLinkDialog";
 
 // The role marks in the app's badge tones: the administrators in indigo, managers amber, users grey.
 const ROLE_TONE: Record<string, Tone> = { superadmin: "i", admin: "i", manager: "a", user: "", warehouse: "b", agent: "g" };
@@ -82,6 +85,12 @@ function NamedOnJobs({ handles, warning, href }: { handles: ReturnType<typeof us
   );
 }
 
+/** How an agent's account stands: its password and its last sign-in. */
+function AccessLine({ access }: { access: services.AgentAccess }) {
+  const { text, warn } = accessWords(access, new Date());
+  return <div className={`text-[12px] leading-4 ${warn ? "text-amber-700" : "text-slate-500"}`}>{text}</div>;
+}
+
 export function UsersManager({
   users,
   isLoading,
@@ -97,6 +106,7 @@ export function UsersManager({
   createUser,
   updateUser,
   deleteUser,
+  makePasswordLink,
 }: {
   users: ManagedUser[];
   isLoading: boolean;
@@ -122,9 +132,11 @@ export function UsersManager({
   // The users are of another company than the signed-in user works as now: an agent's company is in that company's
   // Customer Database, which is not the one read here, so it is neither looked up nor picked.
   otherCompany?: boolean;
-  createUser: (input: NewUserInput) => Promise<unknown>;
+  createUser: (input: NewUserInput) => Promise<{ passwordLink: services.PasswordLinkMade | null }>;
   updateUser: (args: { id: string; input: UpdateUserInput }) => Promise<unknown>;
   deleteUser: (id: string) => Promise<unknown>;
+  /** A new one-time link for a handling agent to set its own password; the one it had stops working. */
+  makePasswordLink: (id: string) => Promise<services.PasswordLinkMade>;
 }) {
   const toast = useToast();
   const [addOpen, setAddOpen] = useState(false);
@@ -132,6 +144,9 @@ export function UsersManager({
   const [deactivateTarget, setDeactivateTarget] = useState<ManagedUser | null>(null);
   const [saving, setSaving] = useState(false);
   const [deactivating, setDeactivating] = useState(false);
+  const [linkTarget, setLinkTarget] = useState<ManagedUser | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [linkMade, setLinkMade] = useState<{ email: string; link: services.PasswordLinkMade } | null>(null);
   const [today] = useState(businessToday);
   // From today on: whoever is away now, and the absences to come.
   const absences = useAbsences({ since: today }, showAway);
@@ -263,7 +278,8 @@ export function UsersManager({
     const v = await addForm.validateFields();
     setSaving(true);
     try {
-      await createUser({ email: v.email, password: v.password, displayName: v.displayName ?? "", role: v.role, ...(v.role === AGENT_ROLE ? { agentCustomerId: v.agentCustomerId } : placement(v)) });
+      const { passwordLink } = await createUser({ email: v.email, displayName: v.displayName ?? "", role: v.role, ...(v.role === AGENT_ROLE ? { agentCustomerId: v.agentCustomerId } : { password: v.password, ...placement(v) }) });
+      if (passwordLink) setLinkMade({ email: v.email, link: passwordLink });
       toast.success("User created");
       addForm.resetFields();
       setAddOpen(false);
@@ -305,6 +321,20 @@ export function UsersManager({
     }
   };
 
+  const confirmLink = async () => {
+    if (!linkTarget) return;
+    setLinking(true);
+    try {
+      const link = await makePasswordLink(linkTarget.id);
+      setLinkMade({ email: linkTarget.email, link });
+      setLinkTarget(null);
+    } catch (err) {
+      toast.error(`No link was made: ${apiErrorMessage(err)}`);
+    } finally {
+      setLinking(false);
+    }
+  };
+
   // Every column of words sorts, in Czech order; a user without one stands last (first when turned round).
   const byText = (get: (u: ManagedUser) => string | null | undefined) => (a: ManagedUser, b: ManagedUser) => {
     const [x, y] = [get(a) ?? "", get(b) ?? ""];
@@ -315,6 +345,8 @@ export function UsersManager({
     {
       title: "Name",
       dataIndex: "displayName",
+      // Room for what stands under an agent's name: its company, its password and its last sign-in.
+      width: 180,
       sorter: byText((u) => u.displayName || u.email),
       defaultSortOrder: "ascend",
       render: (v: string, r: ManagedUser) => (
@@ -325,11 +357,12 @@ export function UsersManager({
               {otherCompany ? "Agent's company: switch to this company to see it" : <AgentCompanyName customerId={r.agentCustomerId} />}
             </div>
           )}
+          {r.access && <AccessLine access={r.access} />}
         </>
       ),
     },
     { title: "Email", dataIndex: "email", sorter: byText((u) => u.email), render: (v: string) => <span className="tabular-nums text-xs">{v}</span> },
-    { title: "Role", dataIndex: "role", width: 130, sorter: byText((u) => u.role), render: (v: string) => <Badge tone={ROLE_TONE[v] ?? ""}>{v}</Badge> },
+    { title: "Role", dataIndex: "role", width: 105, sorter: byText((u) => u.role), render: (v: string) => <Badge tone={ROLE_TONE[v] ?? ""}>{v}</Badge> },
     ...(orgUnits
       ? [
           {
@@ -357,7 +390,7 @@ export function UsersManager({
           {
             title: "Away",
             key: "away",
-            width: 200,
+            width: 150,
             render: (_: unknown, r: ManagedUser) => {
               // An agent is nobody's colleague: no absence of theirs is recorded.
               if (isAgentAccount(r)) return <span className={EMPTY}>—</span>;
@@ -418,6 +451,17 @@ export function UsersManager({
                 });
               }}
             />
+            {isAgentAccount(r) && (
+              <Button
+                type="text"
+                size="small"
+                icon={<KeyOutlined />}
+                disabled={!!refused.edit}
+                title={refused.edit ?? "New password link"}
+                aria-label={`New password link for ${r.email}`}
+                onClick={() => setLinkTarget(r)}
+              />
+            )}
             <Button
               type="text"
               size="small"
@@ -467,9 +511,13 @@ export function UsersManager({
           <Form.Item name="email" label="Email" rules={[{ required: true, type: "email", message: "Valid email required" }]}>
             <Input />
           </Form.Item>
-          <Form.Item name="password" label="Password" rules={[{ required: true, min: 12, message: "At least 12 characters" }]}>
-            <Input.Password />
-          </Form.Item>
+          {addRole === AGENT_ROLE ? (
+            <div className={`mb-4 ${HINT}`}>The agent sets its own password: you get a link to send it after Create.</div>
+          ) : (
+            <Form.Item name="password" label="Password" rules={[{ required: true, min: 12, message: "At least 12 characters" }]}>
+              <Input.Password />
+            </Form.Item>
+          )}
           <Form.Item name="role" label="Role">
             <Select options={roleOptionsOf(allowedRoles)} />
           </Form.Item>
@@ -492,11 +540,29 @@ export function UsersManager({
           )}
           {isAgentAccount(editTarget) ? agentCompanyField : orgUnitFields(editTarget)}
           {!isAgentAccount(editTarget) && reportsToField}
-          <Form.Item name="password" label="New password (leave blank to keep)" rules={[{ min: 12, message: "At least 12 characters" }]}>
-            <Input.Password placeholder="••••••••" />
-          </Form.Item>
+          {isAgentAccount(editTarget) ? (
+            <div className={HINT}>The agent changes its own password in the portal. If it is forgotten, make a new link with the key button in the list.</div>
+          ) : (
+            <Form.Item name="password" label="New password (leave blank to keep)" rules={[{ min: 12, message: "At least 12 characters" }]}>
+              <Input.Password placeholder="••••••••" />
+            </Form.Item>
+          )}
         </Form>
       </Modal>
+
+      <WarningConfirm
+        open={!!linkTarget}
+        onClose={() => !linking && setLinkTarget(null)}
+        onConfirm={confirmLink}
+        loading={linking}
+        title="New password link"
+        description={`Make a new link for ${linkTarget?.email}?${linkTarget?.access?.password === "none" ? " A link made before stops working." : " The password it has stops working at once and it is signed out, until it sets a new one through the link."}`}
+        confirmLabel="Make the link"
+        warnedLabel="Make the link"
+        warned={false}
+        width={420}
+      />
+      <PasswordLinkDialog made={linkMade} onClose={() => setLinkMade(null)} />
 
       <AwayDialog
         open={!!awayTarget}

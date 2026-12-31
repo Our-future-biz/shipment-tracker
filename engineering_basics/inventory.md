@@ -8,10 +8,10 @@ Everything below is read from the code by `pnpm inventory` (`apps/api/scripts/in
 |---|---|
 | Services | 15 |
 | Databases | 13 |
-| Tables | 206 |
-| Migrations | 68 |
-| Endpoints the web can call (`expose: true`) | 910 |
-| …of which public (`auth` not `true`) | 31 |
+| Tables | 208 |
+| Migrations | 69 |
+| Endpoints the web can call (`expose: true`) | 916 |
+| …of which public (`auth` not `true`) | 34 |
 | Internal endpoints (`expose: false`) | 179 |
 | Pub/Sub topics | 8 |
 | Pub/Sub subscriptions | 20 |
@@ -26,7 +26,7 @@ Every service registers a guard that runs before each endpoint the web can call.
 
 | Service | Database | Guards (middlewares) | Endpoints (exposed / internal) | Tables | Migrations |
 |---|---|---|---|---|---|
-| `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 46 / 8 | 13 | 3 |
+| `auth` | `auth` | `warehouseRoleGuard`, `badIdGuard` | 52 / 8 | 15 | 4 |
 | `automation` | `automation` | `warehouseRoleGuard` | 2 / 0 | 1 | 1 |
 | `bell` | — | `warehouseRoleGuard` | 1 / 0 | 0 | 0 |
 | `customers` | `customers` | `warehouseRoleGuard`, `badIdGuard` | 71 / 20 | 16 | 5 |
@@ -177,7 +177,7 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 |---|---|
 | `ANTHROPIC_API_KEY` | `services/extraction/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts`, `services/tariffs/lib/anthropic.ts` |
 | `ANTHROPIC_MODEL` | `services/extraction/lib/anthropic.ts`, `services/holidays/services/holidayReader.service.ts`, `services/tariffs/lib/anthropic.ts` |
-| `APP_URL` | `lib/appUrl.ts`, `services/fx/services/fxAlert.service.ts`, `services/trucking/encore.service.ts` |
+| `APP_URL` | `lib/appUrl.ts`, `services/auth/encore.service.ts`, `services/fx/services/fxAlert.service.ts`, `services/trucking/encore.service.ts` |
 | `EMAIL_FROM` | `lib/email.ts` |
 | `JWT_SECRET` | `services/auth/services/auth.service.ts` |
 | `VITEST` | `services/customers/services/customerEvents.service.ts`, `services/fx/services/fxScheduler.ts`, `services/invoicing/services/invoiceFollowups.service.ts`, `services/quotes/services/quoteEvents.service.ts`, `services/shipments/services/absenceCover.service.ts`, `services/shipments/services/masterJobRenames.service.ts`, `services/shipments/services/shipmentEvents.service.ts`, `services/shipments/services/shipmentPush.service.ts`, `services/trucking/services/truckingOutbox.service.ts`, `services/warehouse/services/customsFollow.service.ts`, `services/warehouse/services/shipmentOutbox.service.ts`, `services/warehouse/services/storageSettled.service.ts` |
@@ -190,7 +190,10 @@ Read with `process.env` in the services and `lib/` (scripts and tests not includ
 | Method | Path | Endpoint | Service |
 |---|---|---|---|
 | POST | `/auth/login` | `authLogin` | `auth` |
+| POST | `/auth/login/code` | `authLoginCode` | `auth` |
 | GET | `/auth/me` | `authMe` | `auth` |
+| POST | `/auth/password-link` | `passwordLinkRead` | `auth` |
+| POST | `/auth/password-link/use` | `passwordLinkUse` | `auth` |
 | GET | `/customers/:id/logo/image` | `logoImage` | `customers` |
 | GET | `/document-change-requests/:id/content` | `documentChangeRequestContent` | `shipments` |
 | GET | `/master-jobs/:masterJobId/documents/:documentId/content` | `masterJobDocumentContent` | `shipments` |

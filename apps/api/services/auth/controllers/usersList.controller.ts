@@ -10,7 +10,7 @@ interface UsersListResponse {
 export const usersList = api(
   { expose: true, auth: true, method: "GET", path: "/auth/users" },
   async (): Promise<UsersListResponse> => {
-    const companyId = getAuthData()!.companyID;
-    return { users: await authService.listUsers(companyId) };
+    const { companyID, role } = getAuthData()!;
+    return { users: await authService.listUsers(companyID, role) };
   },
 );

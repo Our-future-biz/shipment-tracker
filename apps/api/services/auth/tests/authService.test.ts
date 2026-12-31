@@ -52,6 +52,8 @@ const throttle = vi.hoisted(() => ({
   clearFailures: vi.fn(),
 }));
 vi.mock("../repositories/loginThrottle.repository", () => ({ loginThrottleRepository: throttle }));
+vi.mock("encore.dev/log", () => ({ default: { info: vi.fn(), warn: vi.fn() } }));
+vi.mock("../repositories/agentAccess.repository", () => ({ agentAccessRepository: {} }));
 
 import { hash } from "@node-rs/argon2";
 import { assertNotSelf, authService, TOO_MANY_LOGINS } from "../services/auth.service";
@@ -131,14 +133,14 @@ describe("signing in: the failed-login throttle", () => {
     const { token } = await authService.login("jan@example.com", "the-right-password", office);
     expect(throttle.clearFailures).toHaveBeenCalledWith("acct:jan@example.com");
     expect(throttle.giveBack).toHaveBeenCalledWith("ip:203.0.113.7");
-    expect((await authService.verifyToken(token)).tokenVersion).toBe(3);
+    expect((await authService.verifyToken(token!)).tokenVersion).toBe(3);
   });
 });
 
 describe("tokens after a password change, a deactivation or a role change", () => {
   const tokenOf = async (userId: string, tokenVersion: number) => {
     users.findByEmail.mockResolvedValue({ id: userId, companyId: "c1", email: `${userId}@example.com`, passwordHash: await hash("the-right-password"), displayName: "", role: "admin", isSystem: false, tokenVersion });
-    return (await authService.login(`${userId}@example.com`, "the-right-password")).token;
+    return (await authService.login(`${userId}@example.com`, "the-right-password")).token!;
   };
 
   it("accepts a token whose version the user still has, with the user's current role and company", async () => {
@@ -163,10 +165,10 @@ describe("tokens after a password change, a deactivation or a role change", () =
 describe("password rules", () => {
   it("refuses a password shorter than 12 characters for a new user and for a new password", async () => {
     users.findByEmail.mockResolvedValue(null);
-    await expect(authService.createUser("c1", { role: "admin" }, { email: "new@example.com", password: "short" })).rejects.toThrow("at least 12 characters");
+    await expect(authService.createUser("c1", { userID: "u1", role: "admin" }, { email: "new@example.com", password: "short" })).rejects.toThrow("at least 12 characters");
     // The service identities' domain is nobody's: taken, it would stop the company's being made.
     await expect(
-      authService.createUser("c1", { role: "admin" }, { email: "trucking-system+c1@System.Invalid", password: "a-long-enough-passphrase-1" }),
+      authService.createUser("c1", { userID: "u1", role: "admin" }, { email: "trucking-system+c1@System.Invalid", password: "a-long-enough-passphrase-1" }),
     ).rejects.toThrow("reserved for the system");
     users.getByIdInCompany.mockResolvedValue({ id: "u2", email: "u2@example.com", role: "user" });
     await expect(authService.updateUser("u2", "c1", { userID: "u1", role: "admin" }, { password: "short" })).rejects.toThrow("at least 12 characters");

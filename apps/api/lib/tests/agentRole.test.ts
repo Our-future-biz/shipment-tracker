@@ -74,6 +74,9 @@ describe("the handling agent's account", () => {
   it("reads its own session, its portal's sailings and nothing else", () => {
     expect(agentRoleRefusal("agent", "GET", "/auth/me")).toBeNull();
     expect(agentRoleRefusal("agent", "get", "/auth/me/")).toBeNull();
+    // Its own password; nobody else's, and no link for anybody.
+    expect(agentRoleRefusal("agent", "POST", "/auth/me/password")).toBeNull();
+    expect(agentRoleRefusal("agent", "POST", "/auth/users/7d9f1c2e-0000-4000-8000-000000000001/password-link")).toBe(AGENT_ROLE_REFUSAL);
     const id = "7d9f1c2e-0000-4000-8000-000000000001";
     expect(agentRoleRefusal("agent", "GET", "/co-loading/agent/sailings")).toBeNull();
     expect(agentRoleRefusal("agent", "GET", `/co-loading/agent/sailings/${id}`)).toBeNull();
@@ -119,7 +122,7 @@ describe("the handling agent's account", () => {
       expect(agentRoleRefusal("agent", method, path), `${method} ${path}`).toBe(AGENT_ROLE_REFUSAL);
     }
     expect(agentRoleRefusal("agent", undefined, undefined)).toBe(AGENT_ROLE_REFUSAL);
-    expect(AGENT_ROLE_OPEN).toHaveLength(19);
+    expect(AGENT_ROLE_OPEN).toHaveLength(20);
   });
 
   it("holds nobody else", () => {
@@ -158,6 +161,7 @@ describe("the guards every service registers", () => {
       "GET /co-loading/agent/sailings",
       "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001",
       "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/shipments",
+      "POST /auth/me/password",
       "POST /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
       "POST /co-loading/agent/boxes/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
       "POST /co-loading/agent/cargo/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
@@ -173,7 +177,7 @@ describe("the guards every service registers", () => {
       "PUT /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001",
       "PUT /co-loading/agent/cargo/7d9f1c2e-0000-4000-8000-000000000001",
     ]);
-    expect(next).toHaveBeenCalledTimes(19);
+    expect(next).toHaveBeenCalledTimes(20);
   });
 
   it("refuses the agent at every endpoint of Warehouse, which has its own guard", async () => {

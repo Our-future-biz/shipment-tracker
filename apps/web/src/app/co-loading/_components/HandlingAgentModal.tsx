@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, Checkbox } from "antd";
 import { AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AppModal } from "@/components/AppModal";
+import { useAgentAccounts } from "@/hooks/useAgentAccounts";
 import { useAgentBookingsWaiting, useAgentWork, useCoLoadingHandlingAgent, useServiceAgentQueue } from "@/hooks/useCoLoadingServices";
 import { useCustomer } from "@/hooks/useCustomers";
 import { apiErrorMessage } from "@/lib/api";
@@ -12,7 +13,9 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { waitingBookingsWords } from "../_lib/attention";
 import { agentRunsBoxes, askedOf, shipmentsWords, stillWithAgent } from "../_lib/agentQueue";
 import { agentEnd } from "../_lib/services";
+import { AgentAccountsLine } from "./AgentAccountsLine";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { ReplacedAgentAccounts } from "./ReplacedAgentAccounts";
 import { useMeanwhileForm } from "./useMeanwhileForm";
 
 interface HandlingAgentModalProps {
@@ -38,6 +41,9 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
   const still = shown === null || agent === shown ? 0 : stillWithAgent(queue, service.id);
   const [agreedFor, setAgreedFor] = useState<string | null>(null);
   const agreed = still > 0 && agreedFor === `${shown} ${agent} ${still}`;
+  // The accounts of the agent just replaced: what becomes of them is asked once the change is saved (D24).
+  const { accounts } = useAgentAccounts(open ? shown : null);
+  const [replaced, setReplaced] = useState<{ customerId: string; cargo: number } | null>(null);
   const close = () => {
     setAgreedFor(null);
     onClose();
@@ -49,11 +55,14 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
       await save.mutateAsync({ handlingAgentId: agent, expected: shown, ...(agreed ? { despiteCargo: true } : {}) });
       message.success(agent === null ? `No handling agent on "${service.name}" any more` : `Handling agent of "${service.name}" saved`);
       close();
+      if (shown !== null && accounts.length > 0) setReplaced({ customerId: shown, cargo: still });
     } catch (err) {
       message.error(apiErrorMessage(err));
       edited.refused(apiErrorMessage(err));
     }
   };
+
+  if (replaced) return <ReplacedAgentAccounts {...replaced} serviceName={service.name} onClose={() => setReplaced(null)} />;
 
   return (
     <AppModal
@@ -77,6 +86,11 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
           Agent at the {agentEnd(service.direction)}
         </label>
         <AgentCompanySelect id="co-loading-handling-agent" handlingAgents clearable value={agent ?? undefined} onChange={(customerId) => edited.set({ agent: customerId ?? null })} />
+        {agent !== null && (
+          <p className={`${HINT} m-0`}>
+            Agent portal: <AgentAccountsLine customerId={agent} />
+          </p>
+        )}
         {shown !== null && waiting > 0 && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
             {waitingBookingsWords(waiting)} before the agent is changed: only the agent who sent them can follow them.

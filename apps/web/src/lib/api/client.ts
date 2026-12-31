@@ -197,6 +197,7 @@ export namespace auth {
             this.announcementReadReceipts = this.announcementReadReceipts.bind(this)
             this.announcementUpdate = this.announcementUpdate.bind(this)
             this.authLogin = this.authLogin.bind(this)
+            this.authLoginCode = this.authLoginCode.bind(this)
             this.authMe = this.authMe.bind(this)
             this.branchCreate = this.branchCreate.bind(this)
             this.branchDelete = this.branchDelete.bind(this)
@@ -210,6 +211,7 @@ export namespace auth {
             this.companyProvision = this.companyProvision.bind(this)
             this.companyUserCreate = this.companyUserCreate.bind(this)
             this.companyUserDelete = this.companyUserDelete.bind(this)
+            this.companyUserPasswordLink = this.companyUserPasswordLink.bind(this)
             this.companyUserUpdate = this.companyUserUpdate.bind(this)
             this.companyUsersList = this.companyUsersList.bind(this)
             this.countryCreate = this.countryCreate.bind(this)
@@ -221,11 +223,15 @@ export namespace auth {
             this.departmentList = this.departmentList.bind(this)
             this.departmentUpdate = this.departmentUpdate.bind(this)
             this.locationList = this.locationList.bind(this)
+            this.ownPassword = this.ownPassword.bind(this)
+            this.passwordLinkRead = this.passwordLinkRead.bind(this)
+            this.passwordLinkUse = this.passwordLinkUse.bind(this)
             this.placePick = this.placePick.bind(this)
             this.placeSearch = this.placeSearch.bind(this)
             this.terminalSearch = this.terminalSearch.bind(this)
             this.userCreate = this.userCreate.bind(this)
             this.userDelete = this.userDelete.bind(this)
+            this.userPasswordLink = this.userPasswordLink.bind(this)
             this.userUpdate = this.userUpdate.bind(this)
             this.usersList = this.usersList.bind(this)
         }
@@ -341,7 +347,7 @@ export namespace auth {
             return await resp.json() as controllers.AnnouncementUpdateResponse
         }
 
-        public async authLogin(params: controllers.AuthLoginRequest): Promise<controllers.AuthLoginResponse> {
+        public async authLogin(params: controllers.AuthLoginRequest): Promise<services.SignInAnswer> {
             // Convert our params into the objects we need for the request
             const headers = makeRecord<string, string>({
                 "x-forwarded-for": params.forwardedFor,
@@ -355,7 +361,16 @@ export namespace auth {
 
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/auth/login`, JSON.stringify(body), {headers})
-            return await resp.json() as controllers.AuthLoginResponse
+            return await resp.json() as services.SignInAnswer
+        }
+
+        /**
+         * The second half of a handling agent's sign-in: the code e-mailed after the right password.
+         */
+        public async authLoginCode(params: controllers.AuthLoginCodeRequest): Promise<controllers.AuthLoginCodeResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/login/code`, JSON.stringify(params))
+            return await resp.json() as controllers.AuthLoginCodeResponse
         }
 
         public async authMe(params: controllers.AuthMeRequest): Promise<controllers.AuthMeResponse> {
@@ -459,6 +474,15 @@ export namespace auth {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("DELETE", `/companies/${encodeURIComponent(companyId)}/users/${encodeURIComponent(id)}`)
             return await resp.json() as controllers.CompanyUserDeleteResponse
+        }
+
+        /**
+         * A new password link for a handling agent of any company.
+         */
+        public async companyUserPasswordLink(companyId: string, id: string): Promise<services.PasswordLinkMade> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/companies/${encodeURIComponent(companyId)}/users/${encodeURIComponent(id)}/password-link`)
+            return await resp.json() as services.PasswordLinkMade
         }
 
         public async companyUserUpdate(companyId: string, id: string, params: controllers.CompanyUserUpdateRequest): Promise<controllers.CompanyUserUpdateResponse> {
@@ -572,6 +596,42 @@ export namespace auth {
         /**
          * Admins and managers add users to their OWN company; companyId comes from the token.
          */
+        /**
+         * A handling agent changes its own password; every other session of it ends, and `token` goes on here.
+         */
+        public async ownPassword(params: controllers.OwnPasswordRequest): Promise<controllers.OwnPasswordResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/me/password`, JSON.stringify(params))
+            return await resp.json() as controllers.OwnPasswordResponse
+        }
+
+        /**
+         * Public: whose account a handling agent's password link is for.
+         */
+        public async passwordLinkRead(params: controllers.PasswordLinkReadRequest): Promise<services.PasswordLinkInfo> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/password-link`, JSON.stringify(params))
+            return await resp.json() as services.PasswordLinkInfo
+        }
+
+        /**
+         * Public: sets the password through the link, once.
+         */
+        public async passwordLinkUse(params: controllers.PasswordLinkUseRequest): Promise<controllers.OkResponse> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/password-link/use`, JSON.stringify(params))
+            return await resp.json() as controllers.OkResponse
+        }
+
+        /**
+         * A new password link for a handling agent's account: the password it had stops working.
+         */
+        public async userPasswordLink(id: string): Promise<services.PasswordLinkMade> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/auth/users/${encodeURIComponent(id)}/password-link`)
+            return await resp.json() as services.PasswordLinkMade
+        }
+
         public async userCreate(params: controllers.UserCreateRequest): Promise<controllers.UserCreateResponse> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/auth/users`, JSON.stringify(params))
@@ -10532,7 +10592,12 @@ export namespace controllers {
         forwardedFor?: string
     }
 
-    export interface AuthLoginResponse {
+    export interface AuthLoginCodeRequest {
+        token: string
+        code: string
+    }
+
+    export interface AuthLoginCodeResponse {
         token: string
         user: services.SessionUser
     }
@@ -11182,7 +11247,10 @@ export namespace controllers {
 
     export interface CompanyUserCreateRequest {
         email: string
-        password: string
+        /**
+         * Needed, but for role "agent", which sets its own through the link in the answer: none is taken there.
+         */
+        password?: string
         displayName?: string
         role?: string
         departmentId?: string | null
@@ -11195,6 +11263,10 @@ export namespace controllers {
 
     export interface CompanyUserCreateResponse {
         user: services.AuthUserInfo
+        /**
+         * Role "agent" only: the link through which the agent sets its password. Shown once.
+         */
+        passwordLink: services.PasswordLinkMade | null
     }
 
     export interface CompanyUserDeleteResponse {
@@ -18657,9 +18729,30 @@ export namespace controllers {
         cost: interfaces.InvoiceCostItem
     }
 
+    export interface OwnPasswordRequest {
+        current: string
+        next: string
+    }
+
+    export interface OwnPasswordResponse {
+        token: string
+    }
+
+    export interface PasswordLinkReadRequest {
+        token: string
+    }
+
+    export interface PasswordLinkUseRequest {
+        token: string
+        password: string
+    }
+
     export interface UserCreateRequest {
         email: string
-        password: string
+        /**
+         * Needed, but for role "agent", which sets its own through the link in the answer: none is taken there.
+         */
+        password?: string
         displayName?: string
         role?: string
         departmentId?: string | null
@@ -18672,6 +18765,10 @@ export namespace controllers {
 
     export interface UserCreateResponse {
         user: services.AuthUserInfo
+        /**
+         * Role "agent" only: the link through which the agent sets its password. Shown once.
+         */
+        passwordLink: services.PasswordLinkMade | null
     }
 
     export interface UserDeleteResponse {
@@ -40972,6 +41069,65 @@ export namespace services {
          * The company in the Customer Database a handling agent's account (role "agent") works for; null for everybody else.
          */
         agentCustomerId: string | null
+        /**
+         * The users list only: how a handling agent's account stands; null for everybody else.
+         */
+        access?: AgentAccess | null
+    }
+
+    /**
+     * How a handling agent's account stands.
+     */
+    export interface AgentAccess {
+        /**
+         * "none": it cannot sign in until the password is set through a link; "ours": one of us typed it; "own": its owner set it.
+         */
+        password: "none" | "ours" | "own"
+        /**
+         * Until when a link that sets the password can be used; null without one.
+         */
+        linkExpiresAt: string | null
+        /**
+         * Null: never, or not since this is kept (31 Dec 2026).
+         */
+        lastSignedInAt: string | null
+    }
+
+    /**
+     * A link just made for a handling agent to set its own password. Shown once: only its hash is kept.
+     */
+    export interface PasswordLinkMade {
+        url: string
+        expiresAt: string
+        /**
+         * The app e-mailed it to the agent as well.
+         */
+        emailed: boolean
+    }
+
+    /**
+     * What the page of a password link says before anything is typed.
+     */
+    export interface PasswordLinkInfo {
+        email: string
+        ourCompany: string
+    }
+
+    /**
+     * The password was right; the code e-mailed to the agent is asked for next.
+     */
+    export interface CodeAsked {
+        token: string
+        sentTo: string
+    }
+
+    /**
+     * A sign-in's answer: the session, or for a handling agent the code that is asked for first.
+     */
+    export interface SignInAnswer {
+        token?: string
+        user?: SessionUser
+        code?: CodeAsked
     }
 
     export interface BranchInfo {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SIGN_IN_UNREACHABLE, signIn } from "./signIn";
 
 const answer = (status: number, body: string) => vi.stubGlobal("fetch", async () => new Response(body, { status }));
-const attempt = () => signIn("http://api.test/auth/login", "a@b.cz", "x");
+const attempt = () => signIn("http://api.test/auth/login", { email: "a@b.cz", password: "x" });
 
 describe("signing in", () => {
   afterEach(() => vi.unstubAllGlobals());
