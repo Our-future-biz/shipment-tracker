@@ -57,8 +57,9 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
   const [showDeparted, setShowDeparted] = useState(false);
   const today = businessToday();
   const { coming, departed: past } = sailingsInOrder(sailings, today);
-  // One past its departure date that nobody set to Departed is not folded away with those that left: it needs a look, so it stands first.
-  const behind = past.filter((s) => stageBehind(s, today));
+  // One past its departure date that nobody set to Departed is not folded away with those that left: it needs a look, so it
+  // stands first. So does one that left with a booking of the agent still to answer.
+  const behind = past.filter((s) => stageBehind(s, today) || !!s.agentBookings);
   const departed = past.filter((s) => !behind.includes(s));
   // With nothing to come, the ones that left are the list.
   const departedShown = showDeparted || coming.length + behind.length === 0;
@@ -129,7 +130,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
             </thead>
             <tbody>
               {shown.map((s) => {
-                const left = departed.includes(s);
+                const left = past.includes(s) && !stageBehind(s, today);
                 // How near the cut-off is, while the sailing is still to come: amber from 3 days before (Council Outlay 14, D9), red once passed.
                 const near = left ? "" : cutoffWords(s.cutoffDate, today);
                 const cutoffTone = CUTOFF_TONE[cutoffState(s.cutoffDate, today)];
@@ -153,6 +154,11 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     {onTheWater(s) && <AttentionChips flags={waterAttention(s)} />}
                     {/* A box still open past its dates, as the board says it (Council Outlay 18, H8). */}
                     {stageBehind(s, today) && <AttentionChips flags={sailingAttention(s, today).filter((f) => f.key === "stage")} />}
+                    {!!s.agentBookings && (
+                      <Link href={`${sailingHref(s)}?tab=box`} onClick={(e) => e.stopPropagation()} className={`${LINK} block w-fit text-[12px] font-semibold`}>
+                        {s.agentBookings === 1 ? "1 agent booking waits" : `${s.agentBookings} agent bookings wait`}
+                      </Link>
+                    )}
                   </td>
                   <td className={TD}>{s.voyage || "—"}</td>
                   <td className={TD}>{s.pol}</td>

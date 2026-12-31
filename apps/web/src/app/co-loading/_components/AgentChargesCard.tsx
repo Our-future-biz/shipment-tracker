@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Button, Input, Radio } from "antd";
+import { Button, Radio } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useDecideAgentCharge, useServiceAgentCharges, type AgentCostToDecide } from "@/hooks/useCoLoadingServices";
@@ -14,30 +14,36 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF } from "@/styles/ui";
 import { acceptCostWords, boxCostWords, canAdd, chargePlace } from "../_lib/agentMoney";
 import { waitsWords } from "../_lib/agentQueue";
+import { counted } from "../_lib/requestList";
 import { canManageServices } from "../_lib/services";
+import { AnswerSeveralModal, type ToAnswer } from "./AnswerSeveralModal";
 import { RefreshFailed } from "./ReadFailed";
+import { RefuseModal, type ToRefuse } from "./RefuseModal";
+import { REQUEST_LIST, RequestTick, RequestTools, useRequestList } from "./RequestTools";
 
 type How = "add" | "replace";
+const CHARGES = ["charge", "charges"] as const;
 
 // What the handling agent charges us and waits for a manager's answer, and the shipments whose agreed amounts are not on Costs Breakdown yet.
 export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; /** Only what concerns this sailing. */ sailingId?: string }) {
   const { charges, notOnJob, isError, error, refreshFailed, refetch } = useServiceAgentCharges(serviceId);
-  const { accept, refuse } = useDecideAgentCharge();
+  const { accept, acceptOne, refuseOne, refresh } = useDecideAgentCharge();
   const isManager = canManageServices(useAuth().user?.role);
   const message = useMessages();
-  const [asked, setAsked] = useState<{ charge: AgentCostToDecide; yes: boolean } | null>(null);
+  const [asked, setAsked] = useState<AgentCostToDecide | null>(null);
+  const [refusing, setRefusing] = useState<ToRefuse[] | null>(null);
+  const [several, setSeveral] = useState<(ToAnswer & { expected: string })[] | null>(null);
   const [how, setHow] = useState<How | null>(null);
-  const [reason, setReason] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
-    setReason("");
     setProblem(null);
     setHow(null);
   }, [asked]);
-  const shown = sailingId ? charges.filter((c) => c.sailing.id === sailingId) : charges;
+  const here = sailingId ? charges.filter((c) => c.sailing.id === sailingId) : charges;
+  const list = useRequestList(here, (c) => [chargePlace(c), c.shipper, c.what, c.sailing.name, c.askedByName, String(c.amount), c.currency]);
   const missing = sailingId ? [] : notOnJob;
   const today = businessToday();
-  const busy = accept.isPending || refuse.isPending;
+  const busy = accept.isPending;
 
   if (isError)
     return (
@@ -48,18 +54,19 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
         </Button>
       </p>
     );
-  if (shown.length === 0 && missing.length === 0 && !asked) return refreshFailed ? <RefreshFailed boxed what="agent's charges" onRetry={refetch} /> : null;
+  if (here.length === 0 && missing.length === 0 && !asked && !refusing && !several) return refreshFailed ? <RefreshFailed boxed what="agent's charges" onRetry={refetch} /> : null;
 
-  const stands = asked && boxCostWords(asked.charge);
+  const stands = asked && boxCostWords(asked);
+  const words = (c: AgentCostToDecide): ToAnswer => ({ id: c.id, words: [chargePlace(c), c.what, fmtMoney(c.amount, c.currency, true)].join(" · "), waits: waitsWords(businessDayOf(c.askedAt), today).text });
+  const toRefuse = (c: AgentCostToDecide): ToRefuse => ({ ...words(c), refuse: (reason) => refuseOne({ id: c.id, expected: c.updatedAt, reason }) });
+  // One for the box is answered on its own: what happens to the box cost already there may have to be said.
+  const forShipments = list.ticked.filter((c) => c.shipmentId);
   const send = async () => {
     if (!asked) return;
-    const { charge, yes } = asked;
-    if (!yes && !reason.trim()) return setProblem("Say why it is refused: the agent sees it.");
-    if (yes && stands && !how) return setProblem("Say whether it is added to the box cost or put in its place.");
+    if (stands && !how) return setProblem("Say whether it is added to the box cost or put in its place.");
     try {
-      if (yes) await accept.mutateAsync({ id: charge.id, expected: charge.updatedAt, ...(charge.shipmentId ? {} : { how: how ?? "add" }) });
-      else await refuse.mutateAsync({ id: charge.id, expected: charge.updatedAt, reason: reason.trim() });
-      message.success(yes ? "Charge accepted" : "Charge refused");
+      await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(asked.shipmentId ? {} : { how: how ?? "add" }) });
+      message.success("The charge is accepted");
       setAsked(null);
     } catch (err) {
       setProblem(apiErrorMessage(err));
@@ -67,9 +74,19 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
   };
 
   return (
-    <SectionCard title="Money with the agent" bodyClassName="p-0" extra={shown.length > 0 && <CountChip count={shown.length} />}>
+    <SectionCard title="Money with the agent" bodyClassName="p-0" extra={here.length > 0 && <CountChip count={here.length} />}>
       {refreshFailed && <RefreshFailed what="agent's charges" onRetry={refetch} />}
-      <ul className="m-0 list-none p-0">
+      {isManager && (
+        <RequestTools list={list} what="charges">
+          <Button type="primary" disabled={forShipments.length === 0} title="Charges for a box are accepted one by one." onClick={() => setSeveral(forShipments.map((c) => ({ ...words(c), expected: c.updatedAt })))}>
+            Accept {forShipments.length > 0 && forShipments.length}
+          </Button>
+          <Button disabled={list.ticked.length === 0} onClick={() => setRefusing(list.ticked.map(toRefuse))}>
+            Refuse {list.ticked.length > 0 && list.ticked.length}
+          </Button>
+        </RequestTools>
+      )}
+      <ul className={REQUEST_LIST}>
         {missing.map((m) => (
           <li key={m.shipmentId} className="border-b border-slate-100 px-4 py-2.5 text-[13px] text-amber-700" role="status">
             The amounts agreed with the agent are not on Costs Breakdown of{" "}
@@ -79,11 +96,12 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
             yet. {m.failed ? "The last try failed: enter them there by hand if this stays." : "They are on their way."}
           </li>
         ))}
-        {shown.map((c) => {
+        {list.shown.map((c) => {
           const waits = waitsWords(businessDayOf(c.askedAt), today);
           return (
             <li key={c.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
-              <span className="min-w-0 flex-1 basis-[260px] [overflow-wrap:anywhere]">
+              {isManager && <RequestTick list={list} row={c} label={`Tick the charge for ${chargePlace(c)}`} />}
+              <span className="min-w-0 flex-1 basis-[240px] [overflow-wrap:anywhere]">
                 {c.shipmentId ? (
                   <Link href={`/shipments/${c.shipmentId}`} className={`${LINK} ${REF} font-semibold`}>
                     {chargePlace(c)}
@@ -101,10 +119,10 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
               <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>
               {isManager ? (
                 <span className="flex gap-2">
-                  <Button size="small" type="primary" aria-label={`Accept the charge for ${chargePlace(c)}`} onClick={() => setAsked({ charge: c, yes: true })}>
+                  <Button size="small" type="primary" aria-label={`Accept the charge for ${chargePlace(c)}`} onClick={() => setAsked(c)}>
                     Accept
                   </Button>
-                  <Button size="small" aria-label={`Refuse the charge for ${chargePlace(c)}`} onClick={() => setAsked({ charge: c, yes: false })}>
+                  <Button size="small" aria-label={`Refuse the charge for ${chargePlace(c)}`} onClick={() => setRefusing([toRefuse(c)])}>
                     Refuse
                   </Button>
                 </span>
@@ -118,25 +136,23 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
       <AppModal
         open={asked !== null}
         onClose={busy ? () => undefined : () => setAsked(null)}
-        title={asked?.yes ? "Accept this charge?" : "Refuse this charge?"}
-        subtitle={asked ? `${chargePlace(asked.charge)} · ${fmtMoney(asked.charge.amount, asked.charge.currency, true)}` : undefined}
+        title="Accept this charge?"
+        subtitle={asked ? `${chargePlace(asked)} · ${fmtMoney(asked.amount, asked.currency, true)}` : undefined}
         footer={
           <div className="flex justify-end gap-2">
             <Button onClick={() => setAsked(null)} disabled={busy}>
               Back
             </Button>
-            <Button type="primary" danger={!asked?.yes} loading={busy} onClick={() => void send()}>
-              {asked?.yes ? "Accept" : "Refuse"}
+            <Button type="primary" loading={busy} onClick={() => void send()}>
+              Accept
             </Button>
           </div>
         }
       >
         {asked && (
           <div className="flex flex-col gap-3 text-[13px] text-slate-700">
-            <p className="m-0">{asked.charge.what}</p>
-            {asked.yes ? (
-              <>
-                <p className="m-0">{acceptCostWords(asked.charge)}</p>
+            <p className="m-0">{asked.what}</p>
+            <p className="m-0">{acceptCostWords(asked)}</p>
                 {stands && (
                   <>
                     <p className="m-0">{stands}</p>
@@ -149,29 +165,13 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
                         setProblem(null);
                       }}
                     >
-                      <Radio value="add" disabled={!canAdd(asked.charge)}>
-                        Add the charge to it{!canAdd(asked.charge) && " (not possible: another currency)"}
+                      <Radio value="add" disabled={!canAdd(asked)}>
+                        Add the charge to it{!canAdd(asked) && " (not possible: another currency)"}
                       </Radio>
                       <Radio value="replace">Put the charge in its place</Radio>
                     </Radio.Group>
                   </>
                 )}
-              </>
-            ) : (
-              <>
-                <p className={`${HINT} m-0`}>The agent sees the reason.</p>
-                <Input
-                  aria-label="Why it is refused"
-                  maxLength={300}
-                  placeholder="Why it is refused"
-                  value={reason}
-                  onChange={(e) => {
-                    setReason(e.target.value);
-                    setProblem(null);
-                  }}
-                />
-              </>
-            )}
             {problem && (
               <p className="m-0 text-red-600" role="alert">
                 {problem}
@@ -180,6 +180,22 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
           </div>
         )}
       </AppModal>
+      <AnswerSeveralModal
+        items={several}
+        title={several?.length === 1 ? "Accept this charge?" : `Accept ${counted(several?.length ?? 0, CHARGES)}?`}
+        subtitle="Each becomes an estimated cost of its shipment."
+        verb="Accept"
+        did="accepted"
+        answer={async (c) => {
+          await acceptOne({ id: c.id, expected: c.expected });
+          return "";
+        }}
+        refresh={refresh}
+        onAllDone={(n) => message.success(n === 1 ? "The charge is accepted" : `${n} charges accepted`)}
+        onClose={() => setSeveral(null)}
+        leftHint="Look at them again."
+      />
+      <RefuseModal items={refusing} of="charge" what={CHARGES} refresh={refresh} onClose={() => setRefusing(null)} />
     </SectionCard>
   );
 }

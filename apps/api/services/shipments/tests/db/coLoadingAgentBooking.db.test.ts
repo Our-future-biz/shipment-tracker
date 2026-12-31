@@ -13,7 +13,7 @@ import { coLoadingServiceTable as services } from "../../schemas/coLoadingServic
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
-import { waitingInBoxes } from "../../services/coLoadingWaiting";
+import { waitingInBoxes, waitingOn } from "../../services/coLoadingWaiting";
 
 // A handling agent's bookings against the shipments database. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
@@ -61,6 +61,8 @@ describe("a handling agent's booking", () => {
     const held = async (but?: string[]) => (await waitingInBoxes([s], companyId, but)).get(s.id)!.map((b) => b.id);
     expect((await held()).sort()).toEqual([named!.id, loose!.id].sort());
     expect(await held([own.id])).toEqual([loose!.id]);
+    // Once the sailing has left they take no room, and are still to be answered.
+    expect((await waitingOn([{ ...s, stage: "departed" }], companyId)).get(s.id)).toEqual({ inBox: [], toAnswer: 2 });
   });
 
   it("is judged beside what all bookings waiting on the sailing come to, whoever's they are", async () => {

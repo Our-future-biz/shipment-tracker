@@ -19,7 +19,7 @@ interface AcceptAskedModalProps {
   onClose: () => void;
 }
 
-// Confirm cargo the handling agent asked to book with no box picked: all it said, who takes the shipment, and its parties' screening.
+// Accept cargo the handling agent asked to book with no box picked: all it said, who takes the shipment, and its parties' screening.
 export function AcceptAskedModal({ asked, coordinatorIds, accept, onClose }: AcceptAskedModalProps) {
   const message = useMessages();
   const inCharge = useInCharge(coordinatorIds, asked);
@@ -32,7 +32,7 @@ export function AcceptAskedModal({ asked, coordinatorIds, accept, onClose }: Acc
     if (screened.problem) return setProblem(screened.problem);
     try {
       const { jobNumber } = await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(inCharge.value ? { personInCharge: inCharge.value } : {}), ...screened.with });
-      message.success(`Confirmed as ${jobNumber}`);
+      message.success(`Accepted as ${jobNumber}`);
       onClose();
     } catch (err) {
       setProblem(apiErrorMessage(err));
@@ -43,7 +43,7 @@ export function AcceptAskedModal({ asked, coordinatorIds, accept, onClose }: Acc
     <AppModal
       open={asked !== null}
       onClose={accept.isPending ? () => undefined : onClose}
-      title="Confirm this booking?"
+      title="Accept this booking?"
       subtitle={asked ? `${BOOKING_KIND_LABEL[asked.kind]} · ${asked.shipper} → ${asked.consignee}` : undefined}
       footer={
         <div className="flex justify-end gap-2">
@@ -51,7 +51,7 @@ export function AcceptAskedModal({ asked, coordinatorIds, accept, onClose }: Acc
             Cancel
           </Button>
           <Button type="primary" loading={accept.isPending} disabled={screened.isLoading || screened.refused} onClick={() => void send()}>
-            Confirm
+            Accept
           </Button>
         </div>
       }

@@ -22325,6 +22325,11 @@ export namespace interfaces {
         createdByName: string
         createdAt: string
         /**
+         * On the service's list of sailings: how many bookings of its handling agent wait for our answer; left out when none.
+         */
+        agentBookings?: number
+
+        /**
          * How full its box is, on the service's list of sailings; left out where only the sailing itself is read.
          */
         fill?: BoxFill

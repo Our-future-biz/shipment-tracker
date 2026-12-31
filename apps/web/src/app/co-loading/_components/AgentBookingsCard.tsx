@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Button, Checkbox } from "antd";
+import { Button } from "antd";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -20,6 +20,8 @@ import { canManageServices } from "../_lib/services";
 import { AcceptSeveralModal, type ToAccept } from "./AcceptSeveralModal";
 import { DecideBookingModal } from "./DecideBookingModal";
 import { RefreshFailed } from "./ReadFailed";
+import { RefuseModal, type ToRefuse } from "./RefuseModal";
+import { REQUEST_LIST, RequestTick, RequestTools, useRequestList } from "./RequestTools";
 
 type Booking = interfaces.AgentBookingToDecide;
 
@@ -38,8 +40,9 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const isManager = canManageServices(useAuth().user?.role);
-  const { acceptOne, refresh } = useDecideAgentBooking();
-  const [ticked, setTicked] = useState<string[]>([]);
+  const { acceptOne, refuseOne, refresh } = useDecideAgentBooking();
+  const list = useRequestList(bookings, (b) => [b.jobNumber, b.shipper, b.consignee, b.reference, b.cargoDescription, b.bookedByName, BOOKING_KIND_LABEL[b.kind]]);
+  const [refusing, setRefusing] = useState<ToRefuse[] | null>(null);
   const [several, setSeveral] = useState<ToAccept[] | null>(null);
   const today = businessToday();
   const left = stageHasLeft(sailing);
@@ -56,12 +59,12 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
       </p>
     );
   // Several at once only while nothing has to be said of each: a closed sailing asks for a reason.
-  const byTicks = !noAccept && !linkNeedsReason(sailing) && bookings.length > 1;
-  const mayAccept = (b: Booking) => isManager || b.kind !== "routed";
-  const picked = byTicks ? bookings.filter((b) => mayAccept(b) && ticked.includes(b.id)) : [];
+  const byTicks = !noAccept && !linkNeedsReason(sailing);
+  const picked = byTicks ? list.ticked.filter((b) => isManager || b.kind !== "routed") : [];
+  const words = (b: Booking) => ({ id: b.id, words: [b.jobNumber || b.shipper, `${b.colli.toLocaleString("en-US")} colli`, `${tableKg(b.weightKg)} kg`].join(" · "), waits: waitsWords(businessDayOf(b.bookedAt), today).text });
   const alsoInBox = noAccept && bookings.some((b) => b.inBox) ? " One whose shipment is in the box already can still be accepted." : "";
   // None as last read, and the refresh failed: one may have come in since.
-  if (bookings.length === 0 && !made && !asked && !several) return refreshFailed ? <RefreshFailed what="agent bookings" onRetry={refetch} boxed /> : null;
+  if (bookings.length === 0 && !made && !asked && !several && !refusing) return refreshFailed ? <RefreshFailed what="agent bookings" onRetry={refetch} boxed /> : null;
 
   return (
     <SectionCard title="Agent bookings waiting" bodyClassName="p-0" extra={<CountChip count={bookings.length} />}>
@@ -80,21 +83,18 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
           ))}
         </p>
       )}
-      {byTicks && (
-        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-          <span className={HINT}>Tick the bookings to accept together.</span>
-          <Button
-            type="primary"
-            className="ml-auto"
-            disabled={picked.length === 0}
-            onClick={() => setSeveral(picked.map((b) => ({ id: b.id, expected: b.updatedAt, words: [b.jobNumber || b.shipper, `${b.colli.toLocaleString("en-US")} colli`, `${tableKg(b.weightKg)} kg`].join(" · "), waits: waitsWords(businessDayOf(b.bookedAt), today).text })))}
-          >
-            Accept {picked.length > 0 ? picked.length : ""} ticked
+      <RequestTools list={list} what="bookings">
+        {byTicks && (
+          <Button type="primary" disabled={picked.length === 0} onClick={() => setSeveral(picked.map((b) => ({ ...words(b), expected: b.updatedAt })))}>
+            Accept {picked.length > 0 && picked.length}
           </Button>
-        </div>
-      )}
+        )}
+        <Button disabled={list.ticked.length === 0} onClick={() => setRefusing(list.ticked.map((b) => ({ ...words(b), refuse: (reason) => refuseOne({ id: b.id, expected: b.updatedAt, reason }) })))}>
+          Refuse {list.ticked.length > 0 && list.ticked.length}
+        </Button>
+      </RequestTools>
       {bookings.length > 0 && (
-        <div className="relative overflow-x-auto">
+        <div className={REQUEST_LIST}>
           <table className="w-full border-collapse">
             <thead>
               <tr>
@@ -111,18 +111,10 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
               </tr>
             </thead>
             <tbody>
-              {bookings.map((b) => (
+              {list.shown.map((b) => (
                 <tr key={b.id}>
                   <td className={`${TD} !pl-4`}>
-                    {byTicks && (
-                      <Checkbox
-                        className="!mr-2"
-                        aria-label={`Tick the booking of ${b.jobNumber || b.shipper}`}
-                        disabled={!mayAccept(b)}
-                        checked={picked.includes(b)}
-                        onChange={(e) => setTicked((now) => (e.target.checked ? [...now, b.id] : now.filter((id) => id !== b.id)))}
-                      />
-                    )}
+                    <RequestTick list={list} row={b} className="!mr-2" label={`Tick the booking of ${b.jobNumber || b.shipper}`} />
                     <span className="font-semibold">{BOOKING_KIND_LABEL[b.kind]}</span>
                     {b.shipment && b.jobNumber ? (
                       <Link href={`/shipments/${b.shipment.id}`} className={`${LINK} ml-2`}>
@@ -173,6 +165,7 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
       )}
       {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}{!isManager && !noAccept && bookings.some((b) => b.kind === "routed") && ` ${MANAGER_ACCEPTS_ROUTED}`}</p>}
       <AcceptSeveralModal items={several} coordinatorIds={coordinatorIds} accept={(b, personInCharge) => acceptOne({ id: b.id, expected: b.expected, ...(personInCharge ? { personInCharge } : {}) })} refresh={refresh} onClose={() => setSeveral(null)} />
+      <RefuseModal items={refusing} of="booking" what={["booking", "bookings"]} hint="The sailing's history keeps the reason too." refresh={refresh} onClose={() => setRefusing(null)} />
       <DecideBookingModal asked={asked} coordinatorIds={coordinatorIds} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
     </SectionCard>
   );

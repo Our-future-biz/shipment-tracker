@@ -11,7 +11,7 @@ import { boxChanged, boxForm } from "../_lib/agentQueue";
 import { sailingFormError, sailingTitle } from "../_lib/sailings";
 import { BoxFields, type BoxForm } from "./BoxFields";
 
-// Approve a box the handling agent proposed, as it is or corrected first; the agent is told what we changed.
+// Accept a box the handling agent proposed, as it is or corrected first; the agent is told what we changed.
 export function ApproveBoxModal({ box, approve, onClose }: { /** null while the dialog is closed. */ box: AgentBoxProposal | null; approve: ReturnType<typeof useServiceAgentActions>["approveBox"]; onClose: () => void }) {
   const message = useMessages();
   const [form, setForm] = useState<BoxForm | null>(null);
@@ -40,7 +40,7 @@ export function ApproveBoxModal({ box, approve, onClose }: { /** null while the 
       open={box !== null}
       onClose={approve.isPending ? () => undefined : onClose}
       maskClosable={false}
-      title="Approve this box?"
+      title="Accept this box?"
       subtitle="It becomes a sailing of this service, and the agent can put cargo in it at once."
       footer={
         <div className="flex justify-end gap-2">
@@ -48,7 +48,7 @@ export function ApproveBoxModal({ box, approve, onClose }: { /** null while the 
             Cancel
           </Button>
           <Button type="primary" loading={approve.isPending} onClick={() => void send()}>
-            {changed ? "Approve with changes" : "Approve"}
+            {changed ? "Accept with changes" : "Accept"}
           </Button>
         </div>
       }

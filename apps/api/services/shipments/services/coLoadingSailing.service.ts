@@ -53,7 +53,7 @@ import { readAs } from "./coLoadingReadAs";
 import { datesChangedWords, stageWords } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { warehouseStatesOf } from "./coLoadingWarehouseFacts";
-import { waitingInBoxes } from "./coLoadingWaiting";
+import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
@@ -330,11 +330,12 @@ class CoLoadingSailingService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = await repo.listByService(serviceId, companyId);
     // Each sailing with how full its box is, so every open box is seen on the one list.
-    const [cargo, planningPct, arrivals, waiting] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId), waitingInBoxes(rows, companyId)]);
+    const [cargo, planningPct, arrivals, waiting] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId), waitingOn(rows, companyId)]);
     return rows.map((r) => {
-      const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? [], waiting.get(r.id));
+      const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? [], waiting.get(r.id)?.inBox);
+      const agentBookings = waiting.get(r.id)?.toAnswer ?? 0;
       // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
-      return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null), fill: boxFillOf(box) };
+      return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null), ...(agentBookings > 0 ? { agentBookings } : {}), fill: boxFillOf(box) };
     });
   }
 

@@ -11,8 +11,10 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords, statedWords } from "../_lib/agentBooking";
 import { versionsShown, versionWords } from "../_lib/agentMoney";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
+import { NO_REASON } from "../_lib/refuseReasons";
 import { InChargeField, MoneyNote, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
 import { MoreOfBooking } from "./MoreOfBooking";
+import { RefuseReason } from "./RefuseReason";
 import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
 
 interface DecideBookingModalProps {
@@ -52,7 +54,7 @@ export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, on
   const handleAnswer = async () => {
     if (!booking) return;
     const why = reason.trim();
-    if (asksReason && !why) return setError(accepting ? "Say why the shipment still goes on this sailing." : "Say why the booking is refused.");
+    if (asksReason && !why) return setError(accepting ? "Say why the shipment still goes on this sailing." : NO_REASON);
     if (accepting && screened.problem) return setError(screened.problem);
     try {
       if (accepting) onAccepted(await accept.mutateAsync({ id: booking.id, expected: booking.updatedAt, ...(asksReason ? { reason: why } : {}), ...(makesOne && inCharge.value ? { personInCharge: inCharge.value } : {}), ...screened.with }));
@@ -128,21 +130,32 @@ export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, on
           {makesOne && <InChargeField id="accept-booking-person" inCharge={inCharge} />}
           {accepting && <MoneyNote screened={screened} />}
           {accepting && <ScreenedNote screened={screened} />}
-          {asksReason && (
+          {!accepting && (
+            <RefuseReason
+              of="booking"
+              value={reason}
+              onChange={(said) => {
+                setReason(said);
+                setError(null);
+              }}
+              hint="The agent sees the reason. The sailing's history keeps it too."
+            />
+          )}
+          {accepting && asksReason && (
             <label className="flex flex-col gap-1.5">
               <span className={LABEL_TEXT}>Why</span>
               <Input.TextArea
-                aria-label={accepting ? "Why the shipment still goes on this sailing" : "Why the booking is refused"}
+                aria-label="Why the shipment still goes on this sailing"
                 rows={2}
                 maxLength={300}
-                placeholder={accepting ? "e.g. Agreed with the CFS" : "e.g. The box is full"}
+                placeholder="e.g. Agreed with the CFS"
                 value={reason}
                 onChange={(e) => {
                   setReason(e.target.value);
                   setError(null);
                 }}
               />
-              <span className={HINT}>{accepting ? `This sailing is ${SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}: its history keeps the reason. The agent does not see it.` : "The agent sees this reason in its portal. The sailing's history keeps it too."}</span>
+              <span className={HINT}>This sailing is {SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}: its history keeps the reason. The agent does not see it.</span>
             </label>
           )}
           {error && (

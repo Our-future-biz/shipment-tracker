@@ -229,7 +229,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     // The shipment's own cargo while the box it is in is not read: never 0.
     expect(chip()).toMatch(/moveFillWords\(boxThere, boxThereFailed, moveTo, movedCargo\(boxNow \? [^\n]+ : ownCargo\)\)/);
     // An empty list whose refresh failed is not "no agent booking waits".
-    expect(source("AgentBookingsCard.tsx")).toMatch(/!made && !asked && !several\) return refreshFailed \? <RefreshFailed /);
+    expect(source("AgentBookingsCard.tsx")).toMatch(/!made && !asked && !several && !refusing\) return refreshFailed \? <RefreshFailed /);
   });
 
   it("a link's notes are said wherever shipments are put on a sailing", () => {
@@ -528,5 +528,21 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     expect(source("AgentQueueCard.tsx")).toMatch(/age=\{\(s\) => agentAge\(/);
     // A box still open past its date is marked, and not folded away with those that left.
     expect(source("CoLoadingSailings.tsx")).toMatch(/const shown = \[\.\.\.behind, \.\.\.coming, /);
+  });
+
+  it("answers what the agent asks from long lists: searched, ticked, scrolled, and refused together with one reason", () => {
+    for (const name of ["AgentQueueCard", "AgentBookingsCard", "AgentChangesCard", "AgentChargesCard", "AgentPapersCard"]) {
+      const card = source(`${name}.tsx`);
+      expect(card, name).toMatch(/className=\{REQUEST_LIST\}/);
+      expect(card, name).toMatch(/<RequestTools list=/);
+      expect(card, name).toMatch(/<RefuseModal items=/);
+      // The reason has one field, with the usual ones to pick.
+      expect(card, name).not.toMatch(/Why it is refused/);
+    }
+    // What is said once for all is never a cancellation, nor a charge for a box: those have their own question.
+    expect(source("AgentChangesCard.tsx")).toMatch(/list\.ticked\.filter\(\(c\) => c\.kind !== "cancel" && noAcceptWhy\(c, isManager\) === null\)/);
+    expect(source("AgentChargesCard.tsx")).toMatch(/list\.ticked\.filter\(\(c\) => c\.shipmentId\)/);
+    // A sailing that left with a booking still to answer is not folded away.
+    expect(source("CoLoadingSailings.tsx")).toMatch(/stageBehind\(s, today\) \|\| !!s\.agentBookings/);
   });
 });

@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { Button, Checkbox, Input } from "antd";
-import { ConfirmModal } from "@/components/ConfirmModal";
+import { Button } from "antd";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
@@ -14,7 +13,7 @@ import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords, goodsWords, statedWords } from "../_lib/agentBooking";
-import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS, waitsWords } from "../_lib/agentQueue";
+import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, ticksFull, TICKS_FULL_WORDS, waitsWords } from "../_lib/agentQueue";
 import { remindedOf, waitsFor } from "../_lib/agentReminder";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
 import { LINK_AT_ONCE_MAX, sailingTitle } from "../_lib/sailings";
@@ -29,8 +28,10 @@ import { ApproveBoxModal } from "./ApproveBoxModal";
 import { QueueTable } from "./QueueTable";
 import { RemindAgentModal } from "./RemindAgentModal";
 import { RefreshFailed } from "./ReadFailed";
+import { RefuseModal, type ToRefuse } from "./RefuseModal";
+import { REQUEST_LIST, RequestTick, RequestTools, useRequestList } from "./RequestTools";
 
-type Refused = { asked: AgentAskedCargo } | { box: AgentBoxProposal };
+const REQUEST_ROW = "flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700";
 
 const jobLink = (s: { id: string; jobNumber: string }) => (
   <Link href={`/shipments/${s.id}`} className={`${LINK} ${REF} font-semibold`}>
@@ -47,21 +48,19 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const { queue, isError, error, refreshFailed, refetch } = useServiceAgentQueue(service.id, on);
   const actions = useServiceAgentActions(service.id);
   const message = useMessages();
-  const [ticked, setTicked] = useState<string[]>([]);
+  // What was refused is the agent's to read; here only what waits for an answer.
+  const asked = useRequestList(
+    (queue?.asked ?? []).filter((a) => a.status === "asked"),
+    (a) => [a.shipper, a.consignee, a.reference, a.cargoDescription, a.askedByName, BOOKING_KIND_LABEL[a.kind]],
+  );
+  const toConfirm = useRequestList(queue?.toConfirm ?? [], (s) => [s.jobNumber, s.customer, s.shipper, s.consignee, s.status && statusLabel(s.status)]);
   const [back, setBack] = useState<string[]>([]);
-  const [refusing, setRefusing] = useState<Refused | null>(null);
+  const [refusing, setRefusing] = useState<{ of: "booking" | "box"; items: ToRefuse[] } | null>(null);
   const [accepting, setAccepting] = useState<AgentAskedCargo | null>(null);
   const [approving, setApproving] = useState<AgentBoxProposal | null>(null);
-  const [askedTicked, setAskedTicked] = useState<string[]>([]);
   const [several, setSeveral] = useState<ToAccept[] | null>(null);
   const [noting, setNoting] = useState<"confirm" | "note" | null>(null);
   const [reminding, setReminding] = useState<AgentQueueShipment[] | null>(null);
-  const [reason, setReason] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    setReason("");
-    setProblem(null);
-  }, [refusing]);
   if (!on) return null;
   if (!queue)
     return isError ? (
@@ -74,12 +73,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
     ) : null;
 
   const closed = !!service.closedAt;
-  const { toConfirm, shipments, proposals } = queue;
-  // What was refused is the agent's to read; here only what waits for an answer.
-  const asked = queue.asked.filter((a) => a.status === "asked");
+  const { shipments, proposals } = queue;
   const boxes = proposals.filter((p) => p.status === "waiting");
   const total = countsOf(queue, service.id).reduce((n, c) => n + c.count, 0);
-  const picked = toConfirm.filter((s) => ticked.includes(s.id));
+  const picked = toConfirm.ticked;
   const withAgent = shipments.filter((s) => s.status !== "sailed" && s.status !== "cancelled" && back.includes(s.id));
   // Our note is on what we confirmed; what is in a box is not taken back but off its sailing.
   const noted = withAgent.length > 0 && withAgent.every((s) => s.confirmedAt !== null);
@@ -88,11 +85,12 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const today = businessToday();
   const chased = queue.emailOn === undefined ? [] : (withAgent.length > 0 ? withAgent : shipments).filter((s) => waitsFor(s, today) !== null).slice(0, LINK_AT_ONCE_MAX);
   const mayConfirm = (a: AgentAskedCargo) => isManager || a.kind !== "routed";
-  const askedPicked = asked.filter((a) => mayConfirm(a) && askedTicked.includes(a.id));
+  const askedPicked = asked.ticked.filter(mayConfirm);
   const waits = (since: string) => waitsWords(businessDayOf(since), today);
   const age = (since: string) => <span className={`block text-[12px] ${waits(since).late ? "font-semibold text-red-600" : "text-slate-500"}`}>waits {waits(since).text}</span>;
-  const full = ticksFull(picked.length);
-  const all = toConfirm.length > 0 && (full || picked.length === toConfirm.length);
+  const bookingWords = (a: AgentAskedCargo) => ({ id: a.id, words: [`${a.shipper} → ${a.consignee}`, `${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`].join(" · "), waits: waits(a.createdAt).text });
+  const refuseBookings = (of: readonly AgentAskedCargo[]) => setRefusing({ of: "booking", items: of.map((a) => ({ ...bookingWords(a), refuse: (reason) => actions.refuseOne({ id: a.id, expected: a.updatedAt, reason }) })) });
+  const refuseBox = (p: AgentBoxProposal) => setRefusing({ of: "box", items: [{ id: p.id, words: [sailingTitle(p), `${p.pol} → ${p.pod}`, containersWords(p)].join(" · "), waits: waits(p.createdAt).text, refuse: (reason) => actions.refuseBox(p.id, reason) }] });
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     try {
@@ -111,23 +109,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       message.error(apiErrorMessage(err));
     }
   };
-  const refuse = async () => {
-    if (!refusing) return;
-    const why = reason.trim();
-    if (!why) return setProblem("Say why it is refused: the agent sees it.");
-    try {
-      if ("box" in refusing) await actions.refuseBox.mutateAsync({ id: refusing.box.id, reason: why });
-      else await actions.refuse.mutateAsync({ id: refusing.asked.id, expected: refusing.asked.updatedAt, reason: why });
-      message.success("box" in refusing ? "Box refused" : "Booking refused");
-      setRefusing(null);
-    } catch (err) {
-      setProblem(apiErrorMessage(err));
-    }
-  };
-  const answers = (yes: () => void, no: () => void, of: string, yesLabel: string, mayYes = true) => (
+  const answers = (yes: () => void, no: () => void, of: string, mayYes = true) => (
     <span className="ml-auto flex gap-2">
-      <Button size="small" type="primary" disabled={closed || !mayYes} aria-label={`${yesLabel} ${of}`} onClick={yes}>
-        {yesLabel}
+      <Button size="small" type="primary" disabled={closed || !mayYes} aria-label={`Accept ${of}`} onClick={yes}>
+        Accept
       </Button>
       <Button size="small" aria-label={`Refuse ${of}`} onClick={no}>
         Refuse
@@ -138,32 +123,38 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   return (
     <>
       {refreshFailed && <RefreshFailed boxed what="handling agent's shipments" onRetry={refetch} />}
-      {(asked.length > 0 || boxes.length > 0) && (
-        <SectionCard title="The agent asks" bodyClassName="p-0" extra={<CountChip count={asked.length + boxes.length} />}>
-          {asked.length > 1 && !closed && (
-            <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-              <span className={HINT}>Tick the bookings to confirm together.</span>
-              <Button
-                type="primary"
-                className="ml-auto"
-                disabled={askedPicked.length === 0}
-                onClick={() => setSeveral(askedPicked.map((a) => ({ id: a.id, expected: a.updatedAt, words: [`${a.shipper} → ${a.consignee}`, `${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`].join(" · "), waits: waits(a.createdAt).text })))}
-              >
-                Confirm {askedPicked.length > 0 ? askedPicked.length : ""} ticked
-              </Button>
-            </div>
+      {(asked.rows.length > 0 || boxes.length > 0) && (
+        <SectionCard title="The agent asks" bodyClassName="p-0" extra={<CountChip count={asked.rows.length + boxes.length} />}>
+          {boxes.length > 0 && (
+            <ul className={REQUEST_LIST}>
+              {boxes.map((p) => (
+                <li key={p.id} className={REQUEST_ROW}>
+                  <Pill tone="indigo">New box</Pill>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className={`${REF} font-semibold`}>{sailingTitle(p)}</span>
+                    <span className="block text-[12px] text-slate-500">
+                      {[`${p.pol} → ${p.pod}`, `hub ${p.hub}`, containersWords(p), p.cutoffDate && `cut-off ${formatDate(p.cutoffDate)}`, p.departureDate && `departure ${formatDate(p.departureDate)}`, p.note, p.proposedByName && `by ${p.proposedByName}`].filter(Boolean).join(" · ")}
+                    </span>
+                    {age(p.createdAt)}
+                  </span>
+                  {answers(() => setApproving(p), () => refuseBox(p), `the box ${sailingTitle(p)}`)}
+                </li>
+              ))}
+            </ul>
           )}
-          <ul className="m-0 list-none p-0">
-            {asked.map((a) => (
-              <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
-                {asked.length > 1 && !closed && (
-                  <Checkbox
-                    aria-label={`Tick the booking of ${a.shipper}`}
-                    disabled={!mayConfirm(a)}
-                    checked={askedPicked.includes(a)}
-                    onChange={(e) => setAskedTicked((now) => (e.target.checked ? [...now, a.id] : now.filter((id) => id !== a.id)))}
-                  />
-                )}
+          <RequestTools list={asked} what="bookings">
+            <Button type="primary" disabled={closed || askedPicked.length === 0} onClick={() => setSeveral(askedPicked.map((a) => ({ ...bookingWords(a), expected: a.updatedAt })))}>
+              Accept {askedPicked.length > 0 && askedPicked.length}
+            </Button>
+            <Button disabled={asked.ticked.length === 0} onClick={() => refuseBookings(asked.ticked)}>
+              Refuse {asked.ticked.length > 0 && asked.ticked.length}
+            </Button>
+          </RequestTools>
+          {!isManager && asked.rows.some((a) => a.kind === "routed") && <p className={`${HINT} m-0 border-b border-slate-100 px-4 py-2.5`}>{MANAGER_ACCEPTS_ROUTED}</p>}
+          <ul className={REQUEST_LIST}>
+            {asked.shown.map((a) => (
+              <li key={a.id} className={REQUEST_ROW}>
+                <RequestTick list={asked} row={a} label={`Tick the booking of ${a.shipper}`} />
                 <Pill tone="amber">{BOOKING_KIND_LABEL[a.kind]} booking</Pill>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   <span className="font-semibold">
@@ -174,47 +165,30 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                   </span>
                   {age(a.createdAt)}
                 </span>
-                {answers(() => setAccepting(a), () => setRefusing({ asked: a }), `the booking of ${a.shipper}`, "Confirm", mayConfirm(a))}
-              </li>
-            ))}
-            {!isManager && asked.some((a) => a.kind === "routed") && <li className={`${HINT} border-b border-slate-100 px-4 py-2.5`}>{MANAGER_ACCEPTS_ROUTED}</li>}
-            {boxes.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
-                <Pill tone="indigo">New box</Pill>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className={`${REF} font-semibold`}>{sailingTitle(p)}</span>
-                  <span className="block text-[12px] text-slate-500">
-                    {[`${p.pol} → ${p.pod}`, `hub ${p.hub}`, containersWords(p), p.cutoffDate && `cut-off ${formatDate(p.cutoffDate)}`, p.departureDate && `departure ${formatDate(p.departureDate)}`, p.note, p.proposedByName && `by ${p.proposedByName}`].filter(Boolean).join(" · ")}
-                  </span>
-                  {age(p.createdAt)}
-                </span>
-                {answers(() => setApproving(p), () => setRefusing({ box: p }), `the box ${sailingTitle(p)}`, "Approve")}
+                {answers(() => setAccepting(a), () => refuseBookings([a]), `the booking of ${a.shipper}`, mayConfirm(a))}
               </li>
             ))}
           </ul>
         </SectionCard>
       )}
-      {toConfirm.length > 0 && (
-        <SectionCard title="To confirm to the agent" bodyClassName="p-0" extra={<CountChip count={toConfirm.length} />}>
-          <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-            <span className={HINT}>Shipments of this service that name the agent and are in no box. Confirmed, they are in the agent&apos;s list to put in a box.{full && ` ${TICKS_FULL_WORDS}`}</span>
+      {toConfirm.rows.length > 0 && (
+        <SectionCard title="To confirm to the agent" bodyClassName="p-0" extra={<CountChip count={toConfirm.rows.length} />}>
+          <p className={`${HINT} m-0 border-b border-slate-100 px-4 py-2.5`}>Shipments of this service that name the agent and are in no box. Confirmed, they are in the agent&apos;s list to put in a box.</p>
+          <RequestTools list={toConfirm} what="shipments" one>
             <Button
               type="primary"
-              className="ml-auto"
               disabled={closed || picked.length === 0}
               loading={actions.confirm.isPending}
               onClick={() => setNoting("confirm")}
             >
               Confirm {picked.length > 0 ? `${picked.length} ` : ""}to agent
             </Button>
-          </div>
-          <div className="relative max-h-[560px] overflow-auto">
+          </RequestTools>
+          <div className={REQUEST_LIST}>
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  <th className={`${TH} w-10 !pl-4`}>
-                    <Checkbox aria-label="Tick all to confirm" checked={all} indeterminate={!all && picked.length > 0} disabled={closed} onChange={(e) => setTicked(e.target.checked ? tickedAll(toConfirm.map((s) => s.id)) : [])} />
-                  </th>
+                  <th className={`${TH} w-10 !pl-4`} aria-label="Tick" />
                   <th className={TH}>Shipment</th>
                   <th className={TH}>Customer</th>
                   <th className={TH}>Shipper</th>
@@ -226,10 +200,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                 </tr>
               </thead>
               <tbody>
-                {toConfirm.map((s) => (
-                  <tr key={s.id} className={ticked.includes(s.id) ? "bg-indigo-50/60" : ""}>
+                {toConfirm.shown.map((s) => (
+                  <tr key={s.id} className={picked.includes(s) ? "bg-indigo-50/60" : ""}>
                     <td className={`${TD} !pl-4`}>
-                      <Checkbox aria-label={`Tick ${s.jobNumber} to confirm`} checked={ticked.includes(s.id)} disabled={closed || (full && !ticked.includes(s.id))} onChange={(e) => setTicked((now) => (e.target.checked ? [...now, s.id] : now.filter((id) => id !== s.id)))} />
+                      <RequestTick list={toConfirm} row={s} one label={`Tick ${s.jobNumber} to confirm`} />
                     </td>
                     <td className={TD}>{jobLink(s)}</td>
                     <td className={TD}>{s.customer || EMPTY_CELL}</td>
@@ -312,7 +286,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
             message.success(note ? "Note saved" : "Note taken off");
           } else {
             await actions.confirm.mutateAsync({ shipmentIds: picked.map((s) => s.id), note });
-            setTicked([]);
+            toConfirm.clear();
             message.success(`${shipmentsWords(picked.length)} confirmed to the agent`);
           }
         }}
@@ -335,39 +309,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
         coordinatorIds={service.coordinatorIds ?? []}
         accept={(a, personInCharge) => actions.acceptOne({ id: a.id, expected: a.expected, ...(personInCharge ? { personInCharge } : {}) })}
         refresh={actions.refresh}
-        onClose={() => {
-          setSeveral(null);
-          setAskedTicked([]);
-        }}
+        onClose={() => setSeveral(null)}
       />
       <ApproveBoxModal box={approving} approve={actions.approveBox} onClose={() => setApproving(null)} />
-      <ConfirmModal
-        open={refusing !== null}
-        onClose={() => setRefusing(null)}
-        onConfirm={() => void refuse()}
-        loading={actions.refuse.isPending || actions.refuseBox.isPending}
-        danger
-        width={460}
-        title={refusing && "box" in refusing ? "Refuse this box?" : "Refuse this booking?"}
-        description="The agent sees the reason."
-        confirmLabel="Refuse"
-      >
-        <Input
-          aria-label="Why it is refused"
-          maxLength={300}
-          placeholder="Why it is refused"
-          value={reason}
-          onChange={(e) => {
-            setReason(e.target.value);
-            setProblem(null);
-          }}
-        />
-        {problem && (
-          <p className="m-0 mt-2 text-[13px] text-red-600" role="alert">
-            {problem}
-          </p>
-        )}
-      </ConfirmModal>
+      <RefuseModal items={refusing?.items ?? null} of={refusing?.of ?? "booking"} what={refusing?.of === "box" ? ["box", "boxes"] : ["booking", "bookings"]} refresh={actions.refresh} onClose={() => setRefusing(null)} />
     </>
   );
 }

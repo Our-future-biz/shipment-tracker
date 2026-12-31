@@ -70,8 +70,8 @@ export function useDecideAgentFile() {
   /** One of several: `refresh` follows once, after the last. */
   const acceptOne = ({ file, ...said }: Of & { documentType?: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentFileAccept(file.id, { expected: file.updatedAt, ...said });
   const accept = useMutation({ mutationFn: acceptOne, onSettled: (_d, _e, { file }) => refresh([file]) });
-  const refuse = useMutation({ mutationFn: ({ file, reason }: Of & { reason: string }) => api.shipments.coLoadingAgentFileRefuse(file.id, { expected: file.updatedAt, reason }), onSettled: (_d, _e, { file }) => refresh([file]) });
-  return { accept, acceptOne, refuse, refresh };
+  const refuseOne = ({ file, reason }: Of & { reason: string }) => api.shipments.coLoadingAgentFileRefuse(file.id, { expected: file.updatedAt, reason });
+  return { accept, acceptOne, refuseOne, refresh };
 }
 
 type DocumentsOf = { shipmentId: string } | { masterJobId: string };

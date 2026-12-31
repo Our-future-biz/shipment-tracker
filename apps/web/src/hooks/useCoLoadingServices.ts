@@ -762,8 +762,9 @@ export function useDecideAgentBooking() {
   /** One of several: `refresh` follows once, after the last. */
   const acceptOne = ({ id, ...params }: { id: string; expected: string; reason?: string } & AcceptedWith) => api.shipments.coLoadingAgentBookingAccept(id, params);
   const accept = useMutation({ mutationFn: acceptOne, onSettled });
-  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentBookingRefuse(id, params), onSettled });
-  return { accept, acceptOne, refuse, refresh: onSettled };
+  const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentBookingRefuse(id, params);
+  const refuse = useMutation({ mutationFn: refuseOne, onSettled });
+  return { accept, acceptOne, refuse, refuseOne, refresh: onSettled };
 }
 
 /** The sailings with agent bookings waiting for the user: the bell. */
@@ -855,10 +856,10 @@ export function useServiceAgentActions(serviceId: string) {
   /** One of several: `refresh` follows once, after the last. */
   const acceptOne = ({ id, ...params }: { id: string; expected: string } & AcceptedWith) => api.shipments.coLoadingAgentCargoAccept(id, params);
   const accept = useMutation({ mutationFn: acceptOne, onSettled });
-  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
+  const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params);
   const approveBox = useMutation({ mutationFn: ({ id, corrected }: { id: string; corrected?: interfaces.AgentBoxCorrected }) => api.shipments.coLoadingAgentBoxApprove(id, { corrected }), onSettled });
-  const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
-  return { confirm, note, remind, takeBack, acceptMeasured, accept, acceptOne, refuse, approveBox, refuseBox, refresh: onSettled };
+  const refuseBox = (id: string, reason: string) => api.shipments.coLoadingAgentBoxRefuse(id, { reason });
+  return { confirm, note, remind, takeBack, acceptMeasured, accept, acceptOne, refuseOne, approveBox, refuseBox, refresh: onSettled };
 }
 
 /** The bell: what handling agents wait for on import services, and what they did in our boxes. */
@@ -913,9 +914,11 @@ export function useDecideAgentChange() {
     void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
     return afterShipmentSailingWrite(qc);
   };
-  const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingServiceAgentChangeAccept(id, { expected }), onSettled });
-  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingServiceAgentChangeRefuse(id, params), onSettled });
-  return { accept, refuse };
+  /** One of several: `refresh` follows once, after the last. */
+  const acceptOne = ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingServiceAgentChangeAccept(id, { expected });
+  const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingServiceAgentChangeRefuse(id, params);
+  const accept = useMutation({ mutationFn: acceptOne, onSettled });
+  return { accept, acceptOne, refuseOne, refresh: onSettled };
 }
 
 export type AgentMoney = interfaces.AgentMoney;
@@ -957,9 +960,11 @@ export function useDecideAgentCharge() {
     void qc.invalidateQueries({ queryKey: ["invoicing"] });
     return afterShipmentSailingWrite(qc);
   };
-  const accept = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentChargeAccept(id, params), onSettled });
-  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentChargeRefuse(id, params), onSettled });
-  return { accept, refuse };
+  /** One of several: `refresh` follows once, after the last. */
+  const acceptOne = ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentChargeAccept(id, params);
+  const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentChargeRefuse(id, params);
+  const accept = useMutation({ mutationFn: acceptOne, onSettled });
+  return { accept, acceptOne, refuseOne, refresh: onSettled };
 }
 
 /** How the parties of a booking that waits stand in sanctions screening, read while it is about to be accepted. */
