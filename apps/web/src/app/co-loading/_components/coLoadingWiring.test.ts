@@ -553,6 +553,8 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
       expect(agent(`${form}.tsx`), form).toMatch(/useAskToDiscard\(\{/);
       expect(agent(`${form}.tsx`), form).toMatch(/<FormFooter\s/);
     }
+    // Taking something back is asked, sent and answered in one place.
+    for (const list of ["AgentQueue", "AgentCharges", "AgentChanges", "AgentFilesCard", "AgentSailingPage"]) expect(agent(`${list}.tsx`), list).toMatch(/\{\.\.\.back\.dialog\}/);
     // We accept or refuse, and what is not answered waits for our answer.
     const said = [...readdirSync(dir).filter((f) => f.endsWith(".tsx")).map(agent), ...["agentFiles", "agentChange", "agentMoney", "agentPortal"].map((f) => source(`../_lib/${f}.ts`))].join("\n");
     expect(said).not.toMatch(/"Waiting for us"|"Waiting for our check"|text: "Confirmed"|Book new cargo|once we approve/);

@@ -5,7 +5,7 @@ const m = vi.hoisted(() => {
   const bucket = () => ({ upload: vi.fn(), remove: vi.fn(), download: vi.fn(), list: vi.fn() });
   const answered = vi.fn();
   return {
-    repo: { get: vi.fn(), settle: vi.fn(), add: vi.fn(), sentSince: vi.fn(), openable: vi.fn(), keptKeys: vi.fn(), list: vi.fn(), acceptedBefore: vi.fn(), placeOfShipment: vi.fn(), placeOfMasterJob: vi.fn(), share: vi.fn(), unshare: vi.fn(), shown: vi.fn(), sharedOf: vi.fn() },
+    repo: { get: vi.fn(), settle: vi.fn(), add: vi.fn(), sentSince: vi.fn(), openable: vi.fn(), keptKeys: vi.fn(), list: vi.fn(), acceptedBefore: vi.fn(), acceptedOf: vi.fn(), placeOfShipment: vi.fn(), placeOfMasterJob: vi.fn(), share: vi.fn(), unshare: vi.fn(), shown: vi.fn(), sharedOf: vi.fn() },
     sailings: { get: vi.fn(), shipmentsToLink: vi.fn() },
     masterJobs: { getByIdForCompany: vi.fn() },
     mjDocs: { bySourceRefs: vi.fn(), setAside: vi.fn(), getForMasterJob: vi.fn() },
@@ -67,6 +67,7 @@ beforeEach(() => {
   m.repo.settle.mockResolvedValue(true);
   m.repo.add.mockResolvedValue("new");
   m.repo.acceptedBefore.mockResolvedValue(new Map());
+  m.repo.acceptedOf.mockResolvedValue(0);
   m.repo.placeOfShipment.mockResolvedValue({ serviceId: "lane", agentCustomerId: "agent", sailingId: "s1" });
   m.repo.share.mockResolvedValue(true);
   m.repo.unshare.mockResolvedValue(true);

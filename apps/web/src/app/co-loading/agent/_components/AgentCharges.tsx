@@ -7,31 +7,19 @@ import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useAgentChargeActions, type AgentMoney } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
-import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, formatDayWords } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
-import { useMessages } from "@/lib/toast";
 import { HINT, REF } from "@/styles/ui";
 import { CHARGE_STATUS, chargePlace } from "../../_lib/agentMoney";
+import { useTakeBack } from "./useTakeBack";
 
 type Charge = AgentMoney["charges"][number];
 
 /** What the agent charges us, with our answers. `isAgent`: only the agent takes one back. `note`: above the list, shown without any charge too. */
 export function AgentCharges({ charges, isAgent, note }: { charges: readonly Charge[]; isAgent: boolean; note?: ReactNode }) {
   const { withdraw } = useAgentChargeActions();
-  const message = useMessages();
   const size = useNarrowWindow() ? "large" : "small";
-  const [leaving, setLeaving] = useState<Charge | null>(null);
-  const confirm = async () => {
-    if (!leaving) return;
-    try {
-      await withdraw.mutateAsync({ id: leaving.id, expected: leaving.updatedAt });
-      message.success("Charge withdrawn");
-    } catch (err) {
-      message.error(apiErrorMessage(err));
-    }
-    setLeaving(null);
-  };
+  const back = useTakeBack((c: Charge) => withdraw.mutateAsync({ id: c.id, expected: c.updatedAt }), "Charge withdrawn");
   if (charges.length === 0 && !note) return null;
   return (
     <SectionCard title={isAgent ? "Your charges to us" : "The agent's charges to us"} bodyClassName="p-0" extra={charges.length > 0 && <CountChip count={charges.length} />}>
@@ -53,7 +41,7 @@ export function AgentCharges({ charges, isAgent, note }: { charges: readonly Cha
                 {formatDayWords(businessDayOf(c.decidedAt ?? c.askedAt))}
               </span>
               {isAgent && c.status === "waiting" && (
-                <Button size={size} danger aria-label={`Withdraw the charge for ${chargePlace(c)}`} onClick={() => setLeaving(c)}>
+                <Button size={size} danger aria-label={`Withdraw the charge for ${chargePlace(c)}`} onClick={() => back.ask(c)}>
                   Withdraw
                 </Button>
               )}
@@ -62,7 +50,7 @@ export function AgentCharges({ charges, isAgent, note }: { charges: readonly Cha
         ))}
       </ul>
       {charges.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>An accepted charge is what we expect to pay. Send your invoice for it as before.</p>}
-      <ConfirmModal open={leaving !== null} onClose={() => setLeaving(null)} onConfirm={() => void confirm()} loading={withdraw.isPending} danger title="Withdraw this charge?" description="We no longer see it. You can send it again." confirmLabel="Withdraw" />
+      <ConfirmModal {...back.dialog} title="Withdraw this charge?" description="We no longer see it. You can send it again." />
     </SectionCard>
   );
 }

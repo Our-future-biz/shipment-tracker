@@ -1,6 +1,6 @@
 import { zipSync, strToU8 } from "fflate";
 import { describe, expect, it } from "vitest";
-import { AGENT_FILE_KINDS, agentFileType, cleanFileName, filedName, isReplaceable, kindProblem, PRIVATE_TYPES, shareProblem } from "../lib/coLoadingAgentFile";
+import { AGENT_FILE_KINDS, agentFileType, cleanFileName, filedName, isReplaceable, kindProblem, PRIVATE_TYPES, shareProblem, paperAddress } from "../lib/coLoadingAgentFile";
 import { DOCUMENT_TYPES } from "../lib/requiredDocuments";
 
 const PDF = Buffer.from("%PDF-1.7 x");
@@ -63,5 +63,16 @@ describe("a document shown to the agent", () => {
     expect(PRIVATE_TYPES).toHaveLength(6);
     expect([shareProblem("Seafreight Charges"), shareProblem("")].every(Boolean)).toBe(true);
     expect([shareProblem("Invoice"), shareProblem("Master Bill of Lading"), shareProblem("Other")]).toEqual([null, null, null]);
+  });
+});
+
+describe("the public link of a paper", () => {
+  it("names one of the two kinds, the paper and its token, and nothing else opens", () => {
+    expect(paperAddress("/co-loading/agent-papers/sent/abc/content?t=x.y")).toEqual({ kind: "sent", id: "abc", token: "x.y", download: false });
+    expect(paperAddress("/co-loading/agent-papers/shown/abc/content?t=x.y&download=1")).toEqual({ kind: "shown", id: "abc", token: "x.y", download: true });
+    expect(paperAddress("/co-loading/agent-papers/sent/abc/content")).toMatchObject({ token: null });
+    for (const url of ["/co-loading/agent-papers/other/abc/content?t=x", "/co-loading/agent-papers", "/", "", undefined, "/co-loading/agent-papers/SENT/abc/content"]) expect(paperAddress(url), String(url)).toBeNull();
+    // An address of another host changes nothing: only the path and the token are read.
+    expect(paperAddress("http://elsewhere.test/co-loading/agent-papers/sent/abc/content?t=x")).toMatchObject({ kind: "sent", id: "abc" });
   });
 });

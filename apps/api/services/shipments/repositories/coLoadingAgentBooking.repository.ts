@@ -15,6 +15,7 @@ import { requestsSince } from "./coLoadingAgentChange.repository";
 import { hearsService, inCharge, type Hearer } from "./coLoadingAgentRecord.repository";
 import { endLeftBehind, heldLive } from "./coLoadingSailing.repository";
 import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
+import { type By } from "./agentAnswer";
 
 /** A waiting booking, with where the shipment it names stands now. */
 export type WaitingBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentGone: boolean; onSailingId: string | null };
@@ -25,7 +26,6 @@ export type AnsweredBooking = CoLoadingAgentBookingRecord & { jobNumber: string;
 /** A booking in the agent's list across sailings, with the sailing it is on. */
 export type HomeBooking = AnsweredBooking & { serviceId: string; vessel: string; voyage: string };
 
-type By = { id: string; name: string };
 /** What all bookings waiting on a sailing come to, whether they take room or not. */
 export interface WaitingSum {
   weightKg: number;

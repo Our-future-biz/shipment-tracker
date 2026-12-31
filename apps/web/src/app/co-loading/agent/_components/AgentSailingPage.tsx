@@ -18,7 +18,6 @@ import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessTime, businessToday, formatDayWords } from "@/lib/date";
-import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, goodsWords } from "../../_lib/agentBooking";
 import { agentMissingWords, agentHomeHref, agentSailingHref, agentSailingMarks, noCargoWords, takesCargo } from "../../_lib/agentPortal";
@@ -47,6 +46,7 @@ import { BoxDetailsModal } from "./BoxDetailsModal";
 import { BoxFact } from "./BoxFact";
 import { BookingRows } from "./BookingRows";
 import { AgentWords } from "./AgentWords";
+import { useTakeBack } from "./useTakeBack";
 
 function SailingFacts({ sailing }: { sailing: AgentSailing }) {
   return (
@@ -357,19 +357,8 @@ export function AgentSailingPage() {
   const charges = (money?.charges ?? []).filter((c) => c.sailing.id === sailingId);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const askDetails = () => setDetailsOpen(true);
-  const [leavingBox, setLeavingBox] = useState<AgentBooking | null>(null);
   const { withdraw } = useAgentBooking();
-  const message = useMessages();
-  const takeBack = async () => {
-    if (!leavingBox) return;
-    try {
-      await withdraw.mutateAsync({ id: leavingBox.id, expected: leavingBox.updatedAt });
-      message.success("Booking withdrawn");
-    } catch (err) {
-      message.error(apiErrorMessage(err));
-    }
-    setLeavingBox(null);
-  };
+  const back = useTakeBack((b: AgentBooking) => withdraw.mutateAsync({ id: b.id, expected: b.updatedAt }), "Booking withdrawn");
   const today = businessToday();
   const openForCargo = !!data && takesCargo(data.sailing, today);
   const late = openForCargo && cutoffState(data.sailing.cutoffDate, today) === "passed";
@@ -404,7 +393,7 @@ export function AgentSailingPage() {
           No capacity is known for a {box.containerType}: the totals are shown without a percentage.
         </p>
       )}
-      <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
+      <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: back.ask } : undefined} />
       {/* A guard for an older API, which sends none. */}
       <Answers answered={of.answered ?? []} onAsk={isAgent ? setAsking : undefined} />
       <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} arrival={of.arrival} bar={bar} />
@@ -460,14 +449,9 @@ export function AgentSailingPage() {
               <AgentChargeModal open={charging} onClose={() => setCharging(false)} sailing={data.sailing} own={box.own} />
               <AskChangeModal of={asking} onClose={() => setAsking(null)} />
               <ConfirmModal
-                open={leavingBox !== null}
-                onClose={() => setLeavingBox(null)}
-                onConfirm={() => void takeBack()}
-                loading={withdraw.isPending}
-                danger
+                {...back.dialog}
                 title="Withdraw this booking?"
                 description="It leaves the box and is no longer offered to us. You can book the cargo again while the sailing is open."
-                confirmLabel="Withdraw"
               />
             </>
           )}

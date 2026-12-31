@@ -226,12 +226,15 @@ class CoLoadingAgentFileService {
     const unknown = documentTypeRefusal(documentType);
     if (unknown) throw APIError.invalidArgument(unknown);
     const masterJobId = row.shipmentId ? null : await this.masterJobOf(row, companyId);
+    // Read before what stands there: one accepted after this is seen in the transaction below.
+    const before = isReplaceable(row.kind) ? await repo.acceptedOf(row, companyId) : 0;
     const earlier = (await this.earlierOf([{ ...row, masterJobId }], companyId)).get(row.id) ?? null;
     if (earlier && said.how !== "add" && said.how !== "replace") throw APIError.failedPrecondition(`${earlier.fileName} was accepted before: say whether this file replaces it or is kept beside it.`);
     const replaces = said.how === "replace" ? earlier : null;
     if (replaces?.approved && !canManageDocuments(actor.role)) throw APIError.permissionDenied(replaceApprovedRefusal(replaces.fileName));
     const by = await this.by(actor);
     const settle = async (tx: Tx) => {
+      if (isReplaceable(row.kind) && (await repo.acceptedOf(row, companyId, tx)) !== before) throw APIError.failedPrecondition("A colleague accepted another file of this kind just now: look at it, and accept this one again.");
       if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
       await record.answered(tx, { ...this.of(row), text: `Accepted the agent's file: ${words(row)}${replaces ? `, in place of ${replaces.fileName}` : ""}`, agentText: `Your file is accepted: ${words(row)}` }, actor, by);
     };

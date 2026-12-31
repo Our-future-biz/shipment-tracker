@@ -23,8 +23,8 @@ import { shipmentAuditTable } from "../schemas/shipmentAudit.schema";
 import { requestsSince } from "./coLoadingAgentChange.repository";
 import { hearsService, inCharge, type Hearer } from "./coLoadingAgentRecord.repository";
 import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
+import { answerColumns, type By } from "./agentAnswer";
 
-type By = { id: string; name: string };
 /** `requests`: how many the account made today, where one is judged. */
 type ServiceJudge = (service: CoLoadingServiceRecord | undefined, waiting: number, requests: number) => void;
 
@@ -485,13 +485,11 @@ class CoLoadingAgentQueueRepository {
     return row ?? null;
   }
 
-  /** Settles a proposal that waits, in the caller's transaction when given; false when it no longer waits. */
+  /** Settles a proposal that waits, in the caller's transaction when given; false when it no longer waits. The agent can only take it back, never change it: what waits is as the page showed it. */
   async settleProposal(id: string, companyId: string, set: { status: "approved"; sailingId: string } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update"> = db): Promise<boolean> {
-    const now = new Date();
-    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: now };
     const rows = await on
       .update(proposals)
-      .set({ ...set, ...decided, updatedAt: now })
+      .set(answerColumns(set, by, new Date()))
       .where(and(eq(proposals.id, id), eq(proposals.companyId, companyId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt)))
       .returning({ id: proposals.id });
     return rows.length > 0;

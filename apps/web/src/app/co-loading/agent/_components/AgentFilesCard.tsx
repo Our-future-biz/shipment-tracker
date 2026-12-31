@@ -9,14 +9,13 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useAgentFileActions, useAgentFiles, type AgentFile, type AgentShownFile } from "@/hooks/useAgentFiles";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
-import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, formatDayWords } from "@/lib/date";
-import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, REF } from "@/styles/ui";
 import { FILE_STATUS, filePlace } from "../../_lib/agentFiles";
 import { PaperLink } from "../../_components/PaperLink";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentFileModal, type FilePlace } from "./AgentFileModal";
+import { useTakeBack } from "./useTakeBack";
 
 const ROW = "flex flex-wrap items-start gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700";
 const SUBHEAD = "m-0 border-b border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold text-slate-700";
@@ -36,10 +35,9 @@ export function AgentFilesCard({ agent, places, belongs, severalBoxes = false }:
   const { files, isLoading, isError, refreshFailed, refetch, previewSource } = useAgentFiles(agent);
   const { withdraw } = useAgentFileActions();
   const preview = useFilePreview();
-  const message = useMessages();
   const size = useNarrowWindow() ? "large" : "small";
   const [open, setOpen] = useState(false);
-  const [leaving, setLeaving] = useState<AgentFile | null>(null);
+  const back = useTakeBack((f: AgentFile) => withdraw.mutateAsync({ id: f.id, expected: f.updatedAt }), "File withdrawn");
   const isAgent = !agent;
   if (isLoading) return null;
   if (isError || !files) return <RefreshFailed boxed what="files" onRetry={refetch} />;
@@ -47,16 +45,6 @@ export function AgentFilesCard({ agent, places, belongs, severalBoxes = false }:
   const shown = files.shown.filter(belongs);
   const sends = isAgent && places.length > 0;
   if (sent.length + shown.length === 0 && !sends) return null;
-  const confirm = async () => {
-    if (!leaving) return;
-    try {
-      await withdraw.mutateAsync({ id: leaving.id, expected: leaving.updatedAt });
-      message.success("File withdrawn");
-    } catch (err) {
-      message.error(apiErrorMessage(err));
-    }
-    setLeaving(null);
-  };
   return (
     <>
       <SectionCard title="Files" bodyClassName="p-0" extra={sent.length + shown.length > 0 && <CountChip count={sent.length + shown.length} />}>
@@ -104,7 +92,7 @@ export function AgentFilesCard({ agent, places, belongs, severalBoxes = false }:
                       {formatDayWords(businessDayOf(f.decidedAt ?? f.sentAt))}
                     </span>
                     {isAgent && f.status === "waiting" && (
-                      <Button size={size} danger aria-label={`Withdraw ${f.fileName}`} onClick={() => setLeaving(f)}>
+                      <Button size={size} danger aria-label={`Withdraw ${f.fileName}`} onClick={() => back.ask(f)}>
                         Withdraw
                       </Button>
                     )}
@@ -119,7 +107,7 @@ export function AgentFilesCard({ agent, places, belongs, severalBoxes = false }:
       </SectionCard>
       {preview.modal}
       {sends && <AgentFileModal open={open} onClose={() => setOpen(false)} places={places} />}
-      <ConfirmModal open={leaving !== null} onClose={() => setLeaving(null)} onConfirm={() => void confirm()} loading={withdraw.isPending} danger title="Withdraw this file?" description="We no longer see it, and it is deleted. You can send it again." confirmLabel="Withdraw" />
+      <ConfirmModal {...back.dialog} title="Withdraw this file?" description="We no longer see it, and it is deleted. You can send it again." />
     </>
   );
 }

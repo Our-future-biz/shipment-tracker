@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "../../db/db";
 import { NO_MORE, type BookingFields } from "../../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
-import { coLoadingAgentQueueRepository as repo, askedByAgent, queueWaiting } from "../../repositories/coLoadingAgentQueue.repository";
+import { coLoadingAgentQueueRepository as repo, askedByAgent, QUEUE_MAX, queueWaiting } from "../../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentRecordRepository as record, type Hearer, type NewAct } from "../../repositories/coLoadingAgentRecord.repository";
 import { coLoadingSailingRepository, type SaidOfMark } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../../repositories/coLoadingService.repository";
@@ -107,6 +107,16 @@ describe("shipments confirmed to the agent", () => {
     await w.confirm(waiting.id);
     for (const [s, stage] of [[inBox, "closed"], [sailed, "departed"]] as const) await db.insert(links).values({ companyId: w.companyId, sailingId: (await w.newSailing(w.service.id, stage)).id, shipmentId: s.id });
     expect((await w.listed()).map((r) => r.id)).toEqual([waiting.id, inBox.id, sailed.id]);
+  });
+
+  it("are listed up to the most a page shows, and said to be more; the counts are of all of them", async () => {
+    const w = await world();
+    const many = await db.insert(shipmentTable).values(Array.from({ length: QUEUE_MAX + 1 }, (_, i) => ({ companyId: w.companyId, jobNumber: `M${i}`, tradeDirection: "Import", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", agentId: w.agent }))).returning({ id: shipmentTable.id });
+    expect(await repo.toConfirm(w.service, w.agent, w.companyId)).toMatchObject({ more: true });
+    await db.insert(cargo).values(many.map((s) => ({ companyId: w.companyId, serviceId: w.service.id, agentCustomerId: w.agent, shipmentId: s.id, status: "confirmed" }) as typeof cargo.$inferInsert));
+    const { rows, more } = await repo.shipmentsOf([w.service.id], w.agent, w.companyId);
+    expect([rows.length, more]).toEqual([QUEUE_MAX, true]);
+    expect((await repo.standing([w.service.id], w.agent, w.companyId)).reduce((n, g) => n + g.n, 0)).toBe(QUEUE_MAX + 1);
   });
 
   it("are counted by where they stand as the list has them, and hold the service while they are with the agent", async () => {

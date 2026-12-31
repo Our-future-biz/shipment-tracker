@@ -113,6 +113,13 @@ export const PRIVATE_TYPES: readonly string[] = DOCUMENT_TYPES.filter((t) => t.e
 /** Where a file's bytes are kept: by the day first, so that the job that clears storage reads a few days and not all of it. */
 export const agentFileKey = (day: string, agentCustomerId: string, id: string): string => `${day}/${agentCustomerId}/${id}`;
 
+/** Which paper a public link names, and its token: /co-loading/agent-papers/<kind>/<id>/content?t=<token>[&download=1]. Null when it names none. */
+export function paperAddress(requestUrl: string | undefined): { kind: "sent" | "shown"; id: string; token: string | null; download: boolean } | null {
+  const url = new URL(requestUrl ?? "", "http://localhost");
+  const [, , kind, id = ""] = url.pathname.split("/").filter(Boolean);
+  return kind === "sent" || kind === "shown" ? { kind, id, token: url.searchParams.get("t"), download: url.searchParams.get("download") === "1" } : null;
+}
+
 /** The source_ref of the document an agent's file became. */
 export const agentFileRef = (id: string): string => `agent:${id}`;
 

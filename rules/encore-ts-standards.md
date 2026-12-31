@@ -86,6 +86,9 @@ call (`expose: false`) are not held to it.
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
   What it asks us for - bookings, changes, proposed boxes and charges - counts together against a daily limit per account
   (`withDailyLimit`, `shipments/services/coLoadingAgentLimit.ts`), and its files by themselves: a new kind of request from it goes through that too.
+  What it does at once on its own cargo - received, on hold, put in or taken out of a box, the box's details - has no limit:
+  it only changes what is already the agent's, leaves nothing for us to answer, and is in the record with who and when.
+  What it asks ends in one way (`settleAsked`, `shipments/repositories/agentAnswer.ts`): once, and only as the page showed it.
   Each form that adds something sends one `requestId` for every send of it (`lib/requestId.ts`), so a second send after a lost answer adds nothing.
   Our answer to what it asked is written in the record it reads with the answer itself (`coLoadingAgentRecordService.answered`), both or neither.
   Its password is its own: nobody of us types one. A manager makes a one-time link (`auth.userPasswordLink`,

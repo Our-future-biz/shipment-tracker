@@ -132,6 +132,28 @@ describe("our answer to a file", () => {
     expect(history).toMatchObject([{ oldValue: expect.stringMatching(/^1\.pdf \(Packing list\): approved/), newValue: "2.pdf (Packing list), sent by the handling agent" }]);
   });
 
+  it("asks again when a colleague accepted another file of the kind at the same moment", async () => {
+    const w = await world();
+    const boss = { userID: randomUUID(), companyID: w.companyId, role: "manager" };
+    const sent = async (kind: string, sha256: string, shipmentId: string | null) => {
+      const storageKey = randomUUID();
+      await agentFileBucket.upload(storageKey, Buffer.from(sha256));
+      const id = (await w.send({ kind, fileName: `${sha256}.pdf`, sha256, storageKey, shipmentId }))!;
+      return { id, at: (await repo.get(id, w.companyId))!.updatedAt.toISOString() };
+    };
+    // A shipment's papers take turns on the shipment, a box's on the place itself.
+    for (const [kind, shipmentId] of [["packing", w.mine.id], ["mbl", null]] as const) {
+      const two = [await sent(kind, `${kind}1`, shipmentId), await sent(kind, `${kind}2`, shipmentId)];
+      const both = await Promise.allSettled(two.map((f) => service.accept(f.id, f.at, {}, boss)));
+      expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(both.find((r) => r.status === "rejected")).toMatchObject({ reason: { code: "failed_precondition" } });
+      const late = two[both.findIndex((r) => r.status === "rejected")]!;
+      expect((await repo.get(late.id, w.companyId))!.status).toBe("waiting");
+      await service.accept(late.id, late.at, { how: "add" }, boss);
+      expect((await repo.get(late.id, w.companyId))!.status).toBe("accepted");
+    }
+  });
+
   it("files a box's paper on the Master Job, the earlier one set aside", async () => {
     const w = await world();
     const boss = { userID: randomUUID(), companyID: w.companyId, role: "manager" };

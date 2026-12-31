@@ -8,9 +8,9 @@ import { coLoadingAgentChargeTable as t, type CoLoadingAgentChargeRecord } from 
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { shipmentPushOutboxTable as outbox } from "../schemas/shipmentPushOutbox.schema";
+import { settleAsked, type Answer, type By } from "./agentAnswer";
 import { requestsSince } from "./coLoadingAgentChange.repository";
 
-type By = { id: string; name: string };
 export type ListedCharge = CoLoadingAgentChargeRecord & { jobNumber: string; shipper: string; vessel: string; voyage: string; stage: string };
 /** A routed booking we accepted, with its agreed money. */
 export type MoneyBooking = { id: string; source: "booking" | "cargo"; serviceId: string; jobNumber: string; shipper: string; consignee: string; reference: string; charges: AgentCharge[]; decidedAt: Date | null };
@@ -68,15 +68,8 @@ export const coLoadingAgentChargeRepository = {
   },
 
   /** Settles a charge that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */
-  async settle(id: string, companyId: string, expected: string, set: { status: "accepted" } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update"> = db): Promise<boolean> {
-    const at = new Date();
-    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: at };
-    const rows = await on
-      .update(t)
-      .set({ ...set, ...decided, updatedAt: at })
-      .where(and(live(companyId), eq(t.id, id), eq(t.status, "waiting"), sql`date_trunc('milliseconds', ${t.updatedAt}) = ${expected}::timestamptz`))
-      .returning({ id: t.id });
-    return rows.length > 0;
+  settle(id: string, companyId: string, expected: string, answer: Answer, by: By, on?: Pick<Tx, "update">): Promise<boolean> {
+    return settleAsked(t, id, companyId, expected, answer, by, on);
   },
 
   /** The agent's routed bookings we accepted that still have their shipment, of these services, the last accepted first. */

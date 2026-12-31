@@ -12,8 +12,8 @@ import { masterJobTable } from "../schemas/masterJob.schema";
 import { masterJobDocumentTable } from "../schemas/masterJobDocument.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
 import { shipmentAttachmentTable } from "../schemas/shipmentAttachment.schema";
+import { settleAsked, type Answer, type By } from "./agentAnswer";
 
-type By = { id: string; name: string };
 /** Where a shipment or a box stands with its agent. */
 export interface AgentPlace {
   serviceId: string;
@@ -121,6 +121,14 @@ export const coLoadingAgentFileRepository = {
     return new Map(files.map((f) => [f.id, rows.filter((r) => r.agentCustomerId === f.agentCustomerId && r.kind === f.kind && samePlace(f, r)).map((r) => ({ id: r.id, fileName: r.fileName }))]));
   },
 
+  /** How many files of this one's kind and place we accepted. In a transaction those who accept one there take turns from here to its end, so that two of us never each miss the other's. */
+  async acceptedOf(file: CoLoadingAgentFileRecord, companyId: string, tx?: Tx): Promise<number> {
+    const place = file.shipmentId ? eq(t.shipmentId, file.shipmentId) : and(isNull(t.shipmentId), file.sailingId ? eq(t.sailingId, file.sailingId) : isNull(t.sailingId));
+    await tx?.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-file:${file.shipmentId ?? file.sailingId}:${file.kind}`}))`);
+    const [row] = await (tx ?? db).select({ n: count() }).from(t).where(and(live(companyId), place, eq(t.kind, file.kind), eq(t.agentCustomerId, file.agentCustomerId), eq(t.status, "accepted")));
+    return row?.n ?? 0;
+  },
+
   /** A file its link still opens: not withdrawn, and - once answered - of a service this agent still has. One that waits is ours to look at whoever has the service. */
   async openable(id: string, companyId: string): Promise<CoLoadingAgentFileRecord | null> {
     const [row] = await db
@@ -140,15 +148,8 @@ export const coLoadingAgentFileRepository = {
   },
 
   /** Settles a file that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */
-  async settle(id: string, companyId: string, expected: string, set: { status: "accepted" } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update"> = db): Promise<boolean> {
-    const at = new Date();
-    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: at };
-    const rows = await on
-      .update(t)
-      .set({ ...set, ...decided, updatedAt: at })
-      .where(and(live(companyId), eq(t.id, id), eq(t.status, "waiting"), sql`date_trunc('milliseconds', ${t.updatedAt}) = ${expected}::timestamptz`))
-      .returning({ id: t.id });
-    return rows.length > 0;
+  settle(id: string, companyId: string, expected: string, answer: Answer, by: By, on?: Pick<Tx, "update">): Promise<boolean> {
+    return settleAsked(t, id, companyId, expected, answer, by, on);
   },
 
   // ─── Whose papers are the agent's ───

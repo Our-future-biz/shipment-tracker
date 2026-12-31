@@ -13,7 +13,6 @@ import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { businessToday, formatDayWords } from "@/lib/date";
-import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF } from "@/styles/ui";
 import { answersShown, bookingMatches, byReceived, fileName, queueCsv, receivedNoBox, shipmentMatches, toReceive, type HomeService, type HomeView, type ReceivedSort } from "../../_lib/agentHome";
 import { agentSailingHref, notAllWords } from "../../_lib/agentPortal";
@@ -30,6 +29,7 @@ import { HoldModal } from "./HoldModal";
 import { PickBoxModal } from "./PickBoxModal";
 import { ProposeBoxModal } from "./ProposeBoxModal";
 import { ReceivedModal } from "./ReceivedModal";
+import { useTakeBack } from "./useTakeBack";
 
 const ASKED = { asked: { tone: "amber", text: "Waiting for our answer" }, confirmed: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
 
@@ -112,7 +112,6 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
   const cancelled = cancelledOf(useAgentChanges(agent).changes);
   const { sailings } = useAgentSailings(agent);
   const actions = useAgentQueueActions();
-  const message = useMessages();
   const narrow = useNarrowWindow();
   const [status, setStatus] = useState<string>("all");
   const [sort, setSort] = useState<ReceivedSort>("");
@@ -121,7 +120,7 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
   const [one, setOne] = useState<AgentQueueShipment | null>(null);
   const [open, setOpen] = useState<"box" | "received" | "hold" | "book" | "propose" | null>(null);
   const [changed, setChanged] = useState<AgentAskedCargo | null>(null);
-  const [leaving, setLeaving] = useState<{ asked: AgentAskedCargo } | { box: AgentBoxProposal } | null>(null);
+  const back = useTakeBack((of: { asked: AgentAskedCargo } | { box: AgentBoxProposal }) => ("box" in of ? actions.withdrawBox.mutateAsync(of.box.id) : actions.withdraw.mutateAsync({ id: of.asked.id, expected: of.asked.updatedAt })));
   const isAgent = !agent;
   const mine = <T extends { serviceId: string }>(list: readonly T[]) => list.filter((x) => x.serviceId === service.id);
   const own = mine(queue?.shipments ?? []);
@@ -150,17 +149,6 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
   };
   // "Tick all" is for what is listed: what was ticked before a search stays.
   const tick = (ids: string[]) => setTicked(ids.length === 0 ? [] : tickedAll([...new Set([...chosen.filter((s) => !shown.includes(s)).map((s) => s.id), ...ids])]));
-  const withdraw = async () => {
-    if (!leaving) return;
-    try {
-      if ("box" in leaving) await actions.withdrawBox.mutateAsync(leaving.box.id);
-      else await actions.withdraw.mutateAsync({ id: leaving.asked.id, expected: leaving.asked.updatedAt });
-      message.success("Withdrawn");
-    } catch (err) {
-      message.error(apiErrorMessage(err));
-    }
-    setLeaving(null);
-  };
   // A change is asked of one booking at a time, and only of one the agent made: what we confirmed ourselves is ours.
   const single = chosen.length === 1 && chosen[0]!.bookingId ? chosen[0]!.bookingId : null;
   // Why a button below is grey, in words: a phone shows no hint over it.
@@ -286,13 +274,13 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
                       setChanged(a);
                       setOpen("book");
                     },
-                    withdraw: (a) => setLeaving({ asked: a }),
+                    withdraw: (a) => back.ask({ asked: a }),
                     ask: onAsk,
                   }
                 : undefined
             }
           />
-          <Proposals proposals={answersShown(mine(queue.proposals), view)} withdraw={isAgent ? (p) => setLeaving({ box: p }) : undefined} />
+          <Proposals proposals={answersShown(mine(queue.proposals), view)} withdraw={isAgent ? (p) => back.ask({ box: p }) : undefined} />
         </>
       )}
       {narrow && isAgent && chosen.length > 0 && <PhoneBar words={tickWords}>{buttons}</PhoneBar>}
@@ -304,14 +292,9 @@ export function AgentQueue({ agent, service, view, search, onAsk }: AgentQueuePr
           <AgentBookingModal open={open === "book"} onClose={() => setOpen(null)} on={null} service={service} booking={changed && askedAsBooking(changed)} />
           <ProposeBoxModal open={open === "propose"} onClose={() => setOpen(null)} service={service} sailings={coming} />
           <ConfirmModal
-            open={leaving !== null}
-            onClose={() => setLeaving(null)}
-            onConfirm={() => void withdraw()}
-            loading={actions.withdraw.isPending || actions.withdrawBox.isPending}
-            danger
-            title={leaving && "box" in leaving ? "Withdraw this box?" : "Withdraw this booking?"}
+            {...back.dialog}
+            title={back.item && "box" in back.item ? "Withdraw this box?" : "Withdraw this booking?"}
             description="It is no longer offered to us. You can send it again."
-            confirmLabel="Withdraw"
           />
         </>
       )}

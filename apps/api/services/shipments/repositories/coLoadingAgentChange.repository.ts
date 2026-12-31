@@ -9,8 +9,8 @@ import { coLoadingAgentChargeTable as charges } from "../schemas/coLoadingAgentC
 import { coLoadingAgentChangeTable as changes, type CoLoadingAgentChangeRecord } from "../schemas/coLoadingAgentChange.schema";
 import { coLoadingBoxProposalTable as proposals } from "../schemas/coLoadingBoxProposal.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
+import { settleAsked, type Answer, type By } from "./agentAnswer";
 
-type By = { id: string; name: string };
 export type ListedChange = CoLoadingAgentChangeRecord & { jobNumber: string; shipper: string; consignee: string };
 
 const live = (companyId: string) => and(eq(changes.companyId, companyId), isNull(changes.deletedAt));
@@ -91,15 +91,8 @@ class CoLoadingAgentChangeRepository {
   }
 
   /** Settles a change that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */
-  async settle(id: string, companyId: string, expected: string, set: { status: "accepted" } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update" | "select"> = db): Promise<boolean> {
-    const at = new Date();
-    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: at };
-    const rows = await on
-      .update(changes)
-      .set({ ...set, ...decided, updatedAt: at })
-      .where(and(live(companyId), eq(changes.id, id), eq(changes.status, "waiting"), sql`date_trunc('milliseconds', ${changes.updatedAt}) = ${expected}::timestamptz`))
-      .returning({ id: changes.id });
-    return rows.length > 0;
+  settle(id: string, companyId: string, expected: string, answer: Answer, by: By, on?: Pick<Tx, "update">): Promise<boolean> {
+    return settleAsked(changes, id, companyId, expected, answer, by, on);
   }
 
   /** The booking as it is agreed now. Its packages are kept beside what else the agent said of it. */

@@ -3,6 +3,7 @@ import type { MaxLen, MinLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { writeFileResponse, writeNotFound } from "../../../lib/fileContent";
 import type { AgentFiles, AgentVisibility, ServiceAgentFiles } from "../interfaces/interfaces";
+import { paperAddress } from "../lib/coLoadingAgentFile";
 import { coLoadingAgentFileService as service } from "../services/coLoadingAgentFile.service";
 
 // The papers between us and a handling agent (lib/coLoadingAgentFile). The endpoints under /co-loading/agent/ are the agent's
@@ -81,19 +82,17 @@ export const masterJobAgentVisibilitySet = api(
 );
 
 // Streams the raw bytes. Inline only for allow-listed safe types; otherwise a download.
-// Path: /co-loading/agent-papers/:kind/:id/content?t=<token>[&download=1], kind "sent" or "shown"
 export const coLoadingAgentPaperContent = api.raw(
   // Public by necessity: the browser opens this as a plain link, without the auth header. The link carries a short-lived signed
   // token naming the file and the company, given only in the lists above; without a valid one nothing is served.
   { expose: true, auth: false, method: "GET", path: "/co-loading/agent-papers/:kind/:id/content" },
   async (req, resp) => {
-    const url = new URL(req.url ?? "", "http://localhost");
-    const [, , kind, id] = url.pathname.split("/").filter(Boolean); // [co-loading, agent-papers, kind, id, content]
-    const file = kind === "sent" || kind === "shown" ? await service.content(kind, id ?? "", url.searchParams.get("t")) : null;
+    const of = paperAddress(req.url);
+    const file = of && (await service.content(of.kind, of.id, of.token));
     if (!file) return writeNotFound(resp);
     // The address holds the token: kept in no cache, and told to no page the file leads to.
     resp.setHeader("Cache-Control", "private, no-store");
     resp.setHeader("Referrer-Policy", "no-referrer");
-    writeFileResponse(resp, file, url.searchParams.get("download") === "1");
+    writeFileResponse(resp, file, of.download);
   },
 );
