@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn(), usersList: vi.fn() }));
-const queue = vi.hoisted(() => ({ shipmentsOf: vi.fn(), askedOf: vi.fn(), proposalsOf: vi.fn(), toConfirm: vi.fn(), confirm: vi.fn(), takeBack: vi.fn(), ensureConfirmed: vi.fn(), holdConfirmed: vi.fn(), holdBox: vi.fn(), ownInBox: vi.fn(), setReceived: vi.fn(), ask: vi.fn(), cargoOf: vi.fn(), change: vi.fn(), holdAsked: vi.fn(), confirmAsked: vi.fn(), refuseAsked: vi.fn(), propose: vi.fn(), proposal: vi.fn(), settleProposal: vi.fn(), addAct: vi.fn(), waitingForUs: vi.fn(), actsFor: vi.fn(), actsSeen: vi.fn() }));
+const queue = vi.hoisted(() => ({ shipmentsOf: vi.fn(), standing: vi.fn(), askedOf: vi.fn(), proposalsOf: vi.fn(), toConfirm: vi.fn(), confirm: vi.fn(), takeBack: vi.fn(), ensureConfirmed: vi.fn(), holdConfirmed: vi.fn(), holdBox: vi.fn(), ownInBox: vi.fn(), setReceived: vi.fn(), ask: vi.fn(), cargoOf: vi.fn(), change: vi.fn(), holdAsked: vi.fn(), confirmAsked: vi.fn(), refuseAsked: vi.fn(), propose: vi.fn(), proposal: vi.fn(), settleProposal: vi.fn(), addAct: vi.fn(), waitingForUs: vi.fn(), actsFor: vi.fn(), actsSeen: vi.fn() }));
 const sailings = vi.hoisted(() => ({ get: vi.fn(), boxShipments: vi.fn(), cargoOfShipments: vi.fn(), shipmentsToLink: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 const roll = vi.hoisted(() => ({ link: vi.fn(), remove: vi.fn(), move: vi.fn(), mark: vi.fn() }));
@@ -41,6 +41,7 @@ const EXPORT = "dddddddd-4444-4444-8444-555555555555";
 const ASKED = "ffffffff-6666-4666-8666-666666666666";
 const agent = { userID: "ag1", companyID: COMPANY, role: "agent" };
 const staff = { userID: "u1", companyID: COMPANY, role: "user" };
+const boss = { ...staff, role: "manager" };
 const lane = (id: string, handlingAgentId: string | null, direction = "import") => ({ id, name: "Shanghai", serviceName: "ISHA", direction, mode: "sea_lcl", origin: "Shanghai", destination: "Praha", inlandWeightKg: null, handlingAgentId, closedAt: null });
 const row = (more: object = {}) => ({ id: SAILING, serviceId: LANE, companyId: COMPANY, vessel: "WEEK 2", voyage: "", stage: "open", departureDate: null, masterJobId: null, ...more });
 const queued = (id: string, more: object = {}) => ({ id, serviceId: LANE, jobNumber: id === A ? "CZ1" : "CZ2", houseBolNumber: "", shipper: "S", consignee: "C", cargoDescription: "", cancelled: false, receivedOn: null, confirmedAt: new Date(), sailingId: null, vessel: null, voyage: null, stage: null, departureDate: null, loadState: null, ...more });
@@ -296,9 +297,11 @@ describe("our side", () => {
   it("says when a list is cut short", async () => {
     queue.toConfirm.mockResolvedValue({ rows: [{ id: A, jobNumber: "CZ1" }], more: true });
     queue.shipmentsOf.mockResolvedValue({ rows: [queued(B)], more: true });
-    expect(await service.ofService(LANE, COMPANY)).toMatchObject({ toConfirm: [{ id: A }], moreToConfirm: true, shipments: [{ id: B }], more: true });
+    // Counted by what it stands on, put together by status.
+    queue.standing.mockResolvedValue([{ serviceId: LANE, cancelled: false, stage: null, loadState: null, n: 400 }, { serviceId: LANE, cancelled: false, stage: "open", loadState: "booked", n: 100 }, { serviceId: LANE, cancelled: false, stage: "closed", loadState: "booked", n: 20 }]);
+    expect(await service.ofService(LANE, COMPANY)).toMatchObject({ toConfirm: [{ id: A }], moreToConfirm: true, shipments: [{ id: B }], more: true, counts: [{ serviceId: LANE, status: "waiting_box", count: 400 }, { serviceId: LANE, status: "in_box", count: 120 }] });
     lanes.get.mockResolvedValue(lane(LANE, MINE, "export"));
-    expect(await service.ofService(LANE, COMPANY)).toEqual({ toConfirm: [], moreToConfirm: false, shipments: [], more: false, asked: [], proposals: [] });
+    expect(await service.ofService(LANE, COMPANY)).toEqual({ toConfirm: [], moreToConfirm: false, shipments: [], more: false, counts: null, asked: [], proposals: [] });
   });
 
   it("takes back only what is in no box", async () => {
@@ -312,24 +315,27 @@ describe("our side", () => {
     const asked = { id: ASKED, companyId: COMPANY, serviceId: LANE, agentCustomerId: MINE, status: "asked", ...cargo, kind: "routed", weightKg: "100.0", volumeCbm: "1.000", charges: [{ type: "revenue", what: "Freight", amount: 5, currency: "EUR" }] };
     queue.cargoOf.mockResolvedValue(asked);
     queue.holdAsked.mockResolvedValue(asked);
+    // Routed: a manager's. Nominated cargo any of us confirms.
+    await expect(service.acceptAsked(ASKED, "t", staff)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(shipments.create).not.toHaveBeenCalled();
     shipments.create.mockImplementation(async (_c: string, _v: object, _u: string, o: { within: { before: (tx: unknown) => Promise<void>; after: (tx: unknown, s: object) => Promise<void> } }) => {
       await o.within.before("tx");
       await o.within.after("tx", { id: A });
       return { shipment: { id: A, jobNumber: "CZ9" } };
     });
-    expect(await service.acceptAsked(ASKED, "t", staff)).toEqual({ shipmentId: A, jobNumber: "CZ9" });
+    expect(await service.acceptAsked(ASKED, "t", boss)).toEqual({ shipmentId: A, jobNumber: "CZ9" });
     expect(shipments.create).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ personInCharge: "jana@cto.cz", agentId: MINE }), "u1", expect.anything());
     expect(queue.confirmAsked).toHaveBeenCalledWith("tx", asked, A, { id: "u1", name: "Agent Wang" });
-    expect(push.oweAgentCharges).toHaveBeenCalledWith("tx", { companyId: COMPANY, shipmentId: A, userId: "u1", role: "user" }, ASKED);
+    expect(push.oweAgentCharges).toHaveBeenCalledWith("tx", { companyId: COMPANY, shipmentId: A, userId: "u1", role: "manager" }, ASKED);
     expect(roll.link).not.toHaveBeenCalled();
     // Changed by the agent meanwhile, or answered by a colleague: nothing is made.
     for (const [now, code] of [["changed", "aborted"], ["decided", "failed_precondition"]] as const) {
       queue.holdAsked.mockResolvedValue(now);
-      await expect(service.acceptAsked(ASKED, "t", staff)).rejects.toMatchObject({ code });
+      await expect(service.acceptAsked(ASKED, "t", boss)).rejects.toMatchObject({ code });
     }
     expect(queue.confirmAsked).toHaveBeenCalledTimes(1);
     lanes.requireOpen.mockResolvedValue(lane(LANE, THEIRS));
-    await expect(service.acceptAsked(ASKED, "t", staff)).rejects.toMatchObject({ message: expect.stringContaining("another handling agent") });
+    await expect(service.acceptAsked(ASKED, "t", boss)).rejects.toMatchObject({ message: expect.stringContaining("another handling agent") });
   });
 
   it("makes a sailing of a proposed box once, and refuses with a reason", async () => {

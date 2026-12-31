@@ -21,8 +21,8 @@ import { waitingInBoxes } from "../../services/coLoadingWaiting";
 const BY = { id: randomUUID(), name: "Agent Wang" };
 const BOSS = { id: randomUUID(), name: "Boss" };
 const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }] };
-const openOnly = (s: { stage: string }) => {
-  const closed = bookingClosed(s.stage);
+const openOnly = (s: { stage: string; departureDate: string | null }) => {
+  const closed = bookingClosed(s, "2026-12-31");
   if (closed) throw new Error(closed);
 };
 const newSailing = async (companyId: string, stage = "open") => (await db.insert(sailings).values({ companyId, serviceId: randomUUID(), vessel: "WEEK 2", pol: "A", pod: "B", hub: "C", containerType: "40' HC", stage }).returning())[0]!;
@@ -59,6 +59,19 @@ describe("a handling agent's booking", () => {
     const held = async (but?: string[]) => (await waitingInBoxes([s], companyId, but)).get(s.id)!.map((b) => b.id);
     expect((await held()).sort()).toEqual([named!.id, loose!.id].sort());
     expect(await held([own.id])).toEqual([loose!.id]);
+  });
+
+  it("is judged beside what all bookings waiting on the sailing come to, whoever's they are", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const s = await newSailing(companyId);
+    const first = await book(s.id, companyId, agent);
+    if (typeof first === "string") throw new Error("not booked");
+    await book(s.id, companyId, randomUUID());
+    const seen: unknown[] = [];
+    await repo.create({ sailingId: s.id, agentCustomerId: agent, kind: "routed", shipmentId: null, jobNumber: "", fields }, companyId, BY, (_s, waiting, _l, sum) => void seen.push([waiting, sum]));
+    expect(seen).toEqual([[1, { weightKg: 2401, volumeCbm: 10.25 }]]);
+    await repo.change(first, { ...fields, colli: 5 }, first.updatedAt.toISOString(), "", BY, (_s, sum) => void seen.push(sum));
+    expect(seen[1]).toEqual({ weightKg: 3601.5, volumeCbm: 15.375 });
   });
 
   it("is not made on a closed sailing or in another company", async () => {

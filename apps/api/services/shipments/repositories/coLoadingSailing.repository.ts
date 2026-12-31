@@ -195,6 +195,22 @@ export const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLo
     .orderBy(asc(sailings.id))
     .for("share");
 
+/** The live sailings of these services that have not left by their stage. */
+const stillHere = (serviceIds: string[], companyId: string) => and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["open", "closed"]));
+
+/** Those of onTheWaterOfServices. */
+const onWater = (serviceIds: string[], companyId: string, exportSince?: Date) => {
+  const exportService = sql`EXISTS (SELECT 1 FROM ${coLoadingServiceTable} WHERE ${coLoadingServiceTable.id} = ${sailings.serviceId} AND ${coLoadingServiceTable.companyId} = ${sailings.companyId} AND ${coLoadingServiceTable.direction} = 'export')`;
+  const arrivedSince = exportSince
+    ? and(
+        inArray(sailings.stage, ["arrived", "devanned"]),
+        exportService,
+        sql`EXISTS (SELECT 1 FROM ${costChanges} WHERE ${costChanges.companyId} = ${sailings.companyId} AND ${costChanges.sailingId} = ${sailings.id} AND ${costChanges.kind} = 'stage' AND ${costChanges.newNote} ~ '^(Arrived|Devanned)' AND ${costChanges.changedAt} >= ${exportSince.toISOString()}::timestamptz)`,
+      )
+    : undefined;
+  return and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(eq(sailings.stage, "departed"), and(eq(sailings.stage, "arrived"), sql`NOT ${exportService}`), arrivedSince));
+};
+
 // A Co-Loading service's sailings (lib/coLoadingSailing), always read within one company.
 class CoLoadingSailingRepository {
   /** The service's live sailings, the last one made first; the page orders them by departure. */
@@ -729,7 +745,7 @@ class CoLoadingSailingRepository {
    */
   async comingOfServices(serviceIds: string[], companyId: string, today: string, withSlipped = false): Promise<CoLoadingSailingRecord[]> {
     if (serviceIds.length === 0) return [];
-    const ofServices = and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["open", "closed"]));
+    const ofServices = stillHere(serviceIds, companyId);
     const coming = db
       .select()
       .from(sailings)
@@ -768,17 +784,27 @@ class CoLoadingSailingRepository {
    * The sailings of these services on the water (Owl Council 2, L6): set to Departed or Arrived and
    * not yet Devanned - the box has left and its work is not done. An export box is unpacked abroad,
    * not at our hub: its work here ends once it has Arrived (Test Council S1-Q3 (b)). The last to
-   * leave first; at most 100.
+   * leave first; at most 100. `exportSince`: for the agent portal - the agent abroad unpacks an export box, so one that has
+   * arrived stays listed while it was set to Arrived, or Devanned, since then (Council Outlay 18, D3).
    */
-  async onTheWaterOfServices(serviceIds: string[], companyId: string): Promise<CoLoadingSailingRecord[]> {
+  async onTheWaterOfServices(serviceIds: string[], companyId: string, exportSince?: Date): Promise<CoLoadingSailingRecord[]> {
     if (serviceIds.length === 0) return [];
-    const exportService = sql`EXISTS (SELECT 1 FROM ${coLoadingServiceTable} WHERE ${coLoadingServiceTable.id} = ${sailings.serviceId} AND ${coLoadingServiceTable.companyId} = ${sailings.companyId} AND ${coLoadingServiceTable.direction} = 'export')`;
     return db
       .select()
       .from(sailings)
-      .where(and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(eq(sailings.stage, "departed"), and(eq(sailings.stage, "arrived"), sql`NOT ${exportService}`))))
+      .where(onWater(serviceIds, companyId, exportSince))
       .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
       .limit(100);
+  }
+
+  /** How many sailings the agent portal's two lists have in all (comingOfServices with the slipped ones, onTheWaterOfServices): the lists stop at their limits. */
+  async agentTotals(serviceIds: string[], companyId: string, today: string, exportSince: Date): Promise<{ coming: number; onTheWater: number }> {
+    if (serviceIds.length === 0) return { coming: 0, onTheWater: 0 };
+    const [[coming], [water]] = await Promise.all([
+      db.select({ n: count() }).from(sailings).where(and(stillHere(serviceIds, companyId), sql`(${dueDay} IS NULL OR ${dueDay} >= ${slippedSince(today)})`)),
+      db.select({ n: count() }).from(sailings).where(onWater(serviceIds, companyId, exportSince)),
+    ]);
+    return { coming: coming?.n ?? 0, onTheWater: water?.n ?? 0 };
   }
 
   /**

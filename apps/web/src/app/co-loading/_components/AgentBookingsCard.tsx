@@ -9,10 +9,12 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useAgentBookingsToDecide } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
+import { BOOKING_KIND_LABEL, chargeWords, MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
 import { tableCbm, tableFreightTons, tableKg } from "../_lib/boxUtilization";
 import { stageHasLeft } from "../_lib/sailings";
+import { canManageServices } from "../_lib/services";
 import { DecideBookingModal } from "./DecideBookingModal";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -30,6 +32,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
   const { bookings, isError, error, refreshFailed, refetch } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
+  const isManager = canManageServices(useAuth().user?.role);
   const left = stageHasLeft(sailing);
   // One whose shipment our people linked by hand is still accepted: its cargo is in the box, only the agent is not told so yet.
   const noAccept = serviceClosed ? "The service is closed: a booking can only be refused." : left ? "The sailing has left: a booking can only be refused." : null;
@@ -118,7 +121,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
                   <td className={`${TD} !pr-4`}>
                     <span className="flex justify-end gap-2">
                       {(!noAccept || b.inBox) && (
-                        <Button size="small" type="primary" aria-label={`Accept the booking of ${b.jobNumber || b.shipper}`} onClick={() => setAsked({ booking: b, answer: "accept" })}>
+                        <Button size="small" type="primary" disabled={!isManager && b.kind === "routed"} aria-label={`Accept the booking of ${b.jobNumber || b.shipper}`} onClick={() => setAsked({ booking: b, answer: "accept" })}>
                           Accept
                         </Button>
                       )}
@@ -133,7 +136,7 @@ export function AgentBookingsCard({ sailing, serviceClosed }: AgentBookingsCardP
           </table>
         </div>
       )}
-      {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}</p>}
+      {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}{!isManager && !noAccept && bookings.some((b) => b.kind === "routed") && ` ${MANAGER_ACCEPTS_ROUTED}`}</p>}
       <DecideBookingModal asked={asked} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
     </SectionCard>
   );

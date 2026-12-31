@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { LoadFailed } from "@/components/LoadFailed";
+import { EMPTY_CELL } from "@/components/EmptyCell";
+import { Pill } from "@/components/Pill";
 import { SectionCard } from "@/components/SectionCard";
 import { useAgentSailings, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { agentSailingHref, noAgentSailings } from "../../_lib/agentPortal";
+import { agentSailingHref, agentSailingMark, noAgentSailings, notAllWords, takesCargo } from "../../_lib/agentPortal";
 import { freeWords } from "../../_lib/attention";
 import { containersWords } from "../../_lib/boxUtilization";
 import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingTitle } from "../../_lib/sailings";
@@ -34,6 +36,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
         <tbody>
           {sailings.map((s) => {
             const near = left ? "" : cutoffWords(s.cutoffDate, today);
+            const mark = left ? null : agentSailingMark(s, today);
             const arrival = arrivalWords(s, formatDate);
             return (
               <tr key={s.id}>
@@ -42,6 +45,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                     {sailingTitle(s)}
                   </Link>{" "}
                   <SailingStagePill sailing={s} />
+                  {mark && <Pill tone={mark.tone}>{mark.text}</Pill>}
                   <span className="block text-[11px] text-slate-500">
                     {s.serviceLabel} · {containersWords(s)}
                   </span>
@@ -62,7 +66,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                 <td className={TD}>
                   <BoxFillChip fill={s.fill} />
                 </td>
-                {!left && <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>}
+                {!left && <td className={`${TD} whitespace-nowrap tabular-nums ${takesCargo(s, today) && ((s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0) ? "font-semibold !text-red-600" : ""}`}>{takesCargo(s, today) ? freeWords(s.free) : EMPTY_CELL}</td>}
                 <td className={`${TD} !pr-4 text-right tabular-nums`}>
                   {s.ownShipments}
                   {s.ownBookings > 0 && <span className="block text-[11px] text-amber-700">{s.ownBookings} waiting</span>}
@@ -77,21 +81,25 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
   );
 }
 
-// The sailings of the services a handling agent is named on: those to come and those on the water. The agent's own
+// The sailings of the services a handling agent is named on: those to come, and those that have left - an export box until 90 days after it arrived. The agent's own
 // for their account; `agent`: the one our own people look at the portal as.
 export function AgentSailings({ agent }: { agent?: string }) {
   const { sailings, isLoading, isError, error, refreshFailed, refetch } = useAgentSailings(agent);
   if (isLoading) return <p className={`${HINT} m-0`}>Loading the sailings…</p>;
   if (!sailings) return <LoadFailed what="the sailings" error={isError ? apiErrorMessage(error) : ""} onRetry={() => void refetch()} />;
+  // A guard for an older API, which sends no totals.
+  const more = { coming: notAllWords(sailings.coming.length, sailings.totals?.coming ?? 0, "sailings to come"), left: notAllWords(sailings.onTheWater.length, sailings.totals?.onTheWater ?? 0, "sailings that left") };
   return (
     <div className="flex flex-col gap-4">
       {refreshFailed && <RefreshFailed boxed what="list of sailings" onRetry={refetch} />}
       <SectionCard title="Sailings to come" bodyClassName="p-0">
         {sailings.coming.length === 0 ? <p className={`${EMPTY_STATE} m-0`}>{noAgentSailings(sailings.services, !agent)}</p> : <SailingsTable sailings={sailings.coming} agent={agent} />}
+        <p className={`${HINT} m-0 px-4 py-3`}>{more.coming && `${more.coming} `}Cut-offs and days are counted in Prague time.</p>
       </SectionCard>
       {sailings.onTheWater.length > 0 && (
-        <SectionCard title="Departed" bodyClassName="p-0">
+        <SectionCard title="Departed and arrived" bodyClassName="p-0">
           <SailingsTable sailings={sailings.onTheWater} agent={agent} left />
+          {more.left && <p className={`${HINT} m-0 px-4 py-3`}>{more.left}</p>}
         </SectionCard>
       )}
     </div>

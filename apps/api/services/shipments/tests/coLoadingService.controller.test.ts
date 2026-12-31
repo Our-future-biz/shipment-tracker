@@ -78,7 +78,7 @@ describe("a service's money and trend, asked for over the API", () => {
     await call("coLoadingServiceTransit", { transitDays: 20, hubDays: 3, expected: { transitDays: 18, hubDays: 3 } });
     expect(services.setTransit).toHaveBeenCalledWith("s1", 20, 3, COMPANY, { transitDays: 18, hubDays: 3 }, expect.any(String));
     await call("coLoadingServiceHandlingAgent", { handlingAgentId: "a2", expected: null });
-    expect(services.setHandlingAgent).toHaveBeenCalledWith("s1", "a2", COMPANY, null, expect.any(String));
+    expect(services.setHandlingAgent).toHaveBeenCalledWith("s1", "a2", COMPANY, null, expect.any(String), undefined);
   });
 
   it("lets everyone read the settings, which carry no money", async () => {

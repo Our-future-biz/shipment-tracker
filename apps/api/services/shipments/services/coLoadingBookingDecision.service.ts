@@ -6,7 +6,7 @@ import { isUuid } from "../../../lib/uuid";
 import { db } from "../db/db";
 import type { AgentBookingsWaiting, AgentBookingToDecide } from "../interfaces/interfaces";
 import { adrOf, boxFigures } from "../lib/boxUtilization";
-import { acceptRefusal, bookingAdr, declaredGoods, notCountedWhy, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -23,7 +23,7 @@ import { deliverShipmentPushes, oweAgentCharges } from "./shipmentPush.service";
 
 // Our people's answer to a handling agent's booking (owner's request, 29 Dec 2026): accepted, it becomes a shipment in
 // the box - a new one, or the shipment it names - and refused, it leaves the box with the reason. Open to whoever
-// may link shipments; the agent's account is refused it by its guard (lib/agentRole).
+// may link shipments, routed cargo to managers only; the agent's account is refused it by its guard (lib/agentRole).
 
 interface Actor {
   userID: string;
@@ -35,6 +35,12 @@ interface Actor {
 const LINKED_MEANWHILE = "The shipment was linked to a sailing meanwhile: the booking was not accepted. Look again.";
 const TAKEN_OFF_MEANWHILE = "The shipment was taken off this sailing meanwhile: the booking was not accepted. Look again.";
 const SHIPMENT_DELETED = "The shipment this booking names was deleted: the booking can only be refused.";
+
+/** Refuses whoever may not accept a booking of this kind. */
+function requireMayAccept(kind: string, actor: { role: string }): void {
+  const refusal = acceptRoleRefusal(kind, canManageServices(actor.role));
+  if (refusal) throw APIError.permissionDenied(refusal);
+}
 
 class CoLoadingBookingDecisionService {
   /** The sailing's bookings that wait, the oldest first - also those that take no room any more, so that they can be refused. */
@@ -88,6 +94,7 @@ class CoLoadingBookingDecisionService {
   async accept(id: string, expected: string, reason: string | undefined, actor: Actor): Promise<{ shipmentId: string; jobNumber: string; notes: string[] }> {
     const { companyID: companyId, userID } = actor;
     const booking = await this.found(id, companyId);
+    requireMayAccept(booking.kind, actor);
     const sailing = await sailings.get(booking.sailingId, companyId);
     if (!sailing) throw APIError.notFound("Sailing not found");
     const [on] = booking.shipmentId ? await sailings.sailingsOf([booking.shipmentId], companyId) : [];

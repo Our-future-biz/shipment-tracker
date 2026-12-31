@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { AgentBookingInput, BoxWaitingBooking } from "../interfaces/interfaces";
 import { boxFigures, boxFillOf, boxUtilization } from "../lib/boxUtilization";
-import { bookingClosed, bookingWords, checkBooking, declaredGoods, notCountedWhy, acceptRefusal, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { acceptRoleRefusal, bookingClosed, bookingWords, checkBooking, declaredGoods, notCountedWhy, acceptRefusal, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { sailingRemovalRefusal } from "../lib/coLoadingSailing";
 import { containerCapacity } from "../../../lib/containerCapacity";
 
@@ -53,8 +53,15 @@ describe("a handling agent's booking", () => {
   });
 
   it("is made and changed on an open sailing only", () => {
-    expect(bookingClosed("open")).toBeNull();
-    for (const stage of ["closed", "departed", "arrived", "devanned"]) expect(bookingClosed(stage)).toMatch(/closed for cargo/);
+    const at = (stage: string, departureDate: string | null = null) => bookingClosed({ stage, departureDate }, "2026-12-31");
+    expect([at("open"), at("open", "2026-12-31"), at("open", "2027-01-05")]).toEqual([null, null, null]);
+    expect(at("open", "2026-12-30")).toMatch(/departure date of this sailing has passed/);
+    for (const stage of ["closed", "departed", "arrived", "devanned"]) expect(at(stage)).toMatch(/closed for cargo/);
+  });
+
+  it("is accepted by a manager when routed, by anyone when nominated", () => {
+    expect(acceptRoleRefusal("routed", false)).toMatch(/Only a manager/);
+    expect([acceptRoleRefusal("routed", true), acceptRoleRefusal("nominated", false)]).toEqual([null, null]);
   });
 
   it("takes no room once its shipment is on a sailing or cancelled, nor once the sailing left", () => {

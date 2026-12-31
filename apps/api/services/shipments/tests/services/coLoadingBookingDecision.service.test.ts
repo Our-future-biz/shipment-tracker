@@ -31,7 +31,8 @@ const SAILING = "cccccccc-3333-4333-8333-333333333333";
 const ID = "dddddddd-4444-4444-8444-444444444444";
 const OURS = "eeeeeeee-5555-4555-8555-555555555555";
 const SHOWN = "2026-12-29T10:00:00.000Z";
-const user = { userID: "u1", companyID: COMPANY, role: "user" };
+const user = { userID: "u1", companyID: COMPANY, role: "manager" };
+const staff = { ...user, role: "user" };
 const booking = (more = {}) => ({ id: ID, companyId: COMPANY, sailingId: SAILING, agentCustomerId: AGENT, kind: "routed", status: "waiting", shipmentId: null, shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: "1200.5", volumeCbm: "5.125", dangerous: false, adrUn: "", adrClass: "", charges: [{ type: "revenue", what: "Freight", amount: 100, currency: "EUR" }], createdAt: new Date(SHOWN), updatedAt: new Date(SHOWN), ...more });
 const sailing = (stage = "open") => ({ id: SAILING, serviceId: "lane", stage, vessel: "WEEK 2", voyage: "", pol: "A", pod: "B", hub: "C" });
 
@@ -60,9 +61,16 @@ describe("accepting an agent's booking", () => {
     expect(bookings.getOfCompany).toHaveBeenCalledWith(ID, COMPANY);
     expect(shipments.create).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ customerId: AGENT, agentId: AGENT, personInCharge: "jan@example.com", serviceName: "CNSHA" }), "u1", { within: expect.anything() });
     expect(bookings.accept).toHaveBeenCalledWith("tx", expect.anything(), expect.objectContaining({ id: "new" }), "", { id: "u1", name: "Jan" });
-    expect(push.oweAgentCharges).toHaveBeenCalledWith("tx", { companyId: COMPANY, shipmentId: "new", userId: "u1", role: "user" }, ID);
+    expect(push.oweAgentCharges).toHaveBeenCalledWith("tx", { companyId: COMPANY, shipmentId: "new", userId: "u1", role: "manager" }, ID);
     expect(push.deliverShipmentPushes).toHaveBeenCalledWith("new");
     expect(box.boxTouched).toHaveBeenCalledWith(SAILING, COMPANY, ["new"]);
+  });
+
+  it("is a manager's when routed: nothing is made for anyone else, who may still refuse it", async () => {
+    await expect(service.accept(ID, SHOWN, undefined, staff)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(shipments.create).not.toHaveBeenCalled();
+    bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated" }));
+    await expect(service.accept(ID, SHOWN, undefined, staff)).resolves.toMatchObject({ shipmentId: "new" });
   });
 
   it("puts the shipment a nominated booking names in the box, making none", async () => {
@@ -162,14 +170,14 @@ describe("accepting an agent's booking", () => {
       shipments.update.mockImplementation(async () => expect(bookings.accept).toHaveBeenCalled());
       expect(await accepted([line])).toEqual([]);
       expect(shipments.getById).toHaveBeenCalledWith(OURS, COMPANY);
-      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes", cargoDimensions: [{ ...line, adrUn: "1263", adrClass: "3" }] }, "u1", "user", undefined, undefined, { expectedCargoDimensions: [line] });
+      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes", cargoDimensions: [{ ...line, adrUn: "1263", adrClass: "3" }] }, "u1", "manager", undefined, undefined, { expectedCargoDimensions: [line] });
       expect(await accepted([])).toEqual([]);
       expect(shipments.update.mock.lastCall![2]).toMatchObject({ dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3" }] });
     });
 
     it("marks it dangerous and asks for the line when it has several, and changes nothing where it names them or others", async () => {
       expect(await accepted([line, line])).toEqual([expect.stringMatching(/^CZ7 is marked as dangerous goods\. It has several cargo lines: put UN 1263/)]);
-      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes" }, "u1", "user", undefined, undefined, {});
+      expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes" }, "u1", "manager", undefined, undefined, {});
       shipments.update.mockClear();
       expect(await accepted([{ ...line, adrUn: "1263", adrClass: "3" }])).toEqual([]);
       expect(await accepted([{ ...line, adrUn: "1950", adrClass: "2" }])).toEqual([expect.stringMatching(/^CZ7 names .*1950.*, the agent declared .*1263/)]);
@@ -225,7 +233,7 @@ describe("refusing, the list and the bell", () => {
 
   it("tells a manager of every sailing, anybody else of what they made", async () => {
     bookings.waitingSailings.mockResolvedValue([]);
-    await service.waitingFor(user);
+    await service.waitingFor(staff);
     await service.waitingFor({ ...user, role: "manager" });
     expect(bookings.waitingSailings.mock.calls).toEqual([[COMPANY, "u1"], [COMPANY, null]]);
   });

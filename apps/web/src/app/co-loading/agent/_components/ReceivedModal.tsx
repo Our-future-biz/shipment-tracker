@@ -5,9 +5,9 @@ import { Button, Input } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useAgentQueueActions } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday } from "@/lib/date";
+import { todayIso } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { LABEL_TEXT } from "@/styles/ui";
+import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { shipmentsWords } from "../../_lib/agentQueue";
 
 interface ReceivedModalProps {
@@ -17,7 +17,7 @@ interface ReceivedModalProps {
   shipments: readonly { id: string; receivedOn: string | null }[];
 }
 
-// The day cargo came to the agent's warehouse. Already said on some of them, it can be changed or taken back.
+// The day cargo came to the agent's warehouse. A day of the agent's own calendar, which may be ahead of ours. Already said on some of them, it can be changed or taken back.
 export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModalProps) {
   const { received } = useAgentQueueActions();
   const message = useMessages();
@@ -25,7 +25,7 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setDay(shipments.find((s) => s.receivedOn)?.receivedOn ?? businessToday());
+    setDay(shipments.find((s) => s.receivedOn)?.receivedOn ?? todayIso());
     setProblem(null);
     // Only opening sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,13 +73,14 @@ export function ReceivedModal({ open, onClose, onDone, shipments }: ReceivedModa
         <Input
           id="agent-received-day"
           type="date"
-          max={businessToday()}
+          max={todayIso()}
           value={day}
           onChange={(e) => {
             setDay(e.target.value);
             setProblem(null);
           }}
         />
+        <span className={HINT}>The day in your own time zone.</span>
         {problem && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
             {problem}

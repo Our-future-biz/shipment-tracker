@@ -86,6 +86,8 @@ call (`expose: false`) are not held to it.
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
   Only the agent's account books (`shipments/lib/coLoadingBooking.ts`); our own people read the portal as
   an agent. A waiting booking counts in the box's meters, never among its shipments, Earnings or W/M.
+  It never passes what the containers really hold, and none is made or changed once the sailing's departure day
+  has passed (Prague's day); after the cut-off it is taken, as a late one. Routed cargo is accepted by managers only.
   Our people answer it under `/co-loading/agent-bookings` (`coLoadingBookingDecision.service.ts`), never on
   the agent's list: accepted, it becomes a shipment in the box in one transaction, and its money reaches
   Invoicing through the shipment push outbox, once per booking (`source_agent_ref`). The agent is shown the

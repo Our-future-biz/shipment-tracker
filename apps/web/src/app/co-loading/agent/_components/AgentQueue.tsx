@@ -15,8 +15,8 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
-import { agentSailingHref } from "../../_lib/agentPortal";
-import { askedAsBooking, QUEUE_STATUS_LABEL, routeWords, statusCounts, ticksFull, TICKS_FULL_WORDS } from "../../_lib/agentQueue";
+import { agentSailingHref, notAllWords } from "../../_lib/agentPortal";
+import { askedAsBooking, countsOf, QUEUE_STATUS_LABEL, routeWords, ticksFull, TICKS_FULL_WORDS } from "../../_lib/agentQueue";
 import { containersWords, tableCbm, tableKg } from "../../_lib/boxUtilization";
 import { sailingTitle } from "../../_lib/sailings";
 import { QueueTable } from "../../_components/QueueTable";
@@ -137,7 +137,9 @@ export function AgentQueue({ agent }: { agent?: string }) {
   if (!queue) return <LoadFailed what="the shipments" error={isError ? apiErrorMessage(error) : ""} onRetry={() => void refetch()} />;
   if (!service) return null;
 
-  const counts = statusCounts(own);
+  const counts = countsOf(queue, service.id);
+  const total = counts.reduce((n, c) => n + c.count, 0);
+  const inTab = status === "all" ? total : (counts.find((c) => c.status === status)?.count ?? 0);
   const coming = sailings?.coming ?? [];
   const boxable = chosen.length > 0 && chosen.every((s) => s.status === "waiting_box");
   const mine = <T extends { serviceId: string }>(list: readonly T[]) => list.filter((x) => x.serviceId === service.id);
@@ -180,13 +182,13 @@ export function AgentQueue({ agent }: { agent?: string }) {
           </span>
         )}
       </div>
-      <SectionCard title={isAgent ? "Your shipments" : "The agent's shipments"} bodyClassName="p-0" extra={own.length > 0 ? <CountChip count={own.length} /> : undefined}>
-        {own.length === 0 ? (
+      <SectionCard title={isAgent ? "Your shipments" : "The agent's shipments"} bodyClassName="p-0" extra={total > 0 ? <CountChip count={total} /> : undefined}>
+        {total === 0 ? (
           <p className={`${EMPTY_STATE} m-0`}>No shipment is confirmed yet.</p>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-              <PillTabs tabs={[{ key: "all", label: `All ${own.length}` }, ...counts.map((c) => ({ key: c.status as string, label: `${QUEUE_STATUS_LABEL[c.status]} ${c.count}` }))]} active={status} onChange={setStatus} />
+              <PillTabs tabs={[{ key: "all", label: `All ${total}` }, ...counts.map((c) => ({ key: c.status as string, label: `${QUEUE_STATUS_LABEL[c.status]} ${c.count}` }))]} active={status} onChange={setStatus} />
               {isAgent && (
                 <span className="ml-auto flex flex-wrap items-center gap-2">
                   {ticksFull(chosen.length) && <span className={HINT}>{TICKS_FULL_WORDS}</span>}
@@ -201,7 +203,7 @@ export function AgentQueue({ agent }: { agent?: string }) {
               )}
             </div>
             {shown.length === 0 ? (
-              <p className={`${EMPTY_STATE} m-0`}>No shipment stands there now.</p>
+              <p className={`${EMPTY_STATE} m-0`}>{inTab > 0 ? "None of these is listed: your list is full." : "No shipment stands there now."}</p>
             ) : (
               <QueueTable
                 shipments={shown}
@@ -214,7 +216,7 @@ export function AgentQueue({ agent }: { agent?: string }) {
                 )}
               />
             )}
-            {queue.more && <p className={`${HINT} m-0 px-4 py-3`}>Not all shipments are listed: what has sailed is left out first.</p>}
+            {inTab > shown.length && <p className={`${HINT} m-0 px-4 py-3`}>{notAllWords(shown.length, inTab, "shipments")} What has sailed is left out first.</p>}
           </>
         )}
       </SectionCard>

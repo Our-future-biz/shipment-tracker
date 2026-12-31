@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn() }));
-const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
+const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), agentTotals: vi.fn(async () => ({ coming: 201, onTheWater: 0 })), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
 const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), shipmentToBook: vi.fn(), byRequest: vi.fn(), create: vi.fn(), change: vi.fn() }));
+const EMPTY = vi.hoisted(() => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, shortShipped: 0, rows: [] }));
+const fill = vi.hoisted(() => ({ fillOf: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth }));
@@ -14,7 +16,7 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 vi.mock("../../services/coLoadingSailing.service", () => ({
   toItem: (r: object) => ({ ...r }),
   masterJobArrivalsOf: async () => new Map(),
-  fillOf: () => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, shortShipped: 0, rows: [] }),
+  fillOf: fill.fillOf,
 }));
 
 import { coLoadingAgentService as service } from "../../services/coLoadingAgent.service";
@@ -31,6 +33,7 @@ const lane = (id: string, handlingAgentId: string | null) => ({ id, name: id, se
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fill.fillOf.mockReset().mockReturnValue(EMPTY);
   auth._internalAgentCompany.mockResolvedValue({ agentCustomerId: MINE });
   lanes.list.mockResolvedValue([lane("mine", MINE), lane("theirs", THEIRS), lane("nobody", null)]);
   for (const read of [repo.comingOfServices, repo.onTheWaterOfServices, repo.agentShipmentsOf, repo.boxShipments]) read.mockResolvedValue([]);
@@ -46,6 +49,10 @@ describe("the agent portal's sailings", () => {
     const answer = await service.sailings(agent, THEIRS);
     expect(answer).toMatchObject({ services: 1, coming: [{ id: SAILING, serviceLabel: "mine" }] });
     expect(repo.comingOfServices).toHaveBeenCalledWith(["mine"], COMPANY, expect.any(String), true);
+    // An export box that arrived in the last 90 days stays listed, and how many there are is said beside a list cut short.
+    const since = repo.onTheWaterOfServices.mock.calls[0]![2] as Date;
+    expect(Math.round((Date.now() - since.getTime()) / 86_400_000)).toBe(90);
+    expect(answer.totals).toEqual({ coming: 201, onTheWater: 0 });
     expect(repo.agentShipmentsOf).toHaveBeenCalledWith([SAILING], MINE, COMPANY);
     // A closed service is left out for managers too: the portal is the agent's.
     expect(lanes.list).toHaveBeenCalledWith(COMPANY, "user");
@@ -53,7 +60,7 @@ describe("the agent portal's sailings", () => {
 
   it("are none, and nothing is read, for an agent no service names", async () => {
     auth._internalAgentCompany.mockResolvedValue({ agentCustomerId: "dddddddd-4444-4444-8444-444444444444" });
-    expect(await service.sailings(agent)).toEqual({ coming: [], onTheWater: [], services: 0 });
+    expect(await service.sailings(agent)).toEqual({ coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0 });
     expect(repo.comingOfServices).not.toHaveBeenCalled();
   });
 
@@ -104,7 +111,8 @@ describe("the agent's bookings", () => {
   const named = { id: SHIPMENT, jobNumber: "CZ1", status: "Booked", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Export" };
   const own = { id: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "" };
   const REQUEST = "99999999-7777-4777-8777-777777777777";
-  type Judge = (sailing: { stage: string }, waiting: number, service?: { closedAt: Date | null; handlingAgentId: string | null }) => void;
+  type Judge = (sailing: { stage: string; departureDate: string | null }, waiting: number, service: { closedAt: Date | null; handlingAgentId: string | null } | undefined, sum: { weightKg: number; volumeCbm: number }) => void;
+  const NONE = { weightKg: 0, volumeCbm: 0 };
   /** The service as it is under the lock: open, and still the agent's. */
   const LANE = { closedAt: null, handlingAgentId: MINE };
   const booking = { id: "ffffffff-6666-4666-8666-666666666666", companyId: COMPANY, sailingId: SAILING, kind: "nominated", shipmentId: null };
@@ -116,7 +124,7 @@ describe("the agent's bookings", () => {
     bookings.shipmentsToBook.mockResolvedValue({ shipments: [own], more: false });
     bookings.shipmentToBook.mockResolvedValue(own);
     bookings.byRequest.mockResolvedValue(null);
-    bookings.create.mockImplementation(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open" }, 0, LANE), { id: "new" }));
+    bookings.create.mockImplementation(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open", departureDate: null }, 0, LANE, NONE), { id: "new" }));
     bookings.get.mockResolvedValue(booking);
     bookings.change.mockResolvedValue(booking);
   });
@@ -166,16 +174,43 @@ describe("the agent's bookings", () => {
   });
 
   it("are refused on a sailing closed meanwhile, and past the most that wait", async () => {
-    const judged = (stage: string, n: number) => bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage }, n, LANE), { id: "new" }));
+    const judged = (stage: string, n: number, departureDate: string | null = null) => bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage, departureDate }, n, LANE, NONE), { id: "new" }));
     judged("closed", 0);
     await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/closed for cargo/) });
+    judged("open", 0, "2020-01-01");
+    await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/departure date .* has passed/) });
     judged("open", 100);
     await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
+  it("fill the box over the planned limit and never over what it holds, counted with what waits", async () => {
+    const holds = (volume: number, weight: number) => fill.fillOf.mockReturnValue({ ...EMPTY, volume: { used: volume, max: 76 }, weight: { used: weight, max: 26_000 } });
+    holds(75, 0);
+    await expect(service.book(SAILING, "nominated", null, input, agent)).resolves.toEqual({ id: "new" });
+    holds(75.5, 0);
+    await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/76\.5 of at most 76 cbm.*Nothing was booked/) });
+    holds(0, 25_950);
+    await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ message: expect.stringMatching(/kg/) });
+    // Another agent's send took room after the box was measured.
+    holds(0, 0);
+    bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open", departureDate: null }, 1, LANE, { weightKg: 10, volumeCbm: 1 }), { id: "new" }));
+    await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "aborted" });
+  });
+
+  it("are changed within the box too, and always down in one overfull already", async () => {
+    type Change = (sailing: { stage: string; departureDate: string | null }, sum: typeof NONE) => void;
+    bookings.get.mockResolvedValue({ ...booking, weightKg: "100", volumeCbm: "2" });
+    bookings.change.mockImplementation(async (...of: unknown[]) => ((of[5] as Change)({ stage: "open", departureDate: null }, NONE), booking));
+    const change = (volumeCbm: number) => service.changeBooking(booking.id, { ...input, volumeCbm }, "x", agent);
+    fill.fillOf.mockReturnValue({ ...EMPTY, volume: { used: 80, max: 76 }, weight: null });
+    await expect(change(1)).resolves.toBeUndefined();
+    await expect(change(2)).resolves.toBeUndefined();
+    await expect(change(3)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/Nothing was saved/) });
+  });
+
   it("are not found once the service was closed or given to another agent under the form", async () => {
     for (const now of [{ ...LANE, closedAt: new Date() }, { ...LANE, handlingAgentId: THEIRS }, undefined]) {
-      bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open" }, 0, now), { id: "new" }));
+      bookings.create.mockImplementationOnce(async (_v: unknown, _c: string, _by: unknown, judge: Judge) => (judge({ stage: "open", departureDate: null }, 0, now, NONE), { id: "new" }));
       await expect(service.book(SAILING, "nominated", null, input, agent)).rejects.toMatchObject({ code: "not_found" });
     }
   });

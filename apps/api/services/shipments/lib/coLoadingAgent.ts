@@ -162,8 +162,9 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
   };
 }
 
-/** The soonest first by what closes: the cut-off, else the departure; the undated last. */
-export const agentOrder = (a: AgentSailing, b: AgentSailing): number => {
+/** The soonest first by what closes: the cut-off, else the departure; then the undated, and last those whose departure day has passed: nothing is booked on them. */
+export const agentOrder = (today: string) => (a: AgentSailing, b: AgentSailing): number => {
+  const late = (s: AgentSailing) => Number(s.departureDate !== null && s.departureDate < today);
   const day = (s: AgentSailing) => s.cutoffDate ?? s.departureDate ?? "9999-12-31";
-  return day(a).localeCompare(day(b)) || a.vessel.localeCompare(b.vessel);
+  return late(a) - late(b) || day(a).localeCompare(day(b)) || a.vessel.localeCompare(b.vessel);
 };

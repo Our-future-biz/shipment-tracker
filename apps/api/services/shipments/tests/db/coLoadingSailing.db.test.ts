@@ -906,6 +906,26 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     expect((await repo.onTheWaterOfServices([imports, exports], companyId)).map((r) => r.id)).toEqual([exportDeparted.id, importArrived.id]);
   });
 
+  it("keeps an export box on its agent's list while it arrived since then, and counts what the lists stop before (Council Outlay 18)", async () => {
+    const companyId = randomUUID();
+    const exports = (await db.insert(coLoadingServiceTable).values({ companyId, name: `Service ${randomUUID().slice(0, 8)}`, serviceName: "ESHA", frequency: "weekly", direction: "export", mode: "sea_lcl" }).returning())[0]!.id;
+    const arrived = async (stage: string, newNote: string, on: string) => {
+      const s = await newSailing(companyId, { serviceId: exports, stage, departureDate: "2026-09-01" });
+      await db.insert(changes).values({ companyId, sailingId: s.id, containerNo: 0, kind: "stage", oldNote: "", newNote, changedById: JANA.id, changedByName: JANA.name, changedAt: new Date(on) });
+      return s.id;
+    };
+    const [fresh, unpacked] = [await arrived("arrived", "Arrived", "2026-12-01"), await arrived("devanned", "Devanned · 2 days late", "2026-12-02")];
+    await arrived("arrived", "Arrived", "2026-08-01");
+    await arrived("arrived", "Departed", "2026-12-01");
+    const since = new Date("2026-10-01");
+    expect((await repo.onTheWaterOfServices([exports], companyId, since)).map((r) => r.id).sort()).toEqual([fresh, unpacked].sort());
+    expect(await repo.onTheWaterOfServices([exports], companyId)).toEqual([]);
+    for (const departureDate of ["2026-12-20", "2027-01-05", null, "2026-06-01"]) await newSailing(companyId, { serviceId: exports, stage: "open", departureDate });
+    expect(await repo.agentTotals([exports], companyId, "2026-12-31", since)).toEqual({ coming: 3, onTheWater: 2 });
+    expect((await repo.comingOfServices([exports], companyId, "2026-12-31", true)).length).toBe(3);
+    expect(await repo.agentTotals([exports], randomUUID(), "2026-12-31", since)).toEqual({ coming: 0, onTheWater: 0 });
+  });
+
   it("makes the day it left the sailing's departure date in the turn that lets it leave, recorded beside the stage (S1-Q2 (b))", async () => {
     const companyId = randomUUID();
     const s = await newSailing(companyId, { stage: "closed", departureDate: "2026-11-24" });

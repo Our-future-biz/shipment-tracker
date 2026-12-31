@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { addUp, askedOf, boxesFor, overPlanWords, placesOf, proposalStart, routeWords, shipmentsWords, statusCounts, tickedAll, ticksFull } from "./agentQueue";
+import { addUp, askedOf, boxesFor, countsOf, overPlanWords, placesOf, proposalStart, routeWords, shipmentsWords, statusCounts, stillWithAgent, tickedAll, ticksFull } from "./agentQueue";
 
 const sailing = (more: Partial<interfaces.AgentSailing>) => ({ id: "s", serviceId: "a", stage: "open", departureDate: null, pol: "Shanghai", pod: "Hamburg", hub: "Praha", containerType: "40' HC", ...more }) as interfaces.AgentSailing;
 
 describe("the agent's queue", () => {
   it("counts only the statuses something stands at, in the order cargo goes", () => {
     expect(statusCounts([{ status: "loaded" }, { status: "waiting_box" }, { status: "loaded" }])).toEqual([{ status: "waiting_box", count: 1 }, { status: "loaded", count: 2 }]);
+  });
+
+  it("counts from the server's figures when the list is cut short, and says what is still with the agent", () => {
+    const shipments = [{ status: "waiting_box", serviceId: "a" }, { status: "sailed", serviceId: "a" }, { status: "loaded", serviceId: "b" }] as interfaces.AgentQueueShipment[];
+    expect(countsOf({ shipments, counts: null }, "a")).toEqual([{ status: "waiting_box", count: 1 }, { status: "sailed", count: 1 }]);
+    expect(stillWithAgent({ shipments, counts: null }, "a")).toBe(1);
+    const counts = [{ serviceId: "a", status: "sailed", count: 600 }, { serviceId: "a", status: "in_box", count: 40 }, { serviceId: "b", status: "in_box", count: 9 }] as interfaces.AgentQueueCount[];
+    expect(countsOf({ shipments, counts }, "a")).toEqual([{ status: "in_box", count: 40 }, { status: "sailed", count: 600 }]);
+    expect([stillWithAgent({ shipments, counts }, "a"), stillWithAgent(null, "a")]).toEqual([40, 0]);
   });
 
   it("offers the service's open boxes whose departure has not passed, without the one the cargo is in", () => {

@@ -4679,7 +4679,7 @@ export namespace shipments {
         /**
          * A manager names the service's handling agent (a company of the Customer Database), or takes it off (null).
          */
-        public async coLoadingServiceHandlingAgent(id: string, params: { handlingAgentId: string | null; expected?: string | null }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+        public async coLoadingServiceHandlingAgent(id: string, params: { handlingAgentId: string | null; expected?: string | null; despiteCargo?: boolean }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/handling-agent`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
         }
@@ -21096,14 +21096,23 @@ export namespace interfaces {
     }
 
     /** The handling agent's queue on its import services. */
+    /** How many of the agent's shipments of a service stand at one status. */
+    export interface AgentQueueCount {
+      serviceId: string
+      status: AgentQueueStatus
+      count: number
+    }
+
     export interface AgentQueue {
       /** The import services it runs; empty when it runs none, and the portal then shows no queue. */
       services: { id: string; name: string; origin: string; destination: string }[]
       shipments: AgentQueueShipment[]
       asked: AgentAskedCargo[]
       proposals: AgentBoxProposal[]
-      /** Only the newest shipments are listed. */
+      /** Not all shipments are listed: what has sailed is left out first. */
       more: boolean
+      /** Where all of them stand, when not all are listed; null when they are. */
+      counts: AgentQueueCount[] | null
     }
 
     /** One of our shipments that may be confirmed to the handling agent. */
@@ -21127,6 +21136,8 @@ export namespace interfaces {
       shipments: AgentQueueShipment[]
       /** Not all are listed: what has sailed is left out first. */
       more: boolean
+      /** Where all of them stand, when not all are listed; null when they are. */
+      counts: AgentQueueCount[] | null
       asked: AgentAskedCargo[]
       proposals: AgentBoxProposal[]
     }
@@ -21141,8 +21152,10 @@ export namespace interfaces {
     export interface AgentSailings {
       /** Still to come, the soonest cut-off first, with those whose date has passed and that have not left. */
       coming: AgentSailing[]
-      /** Departed or arrived and not yet devanned, the last to leave first. */
+      /** Departed or arrived and not yet devanned, the last to leave first; of an export service also those that arrived in the last 90 days. */
       onTheWater: AgentSailing[]
+      /** How many there are of each in all: the lists stop at their limits. */
+      totals: { coming: number; onTheWater: number }
       /** How many open services name the company as their handling agent. */
       services: number
     }

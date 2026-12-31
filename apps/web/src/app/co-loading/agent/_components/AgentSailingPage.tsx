@@ -15,15 +15,15 @@ import { useTabTitle } from "@/hooks/useTabTitle";
 import { AGENT_HOME, isAgentAccount } from "@/lib/agentAccount";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { businessDayOf, formatDate } from "@/lib/date";
+import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
-import { agentMissingWords } from "../../_lib/agentPortal";
+import { agentMissingWords, agentSailingMark, noCargoWords, takesCargo } from "../../_lib/agentPortal";
 import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
-import { arrivalWords, sailingTitle } from "../../_lib/sailings";
+import { arrivalWords, cutoffState, sailingTitle } from "../../_lib/sailings";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { SailingStagePill } from "../../_components/SailingStageControl";
@@ -39,11 +39,13 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 function SailingFacts({ sailing }: { sailing: AgentSailing }) {
+  const mark = agentSailingMark(sailing, businessToday());
   return (
     <section className={`${CARD} px-5 py-4`} aria-label="Sailing">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <h2 className={`${REF} m-0 text-[15px] font-semibold text-slate-900`}>{sailingTitle(sailing)}</h2>
         <SailingStagePill sailing={sailing} />
+        {mark && <Pill tone={mark.tone}>{mark.text}</Pill>}
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 md:grid-cols-4">
         <Fact label="Service">{sailing.serviceLabel}</Fact>
@@ -331,7 +333,9 @@ export function AgentSailingPage() {
     }
     setLeavingBox(null);
   };
-  const openForCargo = data?.sailing.stage === "open";
+  const today = businessToday();
+  const openForCargo = !!data && takesCargo(data.sailing, today);
+  const late = openForCargo && cutoffState(data.sailing.cutoffDate, today) === "passed";
   const fills = !!data && agentRunsBoxes(data.sailing);
   const missing = box ? agentMissingWords(box.missing) : "";
   return (
@@ -345,7 +349,8 @@ export function AgentSailingPage() {
               <Button type="primary" icon={<PlusOutlined />} disabled={!openForCargo} onClick={() => openForm(null)}>
                 Add shipment
               </Button>
-              {!openForCargo && <span className={HINT}>This sailing is closed for cargo: nothing can be added to it.</span>}
+              {!openForCargo && <span className={HINT}>{noCargoWords(data.sailing, today)}</span>}
+              {late && <span className={HINT}>The cut-off has passed: you can still book, but it may not be accepted.</span>}
             </div>
           )}
           {missing && (

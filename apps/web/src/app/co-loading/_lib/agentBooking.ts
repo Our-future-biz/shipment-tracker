@@ -6,6 +6,9 @@ import { usedWith, wholePct, type BoxMeter, type MeterKind } from "./boxUtilizat
 
 type AgentBooking = interfaces.AgentBooking;
 export type BookingKind = AgentBooking["kind"];
+/** Said beside a routed booking to whoever is no manager; the server refuses it too. */
+export const MANAGER_ACCEPTS_ROUTED = "Routed cargo is accepted by a manager: it makes the agent the customer and brings the agent's amounts.";
+
 export const BOOKING_KIND_LABEL: Record<BookingKind, string> = { nominated: "Nominated", routed: "Routed" };
 export const CHARGE_LABEL: Record<interfaces.AgentCharge["type"], string> = { revenue: "Revenue", collectable: "Collectable" };
 export const CHARGES_MAX = 10;

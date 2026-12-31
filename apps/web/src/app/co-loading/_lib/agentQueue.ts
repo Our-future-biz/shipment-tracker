@@ -21,6 +21,17 @@ export const QUEUE_STATUSES = Object.keys(QUEUE_STATUS_LABEL) as Status[];
 export const statusCounts = (shipments: readonly Pick<Shipment, "status">[]): { status: Status; count: number }[] =>
   QUEUE_STATUSES.map((status) => ({ status, count: shipments.filter((s) => s.status === status).length })).filter((c) => c.count > 0);
 
+/** As statusCounts, for one service: from the server's own counts when the list is cut short, as those not listed are missing from it. */
+export function countsOf(queue: { shipments: readonly Pick<Shipment, "status" | "serviceId">[]; counts?: readonly interfaces.AgentQueueCount[] | null }, serviceId: string): { status: Status; count: number }[] {
+  const { counts } = queue;
+  if (!counts) return statusCounts(queue.shipments.filter((s) => s.serviceId === serviceId));
+  return QUEUE_STATUSES.flatMap((status) => counts.filter((c) => c.serviceId === serviceId && c.status === status && c.count > 0).map(({ count }) => ({ status, count })));
+}
+
+/** The shipments still with the agent: in its warehouse, in a box that has not left, or left behind. They leave its list with the service. */
+const WITH_AGENT: readonly Status[] = ["waiting_box", "in_box", "loaded", "short_shipped"];
+export const stillWithAgent = (queue: Parameters<typeof countsOf>[0] | null, serviceId: string): number => (queue ? countsOf(queue, serviceId).reduce((n, c) => n + (WITH_AGENT.includes(c.status) ? c.count : 0), 0) : 0);
+
 export interface Added {
   shipments: number;
   weightKg: number;

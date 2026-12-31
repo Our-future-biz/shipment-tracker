@@ -101,6 +101,37 @@ describe("shipments confirmed to the agent", () => {
     expect((await w.listed()).map((r) => r.id)).toEqual([waiting.id, inBox.id, sailed.id]);
   });
 
+  it("are counted by where they stand as the list has them, and hold the service while they are with the agent", async () => {
+    const w = await world();
+    const [waiting, open, sailed, cancelled, left] = [await w.newShipment(), await w.newShipment(), await w.newShipment(), await w.newShipment({ status: CANCELLED_STATUS }), await w.newShipment()];
+    await w.confirm(waiting.id);
+    const [box, gone] = [await w.newSailing(), await w.newSailing(w.service.id, "departed")];
+    await db.insert(links).values([
+      { companyId: w.companyId, sailingId: box.id, shipmentId: open.id },
+      { companyId: w.companyId, sailingId: box.id, shipmentId: cancelled.id },
+      { companyId: w.companyId, sailingId: gone.id, shipmentId: sailed.id },
+      { companyId: w.companyId, sailingId: gone.id, shipmentId: left.id, loadState: "short_shipped" },
+    ]);
+    const standing = await repo.standing([w.service.id], w.agent, w.companyId);
+    expect(standing.map((g) => [g.stage, g.loadState, g.cancelled, g.n]).sort()).toEqual([[null, null, false, 1], ["departed", "booked", false, 1], ["departed", "short_shipped", false, 1], ["open", "booked", false, 1], ["open", "booked", true, 1]].sort());
+    expect(standing.reduce((n, g) => n + g.n, 0)).toBe((await w.listed()).length);
+    expect(await repo.standing([w.service.id], w.agent, randomUUID())).toEqual([]);
+
+    const held: string[][] = [];
+    const refuse = (jobs: string[]) => {
+      held.push(jobs);
+      throw new Error("still with it");
+    };
+    const give = (judgeCargo?: (jobs: string[]) => void) => coLoadingServiceRepository.setHandlingAgent(w.service.id, w.companyId, randomUUID(), () => "", w.agent, BY, pass, judgeCargo);
+    await expect(give(refuse)).rejects.toThrow("still with it");
+    expect(held).toEqual([[waiting, open, left].map((s) => s.jobNumber).sort()]);
+    expect(await coLoadingServiceRepository.get(w.service.id, w.companyId)).toMatchObject({ handlingAgentId: w.agent });
+    // Agreed to: it is given, and no shipment is changed.
+    expect((await give())?.handlingAgentId).not.toBe(w.agent);
+    const [still] = await db.select().from(shipmentTable).where(eq(shipmentTable.id, waiting.id));
+    expect(still!.agentId).toBe(w.agent);
+  });
+
   it("keep the day they came in on another service of the same agent, not with another agent", async () => {
     const w = await world();
     const [s, other, next] = [await w.newShipment(), await w.newService("Domestic"), randomUUID()];

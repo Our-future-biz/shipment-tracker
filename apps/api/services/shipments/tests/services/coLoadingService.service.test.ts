@@ -441,7 +441,7 @@ describe("a service's handling agent", () => {
     repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
     expect((await service.setHandlingAgent(SERVICE, AGENT.toUpperCase(), COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
     expect(customers._internalCompaniesWithRole).toHaveBeenCalledWith({ role: "handling_agent", ids: [AGENT] });
-    expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA, expect.any(Function));
+    expect(repo.setHandlingAgent).toHaveBeenCalledWith(SERVICE, COMPANY, AGENT, expect.any(Function), OLD, JANA, expect.any(Function), expect.any(Function));
     const nameOf = repo.setHandlingAgent.mock.calls[0]![3] as (id: string | null) => string;
     expect([nameOf(OLD), nameOf(AGENT), nameOf(null), nameOf("gone")]).toEqual(["Old Agency", "Shanghai Agency", "", "a company no longer in the Customer Database"]);
   });
@@ -452,6 +452,13 @@ describe("a service's handling agent", () => {
     await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 booking or proposed box of its handling agent waiting: accept or refuse it first." });
     repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => ((args[6] as (waiting: number) => void)(0), row({ handlingAgentId: AGENT })));
     expect((await service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
+  });
+
+  it("is not changed while shipments are still with the present one, unless that was agreed to", async () => {
+    repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
+    repo.setHandlingAgent.mockImplementation(async (...args: unknown[]) => ((args[7] as ((jobs: string[]) => void) | undefined)?.(["CZ1", "CZ2"]), row({ handlingAgentId: AGENT })));
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("2 shipments are still with this handling agent (CZ1, CZ2)") });
+    expect((await service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager", true)).handlingAgentId).toBe(AGENT);
   });
 
   it("is refused when it is no company of ours, or is no id at all", async () => {

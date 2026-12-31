@@ -20,7 +20,23 @@ export type WaitingBooking = CoLoadingAgentBookingRecord & { jobNumber: string; 
 export type AnsweredBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentCancelled: boolean; onSailingId: string | null };
 
 type By = { id: string; name: string };
-type Judge = (sailing: CoLoadingSailingRecord, waiting: number, service: CoLoadingServiceRecord | undefined) => void;
+/** What all bookings waiting on a sailing come to, whether they take room or not. */
+export interface WaitingSum {
+  weightKg: number;
+  volumeCbm: number;
+}
+type Judge = (sailing: CoLoadingSailingRecord, waiting: number, service: CoLoadingServiceRecord | undefined, sum: WaitingSum) => void;
+
+/** One agent's bookings on one sailing take turns: what the box holds stays as it was judged until the write. */
+const inTurn = (tx: Tx, companyId: string, sailingId: string, agentCustomerId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-booking:${companyId}:${sailingId}:${agentCustomerId}`}))`);
+
+async function sumWaiting(tx: Tx, sailingId: string, companyId: string): Promise<WaitingSum> {
+  const [row] = await tx
+    .select({ weightKg: sql<string>`COALESCE(sum(${bookings.weightKg}), 0)`, volumeCbm: sql<string>`COALESCE(sum(${bookings.volumeCbm}), 0)` })
+    .from(bookings)
+    .where(and(eq(bookings.companyId, companyId), eq(bookings.sailingId, sailingId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt)));
+  return { weightKg: Number(row?.weightKg ?? 0), volumeCbm: Number(row?.volumeCbm ?? 0) };
+}
 
 /** The most shipments the form offers. */
 export const SHIPMENTS_TO_BOOK_MAX = 500;
@@ -156,7 +172,7 @@ class CoLoadingAgentBookingRepository {
         .from(services)
         .where(and(eq(services.id, sailing.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))
         .for("share");
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-booking:${companyId}:${sailingId}:${agentCustomerId}`}))`);
+      await inTurn(tx, companyId, sailingId, agentCustomerId);
       const sentBefore = async () => {
         const earlier = requestId ? await this.byRequest(requestId, agentCustomerId, companyId, tx) : null;
         return earlier && { earlier };
@@ -167,7 +183,7 @@ class CoLoadingAgentBookingRepository {
         .select({ n: count() })
         .from(bookings)
         .where(and(eq(bookings.companyId, companyId), eq(bookings.sailingId, sailingId), eq(bookings.agentCustomerId, agentCustomerId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt)));
-      judge(sailing, waiting?.n ?? 0, service);
+      judge(sailing, waiting?.n ?? 0, service, await sumWaiting(tx, sailingId, companyId));
       const [row] = await tx
         .insert(bookings)
         .values({ companyId, sailingId, agentCustomerId, kind, shipmentId, requestId, ...stored(fields), createdById: by.id, createdByName: by.name })
@@ -184,14 +200,15 @@ class CoLoadingAgentBookingRepository {
    * Changes a waiting booking (`fields`) or withdraws it (null). "decided": it no longer waits; "changed": somebody saved
    * it since `expected`, the updatedAt the page showed; "gone": no such sailing. `judge` throws to refuse.
    */
-  async change(was: CoLoadingAgentBookingRecord, fields: BookingFields | null, expected: string, jobNumber: string, by: By, judge: (sailing: CoLoadingSailingRecord) => void): Promise<CoLoadingAgentBookingRecord | "gone" | "decided" | "changed"> {
+  async change(was: CoLoadingAgentBookingRecord, fields: BookingFields | null, expected: string, jobNumber: string, by: By, judge: (sailing: CoLoadingSailingRecord, sum: WaitingSum) => void): Promise<CoLoadingAgentBookingRecord | "gone" | "decided" | "changed"> {
     const { companyId, sailingId } = was;
     return db.transaction(async (tx) => {
       const own = and(eq(bookings.id, was.id), eq(bookings.companyId, companyId), isNull(bookings.deletedAt));
       const held = await this.hold(tx, was, expected);
       if (typeof held === "string") return held;
       const { sailing, now } = held;
-      judge(sailing);
+      await inTurn(tx, companyId, sailingId, was.agentCustomerId);
+      judge(sailing, await sumWaiting(tx, sailingId, companyId));
       // Never the same moment twice: the next save is told apart from this one.
       const updatedAt = new Date(Math.max(Date.now(), now.updatedAt.getTime() + 1));
       const [row] = await tx

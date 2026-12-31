@@ -14,9 +14,13 @@ import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
-import { agentRunsBoxes, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
+import { agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
 import { sailingTitle } from "../_lib/sailings";
+import { notAllWords } from "../_lib/agentPortal";
+import { canManageServices } from "../_lib/services";
+import { MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
+import { useAuth } from "@/lib/auth/AuthContext";
 import { QueueTable } from "./QueueTable";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -31,6 +35,8 @@ const jobLink = (s: { id: string; jobNumber: string }) => (
 // Our side of the queue of an import service's handling agent, who fills the boxes: the shipments to confirm to it, its
 // bookings and proposed boxes to answer, and where the confirmed cargo stands. Not shown on export services.
 export function AgentQueueCard({ service }: { service: CoLoadingService }) {
+  const { user } = useAuth();
+  const isManager = canManageServices(user?.role);
   const on = agentRunsBoxes(service) && service.handlingAgentId !== null;
   const { queue, isError, error, refreshFailed, refetch } = useServiceAgentQueue(service.id, on);
   const actions = useServiceAgentActions(service.id);
@@ -60,6 +66,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   // What was refused is the agent's to read; here only what waits for an answer.
   const asked = queue.asked.filter((a) => a.status === "asked");
   const boxes = proposals.filter((p) => p.status === "waiting");
+  const total = countsOf(queue, service.id).reduce((n, c) => n + c.count, 0);
   const picked = toConfirm.filter((s) => ticked.includes(s.id));
   const returned = shipments.filter((s) => s.status === "waiting_box" && back.includes(s.id));
   const full = ticksFull(picked.length);
@@ -94,9 +101,9 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       setProblem(apiErrorMessage(err));
     }
   };
-  const answers = (yes: () => void, no: () => void, of: string, yesLabel: string) => (
+  const answers = (yes: () => void, no: () => void, of: string, yesLabel: string, mayYes = true) => (
     <span className="ml-auto flex gap-2">
-      <Button size="small" type="primary" disabled={closed} aria-label={`${yesLabel} ${of}`} onClick={yes}>
+      <Button size="small" type="primary" disabled={closed || !mayYes} aria-label={`${yesLabel} ${of}`} onClick={yes}>
         {yesLabel}
       </Button>
       <Button size="small" aria-label={`Refuse ${of}`} onClick={no}>
@@ -122,9 +129,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                     {[`${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`, `${tableCbm(a.volumeCbm)} cbm`, a.cargoDescription, a.reference && `ref. ${a.reference}`, a.dangerous && `UN ${a.adrUn} · class ${a.adrClass}`, ...a.charges.map(chargeWords), a.askedByName && `by ${a.askedByName}`].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-                {answers(() => setAnswer({ asked: a, yes: true }), () => setAnswer({ asked: a, yes: false }), `the booking of ${a.shipper}`, "Confirm")}
+                {answers(() => setAnswer({ asked: a, yes: true }), () => setAnswer({ asked: a, yes: false }), `the booking of ${a.shipper}`, "Confirm", isManager || a.kind !== "routed")}
               </li>
             ))}
+            {!isManager && asked.some((a) => a.kind === "routed") && <li className={`${HINT} border-b border-slate-100 px-4 py-2.5`}>{MANAGER_ACCEPTS_ROUTED}</li>}
             {boxes.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 text-[13px] text-slate-700">
                 <Pill tone="indigo">New box</Pill>
@@ -198,7 +206,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
           {queue.moreToConfirm && <p className={`${HINT} m-0 px-4 py-3`}>Only the newest are listed: the rest shows once these are confirmed.</p>}
         </SectionCard>
       )}
-      <SectionCard title="With the agent" bodyClassName="p-0" extra={shipments.length > 0 ? <CountChip count={shipments.length} /> : undefined}>
+      <SectionCard title="With the agent" bodyClassName="p-0" extra={total > 0 ? <CountChip count={total} /> : undefined}>
         {shipments.length === 0 ? (
           <p className={`${HINT} m-0 px-4 py-3`}>No shipment is confirmed to the agent.</p>
         ) : (
@@ -231,7 +239,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                 </Link>
               )}
             />
-            {queue.more && <p className={`${HINT} m-0 px-4 py-3`}>Not all are listed: what has sailed is left out first.</p>}
+            {total > shipments.length && <p className={`${HINT} m-0 px-4 py-3`}>{notAllWords(shipments.length, total, "shipments")} What has sailed is left out first.</p>}
           </>
         )}
       </SectionCard>

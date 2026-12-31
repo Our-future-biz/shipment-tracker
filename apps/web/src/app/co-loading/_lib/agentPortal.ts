@@ -1,9 +1,33 @@
 import { AGENT_HOME } from "@/lib/agentAccount";
+import { agentRunsBoxes } from "./agentQueue";
+import { cutoffState } from "./sailings";
 
 // The agent portal's words and links. Pure.
 
 /** A sailing's page in the portal; `agent`: the one our own people look at it as. */
 export const agentSailingHref = (sailingId: string, agent?: string): string => `${AGENT_HOME}/${sailingId}${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`;
+
+type Dated = { stage: string; direction: string; cutoffDate: string | null; departureDate: string | null };
+
+/** Its departure day has passed and it has not left: nothing goes on it until it gets a new date (the server refuses it too). */
+export const awaitsDeparture = (s: Pick<Dated, "stage" | "departureDate">, today: string): boolean => (s.stage === "open" || s.stage === "closed") && s.departureDate !== null && s.departureDate < today;
+
+/** Cargo is still taken on it. */
+export const takesCargo = (s: Pick<Dated, "stage" | "departureDate">, today: string): boolean => s.stage === "open" && !awaitsDeparture(s, today);
+
+/** Where an agent's sailing stands beside today, in a few words; null when it is simply open, or its stage says it. `today` is Prague's. */
+export function agentSailingMark(s: Dated, today: string): { tone: "amber" | "slate"; text: string } | null {
+  if (awaitsDeparture(s, today)) return { tone: "slate", text: "Awaiting departure" };
+  if (s.stage !== "open" || cutoffState(s.cutoffDate, today) !== "passed") return null;
+  return { tone: "amber", text: agentRunsBoxes(s) ? "Cut-off passed" : "Cut-off passed: late booking" };
+}
+
+/** Why cargo cannot be added on a sailing's page, or null. */
+export const noCargoWords = (s: Pick<Dated, "stage" | "departureDate">, today: string): string | null =>
+  s.stage !== "open" ? "This sailing is closed for cargo: nothing can be added to it." : awaitsDeparture(s, today) ? "The departure date of this sailing has passed: nothing can be added until we give it a new date. Ask us." : null;
+
+/** That a list stops before its end; "" when it holds everything. */
+export const notAllWords = (listed: number, total: number, what: string): string => (total > listed ? `${listed.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${what} are listed.` : "");
 
 /** The handling agents the open services name, each once, in the services' order. */
 export const agentsOf = (services: readonly { handlingAgentId: string | null; closedAt: string | null }[]): string[] => [...new Set(services.flatMap((s) => (s.handlingAgentId && !s.closedAt ? [s.handlingAgentId] : [])))];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { actWords, agentRunsBoxes, boxTakesNoCargo, isAgentMark, markRefusal, overRealBox, queueStatus, receivedDayProblem, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { actWords, agentRunsBoxes, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, queueStatus, receivedDayProblem, refuseReasonProblem, stillWithAgentRefusal, takeOutRefusal } from "../lib/coLoadingAgentQueue";
 
 describe("the queue of an agent who runs the consolidation", () => {
   it("is for import services only", () => {
@@ -62,7 +62,18 @@ describe("the queue of an agent who runs the consolidation", () => {
   it("checks the day of receipt and the reason of a refusal", () => {
     expect(receivedDayProblem("2026-12-31", "2026-12-31")).toBeNull();
     expect(receivedDayProblem("2027-01-01", "2026-12-31")).toMatch(/future/);
+    // Already the next day in Shanghai while it is still today in Prague.
+    expect(latestDayAnywhere(new Date("2026-12-31T18:00:00Z"))).toBe("2027-01-01");
+    expect(latestDayAnywhere(new Date("2026-12-31T09:59:00Z"))).toBe("2026-12-31");
     for (const bad of ["", "31.12.2026", "2026-13-01"]) expect(receivedDayProblem(bad, "2026-12-31"), bad).toMatch(/Give the day/);
     expect([refuseReasonProblem(" "), refuseReasonProblem("x".repeat(301)), refuseReasonProblem("full")]).toEqual([expect.stringMatching(/Say why/), expect.stringMatching(/300/), null]);
+  });
+});
+
+describe("a service taken from its agent", () => {
+  it("is held by the shipments still with it, a few of them named", () => {
+    expect(stillWithAgentRefusal([])).toBeNull();
+    expect(stillWithAgentRefusal(["CZ1"])).toMatch(/^1 shipment is still with this handling agent \(CZ1\): it leaves/);
+    expect(stillWithAgentRefusal(["1", "2", "3", "4", "5", "6", "7"])).toMatch(/^7 shipments are .*\(1, 2, 3, 4, 5 and 2 more\): they leave/);
   });
 });

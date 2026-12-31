@@ -9,6 +9,7 @@ import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
+import { stillWithAgentRefusal } from "../lib/coLoadingAgentQueue";
 import { bookingsWaitRefusal } from "../lib/coLoadingSailing";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
 import { coLoadingChangeRepository } from "../repositories/coLoadingChange.repository";
@@ -56,6 +57,12 @@ const unlessChanged = async <T>(what: string, write: Promise<T>): Promise<T> => 
 /** Refuses while agents' bookings wait on the service's sailings: judged under the service's lock (repo). */
 const requireNoneWaiting = (waiting: number): void => {
   const refusal = bookingsWaitRefusal("This service", waiting);
+  if (refusal) throw APIError.failedPrecondition(refusal);
+};
+
+/** Refuses while shipments are still with the agent, unless whoever changes it has agreed to that. */
+const requireNoneWithAgent = (jobs: string[]): void => {
+  const refusal = stillWithAgentRefusal(jobs);
   if (refusal) throw APIError.failedPrecondition(refusal);
 };
 
@@ -185,7 +192,7 @@ class CoLoadingServiceService {
    * stays the agent of the services that name it already, until another is named. Not while bookings of the one it had
    * wait: that agent would no longer see them, nor could withdraw them.
    */
-  async setHandlingAgent(id: string, handlingAgentId: string | null, companyId: string, expected?: string | null, userId?: string): Promise<CoLoadingServiceItem> {
+  async setHandlingAgent(id: string, handlingAgentId: string | null, companyId: string, expected?: string | null, userId?: string, despiteCargo = false): Promise<CoLoadingServiceItem> {
     if (handlingAgentId !== null && !isUuid(handlingAgentId)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const service = await this.requireOpen(id, companyId);
     const wanted = handlingAgentId?.toLowerCase() ?? null;
@@ -193,7 +200,7 @@ class CoLoadingServiceService {
     if (wanted !== null && wanted !== service.handlingAgentId && !(await this.isHandlingAgent(wanted))) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     if (wanted !== null && !names.has(wanted)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const nameOf = (customerId: string | null) => (customerId === null ? "" : (names.get(customerId) ?? "a company no longer in the Customer Database"));
-    const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId), requireNoneWaiting));
+    const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId), requireNoneWaiting, despiteCargo ? undefined : requireNoneWithAgent));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }

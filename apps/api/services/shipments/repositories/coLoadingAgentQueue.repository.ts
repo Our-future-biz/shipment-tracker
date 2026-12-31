@@ -35,6 +35,28 @@ const heldService = async (tx: Tx, id: string, companyId: string): Promise<CoLoa
   return row;
 };
 
+const IS_CANCELLED = sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED_STATUS}, FALSE)`;
+const SERVICE_ID = sql<string>`COALESCE(${sailings.serviceId}, ${cargo.serviceId})`;
+
+/** The joins and the condition of an agent's queue (shipmentsOf), the same for the list, its counts and what is still with it. */
+function inQueue(serviceIds: string[], agentCustomerId: string, companyId: string) {
+  const stillHere = and(isNull(shipmentTable.actualDeparture), sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`);
+  return {
+    onCargo: and(eq(cargo.shipmentId, shipmentTable.id), live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId)),
+    onLink: and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)),
+    onSailing: and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)),
+    where: and(
+      eq(shipmentTable.companyId, companyId),
+      eq(shipmentTable.agentId, agentCustomerId),
+      isNull(shipmentTable.deletedAt),
+      or(
+        and(isNotNull(sailings.id), inArray(sailings.serviceId, serviceIds), or(ne(sailings.stage, "devanned"), and(eq(links.loadState, "short_shipped"), stillHere))),
+        and(isNull(sailings.id), isNotNull(cargo.id), inArray(cargo.serviceId, serviceIds), stillHere),
+      ),
+    ),
+  };
+}
+
 // The queue of a handling agent who runs the consolidation (schemas/coLoadingAgentCargo), the boxes it proposes and what
 // it did by itself, always read within one company. A write holds the service: its agent is not changed, nor the
 // service closed, between the judging and the write.
@@ -47,7 +69,7 @@ class CoLoadingAgentQueueRepository {
    */
   async shipmentsOf(serviceIds: string[], agentCustomerId: string, companyId: string) {
     if (serviceIds.length === 0) return { rows: [], more: false };
-    const stillHere = and(isNull(shipmentTable.actualDeparture), sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`);
+    const { onCargo, onLink, onSailing, where } = inQueue(serviceIds, agentCustomerId, companyId);
     const rows = await db
       .select({
         id: shipmentTable.id,
@@ -56,8 +78,8 @@ class CoLoadingAgentQueueRepository {
         shipper: shipmentTable.shipper,
         consignee: shipmentTable.consignee,
         cargoDescription: shipmentTable.cargoDescription,
-        cancelled: sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED_STATUS}, FALSE)`,
-        serviceId: sql<string>`COALESCE(${sailings.serviceId}, ${cargo.serviceId})`,
+        cancelled: IS_CANCELLED,
+        serviceId: SERVICE_ID,
         receivedOn: cargo.receivedOn,
         confirmedAt: cargo.decidedAt,
         sailingId: sailings.id,
@@ -68,23 +90,28 @@ class CoLoadingAgentQueueRepository {
         loadState: links.loadState,
       })
       .from(shipmentTable)
-      .leftJoin(cargo, and(eq(cargo.shipmentId, shipmentTable.id), live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId)))
-      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
-      .leftJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
-      .where(
-        and(
-          eq(shipmentTable.companyId, companyId),
-          eq(shipmentTable.agentId, agentCustomerId),
-          isNull(shipmentTable.deletedAt),
-          or(
-            and(isNotNull(sailings.id), inArray(sailings.serviceId, serviceIds), or(ne(sailings.stage, "devanned"), and(eq(links.loadState, "short_shipped"), stillHere))),
-            and(isNull(sailings.id), isNotNull(cargo.id), inArray(cargo.serviceId, serviceIds), stillHere),
-          ),
-        ),
-      )
+      .leftJoin(cargo, onCargo)
+      .leftJoin(links, onLink)
+      .leftJoin(sailings, onSailing)
+      .where(where)
       .orderBy(sql`CASE WHEN ${sailings.id} IS NULL OR ${links.loadState} = 'short_shipped' THEN 0 WHEN ${sailings.stage} IN ('open', 'closed') THEN 1 ELSE 2 END`, desc(shipmentTable.createdAt), desc(shipmentTable.id))
       .limit(QUEUE_MAX + 1);
     return { rows: rows.slice(0, QUEUE_MAX), more: rows.length > QUEUE_MAX };
+  }
+
+  /** How many shipments of the queue stand where, all of them: the list stops at QUEUE_MAX. What the status is worked out from is grouped, not the status. */
+  async standing(serviceIds: string[], agentCustomerId: string, companyId: string) {
+    if (serviceIds.length === 0) return [];
+    const { onCargo, onLink, onSailing, where } = inQueue(serviceIds, agentCustomerId, companyId);
+    return db
+      .select({ serviceId: SERVICE_ID, cancelled: IS_CANCELLED, stage: sailings.stage, loadState: links.loadState, n: count() })
+      .from(shipmentTable)
+      .leftJoin(cargo, onCargo)
+      .leftJoin(links, onLink)
+      .leftJoin(sailings, onSailing)
+      .where(where)
+      // By the places in the list: a text written twice with its own parameters is not the same to Postgres.
+      .groupBy(sql`1`, sql`2`, sql`3`, sql`4`);
   }
 
   /** What the agent asked to book and we have not confirmed: what waits, the oldest first, then what was refused since `refusedSince`. */
@@ -387,6 +414,20 @@ export async function queueWaiting(tx: Tx, serviceId: string, companyId: string,
     await tx.select({ n: count() }).from(proposals).where(and(eq(proposals.companyId, companyId), eq(proposals.serviceId, serviceId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt), agentCustomerId ? eq(proposals.agentCustomerId, agentCustomerId) : undefined)),
   ];
   return (asked?.n ?? 0) + (proposed?.n ?? 0);
+}
+
+/** The numbers of the shipments still with the agent on a service: waiting for a box, in one that has not left, or left behind. Read in the transaction that would take the service from it. */
+export async function stillWithAgent(tx: Tx, serviceId: string, companyId: string, agentCustomerId: string): Promise<string[]> {
+  const { onCargo, onLink, onSailing, where } = inQueue([serviceId], agentCustomerId, companyId);
+  const rows = await tx
+    .select({ jobNumber: shipmentTable.jobNumber })
+    .from(shipmentTable)
+    .leftJoin(cargo, onCargo)
+    .leftJoin(links, onLink)
+    .leftJoin(sailings, onSailing)
+    .where(and(where, sql`NOT ${IS_CANCELLED}`, or(isNull(sailings.id), inArray(sailings.stage, ["open", "closed"]), eq(links.loadState, "short_shipped"))))
+    .orderBy(asc(shipmentTable.jobNumber));
+  return rows.map((r) => r.jobNumber || "(no number yet)");
 }
 
 /** How many of this agent's bookings wait for us off any sailing. */

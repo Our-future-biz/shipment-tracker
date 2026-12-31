@@ -184,7 +184,7 @@ export function useCoLoadingInlandWeight(serviceId: string) {
 export function useCoLoadingHandlingAgent(serviceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { handlingAgentId: string | null; expected?: string | null }) => api.shipments.coLoadingServiceHandlingAgent(serviceId, v),
+    mutationFn: (v: { handlingAgentId: string | null; expected?: string | null; despiteCargo?: boolean }) => api.shipments.coLoadingServiceHandlingAgent(serviceId, v),
     onSuccess: () => qc.invalidateQueries({ queryKey: LIST_KEY }),
     onError: () => afterServiceRefused(qc, serviceId),
   });

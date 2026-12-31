@@ -4,10 +4,10 @@ import log from "encore.dev/log";
 import { businessDay } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentQueue, AgentQueueShipment, AgentWork, BoxUtilization, ServiceAgentQueue } from "../interfaces/interfaces";
+import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, ServiceAgentQueue } from "../interfaces/interfaces";
 import { adrOf, boxFigures } from "../lib/boxUtilization";
-import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
-import { bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -97,8 +97,8 @@ class CoLoadingAgentQueueService {
   async queue(caller: Caller, asked?: string): Promise<AgentQueue> {
     const agent = await coLoadingAgentService.agentOf(caller, asked);
     const services = (await coLoadingAgentService.servicesOf(agent, caller.companyID)).filter(agentRunsBoxes);
-    const { shipments, more, asked: cargo, proposals } = await this.read(services.map((s) => s.id), agent, caller.companyID);
-    return { services: services.map((s) => ({ id: s.id, name: s.name, origin: s.origin, destination: s.destination })), shipments, asked: cargo, proposals, more };
+    const { shipments, more, counts, asked: cargo, proposals } = await this.read(services.map((s) => s.id), agent, caller.companyID);
+    return { services: services.map((s) => ({ id: s.id, name: s.name, origin: s.origin, destination: s.destination })), shipments, asked: cargo, proposals, more, counts };
   }
 
   private async read(serviceIds: string[], agent: string, companyId: string) {
@@ -129,7 +129,18 @@ class CoLoadingAgentQueueService {
         confirmedAt: r.confirmedAt?.toISOString() ?? null,
       };
     });
-    return { shipments, more, asked: asked.map(askedItem), proposals: proposals.map(proposalItem) };
+    return { shipments, more, counts: more ? await this.countsOf(serviceIds, agent, companyId) : null, asked: asked.map(askedItem), proposals: proposals.map(proposalItem) };
+  }
+
+  /** How many shipments stand at each status, by service: asked for when the list is cut short, as it can no longer be counted from it. */
+  private async countsOf(serviceIds: string[], agent: string, companyId: string): Promise<AgentQueueCount[]> {
+    const counts = new Map<string, AgentQueueCount>();
+    for (const g of await queueRepo.standing(serviceIds, agent, companyId)) {
+      const status = queueStatus({ cancelled: g.cancelled, sailing: g.stage === null ? null : { stage: g.stage, loadState: g.loadState ?? "booked" } });
+      const key = `${g.serviceId} ${status}`;
+      counts.set(key, { serviceId: g.serviceId, status, count: (counts.get(key)?.count ?? 0) + g.n });
+    }
+    return [...counts.values()];
   }
 
   /** The import service of this agent, open and named on it; not found otherwise. */
@@ -188,7 +199,7 @@ class CoLoadingAgentQueueService {
   async received(shipmentIds: string[], day: string | null, caller: Caller): Promise<void> {
     const agent = await coLoadingAgentService.bookingAgent(caller);
     const ids = idsOf(shipmentIds);
-    const problem = day === null ? null : receivedDayProblem(day, today());
+    const problem = day === null ? null : receivedDayProblem(day, latestDayAnywhere(new Date()));
     if (problem) throw APIError.invalidArgument(problem);
     await this.rowsFor(ids, agent, caller.companyID);
     if (!(await queueRepo.setReceived(agent, ids, day, caller.companyID, (await this.by(caller)).name))) throw APIError.notFound("A shipment is no longer in your list: nothing was saved. Read the list again.");
@@ -392,16 +403,16 @@ class CoLoadingAgentQueueService {
   /** The queue of the agent this import service names; empty lists where it names none. */
   async ofService(serviceId: string, companyId: string): Promise<ServiceAgentQueue> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
-    if (!agentRunsBoxes(service) || !service.handlingAgentId) return { toConfirm: [], moreToConfirm: false, shipments: [], more: false, asked: [], proposals: [] };
+    if (!agentRunsBoxes(service) || !service.handlingAgentId) return { toConfirm: [], moreToConfirm: false, shipments: [], more: false, counts: null, asked: [], proposals: [] };
     const agent = service.handlingAgentId;
-    const [{ rows: found, more: moreToConfirm }, { shipments, more, asked, proposals }] = await Promise.all([queueRepo.toConfirm(service, agent, companyId), this.read([service.id], agent, companyId)]);
+    const [{ rows: found, more: moreToConfirm }, { shipments, more, counts, asked, proposals }] = await Promise.all([queueRepo.toConfirm(service, agent, companyId), this.read([service.id], agent, companyId)]);
     const cargo = await sailingRepo.cargoOfShipments(found.map((s) => s.id), companyId);
     const toConfirm = found.map((s) => {
       const own = cargo.get(s.id);
       const { colli, weightKg, volumeCbm } = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
       return { id: s.id, jobNumber: s.jobNumber, customer: s.customer, shipper: s.shipper, consignee: s.consignee, status: s.status, colli, weightKg, volumeCbm };
     });
-    return { toConfirm, moreToConfirm, shipments, more, asked, proposals };
+    return { toConfirm, moreToConfirm, shipments, more, counts, asked, proposals };
   }
 
   /** Confirms our shipments to the service's handling agent, all or none: they are in its queue at once. */
@@ -435,6 +446,8 @@ class CoLoadingAgentQueueService {
   async acceptAsked(id: string, expected: string, actor: Caller): Promise<{ shipmentId: string; jobNumber: string }> {
     const { companyID: companyId, userID } = actor;
     const row = await this.askedOfCompany(id, companyId);
+    const refusal = acceptRoleRefusal(row.kind ?? "", canManageServices(actor.role));
+    if (refusal) throw APIError.permissionDenied(refusal);
     const service = await coLoadingServiceService.requireOpen(row.serviceId, companyId);
     if (service.handlingAgentId !== row.agentCustomerId) throw APIError.failedPrecondition("This service has another handling agent now: the booking can only be refused.");
     // No box yet: where it loads is the service's origin, the rest is filled in on the shipment.

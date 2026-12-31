@@ -194,11 +194,12 @@ export const coLoadingServiceInlandWeight = api(
 );
 
 // A manager names the service's handling agent (a company with the Handling agent role in the Customer Database), or takes it off (null).
+// `despiteCargo`: the shipments still with the one named now leave its list, as the dialog said.
 export const coLoadingServiceHandlingAgent = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/handling-agent" },
-  async ({ id, handlingAgentId, expected }: { id: string; handlingAgentId: (string & MaxLen<36>) | null; expected?: (string & MaxLen<36>) | null }): Promise<{ service: CoLoadingServiceItem }> => {
+  async ({ id, handlingAgentId, expected, despiteCargo }: { id: string; handlingAgentId: (string & MaxLen<36>) | null; expected?: (string & MaxLen<36>) | null; despiteCargo?: boolean }): Promise<{ service: CoLoadingServiceItem }> => {
     const actor = managers();
-    return { service: await service.setHandlingAgent(id, handlingAgentId, actor.companyID, expected, actor.userID) };
+    return { service: await service.setHandlingAgent(id, handlingAgentId, actor.companyID, expected, actor.userID, despiteCargo) };
   },
 );
 

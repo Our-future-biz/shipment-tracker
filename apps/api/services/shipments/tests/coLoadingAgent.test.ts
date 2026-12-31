@@ -83,7 +83,9 @@ describe("the agent's sailing", () => {
 
   it("stands by its cut-off, else its departure, the undated last", () => {
     const at = (vessel: string, cutoffDate: string | null, departureDate: string | null) => agentSailing({ ...item, vessel, cutoffDate, departureDate }, { name: "", direction: "import" }, box, own);
-    expect([at("C", null, null), at("B", null, "2027-01-09"), at("A", "2027-01-05", "2027-01-20")].sort(agentOrder).map((s) => s.vessel)).toEqual(["A", "B", "C"]);
+    expect([at("C", null, null), at("B", null, "2027-01-09"), at("A", "2027-01-05", "2027-01-20")].sort(agentOrder("2027-01-01")).map((s) => s.vessel)).toEqual(["A", "B", "C"]);
+    // One whose departure day has passed takes nothing: after all the others.
+    expect([at("Late", "2026-12-01", "2026-12-10"), at("C", null, null), at("Today", null, "2027-01-01")].sort(agentOrder("2027-01-01")).map((s) => s.vessel)).toEqual(["Today", "C", "Late"]);
   });
 });
 

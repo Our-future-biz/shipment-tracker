@@ -90,8 +90,14 @@ export const bookingFreightTons = (weightKg: number, volumeCbm: number): number 
 /** "UN 1263 · class 3"; "" when not dangerous. */
 export const bookingAdr = (b: { dangerous: boolean; adrUn: string; adrClass: string }): string => (b.dangerous ? `UN ${b.adrUn} · class ${b.adrClass}` : "");
 
-/** Why cargo is not booked on a sailing, nor a booking on it changed, or null: only while it is open. After the cut-off the page warns. */
-export const bookingClosed = (stage: string): string | null => (stage === "open" ? null : "This sailing is closed for cargo: nothing can be booked on it or changed any more.");
+/**
+ * Why cargo is not booked on a sailing, nor a booking on it changed, or null: only while it is open and its departure day has
+ * not passed. After the cut-off it is still booked, and the page says it is late (Council Outlay 18, D1 and D2).
+ */
+export function bookingClosed(sailing: { stage: string; departureDate: string | null }, today: string): string | null {
+  if (sailing.stage !== "open") return "This sailing is closed for cargo: nothing can be booked on it or changed any more.";
+  return sailing.departureDate !== null && sailing.departureDate < today ? "The departure date of this sailing has passed: nothing can be booked on it or changed until we give it a new date. Ask us." : null;
+}
 
 /** Why a waiting booking takes no space in the box, or null when it does. */
 export function notCountedWhy(sailing: { id: string; stage: string }, b: { shipmentId: string | null; shipmentGone: boolean; onSailingId: string | null }): string | null {
@@ -129,6 +135,10 @@ export function bookingWords(did: "made" | "changed" | "withdrawn" | "accepted" 
 }
 
 // ─── Our people's answer ───
+
+/** Why this person does not accept the booking, or null: a routed one makes the agent our customer and brings its amounts, which a manager answers for (Council Outlay 18, D24). */
+export const acceptRoleRefusal = (kind: string, manager: boolean): string | null =>
+  kind === "routed" && !manager ? "Only a manager accepts routed cargo: it makes the agent the customer and brings the agent's amounts." : null;
 
 export const DECISION_REASON_MAX = 300;
 

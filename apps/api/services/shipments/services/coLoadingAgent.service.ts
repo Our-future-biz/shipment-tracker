@@ -8,10 +8,10 @@ import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentSailing, A
 import { boxFigures } from "../lib/boxUtilization";
 import { agentAnswered, agentBooking, agentBox, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
 import { bookingClosed, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
-import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
+import { agentRunsBoxes, overRealBox } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
-import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking } from "../repositories/coLoadingAgentBooking.repository";
+import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking, type WaitingSum } from "../repositories/coLoadingAgentBooking.repository";
 import { askedByAgent } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
@@ -19,6 +19,10 @@ import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema"
 import { fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { inBox } from "./coLoadingWaiting";
+
+/** How long an export box that has arrived stays on its agent's list: there it is unpacked (Council Outlay 18, D3). */
+const ARRIVED_SHOWN_DAYS = 90;
+const today = () => businessDay(new Date());
 
 interface Caller {
   userID: string;
@@ -77,10 +81,16 @@ class CoLoadingAgentService {
     const { companyID: companyId } = caller;
     const agent = await this.agentOf(caller, asked);
     const services = await this.servicesOf(agent, companyId);
-    if (services.length === 0) return { coming: [], onTheWater: [], services: 0 };
+    if (services.length === 0) return { coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0 };
     const ids = services.map((s) => s.id);
     const serviceOf = (r: CoLoadingSailingRecord) => services.find((s) => s.id === r.serviceId);
-    const [coming, water, planningPct] = await Promise.all([repo.comingOfServices(ids, companyId, businessDay(new Date()), true), repo.onTheWaterOfServices(ids, companyId), coLoadingServiceService.planningVolumePct(companyId)]);
+    const [day, arrivedSince] = [today(), new Date(Date.now() - ARRIVED_SHOWN_DAYS * 86_400_000)];
+    const [coming, water, totals, planningPct] = await Promise.all([
+      repo.comingOfServices(ids, companyId, day, true),
+      repo.onTheWaterOfServices(ids, companyId, arrivedSince),
+      repo.agentTotals(ids, companyId, day, arrivedSince),
+      coLoadingServiceService.planningVolumePct(companyId),
+    ]);
     const all = [...coming, ...water];
     const sailingIds = all.map((r) => r.id);
     const [cargo, own, arrivals, waiting, refused] = await Promise.all([repo.boxShipmentsOf(sailingIds, companyId), this.ownOf(sailingIds, agent, companyId), masterJobArrivalsOf(all, serviceOf, companyId), bookingRepo.waitingOf(sailingIds, companyId), bookingRepo.refusedCounts(sailingIds, agent, companyId)]);
@@ -90,7 +100,7 @@ class CoLoadingAgentService {
       const { inside, mine } = bookingsOf(r, waiting.get(r.id) ?? [], agent);
       return [agentSailing({ ...toItem(r, service), ...arrivals.get(r.id) }, service, fillOf(r, service, planningPct, cargo.get(r.id) ?? [], inside), own.get(r.id) ?? new Map(), mine.length, refused.get(r.id) ?? 0)];
     };
-    return { coming: coming.flatMap(row).sort(agentOrder), onTheWater: water.flatMap(row), services: services.length };
+    return { coming: coming.flatMap(row).sort(agentOrder(day)), onTheWater: water.flatMap(row), totals, services: services.length };
   }
 
   /** One sailing with its box, and our answers to the agent's bookings on it. One of a service that does not name the agent is not found, as one that does not exist. */
@@ -190,11 +200,13 @@ class CoLoadingAgentService {
       // Its parties are the shipment's own, not what was typed.
       fields = { ...fields, shipper: named.shipper, consignee: named.consignee };
     }
-    const outcome = await bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service) => {
+    const fits = await this.roomFor(row, service, fields, null, companyId);
+    const outcome = await bookingRepo.create({ sailingId: row.id, agentCustomerId: agent, kind, shipmentId: shipmentId?.toLowerCase() ?? null, jobNumber, fields, requestId }, companyId, await this.by(caller), (sailing, waiting, service, sum) => {
       // Closed, or given to another agent, since it was read above: gone from this agent's portal.
       if (!service || service.closedAt || service.handlingAgentId !== agent) throw APIError.notFound("Sailing not found");
-      this.requireOpen(sailing.stage);
+      this.requireOpen(sailing);
       if (waiting >= WAITING_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting on this sailing: no more can be added until some are accepted.`);
+      fits(sum);
     });
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "taken") throw APIError.alreadyExists("This shipment is booked already.");
@@ -204,10 +216,38 @@ class CoLoadingAgentService {
 
   /** Changes a booking that still waits, while the sailing is open. Its kind and the shipment it names stay. */
   async changeBooking(id: string, input: AgentBookingInput, expected: string, caller: Caller): Promise<void> {
-    const { booking, jobNumber } = await this.ownBooking(id, caller);
+    const { booking, jobNumber, row, service } = await this.ownBooking(id, caller);
     const fields = this.checked(booking.kind as BookingKind, input, !!booking.shipmentId);
     const named = booking.shipmentId ? { shipper: booking.shipper, consignee: booking.consignee } : {};
-    this.settled(await bookingRepo.change(booking, { ...fields, ...named }, expected, jobNumber, await this.by(caller), (sailing) => this.requireOpen(sailing.stage)));
+    const fits = await this.roomFor(row, service, fields, booking, caller.companyID);
+    const judge = (sailing: CoLoadingSailingRecord, sum: WaitingSum) => {
+      this.requireOpen(sailing);
+      fits(sum);
+    };
+    this.settled(await bookingRepo.change(booking, { ...fields, ...named }, expected, jobNumber, await this.by(caller), judge));
+  }
+
+  /**
+   * The check, for the transaction that writes it, that a booking fits in the real box: over the planned limit it is taken, over
+   * what the containers hold never - it takes its room at once (Council Outlay 18, R1). `was`: the booking being changed; its
+   * figures may always go down, also in a box that is overfull already. Refused too when the bookings grew since the box was measured here.
+   */
+  private async roomFor(row: CoLoadingSailingRecord, service: Parameters<typeof fillOf>[1], fields: BookingFields, was: CoLoadingAgentBookingRecord | null, companyId: string): Promise<(sum: WaitingSum) => void> {
+    // The bookings first: one made while the rest is read is then seen as new.
+    const waiting = (await bookingRepo.waitingOf([row.id], companyId)).get(row.id) ?? [];
+    const [planningPct, cargo] = await Promise.all([coLoadingServiceService.planningVolumePct(companyId), repo.boxShipments(row.id, companyId)]);
+    const others = waiting.filter((b) => b.id !== was?.id && notCountedWhy(row, b) === null).map(inBox);
+    const more = (now: number, before: string | undefined) => (before !== undefined && now <= Number(before) ? 0 : now);
+    const over = overRealBox(
+      fillOf(row, service, planningPct, cargo, others),
+      { weightKg: more(fields.weightKg, was?.weightKg), volumeCbm: more(fields.volumeCbm, was?.volumeCbm) },
+      was ? "Nothing was saved. Book the rest on another sailing, or ask us." : "Nothing was booked. Book it on another sailing, or ask us.",
+    );
+    const seen = { weightKg: waiting.reduce((n, b) => n + Number(b.weightKg), 0), volumeCbm: waiting.reduce((n, b) => n + Number(b.volumeCbm), 0) };
+    return (sum) => {
+      if (over) throw APIError.failedPrecondition(over);
+      if (sum.weightKg > seen.weightKg + 0.01 || sum.volumeCbm > seen.volumeCbm + 0.0001) throw APIError.aborted("Something was booked on this sailing meanwhile: nothing was saved. Send it again.");
+    };
   }
 
   /** Withdraws a booking that still waits; also once the sailing is closed for cargo, so that cargo not coming frees its room. */
@@ -221,9 +261,9 @@ class CoLoadingAgentService {
     const booking = isUuid(id) ? await bookingRepo.get(id, agent, caller.companyID) : null;
     if (!booking) throw APIError.notFound("Booking not found");
     // Of a sailing the agent still sees: not once another agent handles the service.
-    await this.found(booking.sailingId, agent, caller.companyID);
+    const { row, service } = await this.found(booking.sailingId, agent, caller.companyID);
     const jobNumber = booking.shipmentId ? ((await repo.shipmentsToLink([booking.shipmentId], caller.companyID))[0]?.jobNumber ?? "") : "";
-    return { booking, jobNumber };
+    return { booking, jobNumber, row, service };
   }
 
   /**
@@ -255,8 +295,8 @@ class CoLoadingAgentService {
     if (agentRunsBoxes(service)) throw APIError.failedPrecondition("On an import service, book the cargo under Your shipments: once we confirm it, you put it in a box yourself.");
   }
 
-  private requireOpen(stage: string): void {
-    const closed = bookingClosed(stage);
+  private requireOpen(sailing: { stage: string; departureDate: string | null }): void {
+    const closed = bookingClosed(sailing, today());
     if (closed) throw APIError.failedPrecondition(closed);
   }
 

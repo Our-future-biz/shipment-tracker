@@ -3,7 +3,8 @@ import { db, type Tx } from "../db/db";
 import { changesBetween, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
-import { queueWaiting } from "./coLoadingAgentQueue.repository";
+import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
+import { queueWaiting, stillWithAgent } from "./coLoadingAgentQueue.repository";
 import { coLoadingAgentBookingTable as agentBookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import { coLoadingChangeRepository } from "./coLoadingChange.repository";
@@ -141,7 +142,7 @@ class CoLoadingServiceRepository {
    * Sets the service's handling agent (null for none). `nameOf`: what each company is called now, for the history.
    * `judge`: asked when another agent takes over, with how many bookings of the one it had wait.
    */
-  async setHandlingAgent(id: string, companyId: string, handlingAgentId: string | null, nameOf: (customerId: string | null) => string, expected?: string | null, by: ChangedBy = NOBODY, judge?: WaitingJudge): Promise<CoLoadingServiceRecord | null> {
+  async setHandlingAgent(id: string, companyId: string, handlingAgentId: string | null, nameOf: (customerId: string | null) => string, expected?: string | null, by: ChangedBy = NOBODY, judge?: WaitingJudge, judgeCargo?: (jobs: string[]) => void): Promise<CoLoadingServiceRecord | null> {
     return this.write(
       id,
       companyId,
@@ -151,7 +152,10 @@ class CoLoadingServiceRepository {
       (now) => (now.handlingAgentId === handlingAgentId ? [] : [{ kind: HANDLING_AGENT_KIND, oldValue: nameOf(now.handlingAgentId), newValue: nameOf(handlingAgentId) }]),
       {
         check: async (tx, now) => {
-          if (judge && now.handlingAgentId && now.handlingAgentId !== handlingAgentId) judge(await bookingsWaiting(tx, id, companyId, now.handlingAgentId));
+          if (!now.handlingAgentId || now.handlingAgentId === handlingAgentId) return;
+          if (judge) judge(await bookingsWaiting(tx, id, companyId, now.handlingAgentId));
+          // Only on an import service is cargo with the agent: on an export one it books onto our boxes.
+          if (judgeCargo && agentRunsBoxes(now)) judgeCargo(await stillWithAgent(tx, id, companyId, now.handlingAgentId));
         },
       },
     );

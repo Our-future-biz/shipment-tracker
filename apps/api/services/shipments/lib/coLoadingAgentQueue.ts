@@ -33,15 +33,15 @@ const n = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 1 })
 /**
  * Why the agent cannot put this cargo in the box, or null: it may pass the planning limit, never the containers' own
  * inside volume or greatest weight (owner's answer). A box whose capacity is not known is not held. Our own people
- * overfill by hand as before.
+ * overfill by hand as before. `then`: what the agent can do instead.
  */
-export function overRealBox(box: { volume: Meter; weight: Meter }, added: { volumeCbm: number; weightKg: number }): string | null {
+export function overRealBox(box: { volume: Meter; weight: Meter }, added: { volumeCbm: number; weightKg: number }, then = "Nothing was changed. Pick another box, or propose a new one."): string | null {
   const over = (meter: Meter, more: number, unit: string) => {
     if (!meter || more <= 0 || meter.used + more <= meter.max + 1e-6) return "";
     return `${n(meter.used + more)} of at most ${n(meter.max)} ${unit}`;
   };
   const parts = [over(box.volume, added.volumeCbm, "cbm"), over(box.weight, added.weightKg, "kg")].filter(Boolean);
-  return parts.length > 0 ? `This does not fit in the box: ${parts.join(" and ")}. Nothing was changed. Pick another box, or propose a new one.` : null;
+  return parts.length > 0 ? `This does not fit in the box: ${parts.join(" and ")}. ${then}` : null;
 }
 
 /** Why the agent cannot put cargo in this box, or null: only while it is open and its departure date has not passed. */
@@ -76,11 +76,20 @@ export function actWords(did: "put" | "out" | "moved" | "closed" | AgentMark, jo
   return [words, ...notes].join(". ").slice(0, 2000);
 }
 
-/** The day cargo came in, as the agent gives it, or why it is not taken: YYYY-MM-DD, not in the future. */
-export function receivedDayProblem(day: string, today: string): string | null {
+/** The latest calendar day anywhere on Earth at this moment (UTC+14), YYYY-MM-DD: an agent's own today is never after it. */
+export const latestDayAnywhere = (at: Date): string => new Date(at.getTime() + 14 * 3_600_000).toISOString().slice(0, 10);
+
+/** Why the day the agent gives for cargo that came in is not taken, or null: YYYY-MM-DD, not after `latest`. It is a day of the agent's own calendar, ahead of ours in the east. */
+export function receivedDayProblem(day: string, latest: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(day))) return "Give the day the cargo was received.";
-  return day > today ? "The day the cargo was received cannot be in the future." : null;
+  return day > latest ? "The day the cargo was received cannot be in the future." : null;
 }
+
+/** Why a service is not taken from its handling agent, or null: shipments still with it leave its list, which is agreed to first (Council Outlay 18, R7). */
+export const stillWithAgentRefusal = (jobs: readonly string[]): string | null =>
+  jobs.length > 0
+    ? `${jobs.length} ${jobs.length === 1 ? "shipment is" : "shipments are"} still with this handling agent (${jobs.slice(0, 5).join(", ")}${jobs.length > 5 ? ` and ${jobs.length - 5} more` : ""}): ${jobs.length === 1 ? "it leaves" : "they leave"} its list, and no other agent gets ${jobs.length === 1 ? "it" : "them"} until the shipment names that agent. Open the dialog again and agree to it, or take ${jobs.length === 1 ? "it" : "them"} back first.`
+    : null;
 
 export function refuseReasonProblem(reason: string): string | null {
   const text = reason.trim();
