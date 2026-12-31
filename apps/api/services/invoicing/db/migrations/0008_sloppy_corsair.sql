@@ -1,0 +1,1 @@
+CREATE INDEX "invoice_selling_cost_agent_booking_idx" ON "invoice_selling_cost" USING btree ("company_id",split_part("source_agent_ref", ':', 2)) WHERE "invoice_selling_cost"."source_agent_ref" IS NOT NULL;

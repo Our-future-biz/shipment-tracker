@@ -1,0 +1,2 @@
+CREATE INDEX "co_loading_agent_act_to_sailing_idx" ON "co_loading_agent_act" USING btree ("company_id","to_sailing_id") WHERE "co_loading_agent_act"."to_sailing_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "co_loading_agent_act_no_box_idx" ON "co_loading_agent_act" USING gin ("shipment_ids") WHERE "co_loading_agent_act"."sailing_id" IS NULL;

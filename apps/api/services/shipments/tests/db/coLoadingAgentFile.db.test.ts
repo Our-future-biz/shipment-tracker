@@ -67,9 +67,12 @@ describe("a file of the agent's", () => {
     const first = (await repo.get((await w.send())!, w.companyId))!;
     await repo.settle(first.id, w.companyId, first.updatedAt.toISOString(), { status: "accepted" }, w.by);
     const again = (await repo.get((await w.send())!, w.companyId))!;
-    expect(await repo.acceptedBefore(again, w.companyId)).toEqual([{ id: first.id, fileName: "m.pdf" }]);
-    expect(await repo.acceptedBefore({ ...again, kind: "mbl" }, w.companyId)).toEqual([]);
-    expect(await repo.acceptedBefore({ ...again, shipmentId: w.mine.id }, w.companyId)).toEqual([]);
+    const elsewhere = { ...again, id: randomUUID(), shipmentId: w.mine.id };
+    const before = await repo.acceptedBefore([again, elsewhere], w.companyId);
+    expect(before.get(again.id)).toEqual([{ id: first.id, fileName: "m.pdf" }]);
+    expect(before.get(elsewhere.id)).toEqual([]);
+    expect((await repo.acceptedBefore([{ ...again, kind: "mbl" }], w.companyId)).get(again.id)).toEqual([]);
+    expect(await repo.acceptedBefore([], w.companyId)).toEqual(new Map());
   });
 });
 

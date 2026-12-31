@@ -57,6 +57,13 @@
       "when": 1798746673176,
       "tag": "0007_stormy_rattler",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798755772635,
+      "tag": "0008_sloppy_corsair",
+      "breakpoints": true
     }
   ]
 }

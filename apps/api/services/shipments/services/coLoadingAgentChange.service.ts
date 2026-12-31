@@ -150,9 +150,8 @@ class CoLoadingAgentChangeService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const rows = await repo.waitingOn(service.id, companyId);
     const ids = rows.map((r) => r.shipmentId);
-    const [cargo, on] = await Promise.all([sailings.cargoOfShipments(ids, companyId), sailings.sailingsOf(ids, companyId)]);
-    const kinds = await Promise.all(rows.map((r) => this.kindOf(r)));
-    return rows.map((r: ListedChange, i): AgentChangeToDecide => {
+    const [cargo, on, kinds] = await Promise.all([sailings.cargoOfShipments(ids, companyId), sailings.sailingsOf(ids, companyId), repo.kindsOf(rows, companyId)]);
+    return rows.map((r: ListedChange): AgentChangeToDecide => {
       const own = cargo.get(r.shipmentId);
       const link = on.find((l) => l.shipmentId === r.shipmentId);
       return {
@@ -160,18 +159,13 @@ class CoLoadingAgentChangeService {
         shipmentId: r.shipmentId,
         shipper: r.shipper,
         consignee: r.consignee,
-        bookingKind: kinds[i]!,
+        bookingKind: kinds.get(r.sourceId) === "routed" ? "routed" : "nominated",
         askedByName: r.askedByName,
         sailing: link ? { id: link.sailingId, name: nameOf(link) } : null,
         money: r.asked !== null && chargesChanged(r.was.charges, r.asked.charges),
         byHand: !!own && r.asked !== null && cargoWrite(own as Parameters<typeof cargoWrite>[0], r.was, r.asked).how === "by_hand",
       };
     });
-  }
-
-  private async kindOf(r: CoLoadingAgentChangeRecord): Promise<"nominated" | "routed"> {
-    const row = r.source === "booking" ? await bookings.getOfCompany(r.sourceId, r.companyId) : await queue.cargoOf(r.sourceId, r.companyId);
-    return row?.kind === "routed" ? "routed" : "nominated";
   }
 
   /**

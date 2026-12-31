@@ -104,6 +104,8 @@ export const invoiceSellingCostTable = pgTable(
     index("invoice_selling_cost_shipment_id_idx").on(table.shipmentId),
     index("invoice_selling_cost_trucking_ref_idx").on(table.companyId, table.sourceTruckingRef).where(sql`source_trucking_ref IS NOT NULL`),
     index("invoice_selling_cost_master_job_ref_idx").on(table.companyId, table.sourceMasterJobRef).where(sql`source_master_job_ref IS NOT NULL`),
+    // By the agent's booking the line was made from: the portal's Money asks for the lines of its bookings every minute.
+    index("invoice_selling_cost_agent_booking_idx").on(table.companyId, sql`split_part(${table.sourceAgentRef}, ':', 2)`).where(sql`${table.sourceAgentRef} IS NOT NULL`),
     check("invoice_selling_cost_vat_code_check", sql`${table.vatCode} IN ('S21', 'Z69', 'RC', 'OUT')`),
   ],
 );

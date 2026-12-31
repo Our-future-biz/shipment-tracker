@@ -202,15 +202,16 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
   }
 
   /** The live files handed over under these source refs (a Trucking POD: "trucking:<sha256>"). */
-  async bySourceRefs(shipmentId: string, companyId: string, sourceRefs: string[], tx?: Tx): Promise<ShipmentAttachmentRecord[]> {
-    if (!sourceRefs.length) return [];
+  async bySourceRefs(shipmentIds: string | string[], companyId: string, sourceRefs: string[], tx?: Tx): Promise<ShipmentAttachmentRecord[]> {
+    const ids = [shipmentIds].flat();
+    if (!ids.length || !sourceRefs.length) return [];
     return (tx ?? this.db)
       .select()
       .from(shipmentAttachmentTable)
       .where(
         and(
           eq(shipmentAttachmentTable.companyId, companyId),
-          eq(shipmentAttachmentTable.shipmentId, shipmentId),
+          inArray(shipmentAttachmentTable.shipmentId, ids),
           inArray(shipmentAttachmentTable.sourceRef, sourceRefs),
           isNull(shipmentAttachmentTable.deletedAt),
         ),

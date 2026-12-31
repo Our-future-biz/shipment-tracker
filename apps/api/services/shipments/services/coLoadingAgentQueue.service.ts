@@ -304,8 +304,8 @@ class CoLoadingAgentQueueService {
   /** Those of the agent's shipments our people put in a box themselves get their row, so that what the agent says of them is kept. */
   private async rowsFor(ids: string[], agent: string, companyId: string): Promise<void> {
     const services = (await coLoadingAgentService.servicesOf(agent, companyId)).filter(agentRunsBoxes).map((s) => s.id);
-    const { rows } = await queueRepo.shipmentsOf(services, agent, companyId);
-    const bare = rows.filter((r) => ids.includes(r.id) && r.confirmedAt === null && r.sailingId !== null);
+    const { rows } = await queueRepo.shipmentsOf(services, agent, companyId, ids);
+    const bare = rows.filter((r) => r.confirmedAt === null && r.sailingId !== null);
     for (const serviceId of new Set(bare.map((r) => r.serviceId))) await queueRepo.ensureConfirmed(serviceId, agent, bare.filter((r) => r.serviceId === serviceId).map((r) => r.id), companyId);
   }
 
@@ -361,8 +361,7 @@ class CoLoadingAgentQueueService {
     const agent = await coLoadingAgentService.bookingAgent(caller);
     const ids = idsOf(shipmentIds);
     const { row, service } = await this.boxOf(sailingId, agent, companyId);
-    const { rows } = await queueRepo.shipmentsOf([service.id], agent, companyId);
-    const mine = rows.filter((r) => ids.includes(r.id));
+    const { rows: mine } = await queueRepo.shipmentsOf([service.id], agent, companyId, ids);
     if (mine.length !== ids.length) throw APIError.notFound("A shipment is not in your list for this service. Read the list again.");
     const placed = mine.filter((r) => r.sailingId !== null);
     if (placed.length > 0) throw APIError.failedPrecondition(`${placed.map((r) => r.jobNumber).join(", ")} ${placed.length === 1 ? "is" : "are"} in a box already: use Move.`);
@@ -611,7 +610,7 @@ class CoLoadingAgentQueueService {
   async remind(serviceId: string, shipmentIds: string[], subject: string, text: string, actor: Caller): Promise<{ emailed: boolean }> {
     const ids = idsOf(shipmentIds);
     const { handlingAgentId: agent, ...service } = await coLoadingServiceService.requireOpen(serviceId, actor.companyID);
-    const rows = agent && agentRunsBoxes(service) ? (await queueRepo.shipmentsOf([service.id], agent, actor.companyID)).rows.filter((r) => ids.includes(r.id) && !r.cancelled && !(r.stage && stageHasLeft(r.stage))) : [];
+    const rows = agent && agentRunsBoxes(service) ? (await queueRepo.shipmentsOf([service.id], agent, actor.companyID, ids)).rows.filter((r) => !r.cancelled && !(r.stage && stageHasLeft(r.stage))) : [];
     if (!agent || rows.length !== ids.length) throw APIError.failedPrecondition("A shipment does not wait with the agent any more: nothing was sent or recorded. Read the list again.");
     return mails.remind({ serviceId: service.id, agentCustomerId: agent, shipmentIds: ids, jobs: jobsWords(rows.map((r) => r.jobNumber)) }, subject, text, actor);
   }

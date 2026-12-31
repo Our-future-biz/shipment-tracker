@@ -333,7 +333,8 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       <AcceptSeveralModal
         items={several}
         coordinatorIds={service.coordinatorIds ?? []}
-        accept={(a, personInCharge) => actions.accept.mutateAsync({ id: a.id, expected: a.expected, ...(personInCharge ? { personInCharge } : {}) })}
+        accept={(a, personInCharge) => actions.acceptOne({ id: a.id, expected: a.expected, ...(personInCharge ? { personInCharge } : {}) })}
+        refresh={actions.refresh}
         onClose={() => {
           setSeveral(null);
           setAskedTicked([]);

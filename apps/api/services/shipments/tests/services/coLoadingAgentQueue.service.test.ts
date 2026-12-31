@@ -62,6 +62,9 @@ const linkable = (id: string) => ({ id, jobNumber: id === A ? "CZ1" : "CZ2", sta
 const cargo = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
 const proposed = { vessel: "MSC Anna", voyage: "1W", pol: "Shanghai", pod: "Hamburg", hub: "Praha", containerType: "40' HC" };
 
+/** What the agent's queue holds; asked for a few by id (put, remind), only those of them. */
+const listed = (rows: { id: string }[], more = false) => queue.shipmentsOf.mockImplementation(async (_services: string[], _agent: string, _company: string, only?: string[]) => ({ rows: only ? rows.filter((r) => only.includes(r.id)) : rows, more }));
+
 beforeEach(() => {
   vi.resetAllMocks();
   said.inChargeOf.mockResolvedValue("jana@cto.cz");
@@ -75,7 +78,7 @@ beforeEach(() => {
   booked.waitingInBoxes.mockResolvedValue(new Map());
   sailings.cargoOfShipments.mockResolvedValue(new Map());
   sailings.shipmentsToLink.mockImplementation(async (ids: string[]) => ids.map(linkable));
-  queue.shipmentsOf.mockResolvedValue({ rows: [queued(A), queued(B)], more: false });
+  listed([queued(A), queued(B)]);
   queue.askedOf.mockResolvedValue([]);
   queue.proposalsOf.mockResolvedValue([]);
   queue.ownInBox.mockImplementation(async (_s: string, _a: string, ids: string[]) => ids.map((id) => ({ id, jobNumber: id === A ? "CZ1" : "CZ2", masterJobId: null, loadState: "booked" })));
@@ -125,11 +128,11 @@ describe("the agent's work in a box", () => {
   });
 
   it("puts in nothing that is not in its list, is in a box already, or no longer fits the service", async () => {
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A)], more: false });
+    listed([queued(A)]);
     await expect(service.put(SAILING, [A, B], agent)).rejects.toMatchObject({ code: "not_found" });
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A, { sailingId: OTHER, stage: "open" })], more: false });
+    listed([queued(A, { sailingId: OTHER, stage: "open" })]);
     await expect(service.put(SAILING, [A], agent)).rejects.toMatchObject({ message: "CZ1 is in a box already: use Move." });
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A)], more: false });
+    listed([queued(A)]);
     sailings.shipmentsToLink.mockResolvedValue([{ ...linkable(A), serviceName: "OTHER" }]);
     await expect(service.put(SAILING, [A], agent)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(roll.link).not.toHaveBeenCalled();
@@ -292,7 +295,7 @@ describe("what the agent asks us for", () => {
     expect(records.add).toHaveBeenCalledWith(expect.objectContaining({ side: "agent", did: "received", sailingId: null, shipmentIds: [A], text: "Received on 02.01.2026: CZ1", agentText: "Received on 02.01.2026: CZ1" }));
     await expect(service.received([A], "2999-01-01", undefined, agent)).rejects.toMatchObject({ code: "invalid_argument" });
     // Put in a box by our people, never confirmed: it gets its row first.
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A, { confirmedAt: null, sailingId: SAILING })], more: false });
+    listed([queued(A, { confirmedAt: null, sailingId: SAILING })]);
     await service.received([A], null, undefined, agent);
     expect(queue.ensureConfirmed).toHaveBeenCalledWith(LANE, MINE, [A], COMPANY);
     queue.setReceived.mockResolvedValue(null);
@@ -356,7 +359,7 @@ describe("what the agent measured", () => {
 describe("what the agent plans by", () => {
   it("is in its list until the box has left, with the contact as the Customer Database has it, read for the company", async () => {
     const at = { shipperId: "cust", shipperContactId: "c1", shipperContact: "typed", pickupAddress: "1 Harbour Rd", pickupPostcode: null, pickupCountry: null, customerReference: "PO 7", cargoReadinessDate: null, outOfGauge: "" };
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A, at), queued(B, { ...at, sailingId: SAILING, stage: "departed", loadState: "loaded" })], more: false });
+    listed([queued(A, at), queued(B, { ...at, sailingId: SAILING, stage: "departed", loadState: "loaded" })]);
     customers._internalCustomerRefs.mockResolvedValue({ contacts: [{ id: "c1", name: "Li Wei", email: "", phone: "+86 1" }] });
     const plans = (await service.queue(agent)).shipments.map((s) => s.plan);
     expect(plans).toEqual([expect.objectContaining({ contact: "Li Wei, +86 1", pickup: "1 Harbour Rd", orderReference: "PO 7" }), null]);
@@ -396,7 +399,7 @@ describe("our side", () => {
 
   it("says when a list is cut short", async () => {
     queue.toConfirm.mockResolvedValue({ rows: [{ id: A, jobNumber: "CZ1" }], more: true });
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(B)], more: true });
+    listed([queued(B)], true);
     // Counted by what it stands on, put together by status.
     queue.standing.mockResolvedValue([{ serviceId: LANE, cancelled: false, stage: null, loadState: null, n: 400 }, { serviceId: LANE, cancelled: false, stage: "open", loadState: "booked", n: 100 }, { serviceId: LANE, cancelled: false, stage: "closed", loadState: "booked", n: 20 }]);
     expect(await service.ofService(LANE, COMPANY)).toMatchObject({ toConfirm: [{ id: A }], moreToConfirm: true, shipments: [{ id: B }], more: true, counts: [{ serviceId: LANE, status: "waiting_box", count: 400 }, { serviceId: LANE, status: "in_box", count: 120 }] });
@@ -525,10 +528,10 @@ describe("e-mail to the agent (Council Outlay 18, T4)", () => {
     expect(mails.remind).toHaveBeenCalledWith({ serviceId: LANE, agentCustomerId: MINE, shipmentIds: [A, B], jobs: "CZ1, CZ2" }, "S", "T", staff);
     mails.remind.mockClear();
     for (const gone of [{ cancelled: true }, { sailingId: SAILING, stage: "departed" }]) {
-      queue.shipmentsOf.mockResolvedValue({ rows: [queued(A), queued(B, gone)], more: false });
+      listed([queued(A), queued(B, gone)]);
       await expect(service.remind(LANE, [A, B], "S", "T", staff)).rejects.toThrow(/does not wait with the agent/);
     }
-    queue.shipmentsOf.mockResolvedValue({ rows: [queued(A)], more: false });
+    listed([queued(A)]);
     await expect(service.remind(LANE, [B], "S", "T", staff)).rejects.toThrow(/does not wait/);
     lanes.requireOpen.mockResolvedValue(lane(EXPORT, MINE, "export"));
     await expect(service.remind(EXPORT, [A], "S", "T", staff)).rejects.toThrow(/does not wait/);

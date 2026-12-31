@@ -21,10 +21,10 @@ class MasterJobDocumentRepository extends TenantRepository<typeof masterJobDocum
   }
 
   /** Of these handed-over documents, those still on the master job. */
-  async bySourceRefs(masterJobId: string, companyId: string, sourceRefs: string[]): Promise<{ sourceRef: string; fileName: string }[]> {
-    if (sourceRefs.length === 0) return [];
+  async bySourceRefs(masterJobIds: string[], companyId: string, sourceRefs: string[]): Promise<{ masterJobId: string; sourceRef: string; fileName: string }[]> {
+    if (masterJobIds.length === 0 || sourceRefs.length === 0) return [];
     const m = masterJobDocumentTable;
-    return this.db.select({ sourceRef: m.sourceRef, fileName: m.fileName }).from(m).where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), inArray(m.sourceRef, sourceRefs), isNull(m.deletedAt)));
+    return this.db.select({ masterJobId: m.masterJobId, sourceRef: m.sourceRef, fileName: m.fileName }).from(m).where(and(eq(m.companyId, companyId), inArray(m.masterJobId, masterJobIds), inArray(m.sourceRef, sourceRefs), isNull(m.deletedAt)));
   }
 
   /** Adds a document to a live master job, after `before` in the same transaction, which throws to refuse; null when the job was deleted meanwhile (masterJobRepository.deleteEmpty holds the same lock). */

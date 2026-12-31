@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import type { interfaces } from "@/lib/api/client";
-import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterSailingRemoved, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, refreshFailed, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
+import { afterInvoicesIn, afterMark, invalidateCoLoadingScreening, afterSailingLogWrite, afterSailingNotices, afterSailingRemoved, afterShipmentSailingWrite, afterStageRefused, CO_LOADING_KEY, invalidateAfterSailingLinks, refreshFailed, rereadPortal, sailingKey, shipmentSailingKind } from "./useCoLoadingServices";
 import { afterCustomerNotice } from "./useShipmentTracking";
 import { invalidateAfterMasterJobLink } from "./useShipments";
 
@@ -155,5 +155,22 @@ describe("what is read of a sailing (Council Outlay 14)", () => {
   it("knows a shipment's kind for its sailing's read the same on the header and in a dialog of the page", () => {
     expect(shipmentSailingKind({ serviceName: " ISHA ", freightMode: "Sea Freight", loadType: null })).toBe("ISHA|Sea Freight|");
     expect(shipmentSailingKind({})).toBe("||");
+  });
+});
+
+describe("rereadPortal", () => {
+  it("reads again only the parts of the portal an act changed", async () => {
+    const qc = new QueryClient();
+    const key = (...rest: string[]) => [...CO_LOADING_KEY, "agent", "own", ...rest];
+    const all = [key(), key("queue"), key("sailing-1"), key("news"), key("changes"), key("money"), key("files"), [...CO_LOADING_KEY, "sailing", "s1"]];
+    const stale = () => all.filter((k) => qc.getQueryState(k)?.isInvalidated);
+    const after = async (...parts: Parameters<typeof rereadPortal> extends [unknown, ...infer P] ? P : never) => {
+      for (const k of all) qc.setQueryData(k, {});
+      await rereadPortal(qc, ...parts);
+      return stale();
+    };
+    expect(await after("boxes")).toEqual([key(), key("queue"), key("sailing-1")]);
+    expect(await after("files")).toEqual([key("files")]);
+    expect(await after("changes", "money")).toEqual([key("changes"), key("money")]);
   });
 });

@@ -38,7 +38,7 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
   const [asked, setAsked] = useState<{ booking: Booking; answer: "accept" | "refuse" } | null>(null);
   const [made, setMade] = useState<{ shipmentId: string; jobNumber: string; notes: string[] } | null>(null);
   const isManager = canManageServices(useAuth().user?.role);
-  const { accept } = useDecideAgentBooking();
+  const { acceptOne, refresh } = useDecideAgentBooking();
   const [ticked, setTicked] = useState<string[]>([]);
   const [several, setSeveral] = useState<ToAccept[] | null>(null);
   const today = businessToday();
@@ -172,7 +172,7 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
         </div>
       )}
       {bookings.length > 0 && <p className={`${HINT} m-0 px-4 py-3`}>{noAccept ? `${noAccept}${alsoInBox}` : "Counted in the meters above, not among the shipments, the W/M or Earnings, until they are accepted."}{!isManager && !noAccept && bookings.some((b) => b.kind === "routed") && ` ${MANAGER_ACCEPTS_ROUTED}`}</p>}
-      <AcceptSeveralModal items={several} coordinatorIds={coordinatorIds} accept={(b, personInCharge) => accept.mutateAsync({ id: b.id, expected: b.expected, ...(personInCharge ? { personInCharge } : {}) })} onClose={() => setSeveral(null)} />
+      <AcceptSeveralModal items={several} coordinatorIds={coordinatorIds} accept={(b, personInCharge) => acceptOne({ id: b.id, expected: b.expected, ...(personInCharge ? { personInCharge } : {}) })} refresh={refresh} onClose={() => setSeveral(null)} />
       <DecideBookingModal asked={asked} coordinatorIds={coordinatorIds} sailing={sailing} onClose={() => setAsked(null)} onAccepted={setMade} asItIsNow={async (id) => (await refetch()).data?.find((b) => b.id === id) ?? null} />
     </SectionCard>
   );

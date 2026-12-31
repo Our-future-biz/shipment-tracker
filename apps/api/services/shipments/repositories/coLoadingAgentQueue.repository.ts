@@ -63,7 +63,7 @@ const IS_CANCELLED = sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED
 const SERVICE_ID = sql<string>`COALESCE(${sailings.serviceId}, ${cargo.serviceId})`;
 
 /** The joins and the condition of an agent's queue (shipmentsOf), the same for the list, its counts and what is still with it. */
-function inQueue(serviceIds: string[], agentCustomerId: string, companyId: string) {
+function inQueue(serviceIds: string[], agentCustomerId: string, companyId: string, only?: string[]) {
   const stillHere = and(isNull(shipmentTable.actualDeparture), sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`);
   return {
     onCargo: and(eq(cargo.shipmentId, shipmentTable.id), live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId)),
@@ -73,6 +73,7 @@ function inQueue(serviceIds: string[], agentCustomerId: string, companyId: strin
       eq(shipmentTable.companyId, companyId),
       eq(shipmentTable.agentId, agentCustomerId),
       isNull(shipmentTable.deletedAt),
+      only ? inArray(shipmentTable.id, only) : undefined,
       or(
         and(isNotNull(sailings.id), inArray(sailings.serviceId, serviceIds), or(ne(sailings.stage, "devanned"), and(eq(links.loadState, "short_shipped"), stillHere))),
         and(isNull(sailings.id), isNotNull(cargo.id), inArray(cargo.serviceId, serviceIds), stillHere),
@@ -90,10 +91,11 @@ class CoLoadingAgentQueueRepository {
    * first among each, so that a list cut short leaves out what needs nothing any more: those confirmed to it and still naming it, and those naming
    * it that our people put in a box themselves. One waiting for a box is left out once it is cancelled or has departed; one
    * in a box once that is devanned - but not one Short-shipped: it was left behind, and is still to be moved to another box.
+   * `only`: these shipments alone, for an act on a few of them: found however long the queue is.
    */
-  async shipmentsOf(serviceIds: string[], agentCustomerId: string, companyId: string) {
-    if (serviceIds.length === 0) return { rows: [], more: false };
-    const { onCargo, onLink, onSailing, where } = inQueue(serviceIds, agentCustomerId, companyId);
+  async shipmentsOf(serviceIds: string[], agentCustomerId: string, companyId: string, only?: string[]) {
+    if (serviceIds.length === 0 || only?.length === 0) return { rows: [], more: false };
+    const { onCargo, onLink, onSailing, where } = inQueue(serviceIds, agentCustomerId, companyId, only);
     const rows = await db
       .select({
         id: shipmentTable.id,

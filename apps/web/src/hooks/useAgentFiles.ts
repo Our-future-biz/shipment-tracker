@@ -5,7 +5,7 @@ import { api, apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useMessages } from "@/lib/toast";
 import { isUuid } from "@/lib/uuid";
-import { AGENT_WORK_KEY, CO_LOADING_KEY, refreshFailed } from "./useCoLoadingServices";
+import { AGENT_WORK_KEY, CO_LOADING_KEY, refreshFailed, rereadPortal } from "./useCoLoadingServices";
 import type { PreviewSource } from "./useFilePreview";
 import { masterJobDocumentsKey } from "./useMasterJobDocuments";
 import { shipmentAttachmentsKey } from "./useShipmentAttachments";
@@ -39,7 +39,7 @@ export function useAgentFiles(agent?: string) {
 /** The agent's own files: sent one by one, and taken back while they wait. */
 export function useAgentFileActions() {
   const qc = useQueryClient();
-  const refresh = () => qc.invalidateQueries({ queryKey: CO_LOADING_KEY });
+  const refresh = () => rereadPortal(qc, "files");
   // Read again once all of a pick are sent, not after each.
   const send = useMutation({ mutationFn: (file: Parameters<typeof api.shipments.coLoadingAgentFileSend>[0]) => api.shipments.coLoadingAgentFileSend(file) });
   const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentFileWithdraw(id, { expected }), onSettled: refresh });

@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, gte, isNull, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, type Tx } from "../db/db";
 import { PRIVATE_TYPES } from "../lib/coLoadingAgentFile";
@@ -104,15 +104,20 @@ export const coLoadingAgentFileRepository = {
     return rows.map(({ file, onSailing, ...rest }) => ({ ...file, ...rest, sailingId: onSailing }));
   },
 
-  /** The files of the same kind and place we accepted before, the last first: what a new one may replace. */
-  async acceptedBefore(file: CoLoadingAgentFileRecord, companyId: string): Promise<{ id: string; fileName: string }[]> {
-    const place = file.shipmentId ? eq(t.shipmentId, file.shipmentId) : and(isNull(t.shipmentId), eq(t.sailingId, file.sailingId!));
-    return db
-      .select({ id: t.id, fileName: t.fileName })
+  /** Of each of these files, by its id, those of the same kind and place we accepted before, the last first: what a new one may replace. One read for all of them. */
+  async acceptedBefore(files: readonly CoLoadingAgentFileRecord[], companyId: string): Promise<Map<string, { id: string; fileName: string }[]>> {
+    if (files.length === 0) return new Map();
+    const shipments = [...new Set(files.flatMap((f) => f.shipmentId ?? []))];
+    const boxes = [...new Set(files.flatMap((f) => (f.shipmentId ? [] : (f.sailingId ?? []))))];
+    const place = or(shipments.length > 0 ? inArray(t.shipmentId, shipments) : undefined, boxes.length > 0 ? and(isNull(t.shipmentId), inArray(t.sailingId, boxes)) : undefined);
+    if (!place) return new Map();
+    const rows = await db
+      .select({ id: t.id, fileName: t.fileName, kind: t.kind, agentCustomerId: t.agentCustomerId, shipmentId: t.shipmentId, sailingId: t.sailingId })
       .from(t)
-      .where(and(live(companyId), eq(t.agentCustomerId, file.agentCustomerId), place, eq(t.kind, file.kind), eq(t.status, "accepted")))
-      .orderBy(desc(t.decidedAt))
-      .limit(50);
+      .where(and(live(companyId), place, inArray(t.kind, [...new Set(files.map((f) => f.kind))]), eq(t.status, "accepted")))
+      .orderBy(desc(t.decidedAt), desc(t.id));
+    const samePlace = (f: CoLoadingAgentFileRecord, r: (typeof rows)[number]) => (f.shipmentId ? r.shipmentId === f.shipmentId : r.shipmentId === null && r.sailingId === f.sailingId);
+    return new Map(files.map((f) => [f.id, rows.filter((r) => r.agentCustomerId === f.agentCustomerId && r.kind === f.kind && samePlace(f, r)).map((r) => ({ id: r.id, fileName: r.fileName }))]));
   },
 
   /** Settles a file that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */

@@ -63,7 +63,7 @@ beforeEach(() => {
   m.repo.get.mockResolvedValue(row());
   m.repo.settle.mockResolvedValue(true);
   m.repo.add.mockResolvedValue("new");
-  m.repo.acceptedBefore.mockResolvedValue([]);
+  m.repo.acceptedBefore.mockResolvedValue(new Map());
   m.repo.placeOfShipment.mockResolvedValue({ serviceId: "lane", agentCustomerId: "agent", sailingId: "s1" });
   m.repo.share.mockResolvedValue(true);
   m.repo.unshare.mockResolvedValue(true);
@@ -140,8 +140,8 @@ describe("our answer", () => {
   });
 
   it("asks whether a newer paper replaces the earlier one, and marks that one", async () => {
-    m.repo.acceptedBefore.mockResolvedValue([{ id: "f3" }, { id: "f2" }]);
-    m.docs.bySourceRefs.mockResolvedValue([{ sourceRef: "agent:f3", fileName: "REPLACED – c.pdf" }, { sourceRef: "agent:f2", fileName: "b.pdf" }]);
+    m.repo.acceptedBefore.mockResolvedValue(new Map([[ID, [{ id: "f3" }, { id: "f2" }]]]));
+    m.docs.bySourceRefs.mockResolvedValue([{ shipmentId: JOB, sourceRef: "agent:f3", fileName: "REPLACED – c.pdf" }, { shipmentId: JOB, sourceRef: "agent:f2", fileName: "b.pdf" }]);
     await expect(service.accept(ID, AT, {}, clerk)).rejects.toThrow("b.pdf was accepted before");
     expect(m.repo.settle).not.toHaveBeenCalled();
     await service.accept(ID, AT, { how: "add" }, clerk);
@@ -151,11 +151,13 @@ describe("our answer", () => {
   });
 
   it("leaves one customs approved to a manager", async () => {
-    m.repo.acceptedBefore.mockResolvedValue([{ id: "f2" }]);
-    m.docs.bySourceRefs.mockResolvedValue([{ sourceRef: "agent:f2", fileName: "b.pdf", customsStatus: "approved" }]);
+    m.repo.acceptedBefore.mockResolvedValue(new Map([[ID, [{ id: "f2" }]]]));
+    m.docs.bySourceRefs.mockResolvedValue([{ shipmentId: JOB, sourceRef: "agent:f2", fileName: "b.pdf", customsStatus: "approved" }]);
     m.repo.list.mockResolvedValue([{ ...row(), jobNumber: "CZ1", shipper: "", vessel: "", voyage: "", masterJobId: null, mczNumber: "" }]);
     m.repo.shown.mockResolvedValue([]);
     expect((await service.ofService("lane", "c1")).waiting).toMatchObject([{ earlier: "b.pdf", earlierApproved: true }]);
+    // One read for all of the list, however long.
+    expect(m.repo.acceptedBefore).toHaveBeenCalledTimes(1);
     await expect(service.accept(ID, AT, { how: "replace" }, clerk)).rejects.toMatchObject({ code: "permission_denied" });
     expect(m.addTogether).not.toHaveBeenCalled();
     await service.accept(ID, AT, { how: "add" }, clerk);

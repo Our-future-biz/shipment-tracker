@@ -127,7 +127,7 @@ class CoLoadingAgentRecordRepository {
    * shipments in it while they were in no box. `agentCustomerId`: only what this agent did or was told; null for our people.
    */
   async ofSailing(sailingId: string, companyId: string, agentCustomerId: string | null): Promise<CoLoadingAgentActRecord[]> {
-    const aboard = sql`EXISTS (SELECT 1 FROM ${links} WHERE ${links.companyId} = ${companyId} AND ${links.sailingId} = ${sailingId} AND ${links.deletedAt} IS NULL AND ${acts.shipmentIds} ? ${links.shipmentId}::text)`;
+    const aboard = sql`${acts.shipmentIds} ?| ARRAY(SELECT ${links.shipmentId}::text FROM ${links} WHERE ${links.companyId} = ${companyId} AND ${links.sailingId} = ${sailingId} AND ${links.deletedAt} IS NULL)`;
     return db
       .select()
       .from(acts)

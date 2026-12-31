@@ -41,6 +41,9 @@ export const coLoadingAgentActTable = pgTable(
   (table) => [
     index("co_loading_agent_act_at_idx").on(table.companyId, table.at),
     index("co_loading_agent_act_sailing_idx").on(table.companyId, table.sailingId),
+    // The record of the sailing cargo was moved to, and what was said of its cargo while that was in no box.
+    index("co_loading_agent_act_to_sailing_idx").on(table.companyId, table.toSailingId).where(sql`${table.toSailingId} IS NOT NULL`),
+    index("co_loading_agent_act_no_box_idx").using("gin", table.shipmentIds).where(sql`${table.sailingId} IS NULL`),
     index("co_loading_agent_act_agent_idx").on(table.companyId, table.agentCustomerId, table.at),
     // The e-mails still to send, for the job that looks every minute.
     index("co_loading_agent_act_mail_idx").on(table.at).where(sql`${table.mail} IN ('now', 'daily')`),

@@ -36,6 +36,13 @@ interface Caller {
   role: string;
 }
 
+/** A paper accepted before, still among our documents, that a new one may replace. */
+interface Earlier {
+  sourceRef: string;
+  fileName: string;
+  approved: boolean;
+}
+
 const NOT_WAITING = "This file no longer waits: it was accepted, refused or withdrawn meanwhile.";
 const nameOf = (s: { vessel: string; voyage: string }) => [s.vessel, s.voyage].filter(Boolean).join(" ");
 const kindLabel = (kind: string) => (isAgentFileKind(kind) ? AGENT_FILE_KINDS[kind].label : "Other");
@@ -165,29 +172,41 @@ class CoLoadingAgentFileService {
   async ofService(serviceId: string, companyId: string): Promise<ServiceAgentFiles> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const [waiting, shown] = await Promise.all([repo.list(companyId, { serviceId: service.id }), service.handlingAgentId ? repo.shown(companyId, { agentCustomerId: service.handlingAgentId }) : []]);
+    const earlier = await this.earlierOf(waiting, companyId);
     return {
-      waiting: await Promise.all(
-        waiting.map(async (r): Promise<AgentFileToCheck> => ({
+      waiting: waiting.map(
+        (r): AgentFileToCheck => ({
           ...item(r),
           shipper: r.shipper,
           askedByName: r.askedByName,
           documentType: isAgentFileKind(r.kind) ? AGENT_FILE_KINDS[r.kind].documentType : "Other",
           masterJob: r.masterJobId ? { id: r.masterJobId, mczNumber: r.mczNumber } : null,
-          ...(await this.earlierOf(r, r.masterJobId).then((e) => ({ earlier: e?.fileName ?? null, earlierApproved: e?.approved ?? false }))),
-        })),
+          earlier: earlier.get(r.id)?.fileName ?? null,
+          earlierApproved: earlier.get(r.id)?.approved ?? false,
+        }),
       ),
       shown: shown.filter((f) => f.serviceId === service.id).map((f) => ({ ...shownItem(f, companyId), documentId: f.documentId, masterJobId: f.masterJobId, sharedByName: f.sharedByName })),
     };
   }
 
-  /** The last paper of the same kind we accepted for the same place that is still among our documents and replaced by none. */
-  private async earlierOf(row: CoLoadingAgentFileRecord, masterJobId: string | null): Promise<{ sourceRef: string; fileName: string; approved: boolean } | null> {
-    if (!isReplaceable(row.kind)) return null;
-    const refs = (await repo.acceptedBefore(row, row.companyId)).map((f) => agentFileRef(f.id));
-    if (refs.length === 0) return null;
-    const kept = row.shipmentId ? await shipmentAttachmentRepository.bySourceRefs(row.shipmentId, row.companyId, refs) : masterJobId ? await masterJobDocumentRepository.bySourceRefs(masterJobId, row.companyId, refs) : [];
-    const last = refs.map((ref) => kept.find((d) => d.sourceRef === ref && !d.fileName.startsWith(REPLACED_PREFIX))).find((d) => d !== undefined);
-    return last ? { sourceRef: last.sourceRef, fileName: last.fileName, approved: "customsStatus" in last && last.customsStatus === "approved" } : null;
+  /** Of each of these files, by its id, the last paper of the same kind we accepted for the same place that is still among our documents and replaced by none. */
+  private async earlierOf(rows: readonly (CoLoadingAgentFileRecord & { masterJobId: string | null })[], companyId: string): Promise<Map<string, Earlier>> {
+    const accepted = await repo.acceptedBefore(rows.filter((r) => isReplaceable(r.kind)), companyId);
+    const some = rows.filter((r) => (accepted.get(r.id) ?? []).length > 0);
+    const refsOf = (of: typeof some) => [...new Set(of.flatMap((r) => accepted.get(r.id)!.map((f) => agentFileRef(f.id))))];
+    const ofShipments = some.filter((r) => r.shipmentId !== null);
+    const ofJobs = some.filter((r) => r.shipmentId === null && r.masterJobId !== null);
+    const [papers, jobPapers] = await Promise.all([
+      shipmentAttachmentRepository.bySourceRefs([...new Set(ofShipments.map((r) => r.shipmentId!))], companyId, refsOf(ofShipments)),
+      masterJobDocumentRepository.bySourceRefs([...new Set(ofJobs.map((r) => r.masterJobId!))], companyId, refsOf(ofJobs)),
+    ]);
+    const out = new Map<string, Earlier>();
+    for (const r of some) {
+      const kept: { sourceRef: string; fileName: string; customsStatus?: string | null }[] = r.shipmentId ? papers.filter((d) => d.shipmentId === r.shipmentId) : jobPapers.filter((d) => d.masterJobId === r.masterJobId);
+      const last = accepted.get(r.id)!.map((f) => kept.find((d) => d.sourceRef === agentFileRef(f.id) && !d.fileName.startsWith(REPLACED_PREFIX))).find((d) => d !== undefined);
+      if (last) out.set(r.id, { sourceRef: last.sourceRef, fileName: last.fileName, approved: last.customsStatus === "approved" });
+    }
+    return out;
   }
 
   /**
@@ -202,7 +221,7 @@ class CoLoadingAgentFileService {
     const unknown = documentTypeRefusal(documentType);
     if (unknown) throw APIError.invalidArgument(unknown);
     const masterJobId = row.shipmentId ? null : await this.masterJobOf(row, companyId);
-    const earlier = await this.earlierOf(row, masterJobId);
+    const earlier = (await this.earlierOf([{ ...row, masterJobId }], companyId)).get(row.id) ?? null;
     if (earlier && said.how !== "add" && said.how !== "replace") throw APIError.failedPrecondition(`${earlier.fileName} was accepted before: say whether this file replaces it or is kept beside it.`);
     const replaces = said.how === "replace" ? earlier : null;
     if (replaces?.approved && !canManageDocuments(actor.role)) throw APIError.permissionDenied(replaceApprovedRefusal(replaces.fileName));

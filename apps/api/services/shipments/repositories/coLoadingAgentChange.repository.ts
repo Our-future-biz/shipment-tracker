@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
 import type { ChangedCargo } from "../interfaces/interfaces";
 import { chargesChanged, type ChangeKind, type ChangeSource } from "../lib/coLoadingAgentChange";
@@ -78,6 +78,16 @@ class CoLoadingAgentChangeRepository {
       .orderBy(asc(changes.createdAt), asc(changes.id))
       .limit(200);
     return rows.map(listed);
+  }
+
+  /** Of these bookings, by id, the kind each was sent as. One removed since is left out. */
+  async kindsOf(of: Pick<CoLoadingAgentChangeRecord, "source" | "sourceId">[], companyId: string): Promise<Map<string, string | null>> {
+    const read = (table: typeof bookings | typeof cargo, source: ChangeSource) => {
+      const ids = of.filter((o) => o.source === source).map((o) => o.sourceId);
+      return ids.length === 0 ? [] : db.select({ id: table.id, kind: table.kind }).from(table).where(and(eq(table.companyId, companyId), inArray(table.id, ids), isNull(table.deletedAt)));
+    };
+    const rows = (await Promise.all([read(bookings, "booking"), read(cargo, "cargo")])).flat();
+    return new Map(rows.map((r) => [r.id, r.kind]));
   }
 
   /** Settles a change that waits and is as the page showed it (`expected`, its updatedAt), in the caller's transaction when given; false when it is not. */

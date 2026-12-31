@@ -21,6 +21,8 @@ interface AcceptSeveralModalProps {
   items: ToAccept[] | null;
   coordinatorIds: readonly string[];
   accept: (item: ToAccept, personInCharge: string) => Promise<{ jobNumber: string }>;
+  /** Reads the lists again, once after the last of them. */
+  refresh: () => Promise<unknown>;
   onClose: () => void;
 }
 
@@ -28,7 +30,7 @@ type Result = { job: string } | { problem: string };
 
 // Accept several bookings of a handling agent at once: one after another, each by the rules of its own answer. One that is
 // refused - its party matched, the agent changed it - says why and is left waiting; the others go through.
-export function AcceptSeveralModal({ items, coordinatorIds, accept, onClose }: AcceptSeveralModalProps) {
+export function AcceptSeveralModal({ items, coordinatorIds, accept, refresh, onClose }: AcceptSeveralModalProps) {
   const inCharge = useInCharge(coordinatorIds, items);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [running, setRunning] = useState(false);
@@ -48,6 +50,7 @@ export function AcceptSeveralModal({ items, coordinatorIds, accept, onClose }: A
       }
       setResults((now) => ({ ...now, [item.id]: result }));
     }
+    await refresh();
     setRunning(false);
   };
 
