@@ -5,8 +5,8 @@ import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { db } from "../db/db";
 import type { AgentBookingsWaiting, AgentBookingToDecide } from "../interfaces/interfaces";
-import { adrOf, boxFigures } from "../lib/boxUtilization";
-import { acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
+import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
+import { acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, packingGroupOf, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
@@ -54,7 +54,7 @@ class CoLoadingBookingDecisionService {
     const [cargo, names] = await Promise.all([sailings.cargoOfShipments(rows.flatMap((b) => b.shipmentId ?? []), companyId), this.agentNames(rows)]);
     return rows.map((b): AgentBookingToDecide => {
       const own = b.shipmentId ? cargo.get(b.shipmentId) : undefined;
-      const figures = own ? boxFigures(own) : null;
+      const figures = own ? countedFigures(own) : null;
       return {
         ...inBox(b),
         agentName: names.get(b.agentCustomerId) ?? "",
@@ -85,7 +85,7 @@ class CoLoadingBookingDecisionService {
   /** The bell: who hears of a service's agent (coLoadingAgentRecord.service hearer), and whoever has a shipment a booking names in charge. */
   async waitingFor(actor: Actor): Promise<AgentBookingsWaiting[]> {
     const rows = await bookings.waitingSailings(actor.companyID, await coLoadingAgentRecordService.hearer(actor));
-    return rows.map((r) => ({ sailingId: r.sailingId, serviceId: r.serviceId, sailing: [r.vessel, r.voyage].filter(Boolean).join(" "), service: r.service, waiting: r.waiting, since: r.since.toISOString() }));
+    return rows.map((r) => ({ sailingId: r.sailingId, serviceId: r.serviceId, sailing: [r.vessel, r.voyage].filter(Boolean).join(" "), service: r.service, waiting: r.waiting, dangerous: r.dangerous, since: r.since.toISOString() }));
   }
 
   /**
@@ -196,11 +196,13 @@ class CoLoadingBookingDecisionService {
         return;
       }
       const [line] = lines;
-      const adr = { adrUn: booking.adrUn, adrClass: booking.adrClass };
+      const group = packingGroupOf(booking);
+      const adr = { adrUn: booking.adrUn, adrClass: booking.adrClass, ...(group ? { adrPackingGroup: group } : {}) };
       // With no line to put them on, a new one: its colli are the shipment's, its weight and volume stay the shipment's totals.
       const blank = { pieces: String(boxFigures({ ...own, cargoDimensions: [], containers: own.containers ?? [] }).colli || booking.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "" };
       const data = does === "write" ? { dangerous: "Yes", cargoDimensions: [{ ...(line ?? blank), ...adr }] } : { dangerous: "Yes" };
       await shipmentService.update(shipment.id, actor.companyID, data, actor.userID, actor.role, undefined, undefined, does === "write" ? { expectedCargoDimensions: lines } : {});
+      if (does === "write" && booking.adrProperName) notes.push(`${job}: the proper shipping name the agent declared is ${booking.adrProperName}. Add it to the cargo description, where the papers take it from.`);
       if (does === "mark") notes.push(`${job} is marked as dangerous goods. It has several cargo lines: put ${goods} on the right one.`);
     } catch (err) {
       const why = err instanceof APIError ? err.message : "it could not be saved.";

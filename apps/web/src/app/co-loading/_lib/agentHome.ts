@@ -1,3 +1,4 @@
+import { goodsWords } from "./agentBooking";
 import type { interfaces } from "@/lib/api/client";
 import { csvNumber } from "@/lib/csv";
 import { addDays } from "@/lib/date";
@@ -93,7 +94,7 @@ export function matches(search: string, fields: readonly (string | null | undefi
     .split(/\s+/)
     .every((word) => text.includes(word));
 }
-export const shipmentMatches = (s: Shipment, search: string): boolean => matches(search, [s.jobNumber, s.houseBolNumber, s.shipper, s.consignee, s.reference, s.cargoDescription, s.sailing?.name]);
+export const shipmentMatches = (s: Shipment, search: string): boolean => matches(search, [s.jobNumber, s.houseBolNumber, s.shipper, s.consignee, s.reference, s.cargoDescription, s.plan?.orderReference, s.sailing?.name]);
 export const bookingMatches = (b: { jobNumber?: string; shipper: string; consignee: string; reference: string; cargoDescription: string; sailing?: string }, search: string): boolean => matches(search, [b.jobNumber, b.shipper, b.consignee, b.reference, b.cargoDescription, b.sailing]);
 
 export type ReceivedSort = "" | "oldest" | "newest";
@@ -110,7 +111,7 @@ const dangerousWords = (s: { dangerous: boolean; adr: readonly string[] }) => (s
 
 /** The shipments listed, as a file. Days as 2026-12-25: read the same by a spreadsheet anywhere. */
 export const queueCsv = (shipments: readonly Shipment[]): string[][] => [
-  ["Shipment", "HBL", "Reference", "Shipper", "Consignee", "Cargo", "Colli", "Weight (kg)", "Volume (cbm)", "Dangerous goods", "Received", "Status", "Box", "Cut-off", "Departure"],
+  ["Shipment", "HBL", "Reference", "Shipper", "Consignee", "Cargo", "Colli", "Weight (kg)", "Volume (cbm)", "Dangerous goods", "Received", "Measured colli", "Measured weight (kg)", "Measured volume (cbm)", "Damage", "Cargo ready", "Shipper contact", "Pick-up", "Order reference", "Pieces", "Not stackable", "Out of gauge", "Status", "Box", "Cut-off", "Departure"],
   ...shipments.map((s) => [
     s.jobNumber,
     s.houseBolNumber,
@@ -123,6 +124,17 @@ export const queueCsv = (shipments: readonly Shipment[]): string[][] => [
     figure(s.volumeCbm, 3),
     dangerousWords(s),
     s.receivedOn ?? "",
+    figure(s.measured?.colli ?? 0, 0),
+    figure(s.measured?.weightKg ?? 0, 1),
+    figure(s.measured?.volumeCbm ?? 0, 3),
+    s.damage ?? "",
+    s.plan?.readyOn ?? "",
+    s.plan?.contact ?? "",
+    s.plan?.pickup ?? "",
+    s.plan?.orderReference ?? "",
+    s.plan?.pieces.join("; ") ?? "",
+    s.plan?.notStackable ? "Yes" : "",
+    s.plan?.outOfGauge ? "Yes" : "",
     QUEUE_STATUS_LABEL[s.status],
     s.sailing?.name ?? "",
     s.sailing?.cutoffDate ?? "",
@@ -136,7 +148,7 @@ export function boxCsv(box: Pick<interfaces.AgentBox, "own" | "bookings" | "othe
   return [
     ["Shipment", "HBL", "Shipper", "Consignee", "Colli", "Weight (kg)", "Volume (cbm)", "W/M", "Dangerous goods", "Status"],
     ...box.own.map((s) => [s.jobNumber, s.houseBolNumber, s.shipper, s.consignee, ...figures(s), dangerousWords(s), s.cancelled ? "Cancelled" : LOAD_STATE_LABEL[s.loadState]]),
-    ...box.bookings.map((b) => [b.jobNumber || b.reference || "Booking", "", b.shipper, b.consignee, ...figures(b), b.dangerous ? `UN ${b.adrUn} · class ${b.adrClass}` : "", b.notCounted ? `Booking waiting, not counted: ${b.notCounted}` : "Booking waiting"]),
+    ...box.bookings.map((b) => [b.jobNumber || b.reference || "Booking", "", b.shipper, b.consignee, ...figures(b), goodsWords(b), b.notCounted ? `Booking waiting, not counted: ${b.notCounted}` : "Booking waiting"]),
     ...box.others.map((o) => ["Other cargo", o.named?.houseBolNumber ?? "", o.named?.shipper ?? "", o.named?.consignee ?? "", ...figures(o), o.named ? dangerousWords(o.named) : "", o.waiting ? "Booking waiting" : ""]),
     ...(arrival ? [[], ...arrivalFacts(arrival, (day) => day)] : []),
   ];

@@ -23,6 +23,7 @@ import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
+import { countedText } from "../_lib/agentCargo";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { shipmentDeclaredFigures } from "@/lib/cargo";
 import { businessToday, formatDate, businessDateTime } from "@/lib/date";
@@ -503,6 +504,11 @@ export function SailingShipmentsTab({
                       </Tooltip>
                     )}
                   </div>
+                  {part?.declared && (
+                    <span className="block text-[11px] text-slate-500" role="note">
+                      {countedText(part.declared)}
+                    </span>
+                  )}
                   {/* Its cargo is not what it was on the day it was linked (Council Outlay 14, C4): more is amber, less is quiet. */}
                   {sinceLinkedWords(part?.sinceLinked) && (
                     <span className={`block text-[11px] font-medium ${(part!.sinceLinked!.weightKg > 0 || part!.sinceLinked!.volumeCbm > 0) ? "text-amber-700" : "text-slate-500"}`} role="note">
@@ -533,7 +539,7 @@ export function SailingShipmentsTab({
                   )}
                 </td>
                 {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
-                {warehouseShown && <td className={TD}>{warehouseCell(part?.warehouse ?? undefined, { weightKg, volumeCbm, totalKg: Number(shipmentDeclaredFigures(s).grossWeight) || 0 })}</td>}
+                {warehouseShown && <td className={TD}>{warehouseCell(part?.warehouse ?? undefined, { weightKg: part?.declared?.weightKg ?? weightKg, volumeCbm: part?.declared?.volumeCbm ?? volumeCbm, totalKg: Number(shipmentDeclaredFigures(s).grossWeight) || 0 })}</td>}
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>

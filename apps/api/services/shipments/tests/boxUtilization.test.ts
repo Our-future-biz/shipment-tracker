@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
-import { adrClassesOf, adrOf, boxFillOf, boxUtilization, dangerousAboard, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
+import { adrClassesOf, adrOf, boxFillOf, boxUtilization, dangerousAboard, declaredRows, meterOf, wholePct, type BoxShipment } from "../lib/boxUtilization";
 import { NOT_STACKABLE } from "../lib/cargoProjection";
 import { keptCargo } from "../lib/masterJobSync";
 
@@ -78,6 +78,19 @@ describe("meterOf", () => {
     expect(meterOf(64.9, 64.9, 76.4, 3)).toMatchObject({ pct: 100, state: "nearly_full", free: 0 });
     expect(meterOf(66.1, 64.9, 76.4, 3)).toMatchObject({ pct: 102, state: "over", free: -1.2 });
     expect(meterOf(80, 64.9, 76.4, 3)).toMatchObject({ state: "beyond" });
+  });
+});
+
+describe("cargo its handling agent measured", () => {
+  it("counts in the box as accepted, and as declared for money and papers", () => {
+    const measured = typed("1", "", { accepted: { colli: null, weightKg: 1500, volumeCbm: 8 } });
+    const box = fill([measured, typed("2", "10")]);
+    expect(box.totals).toMatchObject({ weightKg: 3500, volumeCbm: 18 });
+    const [other, own] = [box.rows.findIndex((r) => r.shipmentId !== measured.id), box.rows.findIndex((r) => r.shipmentId === measured.id)];
+    expect(box.rows[own]).toMatchObject({ weightKg: 1500, volumeCbm: 8, freightTons: 8, volumeMissing: false, declared: { weightKg: 1000, volumeCbm: 0, volumeMissing: true } });
+    expect(box.rows[other]).not.toHaveProperty("declared");
+    expect(declaredRows(box)[own]).toMatchObject({ weightKg: 1000, volumeCbm: 0, freightTons: 1, volumeMissing: true });
+    expect(declaredRows(box)[other]).toBe(box.rows[other]);
   });
 });
 

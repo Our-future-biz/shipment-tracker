@@ -19,7 +19,7 @@ export const wholeBoxShown = (service: { direction: string; agentManifest: boole
 
 /** The agent's own waiting booking, for itself: with the money it gave. `b.notCounted`: why it takes no room in the box, or "". */
 export const agentBooking = (
-  b: { id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
+  b: { id: string; kind: string; jobNumber: string; shipper: string; consignee: string; reference: string; cargoDescription: string; colli: number; weightKg: string; volumeCbm: string; dangerous: boolean; adrUn: string; adrClass: string; adrProperName: string; adrPackingGroup: string; dangerousStated: boolean; charges: AgentBooking["charges"]; createdByName: string; updatedAt: Date },
   notCounted: string,
 ): AgentBooking => ({
   id: b.id,
@@ -36,6 +36,9 @@ export const agentBooking = (
   dangerous: b.dangerous,
   adrUn: b.adrUn,
   adrClass: b.adrClass,
+  adrProperName: b.adrProperName,
+  adrPackingGroup: b.adrPackingGroup,
+  dangerousStated: b.dangerousStated,
   charges: b.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
   notCounted,
   bookedByName: b.createdByName,

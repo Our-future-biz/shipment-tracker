@@ -71,6 +71,10 @@ describe("the agent's home", () => {
     const [head, row] = queueCsv([ship({ weightKg: 1210.5, volumeCbm: 0, receivedOn: "2026-12-25", dangerous: true, adr: ["UN 1263 · class 3"] })]);
     expect(row).toHaveLength(head!.length);
     expect(Object.fromEntries(head!.map((h, i) => [h, row![i]]))).toMatchObject({ Shipment: "CZ1", "Weight (kg)": "1210,5", "Volume (cbm)": "", Received: "2026-12-25", Status: "Waiting for a box", "Dangerous goods": "UN 1263 · class 3" });
+    const plan = { contact: "Li Wei", pickup: "1 Harbour Rd", readyOn: "2027-01-05", orderReference: "PO 7", pieces: ["2 × 1", "3 × 2"], notStackable: true, outOfGauge: false };
+    const [, planned] = queueCsv([ship({ plan, damage: "Wet", measured: { colli: 9, weightKg: null, volumeCbm: null, at: "", differs: true, accepted: false, toAccept: true } })]);
+    expect(Object.fromEntries(head!.map((h, i) => [h, planned![i]]))).toMatchObject({ "Measured colli": "9", "Measured weight (kg)": "", Damage: "Wet", "Shipper contact": "Li Wei", "Cargo ready": "2027-01-05", Pieces: "2 × 1; 3 × 2", "Not stackable": "Yes", "Out of gauge": "" });
+    expect(shipmentMatches(ship({ plan }), "po 7")).toBe(true);
     const f = { colli: 2, weightKg: 10, volumeCbm: 1, freightTons: 1 };
     const rows = boxCsv({ own: [{ ...ship({}), ...f, customer: "Our customer", cancelled: false, loadState: "loaded" }], bookings: [{ ...f, jobNumber: "", reference: "PO-9", shipper: "A", consignee: "B", dangerous: false, notCounted: "" }], others: [{ ...f, waiting: true }] } as unknown as interfaces.AgentBox);
     expect(rows.every((r) => r.length === rows[0]!.length)).toBe(true);

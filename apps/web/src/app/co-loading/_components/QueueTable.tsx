@@ -8,6 +8,7 @@ import type { AgentQueueShipment } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { businessDayOf, formatDate } from "@/lib/date";
 import { LINK_PLAIN, REF, TD, TH } from "@/styles/ui";
+import { planLines } from "../_lib/agentCargo";
 import { NEXT_SORT, type ReceivedSort } from "../_lib/agentHome";
 import { QUEUE_STATUS_LABEL, QUEUE_STATUS_TONE, tickedAll, ticksFull } from "../_lib/agentQueue";
 import { queueNotes } from "../_lib/agentRecord";
@@ -31,6 +32,8 @@ interface QueueTableProps {
   age?: (s: AgentQueueShipment) => { tone: "red" | "amber" | "plain"; text: string } | null;
   /** When the agent was last reminded of it: for our own people. */
   reminded?: (s: AgentQueueShipment) => string | null;
+  /** What is done about what the agent measured: for our own people. */
+  measuredAction?: (s: AgentQueueShipment) => ReactNode;
   /** On a phone, the large button of one shipment. */
   phoneActions?: (s: AgentQueueShipment) => ReactNode;
 }
@@ -39,7 +42,7 @@ const SORT_WORDS: Record<ReceivedSort, string> = { "": "", oldest: " ↑", newes
 const ARIA_SORT = { "": "none", oldest: "ascending", newest: "descending" } as const;
 
 // The shipments confirmed to a handling agent and where each stands: the agent's own list in the portal, and the same one on our service's page. On a phone a card each.
-export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day = formatDate, age, reminded, phoneActions }: QueueTableProps) {
+export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day = formatDate, age, reminded, measuredAction, phoneActions }: QueueTableProps) {
   const narrow = useNarrowWindow();
   const able = ticks ? tickedAll(shipments.filter(ticks.can).map((s) => s.id)) : [];
   const full = !!ticks && ticksFull(ticks.ticked.length);
@@ -63,6 +66,8 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
         </Pill>
       ))}
       {s.dangerous && s.adr.length === 0 && <Pill tone="amber">Dangerous goods</Pill>}
+      {s.plan?.notStackable && <Pill tone="slate">Not stackable</Pill>}
+      {s.plan?.outOfGauge && <Pill tone="slate">Out of gauge</Pill>}
     </>
   );
   // What is said of it: our note, why it waits, why it was left behind, that we reminded the agent.
@@ -73,6 +78,25 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
         {n.text}
       </span>
     ));
+  };
+  // What the agent plans the pick-up and the box by, folded: most of it is read once.
+  const plan = (s: AgentQueueShipment) => {
+    const lines = planLines(s.plan, day);
+    return lines.length === 0 ? null : (
+      <details className="text-[12px] text-slate-600">
+        <summary aria-label={`Pick-up and cargo details of ${s.jobNumber}`} className="cursor-pointer text-slate-700 max-md:py-2">
+          Pick-up and cargo details
+        </summary>
+        <dl className="m-0 mt-1 flex flex-col gap-0.5">
+          {lines.map((l) => (
+            <div key={l.label} className="[overflow-wrap:anywhere]">
+              <dt className="inline font-medium text-slate-700">{l.label}: </dt>
+              <dd className="m-0 inline">{l.text}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    );
   };
   const aged = (s: AgentQueueShipment) => {
     const said = age?.(s);
@@ -98,11 +122,13 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
               lines={[
                 aged(s),
                 ...notes(s),
+                measuredAction?.(s),
                 [s.houseBolNumber && `HBL ${s.houseBolNumber}`, s.reference && `Ref. ${s.reference}`, serviceName?.(s.serviceId)].filter(Boolean).join(" · "),
                 [s.shipper, s.consignee].filter(Boolean).join(" → "),
                 [s.colli > 0 && `${s.colli.toLocaleString("en-US")} colli`, s.weightKg > 0 && `${tableKg(s.weightKg)} kg`, s.volumeCbm > 0 && `${tableCbm(s.volumeCbm)} cbm`].filter(Boolean).join(" · "),
                 s.receivedOn && `Received ${day(s.receivedOn)}`,
                 s.sailing && <>Box: {box(s.sailing, s)}</>,
+                plan(s),
               ]}
               actions={phoneActions?.(s)}
             />
@@ -158,7 +184,11 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
                   {marks(s)}
                   {aged(s)}
                 </span>
-                <span className="block max-w-[280px]">{notes(s)}</span>
+                <div className="max-w-[280px]">
+                  {notes(s)}
+                  {measuredAction?.(s)}
+                  {plan(s)}
+                </div>
               </td>
               <td className={`${TD} !pr-4`}>{s.sailing ? box(s.sailing, s) : EMPTY_CELL}</td>
             </tr>

@@ -1045,7 +1045,7 @@ export function NotificationBell() {
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{[w.service, w.sailing].filter(Boolean).join(" · ")}</span>
           </span>
           <span className="text-[12px] text-slate-700">
-            {w.waiting} agent {w.waiting === 1 ? "booking waits" : "bookings wait"} to be accepted or refused
+            {w.waiting} agent {w.waiting === 1 ? "booking waits" : "bookings wait"} to be accepted or refused{w.dangerous ? <span className="font-semibold text-amber-700">, {w.dangerous} with dangerous goods</span> : null}
           </span>
           <span className="block text-[11px] text-slate-400 mt-0.5">since {formatTime(w.since)}</span>
         </button>
@@ -1058,7 +1058,7 @@ export function NotificationBell() {
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{w.service}</span>
           </span>
           <span className="text-[12px] text-slate-700">
-            {[w.asked > 0 ? `${w.asked} ${w.asked === 1 ? "booking" : "bookings"}` : "", w.proposals > 0 ? `${w.proposals} proposed ${w.proposals === 1 ? "box" : "boxes"}` : ""].filter(Boolean).join(" and ")} to answer
+            {[w.asked > 0 ? `${w.asked} ${w.asked === 1 ? "booking" : "bookings"}` : "", w.proposals > 0 ? `${w.proposals} proposed ${w.proposals === 1 ? "box" : "boxes"}` : ""].filter(Boolean).join(" and ")} to answer{w.dangerous ? <span className="font-semibold text-amber-700">, {w.dangerous} with dangerous goods</span> : null}
           </span>
           <span className="block text-[11px] text-slate-400 mt-0.5">since {formatTime(w.since)}</span>
         </button>
@@ -1067,9 +1067,10 @@ export function NotificationBell() {
       {agentWork.acts.map((a) => (
         <button key={`aa:${a.id}`} type="button" onClick={() => go(a.sailingId ? `/co-loading/${a.serviceId}/sailings/${a.sailingId}?tab=box` : `/co-loading/${a.serviceId}`, () => agentWork.seen.mutate(agentWork.acts.filter((x) => x.serviceId === a.serviceId && x.sailingId === a.sailingId).map((x) => x.id)))} className={rowClass}>
           <span className="flex items-center gap-2">
-            <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-indigo-500" />
+            <span role="img" aria-label="Unread" className={`shrink-0 w-2 h-2 rounded-full ${a.dangerous ? "bg-amber-500" : "bg-indigo-500"}`} />
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{[a.service, a.sailing].filter(Boolean).join(" · ")}</span>
           </span>
+          {a.dangerous && <span className="block text-[11px] font-semibold text-amber-700">Dangerous goods</span>}
           <span className="text-[12px] text-slate-700 line-clamp-3">{a.text}</span>
           <span className="block text-[11px] text-slate-400 mt-0.5">
             {a.byName || "The agent"} · {formatTime(a.at)}

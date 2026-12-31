@@ -13,7 +13,7 @@ import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
+import { BOOKING_KIND_LABEL, chargeWords, goodsWords, statedWords } from "../_lib/agentBooking";
 import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
 import { remindedOf, waitsFor } from "../_lib/agentReminder";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
@@ -91,6 +91,15 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
       message.error(apiErrorMessage(err));
     }
   };
+  const acceptMeasured = async (shipmentId: string, expected: string) => {
+    try {
+      const { over } = await actions.acceptMeasured.mutateAsync({ shipmentId, expected });
+      if (over) message.warning("Accepted. The box is over its limit now");
+      else message.success("Accepted: the box counts what was measured");
+    } catch (err) {
+      message.error(apiErrorMessage(err));
+    }
+  };
   const send = async () => {
     if (!answer) return;
     const why = reason.trim();
@@ -137,7 +146,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
                     {a.shipper} → {a.consignee}
                   </span>
                   <span className="block text-[12px] text-slate-500">
-                    {[`${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`, `${tableCbm(a.volumeCbm)} cbm`, a.cargoDescription, a.reference && `ref. ${a.reference}`, a.dangerous && `UN ${a.adrUn} · class ${a.adrClass}`, ...a.charges.map(chargeWords), a.askedByName && `by ${a.askedByName}`].filter(Boolean).join(" · ")}
+                    {[`${a.colli.toLocaleString("en-US")} colli`, `${tableKg(a.weightKg)} kg`, `${tableCbm(a.volumeCbm)} cbm`, a.cargoDescription, a.reference && `ref. ${a.reference}`, goodsWords(a), statedWords(a), ...a.charges.map(chargeWords), a.askedByName && `by ${a.askedByName}`].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {answers(() => setAnswer({ asked: a, yes: true }), () => setAnswer({ asked: a, yes: false }), `the booking of ${a.shipper}`, "Confirm", isManager || a.kind !== "routed")}
@@ -248,6 +257,13 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
               job={jobLink}
               age={(s) => agentAge(s, businessDayOf(s.confirmedAt), today)}
               reminded={(s) => remindedOf(s.id, queue.reminders ?? [], (at) => formatDate(businessDayOf(at)))}
+              measuredAction={(s) =>
+                s.measured?.toAccept ? (
+                  <Button size="small" className="my-1" aria-label={`Accept what was measured of ${s.jobNumber}`} title="The shipment counts in its box by what was measured. Its Cargo Details and prices stay as they are." loading={actions.acceptMeasured.isPending && actions.acceptMeasured.variables?.shipmentId === s.id} disabled={actions.acceptMeasured.isPending} onClick={() => void acceptMeasured(s.id, s.measured!.at)}>
+                    Accept for the box
+                  </Button>
+                ) : null
+              }
               box={(sailing) => (
                 <Link href={`/co-loading/${service.id}/sailings/${sailing.id}?tab=box`} className={`${LINK} ${REF}`}>
                   {sailing.name}

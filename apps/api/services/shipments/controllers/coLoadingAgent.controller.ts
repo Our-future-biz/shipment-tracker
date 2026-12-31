@@ -47,6 +47,9 @@ interface BookingFieldsRequest {
   dangerous: boolean;
   adrUn: string & MaxLen<20>;
   adrClass: string & MaxLen<20>;
+  /** With dangerous goods, needed: the proper shipping name, at most 200 characters, and I, II, III or none. "" for others; left out, by a page from before they were asked, the booking is refused in words. */
+  adrProperName?: string & MaxLen<800>;
+  adrPackingGroup?: string & MaxLen<4>;
   /** On a routed booking only, and at least one there. */
   charges: AgentCharge[] & MaxLen<20>;
 }

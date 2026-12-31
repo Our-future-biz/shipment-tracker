@@ -63,7 +63,8 @@ const bookable = (agentCustomerId: string, companyId: string) =>
     sql`NOT EXISTS (SELECT 1 FROM ${bookings} WHERE ${bookings.shipmentId} = ${shipmentTable.id} AND ${bookings.companyId} = ${companyId} AND ${bookings.status} = 'waiting' AND ${bookings.deletedAt} IS NULL)`,
   );
 
-const stored = (f: BookingFields) => ({ ...f, weightKg: String(f.weightKg), volumeCbm: String(f.volumeCbm) });
+/** Every save says whether the goods are dangerous: the form asks it. */
+const stored = (f: BookingFields) => ({ ...f, dangerousStated: true, weightKg: String(f.weightKg), volumeCbm: String(f.volumeCbm) });
 
 // The handling agents' bookings (schemas/coLoadingAgentBooking), always read within one company. Each write holds the
 // sailing (heldLive): the stage it is judged by stays true until it is written, and its history is written with it.
@@ -343,9 +344,9 @@ class CoLoadingAgentBookingRepository {
    * The live sailings with bookings waiting, the longest waiting first: of the services this person hears of, and the
    * bookings that name a shipment they have in charge or cover.
    */
-  async waitingSailings(companyId: string, hearer: Hearer): Promise<{ sailingId: string; serviceId: string; vessel: string; voyage: string; service: string; waiting: number; since: Date }[]> {
+  async waitingSailings(companyId: string, hearer: Hearer): Promise<{ sailingId: string; serviceId: string; vessel: string; voyage: string; service: string; waiting: number; dangerous: number; since: Date }[]> {
     const rows = await db
-      .select({ sailingId: sailingTable.id, serviceId: services.id, vessel: sailingTable.vessel, voyage: sailingTable.voyage, service: services.name, waiting: count(), since: sql<Date | string>`min(${bookings.createdAt})` })
+      .select({ sailingId: sailingTable.id, serviceId: services.id, vessel: sailingTable.vessel, voyage: sailingTable.voyage, service: services.name, waiting: count(), dangerous: sql<number>`(count(*) FILTER (WHERE ${bookings.dangerous}))::int`, since: sql<Date | string>`min(${bookings.createdAt})` })
       .from(bookings)
       .innerJoin(sailingTable, and(eq(sailingTable.id, bookings.sailingId), eq(sailingTable.companyId, companyId), isNull(sailingTable.deletedAt)))
       .innerJoin(services, and(eq(services.id, sailingTable.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))

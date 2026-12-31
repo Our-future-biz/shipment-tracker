@@ -20,7 +20,9 @@ import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { coLoadingChangeRepository } from "./coLoadingChange.repository";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
+import type { MeasuredFigures } from "../interfaces/interfaces";
 import type { BoxShipment } from "../lib/boxUtilization";
+import { coLoadingAgentCargoTable as agentCargo } from "../schemas/coLoadingAgentCargo.schema";
 import type { BoxCostLineInput } from "../lib/coLoadingBoxCosts";
 import { MONTH_READ_LIMIT } from "../lib/coLoadingAccruals";
 import { removedSailingWords, type ChangedBy } from "../lib/coLoadingChange";
@@ -1019,7 +1021,7 @@ class CoLoadingSailingRepository {
   }
 
   /** What these shipments' figures in a box are read from (lib/boxUtilization boxFigures), by shipment id: for cargo not in one yet. */
-  async cargoOfShipments(shipmentIds: string[], companyId: string): Promise<Map<string, Pick<BoxShipment, "pcs" | "totalWeightTons" | "totalVolumeCbm" | "cargoDimensions" | "containers" | "freightMode" | "dangerous">>> {
+  async cargoOfShipments(shipmentIds: string[], companyId: string): Promise<Map<string, Pick<BoxShipment, "pcs" | "totalWeightTons" | "totalVolumeCbm" | "cargoDimensions" | "containers" | "freightMode" | "dangerous" | "accepted">>> {
     if (shipmentIds.length === 0) return new Map();
     const rows = await db
       .select({ id: shipmentTable.id, freightMode: shipmentTable.freightMode, dangerous: shipmentTable.dangerous, pcs: shipmentTable.pcs, totalWeightTons: shipmentTable.totalWeightTons, totalVolumeCbm: shipmentTable.totalVolumeCbm })
@@ -1029,9 +1031,9 @@ class CoLoadingSailingRepository {
     return new Map(rows.map(({ id, ...r }) => [id, { ...r, ...cargoOf(id) }]));
   }
 
-  /** The cargo dimension lines and the container rows of these shipments, by shipment id: two reads whatever their number. */
-  private async cargoLinesOf(shipmentIds: string[], companyId: string): Promise<(id: string) => { cargoDimensions: BoxShipment["cargoDimensions"]; containers: NonNullable<BoxShipment["containers"]> }> {
-    if (shipmentIds.length === 0) return () => ({ cargoDimensions: [], containers: [] });
+  /** The cargo dimension lines, the container rows and the accepted measured figures of these shipments, by shipment id: three reads whatever their number. */
+  private async cargoLinesOf(shipmentIds: string[], companyId: string): Promise<(id: string) => { cargoDimensions: BoxShipment["cargoDimensions"]; containers: NonNullable<BoxShipment["containers"]>; accepted: MeasuredFigures | null }> {
+    if (shipmentIds.length === 0) return () => ({ cargoDimensions: [], containers: [], accepted: null });
     const lines = await db
       .select({
         shipmentId: dimensions.shipmentId,
@@ -1071,7 +1073,14 @@ class CoLoadingSailingRepository {
       if (list) list.push(container);
       else containersOf.set(shipmentId, [container]);
     }
-    return (id) => ({ cargoDimensions: byShipment.get(id) ?? [], containers: containersOf.get(id) ?? [] });
+    // What its handling agent measured and we accepted; no longer once the shipment names another agent.
+    const measured = await db
+      .select({ shipmentId: agentCargo.shipmentId, accepted: agentCargo.accepted })
+      .from(agentCargo)
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, agentCargo.shipmentId), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCargo.agentCustomerId)))
+      .where(and(eq(agentCargo.companyId, companyId), inArray(agentCargo.shipmentId, shipmentIds), eq(agentCargo.status, "confirmed"), isNull(agentCargo.deletedAt), isNotNull(agentCargo.accepted)));
+    const acceptedOf = new Map(measured.map((m) => [m.shipmentId, m.accepted]));
+    return (id) => ({ cargoDimensions: byShipment.get(id) ?? [], containers: containersOf.get(id) ?? [], accepted: acceptedOf.get(id) ?? null });
   }
 
   /** The live shipments of these sailings that name this company as their Agent, as the agent portal names them. */

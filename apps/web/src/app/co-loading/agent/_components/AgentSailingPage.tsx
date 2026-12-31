@@ -20,7 +20,7 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessTime, businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { acceptedNote } from "../../_lib/agentBooking";
+import { acceptedNote, goodsWords } from "../../_lib/agentBooking";
 import { agentMissingWords, agentHomeHref, agentSailingHref, agentSailingMarks, noCargoWords, takesCargo } from "../../_lib/agentPortal";
 import { boxCsv, fileName } from "../../_lib/agentHome";
 import { agentRunsBoxes } from "../../_lib/agentQueue";
@@ -82,7 +82,7 @@ function Bookings({ bookings, open, actions }: { bookings: AgentBooking[]; open:
           {b.notCounted && <Pill tone="slate">{b.notCounted}: not counted</Pill>}
           {b.dangerous && (
             <Pill tone="amber">
-              UN {b.adrUn} · class {b.adrClass}
+              {goodsWords(b)}
             </Pill>
           )}
         </>

@@ -17,6 +17,7 @@ export const inBox = (b: WaitingBooking): BoxWaitingBooking => ({
   freightTons: bookingFreightTons(Number(b.weightKg), Number(b.volumeCbm)),
   dangerous: b.dangerous,
   adr: bookingAdr(b),
+  dangerousStated: b.dangerousStated,
   bookedByName: b.createdByName,
 });
 

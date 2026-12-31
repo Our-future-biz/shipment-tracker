@@ -793,7 +793,7 @@ export function useAgentQueueActions() {
   const ask = useMutation({ mutationFn: ({ serviceId, ...input }: AgentBookingInput & { serviceId: string; kind: string; requestId?: string }) => api.shipments.coLoadingAgentCargoAsk(serviceId, input), onSettled });
   const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentCargoChange(id, input), onSettled });
   const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoWithdraw(id, { expected }), onSettled });
-  const received = useMutation({ mutationFn: (input: { shipmentIds: string[]; day: string | null }) => api.shipments.coLoadingAgentReceived(input), onSettled });
+  const received = useMutation({ mutationFn: (input: Parameters<typeof api.shipments.coLoadingAgentReceived>[0]) => api.shipments.coLoadingAgentReceived(input), onSettled });
   const hold = useMutation({ mutationFn: (input: { shipmentIds: string[]; reason: string; note: string }) => api.shipments.coLoadingAgentHold(input), onSettled });
   const put = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentPut(sailingId, { shipmentIds }), onSettled });
   const takeOut = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentTakeOut(sailingId, { shipmentIds }), onSettled });
@@ -833,11 +833,12 @@ export function useServiceAgentActions(serviceId: string) {
   const note = useMutation({ mutationFn: (input: { shipmentIds: string[]; note: string }) => api.shipments.coLoadingAgentNote(serviceId, input), onSettled });
   const remind = useMutation({ mutationFn: (input: { shipmentIds: string[]; subject: string; text: string }) => api.shipments.coLoadingServiceAgentRemind(serviceId, input), onSettled });
   const takeBack = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentTakeBack(serviceId, { shipmentIds }), onSettled });
+  const acceptMeasured = useMutation({ mutationFn: (input: { shipmentId: string; expected: string }) => api.shipments.coLoadingAgentMeasuredAccept(serviceId, input), onSettled });
   const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoAccept(id, { expected }), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
   const approveBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxApprove(id), onSettled });
   const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
-  return { confirm, note, remind, takeBack, accept, refuse, approveBox, refuseBox };
+  return { confirm, note, remind, takeBack, acceptMeasured, accept, refuse, approveBox, refuseBox };
 }
 
 /** The bell: what handling agents wait for on import services, and what they did in our boxes. */

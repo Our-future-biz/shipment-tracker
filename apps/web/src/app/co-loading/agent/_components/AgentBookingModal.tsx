@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, Input, InputNumber, Segmented, Select } from "antd";
+import { Button, Input, InputNumber, Radio, Segmented, Select } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
@@ -11,7 +11,7 @@ import { businessToday, formatDayWords } from "@/lib/date";
 import { CURRENCIES } from "@/lib/enums";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, CHARGE_LABEL, CHARGES_MAX, emptyCharge, withShipment, type BookingForm, type BookingKind, type ChargeForm } from "../../_lib/agentBooking";
+import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, CHARGE_LABEL, CHARGES_MAX, emptyCharge, PACKING_GROUPS, withShipment, type BookingForm, type BookingKind, type ChargeForm } from "../../_lib/agentBooking";
 import { routeWords } from "../../_lib/agentQueue";
 import { cutoffState, sailingTitle } from "../../_lib/sailings";
 import { AmountRead, AmountsHeld } from "../../_components/AmountRead";
@@ -31,6 +31,10 @@ interface AgentBookingModalProps {
 const KINDS: { value: BookingKind; label: string }[] = [
   { value: "nominated", label: "Nominated" },
   { value: "routed", label: "Routed" },
+];
+const GOODS = [
+  { value: false, label: "Not dangerous" },
+  { value: true, label: "Dangerous" },
 ];
 const KIND_HINT: Record<BookingKind, string> = {
   nominated: "Cargo of our customer. You can pick one of our shipments that names your company, or type cargo we do not have yet.",
@@ -133,6 +137,15 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
     </div>
   );
 
+  const goods = (name: "adrUn" | "adrClass" | "adrProperName", label: string, placeholder: string, maxLength: number) => (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={`agent-booking-${name}`} className={LABEL_TEXT}>
+        {label}
+      </label>
+      <Input id={`agent-booking-${name}`} placeholder={placeholder} maxLength={maxLength} value={form[name]} onChange={(e) => edit({ [name]: e.target.value })} />
+    </div>
+  );
+
   return (
     <AppModal
       open={open}
@@ -216,15 +229,23 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
           </label>
           <Input.TextArea id="agent-booking-cargo" rows={2} maxLength={1000} value={form.cargoDescription} onChange={(e) => edit({ cargoDescription: e.target.value })} />
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Checkbox checked={form.dangerous} onChange={(e) => edit({ dangerous: e.target.checked })}>
+        <div className="flex flex-col gap-2">
+          <span id="agent-booking-dangerous" className={LABEL_TEXT}>
             Dangerous goods
-          </Checkbox>
+          </span>
+          <Radio.Group aria-labelledby="agent-booking-dangerous" value={form.dangerous} onChange={(e) => edit({ dangerous: e.target.value as boolean })} options={GOODS} />
           {form.dangerous && (
-            <>
-              <Input aria-label="UN number" placeholder="UN number, e.g. 1263" className="!w-[180px]" maxLength={8} value={form.adrUn} onChange={(e) => edit({ adrUn: e.target.value })} />
-              <Input aria-label="Class" placeholder="Class, e.g. 3" className="!w-[140px]" maxLength={5} value={form.adrClass} onChange={(e) => edit({ adrClass: e.target.value })} />
-            </>
+            <div className="grid grid-cols-[140px_110px_1fr_110px] items-end gap-3 max-sm:grid-cols-2">
+              {goods("adrUn", "UN number", "e.g. 1263", 8)}
+              {goods("adrClass", "Class", "e.g. 3", 5)}
+              {goods("adrProperName", "Proper shipping name", "e.g. Paint", 200)}
+              <div className="flex flex-col gap-1">
+                <label htmlFor="agent-booking-adrPackingGroup" className={LABEL_TEXT}>
+                  Packing group
+                </label>
+                <Select id="agent-booking-adrPackingGroup" placeholder="Pick" value={form.adrPackingGroup || undefined} onChange={(adrPackingGroup) => edit({ adrPackingGroup })} options={PACKING_GROUPS} />
+              </div>
+            </div>
           )}
         </div>
 

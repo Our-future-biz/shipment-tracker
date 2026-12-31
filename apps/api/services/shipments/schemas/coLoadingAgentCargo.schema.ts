@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
-import type { AgentCharge } from "../interfaces/interfaces";
+import type { AgentCharge, MeasuredFigures } from "../interfaces/interfaces";
 
 // The queue of a handling agent who runs the consolidation of an import service (owner's request, 31 Dec 2026): cargo
 // we confirmed to it, which it puts in the boxes itself. A row starts as one of our shipments that we confirm
@@ -30,6 +30,11 @@ export const coLoadingAgentCargoTable = pgTable(
     dangerous: boolean("dangerous").notNull().default(false),
     adrUn: text("adr_un").notNull().default(""),
     adrClass: text("adr_class").notNull().default(""),
+    // What a shipment is declared with beside them: its proper shipping name and packing group ("I", "II", "III", or "none" where the
+    // goods have none), and whether the agent said that it is, or is not, dangerous: false on a row from before it was asked.
+    adrProperName: text("adr_proper_name").notNull().default(""),
+    adrPackingGroup: text("adr_packing_group").notNull().default(""),
+    dangerousStated: boolean("dangerous_stated").notNull().default(false),
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
     // Made by the form when it opens: a send whose answer was lost is not booked twice.
     requestId: uuid("request_id"),
@@ -43,6 +48,14 @@ export const coLoadingAgentCargoTable = pgTable(
     // The day the cargo came to the agent's warehouse, said by the agent; null while it has not.
     receivedOn: date("received_on", { mode: "string" }),
     receivedByName: text("received_by_name").notNull().default(""),
+    // What the agent counted and measured there, and what is damaged (lib/coLoadingAgentMeasure); null while it gave none. `accepted`:
+    // the figures one of our people accepted, by which it counts in its box - until newer ones are accepted.
+    measured: jsonb("measured").$type<MeasuredFigures>(),
+    measuredAt: timestamp("measured_at", { withTimezone: true }),
+    damageNote: text("damage_note").notNull().default(""),
+    accepted: jsonb("accepted").$type<MeasuredFigures>(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedByName: text("accepted_by_name").notNull().default(""),
     // One note each way (Council Outlay 18, T5): our instruction to the agent, and why the agent's cargo waits - a code of
     // lib/coLoadingAgentRecord HOLD_REASONS with its words. "" for none; what stood before is in co_loading_agent_act.
     ourNote: text("our_note").notNull().default(""),

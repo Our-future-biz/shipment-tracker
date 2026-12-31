@@ -64,7 +64,7 @@ describe("the agent's box", () => {
   });
 
   it("counts waiting bookings in the totals: its own in full, another agent's as figures", () => {
-    const booked = (id: string): BoxWaitingBooking => ({ id, kind: "routed", jobNumber: "", shipper: "SECRET SHIPPER", consignee: "SECRET", reference: "SECRET", colli: 2, weightKg: 100.1, volumeCbm: 0.5, freightTons: 0.5, dangerous: true, adr: "UN 9999 SECRET", bookedByName: "SECRET" });
+    const booked = (id: string): BoxWaitingBooking => ({ id, kind: "routed", jobNumber: "", shipper: "SECRET SHIPPER", consignee: "SECRET", reference: "SECRET", colli: 2, weightKg: 100.1, volumeCbm: 0.5, freightTons: 0.5, dangerous: true, adr: "UN 9999 SECRET", dangerousStated: true, bookedByName: "SECRET" });
     const own1 = { id: "b1", shipper: "Mine", colli: 2 } as AgentBooking;
     const answer2 = agentBox({ ...box, waiting: [booked("b1"), booked("b2")] }, own, [own1]);
     expect(answer2.bookings).toEqual([own1]);

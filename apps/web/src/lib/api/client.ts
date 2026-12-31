@@ -3790,6 +3790,7 @@ export namespace shipments {
             this.coLoadingServiceAgentRemind = this.coLoadingServiceAgentRemind.bind(this)
             this.coLoadingAgentNewsSeen = this.coLoadingAgentNewsSeen.bind(this)
             this.coLoadingAgentNote = this.coLoadingAgentNote.bind(this)
+            this.coLoadingAgentMeasuredAccept = this.coLoadingAgentMeasuredAccept.bind(this)
             this.coLoadingServiceCoordinators = this.coLoadingServiceCoordinators.bind(this)
             this.coLoadingAgentPut = this.coLoadingAgentPut.bind(this)
             this.coLoadingAgentTakeOut = this.coLoadingAgentTakeOut.bind(this)
@@ -4422,9 +4423,9 @@ export namespace shipments {
         }
 
         /**
-         * The day the cargo came to the agent's warehouse; null takes it back.
+         * The day the cargo came to the agent's warehouse, and of one shipment what was measured there; null takes both back.
          */
-        public async coLoadingAgentReceived(params: { shipmentIds: string[]; day: string | null }): Promise<void> {
+        public async coLoadingAgentReceived(params: { shipmentIds: string[]; day: string | null; measured?: interfaces.MeasuredFigures & { damage: string } }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent/queue/received`, JSON.stringify(params))
         }
 
@@ -4583,6 +4584,14 @@ export namespace shipments {
          */
         public async coLoadingAgentNote(id: string, params: { shipmentIds: string[]; note: string }): Promise<void> {
             await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/note`, JSON.stringify(params))
+        }
+
+        /**
+         * Accepts what the agent measured of a shipment: it counts by it in its box. `over`: the box is over its limit now.
+         */
+        public async coLoadingAgentMeasuredAccept(id: string, params: { shipmentId: string; expected: string }): Promise<{ over: boolean }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/accept-measured`, JSON.stringify(params))
+            return await resp.json() as { over: boolean }
         }
 
         /**
@@ -20409,8 +20418,10 @@ export namespace interfaces {
       volumeCbm: number
       freightTons: number
       dangerous: boolean
-      /** "UN 1263 · class 3"; "" when not dangerous. */
+      /** "UN 1263 Paint · class 3 · PG II"; "" when not dangerous. */
       adr: string
+      /** Whether the agent said that the cargo is, or is not, dangerous; false from before it was asked, left out by an older API. */
+      dangerousStated?: boolean
       bookedByName: string
     }
 
@@ -20442,6 +20453,8 @@ export namespace interfaces {
       sailing: string
       service: string
       waiting: number
+      /** How many are dangerous goods; left out by an older API. */
+      dangerous?: number
       since: string
     }
 
@@ -20853,6 +20866,10 @@ export namespace interfaces {
         weightSharePct: number | null
         volumeSharePct: number | null
         notStackable: boolean
+        /**
+         * Only where the handling agent measured the cargo and we accepted it: the row's figures are the measured ones, these the shipment's own.
+         */
+        declared?: { colli: number; weightKg: number; volumeCbm: number; weightMissing: boolean; volumeMissing: boolean }
         dangerous: boolean
         /**
          * The dangerous goods its cargo lines name, each once: "UN 1263 · class 3". Empty when none is named.
@@ -21278,6 +21295,9 @@ export namespace interfaces {
       dangerous: boolean
       adrUn: string
       adrClass: string
+      /** The proper shipping name of dangerous goods, and "I", "II", "III" or "none"; "" for others and where it was not asked yet. An older API leaves both out. */
+      adrProperName?: string
+      adrPackingGroup?: string
       /** On a routed booking only, and at least one there. */
       charges: AgentCharge[]
     }
@@ -21285,6 +21305,8 @@ export namespace interfaces {
     /** The agent's own booking, as the portal shows it. */
     export interface AgentBooking extends AgentBookingInput {
       id: string
+      /** Whether the agent said that the cargo is, or is not, dangerous; false from before it was asked, left out by an older API. */
+      dangerousStated?: boolean
       kind: "nominated" | "routed"
       /** Our shipment it names; "" for cargo we do not have yet. */
       jobNumber: string
@@ -21384,11 +21406,49 @@ export namespace interfaces {
       hold?: { reason: string; note: string; at: string } | null
       /** Why it was left behind, or how many of its colli were loaded, in words; "" for neither. */
       loadNote?: string
+      /** What the agent counted and measured, beside the figures above; null while it gave none. An older API leaves these three out. */
+      measured?: AgentMeasured | null
+      /** What is damaged, in the agent's words; "" for nothing said. */
+      damage?: string
+      /** What the agent plans by; null once there is nothing to collect or load any more. */
+      plan?: AgentCargoPlan | null
+    }
+
+    /** Totals of a shipment as measured; null for one that was not. */
+    export interface MeasuredFigures {
+      colli: number | null
+      weightKg: number | null
+      volumeCbm: number | null
+    }
+    export interface AgentMeasured extends MeasuredFigures {
+      /** When they were given: sent back on accepting. */
+      at: string
+      /** Another figure than the shipment's own. */
+      differs: boolean
+      /** We accepted these: the shipment counts by them in its box. */
+      accepted: boolean
+      /** They wait for us to accept them. */
+      toAccept: boolean
+    }
+    /** What a handling agent needs to collect and load a shipment. "" and null for what the shipment does not say. */
+    export interface AgentCargoPlan {
+      /** The shipper's contact: name, phone, e-mail. */
+      contact: string
+      pickup: string
+      readyOn: string | null
+      /** Our customer's booking or order number. */
+      orderReference: string
+      /** "2 × 120 × 80 × 100 cm, 250 kg each", a line of the cargo each. */
+      pieces: string[]
+      notStackable: boolean
+      outOfGauge: boolean
     }
 
     /** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
     export interface AgentAskedCargo extends AgentBookingInput {
       id: string
+      /** Whether the agent said that the cargo is, or is not, dangerous; false from before it was asked, left out by an older API. */
+      dangerousStated?: boolean
       serviceId: string
       kind: "nominated" | "routed"
       /** confirmed: only for 30 days, so that the agent finds our job number beside what it asked. */
@@ -21476,8 +21536,8 @@ export namespace interfaces {
 
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
     export interface AgentWork {
-      waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[]
-      acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; byName: string; at: string }[]
+      waiting: { serviceId: string; service: string; asked: number; dangerous?: number; proposals: number; since: string }[]
+      acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous?: boolean; byName: string; at: string }[]
     }
 
     /** The agent portal's list. */

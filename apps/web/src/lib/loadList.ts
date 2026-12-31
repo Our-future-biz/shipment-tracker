@@ -9,6 +9,9 @@ import { csvNumber } from "@/lib/csv";
 /** What a shipment counts in a box, as Box utilization has it. */
 type BoxRow = interfaces.BoxUtilizationRow;
 
+/** A row of the box by what the shipment declares. */
+const declaredRow = (row: BoxRow): BoxRow => (row.declared ? { ...row, ...row.declared } : row);
+
 /** A linked shipment as the load list reads it (a shipments-list row). */
 export interface LoadListShipment {
   id: string;
@@ -145,7 +148,8 @@ export function loadListOf(
   formatDate: (day: string) => string = (d) => d,
 ): LoadList {
   const byId = new Map(shipments.map((s) => [s.id, s]));
-  const counted = boxRows.filter((r) => r.counted).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
+  // Papers go by what the shipment declares, never by what a handling agent measured.
+  const counted = boxRows.map(declaredRow).filter((r) => r.counted).sort((a, b) => a.jobNumber.localeCompare(b.jobNumber));
   const leftBehind = counted.filter((r) => r.loadState === "short_shipped");
   const rows: LoadListRow[] = counted.filter((r) => r.loadState !== "short_shipped").map((r, i) => {
     const s = byId.get(r.shipmentId);
@@ -314,7 +318,7 @@ export function manifestsOf(
   const partOf = (row: BoxRow, c: ManifestMasterJob["containers"][number]): BoxRow => {
     if (!split.has(row.shipmentId)) return row;
     const part = c.parts?.find((p) => p.shipmentId === row.shipmentId) ?? { colli: 0, weightKg: 0, volumeCbm: 0, adr: undefined };
-    return { ...row, colli: part.colli, weightKg: part.weightKg, volumeCbm: part.volumeCbm, weightMissing: !(part.weightKg > 0), volumeMissing: !(part.volumeCbm > 0), ...(part.adr ? { dangerous: part.adr.length > 0, adr: [...part.adr] } : {}) };
+    return { ...row, colli: part.colli, weightKg: part.weightKg, volumeCbm: part.volumeCbm, weightMissing: !(part.weightKg > 0), volumeMissing: !(part.volumeCbm > 0), declared: undefined, ...(part.adr ? { dangerous: part.adr.length > 0, adr: [...part.adr] } : {}) };
   };
   const lists = masterJob.containers.map((c) =>
     of(

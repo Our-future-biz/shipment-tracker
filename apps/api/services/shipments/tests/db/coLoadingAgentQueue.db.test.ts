@@ -22,7 +22,7 @@ import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 
 const BY = { id: randomUUID(), name: "Jana" };
 const WANG = { id: randomUUID(), name: "Agent Wang" };
-const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
 const pass = () => undefined;
 /** Who reads the bell. */
 const person = (userId: string): Hearer => ({ userId, manager: false, unheard: [] });
@@ -150,6 +150,48 @@ describe("shipments confirmed to the agent", () => {
     expect(await last()).toMatchObject({ agentCustomerId: next, receivedOn: null, receivedByName: "" });
     await repo.confirm(other.id, w.agent, [s.id], w.companyId, BY, pass);
     expect(await last()).toMatchObject({ agentCustomerId: w.agent, receivedOn: null });
+  });
+
+  it("are measured where they came in: accepted as shown, counted by it in the box, and kept by the same agent only", async () => {
+    const w = await world();
+    const s = await w.newShipment({ pcs: "10", totalWeightTons: "1.2", totalVolumeCbm: "8" });
+    await w.confirm(s.id);
+    const figures = { colli: 9, weightKg: 1250.5, volumeCbm: null };
+    const said = (more: object = {}) => ({ figures, damage: "Wet", words: "Measured 9 colli", ...more });
+    const words = () => "Measured 9 colli";
+    const accept = async (at?: string) => repo.acceptMeasured(w.agent, s.id, at ?? (await row()).measuredAt!.toISOString(), w.companyId, BY, words);
+    const row = async () => (await w.listed())[0]!;
+    const counted = async () => (await coLoadingSailingRepository.cargoOfShipments([s.id], w.companyId)).get(s.id)!.accepted;
+    expect(await repo.acceptMeasured(w.agent, s.id, "x", w.companyId, BY, words)).toBe("gone");
+    await repo.setReceived(w.agent, [s.id], "2026-12-20", w.companyId, WANG, said());
+    expect(await row()).toMatchObject({ receivedOn: "2026-12-20", measured: figures, accepted: null, damage: "Wet" });
+    expect(await counted()).toBeNull();
+    // The same again changes nothing, and the day alone leaves what was measured.
+    expect(await repo.setReceived(w.agent, [s.id], "2026-12-20", w.companyId, WANG, said())).toEqual([]);
+    await repo.setReceived(w.agent, [s.id], "2026-12-21", w.companyId, WANG);
+    expect(await row()).toMatchObject({ receivedOn: "2026-12-21", measured: figures });
+    expect(await accept(new Date(0).toISOString())).toBe("changed");
+    expect(await repo.acceptMeasured(w.agent, s.id, (await row()).measuredAt!.toISOString(), randomUUID(), BY, words)).toBe("gone");
+    expect(await accept()).toMatchObject({ measured: figures, told: { shipmentId: s.id } });
+    expect(await accept()).toBe("same");
+    expect(await counted()).toEqual(figures);
+    expect((await coLoadingSailingRepository.cargoOfShipments([s.id], randomUUID())).size).toBe(0);
+    // Measured again, what was accepted counts until the new one is.
+    await repo.setReceived(w.agent, [s.id], "2026-12-21", w.companyId, WANG, said({ figures: { ...figures, colli: 8 } }));
+    expect(await counted()).toEqual(figures);
+    // On another service of the same agent it is in the same warehouse.
+    await repo.takeBack(w.service.id, [s.id], w.companyId);
+    await w.confirm(s.id);
+    expect(await row()).toMatchObject({ damage: "Wet", measured: { colli: 8 }, accepted: figures });
+    // Its row stays, but it names another agent now.
+    await db.update(shipmentTable).set({ agentId: randomUUID() }).where(eq(shipmentTable.id, s.id));
+    expect(await counted()).toBeNull();
+    await db.update(shipmentTable).set({ agentId: w.agent }).where(eq(shipmentTable.id, s.id));
+    // Not received after all: nothing was measured either.
+    await repo.setReceived(w.agent, [s.id], null, w.companyId, WANG);
+    expect(await row()).toMatchObject({ receivedOn: null, measured: null, accepted: null, damage: "" });
+    const lines = await db.select().from(shipmentAuditTable).where(eq(shipmentAuditTable.shipmentId, s.id));
+    expect(lines.map((l) => l.field).filter((f) => f.startsWith("agentMeasured")).sort()).toEqual(["agentMeasured", "agentMeasured", "agentMeasuredAccepted"]);
   });
 
   it("are taken back while in no box, and never at the moment the agent puts them in one", async () => {

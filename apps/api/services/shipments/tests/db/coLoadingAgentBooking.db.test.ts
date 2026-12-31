@@ -20,7 +20,7 @@ import { waitingInBoxes } from "../../services/coLoadingWaiting";
 
 const BY = { id: randomUUID(), name: "Agent Wang" };
 const BOSS = { id: randomUUID(), name: "Boss" };
-const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }] };
+const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [{ type: "revenue", what: "Freight", amount: 100.25, currency: "EUR" }] };
 const openOnly = (s: { stage: string; departureDate: string | null }) => {
   const closed = bookingClosed(s, "2026-12-31");
   if (closed) throw new Error(closed);

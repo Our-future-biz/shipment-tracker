@@ -20,7 +20,7 @@ import { invoicedSent, invoicesInRefusal, isBoxCostKind } from "../lib/coLoading
 import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
 import { unconfirmedCosts } from "../lib/coLoadingBoxCosts";
 import type { BoxBooked, BoxBookingLine, BoxCostBooking, BoxCostKind } from "../interfaces/interfaces";
-import { boxFillOf, boxUtilization, dangerousAboard } from "../lib/boxUtilization";
+import { boxFillOf, boxUtilization, dangerousAboard, declaredRows } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
 import { aboard, goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
@@ -399,7 +399,7 @@ class CoLoadingSailingService {
     const foreign = [...(masterJob?.lines ?? []), ...(own ?? [])].some((l) => l.currency !== "CZK");
     const day = foreign || stored.some((s) => s.amount !== null) ? await ratesOn(sailing.departureDate) : null;
     const boxCosts = boxCostsOf(sailing.containerCount, stored, day, sailing.departureDate);
-    const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
+    const earnings = sailingEarnings(declaredRows(box), money, mastersOf(linked), boxCosts, box.fullPct);
     // What of the box is invoiced beside its estimate, by the rule of the month-end list (Test Council S2-03).
     const booked = boxBooked(boxCosts, masterJob, own, day, ticksOf(ticks, sailing.id));
     await rememberLapsed(ticks, [{ sailingId: sailing.id, booked }], companyId);
@@ -438,7 +438,7 @@ class CoLoadingSailingService {
     const customerOf = new Map(shipments.map((s) => [s.id, s.customerId]));
     const { names, companies } = await this.namesNow([...customerOf.values()], shipments.flatMap((s) => (s.customerId ? [] : [s.customer])), companyId);
     return serviceFillers(
-      rows.map((r) => ({ departureDate: r.departureDate, cutoffDate: r.cutoffDate, createdAt: r.createdAt, stage: r.stage, rows: fillOf(r, service, planningPct, cargo.get(r.id) ?? []).rows.map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
+      rows.map((r) => ({ departureDate: r.departureDate, cutoffDate: r.cutoffDate, createdAt: r.createdAt, stage: r.stage, rows: declaredRows(fillOf(r, service, planningPct, cargo.get(r.id) ?? [])).map((row) => ({ ...row, customerId: customerOf.get(row.shipmentId) ?? null })) })),
       today(),
       names,
       companies,
@@ -728,7 +728,7 @@ class CoLoadingSailingService {
       const box = fillOf(r, service, planningPct, linked);
       const day = days.get(r.departureDate ?? "") ?? null;
       const boxCosts = boxCostsOf(r.containerCount, costsOf.get(r.id) ?? [], day, r.departureDate);
-      const earnings = sailingEarnings(box.rows, money, mastersOf(linked), boxCosts, box.fullPct);
+      const earnings = sailingEarnings(declaredRows(box), money, mastersOf(linked), boxCosts, box.fullPct);
       if (!more.booked) return [{ row: r, fullPct: box.fullPct, earnings }];
       const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(inBoxOf(countedOf(r)), money), day, ticksOf(ticks, r.id));
       // Its costs nobody confirmed on the sailing, which the month-end list says as Earnings does (CO31-0458).
@@ -1366,7 +1366,7 @@ class CoLoadingSailingService {
       if (!sailing) return;
       const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
       const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(companyId), await repo.boxShipments(sailing.id, companyId));
-      if (linked.length > 0) await repo.rememberLinked(sailing.id, companyId, box.rows.filter((r) => linked.includes(r.shipmentId)));
+      if (linked.length > 0) await repo.rememberLinked(sailing.id, companyId, declaredRows(box).filter((r) => linked.includes(r.shipmentId)));
       const over = boxIsOver(box);
       if (over !== sailing.overNotified && (marksOver || !over)) await repo.setOverNotified(sailing.id, companyId, over);
     } catch (err) {

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { tenantColumns } from "../../../lib/db/defaults";
 
 // The record between us and a handling agent (Council Outlay 18, T2): what the agent did by itself in our boxes, and what our
@@ -27,6 +27,8 @@ export const coLoadingAgentActTable = pgTable(
     agentText: text("agent_text").notNull().default(""),
     // The shipments it was about: their persons in charge and covers are told too.
     shipmentIds: jsonb("shipment_ids").$type<string[]>().notNull().default([]),
+    // The agent put dangerous goods in a box by it: the bell marks it (Council Outlay 18, S7).
+    dangerous: boolean("dangerous").notNull().default(false),
     byId: uuid("by_id"),
     byName: text("by_name").notNull().default(""),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),

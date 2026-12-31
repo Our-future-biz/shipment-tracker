@@ -92,6 +92,9 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     expect(left.totals).toEqual({ shipments: 2, colli: 13, weightKg: 1960, volumeCbm: 9.18 });
     expect(left.shortShipped).toEqual(["CZLCL00000009"]);
     expect(loadListCells(left).at(-1)).toEqual(["", "Short-shipped, not on the list: CZLCL00000009"]);
+    // Measured by a handling agent, it stands on the paper as declared.
+    const measured = row({ colli: 9, weightKg: 1700, volumeCbm: 9, declared: { colli: 12, weightKg: 1950, volumeCbm: 9.08, weightMissing: false, volumeMissing: false } });
+    expect(loadListOf({ vessel: "", voyage: "", pol: "", pod: "", hub: "", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null }, "", [], [measured], "2026-11-26").totals).toMatchObject({ colli: 12, weightKg: 1950, volumeCbm: 9.08 });
     // None left behind: nothing is said of it.
     expect(list.shortShipped).toEqual([]);
   });

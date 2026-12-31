@@ -2,6 +2,7 @@
 // many of its colli were loaded. Pure. The server holds the same lists and judges again (api lib/coLoadingAgentRecord).
 
 import type { AgentQueueShipment } from "@/hooks/useCoLoadingServices";
+import { measuredText } from "./agentCargo";
 
 export const NOTE_MAX = 300;
 export const SHORT_REASONS = { no_space: "No space", not_ready: "Cargo not ready", customs: "Customs", documents: "Documents missing", damaged: "Damaged", other: "Other" } as const;
@@ -25,10 +26,12 @@ export function holdWords(hold: { reason: string; note: string }): string {
   return hold.reason === "other" && hold.note ? hold.note : [label, hold.note].filter(Boolean).join(": ");
 }
 
-/** What stands beside a shipment of the agent's queue, for either side: our note, why it waits and why it was left behind. */
-export function queueNotes(s: Pick<AgentQueueShipment, "ourNote" | "hold" | "loadNote">, day: (iso: string) => string): { key: string; tone: "amber" | "plain"; text: string }[] {
+/** What stands beside a shipment of the agent's queue, for either side: why it waits, what is damaged and was measured, why it was left behind and our note. */
+export function queueNotes(s: Pick<AgentQueueShipment, "ourNote" | "hold" | "loadNote" | "damage" | "measured" | "colli" | "weightKg" | "volumeCbm">, day: (iso: string) => string): { key: string; tone: "amber" | "plain"; text: string }[] {
   return [
     ...(s.hold ? [{ key: "hold", tone: "amber" as const, text: `On hold since ${day(s.hold.at)}: ${holdWords(s.hold)}` }] : []),
+    ...(s.damage ? [{ key: "damage", tone: "amber" as const, text: `Damage: ${s.damage}` }] : []),
+    ...(s.measured ? [{ key: "measured", tone: s.measured.toAccept ? ("amber" as const) : ("plain" as const), text: measuredText(s) }] : []),
     ...(s.loadNote ? [{ key: "load", tone: "plain" as const, text: s.loadNote }] : []),
     ...(s.ourNote ? [{ key: "note", tone: "plain" as const, text: `Our note: ${s.ourNote}` }] : []),
   ];

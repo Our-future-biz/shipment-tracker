@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords } from "../_lib/agentBooking";
+import { acceptWords, BOOKING_KIND_LABEL, chargeWords, figuresDiffer, goodsDiffer, refuseWords, statedWords } from "../_lib/agentBooking";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
 import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
 
@@ -77,7 +77,7 @@ export function DecideBookingModal({ asked, sailing, onClose, onAccepted, asItIs
         <div className="flex flex-col gap-3 text-[13px] text-slate-700">
           <p className="m-0">
             {booking.colli.toLocaleString("en-US")} colli, {tableKg(booking.weightKg)} kg, {tableCbm(booking.volumeCbm)} cbm
-            {booking.adr ? `, dangerous goods ${booking.adr}` : ""}
+            {booking.adr ? `, dangerous goods ${booking.adr}` : statedWords(booking) && `, ${statedWords(booking)}`}
             {booking.cargoDescription ? ` - ${booking.cargoDescription}` : ""}
           </p>
           {booking.charges.length > 0 && (

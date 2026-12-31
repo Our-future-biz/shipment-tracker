@@ -27,6 +27,9 @@ interface CargoFieldsRequest {
   dangerous: boolean;
   adrUn: string & MaxLen<20>;
   adrClass: string & MaxLen<20>;
+  /** With dangerous goods, needed: the proper shipping name, at most 200 characters, and I, II, III or none. "" for others; left out, by a page from before they were asked, the booking is refused in words. */
+  adrProperName?: string & MaxLen<800>;
+  adrPackingGroup?: string & MaxLen<4>;
   /** On routed cargo only, and at least one there. */
   charges: AgentCharge[] & MaxLen<20>;
 }
@@ -61,10 +64,17 @@ export const coLoadingAgentCargoWithdraw = api(
   async ({ id, expected }: { id: string; expected: string & MaxLen<40> }): Promise<void> => service.withdrawAsked(id, expected, getAuthData()!),
 );
 
-/** `day`: when the cargo came to the agent's warehouse, YYYY-MM-DD; null takes it back. */
+export interface AgentReceivedRequest {
+  shipmentIds: Ids;
+  /** When the cargo came to the agent's warehouse, YYYY-MM-DD; null takes it back, with what was measured. */
+  day: (string & MaxLen<10>) | null;
+  /** With one shipment: what was counted and measured, each figure null when it was not, and what is damaged, at most 300 characters. Left out, what was said before stays. */
+  measured?: { colli: number | null; weightKg: number | null; volumeCbm: number | null; damage: string & MaxLen<1200> };
+}
+
 export const coLoadingAgentReceived = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent/queue/received" },
-  async ({ shipmentIds, day }: { shipmentIds: Ids; day: (string & MaxLen<10>) | null }): Promise<void> => service.received(shipmentIds, day, getAuthData()!),
+  async ({ shipmentIds, day, measured }: AgentReceivedRequest): Promise<void> => service.received(shipmentIds, day, measured, getAuthData()!),
 );
 
 export const coLoadingAgentPut = api(

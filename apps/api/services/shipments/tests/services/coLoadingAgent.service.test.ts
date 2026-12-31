@@ -121,7 +121,7 @@ describe("one sailing of the agent portal", () => {
 
 describe("the agent's bookings", () => {
   const SHIPMENT = "eeeeeeee-5555-4555-8555-555555555555";
-  const input = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+  const input = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
   const named = { id: SHIPMENT, jobNumber: "CZ1", status: "Booked", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Export" };
   const own = { id: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "" };
   const REQUEST = "99999999-7777-4777-8777-777777777777";

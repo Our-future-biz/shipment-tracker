@@ -21,6 +21,10 @@ export const CHARGES_MAX = 10;
 /** The most bookings one agent has waiting on one sailing. */
 export const WAITING_MAX = 100;
 
+/** The packing groups; "none": the goods have none, as gases, and it was said. */
+const PACKING_GROUPS = ["I", "II", "III", "none"];
+const isPackingGroup = (v: string) => PACKING_GROUPS.includes(v);
+
 /** A booking's fields made ready to keep. */
 export interface BookingFields {
   shipper: string;
@@ -33,6 +37,8 @@ export interface BookingFields {
   dangerous: boolean;
   adrUn: string;
   adrClass: string;
+  adrProperName: string;
+  adrPackingGroup: string;
   charges: AgentCharge[];
 }
 
@@ -79,16 +85,33 @@ export function checkBooking(kind: BookingKind, input: AgentBookingInput, named 
   const adrClass = input.dangerous ? input.adrClass.trim() : "";
   if (input.dangerous && !/^\d{4}$/.test(adrUn)) return { error: "Dangerous goods: give the UN number, 4 digits (e.g. 1203)." };
   if (input.dangerous && !/^[1-9](\.[1-9][A-Z]?)?$/i.test(adrClass)) return { error: "Dangerous goods: give the class (e.g. 3 or 6.1)." };
+  if (input.adrProperName === undefined || input.adrPackingGroup === undefined) return { error: "This page is older than the app: reload it, then say whether the goods are dangerous." };
+  const adrProperName = input.dangerous ? text(input.adrProperName) : "";
+  const adrPackingGroup = input.dangerous ? input.adrPackingGroup.trim() : "";
+  if (input.dangerous && !adrProperName) return { error: "Dangerous goods: give the proper shipping name (e.g. Paint)." };
+  if (adrProperName.length > TEXT_MAX) return { error: `Dangerous goods: keep the proper shipping name to ${TEXT_MAX} characters.` };
+  if (input.dangerous && !isPackingGroup(adrPackingGroup)) return { error: 'Dangerous goods: pick the packing group, or "None" where the goods have none.' };
   const money = checkCharges(kind, input.charges);
   if ("error" in money) return money;
-  return { fields: { shipper, consignee, reference, cargoDescription, colli: input.colli, weightKg, volumeCbm, dangerous: input.dangerous, adrUn, adrClass, charges: money.charges } };
+  return { fields: { shipper, consignee, reference, cargoDescription, colli: input.colli, weightKg, volumeCbm, dangerous: input.dangerous, adrUn, adrClass, adrProperName, adrPackingGroup, charges: money.charges } };
 }
 
 /** W/M: the greater of its tonnes and its cbm. */
 export const bookingFreightTons = (weightKg: number, volumeCbm: number): number => Math.round(Math.max(weightKg / 1000, volumeCbm) * 1000) / 1000;
 
-/** "UN 1263 · class 3"; "" when not dangerous. */
-export const bookingAdr = (b: { dangerous: boolean; adrUn: string; adrClass: string }): string => (b.dangerous ? `UN ${b.adrUn} · class ${b.adrClass}` : "");
+interface Goods {
+  dangerous: boolean;
+  adrUn: string;
+  adrClass: string;
+  /** "" on a booking from before these two were asked. */
+  adrProperName?: string;
+  adrPackingGroup?: string;
+}
+/** "UN 1263 Paint · class 3 · PG II"; "" when not dangerous. */
+export const bookingAdr = (b: Goods): string =>
+  b.dangerous ? [[`UN ${b.adrUn}`, b.adrProperName].filter(Boolean).join(" "), `class ${b.adrClass}`, packingGroupOf(b) && `PG ${packingGroupOf(b)}`].filter(Boolean).join(" · ") : "";
+/** The packing group as a cargo line keeps it; null where there is none. */
+export const packingGroupOf = (b: Pick<Goods, "adrPackingGroup">): "I" | "II" | "III" | null => (b.adrPackingGroup === "I" || b.adrPackingGroup === "II" || b.adrPackingGroup === "III" ? b.adrPackingGroup : null);
 
 /**
  * Why cargo is not booked on a sailing, nor a booking on it changed, or null: only while it is open and its departure day has
@@ -182,14 +205,15 @@ export function shipmentOfBooking(
     hub: sailing.hub,
     shipper: b.shipper,
     consignee: b.consignee,
-    cargoDescription: b.cargoDescription,
+    // The proper shipping name has no field of its own on a shipment: it stands with the goods, as on a bill of lading.
+    cargoDescription: b.dangerous ? [b.cargoDescription, `Dangerous goods: ${bookingAdr(b)}`].filter(Boolean).join("\n") : b.cargoDescription,
     pcs: String(b.colli),
     totalWeightTons: String(Math.round(b.weightKg * 10) / 10_000),
     totalVolumeCbm: String(b.volumeCbm),
     dangerous: b.dangerous ? "Yes" : "No",
     // The UN number and class stand on a cargo line; its figures stay the totals above, as the agent gave no sizes.
     ...(b.dangerous
-      ? { cargoDimensions: [{ pieces: String(b.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "", adrUn: b.adrUn, adrClass: b.adrClass }] }
+      ? { cargoDimensions: [{ pieces: String(b.colli), lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: "", packageType: "", stackable: "", adrUn: b.adrUn, adrClass: b.adrClass, adrPackingGroup: packingGroupOf(b) }] }
       : {}),
     agentId: b.agentCustomerId,
     // Routed cargo is paid by the agent. Whose customer nominated cargo is, only our people know: left empty.

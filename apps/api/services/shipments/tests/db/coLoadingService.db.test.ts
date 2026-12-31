@@ -137,7 +137,7 @@ describe("a service's handling agent", () => {
 // A booking of the agent that waits takes room in the box and is answered by our people: it holds the service open and its agent.
 describe("a service with bookings of its handling agent waiting", () => {
   const BY = { id: randomUUID(), name: "Jana Nová" };
-  const fields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+  const fields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
   const none = (waiting: number) => {
     if (waiting > 0) throw new Error(`${waiting} waiting`);
   };

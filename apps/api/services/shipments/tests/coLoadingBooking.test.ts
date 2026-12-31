@@ -9,7 +9,7 @@ import { acceptRoleRefusal, bookingClosed, bookingWords, checkBooking, declaredG
 import { sailingRemovalRefusal } from "../lib/coLoadingSailing";
 import { containerCapacity } from "../../../lib/containerCapacity";
 
-const input = (more: Partial<AgentBookingInput> = {}): AgentBookingInput => ({ shipper: " Shanghai  Tools ", consignee: "Praha Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200, volumeCbm: 5.5, dangerous: false, adrUn: "", adrClass: "", charges: [], ...more });
+const input = (more: Partial<AgentBookingInput> = {}): AgentBookingInput => ({ shipper: " Shanghai  Tools ", consignee: "Praha Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200, volumeCbm: 5.5, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [], ...more });
 const revenue = { type: "revenue" as const, what: "Ocean freight", amount: 1250.5, currency: "usd" };
 const error = (r: ReturnType<typeof checkBooking>) => ("error" in r ? r.error : "");
 
@@ -31,10 +31,18 @@ describe("a handling agent's booking", () => {
   });
 
   it("names dangerous goods by UN number and class, and drops them when it is not dangerous", () => {
-    expect(checkBooking("nominated", input({ dangerous: true, adrUn: "UN 1263", adrClass: "3" }))).toMatchObject({ fields: { adrUn: "1263", adrClass: "3" } });
+    expect(checkBooking("nominated", input({ dangerous: true, adrUn: "UN 1263", adrClass: "3", adrProperName: " Paint ", adrPackingGroup: "II" }))).toMatchObject({ fields: { adrUn: "1263", adrClass: "3", adrProperName: "Paint", adrPackingGroup: "II" } });
+    const goods = { dangerous: true, adrUn: "1263", adrClass: "3", adrProperName: "Paint", adrPackingGroup: "none" };
+    expect(checkBooking("nominated", input(goods))).toMatchObject({ fields: { adrPackingGroup: "none" } });
+    expect(error(checkBooking("nominated", input({ ...goods, adrProperName: " " })))).toMatch(/proper shipping name/);
+    for (const adrPackingGroup of ["", "IV", "ii"]) expect(error(checkBooking("nominated", input({ ...goods, adrPackingGroup }))), adrPackingGroup).toMatch(/packing group/);
     expect(error(checkBooking("nominated", input({ dangerous: true, adrUn: "12", adrClass: "3" })))).toMatch(/UN number/);
     expect(error(checkBooking("nominated", input({ dangerous: true, adrUn: "1263", adrClass: "paint" })))).toMatch(/class/);
-    expect(checkBooking("nominated", input({ adrUn: "1263", adrClass: "3" }))).toMatchObject({ fields: { dangerous: false, adrUn: "", adrClass: "" } });
+    expect(checkBooking("nominated", input({ adrUn: "1263", adrClass: "3", adrProperName: "Paint", adrPackingGroup: "II" }))).toMatchObject({ fields: { dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "" } });
+  });
+
+  it("asks a page from before dangerous goods had to be said to reload", () => {
+    for (const old of [{ adrProperName: undefined }, { adrPackingGroup: undefined }]) expect(error(checkBooking("nominated", input(old)))).toMatch(/reload it/);
   });
 
   it("needs revenue, collectables or both when routed, and takes none when nominated", () => {
@@ -97,7 +105,7 @@ describe("a handling agent's booking", () => {
 describe("a box with bookings waiting", () => {
   const capacity = containerCapacity("40' HC", 0.85);
   const planning = { planningPct: 85, inlandWeightKg: null, containers: 1 };
-  const booking: BoxWaitingBooking = { id: "b", kind: "nominated", jobNumber: "", shipper: "", consignee: "", reference: "", colli: 2, weightKg: 1000, volumeCbm: 10, freightTons: 10, dangerous: false, adr: "", bookedByName: "" };
+  const booking: BoxWaitingBooking = { id: "b", kind: "nominated", jobNumber: "", shipper: "", consignee: "", reference: "", colli: 2, weightKg: 1000, volumeCbm: 10, freightTons: 10, dangerous: false, adr: "", dangerousStated: true, bookedByName: "" };
 
   it("has less room by them, while its shipments and their totals stay as they are", () => {
     const [empty, booked] = [boxUtilization("40' HC", capacity, [], planning), boxUtilization("40' HC", capacity, [], planning, [booking])];
@@ -112,7 +120,7 @@ describe("a box with bookings waiting", () => {
 });
 
 describe("our people's answer", () => {
-  const b = { kind: "routed", agentCustomerId: "agent-1", shipper: "Tools", consignee: "Trade", reference: " R1 ", cargoDescription: "Pumps", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [] };
+  const b = { kind: "routed", agentCustomerId: "agent-1", shipper: "Tools", consignee: "Trade", reference: " R1 ", cargoDescription: "Pumps", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [] };
   const service = { serviceName: "CNSHA-HAM", mode: "sea_lcl", direction: "import" };
   const sailing = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Prague" };
 
@@ -135,8 +143,10 @@ describe("our people's answer", () => {
   });
 
   it("leaves the customer of nominated cargo empty, and keeps the UN number and class", () => {
-    const made = shipmentOfBooking({ ...b, kind: "nominated", dangerous: true, adrUn: "1263", adrClass: "3" }, { ...service, direction: "export" }, sailing);
-    expect(made).toMatchObject({ tradeDirection: "Export", agentId: "agent-1", personalReference: "Agent ref. R1", dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3" }] });
+    const made = shipmentOfBooking({ ...b, kind: "nominated", dangerous: true, adrUn: "1263", adrClass: "3", adrProperName: "Paint", adrPackingGroup: "II" }, { ...service, direction: "export" }, sailing);
+    expect(made).toMatchObject({ tradeDirection: "Export", agentId: "agent-1", personalReference: "Agent ref. R1", dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3", adrPackingGroup: "II" }], cargoDescription: "Pumps\nDangerous goods: UN 1263 Paint · class 3 · PG II" });
+    // Goods without a packing group: said so, and the shipment keeps none.
+    expect(shipmentOfBooking({ ...b, dangerous: true, adrUn: "1950", adrClass: "2.1", adrProperName: "Aerosols", adrPackingGroup: "none" }, service, sailing)).toMatchObject({ cargoDescription: "Pumps\nDangerous goods: UN 1950 Aerosols · class 2.1", cargoDimensions: [{ adrPackingGroup: null }] });
     expect(made).not.toHaveProperty("customerId");
   });
 

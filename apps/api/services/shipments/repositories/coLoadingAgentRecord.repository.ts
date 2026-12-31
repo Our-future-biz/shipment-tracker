@@ -73,7 +73,7 @@ class CoLoadingAgentRecordRepository {
     const made = or(eq(sailings.createdById, userId), eq(services.createdById, userId), confirmed);
     const theirShipment = sql`EXISTS (SELECT 1 FROM ${shipmentTable} WHERE ${shipmentTable.id} IN (SELECT jsonb_array_elements_text(${acts.shipmentIds})::uuid) AND ${shipmentTable.companyId} = ${companyId} AND ${shipmentTable.deletedAt} IS NULL AND ${inCharge(userId)})`;
     return db
-      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: sailings.id, service: services.name, ...sailingName, text: acts.text, byName: acts.byName, at: acts.at })
+      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: sailings.id, service: services.name, ...sailingName, text: acts.text, dangerous: acts.dangerous, byName: acts.byName, at: acts.at })
       .from(acts)
       .innerJoin(services, onService(companyId))
       .leftJoin(sailings, onSailing(companyId))

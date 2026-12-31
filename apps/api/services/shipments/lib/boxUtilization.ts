@@ -8,11 +8,12 @@
 // cargo line lacking it and no typed total (its other lines count): a total with gaps says so. Over
 // the limit is a state to show, never an error.
 
+import { countedAs } from "./coLoadingAgentMeasure";
 import { sinceLinked } from "./coLoadingCargoChange";
 import { loadNoteOf } from "./coLoadingAgentRecord";
 import { aboard, loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
-import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking } from "../interfaces/interfaces";
+import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking, MeasuredFigures } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
 import { cargoTotals, NOT_STACKABLE } from "./cargoProjection";
 import { chargeKindOf, dimensionFiguresFilled, dimensionFiguresPartial } from "./remeasureNotice";
@@ -21,7 +22,7 @@ import { chargeKindOf, dimensionFiguresFilled, dimensionFiguresPartial } from ".
 export const NEARLY_FULL_PCT = 90;
 
 // The wordings before "Not stackable / Not overstowable"; rows written then may still carry one (as lib/coLoadingPlanCargo reads the old "Stackable").
-const NOT_STACKABLE_WORDS = [NOT_STACKABLE, "Not stackable", "Non-stackable", "Non-overstowable"];
+export const NOT_STACKABLE_WORDS = [NOT_STACKABLE, "Not stackable", "Non-stackable", "Non-overstowable"];
 
 /** A linked shipment as the box's fill reads it. */
 export interface BoxShipment {
@@ -56,7 +57,12 @@ export interface BoxShipment {
   /** The shipment's own rows of the containers it is in, its Master Job's among them: each says what of this shipment is in it. */
   containers?: { packages: string; grossWeight: string; volume: string }[];
   freightMode?: string;
+  /** What the handling agent measured and we accepted: it counts in the box by it (lib/coLoadingAgentMeasure). Null or left out: by what is declared. */
+  accepted?: MeasuredFigures | null;
 }
+
+/** What a shipment counts in its box: what was measured and accepted, else its own figures. */
+export const countedFigures = (s: Parameters<typeof boxFigures>[0] & Pick<BoxShipment, "accepted">) => countedAs(boxFigures(s), s.accepted);
 
 /**
  * What a shipment counts in its box, the one rule of every box figure (owner's decision, 29 Dec 2026, CO31-1525): its own
@@ -150,7 +156,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
   const weightLimit = capacity ? (inlandKg ?? capacity.standardKg) : null;
 
   const rows: BoxUtilizationRow[] = shipments.map((s) => {
-    const { partial, ...figures } = boxFigures(s);
+    const { partial, ...declared } = boxFigures(s);
+    const figures = countedAs(declared, s.accepted);
     const counted = !s.cancelled;
     const weightKg = round(figures.weightKg, 1);
     const volumeCbm = round(figures.volumeCbm, 3);
@@ -167,8 +174,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       weightKg,
       volumeCbm,
       freightTons: round(Math.max(weightKg / 1000, volumeCbm), 3),
-      weightMissing: !(weightKg > 0) || partial.weight,
-      volumeMissing: !(volumeCbm > 0) || partial.volume,
+      weightMissing: !(weightKg > 0) || (partial.weight && s.accepted?.weightKg == null),
+      volumeMissing: !(volumeCbm > 0) || (partial.volume && s.accepted?.volumeCbm == null),
       weightSharePct: weightLimit ? round((weightKg / weightLimit) * 100, 1) : null,
       volumeSharePct: volumeLimit ? round((volumeCbm / volumeLimit) * 100, 1) : null,
       notStackable: s.cargoDimensions.some((d) => NOT_STACKABLE_WORDS.includes(d.stackable)),
@@ -182,8 +189,9 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       implausible: tooBig || oddDensity(weightKg, volumeCbm),
       lateReason: (s.linkedNote ?? "").trim(),
       loadState: loadStateOf(s.loadState),
-      loadNote: loadNoteOf(s, figures.colli),
-      sinceLinked: sinceLinked({ weightKg, volumeCbm }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
+      loadNote: loadNoteOf(s, declared.colli),
+      sinceLinked: sinceLinked({ weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3) }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
+      ...(s.accepted ? { declared: { colli: declared.colli, weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3), weightMissing: !(declared.weightKg > 0) || partial.weight, volumeMissing: !(declared.volumeCbm > 0) || partial.volume } } : {}),
     };
   });
 
@@ -230,6 +238,10 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     ...(waiting.length > 0 ? { waiting: [...waiting] } : {}),
   };
 }
+
+/** The rows by what is declared only: for money and what changed on a shipment, which never follow what the agent measured (owner's answer, 31 Dec 2026). */
+export const declaredRows = (box: Pick<BoxUtilization, "rows">): BoxUtilizationRow[] =>
+  box.rows.map((r) => (r.declared ? { ...r, ...r.declared, freightTons: round(Math.max(r.declared.weightKg / 1000, r.declared.volumeCbm), 3) } : r));
 
 /** A box's fill in short, for a list of sailings. */
 export function boxFillOf(box: BoxUtilization): BoxFill {

@@ -27,6 +27,8 @@ export interface Act {
   shipmentIds?: string[];
   text: string;
   agentText?: string;
+  /** It put dangerous goods in a box: marked in our bell. */
+  dangerous?: boolean;
   /** The agent is e-mailed at once, not once a day: a refusal, or a box approved. */
   atOnce?: boolean;
 }

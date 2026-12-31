@@ -32,25 +32,42 @@ export interface BookingForm {
   colli: number | null;
   weightKg: number | null;
   volumeCbm: number | null;
-  dangerous: boolean;
+  /** null until it is said: a booking is not sent without it. */
+  dangerous: boolean | null;
   adrUn: string;
   adrClass: string;
+  adrProperName: string;
+  /** "" until it is picked. */
+  adrPackingGroup: string;
   charges: ChargeForm[];
 }
 
 export const emptyCharge = (key: number, type: ChargeForm["type"] = "revenue"): ChargeForm => ({ key, type, what: "", amount: null, currency: "EUR" });
 
-/** The form of a new booking, or of one to change. */
+const NO_GOODS = { dangerous: null, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "" };
+export const PACKING_GROUPS: { value: string; label: string }[] = [
+  { value: "I", label: "PG I" },
+  { value: "II", label: "PG II" },
+  { value: "III", label: "PG III" },
+  { value: "none", label: "None" },
+];
+/** "UN 1263 Paint · class 3 · PG II"; "" when not dangerous. */
+export const goodsWords = (b: { dangerous: boolean; adrUn: string; adrClass: string; adrProperName?: string; adrPackingGroup?: string }): string =>
+  b.dangerous ? [[`UN ${b.adrUn}`, b.adrProperName].filter(Boolean).join(" "), `class ${b.adrClass}`, b.adrPackingGroup && b.adrPackingGroup !== "none" && `PG ${b.adrPackingGroup}`].filter(Boolean).join(" · ") : "";
+/** What the agent stated of cargo that is not dangerous, for our own people; "" where an older API does not say. */
+export const statedWords = (b: { dangerous: boolean; dangerousStated?: boolean }): string => (b.dangerous || b.dangerousStated === undefined ? "" : b.dangerousStated ? "stated as not dangerous" : "not stated whether dangerous");
+
+/** The form of a new booking, or of one to change: one from before it was asked says nothing of dangerous goods. */
 export function bookingForm(b: AgentBooking | null): BookingForm {
-  if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false, adrUn: "", adrClass: "", charges: [emptyCharge(0)] };
-  const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, adrUn, adrClass, charges } = b;
-  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, adrUn, adrClass, charges: charges.map((c, key) => ({ ...c, key })) };
+  if (!b) return { kind: "nominated", shipmentId: null, shipper: "", consignee: "", reference: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS, charges: [emptyCharge(0)] };
+  const { kind, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous, dangerousStated, adrUn, adrClass, adrProperName = "", adrPackingGroup = "", charges } = b;
+  return { kind, shipmentId: null, shipper, consignee, reference, cargoDescription, colli, weightKg, volumeCbm, dangerous: dangerous || dangerousStated ? dangerous : null, adrUn, adrClass, adrProperName, adrPackingGroup, charges: charges.map((c, key) => ({ ...c, key })) };
 }
 
-/** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty, and so do the dangerous goods' number and class, which were those of the cargo before. null: cargo typed by hand again. */
+/** The form with one of the shipments picked: its parties and the cargo it has; an unknown figure stays empty, and so do the dangerous goods' details, which were those of the cargo before; one not marked as dangerous is still to be said so. null: cargo typed by hand again. */
 export function withShipment(form: BookingForm, s: interfaces.AgentShipmentToBook | null): BookingForm {
-  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, dangerous: false, adrUn: "", adrClass: "" };
-  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, dangerous: s.dangerous, adrUn: "", adrClass: "" };
+  if (!s) return { ...form, shipmentId: null, shipper: "", consignee: "", cargoDescription: "", colli: null, weightKg: null, volumeCbm: null, ...NO_GOODS };
+  return { ...form, shipmentId: s.id, shipper: s.shipper, consignee: s.consignee, cargoDescription: s.cargoDescription, colli: s.colli || null, weightKg: s.weightKg || null, volumeCbm: s.volumeCbm || null, ...NO_GOODS, dangerous: s.dangerous || null };
 }
 
 /** A row of the money nothing was typed in: left out of what is sent. */
@@ -66,8 +83,11 @@ export function bookingProblem(f: BookingForm, named: boolean): string | null {
   if (f.colli === null || !Number.isInteger(f.colli) || f.colli < 1) return "Give the number of colli, 1 or more.";
   if (!(f.weightKg !== null && f.weightKg > 0)) return "Give the weight in kg, above 0.";
   if (!(f.volumeCbm !== null && f.volumeCbm > 0)) return "Give the volume in cbm, above 0.";
+  if (f.dangerous === null) return "Say whether the goods are dangerous.";
   if (f.dangerous && !/^(un\s*)?\d{4}$/i.test(f.adrUn.trim())) return "Dangerous goods: give the UN number, 4 digits (e.g. 1203).";
   if (f.dangerous && !ADR_CLASS.test(f.adrClass.trim())) return "Dangerous goods: give the class (e.g. 3 or 6.1).";
+  if (f.dangerous && !f.adrProperName.trim()) return "Dangerous goods: give the proper shipping name (e.g. Paint).";
+  if (f.dangerous && !f.adrPackingGroup) return 'Dangerous goods: pick the packing group, or "None" where the goods have none.';
   if (f.kind !== "routed") return null;
   const typed = f.charges.filter((c) => !untouched(c));
   if (typed.length === 0) return "A routed shipment needs its revenue, its collectables or both.";
@@ -85,9 +105,11 @@ export function bookingRequest(f: BookingForm): interfaces.AgentBookingInput {
     colli: f.colli ?? 0,
     weightKg: f.weightKg ?? 0,
     volumeCbm: f.volumeCbm ?? 0,
-    dangerous: f.dangerous,
+    dangerous: f.dangerous === true,
     adrUn: f.dangerous ? f.adrUn : "",
     adrClass: f.dangerous ? f.adrClass : "",
+    adrProperName: f.dangerous ? f.adrProperName : "",
+    adrPackingGroup: f.dangerous ? f.adrPackingGroup : "",
     charges: f.kind === "routed" ? f.charges.filter((c) => !untouched(c)).map(({ type, what, amount, currency }) => ({ type, what, amount: amount ?? 0, currency })) : [],
   };
 }
@@ -116,7 +138,7 @@ const jobOf = (b: ToDecide): string => b.jobNumber || "The shipment";
 /** What accepting does with the dangerous goods the agent declared on one of our shipments. */
 const GOODS_WORDS: Record<ToDecide["declaredGoods"], (b: ToDecide) => string[]> = {
   none: () => [],
-  write: (b) => [`The dangerous goods the agent declared, ${b.adr}, are written on ${jobOf(b)}.`],
+  write: (b) => [`The UN number, class and packing group the agent declared (${b.adr}) are written on ${jobOf(b)}.`],
   mark: (b) => [`${jobOf(b)} is marked as dangerous goods. It has several cargo lines: put ${b.adr} on the right one yourself.`],
   differs: () => [],
 };

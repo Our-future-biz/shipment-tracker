@@ -30,6 +30,9 @@ export const SENT_AGAIN_FIELD = "sentAgain";
 
 /** The day a Co-Loading handling agent says the cargo came to its warehouse (repositories/coLoadingAgentQueue setReceived). */
 export const AGENT_RECEIVED_FIELD = "agentReceivedOn";
+/** What that agent measured and what is damaged, and that one of our people accepted its figures (lib/coLoadingAgentMeasure), in words. */
+export const AGENT_MEASURED_FIELD = "agentMeasured";
+export const AGENT_MEASURED_ACCEPTED_FIELD = "agentMeasuredAccepted";
 
 /** The entries the app writes under a key of its own, by key. */
 const OWN_LABELS: Record<string, string> = {
@@ -59,6 +62,8 @@ const OWN_LABELS: Record<string, string> = {
   // services/truckingQuoteLines QUOTE_LINE_REPLACED_FIELD (kept as text here: lib never imports a service).
   quoteLineReplacedByTrucking: "Quote line replaced by Trucking",
   [AGENT_RECEIVED_FIELD]: "Cargo received by the handling agent",
+  [AGENT_MEASURED_FIELD]: "Cargo measured by the handling agent",
+  [AGENT_MEASURED_ACCEPTED_FIELD]: "The handling agent's figures accepted for the box",
   [SENT_AGAIN_FIELD]: "Sent again to the other modules",
   [COST_HISTORY.buying]: "Buying cost",
   [COST_HISTORY.selling]: "Selling cost",

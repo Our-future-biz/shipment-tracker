@@ -31,6 +31,7 @@ import {
   sinceLinkedWords,
   specialCargoOf,
 } from "../_lib/boxUtilization";
+import { countedText } from "../_lib/agentCargo";
 
 interface BoxUtilizationTabProps {
   sailing: { id: string; stage?: string | null };
@@ -200,6 +201,11 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
                         <Link href={`/shipments/${row.shipmentId}`} className={`${REF} ${LINK} font-semibold`}>
                           {row.jobNumber || "(no number yet)"}
                         </Link>
+                        {row.declared && (
+                          <span className="block text-[11px] text-slate-500" role="note">
+                            {countedText(row.declared)}
+                          </span>
+                        )}
                         {/* What its cargo changed by since it was linked (Council Outlay 14, C4). */}
                         {sinceLinkedWords(row.sinceLinked) && (
                           <span className={`block text-[11px] font-medium ${row.sinceLinked!.weightKg > 0 || row.sinceLinked!.volumeCbm > 0 ? "text-amber-700" : "text-slate-500"}`} role="note">

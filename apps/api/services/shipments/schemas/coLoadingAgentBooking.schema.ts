@@ -29,6 +29,11 @@ export const coLoadingAgentBookingTable = pgTable(
     dangerous: boolean("dangerous").notNull().default(false),
     adrUn: text("adr_un").notNull().default(""),
     adrClass: text("adr_class").notNull().default(""),
+    // What a shipment is declared with beside them: its proper shipping name and packing group ("I", "II", "III", or "none" where the
+    // goods have none), and whether the agent said that it is, or is not, dangerous: false on a row from before it was asked.
+    adrProperName: text("adr_proper_name").notNull().default(""),
+    adrPackingGroup: text("adr_packing_group").notNull().default(""),
+    dangerousStated: boolean("dangerous_stated").notNull().default(false),
     // On a routed booking: what we earn from the agent (revenue) and what we collect from the consignee for it (collectable).
     charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
     // Made by the form when it opens and kept over a retry: a send whose answer was lost is not booked twice. Null from a page that sends none.

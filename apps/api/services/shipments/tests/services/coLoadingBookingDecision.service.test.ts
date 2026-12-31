@@ -35,7 +35,7 @@ const OURS = "eeeeeeee-5555-4555-8555-555555555555";
 const SHOWN = "2026-12-29T10:00:00.000Z";
 const user = { userID: "u1", companyID: COMPANY, role: "manager" };
 const staff = { ...user, role: "user" };
-const booking = (more = {}) => ({ id: ID, companyId: COMPANY, sailingId: SAILING, agentCustomerId: AGENT, kind: "routed", status: "waiting", shipmentId: null, shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: "1200.5", volumeCbm: "5.125", dangerous: false, adrUn: "", adrClass: "", charges: [{ type: "revenue", what: "Freight", amount: 100, currency: "EUR" }], createdAt: new Date(SHOWN), updatedAt: new Date(SHOWN), ...more });
+const booking = (more = {}) => ({ id: ID, companyId: COMPANY, sailingId: SAILING, agentCustomerId: AGENT, kind: "routed", status: "waiting", shipmentId: null, shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: "1200.5", volumeCbm: "5.125", dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "", charges: [{ type: "revenue", what: "Freight", amount: 100, currency: "EUR" }], createdAt: new Date(SHOWN), updatedAt: new Date(SHOWN), ...more });
 const sailing = (stage = "open") => ({ id: SAILING, serviceId: "lane", stage, vessel: "WEEK 2", voyage: "", pol: "A", pod: "B", hub: "C" });
 
 beforeEach(() => {
@@ -175,6 +175,12 @@ describe("accepting an agent's booking", () => {
       expect(shipments.update).toHaveBeenLastCalledWith(OURS, COMPANY, { dangerous: "Yes", cargoDimensions: [{ ...line, adrUn: "1263", adrClass: "3" }] }, "u1", "manager", undefined, undefined, { expectedCargoDimensions: [line] });
       expect(await accepted([])).toEqual([]);
       expect(shipments.update.mock.lastCall![2]).toMatchObject({ dangerous: "Yes", cargoDimensions: [{ adrUn: "1263", adrClass: "3" }] });
+    });
+
+    it("writes the packing group with them, and asks for the proper shipping name, which has no field of its own", async () => {
+      bookings.getOfCompany.mockResolvedValue(booking({ kind: "nominated", shipmentId: OURS, charges: [], dangerous: true, adrUn: "1263", adrClass: "3", adrProperName: "Paint", adrPackingGroup: "II" }));
+      expect(await accepted([line])).toEqual([expect.stringMatching(/^CZ7: the proper shipping name the agent declared is Paint\./)]);
+      expect(shipments.update.mock.lastCall![2]).toMatchObject({ cargoDimensions: [{ adrUn: "1263", adrPackingGroup: "II" }] });
     });
 
     it("marks it dangerous and asks for the line when it has several, and changes nothing where it names them or others", async () => {

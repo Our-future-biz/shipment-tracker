@@ -1,12 +1,17 @@
 import { isDeepStrictEqual } from "node:util";
 import { APIError, ErrCode } from "encore.dev/api";
+import { customers } from "~encore/clients";
+import log from "encore.dev/log";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
 import { userEmailOf } from "../../../lib/companyUsers";
+import { asCompany } from "../../../lib/internalCall";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentNewsLine, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, LoadMarkSaid, ServiceAgentQueue } from "../interfaces/interfaces";
-import { adrOf, boxFigures } from "../lib/boxUtilization";
+import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentNewsLine, AgentQueue, AgentQueueCount, AgentQueueShipment, AgentWork, BoxUtilization, LoadMarkSaid, MeasuredFigures, ServiceAgentQueue } from "../interfaces/interfaces";
+import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
 import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, latestDayAnywhere, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { checkMeasured, measuredItem, measuredWords } from "../lib/coLoadingAgentMeasure";
+import { agentPlan } from "../lib/coLoadingAgentPlan";
 import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
 import { acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
@@ -40,10 +45,14 @@ const today = () => businessDay(new Date());
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
 
 const dayWords = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+/** Where a shipment is still to be collected or loaded: the agent plans it. */
+const PLANNED: ReadonlySet<string> = new Set(["waiting_box", "in_box", "short_shipped"]);
 const NOT_LISTED = () => APIError.notFound("A shipment is no longer in your list: nothing was saved. Read the list again.");
 /** Cargo asked for, as the record names it: "Acme Ltd, ref. 123, 4 colli". */
 const cargoWords = (c: { shipper: string; reference: string; colli: number }) => [c.shipper, c.reference && `ref. ${c.reference}`, `${c.colli} colli`].filter(Boolean).join(", ");
 const ofRow = (row: { serviceId: string; agentCustomerId: string }) => ({ serviceId: row.serviceId, agentCustomerId: row.agentCustomerId });
+
+const isDangerous = (own: { dangerous: string; cargoDimensions: Parameters<typeof adrOf>[0] }) => own.dangerous.trim().toLowerCase() === "yes" || adrOf(own.cargoDimensions).length > 0;
 
 /** The ids a request names, each once, as the database stores them. */
 function idsOf(ids: readonly string[]): string[] {
@@ -72,6 +81,9 @@ const askedItem = (r: CoLoadingAgentCargoRecord & { jobNumber: string }): AgentA
   dangerous: r.dangerous,
   adrUn: r.adrUn,
   adrClass: r.adrClass,
+  adrProperName: r.adrProperName,
+  adrPackingGroup: r.adrPackingGroup,
+  dangerousStated: r.dangerousStated,
   charges: r.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
   reason: r.status === "refused" ? r.refusedReason : "",
   askedByName: r.askedByName,
@@ -116,7 +128,7 @@ class CoLoadingAgentQueueService {
   private async read(serviceIds: string[], agent: string, companyId: string) {
     const since = daysAgo(REFUSED_SHOWN_DAYS);
     const [{ rows, more }, asked, proposals] = await Promise.all([queueRepo.shipmentsOf(serviceIds, agent, companyId), queueRepo.askedOf(serviceIds, agent, companyId, since), queueRepo.proposalsOf(serviceIds, agent, companyId, since)]);
-    const cargo = await sailingRepo.cargoOfShipments(rows.map((r) => r.id), companyId);
+    const [cargo, contacts] = await Promise.all([sailingRepo.cargoOfShipments(rows.map((r) => r.id), companyId), this.contactsOf(rows, companyId)]);
     const shipments = rows.map((r): AgentQueueShipment => {
       const own = cargo.get(r.id);
       const figures = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
@@ -135,7 +147,7 @@ class CoLoadingAgentQueueService {
         colli: figures.colli,
         weightKg: figures.weightKg,
         volumeCbm: figures.volumeCbm,
-        dangerous: adr.length > 0 || own?.dangerous.trim().toLowerCase() === "yes",
+        dangerous: !!own && isDangerous(own),
         adr,
         status,
         sailing,
@@ -144,9 +156,25 @@ class CoLoadingAgentQueueService {
         ourNote: r.ourNote,
         hold: status === "waiting_box" && isHoldReason(r.holdReason) && r.holdAt ? { reason: r.holdReason, note: r.holdNote, at: r.holdAt.toISOString() } : null,
         loadNote: loadNoteOf(r, figures.colli),
+        measured: measuredItem(r, figures),
+        damage: r.damage,
+        plan: PLANNED.has(status) ? agentPlan(r, own?.cargoDimensions ?? [], contacts) : null,
       };
     });
     return { shipments, more, counts: more ? await this.countsOf(serviceIds, agent, companyId) : null, asked: asked.map(askedItem), proposals: proposals.map(proposalItem) };
+  }
+
+  /** The shippers' contacts as the Customer Database has them now. Not read, the names on the shipments are shown: the list never fails for them. */
+  private async contactsOf(rows: readonly { shipperId: string | null; shipperContactId: string | null }[], companyId: string) {
+    const customerIds = [...new Set(rows.flatMap((r) => (r.shipperId && r.shipperContactId ? [r.shipperId] : [])))];
+    if (customerIds.length === 0) return [];
+    try {
+      // For the company: an agent's own account reaches no other service.
+      return (await customers._internalCustomerRefs({ customerIds }, asCompany(companyId))).contacts;
+    } catch (err) {
+      log.warn(err, "Co-Loading: the shippers' contacts could not be read for the handling agent's list");
+      return [];
+    }
   }
 
   /** How many shipments stand at each status, by service: asked for when the list is cut short, as it can no longer be counted from it. */
@@ -216,16 +244,31 @@ class CoLoadingAgentQueueService {
     return row;
   }
 
-  /** Says on which day the cargo came to the agent's warehouse; null takes it back. */
-  async received(shipmentIds: string[], day: string | null, caller: Caller): Promise<void> {
+  /** Says on which day the cargo came to the agent's warehouse, and of one shipment what was measured there; null takes both back. */
+  async received(shipmentIds: string[], day: string | null, sent: (MeasuredFigures & { damage: string }) | undefined, caller: Caller): Promise<void> {
     const agent = await coLoadingAgentService.bookingAgent(caller);
     const ids = idsOf(shipmentIds);
     const problem = day === null ? null : receivedDayProblem(day, latestDayAnywhere(new Date()));
     if (problem) throw APIError.invalidArgument(problem);
+    const measured = day === null || sent === undefined ? null : checkMeasured(sent);
+    if (measured && "error" in measured) throw APIError.invalidArgument(measured.error);
+    if (measured && ids.length > 1) throw APIError.invalidArgument("Give what was measured for one shipment at a time.");
     await this.rowsFor(ids, agent, caller.companyID);
-    const changed = await queueRepo.setReceived(agent, ids, day, caller.companyID, await this.by(caller));
+    const own = measured ? (await sailingRepo.cargoOfShipments(ids, caller.companyID)).get(ids[0]!) : undefined;
+    const words = measured ? sentences(measured.figures ? measuredWords(measured.figures, own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 }) : "", measured.damage && `Damage: ${measured.damage}`) : "";
+    const changed = await queueRepo.setReceived(agent, ids, day, caller.companyID, await this.by(caller), measured ? { ...measured, words } : undefined);
     if (!changed) throw NOT_LISTED();
-    await this.ofEachService(changed, "agent", agent, "received", (jobs) => ({ text: day === null ? `Not received after all: ${jobs}` : `Received on ${dayWords(day)}: ${jobs}` }), caller);
+    await this.ofEachService(changed, "agent", agent, "received", (jobs) => ({ text: day === null ? `Not received after all: ${jobs}` : sentences(`Received on ${dayWords(day)}: ${jobs}`, words) }), caller);
+    // What was accepted may count no more.
+    for (const { shipmentId } of changed.filter((r) => r.accepted !== null)) await this.recount(shipmentId, caller.companyID);
+  }
+
+  /** The box of a shipment whose accepted figures changed, measured again. Answers whether it is over its limit now. */
+  private async recount(shipmentId: string, companyId: string): Promise<boolean> {
+    const [on] = await sailingRepo.sailingsOf([shipmentId], companyId);
+    if (!on) return false;
+    await coLoadingSailingService.boxTouched(on.sailingId, companyId);
+    return (await sailingRepo.get(on.sailingId, companyId))?.overNotified ?? false;
   }
 
   /** Says why the agent's cargo waits, or - with no reason - that it waits for nothing any more. Our people see it beside the shipment and hear it in the bell. */
@@ -291,7 +334,7 @@ class CoLoadingAgentQueueService {
     const [{ box, unchanged }, cargo] = await Promise.all([this.measured(row, service, ids, agent, companyId), sailingRepo.cargoOfShipments(ids, companyId)]);
     const added = { weightKg: 0, volumeCbm: 0 };
     for (const own of cargo.values()) {
-      const f = boxFigures(own);
+      const f = countedFigures(own);
       added.weightKg += f.weightKg;
       added.volumeCbm += f.volumeCbm;
     }
@@ -322,7 +365,8 @@ class CoLoadingAgentQueueService {
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
     const within = await this.fits(row, service, ids, agent, companyId, true);
     const { notes } = await coLoadingRollService.link(row.id, ids, caller, undefined, undefined, within);
-    await this.told(row, agent, "put", (more) => actWords("put", mine.map((r) => r.jobNumber), "", more), notes, ids, caller);
+    const goods = await this.dangerousAmong(mine, companyId);
+    await this.told(row, agent, "put", (more) => actWords("put", mine.map((r) => r.jobNumber), "", [...goods, ...more]), notes, ids, caller, undefined, goods.length > 0);
   }
 
   /** Takes shipments out of an open box: they wait for a box again. */
@@ -356,7 +400,8 @@ class CoLoadingAgentQueueService {
     await queueRepo.ensureConfirmed(service.id, agent, ids, caller.companyID);
     // The shipments' own people are told in their chats by the move itself.
     const { notes } = await coLoadingRollService.move(row.id, ids, to.row.id, why, { copyFacts: false, leaveMasterJob: false }, caller, false, within);
-    await this.told(row, agent, "moved", (more) => actWords("moved", mine.map((s) => s.jobNumber), nameOf(to.row), [`Reason: ${why}`, ...more]), notes, ids, caller, to.row.id);
+    const goods = await this.dangerousAmong(mine, caller.companyID);
+    await this.told(row, agent, "moved", (more) => actWords("moved", mine.map((s) => s.jobNumber), nameOf(to.row), [`Reason: ${why}`, ...goods, ...more]), notes, ids, caller, to.row.id, goods.length > 0);
   }
 
   /**
@@ -417,9 +462,20 @@ class CoLoadingAgentQueueService {
     return { row, service, ids, mine, agent };
   }
 
+  /** "Dangerous goods: CZ1 (UN 1263 · class 3)", for the bell line of what goes in a box; none when nothing of it is. */
+  private async dangerousAmong(shipments: readonly { id: string; jobNumber: string }[], companyId: string): Promise<string[]> {
+    const cargo = await sailingRepo.cargoOfShipments(shipments.map((s) => s.id), companyId);
+    const goods = shipments.flatMap((s) => {
+      const own = cargo.get(s.id);
+      const adr = own ? adrOf(own.cargoDimensions) : [];
+      return adr.length > 0 ? [`${s.jobNumber} (${adr.join(", ")})`] : own && isDangerous(own) ? [s.jobNumber] : [];
+    });
+    return goods.length > 0 ? [`Dangerous goods: ${goods.join(", ")}`] : [];
+  }
+
   /** The record, and with it our bell. `notes`: what could not be done with it, for our people only. */
-  private told(sailing: CoLoadingSailingRecord, agentCustomerId: string, did: ActKind, words: (notes: string[]) => string, notes: string[], shipmentIds: string[], caller: Caller, toSailingId?: string): Promise<void> {
-    return record.add("agent", { serviceId: sailing.serviceId, agentCustomerId, sailingId: sailing.id, toSailingId, did, shipmentIds, text: words(notes), agentText: words([]) }, caller);
+  private told(sailing: CoLoadingSailingRecord, agentCustomerId: string, did: ActKind, words: (notes: string[]) => string, notes: string[], shipmentIds: string[], caller: Caller, toSailingId?: string, dangerous = false): Promise<void> {
+    return record.add("agent", { serviceId: sailing.serviceId, agentCustomerId, sailingId: sailing.id, toSailingId, did, dangerous, shipmentIds, text: words(notes), agentText: words([]) }, caller);
   }
 
   private agentDid(act: { serviceId: string; agentCustomerId: string; did: ActKind; text: string }, caller: Caller): Promise<void> {
@@ -496,6 +552,28 @@ class CoLoadingAgentQueueService {
     const told = rows.map((r) => ({ serviceId: service.id, shipmentId: r.id, jobNumber: r.jobNumber }));
     await this.ofEachService(told, "ours", agent, "confirmed", (jobs) => ({ text: sentences(`Confirmed to the agent: ${jobs}`, note.trim() && `Our note: ${note.trim()}`), agentText: sentences(`Confirmed to you: ${jobs}`, note) }), actor);
     return { confirmed: ids.length };
+  }
+
+  /**
+   * Accepts what the agent measured (owner's answer, 31 Dec 2026): recorded on the shipment, which counts by it in its box from now
+   * on; its Cargo Details, papers and money stay as declared. By whoever may change the shipment, as our own warehouse's
+   * remeasurement. Answers whether the box is over its limit now.
+   */
+  async acceptMeasured(serviceId: string, shipmentId: string, expected: string, actor: Caller): Promise<{ over: boolean }> {
+    const { handlingAgentId: agent } = await coLoadingServiceService.get(serviceId, actor.companyID);
+    const [id] = idsOf([shipmentId]) as [string];
+    await shipmentService.requireDetailsEditor(id, actor);
+    const own = (await sailingRepo.cargoOfShipments([id], actor.companyID)).get(id);
+    const gone = "This shipment is no longer with the agent, or what it measured was taken back: read the list again.";
+    if (!agent || !own) throw APIError.notFound(gone);
+    const words = (m: MeasuredFigures) => measuredWords(m, boxFigures(own));
+    const outcome = await queueRepo.acceptMeasured(agent, id, expected, actor.companyID, await this.by(actor), words);
+    if (outcome === "gone") throw APIError.notFound(gone);
+    if (outcome === "changed") throw APIError.aborted("The agent gave other figures meanwhile, so nothing was accepted: look at them as they are now.");
+    if (outcome === "same") throw APIError.failedPrecondition("These figures are accepted already.");
+    const said = words(outcome.measured);
+    await this.ofEachService([outcome.told], "ours", agent, "accepted", (jobs) => ({ text: `Accepted what the agent measured, for the box: ${jobs}. ${said}`, agentText: `What you measured is accepted: ${jobs}. ${said}` }), actor);
+    return { over: await this.recount(id, actor.companyID) };
   }
 
   /** Takes confirmed shipments back from the agent, while they are in no box. */
@@ -608,8 +686,8 @@ class CoLoadingAgentQueueService {
     const hearer = await record.hearer(actor);
     const [waiting, acts] = await Promise.all([queueRepo.waitingForUs(actor.companyID, hearer), recordRepo.bellFor(actor.companyID, hearer, daysAgo(ACTS_SHOWN_DAYS))]);
     return {
-      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, proposals: w.proposals, since: w.since.toISOString() })),
-      acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, byName: a.byName, at: a.at.toISOString() })),
+      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, dangerous: w.dangerous, proposals: w.proposals, since: w.since.toISOString() })),
+      acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, dangerous: a.dangerous, byName: a.byName, at: a.at.toISOString() })),
     };
   }
 

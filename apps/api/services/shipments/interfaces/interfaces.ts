@@ -3157,6 +3157,10 @@ export interface AgentBookingInput {
   dangerous: boolean;
   adrUn: string;
   adrClass: string;
+  /** The proper shipping name of dangerous goods; "" for others, and on a booking from before it was asked. */
+  adrProperName?: string;
+  /** "I", "II", "III", or "none" where the goods have none; "" as the name. Both are left out only by a page opened before they were asked: it is told to reload. */
+  adrPackingGroup?: string;
   /** On a routed booking only, and at least one there. */
   charges: AgentCharge[];
 }
@@ -3164,6 +3168,8 @@ export interface AgentBookingInput {
 /** The agent's own booking, as the portal shows it. */
 export interface AgentBooking extends AgentBookingInput {
   id: string;
+  /** Whether the agent said that the cargo is, or is not, dangerous; false on a booking from before it was asked. */
+  dangerousStated: boolean;
   kind: "nominated" | "routed";
   /** Our shipment it names; "" for cargo we do not have yet. */
   jobNumber: string;
@@ -3279,11 +3285,50 @@ export interface AgentQueueShipment {
   hold: { reason: AgentHoldReason; note: string; at: string } | null;
   /** Why it was left behind, or how many of its colli were loaded, in words; "" for neither. */
   loadNote: string;
+  /** What the agent counted and measured, beside the figures above; null while it gave none. */
+  measured: AgentMeasured | null;
+  /** What is damaged, in the agent's words; "" for nothing said. */
+  damage: string;
+  /** What the agent plans by; null once there is nothing to collect or load any more. */
+  plan: AgentCargoPlan | null;
+}
+
+/** Totals of a shipment as measured; null for one that was not. */
+export interface MeasuredFigures {
+  colli: number | null;
+  weightKg: number | null;
+  volumeCbm: number | null;
+}
+export interface AgentMeasured extends MeasuredFigures {
+  /** When they were given: sent back on accepting, so that newer ones are not accepted unseen. */
+  at: string;
+  /** Another figure than the shipment's own. */
+  differs: boolean;
+  /** We accepted these: the shipment counts by them in its box. */
+  accepted: boolean;
+  /** They wait for us to accept them: they differ, or others were accepted before. */
+  toAccept: boolean;
+}
+/** What a handling agent needs to collect and load a shipment. "" and null for what the shipment does not say. */
+export interface AgentCargoPlan {
+  /** The shipper's contact: name, phone, e-mail. */
+  contact: string;
+  pickup: string;
+  /** The day the cargo is ready. */
+  readyOn: string | null;
+  /** Our customer's booking or order number. */
+  orderReference: string;
+  /** "2 × 120 × 80 × 100 cm, 250 kg each", a line of the cargo each. */
+  pieces: string[];
+  notStackable: boolean;
+  outOfGauge: boolean;
 }
 
 /** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
 export interface AgentAskedCargo extends AgentBookingInput {
   id: string;
+  /** As on AgentBooking. */
+  dangerousStated: boolean;
   serviceId: string;
   kind: "nominated" | "routed";
   /** confirmed: only for 30 days, so that the agent finds our job number beside what it asked. */
@@ -3371,8 +3416,8 @@ export interface ServiceAgentQueue {
 
 /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
 export interface AgentWork {
-  waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[];
-  acts: { id: string; serviceId: string; /** Null for what is about cargo in no box. */ sailingId: string | null; service: string; sailing: string; text: string; byName: string; at: string }[];
+  waiting: { serviceId: string; service: string; asked: number; /** How many of those asked for are dangerous goods. */ dangerous: number; proposals: number; since: string }[];
+  acts: { id: string; serviceId: string; /** Null for what is about cargo in no box. */ sailingId: string | null; service: string; sailing: string; text: string; /** It put dangerous goods in a box. */ dangerous: boolean; byName: string; at: string }[];
 }
 
 /** One of the agent's bookings in its list across sailings: what waits for us, and what we answered lately. No money: that is on the sailing's page. */
@@ -3939,8 +3984,10 @@ export interface BoxWaitingBooking {
   volumeCbm: number;
   freightTons: number;
   dangerous: boolean;
-  /** "UN 1263 · class 3"; "" when not dangerous. */
+  /** "UN 1263 Paint · class 3 · PG II"; "" when not dangerous. */
   adr: string;
+  /** As on AgentBooking. */
+  dangerousStated: boolean;
   bookedByName: string;
 }
 
@@ -3973,6 +4020,8 @@ export interface AgentBookingsWaiting {
   sailing: string;
   service: string;
   waiting: number;
+  /** How many of them are dangerous goods. */
+  dangerous: number;
   /** When the longest waiting one was booked. */
   since: string;
 }
@@ -4010,6 +4059,8 @@ export interface BoxUtilizationRow {
   lateReason?: string;
   /** What its cargo has changed by since it was linked, in kg and cbm (Council Outlay 14, C4); null or left out for no change, and for a link from before this was remembered. */
   sinceLinked?: { weightKg: number; volumeCbm: number } | null;
+  /** Only where the handling agent measured the cargo and we accepted it: the row's figures are the measured ones, and these the shipment's own. */
+  declared?: { colli: number; weightKg: number; volumeCbm: number; weightMissing: boolean; volumeMissing: boolean };
   /**
    * Where it stands in the box, marked by hand (Owl Council 2, L1): "booked", "in_hub", "loaded" or
    * "short_shipped". A sailing is set to Departed only once every counted shipment is loaded or

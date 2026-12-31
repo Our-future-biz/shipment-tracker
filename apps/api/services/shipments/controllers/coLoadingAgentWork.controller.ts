@@ -26,6 +26,15 @@ export const coLoadingAgentNote = api(
   async ({ id, shipmentIds, note }: { id: string; shipmentIds: Ids; note: string & MaxLen<1200> }): Promise<void> => service.noteToAgent(id, shipmentIds, note, getAuthData()!),
 );
 
+/**
+ * Accepts what the agent measured of a shipment: recorded on it, and it counts by it in its box; Cargo Details and money stay.
+ * `expected`: when it was measured, as the page showed it. `over`: the box is over its limit now.
+ */
+export const coLoadingAgentMeasuredAccept = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/agent-queue/accept-measured" },
+  async ({ id, shipmentId, expected }: { id: string; shipmentId: string & MaxLen<36>; expected: string & MaxLen<40> }): Promise<{ over: boolean }> => service.acceptMeasured(id, shipmentId, expected, getAuthData()!),
+);
+
 export const coLoadingAgentTakeBack = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/agent-queue/take-back" },
   async ({ id, shipmentIds }: { id: string; shipmentIds: Ids }): Promise<void> => service.takeBack(id, shipmentIds, getAuthData()!),

@@ -34,7 +34,8 @@ class MasterJobCarrierPapersService {
         const own = cargo.get(h.id);
         if (!own) return [];
         const { jobNumber, customer, status, outOfGauge, temperatureControlled } = h;
-        return [{ ...own, id: h.id, jobNumber, customer, status, outOfGauge, temperatureControlled, cancelled: isCancelledStatus(status), odd: null, loadState: behind.has(h.id) ? "short_shipped" : null }];
+        // By what is declared, never what a handling agent measured: papers follow the shipment.
+        return [{ ...own, accepted: null, id: h.id, jobNumber, customer, status, outOfGauge, temperatureControlled, cancelled: isCancelledStatus(status), odd: null, loadState: behind.has(h.id) ? "short_shipped" : null }];
       }),
       { planningPct: 100, inlandWeightKg: null, containers: 1 },
     );
