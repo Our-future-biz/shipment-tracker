@@ -23,7 +23,7 @@ import type { BoxBooked, BoxBookingLine, BoxCostBooking, BoxCostKind } from "../
 import { boxFillOf, boxUtilization, dangerousAboard } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { aboard, goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -963,7 +963,7 @@ class CoLoadingSailingService {
   /**
    * Marks where these shipments stand in the sailing's box (Owl Council 2, L1): Booked, In hub,
    * Loaded or Short-shipped, all or none, by anyone - not while the service is closed. The mark is
-   * what "sailed" and the load list go by; it changes neither the box's fill nor Earnings. Once the
+   * what "sailed" and the load list go by, and a Short-shipped one takes no room in the box and no share of its costs. Once the
    * sailing has left, only managers and admins set one back to Booked or In hub (Test Council
    * S1-06) - judged again on the stage under the sailing's lock, which a stage change takes too: one
    * set to Departed while the mark waited for it holds (Review R1-m11).
@@ -984,6 +984,8 @@ class CoLoadingSailingService {
       if (refusal) throw APIError.permissionDenied(refusal);
     };
     if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    // Short-shipped takes it out of the box, any other mark puts it back: the "told that it is over" mark follows.
+    await this.boxTouched(sailing.id, actor.companyID, [], false);
     if (state !== "short_shipped") await this.tellDangerousAboard(sailing.id, ids, actor);
     return { marked: ids.length };
   }
@@ -1376,6 +1378,8 @@ class CoLoadingSailingService {
       const step = overStep(boxIsOver(box), sailing.overNotified);
       if (step === "clear") await repo.setOverNotified(sailing.id, companyId, false);
       if (step !== "tell") return;
+      // Short-shipped, it is not in the box: nothing changed on it took the box over.
+      if (!box.rows.some((r) => r.shipmentId === shipmentId && aboard(r))) return;
       // Only where its figures of the day of linking are remembered: else "unchanged" is not known.
       const own = linked.find((s) => s.id === shipmentId);
       if (!countsAgain && own?.linkedWeightKg != null && own.linkedVolumeCbm != null && overByHand(box, shipmentId)) return;

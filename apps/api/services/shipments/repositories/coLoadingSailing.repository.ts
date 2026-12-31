@@ -473,7 +473,7 @@ class CoLoadingSailingRepository {
   }
 
   /** Of these shipments, those that were not in the box of the Master Job they are on (leftBehindOf). */
-  async leftBehindAmong(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string }[]> {
+  async leftBehindAmong(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string; masterJobId: string }[]> {
     if (shipmentIds.length === 0) return [];
     const rows = await db
       .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, masterJobId: shipmentTable.masterJobId })
@@ -482,7 +482,7 @@ class CoLoadingSailingRepository {
       .orderBy(asc(shipmentTable.jobNumber));
     const behind = new Set<string>();
     for (const masterJobId of new Set(rows.map((r) => r.masterJobId!))) for (const id of await this.leftBehindOf(masterJobId, companyId)) behind.add(id);
-    return rows.filter((r) => behind.has(r.id)).map(({ id, jobNumber }) => ({ id, jobNumber }));
+    return rows.filter((r) => behind.has(r.id)).map(({ id, jobNumber, masterJobId }) => ({ id, jobNumber, masterJobId: masterJobId! }));
   }
 
   /** The shipment left its Master Job: whether it was in that one's box says nothing any more. In the turn that takes it off. */

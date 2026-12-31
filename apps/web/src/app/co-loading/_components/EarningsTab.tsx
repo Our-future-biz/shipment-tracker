@@ -384,7 +384,7 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
   const unvalued = unvaluedShipments(earnings);
   // What makes the profit less than final, said on its tile (Council Review 7, K7 and K8).
   const remarks = known && boxSet ? profitRemarks(sailingProfitOf(sailingId, earnings)) : [];
-  // Nothing loaded, or only cancelled shipments: the box costs alone are no loss yet (CO31-2020, CO31-2057).
+  // Nothing loaded, or only cancelled or Short-shipped shipments: the box costs alone are no loss yet (CO31-2020, CO31-2057).
   const empty = totals.shipments === 0;
   const profit = known && !empty ? totals.profit : null;
   const margin = known && totals.marginPct !== null ? `margin ${marginWords(totals.marginPct)}` : null;
@@ -526,7 +526,7 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
                   const notes = earningsNotes(row);
                   const rowPerWm = earnedPerWm(row, perWmCurrency);
                   return (
-                    <tr key={row.shipmentId} className={row.counted ? "" : "text-slate-400"}>
+                    <tr key={row.shipmentId} className={row.counted && !row.leftBehind ? "" : "[&>td]:!text-slate-400"}>
                       <td className={`${TD} !pl-4`}>
                         {/* Its Costs tab: where every figure of the row comes from. */}
                         <Link href={`/shipments/${row.shipmentId}?tab=costs`} className={`${REF} ${LINK} font-semibold`}>
@@ -553,14 +553,14 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
                         <Amount amount={row.other} known={row.moneyKnown} />
                       </td>
                       <td className={`${TD} text-right tabular-nums ${boxSet ? "@max-6xl:hidden" : "font-semibold @max-2xl:!pr-4"}`}>
-                        <Amount amount={row.beforeBox} known={row.moneyKnown} negativeRed={row.counted} />
+                        <Amount amount={row.beforeBox} known={row.moneyKnown} negativeRed={row.counted && !row.leftBehind} />
                       </td>
                       {/* Shipments compared as rates (B2): below the box's cost per W/M, it does not pay its place. */}
                       <td className={`${TD} text-right tabular-nums @max-7xl:hidden ${rowPerWm && boxPerWm && rowPerWm.value < boxPerWm.value ? "!text-red-600" : ""}`}>
                         {rowPerWm ? perWmWords(rowPerWm) : EMPTY_CELL}
                       </td>
                       {boxSet && <td className={`${TD} text-right tabular-nums @max-4xl:hidden`}>{row.boxShare ? <Amount amount={row.boxShare} /> : EMPTY_CELL}</td>}
-                      {/* A shipment with no share of the box, or a cancelled one, has no profit: a dash, never its before-box figure. */}
+                      {/* A shipment with no share of the box, a Short-shipped or a cancelled one, has no profit: a dash, never its before-box figure. */}
                       {boxSet && <td className={`${TD} text-right tabular-nums font-semibold @max-2xl:!pr-4`}>{row.profit ? <Amount amount={row.profit} known={row.moneyKnown} negativeRed /> : EMPTY_CELL}</td>}
                       <td className={`${TD} !pr-4 @max-2xl:hidden`}>
                         <Notes notes={notes} />
@@ -613,6 +613,12 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
           <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-3`}>
             {earnings.notCounted} cancelled {earnings.notCounted === 1 ? "shipment is" : "shipments are"} listed in grey and not counted (revenue {amountWords(earnings.notCountedSelling).main}
             {earnings.notCountedCosts.czk !== 0 ? `, own costs ${amountWords(earnings.notCountedCosts).main}` : ""}).
+          </p>
+        )}
+        {earnings.shortShipped && known && (
+          <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-3`}>
+            {earnings.shortShipped.shipments} Short-shipped {earnings.shortShipped.shipments === 1 ? "shipment is" : "shipments are"} listed in grey and not counted (revenue {amountWords(earnings.shortShipped.selling).main}
+            {earnings.shortShipped.costs.czk !== 0 ? `, own costs ${amountWords(earnings.shortShipped.costs).main}` : ""}).
           </p>
         )}
       </SectionCard>

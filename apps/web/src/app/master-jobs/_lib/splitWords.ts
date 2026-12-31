@@ -35,7 +35,7 @@ export function unevenSplit(
       key: `nobody:${a.lineId}`,
       what: `${nameOf(a.lineId)}: ${amount(a)} is on no shipment.`,
       why: noneCanCarry(a.lineId)
-        ? "No shipment here can take it: each is cancelled, taken out of its split or without a weight or volume. Link or tick one that can, and process the split again."
+        ? "No shipment here can take it: each is cancelled, Short-shipped, taken out of its split or without a weight or volume. Link or tick one that can, and process the split again."
         : "Every shipment that would carry it is billed and keeps the part it has. Link another shipment, or credit an invoice, and process the split again.",
     })),
     ...(split.over ?? []).map((a, i) => a.outOfSplit ? ({
@@ -49,3 +49,11 @@ export function unevenSplit(
     })),
   ];
 }
+
+type House = { cancelled?: boolean; leftBehind?: boolean };
+
+/** Whether a shipment may carry a part of the costs: only what sails in the box does (owner's decision, 31 Dec 2026). The server's rule (invoicing lib/masterJobSplit mayCarry). */
+export const mayCarry = (h: House): boolean => !h.cancelled && !h.leftBehind;
+
+/** Why none of these shipments carries a part: "cancelled", "Short-shipped", or "cancelled or Short-shipped" for some of each. */
+export const outWords = (houses: readonly House[]): string => [houses.some((h) => h.cancelled) && "cancelled", houses.some((h) => h.leftBehind && !h.cancelled) && "Short-shipped"].filter(Boolean).join(" or ");

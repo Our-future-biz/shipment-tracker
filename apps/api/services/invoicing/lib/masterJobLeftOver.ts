@@ -1,5 +1,5 @@
 import type { MasterJobLeftOver, MasterJobCostState, MasterJobSplitStanding } from "../interfaces/interfaces";
-import { carriedCost, carriedOff, lineTooHigh, lineTotalCents, shareLine, type CarriedShare, type SplitHouse, type SplitLineInput } from "./masterJobSplit";
+import { carriedCost, carriedOff, lineTooHigh, lineTotalCents, mayCarry, shareLine, type CarriedShare, type SplitHouse, type SplitLineInput } from "./masterJobSplit";
 
 // What of a master job's costs no shipment carries now (Council Outlay 17, M2 and M3), and in one line how far its costs
 // are (M1). Pure.
@@ -112,7 +112,7 @@ export function costStateOf(
     costs: costs.length,
     invoicesMissing: costs.filter((l) => !invoiced(l)).length,
     split,
-    notShared: leftOver.some((l) => (l.why === "nobody" && (counted.length > 0 || !l.estimate)) || l.why === "over" || l.why === "deleted"),
+    notShared: leftOver.some((l) => (l.why === "nobody" && (counted.some(mayCarry) || !l.estimate)) || l.why === "over" || l.why === "deleted"),
     shipments: counted.length,
     billed: counted.filter((h) => billed.has(h.shipmentId)).length,
   };

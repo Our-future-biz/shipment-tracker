@@ -16,7 +16,7 @@ import { splitWeightWords } from "@/lib/splitWeight";
 import { eurTotal, type EurTotal } from "../_lib/eurTotal";
 import { mawbGap, mawbGapText } from "../_lib/mawbWeight";
 import { masterJobModeOf } from "../_lib/masterJobWords";
-import { splitStatus, unevenSplit } from "../_lib/splitWords";
+import { mayCarry, outWords, splitStatus, unevenSplit } from "../_lib/splitWords";
 import { hasSaved, lineTotal, noteOwnSave, sendOverLost, wasOf, withOwnSaves, type OwnSaves } from "../_lib/costLine";
 import { containerChoices, housesInContainer } from "../_lib/lineContainer";
 import { CopyEstimates } from "./CopyEstimates";
@@ -396,24 +396,24 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
       {stillCarried
         .map((s) => `${goneName(s.jobNumber)} still carries ${byCurrency(s.shares.map((c) => ({ total: Number(c.amount), currency: c.currency }))).map(([currency, total]) => `${money(total)} ${currency}`).join(" + ")}`)
         .join("; ")}
-      : billed and no longer on this Master Job.{houses.some((h) => !h.cancelled) ? " The others share the rest." : ""} Credit {stillCarried.length === 1 ? "its invoice" : "their invoices"} and process the
+      : billed and no longer on this Master Job.{houses.some(mayCarry) ? " The others share the rest." : ""} Credit {stillCarried.length === 1 ? "its invoice" : "their invoices"} and process the
       split again to share the whole cost out.
     </span>
   );
   // For checking the total: the same amounts in EUR at today's ČNB rates, without the ROE %. The split itself stays in the currencies as received.
   const allInEur = eurTotal(allIn, rates);
-  // A cancelled shipment is listed and marked, but gets no part and isn't counted.
-  const counted = houses.filter((h) => !h.cancelled);
+  // A cancelled or Short-shipped shipment is listed and marked, but gets no part and isn't counted.
+  const counted = houses.filter(mayCarry);
   // Of a cost of one container, the shipments in it, each with what of it is there.
   const countedOf = (l: Line) => housesInContainer(l.containerNumber, counted);
-  const allCancelled = houses.length > 0 && counted.length === 0;
+  const noneCarries = houses.length > 0 && counted.length === 0;
   const housesInLine = (l: Line) => countedOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // The shipments that would carry a part of the line: by W/M, only those with a W/M.
   const carriersOf = (l: Line) => countedOf(l).filter((h) => l.splitMethod !== "wm" || h.freightTon > 0);
   const carriersInLine = (l: Line) => carriersOf(l).filter((h) => !l.excludedShipmentIds.includes(h.shipmentId));
   // Only a shipment still in a W/M line's split is missing a share by having no W/M.
   const noWm = counted.filter((h) => !(h.freightTon > 0) && splitLines.some((l) => l.splitMethod === "wm" && !l.excludedShipmentIds.includes(h.shipmentId) && countedOf(l).some((c) => c.shipmentId === h.shipmentId)));
-  // A cost of a container no shipment is in, a cancelled one neither: the server does not process the split while a shipment still has a part of it.
+  // A cost of a container no shipment is in, a cancelled or Short-shipped one neither: the server does not process the split while a shipment still has a part of it.
   const lostContainers = splitLines.filter((l) => l.containerNumber && houses.length > 0 && housesInContainer(l.containerNumber, houses).length === 0 && (amountFilledIn(l.estAmount) || amountFilledIn(l.realAmount)));
   // Any other cost of a container nobody who counts is in: nobody can carry it.
   const emptyContainers = splitLines.filter((l) => l.containerNumber && counted.length > 0 && countedOf(l).length === 0 && !lostContainers.includes(l));
@@ -437,8 +437,8 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
     </div>
   ));
   const billedHere = new Set(split.billed ?? []);
-  // A shipment cancelled after it was billed carries the part it was billed with all the same.
-  const cancelledCarrying = houses.filter((h) => h.cancelled && billedHere.has(h.shipmentId) && shares.some((s) => s.shipmentId === h.shipmentId && (s.real ?? s.est) != null)).map((h) => h.jobNumber);
+  // A shipment cancelled or Short-shipped after it was billed carries the part it was billed with all the same.
+  const billedCarrying = houses.filter((h) => !mayCarry(h) && billedHere.has(h.shipmentId) && shares.some((s) => s.shipmentId === h.shipmentId && (s.real ?? s.est) != null)).map((h) => h.jobNumber);
   // Who gets no part of a line as the cost is on it already: said, or the parts would not seem to add up.
   const elsewhere = split.elsewhere ?? [];
   const elsewhereNames = houses.filter((h) => elsewhere.some((e) => e.shipmentId === h.shipmentId)).map((h) => h.jobNumber);
@@ -861,13 +861,13 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                 </span>
               </div>
             )}
-            {allCancelled && splitLines.length > 0 && (
+            {noneCarries && splitLines.length > 0 && (
               <div className={`${WARNING_BANNER} mx-4 mt-3`}>
                 <WarningOutlined className={WARNING_ICON} />
                 <span className={WARNING_TEXT}>
-                  <strong>Every shipment on this Master Job is cancelled</strong>, so none gets a part of its costs
-                  {cancelledCarrying.length > 0 &&
-                    `: only ${cancelledCarrying.join(", ")}, billed before, ${cancelledCarrying.length === 1 ? "keeps the part it has" : "keep the parts they have"}`}
+                  <strong>Every shipment on this Master Job is {outWords(houses)}</strong>, so none gets a part of its costs
+                  {billedCarrying.length > 0 &&
+                    `: only ${billedCarrying.join(", ")}, billed before, ${billedCarrying.length === 1 ? "keeps the part it has" : "keep the parts they have"}`}
                   .
                 </span>
               </div>
@@ -903,7 +903,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
             {uneven}
             <p className={`m-0 px-4 pt-3 pb-2 ${HINT}`}>
               {splitLines.length > 0
-                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with, and a cancelled one gets none."
+                ? "Untick a shipment to take it out of a line's split: the ticked shipments share the whole line. A billed shipment keeps the part it was billed with, and a cancelled or Short-shipped one gets none."
                 : "No cost is in the split: tick In split on a buying cost to share it out."}
             </p>
             {/* What the airline charges by beside what the customers do: the gap an air consolidation lives on (E4). */}
@@ -933,6 +933,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                           {h.jobNumber}
                         </Link>
                         {h.cancelled && <Pill tone="slate" className="ml-2">Cancelled</Pill>}
+                        {h.leftBehind && !h.cancelled && <Pill tone="slate" className="ml-2">Short-shipped</Pill>}
                         {billedHere.has(h.shipmentId) && <span className="block text-[11px] text-slate-500">Billed: keeps its part</span>}
                       </td>
                       <td className={`${CELL} text-right tabular-nums`}>
@@ -949,7 +950,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                         const real = s?.real != null ? `${money(Number(s.real))} ${s.realCurrency ?? l.realCurrency}` : null;
                         const est = s?.est != null ? `${money(Number(s.est))} ${s.estCurrency ?? l.estCurrency}` : null;
                         const inContainer = housesInContainer(l.containerNumber, [h]).length > 0;
-                        const inSplit = !h.cancelled && inContainer && !l.excludedShipmentIds.includes(h.shipmentId);
+                        const inSplit = mayCarry(h) && inContainer && !l.excludedShipmentIds.includes(h.shipmentId);
                         const from = elsewhere.find((e) => e.lineId === l.id && e.shipmentId === h.shipmentId)?.by;
                         // The last shipment that carries it stays in: the line's cost has to land somewhere.
                         const carriers = carriersInLine(l);
@@ -957,10 +958,10 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                         return (
                           <td key={l.id} className={`${CELL} text-right tabular-nums`}>
                             <div className="flex items-start justify-end gap-3">
-                              <Tooltip title={h.cancelled ? (billedHere.has(h.shipmentId) ? "Cancelled: it only keeps the part it was billed with" : "Cancelled: it gets no part of the costs") : !inContainer ? `Not in ${l.containerNumber}` : last ? "At least one shipment stays in the split" : undefined}>
+                              <Tooltip title={!mayCarry(h) ? `${h.cancelled ? "Cancelled" : "Short-shipped, not in this box"}: ${billedHere.has(h.shipmentId) ? "it only keeps the part it was billed with" : "it gets no part of the costs"}` : !inContainer ? `Not in ${l.containerNumber}` : last ? "At least one shipment stays in the split" : undefined}>
                                 <Checkbox
                                   checked={inSplit}
-                                  disabled={busy || last || h.cancelled || !inContainer}
+                                  disabled={busy || last || !mayCarry(h) || !inContainer}
                                   onChange={(e) => {
                                     focusBack.current = e.nativeEvent.target as HTMLElement;
                                     saveInSplit(l, h.shipmentId, e.target.checked);

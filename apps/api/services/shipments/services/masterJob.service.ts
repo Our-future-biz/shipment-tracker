@@ -3,7 +3,7 @@ import log from "encore.dev/log";
 import { customers, invoicing, warehouse } from "~encore/clients";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
-import { resplitNeeded, resplitNotice } from "../lib/masterJobResplit";
+import { resplitNeeded, resplitNotice, type SplitMoved } from "../lib/masterJobResplit";
 import { isUuid } from "../../../lib/uuid";
 import { isDeadlock } from "../../../lib/db/errors";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
@@ -1431,18 +1431,26 @@ class MasterJobService {
    * process the split again (Test Council S1-Q4 (b)). The split is a person's decision: nothing is
    * re-split here. Best effort: the house is off the master job either way.
    */
-  private async askToResplit(masterJobId: string, companyId: string, house: { id: string; jobNumber: string }, userId?: string): Promise<void> {
+  private async askToResplit(masterJobId: string, companyId: string, house: { id: string; jobNumber: string }, userId?: string, what: SplitMoved = "left"): Promise<void> {
     try {
       const { split } = await invoicing.invoicingMasterJobCosts({ masterJobId });
       if (!resplitNeeded(split)) return;
       const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
       if (!masterJob) return;
       const author = await this.authorOf(companyId, userId);
-      const notice = resplitNotice(house, masterJob, await companyUsers(), author, split);
+      const notice = resplitNotice(house, masterJob, await companyUsers(), author, split, what);
       await shipmentCommentRepository.createForCompany(companyId, { shipmentId: house.id, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
     } catch (err) {
-      log.warn(err, "master job: the people were not asked to process the split again after a shipment left", { masterJobId, shipmentId: house.id });
+      log.warn(err, "master job: the people were not asked to process the split again", { masterJobId, shipmentId: house.id });
     }
+  }
+
+  /**
+   * Shipments still on this master job that are in its box no more (Short-shipped), or are again: only what sailed carries
+   * its costs, so its people are asked to process the split again, as when one leaves. Best effort: the mark stands.
+   */
+  async splitFollowsBox(masterJobId: string, companyId: string, houses: readonly { id: string; jobNumber: string }[], what: "left_behind" | "back_in_box", userId: string): Promise<void> {
+    for (const house of houses) await this.askToResplit(masterJobId, companyId, house, userId, what);
   }
 
   /** The company's live master jobs among `ids`; ids that are no ids, deleted or unknown ones are left out. */
@@ -1468,12 +1476,13 @@ class MasterJobService {
     const masterJob = await this.require(id, companyId);
     const rows = await shipmentRepository.findByMasterJobId(id, companyId);
     const ids = rows.map((r) => r.id);
-    const [dims, containers, items] = await Promise.all([
+    const [dims, containers, items, behind] = await Promise.all([
       cargoDimensionRepository.listByShipmentIds(ids, companyId),
       containerRepository.listByShipmentIds(ids, companyId),
       cargoItemRepository.listByShipmentIds(ids, companyId),
+      coLoadingSailingRepository.leftBehindOf(id, companyId),
     ]);
-    return splitHousesFrom(masterJob, rows, { dims, containers, items });
+    return splitHousesFrom(masterJob, rows, { dims, containers, items }, behind);
   }
 
   /** Many master jobs of the company at once, with their days and shipments, for what their costs come to; a deleted or unknown one is left out. */
@@ -1481,17 +1490,18 @@ class MasterJobService {
     const wanted = [...new Set(ids.filter(isUuid).map((v) => v.toLowerCase()))];
     const { masterJobs, houses } = await masterJobRepository.forCosts(wanted, companyId);
     const houseIds = houses.map((h) => h.id);
-    const [dims, containers, items] = await Promise.all([
+    const [dims, containers, items, behindOf] = await Promise.all([
       cargoDimensionRepository.listByShipmentIds(houseIds, companyId),
       containerRepository.listByShipmentIds(houseIds, companyId),
       cargoItemRepository.listByShipmentIds(houseIds, companyId),
+      coLoadingSailingRepository.leftBehindOfEach(masterJobs.map((m) => m.id), companyId),
     ]);
     const housesOf = groupedBy(houses, (h) => h.masterJobId!);
     const cargo = { dims: groupedBy(dims, (d) => d.shipmentId), containers: groupedBy(containers, (c) => c.shipmentId), items: groupedBy(items, (i) => i.shipmentId) };
     return masterJobs.map(({ freightMode, tradeDirection, ...masterJob }) => {
       const rows = housesOf.get(masterJob.id) ?? [];
       const of = <T>(lines: Map<string, T[]>) => rows.flatMap((r) => lines.get(r.id) ?? []);
-      const split = splitHousesFrom({ freightMode }, rows, { dims: of(cargo.dims), containers: of(cargo.containers), items: of(cargo.items) });
+      const split = splitHousesFrom({ freightMode }, rows, { dims: of(cargo.dims), containers: of(cargo.containers), items: of(cargo.items) }, behindOf.get(masterJob.id));
       return { ...masterJob, tradeDirection: tradeDirection.trim() || housesDirection(rows), houses: split.houses.map(({ houseBolNumber: _bl, ...house }) => house) };
     });
   }

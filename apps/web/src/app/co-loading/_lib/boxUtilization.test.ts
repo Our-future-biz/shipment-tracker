@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANCELLED_STATUS } from "@/lib/enums";
-import { boxCargoOf, breakEvenMark, moveFillWords, putFillWords, linkedCargo, removedCountWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, inlandWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, planningWords, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
+import { boxCargoOf, breakEvenMark, moveFillWords, putFillWords, linkedCargo, removedCountWords, fillAfterWords, movedCargo, fillOfBox, fillWords, fullWords, inlandWords, meterBar, meterScale, meterTone, meterWords, missingNote, noVolumeWords, containersWords, cutoffWarning, leftOutWords, notThisServiceWords, oddInBox, oddWarning, overfillWarning, plannerLimitNote, planningWords, removedReasonWords, roomUnknownWords, rowNotes, shareWords, sinceLinkedWords, specialCargoOf, usedOfLimit, waitingForBox, type BoxMeter, type BoxRow, type BoxUtilization } from "./boxUtilization";
 
 const HC = { containerType: "40' HC", insideCbm: 76.4, planningCbm: 64.9, standardKg: 26200, heavyTestedKg: 28400, maxKg: 28400, inlandKg: null as number | null, planningPct: 85, containers: 1 };
 const OT = { containerType: "40' OT", insideCbm: 67.3, planningCbm: 57.2, standardKg: 26600, heavyTestedKg: null, maxKg: 28550, inlandKg: null, planningPct: 85, containers: 1 };
@@ -38,6 +38,7 @@ const box = (more: Partial<BoxUtilization> = {}): BoxUtilization => ({
   totals: { shipments: 14, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 },
   missing: { weight: 0, volume: 0 },
   notCounted: 0,
+  shortShipped: 0,
   rows: [],
   ...more,
 });
@@ -443,5 +444,21 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
     expect(sinceLinkedWords({ weightKg: 0, volumeCbm: -1.25 })).toBe("−1.25 cbm since linked");
     expect(sinceLinkedWords(null)).toBe("");
     expect(sinceLinkedWords(undefined)).toBe("");
+  });
+});
+
+describe("a Short-shipped shipment on the box's screens (owner's decision, 31 Dec 2026)", () => {
+  it("is marked not counted, with no word of a figure it lacks", () => {
+    expect(rowNotes(row({ loadState: "short_shipped", weightMissing: true })).map((n) => n.text)).toEqual(["Short-shipped: not counted"]);
+    expect(rowNotes(row({ counted: false, loadState: "short_shipped" })).map((n) => n.text)).toEqual(["Cancelled: not counted"]);
+  });
+
+  it("is said beside the cancelled ones the totals leave out", () => {
+    expect(leftOutWords({ notCounted: 0, shortShipped: 0 })).toBe("");
+    expect(leftOutWords({ notCounted: 1, shortShipped: 2 })).toBe("1 cancelled, 2 Short-shipped, not counted");
+  });
+
+  it("still brings its cargo to the sailing it is moved to", () => {
+    expect(movedCargo([row({ loadState: "short_shipped" })])).toEqual({ shipments: 1, weightKg: 1000, volumeCbm: 2 });
   });
 });

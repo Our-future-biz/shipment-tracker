@@ -49,8 +49,9 @@ describe("a shipment's mark in its box", () => {
     // Dangerous when it was linked, or a link that remembers nothing: no "since linked".
     expect(byJob.get("C")).toEqual(["loaded", false]);
     expect(byJob.get("D")).toEqual(["booked", false]);
-    // A short-shipped one still counts in the box until it is moved or taken off.
-    expect(box.totals.shipments).toBe(4);
+    // A short-shipped one is not in the box: listed and counted apart (owner's decision, 31 Dec 2026).
+    expect(box.totals.shipments).toBe(3);
+    expect(box).toMatchObject({ shortShipped: 1, notCounted: 0 });
   });
 });
 

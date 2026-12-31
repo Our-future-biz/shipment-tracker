@@ -9,7 +9,7 @@
 // the limit is a state to show, never an error.
 
 import { sinceLinked } from "./coLoadingCargoChange";
-import { loadStateOf } from "./coLoadingLoadState";
+import { aboard, loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
 import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking } from "../interfaces/interfaces";
 import { cargoNum } from "../../../lib/cargoVolume";
@@ -128,8 +128,8 @@ export interface BoxPlanning {
   asItLeft?: boolean;
 }
 
-/** Whether a row is dangerous cargo in the box or meant for it: counted, and not Short-shipped (owner's decision, 29 Dec 2026). */
-export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState">): boolean => r.counted && r.dangerous && r.loadState !== "short_shipped";
+/** Whether a row is dangerous cargo in the box or meant for it (owner's decision, 29 Dec 2026). */
+export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState">): boolean => r.dangerous && aboard(r);
 
 /**
  * The fill of a box. `capacity` is null for a container type the capacity table does not have. An
@@ -182,7 +182,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
   });
 
   const counted = rows.filter((r) => r.counted);
-  const sum = (pick: (r: BoxUtilizationRow) => number) => counted.reduce((total, r) => total + pick(r), 0);
+  const inBox = rows.filter(aboard);
+  const sum = (pick: (r: BoxUtilizationRow) => number) => inBox.reduce((total, r) => total + pick(r), 0);
   const weightKg = round(sum((r) => r.weightKg), 1);
   const volumeCbm = round(sum((r) => r.volumeCbm), 3);
 
@@ -196,7 +197,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
 
   // Biggest share of the box first: the candidates to leave behind when it is over.
   const share = (r: BoxUtilizationRow) => Math.max(r.weightSharePct ?? 0, r.volumeSharePct ?? 0, 0);
-  rows.sort((a, b) => Number(b.counted) - Number(a.counted) || share(b) - share(a) || b.volumeCbm - a.volumeCbm || a.jobNumber.localeCompare(b.jobNumber));
+  rows.sort((a, b) => Number(b.counted) - Number(a.counted) || Number(aboard(b)) - Number(aboard(a)) || share(b) - share(a) || b.volumeCbm - a.volumeCbm || a.jobNumber.localeCompare(b.jobNumber));
 
   return {
     containerType,
@@ -205,19 +206,20 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     weight,
     fullPct,
     // With nothing loaded neither limit is the nearer one.
-    limitedBy: counted.length + waiting.length > 0 && fullPct !== null && fullPct > 0 ? fuller : null,
+    limitedBy: inBox.length + waiting.length > 0 && fullPct !== null && fullPct > 0 ? fuller : null,
     totals: {
-      shipments: counted.length,
+      shipments: inBox.length,
       colli: sum((r) => r.colli),
       weightKg,
       volumeCbm,
       freightTons: round(sum((r) => r.freightTons), 3),
     },
     missing: {
-      weight: counted.filter((r) => r.weightMissing).length,
-      volume: counted.filter((r) => r.volumeMissing).length,
+      weight: inBox.filter((r) => r.weightMissing).length,
+      volume: inBox.filter((r) => r.volumeMissing).length,
     },
     notCounted: rows.length - counted.length,
+    shortShipped: counted.length - inBox.length,
     rows,
     ...(waiting.length > 0 ? { waiting: [...waiting] } : {}),
   };
@@ -231,7 +233,7 @@ export function boxFillOf(box: BoxUtilization): BoxFill {
     weight: short(box.weight),
     fullPct: box.fullPct,
     shipments: box.totals.shipments,
-    missing: box.rows.filter((r) => r.counted && (r.weightMissing || r.volumeMissing)).length,
+    missing: box.rows.filter((r) => aboard(r) && (r.weightMissing || r.volumeMissing)).length,
     ...(box.waiting ? { waiting: box.waiting.length } : {}),
   };
 }

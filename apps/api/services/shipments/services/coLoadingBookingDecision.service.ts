@@ -107,7 +107,7 @@ class CoLoadingBookingDecisionService {
     };
 
     let shipment: { id: string; jobNumber: string };
-    let behind: { id: string; jobNumber: string }[] = [];
+    let behind: { id: string; jobNumber: string; masterJobId: string }[] = [];
     if (booking.shipmentId) {
       const [named] = await sailings.shipmentsToLink([booking.shipmentId], companyId);
       if (!named) throw APIError.failedPrecondition(SHIPMENT_DELETED);

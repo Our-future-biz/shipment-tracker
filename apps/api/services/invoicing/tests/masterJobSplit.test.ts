@@ -65,6 +65,16 @@ describe("master job cost split", () => {
     expect(byWm).toEqual([{ shipmentId: "a", est: null, real: "1080.00" }]);
   });
 
+  it("gives a Short-shipped shipment no part either: only what sailed shares the costs (owner's decision, 31 Dec 2026)", () => {
+    const behind = [houses[0]!, { ...houses[1]!, leftBehind: true }, houses[2]!];
+    for (const [splitMethod, parts] of [["shipment", [["a", "540.00"], ["c", "540.00"]]], ["wm", [["a", "1080.00"]]]] as const)
+      expect(splitLine({ splitMethod, estQty: null, estAmount: null, realQty: null, realAmount: "1080.00" }, behind).map((s) => [s.shipmentId, s.real])).toEqual(parts);
+    // Billed before, it keeps what it was billed with; the others share the rest.
+    const line = { splitMethod: "shipment" as const, estQty: null, estAmount: null, realQty: null, realAmount: "1000.00", estCurrency: "EUR", realCurrency: "EUR" };
+    const carried = [{ lineId: "l", shipmentId: "b", est: null, estCurrency: "EUR", real: "333.33", realCurrency: "EUR" }];
+    expect(shareLine(line, behind, { carried, billed: new Set(["b"]) }).shares.map((s) => [s.shipmentId, s.real])).toEqual([["a", "333.34"], ["c", "333.33"]]);
+  });
+
   it("takes what a billed, then cancelled shipment carries off the line first", () => {
     const line = { splitMethod: "shipment" as const, estQty: null, estAmount: null, realQty: null, realAmount: "1000.00", estCurrency: "EUR", realCurrency: "EUR" };
     const carried = [{ lineId: "l", shipmentId: "b", est: null, estCurrency: "EUR", real: "333.33", realCurrency: "EUR" }];

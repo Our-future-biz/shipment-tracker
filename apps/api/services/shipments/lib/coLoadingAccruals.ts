@@ -22,6 +22,7 @@ import type { BoxCostBooking, BoxCostKind, EarningsAmount, InvoicesInTick, Money
 import { businessDay } from "../../../lib/businessDate";
 import { byCurrency } from "./coLoadingBooked";
 import { BOX_COST_KINDS } from "./coLoadingBoxCosts";
+import { onSailing } from "./coLoadingEarnings";
 import { boxNeverSailed } from "./coLoadingMonths";
 import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
 
@@ -413,7 +414,7 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   let group: AccrualGroup;
   // Nothing on it and never set to Departed (Test Council S2-07): a box that most likely never sailed - its vessel
   // cancelled, every shipment rolled - and kept its box costs. Listed apart, nothing accrued.
-  if (boxNeverSailed(s.stage, e.totals.shipments)) group = "not_sailed";
+  if (boxNeverSailed(s.stage, onSailing(e))) group = "not_sailed";
   else if (!read) group = "not_read";
   else if (!e.boxCosts.set && costs.every((c) => c.source === "none")) group = "no_costs";
   else if (toAccrue || short || waiting) group = costs.some((c) => c.state === "invoiced" || c.state === "part" || expected(c)) ? "part_booked" : "nothing_booked";

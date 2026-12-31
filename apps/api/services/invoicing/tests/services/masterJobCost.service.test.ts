@@ -485,9 +485,11 @@ describe("choosing the shipments in a line's split", () => {
     expect(costs.update).toHaveBeenCalledWith(LINE, COMPANY, MASTER, { excludedShipmentIds: ["s1"] }, ON_NO_INVOICE, expect.any(Function));
   });
 
-  it("doesn't count a cancelled shipment as the one that stays in (decision 7)", async () => {
-    houses.mockResolvedValue({ houses: [HOUSES[0]!, { ...HOUSES[1]!, cancelled: true }] });
-    await expect(masterJobCostService.update(COMPANY, MASTER, LINE, { excludedShipmentIds: ["s1"] })).rejects.toMatchObject({ code: "failed_precondition" });
+  it("doesn't count a cancelled (decision 7) or a Short-shipped shipment as the one that stays in", async () => {
+    for (const out of [{ cancelled: true }, { leftBehind: true }]) {
+      houses.mockResolvedValue({ houses: [HOUSES[0]!, { ...HOUSES[1]!, ...out }] });
+      await expect(masterJobCostService.update(COMPANY, MASTER, LINE, { excludedShipmentIds: ["s1"] })).rejects.toMatchObject({ code: "failed_precondition" });
+    }
   });
 
   // The shipment left out before may be the only one in the container the line is of now.

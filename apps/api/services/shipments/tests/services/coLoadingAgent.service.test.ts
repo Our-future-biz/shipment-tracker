@@ -13,7 +13,7 @@ vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceServ
 vi.mock("../../services/coLoadingSailing.service", () => ({
   toItem: (r: object) => ({ ...r }),
   masterJobArrivalsOf: async () => new Map(),
-  fillOf: () => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, rows: [] }),
+  fillOf: () => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, shortShipped: 0, rows: [] }),
 }));
 
 import { coLoadingAgentService as service } from "../../services/coLoadingAgent.service";

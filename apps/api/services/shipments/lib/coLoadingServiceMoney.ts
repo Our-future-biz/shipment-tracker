@@ -7,7 +7,7 @@
 import type { EarningsRow, SailingEarnings, ServiceMoney, ServiceTrend, TrendSailing } from "../interfaces/interfaces";
 import { checkBoxCosts, type BoxCostLineInput } from "./coLoadingBoxCosts";
 import type { BoxCostKind } from "../interfaces/interfaces";
-import { sailingProfit } from "./coLoadingEarnings";
+import { onSailing, sailingProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
 import { boxNeverSailed, leftDay } from "./coLoadingMonths";
 
@@ -57,12 +57,12 @@ export function cleanServiceMoney(input: ServiceMoneyInput): { money: ServiceMon
 
 /**
  * What a row earns per W/M before the box, in EUR; null where that cannot be said: it is not
- * counted, its money or its EUR value is not known, an amount of it is left out (a currency with no
+ * counted or was not in the box (Short-shipped), its money or its EUR value is not known, an amount of it is left out (a currency with no
  * rate), it is not priced yet (no selling lines), or it has no W/M. Such a row would read as earning
  * too little, and take a mark it may not deserve.
  */
-export function earnedPerWmEur(row: Pick<EarningsRow, "counted" | "moneyKnown" | "freightTons" | "beforeBox" | "missingCurrencies" | "noSelling">): number | null {
-  if (!row.counted || !row.moneyKnown || row.noSelling || row.missingCurrencies.length > 0 || !(row.freightTons > 0) || row.beforeBox.eur === null) return null;
+export function earnedPerWmEur(row: Pick<EarningsRow, "counted" | "leftBehind" | "moneyKnown" | "freightTons" | "beforeBox" | "missingCurrencies" | "noSelling">): number | null {
+  if (!row.counted || row.leftBehind || !row.moneyKnown || row.noSelling || row.missingCurrencies.length > 0 || !(row.freightTons > 0) || row.beforeBox.eur === null) return null;
   return Math.round((row.beforeBox.eur / row.freightTons) * 100) / 100;
 }
 
@@ -135,7 +135,7 @@ export function serviceTrend(sailings: readonly TrendInput[], today: string, lef
   // A box that most likely never sailed (its date passed, nothing counted in it, never set to Departed) is no loss of
   // the service: it is left out and counted, as the month view leaves it out (Test Council S2-07) - before the last
   // eight are picked, so eight show when eight sailed (Review money minor 6).
-  const { chosen, notSailed } = trendSailings(sailings, today, (s) => s.earnings.totals.shipments);
+  const { chosen, notSailed } = trendSailings(sailings, today, (s) => onSailing(s.earnings));
   const rows: TrendSailing[] = chosen.map((s) => {
     const e = s.earnings;
     const shown = sailingProfit(s.sailingId, e);

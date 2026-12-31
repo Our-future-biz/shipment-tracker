@@ -128,16 +128,25 @@ export function meterScale(kind: MeterKind, capacity: NonNullable<BoxUtilization
 export const noVolumeWords = (containerType: string) =>
   /FR$/.test(containerType) ? "A flat rack has no walls: its volume is not measured." : `No inside sizes are known for a ${containerType} yet: its volume is not measured.`;
 
+/** Whether a row's cargo is in the box or meant to be: counted, and not Short-shipped. Only these fill the box and share its costs (owner's decision, 31 Dec 2026). */
+export const isAboard = (r: Pick<BoxRow, "counted" | "loadState">): boolean => r.counted && r.loadState !== "short_shipped";
+
+/** The linked shipments a box's totals leave out: "1 cancelled, 2 Short-shipped, not counted"; "" for none. */
+export function leftOutWords(box: Pick<BoxUtilization, "notCounted" | "shortShipped">): string {
+  const parts = [box.notCounted > 0 && `${box.notCounted} cancelled`, box.shortShipped > 0 && `${box.shortShipped} Short-shipped`].filter(Boolean);
+  return parts.length > 0 ? `${parts.join(", ")}, not counted` : "";
+}
+
 /**
  * The warning over the meters when figures are missing: a total with gaps is too low, and says so.
- * null when every counted shipment has both figures.
+ * null when every shipment in the box has both figures.
  */
 export function missingNote(box: BoxUtilization): string | null {
   const { weight, volume } = box.missing;
   const total = box.totals.shipments;
   if (weight === 0 && volume === 0) return null;
   // A figure only some of a shipment's cargo lines have is there in part: "no full weight".
-  const partial = { weight: box.rows.some((r) => r.counted && r.weightMissing && r.weightKg > 0), volume: box.rows.some((r) => r.counted && r.volumeMissing && r.volumeCbm > 0) };
+  const partial = { weight: box.rows.some((r) => isAboard(r) && r.weightMissing && r.weightKg > 0), volume: box.rows.some((r) => isAboard(r) && r.volumeMissing && r.volumeCbm > 0) };
   const no = (what: "weight" | "volume") => `no ${partial[what] ? "full " : ""}${what}`;
   const of = (count: number, what: "weight" | "volume") => `${count} of ${total} ${total === 1 ? "shipment" : "shipments"} ${count === 1 ? "has" : "have"} ${no(what)}`;
   if (weight > 0 && volume > 0) return `${of(weight, "weight")} and ${volume} ${volume === 1 ? "has" : "have"} ${no("volume")}: the box is fuller than shown.`;
@@ -172,12 +181,15 @@ export function shareWords(row: BoxRow): string | null {
 }
 
 /** What is worth saying about a shipment's row, each as a short label with its tone. */
-export function rowNotes(row: Pick<BoxRow, "counted" | "weightMissing" | "volumeMissing" | "notStackable" | "dangerous" | "outOfGauge" | "temperatureControlled"> & Partial<Pick<BoxRow, "implausible" | "odd">>): { text: string; tone: "amber" | "red" | "slate" }[] {
+export function rowNotes(row: Pick<BoxRow, "counted" | "weightMissing" | "volumeMissing" | "notStackable" | "dangerous" | "outOfGauge" | "temperatureControlled"> & Partial<Pick<BoxRow, "implausible" | "odd" | "loadState">>): { text: string; tone: "amber" | "red" | "slate" }[] {
   const notes: { text: string; tone: "amber" | "red" | "slate" }[] = [];
   if (!row.counted) notes.push({ text: "Cancelled: not counted", tone: "slate" });
-  if (row.counted && row.weightMissing && row.volumeMissing) notes.push({ text: "Weight and volume missing", tone: "amber" });
-  else if (row.counted && row.weightMissing) notes.push({ text: "Weight missing", tone: "amber" });
-  else if (row.counted && row.volumeMissing) notes.push({ text: "Volume missing", tone: "amber" });
+  // Left behind: not in the totals, so a figure it lacks is missing from nothing.
+  const inBox = isAboard(row);
+  if (row.counted && !inBox) notes.push({ text: "Short-shipped: not counted", tone: "slate" });
+  if (inBox && row.weightMissing && row.volumeMissing) notes.push({ text: "Weight and volume missing", tone: "amber" });
+  else if (inBox && row.weightMissing) notes.push({ text: "Weight missing", tone: "amber" });
+  else if (inBox && row.volumeMissing) notes.push({ text: "Volume missing", tone: "amber" });
   if (row.implausible) notes.push({ text: "Check the figures", tone: "red" });
   if (row.odd) notes.push({ text: `${row.odd}: not what this box is for`, tone: "amber" });
   if (row.notStackable) notes.push({ text: "Not stackable", tone: "slate" });
@@ -201,9 +213,6 @@ export interface SpecialCargo {
   /** A dangerous shipment whose lines name no UN number or class. */
   unnamed: number;
 }
-
-/** Whether a row's cargo is in the box or meant to be: counted, and not Short-shipped (owner's decision, 29 Dec 2026). */
-export const isAboard = (r: Pick<BoxRow, "counted" | "loadState">): boolean => r.counted && r.loadState !== "short_shipped";
 
 /** A box's dangerous and special cargo, from the rows aboard; null when it holds none of it. */
 export function specialCargoOf(box: BoxUtilization): SpecialCargo | null {
@@ -233,7 +242,7 @@ export function fillOfBox(box: BoxUtilization): BoxFill {
     weight: short(box.weight),
     fullPct: box.fullPct,
     shipments: box.totals.shipments,
-    missing: box.rows.filter((r) => r.counted && (r.weightMissing || r.volumeMissing)).length,
+    missing: box.rows.filter((r) => isAboard(r) && (r.weightMissing || r.volumeMissing)).length,
     ...(box.waiting ? { waiting: box.waiting.length } : {}),
   };
 }
@@ -320,7 +329,7 @@ export function putFillWords(box: BoxUtilization | null, failed: boolean, target
   return box.containerType === target.containerType ? overfillWarning(box, added) : null;
 }
 
-/** What the rows of a box would bring to another one when moved: a cancelled shipment counts in no box. */
+/** What the rows of a box would bring to another one when moved: a cancelled shipment counts in no box; one Short-shipped on the old one counts in the new. */
 export const movedCargo = (rows: readonly Pick<BoxRow, "counted" | "weightKg" | "volumeCbm">[]): AddedCargo =>
   rows.filter((r) => r.counted).reduce((sum, r) => ({ shipments: sum.shipments + 1, weightKg: sum.weightKg + r.weightKg, volumeCbm: sum.volumeCbm + r.volumeCbm }), { shipments: 0, weightKg: 0, volumeCbm: 0 });
 

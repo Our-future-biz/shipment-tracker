@@ -129,10 +129,10 @@ export function sellRestWords(s: SellRest): string[] {
 /**
  * What a shipment earns per W/M before the box, in the given currency (boxCurrency's), so every row
  * reads against the box's cost per W/M in the same one; null where it cannot be said (no W/M, money
- * not known, cancelled, no value in that currency).
+ * not known, cancelled or Short-shipped, no value in that currency).
  */
-export function earnedPerWm(row: { counted: boolean; moneyKnown: boolean; freightTons: number; beforeBox: EarningsAmount }, currency: "EUR" | "CZK"): { value: number; currency: "EUR" | "CZK" } | null {
-  if (!row.counted || !row.moneyKnown || !(row.freightTons > 0)) return null;
+export function earnedPerWm(row: { counted: boolean; leftBehind?: boolean; moneyKnown: boolean; freightTons: number; beforeBox: EarningsAmount }, currency: "EUR" | "CZK"): { value: number; currency: "EUR" | "CZK" } | null {
+  if (!row.counted || row.leftBehind || !row.moneyKnown || !(row.freightTons > 0)) return null;
   const earned = valueIn(row.beforeBox, currency);
   return earned === null ? null : { value: round2(earned / row.freightTons), currency };
 }

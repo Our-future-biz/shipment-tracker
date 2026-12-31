@@ -25,4 +25,10 @@ describe("a master job's shipments as its costs are split (Council Outlay 17, M5
     expect(houses.map((h) => [h.shipmentId, h.freightTon, h.cancelled, h.containers?.[0]?.freightTon])).toEqual([["1", 4, false, 4], ["2", 3, true, 3]]);
     expect(byChargeableWeight).toBe(false);
   });
+
+  it("say which were not in the box (Short-shipped), and nothing of the others", () => {
+    const { houses } = splitHousesFrom(sea, [row("1"), row("2")], { containers: [], dims: [], items: [] }, new Set(["2"]));
+    expect(houses[0]).not.toHaveProperty("leftBehind");
+    expect(houses[1]).toMatchObject({ shipmentId: "2", leftBehind: true, freightTon: 3 });
+  });
 });

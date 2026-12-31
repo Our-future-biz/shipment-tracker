@@ -4,11 +4,13 @@
 //
 // Every figure is a shipment's own, in CZK at its own ČNB rates, and in EUR at its own EUR rate, so
 // a row agrees with the shipment's Costs Breakdown. A cancelled shipment is listed and not counted;
-// its selling is shown apart. An amount with no rate is left out and named: a total with gaps says
+// its selling is shown apart - and so is a Short-shipped one's, which did not sail in this box (owner's
+// decision, 31 Dec 2026). An amount with no rate is left out and named: a total with gaps says
 // "incomplete". Money that could not be read is not known - never shown as 0.
 
 import type { BoxBookingLine, BoxUtilizationRow, EarningsAmount, EarningsRow, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
 import { boxCostsOf, shareCents } from "./coLoadingBoxCosts";
+import { aboard } from "./coLoadingLoadState";
 
 /** A shipment's money as Invoicing gives it (its `_internalCoLoadingMoney`). */
 export interface ShipmentMoney {
@@ -70,8 +72,9 @@ function total(amounts: readonly EarningsAmount[]): EarningsAmount {
  * The earnings of a sailing. `shipments` are the box's rows (lib/boxUtilization), `money` each
  * shipment's money by id - null when Invoicing could not be read - and `inMasterJob` the shipments
  * a master job shares costs into. `box` are the costs of the sailing's boxes: once one is set, they
- * are shared over the counted shipments by W/M, to the cent - the loaded shipments carry the whole
- * box - and each shipment's profit and the sailing's follow. A shipment with no W/M carries none.
+ * are shared over the shipments in the box by W/M, to the cent - they carry the whole box, a
+ * Short-shipped one none of it - and each shipment's profit and the sailing's follow. A shipment with no W/M carries none.
+ * The totals and remarks are those of the shipments in the box; what a Short-shipped one sells and costs is in `shortShipped`.
  * `fullPct` is how full the box is (its fuller meter, lib/boxUtilization): what is not sold of it
  * is the unsold space, and its share of the box costs is shown.
  */
@@ -91,6 +94,7 @@ export function sailingEarnings(
       customer: s.customer,
       status: s.status,
       counted: s.counted,
+      ...(s.counted && !aboard(s) ? { leftBehind: true } : {}),
       freightTons: s.freightTons,
       moneyKnown: m !== null,
       selling: of(m?.sellingCzk ?? 0),
@@ -104,10 +108,10 @@ export function sailingEarnings(
       passedOnCost: of(m?.passedOnCostCzk ?? 0),
       boxShare: null,
       profit: null,
-      noShare: box.set && s.counted && !(s.freightTons > 0),
+      noShare: box.set && aboard(s) && !(s.freightTons > 0),
       // One figure missing: the W/M comes from the other alone, and may be too low (K4).
-      cargoGap: s.counted && s.weightMissing !== s.volumeMissing ? (s.weightMissing ? "weight" : "volume") : null,
-      cargoImplausible: s.counted && s.implausible,
+      cargoGap: aboard(s) && s.weightMissing !== s.volumeMissing ? (s.weightMissing ? "weight" : "volume") : null,
+      cargoImplausible: aboard(s) && s.implausible,
       odd: s.odd,
       handRoadLines: m?.handRoadLines ?? 0,
       noSelling: m !== null && m.sellingLines === 0,
@@ -119,15 +123,16 @@ export function sailingEarnings(
     };
   });
 
-  const counted = rows.filter((r) => r.counted);
-  const sum = (pick: (r: EarningsRow) => EarningsAmount) => total(counted.map(pick));
+  const inBox = rows.filter((r) => r.counted && !r.leftBehind);
+  const behind = rows.filter((r) => r.leftBehind);
+  const sum = (pick: (r: EarningsRow) => EarningsAmount) => total(inBox.map(pick));
 
   // The box costs, shared by W/M: the CZK to the haléř and the EUR to the cent, each adding up to its total.
-  const weights = counted.map((r) => r.freightTons);
+  const weights = inBox.map((r) => r.freightTons);
   const czkParts = box.set ? shareCents(Math.round(box.total.czk * 100), weights) : null;
   const eurParts = box.set && box.total.eur !== null ? shareCents(Math.round(box.total.eur * 100), weights) : null;
   if (czkParts) {
-    counted.forEach((r, i) => {
+    inBox.forEach((r, i) => {
       if (!(r.freightTons > 0)) return;
       r.boxShare = { czk: czkParts[i]! / 100, eur: eurParts ? eurParts[i]! / 100 : null };
       r.profit = {
@@ -138,15 +143,15 @@ export function sailingEarnings(
   }
   // The rows that earn least stand first: the ones to look at.
   const earns = (r: EarningsRow) => lead(r.profit ?? r.beforeBox);
-  rows.sort((a, b) => Number(b.counted) - Number(a.counted) || earns(a) - earns(b) || a.jobNumber.localeCompare(b.jobNumber));
+  rows.sort((a, b) => Number(b.counted) - Number(a.counted) || Number(!!a.leftBehind) - Number(!!b.leftBehind) || earns(a) - earns(b) || a.jobNumber.localeCompare(b.jobNumber));
   const beforeBox = sum((r) => r.beforeBox);
   const selling = sum((r) => r.selling);
   const profit: EarningsAmount | null = box.set
     ? { czk: round2(beforeBox.czk - box.total.czk), eur: beforeBox.eur !== null && box.total.eur !== null ? round2(beforeBox.eur - box.total.eur) : null }
     : null;
 
-  const missingCurrencies = [...new Set(counted.flatMap((r) => r.missingCurrencies))].sort();
-  const loadedWm = round2(counted.reduce((t, r) => t + r.freightTons, 0) * 10) / 10;
+  const missingCurrencies = [...new Set(inBox.flatMap((r) => r.missingCurrencies))].sort();
+  const loadedWm = round2(inBox.reduce((t, r) => t + r.freightTons, 0) * 10) / 10;
   // Break-even: at what the loaded shipments earn per W/M before the box, the W/M that covers it.
   // In the figures shown as the main ones (EUR where both are known), so "reached" agrees with the profit's sign.
   const [earned, boxCost] = inOne(beforeBox, box.total);
@@ -154,7 +159,7 @@ export function sailingEarnings(
   // Not while a loaded shipment is not priced (K11): its W/M would count with no earning, and the
   // break-even would read far too high until the last selling line is in. The same while an amount of it
   // has no exchange rate (CO31-2120): it is left out of what the shipment earns.
-  const breakEvenWaitsFor = box.set ? counted.filter((r) => r.noSelling || !r.moneyKnown || r.missingCurrencies.length > 0).length : 0;
+  const breakEvenWaitsFor = box.set ? inBox.filter((r) => r.noSelling || !r.moneyKnown || r.missingCurrencies.length > 0).length : 0;
   // Nor while a box cost could not be valued: it is left out of the total, and a break-even or an
   // unused space worked out from what is left would be too low - "reached at 0 W/M" when no rate was read.
   // The same while a box cost is not set (CO31-2130): the box is not paid for by the costs typed so far.
@@ -178,9 +183,9 @@ export function sailingEarnings(
       : null;
   return {
     moneyKnown: money !== null,
-    complete: money !== null && missingCurrencies.length === 0 && counted.every((r) => r.moneyKnown) && box.missingCurrencies.length === 0,
+    complete: money !== null && missingCurrencies.length === 0 && inBox.every((r) => r.moneyKnown) && box.missingCurrencies.length === 0,
     totals: {
-      shipments: counted.length,
+      shipments: inBox.length,
       freightTons: loadedWm,
       selling,
       invoiced: sum((r) => r.invoiced),
@@ -201,25 +206,29 @@ export function sailingEarnings(
     breakEvenWaitsFor,
     unsold,
     notes: {
-      noSelling: counted.filter((r) => r.noSelling).length,
-      unticked: counted.filter((r) => r.untickedLines > 0).length,
-      credited: counted.filter((r) => (r.creditedLines ?? 0) > 0).length,
-      ownBox: counted.filter((r) => r.ownBox.czk !== 0).length,
-      inMasterJob: counted.filter((r) => r.inMasterJob).length,
-      unrecognised: counted.filter((r) => r.unrecognisedLines > 0).length,
-      noShare: counted.filter((r) => r.noShare).length,
-      cargoGap: counted.filter((r) => r.cargoGap !== null).length,
-      cargoImplausible: counted.filter((r) => r.cargoImplausible).length,
-      odd: counted.filter((r) => r.odd !== null).length,
-      handRoad: counted.filter((r) => r.handRoadLines > 0).length,
+      noSelling: inBox.filter((r) => r.noSelling).length,
+      unticked: inBox.filter((r) => r.untickedLines > 0).length,
+      credited: inBox.filter((r) => (r.creditedLines ?? 0) > 0).length,
+      ownBox: inBox.filter((r) => r.ownBox.czk !== 0).length,
+      inMasterJob: inBox.filter((r) => r.inMasterJob).length,
+      unrecognised: inBox.filter((r) => r.unrecognisedLines > 0).length,
+      noShare: inBox.filter((r) => r.noShare).length,
+      cargoGap: inBox.filter((r) => r.cargoGap !== null).length,
+      cargoImplausible: inBox.filter((r) => r.cargoImplausible).length,
+      odd: inBox.filter((r) => r.odd !== null).length,
+      handRoad: inBox.filter((r) => r.handRoadLines > 0).length,
       missingCurrencies,
     },
-    notCounted: rows.length - counted.length,
+    notCounted: rows.filter((r) => !r.counted).length,
     notCountedSelling: total(rows.filter((r) => !r.counted).map((r) => r.selling)),
     notCountedCosts: total(rows.filter((r) => !r.counted).flatMap((r) => [r.inland, r.other])),
+    ...(behind.length > 0 ? { shortShipped: { shipments: behind.length, selling: total(behind.map((r) => r.selling)), costs: total(behind.flatMap((r) => [r.inland, r.other])) } } : {}),
     rows,
   };
 }
+
+/** The shipments on the sailing that are not cancelled, a Short-shipped one too: what says whether the box ever sailed (lib/coLoadingMonths boxNeverSailed). */
+export const onSailing = (e: Pick<SailingEarnings, "totals" | "shortShipped">): number => e.totals.shipments + (e.shortShipped?.shipments ?? 0);
 
 /** Whether the profit may still move: a box cost in another currency is valued at a rate not fixed yet. */
 export const profitProvisional = (e: SailingEarnings): boolean =>

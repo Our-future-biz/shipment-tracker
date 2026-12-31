@@ -1456,6 +1456,27 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
 
   const OTHER_USER = "0d5f0a43-52a1-4d0e-9a39-0c6f3b1f6a02";
 
+  describe("a Short-shipped shipment and the box's limit (owner's decision, 31 Dec 2026)", () => {
+    const [big, other] = ["00000000-0000-4000-8000-0000000000d1", "00000000-0000-4000-8000-0000000000d2"];
+    const cargo = (id: string, cbm: string, more = {}) => shipment({ id, jobNumber: id.slice(-2), totalWeightTons: "5", totalVolumeCbm: cbm, ...more });
+
+    it("frees its room: the box marked as told it is over is within its limits again", async () => {
+      repo.get.mockResolvedValue(sailing({ overNotified: true }));
+      repo.setLoadStates.mockResolvedValue(true);
+      repo.boxShipments.mockResolvedValue([cargo(big, "60", { loadState: "short_shipped" }), cargo(other, "20")]);
+      await service.setLoadStates(SAILING, [big], "short_shipped", USER);
+      expect(repo.setOverNotified).toHaveBeenCalledWith(SAILING, COMPANY, false);
+    });
+
+    it("is never what took the box over: a change of its cargo tells nobody", async () => {
+      repo.get.mockResolvedValue(sailing());
+      repo.boxShipments.mockResolvedValue([cargo(big, "90"), cargo(other, "20", { loadState: "short_shipped" })]);
+      await service.cargoChanged(other, COMPANY, OTHER_USER);
+      expect(repo.claimOverNotice).not.toHaveBeenCalled();
+      expect(chat.post).not.toHaveBeenCalled();
+    });
+  });
+
   describe("dangerous goods declared after linking (Owl Council 2, C10)", () => {
     const dg = (more = {}) => shipment({ id: A, jobNumber: "CZLCL00000042", dangerous: "Yes", dangerousAtLink: false, cargoDimensions: [{ pieces: "2", lengthCm: "100", widthCm: "100", heightCm: "100", weightPerPcKg: "100", volumePerPcM3: null, stackable: "", adrUn: "1263", adrClass: "3" }], ...more });
 

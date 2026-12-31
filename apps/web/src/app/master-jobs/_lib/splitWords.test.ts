@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { splitStatus, unevenSplit } from "./splitWords";
+import { mayCarry, outWords, splitStatus, unevenSplit } from "./splitWords";
 
 const amount = (over = {}) => ({ lineId: "l1", amount: "1000.00", currency: "CZK", ...over });
 
@@ -28,12 +28,24 @@ describe("where the shipments stand against the split", () => {
     const why = (none: boolean) => unevenSplit({ onNobody: [amount()] }, () => "Other", () => none)[0]!.why;
     expect(why(false)).toMatch(/is billed and keeps the part it has.*credit an invoice/);
     expect(why(true)).not.toMatch(/billed|credit/);
-    expect(why(true)).toMatch(/cancelled, taken out of its split or without a weight or volume\. Link or tick one that can/);
+    expect(why(true)).toMatch(/cancelled, Short-shipped, taken out of its split or without a weight or volume\. Link or tick one that can/);
     expect(splitStatus({ written: 2, inSync: true, onNobody: [amount()], over: [] })!.sentence).not.toMatch(/billed/);
   });
 
   it("says what the billed shipments still carry of a cost taken out of the split (fault 137)", () => {
     const [words] = unevenSplit({ over: [amount({ amount: "2000.00", outOfSplit: true })] }, () => "Origin CFS handling");
     expect(words!.what).toBe("Origin CFS handling: taken out of the split, but the billed shipments still carry 2,000.00 CZK of it.");
+  });
+});
+
+describe("who carries the master job's costs (owner's decision, 31 Dec 2026)", () => {
+  it("is every shipment but the cancelled and the Short-shipped ones", () => {
+    expect([{}, { cancelled: true }, { leftBehind: true }].map(mayCarry)).toEqual([true, false, false]);
+  });
+
+  it("says why none does", () => {
+    expect(outWords([{ cancelled: true }])).toBe("cancelled");
+    expect(outWords([{ leftBehind: true }])).toBe("Short-shipped");
+    expect(outWords([{ cancelled: true, leftBehind: true }, { leftBehind: true }])).toBe("cancelled or Short-shipped");
   });
 });

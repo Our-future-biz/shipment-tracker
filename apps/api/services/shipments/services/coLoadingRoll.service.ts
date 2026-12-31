@@ -372,9 +372,10 @@ async function lateDeparture(sailing: CoLoadingSailingRecord, shipments: readonl
 /**
  * Shipments left behind of their Master Job (`before`) that no longer are, their Short-shipped mark taken back: each takes
  * the Master Job's vessel, voyage and dates at once (masterJobService.giveBoxFacts). One that can't is named with why;
- * the mark, link or move stands. The ids of those that have them now.
+ * the mark, link or move stands. They carry its costs again, so its people are asked to process the split. The ids of
+ * those that have the dates now.
  */
-export async function backInBox(before: readonly { id: string; jobNumber: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
+export async function backInBox(before: readonly { id: string; jobNumber: string; masterJobId: string }[], actor: Actor, notes: string[]): Promise<Set<string>> {
   const given = new Set<string>();
   if (before.length === 0) return given;
   const notGiven = (jobs: string, why: string) => notes.push(`${jobs}: the vessel, voyage and dates of the Master Job were not written - ${why.replace(/\.$/, "")}.`);
@@ -395,8 +396,33 @@ export async function backInBox(before: readonly { id: string; jobNumber: string
       notGiven(s.jobNumber, whyNot(err));
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not take its Master Job's vessel and days", { shipmentId: s.id });
     }
+    await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "back_in_box", actor.userID);
   }
   return given;
+}
+
+/** Those left behind already, before a Short-shipped mark or link; null when they could not be read: it goes on, and nobody is asked for the split. */
+async function leftBehindBefore(shipmentIds: string[], actor: Actor): Promise<{ id: string }[] | null> {
+  try {
+    return await repo.leftBehindAmong(shipmentIds, actor.companyID);
+  } catch (err) {
+    log.warn(err, "Co-Loading: the shipments left behind could not be read before a Short-shipped mark", {});
+    return null;
+  }
+}
+
+/**
+ * Of these shipments, those that are left behind of the Master Job they are on now and were not `before`: only what
+ * sailed carries the box's costs, so its people are asked to process the split. Best effort: the mark or link stands.
+ */
+async function leftOutOfBox(shipmentIds: string[], before: readonly { id: string }[] | null, actor: Actor): Promise<void> {
+  if (!before) return;
+  try {
+    const now = await repo.leftBehindAmong(shipmentIds, actor.companyID);
+    for (const s of now.filter((n) => !before.some((b) => b.id === n.id))) await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "left_behind", actor.userID);
+  } catch (err) {
+    log.warn(err, "Co-Loading: the shipments left behind could not be read to ask for their Master Job's split", {});
+  }
 }
 
 // A roll: shipments moved from one sailing to another with what belongs to it (Owl Council 2, L4,
@@ -607,6 +633,7 @@ class CoLoadingRollService {
       throw APIError.failedPrecondition(`${jobsOf(unasked)} ${one ? "is" : "are"} on the Master Job of ${nameOf(from!)}. Nothing was marked: read the page again, then say whether to take ${one ? "it" : "them"} off the Master Job too.`);
     }
     const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
+    const already = state === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
     const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
     await backInBox(behind, actor, answer.notes);
@@ -617,6 +644,7 @@ class CoLoadingRollService {
     const now = from && (state === "short_shipped" || state === "loaded") && !stageHasLeft(from.stage) ? await readAgain(from, actor.companyID, asked, answer.notes) : from;
     const afterLeaving = !!now && state === "short_shipped" && stageHasLeft(now.stage);
     const left = now && (onMj.length > 0 || afterLeaving) ? await takeBack(now, asked, onMj, afterLeaving, actor, answer) : new Map<string, string[]>();
+    if (state === "short_shipped") await leftOutOfBox(shipmentIds.filter(isUuid), already, actor);
     // Marked before the box leaves and kept on the Master Job, it follows that one's vessel and dates no more: what it has
     // of them stays on it, and is said (after the departure they are taken back).
     const kept = now && marked > 0 && state === "short_shipped" && !afterLeaving && now.masterJobId ? asked.filter((s) => s.masterJobId === now.masterJobId && !left.has(s.id) && s.status !== CANCELLED_STATUS) : [];
@@ -664,9 +692,11 @@ class CoLoadingRollService {
     }
     // One left behind of its Master Job, taken off that sailing and linked to it anew, is in the box again.
     const behind = loadState === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
+    const already = loadState === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
     const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState);
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
+    if (loadState === "short_shipped") await leftOutOfBox(shipmentIds.filter(isUuid), already, actor);
     if (loadState === "loaded") {
       try {
         const sailing = await repo.get(sailingId, actor.companyID);

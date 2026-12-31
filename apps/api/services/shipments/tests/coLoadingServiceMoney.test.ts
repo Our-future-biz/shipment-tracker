@@ -102,6 +102,10 @@ describe("a service's trend (Council Outlay 14, B5)", () => {
     const trend = serviceTrend([withShipments(1, 3), withShipments(2, 0), withShipments(3, 0, { stage: "departed" })], TODAY);
     expect(trend.sailings.map((s) => s.name)).toEqual(["WEEK 1", "WEEK 3"]);
     expect(trend.notSailed).toBe(1);
+    // Only Short-shipped cargo on it: not counted in the figures, yet the sailing is not an empty one nobody booked on.
+    const behind = withShipments(4, 0);
+    behind.earnings = { ...behind.earnings, shortShipped: { shipments: 1, selling: amount(100), costs: amount(0) } };
+    expect(serviceTrend([withShipments(1, 3), behind], TODAY)).toMatchObject({ notSailed: 0, sailings: [{ name: "WEEK 1" }, { name: "WEEK 4" }] });
   });
 
   it("counts a sailing set to Departed by hand, whatever its date", () => {

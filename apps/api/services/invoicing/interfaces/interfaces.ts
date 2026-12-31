@@ -987,6 +987,8 @@ export interface MasterJobHouseItem {
   freightTon: number;
   /** Cancelled Shipment: it is listed, but gets no part of the costs */
   cancelled?: boolean;
+  /** Not in the master job's box (Short-shipped): it is listed, but gets no part of the costs */
+  leftBehind?: boolean;
   /** Its containers by number, each with what of it weighs there */
   containers?: { containerNumber: string; freightTon: number }[];
 }
@@ -1237,6 +1239,8 @@ export interface MasterJobInvoicePart {
   billed: boolean;
   /** Trucking keeps the shipment's cost of the charge, so it gets no part */
   byTrucking: boolean;
+  /** Not in the master job's box (Short-shipped), so it gets no part; left out when it was */
+  leftBehind?: boolean;
   /** Real costs of the same charge the shipment has of its own: they stay, and count beside its part */
   own: CostSplitExisting[];
 }

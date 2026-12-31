@@ -240,9 +240,14 @@ export interface SplitHouse {
   freightTon: number;
   /** Cancelled Shipment: shown, but it gets no part of a line. */
   cancelled?: boolean;
+  /** Not in the box (Short-shipped): shown, but it gets no part of a line (owner's decision, 31 Dec 2026). */
+  leftBehind?: boolean;
   /** Its containers, each with what of it weighs there. */
   containers?: { containerNumber: string; freightTon: number }[];
 }
+
+/** Whether a shipment of the master job may carry a part of its costs: only what sails in the box does. A billed one keeps what it carries all the same. */
+export const mayCarry = (h: Pick<SplitHouse, "cancelled" | "leftBehind">): boolean => !h.cancelled && !h.leftBehind;
 
 export interface SplitLineInput {
   splitMethod: MasterJobSplitMethod;
@@ -366,11 +371,11 @@ export function housesInContainer(containerNumber: string | undefined, houses: S
 
 /**
  * The shipments a line is shared out over: the master job's - of a cost of one container, those in it - without the
- * cancelled ones and those taken out of its split.
+ * cancelled and Short-shipped ones and those taken out of its split.
  */
 export function housesInSplit(line: Pick<SplitLineInput, "excludedShipmentIds" | "containerNumber">, houses: SplitHouse[]): SplitHouse[] {
   const out = new Set(line.excludedShipmentIds ?? []);
-  return housesInContainer(line.containerNumber, houses).filter((h) => !h.cancelled && !out.has(h.shipmentId));
+  return housesInContainer(line.containerNumber, houses).filter((h) => mayCarry(h) && !out.has(h.shipmentId));
 }
 
 /** What the shipments carry of a line, in cents: its real cost, and its estimate while it has none. Null without either. */
@@ -424,7 +429,7 @@ const NONE_BILLED: SplitStanding = { carried: [], billed: new Set() };
  * that has nothing of it (a line added after the billing) gets nothing, and the others carry it all. What nobody is left to carry, and what
  * the billed ones carry above the line's cost, is told (onNobody, over), not lost.
  *
- * A cancelled shipment, one taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
+ * A cancelled or Short-shipped shipment, one taken out of the line's split, or that weighs nothing (W/M 0 under a W/M split), gets no part; with
  * nothing to split by - a line not in the split, no shipments, or none with a W/M - nobody does.
  */
 export function shareLine(line: SplitLineInput & { estCurrency?: string; realCurrency?: string }, houses: SplitHouse[], standing: SplitStanding = NONE_BILLED): LineSplit {

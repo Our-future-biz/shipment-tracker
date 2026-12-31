@@ -438,4 +438,19 @@ describe("many master jobs as their costs are looked at together (Council Outlay
     );
     for (const m of found) expect((await masterJobService.splitHouses(m.id, companyId)).houses).toMatchObject(m.houses);
   });
+
+  it("say which shipment was Short-shipped of the box, one asked alone or many together", async () => {
+    const companyId = randomUUID();
+    const job = await newJob(companyId);
+    const [sailed, behind] = [await newShipment(companyId, { masterJobId: job!.id }), await newShipment(companyId, { masterJobId: job!.id })];
+    const [service] = await db.insert(coLoadingServiceTable).values({ companyId, name: "TEST", direction: "import", mode: "sea_lcl" }).returning();
+    const [sailing] = await db.insert(coLoadingSailingTable).values({ companyId, serviceId: service!.id, vessel: "WEEK 51", pol: "CNSHA", pod: "DEHAM", hub: "CZPRG", containerType: "40HC", masterJobId: job!.id }).returning();
+    await db.insert(coLoadingSailingShipmentTable).values([
+      { companyId, sailingId: sailing!.id, shipmentId: sailed.id, loadState: "loaded" },
+      { companyId, sailingId: sailing!.id, shipmentId: behind.id, loadState: "short_shipped" },
+    ]);
+    const alone = (await masterJobService.splitHouses(job!.id, companyId)).houses;
+    const [together] = await masterJobService.forCosts([job!.id], companyId);
+    for (const houses of [alone, together!.houses]) expect(new Map(houses.map((h) => [h.shipmentId, h.leftBehind]))).toEqual(new Map([[sailed.id, undefined], [behind.id, true]]));
+  });
 });

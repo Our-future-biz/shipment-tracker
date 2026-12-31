@@ -17,6 +17,8 @@ import { Meter, NoMeter } from "./BoxMeters";
 import {
   fullWords,
   inlandWords,
+  isAboard,
+  leftOutWords,
   planningWords,
   missingNote,
   plannerLimitNote,
@@ -107,7 +109,7 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
         <KpiTile
           label="Shipments"
           value={totals.shipments}
-          hint={box.notCounted > 0 ? `${box.notCounted} cancelled, not counted` : "open Linked shipments"}
+          hint={leftOutWords(box) || "open Linked shipments"}
           onClick={onOpenShipments}
         />
         <KpiTile label="Colli" value={totals.colli.toLocaleString("en-US")} />
@@ -165,7 +167,7 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
         </SectionCard>
       )}
 
-      <SectionCard title="Shipments in the box" bodyClassName="p-0" extra={linked > 0 ? <CountChip count={linked} /> : undefined}>
+      <SectionCard title="Shipments in the box" bodyClassName="p-0" extra={box.totals.shipments > 0 ? <CountChip count={box.totals.shipments} /> : undefined}>
         {linked === 0 ? (
           <div className="flex flex-col items-center gap-3 py-8">
             <p className={`${EMPTY_STATE} m-0 !py-0`}>No shipments linked yet.</p>
@@ -191,9 +193,9 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
               <tbody>
                 {box.rows.map((row) => {
                   const notes = rowNotes(row);
-                  // A row not counted (cancelled) is grey: set on its cells, as TD's own text colour would win over the row's.
+                  // A row not counted (cancelled or Short-shipped) is grey: set on its cells, as TD's own text colour would win over the row's.
                   return (
-                    <tr key={row.shipmentId} className={row.counted ? "" : "[&>td]:!text-slate-400"}>
+                    <tr key={row.shipmentId} className={isAboard(row) ? "" : "[&>td]:!text-slate-400"}>
                       <td className={`${TD} !pl-4`}>
                         <Link href={`/shipments/${row.shipmentId}`} className={`${REF} ${LINK} font-semibold`}>
                           {row.jobNumber || "(no number yet)"}
@@ -211,7 +213,7 @@ export function BoxUtilizationTab({ sailing, serviceClosed, onOpenShipments }: B
                       <td className={`${TD} text-right tabular-nums`}>{row.weightKg > 0 ? tableKg(row.weightKg) : EMPTY_CELL}</td>
                       <td className={`${TD} text-right tabular-nums`}>{row.volumeCbm > 0 ? tableCbm(row.volumeCbm) : EMPTY_CELL}</td>
                       <td className={`${TD} text-right tabular-nums max-md:hidden`}>{row.freightTons > 0 ? tableFreightTons(row.freightTons) : EMPTY_CELL}</td>
-                      <td className={TD}>{(row.counted && shareWords(row)) || EMPTY_CELL}</td>
+                      <td className={TD}>{(isAboard(row) && shareWords(row)) || EMPTY_CELL}</td>
                       <td className={`${TD} !pr-4 max-sm:hidden`}>
                         <span className="flex flex-wrap gap-1">
                           {notes.map((note) => (

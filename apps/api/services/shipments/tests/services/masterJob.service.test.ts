@@ -1650,6 +1650,17 @@ describe("a house leaving a master job whose costs were split (Test Council S1-Q
     expect(post).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ authorId: "u-system" }));
   });
 
+  it("asks the same of one Short-shipped but kept on it, and of one back in the box, in its own words", async () => {
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(3, false) as never);
+    const house = { id: S, jobNumber: "CZLCL00000299" };
+    await masterJobService.splitFollowsBox(OLD, COMPANY, [house], "left_behind", USER);
+    await masterJobService.splitFollowsBox(OLD, COMPANY, [house], "back_in_box", USER);
+    const said = post.mock.calls.map((c) => c[1].message);
+    expect(said[0]).toContain("CZLCL00000299 is Short-shipped: it did not go in the box of Master Job MCZCONSOL00000030");
+    expect(said[1]).toContain("CZLCL00000299 is in the box of Master Job MCZCONSOL00000030 again");
+    for (const m of said) expect(m).toContain("Process the split again on MCZCONSOL00000030's Costs Breakdown.");
+  });
+
   it("tags the master job's people, never the one who took the house off", () => {
     const users = [{ id: "u-petra", email: "petra@cto.cz", displayName: "Petra" }, { id: "u-eva", email: "eva@cto.cz", displayName: "" }];
     const notice = resplitNotice({ jobNumber: "CZLCL00000299" }, { mczNumber: "MCZCONSOL00000030", personInCharge: "petra@cto.cz", holidayCover: "eva@cto.cz — Eva" }, users, "u-petra");

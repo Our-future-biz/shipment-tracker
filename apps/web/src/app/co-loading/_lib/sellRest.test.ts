@@ -93,6 +93,11 @@ describe("Sell the rest at (Council Outlay 14, B1)", () => {
 });
 
 describe("earned per W/M (B2)", () => {
+  it("is not said of a Short-shipped shipment: it takes no place in the box", () => {
+    expect(earnedPerWm({ counted: true, leftBehind: true, moneyKnown: true, freightTons: 2, beforeBox: eur(500) }, "EUR")).toBeNull();
+    expect(earnedPerWm({ counted: true, moneyKnown: true, freightTons: 2, beforeBox: eur(500) }, "EUR")).toEqual({ value: 250, currency: "EUR" });
+  });
+
   it("is a shipment's earning before the box over its W/M, in the currency asked for", () => {
     expect(earnedPerWm({ counted: true, moneyKnown: true, freightTons: 9.08, beforeBox: eur(484) }, "EUR")).toEqual({ value: 53.3, currency: "EUR" });
     expect(earnedPerWm({ counted: true, moneyKnown: true, freightTons: 9.08, beforeBox: eur(484) }, "CZK")).toEqual({ value: 1332.6, currency: "CZK" });

@@ -831,6 +831,8 @@ export interface MasterJobHouseItem {
   freightTon: number;
   /** Cancelled Shipment: it gets no share of the costs */
   cancelled?: boolean;
+  /** Not in the master job's box (Short-shipped): it gets no share of the costs; left out when it was */
+  leftBehind?: boolean;
   /** Its containers by number, each with what of it weighs there: a cost of one container is split by it */
   containers?: { containerNumber: string; freightTon: number }[];
 }
@@ -3727,8 +3729,8 @@ export interface BoxUtilizationRow {
   /**
    * Where it stands in the box, marked by hand (Owl Council 2, L1): "booked", "in_hub", "loaded" or
    * "short_shipped". A sailing is set to Departed only once every counted shipment is loaded or
-   * short_shipped; its "sailed" list and its load list go by this mark. It changes neither the
-   * box's fill nor Earnings: a short-shipped one counts here until it is moved or taken off.
+   * short_shipped; its "sailed" list and its load list go by this mark. A
+   * short-shipped one is not in the box: it is listed, but takes no room in it and no share of its costs.
    */
   loadState?: "booked" | "in_hub" | "loaded" | "short_shipped";
   /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
@@ -3813,11 +3815,13 @@ export interface BoxUtilization {
   /** The fuller meter's percentage: how full the box is. */
   fullPct: number | null;
   limitedBy: "volume" | "weight" | null;
+  /** What is in the box or meant for it: neither the cancelled nor the Short-shipped shipments. */
   totals: { shipments: number; colli: number; weightKg: number; volumeCbm: number; freightTons: number };
-  /** Counted shipments with no weight, and with no volume: the totals are too low by them. */
+  /** Shipments of those totals with no weight, and with no volume: the totals are too low by them. */
   missing: { weight: number; volume: number };
-  /** Linked shipments not in the totals (cancelled). */
+  /** Linked shipments not in the totals: the cancelled ones, and apart from them those that are Short-shipped. */
   notCounted: number;
+  shortShipped: number;
   rows: BoxUtilizationRow[];
   /** Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none. */
   waiting?: BoxWaitingBooking[];
@@ -3845,6 +3849,8 @@ export interface EarningsRow {
   status: string;
   /** False for a cancelled shipment: listed, not in the totals. */
   counted: boolean;
+  /** Short-shipped: it was not in the box, so it carries no share of its costs, and its selling and own costs are not in the totals. Left out when it was. */
+  leftBehind?: boolean;
   /** W/M: the greater of its tonnes and its cbm. */
   freightTons: number;
   /** False when its money could not be read: the amounts below are then not known, not 0. */
@@ -3867,7 +3873,7 @@ export interface EarningsRow {
   /** Its share of the box costs by W/M, and what it earns after it; null while no box cost is set or it has no share. */
   boxShare: EarningsAmount | null;
   profit: EarningsAmount | null;
-  /** Counted, but with no weight and no volume: it carries no share of the box. */
+  /** In the box, but with no weight and no volume: it carries no share of the box. */
   noShare: boolean;
   /** Its weight or its volume is missing: its W/M, and so its share of the box, may be too low. */
   cargoGap: "weight" | "volume" | null;
@@ -3895,6 +3901,7 @@ export interface SailingEarnings {
   /** False when an amount is left out (a currency with no rate) or a shipment's money is not known. */
   complete: boolean;
   totals: {
+    /** All of these are what is in the box: without the cancelled and the Short-shipped ones (`shortShipped`). */
     shipments: number;
     freightTons: number;
     selling: EarningsAmount;
@@ -3985,6 +3992,8 @@ export interface SailingEarnings {
   notCounted: number;
   notCountedSelling: EarningsAmount;
   notCountedCosts: EarningsAmount;
+  /** The Short-shipped ones, not in the totals either: what they sell for and cost of their own. Left out when there is none. */
+  shortShipped?: { shipments: number; selling: EarningsAmount; costs: EarningsAmount };
   rows: EarningsRow[];
 }
 

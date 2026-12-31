@@ -18,7 +18,7 @@ import { masterJobLineText } from "../lib/costHistory";
 import { tellMasterJobCostHistory } from "./costHistory.service";
 import { statusesFollow } from "./sellingStatusFollow";
 import { supplierInvoiceRepository } from "../repositories/supplierInvoice.repository";
-import { carriedCost, carriedUncounted, carriersOf, chargedOnByDefault, chargeOnAfter, countedCents, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, planSoldAtCost, shareLine, soldAtCostRows, splitStandingOf, weighingIn, type CarriedShare, type CurrentSoldAtCostRow, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
+import { carriedCost, carriedUncounted, carriersOf, chargedOnByDefault, chargeOnAfter, countedCents, housesInContainer, housesInSplit, lineTooHigh, lineTotalCents, masterJobRef, mayCarry, planSoldAtCost, shareLine, soldAtCostRows, splitStandingOf, weighingIn, type CarriedShare, type CurrentSoldAtCostRow, type LineSplit, type SplitHouse } from "../lib/masterJobSplit";
 import { asReadNow, changedNow, lineMovedOn, type MasterJobLineAsRead } from "../lib/masterJobCostWas";
 import { chargeKey } from "../lib/jobCostTotals";
 import { chargeOn, chargesToBring, quotedShares, type QuoteStanding } from "../lib/quoteStanding";
@@ -92,14 +92,14 @@ export function changesOf(input: MasterJobCostInput): Partial<NewMasterJobCostRe
 
 /**
  * The shipments to leave out of a line, kept to those linked now. A line can't leave out every
- * shipment that would carry it: a cancelled one carries nothing, and a line split by W/M (an air one's by chargeable
+ * shipment that would carry it: a cancelled or Short-shipped one carries nothing, and a line split by W/M (an air one's by chargeable
  * weight) is carried only by the shipments with a weight or volume, so the last of those stays in too.
  */
 export function excludedAmong(ids: string[], houses: SplitHouse[], splitMethod: string, containerNumber = ""): string[] {
   if (!Array.isArray(ids)) throw APIError.invalidArgument("excludedShipmentIds must be a list of shipments");
   const out = new Set(ids.map((id) => String(id).toLowerCase()));
   const excluded = houses.filter((h) => out.has(h.shipmentId)).map((h) => h.shipmentId);
-  const carriers = housesInContainer(containerNumber, houses).filter((h) => !h.cancelled && (splitMethod !== "wm" || h.freightTon > 0));
+  const carriers = housesInContainer(containerNumber, houses).filter((h) => mayCarry(h) && (splitMethod !== "wm" || h.freightTon > 0));
   if (carriers.length > 0 && carriers.every((h) => excluded.includes(h.shipmentId))) {
     throw APIError.failedPrecondition(splitMethod === "wm" ? "At least one shipment with a weight or volume stays in the split" : "At least one shipment stays in the split");
   }
@@ -144,7 +144,7 @@ export async function assertMayStopCharging(
   if (mayStopCharging(role)) return;
   const line = await masterJobCostRepository.getHeld(tx, id, companyId, masterJobId);
   if (!line) return;
-  const carrying = new Set(houses.filter((h) => !h.cancelled).map((h) => h.shipmentId));
+  const carrying = new Set(houses.filter(mayCarry).map((h) => h.shipmentId));
   const selling = (await masterJobCostRepository.soldAtCost(tx, companyId, masterJobId)).filter((r) => carrying.has(r.shipmentId));
   if (selling.length === 0) return;
   const lines = await masterJobCostRepository.list(companyId, masterJobId, tx);
@@ -406,7 +406,7 @@ export function splitFrom(given: SplitGiven, lines: MasterJobCostRecord[], house
     const split = shareLine(line, houses, { carried: ofLine, billed, covered, quoted: byQuote });
     out.shares.push(...sharesOf(line, split));
     if (out.billed.length) {
-      // What one that takes no part keeps all the same (it left, is cancelled or was taken out of the line) is off the line.
+      // What one that takes no part keeps all the same (it left, is cancelled or Short-shipped, or was taken out of the line) is off the line.
       const taking = new Set(housesInSplit(line, houses).map((h) => h.shipmentId));
       const plain = shareLine(line, houses, { carried: ofLine.filter((c) => !taking.has(c.shipmentId)), billed: new Set() });
       out.wouldGet.push(...sharesOf(line, plain).filter((s) => billed.has(s.shipmentId)));
@@ -802,8 +802,8 @@ class MasterJobCostService {
             const { shares, billed } = await splitOf(companyId, masterJobId, lines, houses, tx);
             const lost = lines.filter((l) => containerLost(l, houses));
             if (lost.length > 0) {
-              // One cancelled or billed is no reason: the first carries nothing whatever the number, the second keeps its part.
-              const written = new Set(houses.filter((h) => !h.cancelled && !billed.includes(h.shipmentId)).map((h) => h.shipmentId));
+              // One cancelled, Short-shipped or billed is no reason: the first two carry nothing whatever the number, the last keeps its part.
+              const written = new Set(houses.filter((h) => mayCarry(h) && !billed.includes(h.shipmentId)).map((h) => h.shipmentId));
               const carried = new Set((await masterJobCostRepository.carriedRefs(tx, companyId, masterJobId)).filter((r) => written.has(r.shipmentId)).map((r) => r.ref));
               const stuck = lost.find((l) => carried.has(masterJobRef(masterJobId, l.id)));
               if (stuck) {

@@ -20269,6 +20269,10 @@ export namespace interfaces {
          */
         counted: boolean
         /**
+         * Short-shipped: it was not in the box, so it carries no share of its costs, and its selling and own costs are not in the totals. Left out when it was.
+         */
+        leftBehind?: boolean
+        /**
          * W/M: the greater of its tonnes and its cbm.
          */
         freightTons: number
@@ -20346,6 +20350,9 @@ export namespace interfaces {
          */
         complete: boolean
         totals: {
+            /**
+             * All of these are what is in the box: without the cancelled and the Short-shipped ones (`shortShipped`).
+             */
             shipments: number
             freightTons: number
             selling: EarningsAmount
@@ -20417,6 +20424,10 @@ export namespace interfaces {
          * What the cancelled shipments cost of their own (a failed collection, storage).
          */
         notCountedCosts: EarningsAmount
+        /**
+         * The Short-shipped ones, not in the totals either: what they sell for and cost of their own. Left out when there is none.
+         */
+        shortShipped?: { shipments: number; selling: EarningsAmount; costs: EarningsAmount }
         rows: EarningsRow[]
     }
 
@@ -20625,16 +20636,17 @@ export namespace interfaces {
             freightTons: number
         }
         /**
-         * Counted shipments with no weight, and with no volume: the totals are too low by them.
+         * Shipments of those totals with no weight, and with no volume: the totals are too low by them.
          */
         missing: {
             weight: number
             volume: number
         }
         /**
-         * Linked shipments not in the totals (cancelled).
+         * Linked shipments not in the totals: the cancelled ones, and apart from them those that are Short-shipped.
          */
         notCounted: number
+        shortShipped: number
         rows: BoxUtilizationRow[]
         /**
          * Handling agents' bookings that wait for us: in the meters, not in the totals or the rows. Left out when none.
@@ -28847,6 +28859,10 @@ export namespace interfaces {
          * Cancelled Shipment: it is listed, but gets no part of the costs
          */
         cancelled?: boolean
+        /**
+         * Not in the master job's box (Short-shipped): it is listed, but gets no part of the costs
+         */
+        leftBehind?: boolean
 
         /**
          * Its containers by number, each with what of it weighs there
@@ -29211,6 +29227,11 @@ export namespace interfaces {
          * Trucking keeps the shipment's cost of the charge, so it gets no part
          */
         byTrucking: boolean
+
+        /**
+         * Not in the master job's box (Short-shipped), so it gets no part; left out when it was
+         */
+        leftBehind?: boolean
 
         /**
          * Real costs of the same charge the shipment has of its own: they stay, and count beside its part

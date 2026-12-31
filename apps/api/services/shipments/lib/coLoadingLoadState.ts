@@ -137,3 +137,9 @@ export const loadStateChange = (state: LoadState, count: number): SailingChangeN
 
 /** That change in words, for the sailing's history: "3 shipments marked Loaded". */
 export const loadStateChangeWords = (state: string, count: number): string => `${count === 1 ? "1 shipment" : `${count} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf(state)]}`;
+
+/**
+ * Whether a row is in the box or meant for it: counted, and not Short-shipped. Only these fill the box and share its costs
+ * (owner's decision, 31 Dec 2026); a Short-shipped one stays counted among the sailing's shipments until it is moved or taken off.
+ */
+export const aboard = (r: { counted: boolean; loadState?: string }): boolean => r.counted && r.loadState !== "short_shipped";

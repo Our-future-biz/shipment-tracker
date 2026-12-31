@@ -6,7 +6,7 @@
 // so beside the figures. Pure.
 
 import type { SailingEarnings } from "../interfaces/interfaces";
-import { sailingProfit } from "./coLoadingEarnings";
+import { onSailing, sailingProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
 
 /** How many months the view looks back over, this one included. */
@@ -110,10 +110,10 @@ export function knownProfitEur(sailingId: string, earnings: SailingEarnings): nu
  * leave out the same boxes. `notSailed` counts those of the months shown.
  */
 export function serviceMonths(sailings: readonly MonthSailing[], left: readonly { stage: string; departureDate: string | null; countedShipments?: number }[], today: string): ServiceMonths {
-  const notSailed = sailings.filter((s) => boxNeverSailed(s.stage, s.earnings.totals.shipments)).length;
+  const notSailed = sailings.filter((s) => boxNeverSailed(s.stage, onSailing(s.earnings))).length;
   const byMonth = new Map<string, MonthSailing[]>();
   for (const s of sailings) {
-    if (boxNeverSailed(s.stage, s.earnings.totals.shipments)) continue;
+    if (boxNeverSailed(s.stage, onSailing(s.earnings))) continue;
     if (!s.departureDate) continue;
     const month = monthOf(s.departureDate);
     byMonth.set(month, [...(byMonth.get(month) ?? []), s]);

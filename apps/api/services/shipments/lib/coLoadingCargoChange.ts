@@ -3,6 +3,8 @@
 // "+2.4 cbm since linked" - and a change that takes the box over its limit is told to the people
 // who must act. Pure.
 
+import { aboard } from "./coLoadingLoadState";
+
 export interface CargoNow {
   weightKg: number;
   volumeCbm: number;
@@ -46,12 +48,12 @@ export const boxIsOver = (box: { volume: Meter; weight: Meter }): boolean => [bo
  * one that changes it is told about.
  */
 export function overByHand(
-  box: { volume: Meter; weight: Meter; rows: readonly { shipmentId: string; counted: boolean; sinceLinked?: CargoNow | null }[] },
+  box: { volume: Meter; weight: Meter; rows: readonly { shipmentId: string; counted: boolean; loadState?: string; sinceLinked?: CargoNow | null }[] },
   shipmentId: string,
 ): boolean {
   const row = box.rows.find((r) => r.shipmentId === shipmentId);
   if (!row || row.sinceLinked) return false;
-  const since = (key: keyof CargoNow) => box.rows.reduce((sum, r) => sum + (r.counted ? (r.sinceLinked?.[key] ?? 0) : 0), 0);
+  const since = (key: keyof CargoNow) => box.rows.reduce((sum, r) => sum + (aboard(r) ? (r.sinceLinked?.[key] ?? 0) : 0), 0);
   const wasOver = (m: Meter, change: number) => m !== null && m.used - change > m.limit;
   return wasOver(box.volume, since("volumeCbm")) || wasOver(box.weight, since("weightKg"));
 }

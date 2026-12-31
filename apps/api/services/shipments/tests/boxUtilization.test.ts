@@ -327,3 +327,20 @@ describe("dangerous cargo aboard", () => {
     expect(dangerousAboard({ counted: true, dangerous: false, loadState: "loaded" })).toBe(false);
   });
 });
+
+describe("a Short-shipped shipment and the box (owner's decision, 31 Dec 2026)", () => {
+  it("takes no room: it is listed last of the counted, and in no total, meter or missing figure", () => {
+    const [big, small, off] = [typed("20", "50", { loadState: "short_shipped" }), typed("2", "10"), typed("1", "5", { cancelled: true })];
+    const bare = shipment({ loadState: "short_shipped" });
+    const box = fill([big, small, off, bare]);
+    expect(box.totals).toEqual({ shipments: 1, colli: 0, weightKg: 2000, volumeCbm: 10, freightTons: 10 });
+    expect([box.volume!.used, box.weight!.used]).toEqual([10, 2000]);
+    expect(box).toMatchObject({ missing: { weight: 0, volume: 0 }, notCounted: 1, shortShipped: 2 });
+    expect(box.rows.map((r) => [r.shipmentId, r.counted])).toEqual([[small.id, true], [big.id, true], [bare.id, true], [off.id, false]]);
+    expect(boxFillOf(box)).toMatchObject({ shipments: 1, missing: 0 });
+  });
+
+  it("leaves the box empty when nothing else is on it", () => {
+    expect(fill([typed("20", "50", { loadState: "short_shipped" })])).toMatchObject({ fullPct: 0, limitedBy: null, totals: { shipments: 0 }, shortShipped: 1 });
+  });
+});

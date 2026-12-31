@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), leftBehindOf: vi.fn(async (..._args: unknown[]): Promise<Set<string>> => new Set()), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveAsked: vi.fn(), moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn(), takeBoxFactsBack: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn(), splitFollowsBox: vi.fn(), takeBoxFactsBack: vi.fn() }));
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
@@ -410,7 +410,7 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
 });
 
 describe("a Short-shipped mark taken back while the shipment stays on the Master Job (F-1)", () => {
-  const [a, b] = [{ id: A, jobNumber: "CZLCL00000001" }, { id: B, jobNumber: "CZLCL00000002" }];
+  const [a, b] = [{ id: A, jobNumber: "CZLCL00000001", masterJobId: MCZ }, { id: B, jobNumber: "CZLCL00000002", masterJobId: MCZ }];
 
   it("gives it the Master Job's vessel, voyage, ATD and ATA at once, once the mark is saved", async () => {
     repo.leftBehindAmong.mockResolvedValueOnce([a]).mockResolvedValue([]);
@@ -462,10 +462,41 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
     expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
   });
 
-  it("is not asked about when a shipment is marked Short-shipped", async () => {
+  it("asks the Master Job's people to process the split again: it carries the box's costs again", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([a, b]).mockResolvedValue([b]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 2 });
+    await service.mark(FROM, [A, B], "loaded", false, USER);
+    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "back_in_box", "u-user"]]);
+  });
+});
+
+describe("a shipment marked Short-shipped and kept on the Master Job carries none of the box's costs (owner's decision, 31 Dec 2026)", () => {
+  const [a, b] = [{ id: A, jobNumber: "CZLCL00000001", masterJobId: MCZ }, { id: B, jobNumber: "CZLCL00000002", masterJobId: MCZ }];
+
+  it("asks for the split once, only for one that was in the box before", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([b]).mockResolvedValue([a, b]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 2 });
+    await service.mark(FROM, [A, B], "short_shipped", false, USER);
+    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-user"]]);
+    expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
+  });
+
+  it("does so for one linked as Short-shipped, and asks nothing for one taken off the Master Job", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([]).mockResolvedValue([a]);
+    sailings.linkShipments.mockResolvedValue({ linked: 1 });
+    await service.link(FROM, [A], USER, "Left in Prague", "short_shipped");
+    expect(masterJobs.splitFollowsBox).toHaveBeenCalledTimes(1);
+    repo.leftBehindAmong.mockReset().mockResolvedValue([]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    await service.mark(FROM, [A], "short_shipped", false, USER);
-    expect(repo.leftBehindAmong).not.toHaveBeenCalled();
+    await service.mark(FROM, [A], "short_shipped", true, USER);
+    expect(masterJobs.splitFollowsBox).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the mark when it cannot be read who was left behind", async () => {
+    repo.leftBehindAmong.mockRejectedValue(new Error("down"));
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    expect(await service.mark(FROM, [A], "short_shipped", false, USER)).toMatchObject({ marked: 1 });
+    expect(masterJobs.splitFollowsBox).not.toHaveBeenCalled();
   });
 });
 

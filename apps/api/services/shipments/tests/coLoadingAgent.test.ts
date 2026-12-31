@@ -18,7 +18,7 @@ const box: BoxUtilization = {
   capacity: { containerType: "40' HC", insideCbm: 76, planningCbm: 64.6, standardKg: 26000, heavyTestedKg: null, maxKg: 28000, inlandKg: null, planningPct: 85, containers: 1 },
   volume: meter, weight: meter, fullPct: 50, limitedBy: "volume",
   totals: { shipments: 3, colli: 13, weightKg: 1500.3, volumeCbm: 6.3, freightTons: 6.3 },
-  missing: { weight: 0, volume: 1 }, notCounted: 2,
+  missing: { weight: 0, volume: 1 }, notCounted: 2, shortShipped: 0,
   rows: [
     row({ shipmentId: "mine", jobNumber: "CZ-MINE", customer: "My Consignee", colli: 3, lateReason: "SECRET REMARK", odd: "SECRET ODD" }),
     row({ shipmentId: "mine-off", jobNumber: "CZ-MINE-OFF", status: "Cancelled", counted: false }),

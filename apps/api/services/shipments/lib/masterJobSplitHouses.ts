@@ -32,8 +32,9 @@ interface HousesCargo {
 /**
  * Each shipment with its freight tons - on an air master job its chargeable weight - and what of them is in each of its
  * containers: a cost of one container is split by that. One whose cargo is not told by container weighs whole in each.
+ * `behind`: those that were not in its box (Short-shipped).
  */
-export function splitHousesFrom(masterJob: { freightMode: string }, rows: readonly HouseRow[], cargo: HousesCargo): MasterJobSplitHouses {
+export function splitHousesFrom(masterJob: { freightMode: string }, rows: readonly HouseRow[], cargo: HousesCargo, behind: ReadonlySet<string> = new Set()): MasterJobSplitHouses {
   const byChargeableWeight = chargeKindOf(masterJobMode(masterJob.freightMode, rows), null) === "air";
   const tonsOf = (...args: CargoArgs) => splitTons(freightTons(...args), byChargeableWeight);
   const dimsOf = groupedBy(cargo.dims, (d) => d.shipmentId);
@@ -48,7 +49,7 @@ export function splitHousesFrom(masterJob: { freightMode: string }, rows: readon
         const inBox = <T extends InBox>(lines: readonly T[]) => lines.filter((l) => l.containerId === box.id);
         return containerNumber ? [{ containerNumber, freightTon: (boxes.length > 1 && tonsOf(inBox(dims), {}, [box], inBox(items))) || freightTon }] : [];
       });
-      return { shipmentId: r.id, jobNumber: r.jobNumber, freightTon, houseBolNumber: r.houseBolNumber, cancelled: r.status === CANCELLED_STATUS, containers };
+      return { shipmentId: r.id, jobNumber: r.jobNumber, freightTon, houseBolNumber: r.houseBolNumber, cancelled: r.status === CANCELLED_STATUS, ...(behind.has(r.id) ? { leftBehind: true } : {}), containers };
     })
     .sort((a, b) => compareJobNumbers(a.jobNumber, b.jobNumber));
   return { houses, byChargeableWeight };

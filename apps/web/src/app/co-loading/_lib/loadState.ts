@@ -383,7 +383,7 @@ export function shortShippedWords(o: { several: boolean; masterJob: string | nul
         ? `The sailing's Master Job ${o.failed ? "could not be read" : "is still being read"}: ${they} may be on it.`
         : `${o.several && o.on && o.on.count < o.on.of ? `${o.on.count} of the ${o.on.of} ${o.on.count === 1 ? "is" : "are"}` : o.several ? "They are" : "It is"} on the sailing's Master Job ${o.masterJob}.`,
     tick: `Take ${it} off this sailing's Master Job`,
-    hint: `Left behind, ${they} did not sail in this box. Taking ${it} off the Master Job takes back what the box gave ${it} - ${its} departure (ATD) too, and the box's vessel, dates, container and Master B/L where they are still the box's - and ${its} share of its costs. Unticked, ${isOn} left on the Master Job with ${its} own vessel and dates.`,
+    hint: `Left behind, ${they} did not sail in this box. Taking ${it} off the Master Job takes back what the box gave ${it} - ${its} departure (ATD) too, and the box's vessel, dates, container and Master B/L where they are still the box's - and ${its} share of its costs. Unticked, ${isOn} left on the Master Job with ${its} own vessel and dates, and ${o.several ? "take" : "takes"} no share of its costs once the split is processed again.`,
   };
 }
 

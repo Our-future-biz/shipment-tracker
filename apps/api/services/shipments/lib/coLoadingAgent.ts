@@ -1,6 +1,7 @@
 import type { AgentAnsweredBooking, AgentBooking, AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
 import { bookingFreightTons } from "./coLoadingBooking";
+import { aboard } from "./coLoadingLoadState";
 
 // What the handling agent of a Co-Loading service is answered in the agent portal (owner's request, 29 Dec 2026):
 // the sailing, how full its box is, its own shipments and bookings, and the rest of the cargo as figures only. Every
@@ -92,7 +93,7 @@ export function agentSailing(item: CoLoadingSailingItem, service: { name: string
 
 /**
  * Its box: the same meters our people see, the agent's own shipments and
- * bookings in full, all other cargo line by line with no name. The totals count the bookings too: what the meters say is used.
+ * bookings in full, all other cargo in the box line by line with no name (not what was Short-shipped). The totals count the bookings too: what the meters say is used.
  */
 export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: AgentBooking[] = []): AgentBox {
   const mine = new Set(bookings.map((b) => b.id));
@@ -155,7 +156,7 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
       ];
     }),
     bookings,
-    others: [...box.rows.filter((r) => r.counted && !own.has(r.shipmentId)).map((r) => figures(r, false)), ...waiting.filter((b) => !mine.has(b.id)).map((b) => figures(b, true))].sort((a, b) => b.freightTons - a.freightTons),
+    others: [...box.rows.filter((r) => aboard(r) && !own.has(r.shipmentId)).map((r) => figures(r, false)), ...waiting.filter((b) => !mine.has(b.id)).map((b) => figures(b, true))].sort((a, b) => b.freightTons - a.freightTons),
   };
 }
 

@@ -770,3 +770,20 @@ describe("the hand-over note in the record of changes", () => {
     expect(note("Ask Eva", "")).toBe("Hand-over note cleared");
   });
 });
+
+describe("a Short-shipped shipment on the Earnings tab (owner's decision, 31 Dec 2026)", () => {
+  const behind = row({ shipmentId: "00000000-0000-4000-8000-000000000002", jobNumber: "CZLCL00000002", leftBehind: true, noSelling: true });
+
+  it("is said above the figures and marked on its row, and holds no break-even up", () => {
+    const e = earnings({ rows: [row(), behind], breakEvenWaitsFor: 1 });
+    expect(earningsWarnings(e)).toEqual([expect.stringMatching(/^CZLCL00000002 is Short-shipped: not in the box, so it carries no share of its costs, and what it sells and costs is not in the revenue or the profit\.$/)]);
+    expect(earningsNotes(behind).map((n) => n.text)).toEqual(["Short-shipped"]);
+    expect(unpricedShipments(e)).toEqual([]);
+  });
+
+  it("alone, leaves the whole box unused and blames no missing weight", () => {
+    const e = earnings({ rows: [behind], totals: { ...earnings().totals, shipments: 0, freightTons: 0 }, boxUnshared: true, boxCosts: box({ set: true }), unsold: { pct: 100, cost: amt(25000) } });
+    expect(unsoldWords(e)).toContain("Nothing is loaded");
+    expect(earningsWarnings(e).join(" ")).not.toContain("cannot be shared");
+  });
+});

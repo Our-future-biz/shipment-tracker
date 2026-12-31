@@ -30,6 +30,9 @@ export function amountWords(a: EarningsAmount): { main: string; under: string | 
 const shipments = (n: number) => `${n} ${n === 1 ? "shipment" : "shipments"}`;
 const has = (n: number) => (n === 1 ? "has" : "have");
 
+/** Whether the shipment is in the box: only these share its costs and count in the totals (owner's decision, 31 Dec 2026). */
+const inBox = (r: Pick<EarningsRow, "counted" | "leftBehind">): boolean => r.counted && !r.leftBehind;
+
 /** One thing to know about the figures: `wrong` when it makes a total wrong, else a note on how something was counted. */
 export interface EarningsCheck {
   text: string;
@@ -46,13 +49,18 @@ export function earningsChecks(e: SailingEarnings): EarningsCheck[] {
   if (!e.moneyKnown) return [wrong("The shipments' selling and costs could not be read just now, so no earnings are shown. Try again in a moment.")];
   const { notes } = e;
   const out: EarningsCheck[] = [];
-  const unread = e.rows.filter((r) => r.counted && !r.moneyKnown).length;
+  const unread = e.rows.filter((r) => inBox(r) && !r.moneyKnown).length;
   if (unread > 0) out.push(wrong(`The money of ${shipments(unread)} could not be read: the totals are incomplete.`));
   if (notes.missingCurrencies.length > 0)
     out.push(wrong(`No exchange rate for ${notes.missingCurrencies.join(", ")}: amounts in ${notes.missingCurrencies.length === 1 ? "that currency" : "those currencies"} are left out, so the totals are incomplete.`));
   if (notes.noSelling > 0) out.push(wrong(`${shipments(notes.noSelling)} ${has(notes.noSelling)} no selling lines yet: the revenue is not complete.`));
   if (notes.unticked > 0) out.push(note(`${shipments(notes.unticked)} ${has(notes.unticked)} selling lines not ticked "Invoice": those lines are not counted.`));
   if ((notes.credited ?? 0) > 0) out.push(note(`${shipments(notes.credited!)} ${has(notes.credited!)} selling lines whose invoice was credited: those lines are not counted until they are invoiced again.`));
+  const behind = e.rows.filter((r) => r.leftBehind);
+  if (behind.length > 0) {
+    const [is, it] = behind.length === 1 ? ["is", "it carries"] : ["are", "they carry"];
+    out.push(note(`${behind.map((r) => r.jobNumber || "A shipment").join(", ")} ${is} Short-shipped: not in the box, so ${it} no share of its costs, and what ${behind.length === 1 ? "it sells and costs" : "they sell and cost"} is not in the revenue or the profit.`));
+  }
   if (notes.ownBox > 0)
     out.push(note(`${shipments(notes.ownBox)} ${has(notes.ownBox)} freight, fuel or terminal handling as buying costs of ${notes.ownBox === 1 ? "its" : "their"} own. They are not counted here: the box costs cover them.`));
   // Selling that passes a Master Job's extra on counts by what it earns over the extra's cost (Owl Council 2, F2; Test
@@ -147,11 +155,11 @@ export function breakEvenWords(e: SailingEarnings): string | null {
 
 /** The loaded shipments still to price before a break-even is worked out (K11): their job numbers, to open and fix. */
 export const unpricedShipments = (e: SailingEarnings): { shipmentId: string; jobNumber: string }[] =>
-  e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => r.counted && (r.noSelling || !r.moneyKnown)).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
+  e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => inBox(r) && (r.noSelling || !r.moneyKnown)).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
 
 /** The loaded shipments with an amount in a currency with no exchange rate, which break-even waits for too (CO31-2120): priced, but not all valued. */
 export const unvaluedShipments = (e: SailingEarnings): { shipmentId: string; jobNumber: string }[] =>
-  e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => r.counted && r.moneyKnown && !r.noSelling && r.missingCurrencies.length > 0).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
+  e.breakEvenWaitsFor > 0 ? e.rows.filter((r) => inBox(r) && r.moneyKnown && !r.noSelling && r.missingCurrencies.length > 0).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber })) : [];
 
 /** The unsold space in a sentence, or null while it is not known. */
 export function unsoldWords(e: SailingEarnings): string | null {
@@ -262,11 +270,12 @@ export function earningsNotes(row: EarningsRow): EarningsNote[] {
   const notes: EarningsNote[] = [];
   const add = (text: string, tone: EarningsNote["tone"], title: string) => notes.push({ text, tone, title });
   if (!row.counted) add("Cancelled", "slate", "Cancelled: listed, not counted in the totals, and it carries no share of the box costs.");
+  if (row.leftBehind) add("Short-shipped", "slate", "Short-shipped: it was not in the box, so listed, not counted in the totals, and it carries no share of the box costs.");
   if (!row.moneyKnown) {
     add("Money not known", "red", "Its selling and costs could not be read just now.");
     return notes;
   }
-  if (row.counted && row.noSelling) add("No selling lines", "amber", "No selling lines yet: it carries its share of the box costs with no revenue against it.");
+  if (inBox(row) && row.noSelling) add("No selling lines", "amber", "No selling lines yet: it carries its share of the box costs with no revenue against it.");
   if (row.untickedLines > 0) add(`${row.untickedLines} ${row.untickedLines === 1 ? "line" : "lines"} not ticked`, "amber", `${row.untickedLines} selling ${row.untickedLines === 1 ? "line is" : "lines are"} not ticked "Invoice": not counted as revenue.`);
   const credited = row.creditedLines ?? 0;
   if (credited > 0) add(`${credited} ${credited === 1 ? "line" : "lines"} credited`, "amber", `The invoice of ${credited} selling ${credited === 1 ? "line" : "lines"} was credited: not counted as revenue until invoiced again.`);
@@ -280,7 +289,7 @@ export function earningsNotes(row: EarningsRow): EarningsNote[] {
   if (row.belowFloor) add("Below the minimum", "amber", "It earns less per W/M before the box than the minimum set for this service.");
   // Not while an amount of it could not be valued: a loss is not known then (CO31-2120). "No rate" says so.
   const valued = row.missingCurrencies.length === 0;
-  if (row.counted && valued && lead(row.beforeBox) < 0) add("Sells below cost", "red", "Its own costs are more than it sells for, before any box costs.");
+  if (inBox(row) && valued && lead(row.beforeBox) < 0) add("Sells below cost", "red", "Its own costs are more than it sells for, before any box costs.");
   else if (valued && row.profit && lead(row.profit) < 0) add("Loss after box share", "red", "It earns less than its share of the box costs.");
   if (row.ownBox.czk !== 0) add(`Own freight ${amountWords(row.ownBox).main}`, "amber", "Freight, fuel or terminal handling as its own buying cost: not counted here, the box costs cover it.");
   if (row.inMasterJob) add("Master job", "slate", "In a master job as well: costs shared from the master job are not counted here.");
@@ -300,10 +309,10 @@ export function invoicedHint(e: SailingEarnings): string {
 /**
  * Whether a row can be set against the service's minimum earning per W/M, as the server judges it
  * (api lib/coLoadingServiceMoney): counted, its money read with nothing left out for want of a rate,
- * selling lines to judge, an EUR value and a W/M. Any other row gets no mark either way.
+ * in the box, selling lines to judge, an EUR value and a W/M. Any other row gets no mark either way.
  */
-export const floorJudged = (r: Pick<EarningsRow, "counted" | "moneyKnown" | "noSelling" | "missingCurrencies" | "freightTons" | "beforeBox">): boolean =>
-  r.counted && r.moneyKnown && !r.noSelling && r.missingCurrencies.length === 0 && r.freightTons > 0 && r.beforeBox.eur !== null;
+export const floorJudged = (r: Pick<EarningsRow, "counted" | "leftBehind" | "moneyKnown" | "noSelling" | "missingCurrencies" | "freightTons" | "beforeBox">): boolean =>
+  inBox(r) && r.moneyKnown && !r.noSelling && r.missingCurrencies.length === 0 && r.freightTons > 0 && r.beforeBox.eur !== null;
 
 /**
  * The Earnings tab's line about the service's minimum earning per W/M (Council Outlay 14, B4); ""
@@ -312,7 +321,7 @@ export const floorJudged = (r: Pick<EarningsRow, "counted" | "moneyKnown" | "noS
  */
 export function floorWords(e: Pick<SailingEarnings, "minEarningPerWm" | "belowFloor" | "moneyKnown" | "rows">): string {
   if (e.minEarningPerWm == null || !e.moneyKnown) return "";
-  const counted = e.rows.filter((r) => r.counted);
+  const counted = e.rows.filter(inBox);
   if (counted.length === 0) return "";
   const min = `${fmtMoney(e.minEarningPerWm, "EUR", true)} per W/M`;
   const below = e.belowFloor ?? 0;

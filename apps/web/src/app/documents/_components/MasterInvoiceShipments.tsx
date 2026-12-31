@@ -37,7 +37,7 @@ interface MasterInvoiceShipmentsProps {
 
 // The shipments of the master job an invoice is read for: the user ticks the ones it covers and picks how it is split
 // over them. Once read, each ticked shipment shows its part. One for the whole master job goes onto the master job's own
-// line, so its parts are the split's: a cancelled shipment gets none, a billed one keeps what it was billed with, and a
+// line, so its parts are the split's: a cancelled or Short-shipped shipment gets none, a billed one keeps what it was billed with, and a
 // real cost a shipment has of its own is shown beside its part.
 export function MasterInvoiceShipments({
   rows,
@@ -133,6 +133,7 @@ export function MasterInvoiceShipments({
                       <td className={`${td} tabular-nums`}>
                         {r.jobNumber}
                         {r.cancelled && <span className="block text-[12px] text-amber-600">{onMasterJob ? "Cancelled: gets no part" : "Cancelled"}</span>}
+                        {its?.leftBehind && !its.billed && !r.cancelled && <span className="block text-[12px] text-amber-600">Short-shipped: gets no part</span>}
                       </td>
                       <td className={`${td} max-w-[220px] truncate`} title={r.party}>
                         {r.party || DASH}

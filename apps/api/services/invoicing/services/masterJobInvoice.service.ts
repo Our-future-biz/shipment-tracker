@@ -77,10 +77,10 @@ async function partsOf(companyId: string, masterJobId: string, line: MasterJobCo
     const own = kept.filter((c) => c.shipmentId === shipmentId);
     return own.length ? (own.reduce((cents, c) => cents + carriedOff(line, c), 0) / 100).toFixed(2) : null;
   };
-  const parts = houses.map(({ shipmentId }) => {
+  const parts = houses.map(({ shipmentId, leftBehind }) => {
     const billed = split.billed.includes(shipmentId);
     const amount = billed ? keptBy(shipmentId) : (split.shares.find((s) => s.shipmentId === shipmentId && s.lineId === line.id)?.real ?? null);
-    return { shipmentId, amount, billed, byTrucking: split.elsewhere.some((e) => e.lineId === line.id && e.shipmentId === shipmentId && e.by === "trucking") };
+    return { shipmentId, amount, billed, byTrucking: split.elsewhere.some((e) => e.lineId === line.id && e.shipmentId === shipmentId && e.by === "trucking"), ...(leftBehind ? { leftBehind } : {}) };
   });
   const carrying = parts.filter((p) => p.amount !== null).map((p) => p.shipmentId);
   const own = await invoiceCostRepository.ownRealCostsOf(companyId, carrying, sameCostCodes(line.category));

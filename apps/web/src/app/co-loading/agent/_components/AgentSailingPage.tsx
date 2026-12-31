@@ -20,7 +20,7 @@ import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
 import { agentMissingWords } from "../../_lib/agentPortal";
-import { containersWords, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
+import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
 import { arrivalWords, sailingTitle } from "../../_lib/sailings";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
@@ -213,8 +213,8 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
             </thead>
             <tbody>
               {own.map((s, i) => (
-                // Its cells are grey when it is cancelled, as on Box utilization.
-                <tr key={s.jobNumber || i} className={s.cancelled ? "[&>td]:!text-slate-400" : ""}>
+                // Its cells are grey when it is cancelled or Short-shipped, as on Box utilization.
+                <tr key={s.jobNumber || i} className={isAboard({ counted: !s.cancelled, loadState: s.loadState }) ? "" : "[&>td]:!text-slate-400"}>
                   <td className={`${TD} !pl-4`}>
                     <span className={`${REF} font-semibold`}>{s.jobNumber || "(no number yet)"}</span>
                     {s.houseBolNumber && <span className="block text-[11px] text-slate-500">HBL {s.houseBolNumber}</span>}

@@ -30,7 +30,7 @@ import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, leftOutWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, type LoadListKind } from "@/lib/loadList";
 import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
@@ -340,7 +340,7 @@ export function SailingShipmentsTab({
               </Link>
             </span>
           ))}
-          . Move {leftBehind.length === 1 ? "it" : "them"} to a sailing still to come; until then {leftBehind.length === 1 ? "it counts" : "they count"} in this box and its Earnings.
+          . Move {leftBehind.length === 1 ? "it" : "them"} to a sailing still to come; {leftBehind.length === 1 ? "it is" : "they are"} not counted in this box or its Earnings.
         </div>
       )}
       {/* The comparison with the sailing was not read: no "differs" mark below means nothing then. */}
@@ -568,7 +568,7 @@ export function SailingShipmentsTab({
             <tfoot>
               <tr>
                 <td className={TD_TOTAL} colSpan={6}>
-                  Total{box.notCounted > 0 ? ` (${box.notCounted} cancelled, not counted)` : ""}
+                  Total{leftOutWords(box) ? ` (${leftOutWords(box)})` : ""}
                 </td>
                 <td className={`${TD_TOTAL} font-normal text-slate-500`}>{marks}</td>
                 {warehouseShown && <td className={TD_TOTAL} />}
@@ -810,8 +810,8 @@ function LinkSailingShipmentsModal({
     const { weightKg, volumeCbm } = boxCargoOf(s);
     setCargoOf((prev) => ({ ...prev, [s.id]: { weightKg, volumeCbm, odd: oddInBox(serviceMode, s, serviceDirection), jobNumber: s.jobNumber, screening: s.screening ?? null } }));
   };
-  // A warning only: the overflow is the user's decision. Of those that can be linked.
-  const warning = box ? overfillWarning(box, linkedCargo(selected.map((id) => cargoOf[id]))) : null;
+  // A warning only: the overflow is the user's decision. Of those that can be linked - said to be short-shipped, they take no room.
+  const warning = box && sailed !== "short_shipped" ? overfillWarning(box, linkedCargo(selected.map((id) => cargoOf[id]))) : null;
   // A shipment of another kind than the box is for (another mode, a container of its own) is not linked: the server refuses it (K3).
   const odd = oddWarning(selected.flatMap((id) => cargoOf[id]?.odd ?? []));
   // A ticked shipment carrying a party that matched in screening, or a screening not read: said, the decision is the user's (Test Council S2-Q2).

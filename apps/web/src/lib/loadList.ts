@@ -133,8 +133,7 @@ export function loadListMarks(row: Pick<BoxRow, "dangerous" | "adr" | "notStacka
 /**
  * The load list of a sailing: its counted shipments by job number, with the box's own figures (the
  * ones Box utilization shows). A cancelled shipment is left off, and so is one marked Short-shipped:
- * it was left behind, and a list naming it would say it is in the box. (The meters still count a
- * short-shipped one until it is moved or taken off, so after a departure the two can differ.)
+ * it was left behind, and a list naming it would say it is in the box. The meters leave both out too.
  * `formatDate` writes a day (YYYY-MM-DD) the app's way; `madeOn` is the day it is made.
  */
 export function loadListOf(

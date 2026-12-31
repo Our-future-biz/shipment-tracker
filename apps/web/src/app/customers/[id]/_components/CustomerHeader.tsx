@@ -210,7 +210,7 @@ export function CustomerHeader({ customer }: CustomerHeaderProps) {
         onClose={() => setDeleteOpen(false)}
         onConfirm={handleDelete}
         title={`Delete ${noun}`}
-        description={`Delete ${customer.companyName}? It is hidden from everyone together with its contacts, addresses, sites, invoices, documents and notes. It can't be deleted while it has shipments (or is Shipper, Consignee or another party on one), open quotes or open trips, still owes an invoice, or an invoice from it is not paid yet. The record stays in the database: restore it under Customer Database → Deleted.${tariffWarning ? ` ${tariffWarning}` : ""}`}
+        description={`Delete ${customer.companyName}? It is hidden from everyone together with its contacts, addresses, sites, invoices, documents and notes. It can't be deleted while it has shipments (or is Shipper, Consignee or another party on one), open quotes or open trips, is the handling agent of a Co-Loading service, has bookings waiting in Co-Loading or agent accounts that can sign in, still owes an invoice, or an invoice from it is not paid yet. The record stays in the database: restore it under Customer Database → Deleted.${tariffWarning ? ` ${tariffWarning}` : ""}`}
         confirmLabel="Delete"
         danger
         loading={deleting}

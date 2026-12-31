@@ -98,5 +98,8 @@ describe("how far a master job's costs are (Council Outlay 17, M1)", () => {
     for (const why of ["not_in_split", "not_processed"] as const) expect(state([], [], [{ why, estimate: false }]).notShared, why).toBe(false);
     expect(state([], [], [{ why: "nobody", estimate: true }], []).notShared).toBe(false);
     expect(state([], [], [{ why: "nobody", estimate: false }], []).notShared).toBe(true);
+    // Every shipment Short-shipped: as with none, an estimate waits for one that sails; they are still counted.
+    const behind = houses.map((h) => ({ ...h, leftBehind: true }));
+    expect(state([], [], [{ why: "nobody", estimate: true }], behind)).toMatchObject({ notShared: false, shipments: 2 });
   });
 });

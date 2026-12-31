@@ -1,7 +1,8 @@
 // A house left a master job whose costs were split into shares (Test Council S1-Q4 (b)): the house
 // gives up its share at once, but the houses that stayed keep their old shares until a person
 // processes the split again - the box's cost is under-allocated meanwhile. The split is a person's
-// decision, so the master job's people are asked to process it; the app does not re-split. Pure.
+// decision, so the master job's people are asked to process it; the app does not re-split. The same when a house on it is
+// left out of its box (Short-shipped), which carries none of its costs, or is back in it (owner's decision, 31 Dec 2026). Pure.
 
 import { userByEmail, type CompanyUser } from "../../../lib/personPick";
 
@@ -10,6 +11,9 @@ const personOf = (value: string) => value.split(" — ")[0]!.trim();
 
 /** Whether the split's shares still on the master job's houses no longer match it: some are written, and processing it would change them. */
 export const resplitNeeded = (split: { written: number; inSync: boolean }): boolean => split.written > 0 && !split.inSync;
+
+/** What happened to the house: it left the master job, it is on it but not in its box (Short-shipped), or it is in the box again. */
+export type SplitMoved = "left" | "left_behind" | "back_in_box";
 
 /** What a house that left still carries of the master job's costs, as its split reads. */
 export interface SplitAfterLeaving {
@@ -37,14 +41,21 @@ export function resplitNotice(
   users: readonly CompanyUser[],
   authorId: string,
   split?: SplitAfterLeaving,
+  what: SplitMoved = "left",
 ): { message: string; tagged: CompanyUser[] } {
   const tagged: CompanyUser[] = [];
   for (const field of [masterJob.personInCharge, masterJob.holidayCover]) {
     const user = userByEmail(personOf(field ?? ""), [...users]);
     if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
   }
+  const name = house.jobNumber || "This shipment";
+  const said: Record<SplitMoved, string> = {
+    left: `${name} left Master Job ${masterJob.mczNumber}, whose costs were split into shares. ${ownShare(house.id, split)}; the shipments still on the Master Job keep their old shares, so the box's cost is not all shared out.`,
+    left_behind: `${name} is Short-shipped: it did not go in the box of Master Job ${masterJob.mczNumber}, whose costs were split into shares. Only what sailed carries them, so its share goes to the others - unless it is billed, then it keeps it.`,
+    back_in_box: `${name} is in the box of Master Job ${masterJob.mczNumber} again, whose costs were split into shares without it.`,
+  };
   const lines = [
-    `${house.jobNumber || "This shipment"} left Master Job ${masterJob.mczNumber}, whose costs were split into shares. ${ownShare(house.id, split)}; the shipments still on the Master Job keep their old shares, so the box's cost is not all shared out.`,
+    said[what],
     `Process the split again on ${masterJob.mczNumber}'s Costs Breakdown.`,
   ];
   if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
