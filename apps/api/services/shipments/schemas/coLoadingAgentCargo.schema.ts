@@ -43,6 +43,13 @@ export const coLoadingAgentCargoTable = pgTable(
     // The day the cargo came to the agent's warehouse, said by the agent; null while it has not.
     receivedOn: date("received_on", { mode: "string" }),
     receivedByName: text("received_by_name").notNull().default(""),
+    // One note each way (Council Outlay 18, T5): our instruction to the agent, and why the agent's cargo waits - a code of
+    // lib/coLoadingAgentRecord HOLD_REASONS with its words. "" for none; what stood before is in co_loading_agent_act.
+    ourNote: text("our_note").notNull().default(""),
+    ourNoteAt: timestamp("our_note_at", { withTimezone: true }),
+    holdReason: text("hold_reason").notNull().default(""),
+    holdNote: text("hold_note").notNull().default(""),
+    holdAt: timestamp("hold_at", { withTimezone: true }),
   },
   (table) => [
     ...defaultTableIndexes("co_loading_agent_cargo", table),

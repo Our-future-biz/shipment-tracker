@@ -25,6 +25,7 @@ import { QueueTable } from "../../_components/QueueTable";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentBookingModal } from "./AgentBookingModal";
 import { BookingRows } from "./BookingRows";
+import { HoldModal } from "./HoldModal";
 import { PickBoxModal } from "./PickBoxModal";
 import { ProposeBoxModal } from "./ProposeBoxModal";
 import { ReceivedModal } from "./ReceivedModal";
@@ -110,7 +111,7 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
   const [ticked, setTicked] = useState<string[]>([]);
   // The one shipment whose own button was pressed; null while the dialogs are for the ticked ones.
   const [one, setOne] = useState<AgentQueueShipment | null>(null);
-  const [open, setOpen] = useState<"box" | "received" | "book" | "propose" | null>(null);
+  const [open, setOpen] = useState<"box" | "received" | "hold" | "book" | "propose" | null>(null);
   const [changed, setChanged] = useState<AgentAskedCargo | null>(null);
   const [leaving, setLeaving] = useState<{ asked: AgentAskedCargo } | { box: AgentBoxProposal } | null>(null);
   const isAgent = !agent;
@@ -135,7 +136,7 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
   const coming = sailings?.coming ?? [];
   const boxable = chosen.length > 0 && chosen.every((s) => s.status === "waiting_box");
   const forModal = one ? [one] : chosen;
-  const start = (what: "box" | "received", s: AgentQueueShipment | null) => {
+  const start = (what: "box" | "received" | "hold", s: AgentQueueShipment | null) => {
     setOne(s);
     setOpen(what);
   };
@@ -157,6 +158,9 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
     <>
       <Button size={narrow ? "large" : "middle"} disabled={chosen.length === 0} onClick={() => start("received", null)}>
         Mark received
+      </Button>
+      <Button size={narrow ? "large" : "middle"} disabled={!boxable} onClick={() => start("hold", null)}>
+        On hold
       </Button>
       <Button size={narrow ? "large" : "middle"} type="primary" disabled={!boxable} onClick={() => start("box", null)}>
         Put in a box
@@ -271,6 +275,7 @@ export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
         <>
           <PickBoxModal open={open === "box"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={forModal} serviceId={service.id} sailings={coming} from={null} />
           <ReceivedModal open={open === "received"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={forModal} />
+          <HoldModal open={open === "hold"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={forModal} />
           <AgentBookingModal open={open === "book"} onClose={() => setOpen(null)} on={null} service={service} booking={changed && askedAsBooking(changed)} />
           <ProposeBoxModal open={open === "propose"} onClose={() => setOpen(null)} service={service} sailings={coming} />
           <ConfirmModal

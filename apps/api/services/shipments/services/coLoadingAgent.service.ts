@@ -4,10 +4,10 @@ import { auth } from "~encore/clients";
 import { AGENT_ROLE } from "../../../lib/agentRole";
 import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
-import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { boxFigures } from "../lib/boxUtilization";
 import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
-import { bookingClosed, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { bookingClosed, cargoWords, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
 import { agentRunsBoxes, overRealBox, REFUSED_SHOWN_DAYS } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
@@ -17,6 +17,7 @@ import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSai
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailing.service";
+import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { inBox } from "./coLoadingWaiting";
 
@@ -113,17 +114,18 @@ class CoLoadingAgentService {
   }
 
   /** One sailing with its box, and our answers to the agent's bookings on it. One of a service that does not name the agent is not found, as one that does not exist. */
-  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[] }> {
+  async sailing(id: string, caller: Caller, asked?: string): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[]; record: AgentRecordLine[] }> {
     const { companyID: companyId } = caller;
     const agent = await this.agentOf(caller, asked);
     const { row, service } = await this.found(id, agent, companyId);
-    const [planningPct, cargo, own, arrivals, waiting, decided] = await Promise.all([
+    const [planningPct, cargo, own, arrivals, waiting, decided, record] = await Promise.all([
       coLoadingServiceService.planningVolumePct(companyId),
       repo.boxShipments(row.id, companyId),
       this.ownOf([row.id], agent, companyId),
       masterJobArrivalsOf([row], () => service, companyId),
       bookingRepo.waitingOf([row.id], companyId),
       bookingRepo.answeredOf(row.id, agent, companyId),
+      coLoadingAgentRecordService.ofSailing(row.id, companyId, agent),
     ]);
     const booked = bookingsOf(row, waiting.get(row.id) ?? [], agent);
     const box = fillOf(row, service, planningPct, cargo, booked.inside);
@@ -131,7 +133,7 @@ class CoLoadingAgentService {
     const bookings = booked.mine.map((b) => agentBooking(b, notCountedWhy(row, b) ?? ""));
     const answered = decided.map(agentAnswered);
     const refused = answered.filter((b) => b.status === "refused").length;
-    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings), answered };
+    return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings), answered, record };
   }
 
   async found(id: string, agentCustomerId: string, companyId: string) {
@@ -219,6 +221,7 @@ class CoLoadingAgentService {
     });
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "taken") throw APIError.alreadyExists("This shipment is booked already.");
+    if (!("earlier" in outcome)) await this.told(row, agent, "Booked", kind, fields, jobNumber, caller, outcome.shipmentId);
     // The first send was still being written when this one was read.
     return { id: "earlier" in outcome ? this.sentBefore(outcome.earlier, typed) : outcome.id };
   }
@@ -234,6 +237,7 @@ class CoLoadingAgentService {
       fits(sum);
     };
     this.settled(await bookingRepo.change(booking, { ...fields, ...named }, expected, jobNumber, await this.by(caller), judge));
+    await this.told(row, booking.agentCustomerId, "Changed its booking", booking.kind, { ...fields, ...named }, jobNumber, caller, booking.shipmentId);
   }
 
   /**
@@ -261,8 +265,14 @@ class CoLoadingAgentService {
 
   /** Withdraws a booking that still waits; also once the sailing is closed for cargo, so that cargo not coming frees its room. */
   async withdrawBooking(id: string, expected: string, caller: Caller): Promise<void> {
-    const { booking, jobNumber } = await this.ownBooking(id, caller);
+    const { booking, jobNumber, row } = await this.ownBooking(id, caller);
     this.settled(await bookingRepo.change(booking, null, expected, jobNumber, await this.by(caller), () => undefined));
+    await this.told(row, booking.agentCustomerId, "Withdrew its booking", booking.kind, { shipper: booking.shipper, colli: booking.colli, weightKg: Number(booking.weightKg), volumeCbm: Number(booking.volumeCbm) }, jobNumber, caller, booking.shipmentId);
+  }
+
+  /** The agent's own booking, in the record. That it waits for us, the bell says by itself. */
+  private told(sailing: CoLoadingSailingRecord, agentCustomerId: string, did: string, kind: string, cargo: Parameters<typeof cargoWords>[1], jobNumber: string, caller: Caller, shipmentId: string | null): Promise<void> {
+    return coLoadingAgentRecordService.add("agent", { serviceId: sailing.serviceId, agentCustomerId, sailingId: sailing.id, did: "booked", shipmentIds: shipmentId ? [shipmentId] : [], text: `${did}: ${cargoWords(kind, cargo, jobNumber)}` }, caller);
   }
 
   private async ownBooking(id: string, caller: Caller) {

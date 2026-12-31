@@ -13,6 +13,7 @@ import { homeHelp, noAgentSailings } from "../../_lib/agentPortal";
 import { agentRunsBoxes, routeWords } from "../../_lib/agentQueue";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentBookings } from "./AgentBookings";
+import { AgentNews } from "./AgentNews";
 import { AgentQueue } from "./AgentQueue";
 import { AgentSailings } from "./AgentSailings";
 import { AgentWords } from "./AgentWords";
@@ -74,6 +75,7 @@ export function AgentHome({ agent }: { agent?: string }) {
         />
         {isAgent && <p className="m-0 basis-full text-[13px] text-slate-700">{homeHelp(service)}</p>}
       </div>
+      <AgentNews agent={agent} />
       {sailingsRead.refreshFailed && <RefreshFailed boxed what="list of sailings" onRetry={sailingsRead.refetch} />}
       <div className="grid grid-cols-2 gap-3 md:auto-cols-fr md:grid-flow-col md:grid-cols-none">
         {homeCounts(service, queue, sailings, today).map((c) => {

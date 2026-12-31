@@ -1,6 +1,7 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { customers } from "~encore/clients";
+import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
 import { isUuid } from "../../../lib/uuid";
@@ -9,6 +10,7 @@ import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
 import { cleanServiceMoney, moneyOfRow, type ServiceMoneyInput } from "../lib/coLoadingServiceMoney";
 import { ChangedMeanwhile, changedMeanwhileWords, serviceDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoadingLog";
+import { coordinatorsProblem } from "../lib/coLoadingAgentRecord";
 import { stillWithAgentRefusal } from "../lib/coLoadingAgentQueue";
 import { bookingsWaitRefusal } from "../lib/coLoadingSailing";
 import { DEFAULT_PLANNING_VOLUME_PCT, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
@@ -39,6 +41,7 @@ const toItem = (r: CoLoadingServiceRecord): CoLoadingServiceItem => ({
   transitDays: r.transitDays,
   hubDays: r.hubDays,
   handlingAgentId: r.handlingAgentId,
+  coordinatorIds: r.coordinatorIds,
 });
 
 const AGENT_NOT_FOUND = "The handling agent must be a company of the Customer Database with the Handling agent role";
@@ -201,6 +204,22 @@ class CoLoadingServiceService {
     if (wanted !== null && !names.has(wanted)) throw APIError.invalidArgument(AGENT_NOT_FOUND);
     const nameOf = (customerId: string | null) => (customerId === null ? "" : (names.get(customerId) ?? "a company no longer in the Customer Database"));
     const row = await unlessChanged("The handling agent of this service was", repo.setHandlingAgent(id, companyId, wanted, nameOf, expected?.toLowerCase() ?? expected, await whoIs(userId), requireNoneWaiting, despiteCargo ? undefined : requireNoneWithAgent));
+    if (!row) throw APIError.notFound("Service not found");
+    return toItem(row);
+  }
+
+  /**
+   * Names who hears of the service's handling agent in the bell (Council Outlay 18, D7): users of the company, not
+   * warehouse accounts; none, and the managers hear it. Not while the service is closed. `expected`: those the dialog showed.
+   */
+  async setCoordinators(id: string, coordinatorIds: string[], companyId: string, expected?: string[], userId?: string): Promise<CoLoadingServiceItem> {
+    const wanted = [...new Set(coordinatorIds.map((c) => c.toLowerCase()))];
+    await this.requireOpen(id, companyId);
+    const users = await companyUsersWithRoles();
+    const problem = coordinatorsProblem(wanted, users);
+    if (problem) throw APIError.invalidArgument(problem);
+    const nameOf = (ids: readonly string[]) => ids.map((i) => users.find((u) => u.id === i)).map((u) => (u ? u.displayName || u.email : "a former user")).join(", ");
+    const row = await unlessChanged("The coordinators of this service were", repo.setCoordinators(id, companyId, wanted, nameOf, expected, await whoIs(userId)));
     if (!row) throw APIError.notFound("Service not found");
     return toItem(row);
   }

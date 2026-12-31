@@ -34,7 +34,7 @@ import { companyUsers, companyUsersWithRoles } from "../../../lib/companyUsers";
 import { detailsTold, earlierSaves, goodsCompleted, isDangerousNotice, type CargoLinesSave } from "../lib/coLoadingDangerousDetails";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
-import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown, type WithinBox } from "../repositories/coLoadingSailing.repository";
+import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SaidOfMark, type SailingShown, type WithinBox } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
@@ -48,6 +48,8 @@ import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoading
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
 import { readAs } from "./coLoadingReadAs";
+import { datesChangedWords, stageWords } from "../lib/coLoadingAgentRecord";
+import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { warehouseStatesOf } from "./coLoadingWarehouseFacts";
 import { waitingInBoxes } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
@@ -907,6 +909,7 @@ class CoLoadingSailingService {
     }
     if (!row) throw APIError.notFound("Sailing not found");
     await this.boxTouched(row.id, actor.companyID);
+    await coLoadingAgentRecordService.weChanged(row.id, "dates", datesChangedWords(sailing, row), actor);
     return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 
@@ -969,6 +972,7 @@ class CoLoadingSailingService {
       { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate },
     );
     if (!row) throw APIError.notFound("Sailing not found");
+    if (row.stage !== sailing.stage) await coLoadingAgentRecordService.weChanged(row.id, "stage", stageWords(row.stage, row.departureDate), actor);
     return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 
@@ -980,7 +984,7 @@ class CoLoadingSailingService {
    * S1-06) - judged again on the stage under the sailing's lock, which a stage change takes too: one
    * set to Departed while the mark waited for it holds (Review R1-m11).
    */
-  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox): Promise<{ marked: number }> {
+  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox, said?: SaidOfMark): Promise<{ marked: number }> {
     const ids = this.several(shipmentIds, "mark");
     if (!isLoadState(state)) throw APIError.invalidArgument(`Pick the mark: ${Object.values(LOAD_STATE_LABEL).join(", ")}.`);
     const sailing = await this.get(id, actor.companyID);
@@ -995,7 +999,7 @@ class CoLoadingSailingService {
       const refusal = loadMarkRefusal(now.stage, state, isManager) ?? loadedWithMatchRefusal(now.stage, state, isManager, aboard);
       if (refusal) throw APIError.permissionDenied(refusal);
     };
-    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged, within))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged, within, said))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
     // Short-shipped takes it out of the box, any other mark puts it back: the "told that it is over" mark follows.
     await this.boxTouched(sailing.id, actor.companyID, [], false);
     if (state !== "short_shipped") await this.tellDangerousAboard(sailing.id, ids, actor);
@@ -1523,7 +1527,7 @@ class CoLoadingSailingService {
    * R1-m5): every screen that links to one asks first. Linked Loaded there with a party that matched in
    * sanctions screening is a manager's word, as marking it Loaded is (loadedWithMatchRefusal).
    */
-  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }, reason?: string, loadState?: string, within?: WithinBox): Promise<{ linked: number }> {
+  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }, reason?: string, loadState?: string, within?: WithinBox, said?: SaidOfMark): Promise<{ linked: number }> {
     const ids = [...new Set(shipmentIds)];
     if (ids.length === 0) throw APIError.invalidArgument("Pick the shipments to link.");
     // The API takes no more (MaxLen); never some of them in silence.
@@ -1551,7 +1555,7 @@ class CoLoadingSailingService {
       if (matched) throw APIError.permissionDenied(matched);
       const note = now.stage === "open" ? "" : (reason ?? "").trim();
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
-    }, within);
+    }, within, said);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     // Linked meanwhile by someone else: nothing is linked, and the list read again shows where.
     if (outcome === "taken") throw APIError.alreadyExists("A shipment was linked to a sailing meanwhile: nothing was linked. Try again.");

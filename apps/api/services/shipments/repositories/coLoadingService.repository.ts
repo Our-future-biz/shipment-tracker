@@ -1,6 +1,6 @@
 import { and, asc, count, eq, isNull, notExists, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
-import { changesBetween, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
+import { changesBetween, COORDINATORS_KIND, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
 import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
@@ -158,6 +158,14 @@ class CoLoadingServiceRepository {
           if (judgeCargo && agentRunsBoxes(now)) judgeCargo(await stillWithAgent(tx, id, companyId, now.handlingAgentId));
         },
       },
+    );
+  }
+
+  /** Names who hears of the handling agent, in the order given. `nameOf`: what each is called now, for the history. */
+  async setCoordinators(id: string, companyId: string, coordinatorIds: string[], nameOf: (ids: readonly string[]) => string, expected?: string[], by: ChangedBy = NOBODY): Promise<CoLoadingServiceRecord | null> {
+    const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
+    return this.write(id, companyId, { coordinatorIds }, (now) => expected !== undefined && !same(now.coordinatorIds, expected), by, (now) =>
+      same(now.coordinatorIds, coordinatorIds) ? [] : [{ kind: COORDINATORS_KIND, oldValue: nameOf(now.coordinatorIds), newValue: nameOf(coordinatorIds) }],
     );
   }
 

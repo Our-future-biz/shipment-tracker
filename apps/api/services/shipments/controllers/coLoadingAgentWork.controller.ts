@@ -16,7 +16,13 @@ export const coLoadingServiceAgentQueue = api(
 
 export const coLoadingAgentConfirm = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/agent-queue/confirm" },
-  async ({ id, shipmentIds }: { id: string; shipmentIds: Ids }): Promise<{ confirmed: number }> => service.confirm(id, shipmentIds, getAuthData()!),
+  async ({ id, shipmentIds, note }: { id: string; shipmentIds: Ids; note?: string & MaxLen<1200> }): Promise<{ confirmed: number }> => service.confirm(id, shipmentIds, note ?? "", getAuthData()!),
+);
+
+/** Our instruction to the agent about shipments confirmed to it; "" takes it off. At most 300 characters, counted by the service. */
+export const coLoadingAgentNote = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/agent-queue/note" },
+  async ({ id, shipmentIds, note }: { id: string; shipmentIds: Ids; note: string & MaxLen<1200> }): Promise<void> => service.noteToAgent(id, shipmentIds, note, getAuthData()!),
 );
 
 export const coLoadingAgentTakeBack = api(

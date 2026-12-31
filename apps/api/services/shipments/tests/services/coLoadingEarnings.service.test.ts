@@ -78,6 +78,7 @@ const invoicing = vi.hoisted(() => ({ _internalCoLoadingMoney: vi.fn(), _interna
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(async (..._args: unknown[]): Promise<{ parties: object[] }> => ({ parties: [] })) }));
 const names = vi.hoisted(() => ({ userNameOf: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ fx, invoicing, customers }));
 vi.mock("../../lib/userName", () => names);
@@ -844,7 +845,7 @@ describe("linking shipments to a sailing", () => {
 
   it("links them all, each once, as the one who links", async () => {
     expect(await service.linkShipments(SAILING, [...ids, ids[0]!], USER)).toEqual({ linked: 2 });
-    expect(repo.link).toHaveBeenCalledWith(SAILING, ids, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined);
+    expect(repo.link).toHaveBeenCalledWith(SAILING, ids, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined, undefined);
     expect(kept).toEqual([""]);
   });
 
@@ -948,7 +949,7 @@ describe("linking shipments to a sailing", () => {
       repo.setLoadStates.mockResolvedValue(true);
       expect(await service.setLoadStates(SAILING, [ids[0]!, ids[1]!, ids[0]!], "short_shipped", USER)).toEqual({ marked: 2 });
       // With the judge of the mark's rule on the stage under the sailing's lock (Review R1-m11).
-      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined);
+      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined, undefined);
       await expect(service.setLoadStates(SAILING, [ids[0]!], "sunk", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the mark: Booked, In hub, Loaded, Short-shipped." });
       await expect(service.setLoadStates(SAILING, [], "loaded", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the shipments to mark." });
       repo.setLoadStates.mockResolvedValue(false);

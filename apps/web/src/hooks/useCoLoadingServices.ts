@@ -190,6 +190,16 @@ export function useCoLoadingHandlingAgent(serviceId: string) {
   });
 }
 
+/** A manager names who hears of a service's handling agent in the bell; none: the managers do. The bell is read again too. */
+export function useCoLoadingCoordinators(serviceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { coordinatorIds: string[]; expected?: string[] }) => api.shipments.coLoadingServiceCoordinators(serviceId, v),
+    onSuccess: () => Promise.all([LIST_KEY, AGENT_WORK_KEY, AGENT_BOOKINGS_WAITING_KEY].map((queryKey) => qc.invalidateQueries({ queryKey }))),
+    onError: () => afterServiceRefused(qc, serviceId),
+  });
+}
+
 /** A manager sets a service's days at sea and days to the hub (Owl Council 2, S7): its sailings show their arrival. */
 export function useCoLoadingTransit(serviceId: string) {
   const qc = useQueryClient();
@@ -567,7 +577,7 @@ export function useSailingShipmentLinks(sailingId: string) {
   const refused = () => invalidateAfterSailingLinks(qc, sailingId);
   // `loadState`: on a sailing that has left, the mark the links start with (Test Council S1-07).
   const link = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; reason?: string; loadState?: "loaded" | "short_shipped" }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; reason?: string; loadState?: "loaded" | "short_shipped"; shortReason?: string; shortNote?: string }) => api.shipments.coLoadingSailingLinkShipments(sailingId, input),
     onSuccess: settle,
     onError: refused,
   });
@@ -580,7 +590,7 @@ export function useSailingShipmentLinks(sailingId: string) {
   });
   // Where shipments stand in the box, marked by hand (Owl Council 2, L1): what it leaves stale, see afterMark.
   const mark = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
     onSuccess: () => afterMark(qc),
     onError: refused,
   });
@@ -653,12 +663,16 @@ export function useSailingCandidates(serviceName: string, search: string, enable
   return { candidates: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, error: query.error, refetch: query.refetch };
 }
 
+/** How often the agent portal reads its lists again by itself while it is open (Council Outlay 18, T3). */
+const PORTAL_REFRESH_MS = 60_000;
+
 /** The agent portal's sailings. `agent`: whose portal our own people look at; left out by an agent, who gets their own. Boxes fill from other people's work: read again on coming back. */
 export function useAgentSailings(agent?: string, enabled = true) {
   const query = useQuery({
     queryKey: [...LIST_KEY, "agent", agent ?? "own"],
     queryFn: () => api.shipments.coLoadingAgentSailings({ agent }),
     enabled,
+    refetchInterval: PORTAL_REFRESH_MS,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
@@ -739,11 +753,22 @@ export function useAgentQueue(agent?: string, enabled = true) {
     queryKey: [...LIST_KEY, "agent", agent ?? "own", "queue"],
     queryFn: () => api.shipments.coLoadingAgentQueue({ agent }),
     enabled,
+    refetchInterval: PORTAL_REFRESH_MS,
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
   return { queue: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
+
+/** What we did that the agent's account has not taken off yet (`agent`: whose, for our own people). */
+export function useAgentNews(agent?: string) {
+  const qc = useQueryClient();
+  const queryKey = [...LIST_KEY, "agent", agent ?? "own", "news"];
+  const query = useQuery({ queryKey, queryFn: async () => (await api.shipments.coLoadingAgentNews({ agent })).news, staleTime: 0, refetchInterval: PORTAL_REFRESH_MS, refetchOnWindowFocus: true });
+  const seen = useMutation({ mutationFn: (ids: string[]) => api.shipments.coLoadingAgentNewsSeen({ ids }), onSettled: () => qc.invalidateQueries({ queryKey }) });
+  return { news: query.data ?? [], isError: query.isError && query.data === undefined, seen };
+}
+export type AgentRecordLine = interfaces.AgentRecordLine;
 
 /** What the agent does with its queue and the boxes of its import services. All of Co-Loading is read again after each, a refused one too. */
 export function useAgentQueueActions() {
@@ -754,14 +779,15 @@ export function useAgentQueueActions() {
   const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentCargoChange(id, input), onSettled });
   const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoWithdraw(id, { expected }), onSettled });
   const received = useMutation({ mutationFn: (input: { shipmentIds: string[]; day: string | null }) => api.shipments.coLoadingAgentReceived(input), onSettled });
+  const hold = useMutation({ mutationFn: (input: { shipmentIds: string[]; reason: string; note: string }) => api.shipments.coLoadingAgentHold(input), onSettled });
   const put = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentPut(sailingId, { shipmentIds }), onSettled });
   const takeOut = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentTakeOut(sailingId, { shipmentIds }), onSettled });
   const move = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { toSailingId: string; reason: string }) => api.shipments.coLoadingAgentMove(sailingId, input), onSettled });
-  const mark = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { state: string }) => api.shipments.coLoadingAgentMark(sailingId, input), onSettled });
+  const mark = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { state: string; shortReason?: string; shortNote?: string; loadedColli?: number | null }) => api.shipments.coLoadingAgentMark(sailingId, input), onSettled });
   const close = useMutation({ mutationFn: (sailingId: string) => api.shipments.coLoadingAgentClose(sailingId), onSettled });
   const propose = useMutation({ mutationFn: ({ serviceId, ...input }: BoxProposalInput & { serviceId: string }) => api.shipments.coLoadingAgentBoxPropose(serviceId, input), onSettled });
   const withdrawBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxWithdraw(id), onSettled });
-  return { ask, change, withdraw, received, put, takeOut, move, mark, close, propose, withdrawBox };
+  return { ask, change, withdraw, received, hold, put, takeOut, move, mark, close, propose, withdrawBox };
 }
 
 /** An import service's handling agent's queue, for our people. */
@@ -786,13 +812,14 @@ export function useServiceAgentActions(serviceId: string) {
     void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
     return afterShipmentSailingWrite(qc);
   };
-  const confirm = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentConfirm(serviceId, { shipmentIds }), onSettled });
+  const confirm = useMutation({ mutationFn: (input: { shipmentIds: string[]; note?: string }) => api.shipments.coLoadingAgentConfirm(serviceId, input), onSettled });
+  const note = useMutation({ mutationFn: (input: { shipmentIds: string[]; note: string }) => api.shipments.coLoadingAgentNote(serviceId, input), onSettled });
   const takeBack = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentTakeBack(serviceId, { shipmentIds }), onSettled });
   const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoAccept(id, { expected }), onSettled });
   const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
   const approveBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxApprove(id), onSettled });
   const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
-  return { confirm, takeBack, accept, refuse, approveBox, refuseBox };
+  return { confirm, note, takeBack, accept, refuse, approveBox, refuseBox };
 }
 
 /** The bell: what handling agents wait for on import services, and what they did in our boxes. */
@@ -811,6 +838,7 @@ export function useAgentSailing(id: string, agent?: string, enabled = true) {
     queryKey: [...LIST_KEY, "agent", agent ?? "own", id],
     queryFn: () => api.shipments.coLoadingAgentSailing(id, { agent }),
     enabled: enabled && isId,
+    refetchInterval: PORTAL_REFRESH_MS,
     staleTime: 0,
     refetchOnWindowFocus: true,
     retry: (failures, err) => !isNotFound(err) && failures < 1,

@@ -22,6 +22,7 @@ const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: v
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(), _internalCustomerRefs: vi.fn() }));
 const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ fx: {}, invoicing: {}, customers, warehouse }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));

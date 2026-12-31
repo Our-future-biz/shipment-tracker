@@ -79,7 +79,7 @@ const day = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d.slice(8, 10)}.$
 const FACT_LABEL: Record<string, string> = { vessel: "Vessel", voyage: "Voyage", pol: "Port of Loading", pod: "Port of Discharge", hub: "HUB", container_type: "Container type" };
 
 /** A kept change of the sailing itself, in words; null for one that is not the sailing's own (a box cost: money, shown on Earnings only). */
-export function changeEntry(c: { containerNo: number; kind: string; oldAmount: string | number | null; newAmount: string | number | null; oldNote: string; newNote: string; changedByName: string; changedAt: Date }): SailingHistoryEntry | null {
+export function changeEntry(c: { containerNo: number; kind: string; oldAmount: string | number | null; newAmount: string | number | null; oldNote: string; newNote: string; reason?: string; changedByName: string; changedAt: Date }): SailingHistoryEntry | null {
   if (c.containerNo !== 0) return null;
   const base = { at: c.changedAt.toISOString(), by: c.changedByName };
   const words = (v: string) => v || "none";
@@ -87,7 +87,7 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   if (c.kind === "note") return { ...base, kind: "note", text: c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared" };
   if (c.kind === "check") return { ...base, kind: "check", text: c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}` };
   if (c.kind === "master_job") return { ...base, kind: "changed", text: `Master Job: ${words(c.oldNote)} → ${words(c.newNote)}` };
-  if (c.kind === "load_state") return { ...base, kind: "changed", text: loadStateChangeWords(c.newNote, Number(c.newAmount ?? 0)) };
+  if (c.kind === "load_state") return { ...base, kind: "changed", text: loadStateChangeWords(c.newNote, Number(c.newAmount ?? 0), c.reason) };
   // A handling agent's booking in the portal (lib/coLoadingBooking bookingWords): the sentence is kept whole.
   if (c.kind === "agent_booking") return { ...base, kind: "changed", text: c.newNote };
   if (c.kind === "containers") return { ...base, kind: "changed", text: `Number of containers: ${Number(c.oldAmount ?? 0)} → ${Number(c.newAmount ?? 0)}` };

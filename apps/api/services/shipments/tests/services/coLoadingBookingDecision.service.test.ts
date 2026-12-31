@@ -8,6 +8,8 @@ const lanes = vi.hoisted(() => ({ requireOpen: vi.fn() }));
 const shipments = vi.hoisted(() => ({ create: vi.fn(), getById: vi.fn(), update: vi.fn() }));
 const push = vi.hoisted(() => ({ deliverShipmentPushes: vi.fn(), oweAgentCharges: vi.fn() }));
 const box = vi.hoisted(() => ({ boxTouched: vi.fn() }));
+const record = vi.hoisted(() => ({ add: vi.fn(), hearer: vi.fn(async (a: { userID: string; role?: string }) => ({ userId: a.userID, manager: a.role === "manager", unheard: [] })) }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: record }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ customers }));
@@ -231,10 +233,10 @@ describe("refusing, the list and the bell", () => {
     expect(await service.waiting(SAILING, COMPANY)).toMatchObject([{ inBox: false, declaredGoods: "differs", ownAdr: [expect.stringContaining("1950")] }]);
   });
 
-  it("tells a manager of every sailing, anybody else of what they made", async () => {
+  it("asks for what this person hears of (coLoadingAgentRecord.service hearer)", async () => {
     bookings.waitingSailings.mockResolvedValue([]);
     await service.waitingFor(staff);
     await service.waitingFor({ ...user, role: "manager" });
-    expect(bookings.waitingSailings.mock.calls).toEqual([[COMPANY, "u1"], [COMPANY, null]]);
+    expect(bookings.waitingSailings.mock.calls).toEqual([[COMPANY, { userId: "u1", manager: false, unheard: [] }], [COMPANY, { userId: "u1", manager: true, unheard: [] }]]);
   });
 });

@@ -10,6 +10,7 @@ import { businessDateTime } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, HINT } from "@/styles/ui";
 import { checklistCount, logEditing } from "../_lib/sailingLog";
+import { AgentRecordCard } from "./AgentRecordCard";
 import { CustomersToldCard } from "./CustomersToldCard";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -107,6 +108,8 @@ export function SailingLogTab({
       </div>
 
       <CustomersToldCard sailingId={sailingId} />
+
+      <AgentRecordCard lines={log.agentRecord ?? []} toAgent={false} time={businessDateTime} />
 
       <SectionCard title="History" bodyClassName="p-0" extra={<CountChip count={log.history.length} />}>
         <ol className="m-0 list-none p-0">

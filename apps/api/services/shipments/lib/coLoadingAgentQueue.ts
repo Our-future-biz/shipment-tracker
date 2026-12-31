@@ -1,4 +1,5 @@
 import type { AgentQueueStatus } from "../interfaces/interfaces";
+import { jobsWords, markWords, sentences } from "./coLoadingAgentRecord";
 import { stageHasLeft } from "./coLoadingSailing";
 
 // The rules of the queue of a handling agent who runs the consolidation (owner's request and answers, 31 Dec 2026):
@@ -66,14 +67,13 @@ export const markRefusal = (stage: string): string | null => (stageHasLeft(stage
 export const AGENT_MARKS = ["booked", "loaded", "short_shipped"] as const;
 export type AgentMark = (typeof AGENT_MARKS)[number];
 export const isAgentMark = (v: unknown): v is AgentMark => (AGENT_MARKS as readonly unknown[]).includes(v);
-const MARK_WORDS: Record<AgentMark, string> = { booked: "marked not loaded", loaded: "marked Loaded", short_shipped: "marked Short-shipped" };
 
-/** What the agent did, for the bell. `jobs`: the shipments' numbers; from the sixth on, only how many more. */
-export function actWords(did: "put" | "out" | "moved" | "closed" | AgentMark, jobs: readonly string[], to = "", notes: readonly string[] = []): string {
-  const shown = jobs.slice(0, 5).join(", ") + (jobs.length > 5 ? ` and ${jobs.length - 5} more` : "");
+/** What the agent did, for the record and the bell. `jobs`: the shipments' numbers; `said`: what was said with a mark. */
+export function actWords(did: "put" | "out" | "moved" | "closed" | AgentMark, jobs: readonly string[], to = "", notes: readonly string[] = [], said = ""): string {
+  const shown = jobsWords(jobs);
   const words =
-    did === "closed" ? "Box closed for cargo" : did === "put" ? `Put in the box: ${shown}` : did === "out" ? `Taken out of the box: ${shown}` : did === "moved" ? `Moved to ${to}: ${shown}` : `${shown} ${MARK_WORDS[did]}`;
-  return [words, ...notes].join(". ").slice(0, 2000);
+    did === "closed" ? "Box closed for cargo" : did === "put" ? `Put in the box: ${shown}` : did === "out" ? `Taken out of the box: ${shown}` : did === "moved" ? `Moved to ${to}: ${shown}` : markWords(did, shown, said);
+  return sentences(words, ...notes);
 }
 
 /** The latest calendar day anywhere on Earth at this moment (UTC+14), YYYY-MM-DD: an agent's own today is never after it. */

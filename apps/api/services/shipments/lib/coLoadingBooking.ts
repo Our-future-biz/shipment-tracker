@@ -127,12 +127,20 @@ export function declaredGoods(b: { dangerous: boolean; adrUn: string; adrClass: 
   return lines.length <= 1 ? "write" : "mark";
 }
 
-/** A booking in the sailing's history, which everybody reads: no money. */
-export function bookingWords(did: "made" | "changed" | "withdrawn" | "accepted" | "refused", kind: string, b: { shipper: string; colli: number; weightKg: number; volumeCbm: number }, jobNumber = ""): string {
+interface BookedCargo {
+  shipper: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+}
+/** What a booking is of, without its money: its kind, its shipment or shipper, its figures. */
+export function cargoWords(kind: string, b: BookedCargo, jobNumber = ""): string {
   const n = (v: number) => v.toLocaleString("en-US", { maximumFractionDigits: 3 });
   const label = isBookingKind(kind) ? BOOKING_KIND_LABEL[kind].toLowerCase() : kind;
-  return `Agent booking ${did}: ${label}, ${jobNumber || b.shipper || "no shipper"}, ${n(b.colli)} colli, ${n(b.weightKg)} kg, ${n(b.volumeCbm)} cbm`;
+  return `${label}, ${jobNumber || b.shipper || "no shipper"}, ${n(b.colli)} colli, ${n(b.weightKg)} kg, ${n(b.volumeCbm)} cbm`;
 }
+/** A booking in the sailing's history, which everybody reads: no money. */
+export const bookingWords = (did: "made" | "changed" | "withdrawn" | "accepted" | "refused", kind: string, b: BookedCargo, jobNumber = ""): string => `Agent booking ${did}: ${cargoWords(kind, b, jobNumber)}`;
 
 // ─── Our people's answer ───
 

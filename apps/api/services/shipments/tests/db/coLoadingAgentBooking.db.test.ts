@@ -320,14 +320,15 @@ describe("a handling agent's booking", () => {
 
   it("is told on the bell to the maker of its sailing or service, and to a manager for every sailing", async () => {
     const [companyId, maker, owner] = [randomUUID(), randomUUID(), randomUUID()];
+    const hears = (userId: string, manager = false) => ({ userId, manager, unheard: [] });
     const [service] = await db.insert(services).values({ companyId, name: "Shanghai", serviceName: "CNSHA", mode: "sea_lcl", direction: "import", pol: "A", pod: "B", hub: "C", createdById: owner } as typeof services.$inferInsert).returning();
     const s = await newSailing(companyId);
     await db.update(sailings).set({ serviceId: service!.id, createdById: maker }).where(eq(sailings.id, s.id));
     await book(s.id, companyId, randomUUID());
     await book(s.id, companyId, randomUUID());
-    for (const who of [null, maker, owner]) expect(await repo.waitingSailings(companyId, who)).toMatchObject([{ sailingId: s.id, serviceId: service!.id, service: "Shanghai", vessel: "WEEK 2", waiting: 2, since: expect.any(Date) }]);
-    expect(await repo.waitingSailings(companyId, randomUUID())).toEqual([]);
-    expect(await repo.waitingSailings(randomUUID(), null)).toEqual([]);
+    for (const who of [hears(randomUUID(), true), hears(maker), hears(owner)]) expect(await repo.waitingSailings(companyId, who)).toMatchObject([{ sailingId: s.id, serviceId: service!.id, service: "Shanghai", vessel: "WEEK 2", waiting: 2, since: expect.any(Date) }]);
+    expect(await repo.waitingSailings(companyId, hears(randomUUID()))).toEqual([]);
+    expect(await repo.waitingSailings(randomUUID(), hears(maker, true))).toEqual([]);
   });
 
   it("is answered to its own agent only, with where its shipment stands now", async () => {

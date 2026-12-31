@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn(), usersList: vi.fn() }));
-const queue = vi.hoisted(() => ({ shipmentsOf: vi.fn(), standing: vi.fn(), askedOf: vi.fn(), proposalsOf: vi.fn(), toConfirm: vi.fn(), confirm: vi.fn(), takeBack: vi.fn(), ensureConfirmed: vi.fn(), holdConfirmed: vi.fn(), holdBox: vi.fn(), ownInBox: vi.fn(), setReceived: vi.fn(), ask: vi.fn(), cargoOf: vi.fn(), change: vi.fn(), holdAsked: vi.fn(), confirmAsked: vi.fn(), refuseAsked: vi.fn(), propose: vi.fn(), proposal: vi.fn(), settleProposal: vi.fn(), addAct: vi.fn(), waitingForUs: vi.fn(), actsFor: vi.fn(), actsSeen: vi.fn() }));
+const queue = vi.hoisted(() => ({ shipmentsOf: vi.fn(), standing: vi.fn(), askedOf: vi.fn(), proposalsOf: vi.fn(), toConfirm: vi.fn(), confirm: vi.fn(), takeBack: vi.fn(), ensureConfirmed: vi.fn(), holdConfirmed: vi.fn(), holdBox: vi.fn(), ownInBox: vi.fn(), setReceived: vi.fn(), setHold: vi.fn(), setOurNote: vi.fn(), endHold: vi.fn(), ask: vi.fn(), cargoOf: vi.fn(), change: vi.fn(), holdAsked: vi.fn(), confirmAsked: vi.fn(), refuseAsked: vi.fn(), propose: vi.fn(), proposal: vi.fn(), settleProposal: vi.fn(), addAct: vi.fn(), waitingForUs: vi.fn(), actsFor: vi.fn(), actsSeen: vi.fn() }));
 const sailings = vi.hoisted(() => ({ get: vi.fn(), boxShipments: vi.fn(), cargoOfShipments: vi.fn(), shipmentsToLink: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
 const roll = vi.hoisted(() => ({ link: vi.fn(), remove: vi.fn(), move: vi.fn(), mark: vi.fn() }));
@@ -10,14 +10,18 @@ const box = vi.hoisted(() => ({ fillOf: vi.fn(), create: vi.fn() }));
 const booked = vi.hoisted(() => ({ waitingInBoxes: vi.fn() }));
 const shipments = vi.hoisted(() => ({ create: vi.fn() }));
 const push = vi.hoisted(() => ({ oweAgentCharges: vi.fn(), deliverShipmentPushes: vi.fn() }));
+const records = vi.hoisted(() => ({ add: vi.fn(), ofAgent: vi.fn(), bellFor: vi.fn(), newsOf: vi.fn(), seen: vi.fn(), coordinated: vi.fn() }));
+const people = vi.hoisted(() => ({ companyUsers: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("~encore/clients", () => ({ auth }));
-vi.mock("../../../../lib/companyUsers", () => ({ userEmailOf: async () => " Jana@CTO.cz " }));
+vi.mock("../../../../lib/companyUsers", () => ({ userEmailOf: async () => " Jana@CTO.cz ", companyUsers: people.companyUsers }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Agent Wang" }));
 vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ coLoadingAgentQueueRepository: queue, ConfirmedMeanwhile: class extends Error {}, askedByAgent: async () => 0 }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: {} }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
+vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: records }));
+vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: lanes }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: lanes }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: { create: box.create }, fillOf: box.fillOf, toItem: (r: object) => r, masterJobArrivalsOf: async () => new Map() }));
 vi.mock("../../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: departure }));
@@ -64,14 +68,16 @@ beforeEach(() => {
   queue.askedOf.mockResolvedValue([]);
   queue.proposalsOf.mockResolvedValue([]);
   queue.ownInBox.mockImplementation(async (_s: string, _a: string, ids: string[]) => ids.map((id) => ({ id, jobNumber: id === A ? "CZ1" : "CZ2", masterJobId: null, loadState: "booked" })));
-  queue.setReceived.mockResolvedValue(true);
+  for (const said of [queue.setReceived, queue.setHold, queue.setOurNote]) said.mockResolvedValue([{ serviceId: LANE, shipmentId: A, jobNumber: "CZ1" }]);
+  records.ofAgent.mockResolvedValue([{ id: A, jobNumber: "CZ1" }]);
+  records.coordinated.mockResolvedValue([]);
   queue.settleProposal.mockResolvedValue(true);
   box.fillOf.mockReturnValue({ volume: { used: 0, max: 76 }, weight: { used: 0, max: 26_000 }, rows: [] });
   for (const act of [roll.link, roll.remove, roll.move, roll.mark]) act.mockResolvedValue({ notes: [] });
 });
 
 /** What the agent does in a box. */
-const acts = [() => service.put(SAILING, [A], agent), () => service.takeOut(SAILING, [A], agent), () => service.move(SAILING, [A], OTHER, "Full", agent), () => service.mark(SAILING, [A], "loaded", agent), () => service.close(SAILING, agent)];
+const acts = [() => service.put(SAILING, [A], agent), () => service.takeOut(SAILING, [A], agent), () => service.move(SAILING, [A], OTHER, "Full", agent), () => service.mark(SAILING, [A], "loaded", {}, agent), () => service.close(SAILING, agent)];
 
 describe("whose queue it is", () => {
   it("lists the import services of the agent's own company, whoever the request asks for", async () => {
@@ -82,7 +88,7 @@ describe("whose queue it is", () => {
   });
 
   it("is changed by the agent's account only", async () => {
-    const all = [() => service.put(SAILING, [A], staff), () => service.takeOut(SAILING, [A], staff), () => service.move(SAILING, [A], OTHER, "Full", staff), () => service.mark(SAILING, [A], "loaded", staff), () => service.close(SAILING, staff), () => service.received([A], null, staff), () => service.ask(LANE, "nominated", cargo, undefined, staff), () => service.propose(LANE, proposed, "", staff)];
+    const all = [() => service.put(SAILING, [A], staff), () => service.takeOut(SAILING, [A], staff), () => service.move(SAILING, [A], OTHER, "Full", staff), () => service.mark(SAILING, [A], "loaded", {}, staff), () => service.close(SAILING, staff), () => service.received([A], null, staff), () => service.ask(LANE, "nominated", cargo, undefined, staff), () => service.propose(LANE, proposed, "", staff)];
     for (const call of all) await expect(call()).rejects.toMatchObject({ code: "permission_denied" });
     for (const act of [roll.link, roll.remove, roll.move, roll.mark, departure.setStage, queue.ask, queue.propose, queue.setReceived]) expect(act).not.toHaveBeenCalled();
   });
@@ -102,7 +108,8 @@ describe("the agent's work in a box", () => {
     roll.link.mockResolvedValue({ notes: ["CZ1: check its dates."] });
     await service.put(SAILING, [A.toUpperCase(), A, B], agent);
     expect(roll.link).toHaveBeenCalledWith(SAILING, [A, B], agent, undefined, undefined, expect.any(Function));
-    expect(queue.addAct).toHaveBeenCalledWith({ companyId: COMPANY, serviceId: LANE, sailingId: SAILING, text: "Put in the box: CZ1, CZ2. CZ1: check its dates.", shipmentIds: [A, B], byName: "Agent Wang" });
+    // What could not be done with it is for our people alone.
+    expect(records.add).toHaveBeenCalledWith({ companyId: COMPANY, serviceId: LANE, sailingId: SAILING, toSailingId: null, agentCustomerId: MINE, side: "agent", did: "put", text: "Put in the box: CZ1, CZ2. CZ1: check its dates", agentText: "Put in the box: CZ1, CZ2", shipmentIds: [A, B], byId: "ag1", byName: "Agent Wang" });
   });
 
   it("puts in nothing that is not in its list, is in a box already, or no longer fits the service", async () => {
@@ -158,8 +165,8 @@ describe("the agent's work in a box", () => {
     queue.ownInBox.mockResolvedValue([{ id: A, jobNumber: "CZ1", masterJobId: "mj", loadState: "booked" }]);
     for (const act of [() => service.takeOut(SAILING, [A], agent), () => service.move(SAILING, [A], OTHER, "Full", agent)]) await expect(act()).rejects.toMatchObject({ message: expect.stringContaining("Master Job") });
     // Marking it is the agent's: it stays on the Master Job.
-    await service.mark(SAILING, [A], "short_shipped", agent);
-    expect(roll.mark).toHaveBeenCalledWith(SAILING, [A], "short_shipped", false, agent, expect.any(Function));
+    await service.mark(SAILING, [A], "short_shipped", { reason: "no_space" }, agent);
+    expect(roll.mark).toHaveBeenCalledWith(SAILING, [A], "short_shipped", false, agent, expect.any(Function), { reason: "no_space" });
   });
 
   it("moves with a reason to another box of the same service, with none of our facts written", async () => {
@@ -167,7 +174,7 @@ describe("the agent's work in a box", () => {
     await expect(service.move(SAILING, [A], SAILING, "Full", agent)).rejects.toMatchObject({ code: "invalid_argument" });
     await service.move(SAILING, [A], OTHER, " Full ", agent);
     expect(roll.move).toHaveBeenCalledWith(SAILING, [A], OTHER, "Full", { copyFacts: false, leaveMasterJob: false }, agent, false, expect.any(Function));
-    expect(queue.addAct).toHaveBeenCalledWith(expect.objectContaining({ text: "Moved to WEEK 2: CZ1. Reason: Full" }));
+    expect(records.add).toHaveBeenCalledWith(expect.objectContaining({ text: "Moved to WEEK 2: CZ1. Reason: Full", toSailingId: OTHER }));
     // Closed while it was on its way: no longer moved out.
     const within = roll.move.mock.calls[0]![7] as (tx: unknown, now: object, from: object) => Promise<void>;
     queue.holdBox.mockResolvedValue({ service: lane(LANE, MINE), inBox: [] });
@@ -176,12 +183,12 @@ describe("the agent's work in a box", () => {
   });
 
   it("marks its own shipments until the box leaves, never In hub", async () => {
-    await expect(service.mark(SAILING, [A], "in_hub", agent)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.mark(SAILING, [A], "in_hub", {}, agent)).rejects.toMatchObject({ code: "invalid_argument" });
     queue.ownInBox.mockResolvedValue([]);
-    await expect(service.mark(SAILING, [A], "loaded", agent)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.mark(SAILING, [A], "loaded", {}, agent)).rejects.toMatchObject({ code: "not_found" });
     queue.ownInBox.mockResolvedValue([{ id: A, jobNumber: "CZ1", masterJobId: null, loadState: "booked" }]);
     sailings.get.mockResolvedValue(row({ stage: "departed" }));
-    await expect(service.mark(SAILING, [A], "loaded", agent)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(service.mark(SAILING, [A], "loaded", {}, agent)).rejects.toMatchObject({ code: "failed_precondition" });
     expect(roll.mark).not.toHaveBeenCalled();
   });
 
@@ -190,14 +197,14 @@ describe("the agent's work in a box", () => {
     const inBox = (id: string, volumeCbm: number, loadState: string, counted = true) => ({ shipmentId: id, volumeCbm, weightKg: 10, loadState, counted });
     queue.ownInBox.mockResolvedValue([{ id: A, jobNumber: "CZ1", masterJobId: null, loadState: "short_shipped" }]);
     box.fillOf.mockReturnValue({ volume: { used: 70, max: 76 }, weight: null, rows: [inBox(A, 10, "short_shipped"), inBox(B, 70, "booked")] });
-    for (const state of ["loaded", "booked"]) await expect(service.mark(SAILING, [A], state, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("does not fit in the box: 80 of at most 76 cbm") });
+    for (const state of ["loaded", "booked"]) await expect(service.mark(SAILING, [A], state, {}, agent)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("does not fit in the box: 80 of at most 76 cbm") });
     expect(roll.mark).not.toHaveBeenCalled();
     // Short-shipped once more adds nothing, and neither does a cancelled one.
-    await service.mark(SAILING, [A], "short_shipped", agent);
+    await service.mark(SAILING, [A], "short_shipped", { reason: "no_space" }, agent);
     box.fillOf.mockReturnValue({ volume: { used: 70, max: 76 }, weight: null, rows: [inBox(A, 10, "short_shipped", false), inBox(B, 70, "booked")] });
-    await service.mark(SAILING, [A], "loaded", agent);
+    await service.mark(SAILING, [A], "loaded", {}, agent);
     box.fillOf.mockReturnValue({ volume: { used: 60, max: 76 }, weight: null, rows: [inBox(A, 10, "short_shipped"), inBox(B, 60, "booked")] });
-    await service.mark(SAILING, [A], "loaded", agent);
+    await service.mark(SAILING, [A], "loaded", {}, agent);
     expect(roll.mark).toHaveBeenCalledTimes(3);
     // Judged again in the transaction that marks it: filled, or gone, meanwhile.
     const within = roll.mark.mock.calls[2]![5] as (tx: unknown, now: object) => Promise<void>;
@@ -215,13 +222,13 @@ describe("the agent's work in a box", () => {
     const refused = await service.close(SAILING, agent).catch((err: Error) => err);
     expect(refused).toMatchObject({ code: "failed_precondition" });
     expect((refused as Error).message).not.toMatch(/sanction|manager|party/i);
-    expect(queue.addAct).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining("a manager has to do it") }));
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining("a manager has to do it") }));
     sailings.get.mockResolvedValue(row({ stage: "departed" }));
     await expect(service.close(SAILING, agent)).rejects.toMatchObject({ code: "failed_precondition" });
   });
 
   it("stands though our bell could not be told", async () => {
-    queue.addAct.mockRejectedValue(new Error("down"));
+    records.add.mockRejectedValue(new Error("down"));
     await expect(service.put(SAILING, [A], agent)).resolves.toBeUndefined();
   });
 });
@@ -269,13 +276,14 @@ describe("what the agent asks us for", () => {
 
   it("says the day its cargo came in, on what is in its list", async () => {
     await service.received([A], "2026-01-02", agent);
-    expect(queue.setReceived).toHaveBeenCalledWith(MINE, [A], "2026-01-02", COMPANY, "Agent Wang");
+    expect(queue.setReceived).toHaveBeenCalledWith(MINE, [A], "2026-01-02", COMPANY, { id: "ag1", name: "Agent Wang" });
+    expect(records.add).toHaveBeenCalledWith(expect.objectContaining({ side: "agent", did: "received", sailingId: null, shipmentIds: [A], text: "Received on 02.01.2026: CZ1", agentText: "Received on 02.01.2026: CZ1" }));
     await expect(service.received([A], "2999-01-01", agent)).rejects.toMatchObject({ code: "invalid_argument" });
     // Put in a box by our people, never confirmed: it gets its row first.
     queue.shipmentsOf.mockResolvedValue({ rows: [queued(A, { confirmedAt: null, sailingId: SAILING })], more: false });
     await service.received([A], null, agent);
     expect(queue.ensureConfirmed).toHaveBeenCalledWith(LANE, MINE, [A], COMPANY);
-    queue.setReceived.mockResolvedValue(false);
+    queue.setReceived.mockResolvedValue(null);
     await expect(service.received([B], null, agent)).rejects.toMatchObject({ code: "not_found" });
   });
 });
@@ -283,13 +291,13 @@ describe("what the agent asks us for", () => {
 describe("our side", () => {
   it("confirms to the import service's own agent, all or none", async () => {
     queue.toConfirm.mockResolvedValue({ rows: [{ id: A }, { id: B }], more: false });
-    expect(await service.confirm(LANE, [A, B], staff)).toEqual({ confirmed: 2 });
-    expect(queue.confirm).toHaveBeenCalledWith(LANE, MINE, [A, B], COMPANY, { id: "u1", name: "Agent Wang" }, expect.any(Function));
+    expect(await service.confirm(LANE, [A, B], "", staff)).toEqual({ confirmed: 2 });
+    expect(queue.confirm).toHaveBeenCalledWith(LANE, MINE, [A, B], COMPANY, { id: "u1", name: "Agent Wang" }, expect.any(Function), "");
     queue.toConfirm.mockResolvedValue({ rows: [{ id: A }], more: false });
-    await expect(service.confirm(LANE, [A, B], staff)).rejects.toMatchObject({ code: "failed_precondition" });
+    await expect(service.confirm(LANE, [A, B], "", staff)).rejects.toMatchObject({ code: "failed_precondition" });
     for (const other of [lane(LANE, null), lane(LANE, MINE, "export")]) {
       lanes.requireOpen.mockResolvedValue(other);
-      await expect(service.confirm(LANE, [A], staff)).rejects.toMatchObject({ code: "failed_precondition" });
+      await expect(service.confirm(LANE, [A], "", staff)).rejects.toMatchObject({ code: "failed_precondition" });
     }
     expect(queue.confirm).toHaveBeenCalledTimes(1);
   });
@@ -349,14 +357,71 @@ describe("our side", () => {
     await expect(service.refuseAsked(ASKED, "t", "", staff)).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
-  it("tells managers of every service, and others of what is theirs", async () => {
+  it("says its note with the confirming and changes it later; the agent reads it without who wrote it", async () => {
+    queue.toConfirm.mockResolvedValue({ rows: [{ id: A, jobNumber: "CZ1" }], more: false });
+    await service.confirm(LANE, [A], " Deliver to the CFS by the 5th. ", staff);
+    expect(queue.confirm).toHaveBeenCalledWith(LANE, MINE, [A], COMPANY, expect.anything(), expect.any(Function), "Deliver to the CFS by the 5th.");
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ side: "ours", did: "confirmed", text: "Confirmed to the agent: CZ1. Our note: Deliver to the CFS by the 5th", agentText: "Confirmed to you: CZ1. Deliver to the CFS by the 5th" }));
+    await service.noteToAgent(LANE, [A], "By the 6th", staff);
+    expect(queue.setOurNote).toHaveBeenCalledWith(MINE, [A], "By the 6th", COMPANY);
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ side: "ours", did: "note", agentText: "Note on CZ1: By the 6th" }));
+    queue.setOurNote.mockResolvedValue([]);
+    records.add.mockClear();
+    await service.noteToAgent(LANE, [A], "By the 6th", staff);
+    expect(records.add).not.toHaveBeenCalled();
+    queue.setOurNote.mockResolvedValue(null);
+    await expect(service.noteToAgent(LANE, [A], "x", staff)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.noteToAgent(LANE, [A], "x".repeat(301), staff)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("tells a manager of what no coordinator who is still here hears", async () => {
     queue.waitingForUs.mockResolvedValue([]);
-    queue.actsFor.mockResolvedValue([]);
+    records.bellFor.mockResolvedValue([]);
+    records.coordinated.mockResolvedValue([{ id: LANE, coordinatorIds: ["gone"] }, { id: OTHER, coordinatorIds: ["gone", "here"] }]);
+    people.companyUsers.mockResolvedValue([{ id: "here", email: "", displayName: "" }]);
     await service.work(staff);
-    expect(queue.waitingForUs).toHaveBeenLastCalledWith(COMPANY, "u1");
-    expect(queue.actsFor).toHaveBeenLastCalledWith(COMPANY, "u1", false, expect.any(Date));
-    await service.work({ ...staff, role: "manager" });
-    expect(queue.waitingForUs).toHaveBeenLastCalledWith(COMPANY, null);
-    expect(queue.actsFor).toHaveBeenLastCalledWith(COMPANY, "u1", true, expect.any(Date));
+    expect(records.bellFor).toHaveBeenLastCalledWith(COMPANY, { userId: "u1", manager: false, unheard: [] }, expect.any(Date));
+    await service.work(boss);
+    for (const read of [queue.waitingForUs, records.bellFor]) expect(read.mock.lastCall!.slice(0, 2)).toEqual([COMPANY, { userId: "u1", manager: true, unheard: [LANE] }]);
+    // Not known: they are taken to be here.
+    people.companyUsers.mockRejectedValue(new Error("down"));
+    await service.work(boss);
+    expect(records.bellFor.mock.lastCall![1]).toMatchObject({ unheard: [] });
+  });
+});
+
+describe("what each side tells the other", () => {
+  it("holds cargo with a reason of the list, Other in words, and takes the hold off", async () => {
+    await expect(service.hold([A], "weather", "", agent)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.hold([A], "other", " ", agent)).rejects.toMatchObject({ code: "invalid_argument" });
+    await expect(service.hold([A], "shipper", "", staff)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(queue.setHold).not.toHaveBeenCalled();
+    await service.hold([A], "shipper", " called twice ", agent);
+    expect(queue.setHold).toHaveBeenCalledWith(MINE, [A], "shipper", "called twice", COMPANY);
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ side: "agent", did: "hold", text: "On hold: CZ1. Shipper not reachable: called twice" }));
+    await service.hold([A], "", "left over", agent);
+    expect(queue.setHold).toHaveBeenLastCalledWith(MINE, [A], "", "", COMPANY);
+  });
+
+  it("asks why a shipment is Short-shipped before anything is marked, and says it in the bell", async () => {
+    for (const said of [{}, { reason: "bad" }, { reason: "other", note: " " }]) await expect(service.mark(SAILING, [A], "short_shipped", said, agent)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(roll.mark).not.toHaveBeenCalled();
+    await service.mark(SAILING, [A], "short_shipped", { reason: "no_space", note: "too high" }, agent);
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ did: "marked", text: "CZ1 marked Short-shipped: No space: too high" }));
+    sailings.cargoOfShipments.mockResolvedValue(new Map([[A, { pcs: "10", totalWeightTons: "1", totalVolumeCbm: "2", freightMode: "Sea Freight", cargoDimensions: [], containers: [], dangerous: "" }]]));
+    await service.mark(SAILING, [A], "loaded", { loadedColli: 6 }, agent);
+    expect(records.add).toHaveBeenLastCalledWith(expect.objectContaining({ text: "CZ1 marked Loaded: 6 of 10 colli" }));
+    for (const loadedColli of [0, 10, 2.5]) await expect(service.mark(SAILING, [A], "loaded", { loadedColli }, agent)).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("lists the agent's news as its own account's, and to our people all of it", async () => {
+    records.newsOf.mockResolvedValue([{ id: "n1", serviceId: LANE, service: "Shanghai", sailingId: null, vessel: "", voyage: "", did: "confirmed", text: "Confirmed to you: CZ1", at: new Date("2026-12-31T08:00:00Z") }]);
+    expect(await service.news(agent, THEIRS)).toEqual([{ id: "n1", at: "2026-12-31T08:00:00.000Z", serviceId: LANE, service: "Shanghai", sailingId: null, sailing: "", text: "Confirmed to you: CZ1" }]);
+    expect(records.newsOf).toHaveBeenLastCalledWith([LANE, EXPORT], MINE, COMPANY, "ag1", expect.any(Date));
+    await service.news(boss, MINE);
+    expect(records.newsOf).toHaveBeenLastCalledWith([LANE, EXPORT], MINE, COMPANY, null, expect.any(Date));
+    await service.newsSeen([A, A, "x"], agent);
+    expect(records.seen).toHaveBeenCalledWith([A], COMPANY, "ag1", { side: "ours", agentCustomerId: MINE });
+    await expect(service.newsSeen([A], boss)).rejects.toMatchObject({ code: "permission_denied" });
   });
 });

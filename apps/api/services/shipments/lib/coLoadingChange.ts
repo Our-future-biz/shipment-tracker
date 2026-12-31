@@ -35,6 +35,8 @@ export function changesBetween<T extends object>(now: T, next: Partial<T>, kinds
 export const SERVICE_KINDS = { name: "name", serviceName: "service_name", frequency: "frequency", direction: "direction", mode: "mode", origin: "origin", destination: "destination", note: "note" } as const;
 /** The handling agent, kept as its company was called then. */
 export const HANDLING_AGENT_KIND = "handling_agent";
+/** Who hears of the handling agent, by their names then. */
+export const COORDINATORS_KIND = "coordinators";
 /** The kinds only managers read: a service's money. */
 export const MONEY_KIND = "money";
 
@@ -57,6 +59,7 @@ const VALUES: Record<string, [label: string, read: (v: string) => string]> = {
   transit_days: ["Days at sea", days],
   hub_days: ["Days to the hub", days],
   [HANDLING_AGENT_KIND]: ["Handling agent", plain],
+  [COORDINATORS_KIND]: ["Coordinators", plain],
   planning_pct: ["Planning share", (v) => `${v}%`],
   waiting_from: ["Waiting lists count from", (v) => (v ? day(v) : "every shipment")],
 };

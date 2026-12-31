@@ -28,6 +28,9 @@ export const HISTORY_RECORD_MAX = 100_000;
 /** A manager's "Send again" of what the shipment could not pass on (services/shipmentSendAgain). */
 export const SENT_AGAIN_FIELD = "sentAgain";
 
+/** The day a Co-Loading handling agent says the cargo came to its warehouse (repositories/coLoadingAgentQueue setReceived). */
+export const AGENT_RECEIVED_FIELD = "agentReceivedOn";
+
 /** The entries the app writes under a key of its own, by key. */
 const OWN_LABELS: Record<string, string> = {
   [CLAIM_HISTORY.created]: "Claim added",
@@ -55,6 +58,7 @@ const OWN_LABELS: Record<string, string> = {
   freeTime: "Free time",
   // services/truckingQuoteLines QUOTE_LINE_REPLACED_FIELD (kept as text here: lib never imports a service).
   quoteLineReplacedByTrucking: "Quote line replaced by Trucking",
+  [AGENT_RECEIVED_FIELD]: "Cargo received by the handling agent",
   [SENT_AGAIN_FIELD]: "Sent again to the other modules",
   [COST_HISTORY.buying]: "Buying cost",
   [COST_HISTORY.selling]: "Selling cost",

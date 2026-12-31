@@ -155,8 +155,8 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   it("Short-shipped asks about the Master Job by shortShippedAsks, also while its read has not answered (Test Council S1-01)", () => {
     const tab = source("SailingShipmentsTab.tsx");
     expect(tab).toMatch(/shortShippedAsks\(\{ answered: !!masterJobData, /);
-    expect(tab).toMatch(/masterJob=\{masterJobData \? \(masterJobData\.masterJob\?\.mczNumber \?\? ""\) : null\}/);
-    expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob, failed: masterJobFailed, on \}\)/);
+    expect(tab).toMatch(/asksFirst\(masterJobData, shortShipping\.ids\)\s*\? \{ number: masterJobData \? \(masterJobData\.masterJob\?\.mczNumber \?\? ""\) : null, failed: masterJobFailed/);
+    expect(source("ShortShippedModal.tsx")).toMatch(/shortShippedWords\(\{ several, masterJob: masterJob\.number, failed: masterJob\.failed, on: masterJob\.on \}\)/);
   });
 
   it("Linked shipments wraps a shipment's marks under its number, never cut", () => {
@@ -282,7 +282,8 @@ describe("the medium faults of the system-31 run", () => {
   });
 
   it("a Short-shipped mark refused over a Master Job the page did not know of reads it again and asks", () => {
-    expect(source("SailingShipmentsTab.tsx")).toMatch(/state === "short_shipped" && asksFirst\(\(await refetchMasterJob\(\)\)\.data \?\? null, shipmentIds\)/);
+    // The dialog stays open with the refusal, and asks about the Master Job once it is read.
+    expect(source("SailingShipmentsTab.tsx")).toMatch(/await refetchMasterJob\(\);\s*throw err;/);
     const masterJob = hooks.slice(hooks.indexOf("export function useSailingMasterJob"));
     expect(masterJob.slice(0, masterJob.indexOf("const settle"))).toMatch(/refetchOnWindowFocus: true/);
   });

@@ -7,6 +7,7 @@ import { CUTOFF_DISMISSED_FIELD } from "../lib/cutoffDismissals";
 import { DOCUMENT_HISTORY_FIELDS } from "../lib/documentHistory";
 import { teamFactsOf, touchCandidates, touchReadFrom, type MentionFact, type ReleaseRequestFact, type TeamFacts, type TeamJob, type TodoFact } from "../lib/managersCockpitTeam";
 import { NUDGE_FIELD } from "../lib/nudge";
+import { AGENT_RECEIVED_FIELD } from "../lib/shipmentHistory";
 import { unlimited, type Limit } from "../lib/readLimiter";
 import { ANSWERED_LINE_STARTS, APPROVAL_WITHDRAWN_LINE_STARTS, RELEASE_REQUEST_FIELD } from "../lib/releaseRequest";
 import { personEmail } from "../lib/shipmentEditRule";
@@ -46,7 +47,7 @@ export type { TeamFacts, TeamJob } from "../lib/managersCockpitTeam";
  * Nor are the lines about its documents (lib/documentHistory): most are customs' or a manager's verdicts.
  */
 export const NOT_A_TOUCH: NotATouch = {
-  fields: [NUDGE_FIELD, CUTOFF_DISMISSED_FIELD, ABSENCE_COVER_FIELD, ...DOCUMENT_HISTORY_FIELDS],
+  fields: [NUDGE_FIELD, CUTOFF_DISMISSED_FIELD, ABSENCE_COVER_FIELD, AGENT_RECEIVED_FIELD, ...DOCUMENT_HISTORY_FIELDS],
   lines: { field: RELEASE_REQUEST_FIELD, startsWith: [...ANSWERED_LINE_STARTS, ...APPROVAL_WITHDRAWN_LINE_STARTS] },
   writtenWith: NUDGE_FIELD,
   savedWith: [ABSENCE_COVER_FIELD],

@@ -113,6 +113,12 @@ export function isServiceShipment(shipmentServiceName: string | null | undefined
 export const sameLaneWords = (s: { sameLaneAs?: string | null }, isManager: boolean): string =>
   s.sameLaneAs ? `"${s.sameLaneAs}" is open too and takes the same shipments: both count them as waiting. ${isManager ? "Close one of the two." : "A manager can close one of the two."}` : "";
 
+/** The most coordinators a service has (api lib/coLoadingAgentRecord COORDINATORS_MAX). */
+export const COORDINATORS_MAX = 10;
+/** The coordinators by name, in the order they were named; one who left the company is said to be a former user. */
+export const coordinatorNames = (ids: readonly string[], users: readonly { id: string; email: string; displayName?: string | null }[]): string =>
+  ids.map((id) => users.find((u) => u.id === id)).map((u) => (u ? u.displayName || u.email : "a former user")).join(", ");
+
 /** After "Closed on ... by ...": what a closed service still takes, on its own page. */
 export const closedServiceWords = (isManager: boolean): string =>
   isManager

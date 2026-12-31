@@ -12,9 +12,12 @@ import { businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, REF } from "@/styles/ui";
 import { addUp, boxesFor, overPlanWords, shipmentsWords, ticksFull } from "../../_lib/agentQueue";
+import { canLoadPart } from "../../_lib/agentRecord";
 import { tableCbm, tableKg } from "../../_lib/boxUtilization";
 import { stageHasLeft } from "../../_lib/sailings";
 import { PhoneBar } from "../../_components/PhoneCards";
+import { LoadedPartModal } from "../../_components/LoadedPartModal";
+import { ShortShippedModal } from "../../_components/ShortShippedModal";
 import { PickBoxModal } from "./PickBoxModal";
 
 /** What the agent does with its shipments in a box it fills itself. */
@@ -45,7 +48,8 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
   const [ticked, setTicked] = useState<string[]>([]);
   const [adding, setAdding] = useState<string[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asked, setAsked] = useState<"move" | "out" | "close" | null>(null);
+  const [asked, setAsked] = useState<"move" | "out" | "close" | "short" | null>(null);
+  const [part, setPart] = useState<AgentBox["own"][number] | null>(null);
   const isOpen = sailing.stage === "open";
   const left = stageHasLeft(sailing);
   const takes = boxesFor([sailing], sailing.serviceId, businessToday()).length > 0;
@@ -66,7 +70,7 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
     setAsked(null);
   };
   const ids = chosen.map((s) => s.id);
-  const setMark = (state: string, done: string, of = ids) => run(() => mark.mutateAsync({ sailingId: sailing.id, shipmentIds: of, state }), done);
+  const setMark = (state: string, done: string, of = ids) => run(() => mark.mutateAsync({ sailingId: sailing.id, shipmentIds: of, state, ...(state === "loaded" ? { loadedColli: null } : {}) }), done);
   const putIn = async () => {
     try {
       await put.mutateAsync({ sailingId: sailing.id, shipmentIds: picked.map((s) => s.id) });
@@ -87,7 +91,12 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
             <Button size={size} disabled={none || busy} onClick={() => void setMark("loaded", "Marked Loaded")}>
               Loaded
             </Button>
-            <Button size={size} disabled={none || busy} onClick={() => void setMark("short_shipped", "Marked Short-shipped")}>
+            {chosen.length === 1 && canLoadPart(chosen[0]!.colli) && (
+              <Button size={size} disabled={busy} onClick={() => setPart(chosen[0]!)}>
+                Loaded in part
+              </Button>
+            )}
+            <Button size={size} disabled={none || busy} onClick={() => setAsked("short")}>
               Short-shipped
             </Button>
             <Button size={size} disabled={none || busy} onClick={() => void setMark("booked", "Mark taken back")}>
@@ -197,6 +206,29 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
         </div>
       </AppModal>
       <PickBoxModal open={asked === "move"} onClose={() => setAsked(null)} onDone={() => setTicked([])} shipments={chosen} serviceId={sailing.serviceId} sailings={sailings?.coming ?? []} from={sailing} />
+      <ShortShippedModal
+        open={asked === "short"}
+        onClose={() => setAsked(null)}
+        what={chosen.length === 1 ? chosen[0]!.jobNumber : shipmentsWords(chosen.length)}
+        several={chosen.length > 1}
+        hint="We see the reason at once."
+        marking={mark.isPending}
+        onMark={async (said) => {
+          await mark.mutateAsync({ sailingId: sailing.id, shipmentIds: ids, state: "short_shipped", shortReason: said.reason, shortNote: said.note });
+          message.success("Marked Short-shipped");
+          setTicked([]);
+        }}
+      />
+      <LoadedPartModal
+        shipment={part}
+        onClose={() => setPart(null)}
+        marking={mark.isPending}
+        onMark={async (loadedColli) => {
+          await mark.mutateAsync({ sailingId: sailing.id, shipmentIds: [part!.id], state: "loaded", loadedColli });
+          message.success("Marked Loaded in part");
+          setTicked([]);
+        }}
+      />
       <ConfirmModal
         open={asked === "out"}
         onClose={() => setAsked(null)}

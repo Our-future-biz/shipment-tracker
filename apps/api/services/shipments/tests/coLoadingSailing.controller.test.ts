@@ -107,9 +107,9 @@ describe("a sailing's money, asked for over the API", () => {
     const shipmentIds = Array.from({ length: 250 }, (_, i) => `id-${i}`);
     await call("coLoadingSailingLinkShipments", { shipmentIds });
     // Through the roll's link: one linked Loaded to a sailing that has left takes the day it left (Test Council S1-07).
-    expect(roll.link).toHaveBeenCalledWith("s1", shipmentIds, expect.objectContaining({ companyID: COMPANY }), undefined, undefined);
+    expect(roll.link).toHaveBeenCalledWith("s1", shipmentIds, expect.objectContaining({ companyID: COMPANY }), undefined, undefined, undefined, { reason: undefined, note: undefined });
     await call("coLoadingSailingLinkShipments", { shipmentIds: ["a"], reason: "Forgot to link", loadState: "loaded" });
-    expect(roll.link).toHaveBeenLastCalledWith("s1", ["a"], expect.anything(), "Forgot to link", "loaded");
+    expect(roll.link).toHaveBeenLastCalledWith("s1", ["a"], expect.anything(), "Forgot to link", "loaded", undefined, { reason: undefined, note: undefined });
   });
 
   it("hands a stage change on with all it carries, and a removal or a mark with the Master Job tick (Test Council S1)", async () => {
@@ -126,11 +126,11 @@ describe("a sailing's money, asked for over the API", () => {
     expect(roll.remove).toHaveBeenLastCalledWith("s1", ["a"], "Cargo not ready", true, expect.anything(), true);
     await call("coLoadingSailingUnlinkShipments", { shipmentIds: ["a", "b"], reason: "Shipper cancelled" });
     expect(roll.remove).toHaveBeenLastCalledWith("s1", ["a", "b"], "Shipper cancelled", false, expect.anything());
-    await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped", leaveMasterJob: true });
-    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", true, expect.objectContaining({ role: "user" }));
+    await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped", leaveMasterJob: true, shortReason: "customs", shortNote: "x-ray" });
+    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", true, expect.objectContaining({ role: "user" }), undefined, { reason: "customs", note: "x-ray", loadedColli: undefined });
     // Left out, it stays left out: the page did not ask, which the mark refuses for one on the Master Job.
     await call("coLoadingSailingLoadStates", { shipmentIds: ["a"], state: "short_shipped" });
-    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", undefined, expect.anything());
+    expect(roll.mark).toHaveBeenLastCalledWith("s1", ["a"], "short_shipped", undefined, expect.anything(), undefined, expect.anything());
     await call("coLoadingSailingDeparture");
     expect(departure.preview).toHaveBeenCalledWith("s1", expect.objectContaining({ companyID: COMPANY }), { actualDeparture: undefined, markLoaded: undefined, replaceAtd: undefined, leaveMasterJobIds: undefined, sailedInBoxIds: undefined });
     // What Departed would write for the day, ticks and answers the dialog holds (Review R1-m10).

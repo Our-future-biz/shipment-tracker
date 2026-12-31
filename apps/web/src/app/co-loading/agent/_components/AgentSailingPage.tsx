@@ -10,14 +10,14 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentSailing, type AgentAnsweredBooking, type AgentBooking, type AgentBox, type AgentRecordLine, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { isAgentAccount } from "@/lib/agentAccount";
 import { apiErrorMessage } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { useAuth } from "@/lib/auth/AuthContext";
-import { businessDayOf, businessToday, formatDayWords } from "@/lib/date";
+import { businessDayOf, businessTime, businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote } from "../../_lib/agentBooking";
@@ -27,6 +27,7 @@ import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
 import { arrivalWords, cutoffState, sailingTitle } from "../../_lib/sailings";
+import { AgentRecordCard } from "../../_components/AgentRecordCard";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
 import { PhoneCard, PhoneCards } from "../../_components/PhoneCards";
 import { RefreshFailed } from "../../_components/ReadFailed";
@@ -194,7 +195,7 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
                   {notes(s)}
                 </>
               }
-              lines={[s.houseBolNumber && `HBL ${s.houseBolNumber}`, [s.shipper, s.consignee].filter(Boolean).join(" → "), s.customer && `Customer: ${s.customer}`, figureWords(s)]}
+              lines={[!s.cancelled && s.loadNote, s.houseBolNumber && `HBL ${s.houseBolNumber}`, [s.shipper, s.consignee].filter(Boolean).join(" → "), s.customer && `Customer: ${s.customer}`, figureWords(s)]}
               actions={bar?.loaded?.(s)}
             />
           ))}
@@ -243,7 +244,10 @@ function BoxShipments({ box, isAgent, title, bar }: { box: AgentBox; isAgent: bo
                   <td className={TD}>{s.consignee || EMPTY_CELL}</td>
                   <td className={TD}>{s.customer || EMPTY_CELL}</td>
                   {figures(s, TD)}
-                  <td className={`${TD} whitespace-nowrap`}>{s.cancelled ? EMPTY_CELL : LOAD_STATE_LABEL[s.loadState]}</td>
+                  <td className={TD}>
+                    {s.cancelled ? EMPTY_CELL : <span className="whitespace-nowrap">{LOAD_STATE_LABEL[s.loadState]}</span>}
+                    {!s.cancelled && s.loadNote && <span className="block max-w-[220px] text-[11px] text-slate-600 [overflow-wrap:anywhere]">{s.loadNote}</span>}
+                  </td>
                   <td className={`${TD} !pr-4`}>
                     <span className="flex flex-wrap gap-1">{notes(s)}</span>
                   </td>
@@ -340,7 +344,7 @@ export function AgentSailingPage() {
     if (isAgent && !fills && openForCargo) openForm(null);
   }, [wantsForm, data, isAgent, fills, openForCargo, router, sailingId, agent]);
   // All below the page's buttons, which stand above the meters.
-  const inside = (box: AgentBox, of: { sailing: AgentSailing; answered?: AgentAnsweredBooking[] }, bar?: BoxBar) => (
+  const inside = (box: AgentBox, of: { sailing: AgentSailing; answered?: AgentAnsweredBooking[]; record?: AgentRecordLine[] }, bar?: BoxBar) => (
     <>
       {missing && (
         <p className="m-0 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800" role="status">
@@ -362,6 +366,7 @@ export function AgentSailingPage() {
       {/* A guard for an older API, which sends none. */}
       <Answers answered={of.answered ?? []} />
       <BoxShipments box={box} isAgent={isAgent} title={sailingTitle(of.sailing)} bar={bar} />
+      <AgentRecordCard lines={of.record ?? []} toAgent time={(at) => `${formatDayWords(businessDayOf(at))}, ${businessTime(at)}`} />
     </>
   );
   return (

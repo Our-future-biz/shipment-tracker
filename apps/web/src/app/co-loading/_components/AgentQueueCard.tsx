@@ -21,6 +21,7 @@ import { notAllWords } from "../_lib/agentPortal";
 import { canManageServices } from "../_lib/services";
 import { MANAGER_ACCEPTS_ROUTED } from "../_lib/agentBooking";
 import { useAuth } from "@/lib/auth/AuthContext";
+import { AgentNoteModal } from "./AgentNoteModal";
 import { QueueTable } from "./QueueTable";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -44,6 +45,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const [ticked, setTicked] = useState<string[]>([]);
   const [back, setBack] = useState<string[]>([]);
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [noting, setNoting] = useState<"confirm" | "note" | null>(null);
   const [reason, setReason] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -68,7 +70,10 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
   const boxes = proposals.filter((p) => p.status === "waiting");
   const total = countsOf(queue, service.id).reduce((n, c) => n + c.count, 0);
   const picked = toConfirm.filter((s) => ticked.includes(s.id));
-  const returned = shipments.filter((s) => s.status === "waiting_box" && back.includes(s.id));
+  const withAgent = shipments.filter((s) => s.status !== "sailed" && s.status !== "cancelled" && back.includes(s.id));
+  // Our note is on what we confirmed; what is in a box is not taken back but off its sailing.
+  const noted = withAgent.length > 0 && withAgent.every((s) => s.confirmedAt !== null);
+  const returnable = withAgent.length > 0 && withAgent.every((s) => s.status === "waiting_box");
   const full = ticksFull(picked.length);
   const all = toConfirm.length > 0 && (full || picked.length === toConfirm.length);
 
@@ -157,12 +162,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
               className="ml-auto"
               disabled={closed || picked.length === 0}
               loading={actions.confirm.isPending}
-              onClick={() =>
-                void run(async () => {
-                  await actions.confirm.mutateAsync(picked.map((s) => s.id));
-                  setTicked([]);
-                }, `${shipmentsWords(picked.length)} confirmed to the agent`)
-              }
+              onClick={() => setNoting("confirm")}
             >
               Confirm {picked.length > 0 ? `${picked.length} ` : ""}to agent
             </Button>
@@ -211,16 +211,18 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
           <p className={`${HINT} m-0 px-4 py-3`}>No shipment is confirmed to the agent.</p>
         ) : (
           <>
-            {shipments.some((s) => s.status === "waiting_box") && (
+            {shipments.some((s) => s.status !== "sailed" && s.status !== "cancelled") && (
               <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-                <span className={HINT}>The agent puts these in the boxes. One that waits for a box can be taken back.{ticksFull(returned.length) && ` ${TICKS_FULL_WORDS}`}</span>
+                <span className={HINT}>The agent puts these in the boxes. One that waits for a box can be taken back.{ticksFull(withAgent.length) && ` ${TICKS_FULL_WORDS}`}</span>
+                <Button className="ml-auto" disabled={closed || !noted} title={withAgent.length > 0 && !noted ? "One of these was never confirmed to the agent: it holds no note." : undefined} onClick={() => setNoting("note")}>
+                  Note to the agent
+                </Button>
                 <Button
-                  className="ml-auto"
-                  disabled={returned.length === 0}
+                  disabled={!returnable}
                   loading={actions.takeBack.isPending}
                   onClick={() =>
                     void run(async () => {
-                      await actions.takeBack.mutateAsync(returned.map((s) => s.id));
+                      await actions.takeBack.mutateAsync(withAgent.map((s) => s.id));
                       setBack([]);
                     }, "Taken back from the agent")
                   }
@@ -231,7 +233,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
             )}
             <QueueTable
               shipments={shipments}
-              ticks={{ ticked: returned.map((s) => s.id), set: setBack, can: (s) => s.status === "waiting_box", of: " to take back" }}
+              ticks={{ ticked: withAgent.map((s) => s.id), set: setBack, can: (s) => s.status !== "sailed" && s.status !== "cancelled", of: " with the agent" }}
               job={jobLink}
               age={(s) => agentAge(s, businessDayOf(s.confirmedAt), businessToday())}
               box={(sailing) => (
@@ -244,6 +246,23 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
           </>
         )}
       </SectionCard>
+      <AgentNoteModal
+        doing={noting}
+        onClose={() => setNoting(null)}
+        shipments={noting === "note" ? withAgent : picked}
+        saving={actions.confirm.isPending || actions.note.isPending}
+        onSave={async (note) => {
+          if (noting === "note") {
+            await actions.note.mutateAsync({ shipmentIds: withAgent.map((s) => s.id), note });
+            setBack([]);
+            message.success(note ? "Note saved" : "Note taken off");
+          } else {
+            await actions.confirm.mutateAsync({ shipmentIds: picked.map((s) => s.id), note });
+            setTicked([]);
+            message.success(`${shipmentsWords(picked.length)} confirmed to the agent`);
+          }
+        }}
+      />
       <ConfirmModal
         open={answer !== null}
         onClose={() => setAnswer(null)}

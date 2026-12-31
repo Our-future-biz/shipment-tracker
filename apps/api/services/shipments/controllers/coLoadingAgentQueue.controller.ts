@@ -1,7 +1,7 @@
 import { api, type Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { AgentCharge, AgentQueue } from "../interfaces/interfaces";
+import type { AgentCharge, AgentNewsLine, AgentQueue } from "../interfaces/interfaces";
 import { coLoadingAgentQueueService as service } from "../services/coLoadingAgentQueue.service";
 
 // The agent portal on import services, where the agent runs the consolidation (lib/coLoadingAgentQueue): its queue, and
@@ -90,10 +90,38 @@ export const coLoadingAgentMove = api(
   async ({ id, shipmentIds, toSailingId, reason }: AgentMoveRequest): Promise<void> => service.move(id, shipmentIds, toSailingId, reason, getAuthData()!),
 );
 
-/** `state`: loaded | short_shipped, or booked to take the mark back. */
+/** Why cargo waits: `reason`, one of lib/coLoadingAgentRecord HOLD_REASONS, with words of at most 300 characters, counted by the service; "" says it waits no more. */
+export const coLoadingAgentHold = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/queue/hold" },
+  async ({ shipmentIds, reason, note }: { shipmentIds: Ids; reason: string & MaxLen<20>; note: string & MaxLen<1200> }): Promise<void> => service.hold(shipmentIds, reason, note, getAuthData()!),
+);
+
+/** What we did on the agent's services that this account has not taken off yet. `agent`: for our own people, whose news to show. */
+export const coLoadingAgentNews = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/agent/news" },
+  async ({ agent }: { agent?: Query<string & MaxLen<36>> }): Promise<{ news: AgentNewsLine[] }> => ({ news: await service.news(getAuthData()!, agent) }),
+);
+
+export const coLoadingAgentNewsSeen = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/news/seen" },
+  async ({ ids }: { ids: (string & MaxLen<36>)[] & MaxLen<100> }): Promise<void> => service.newsSeen(ids, getAuthData()!),
+);
+
+export interface AgentMarkRequest {
+  id: string;
+  shipmentIds: Ids;
+  /** loaded | short_shipped, or booked to take the mark back. */
+  state: string & MaxLen<20>;
+  /** With short_shipped, needed: why, one of lib/coLoadingAgentRecord SHORT_REASONS, with words of at most 300 characters. */
+  shortReason?: string & MaxLen<20>;
+  shortNote?: string & MaxLen<1200>;
+  /** With loaded and one shipment: how many of its colli went in, when not all did. */
+  loadedColli?: number | null;
+}
+
 export const coLoadingAgentMark = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/mark" },
-  async ({ id, shipmentIds, state }: { id: string; shipmentIds: Ids; state: string & MaxLen<20> }): Promise<void> => service.mark(id, shipmentIds, state, getAuthData()!),
+  async ({ id, shipmentIds, state, shortReason, shortNote, loadedColli }: AgentMarkRequest): Promise<void> => service.mark(id, shipmentIds, state, { reason: shortReason, note: shortNote, loadedColli }, getAuthData()!),
 );
 
 export const coLoadingAgentClose = api(

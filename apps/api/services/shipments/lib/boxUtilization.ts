@@ -9,6 +9,7 @@
 // the limit is a state to show, never an error.
 
 import { sinceLinked } from "./coLoadingCargoChange";
+import { loadNoteOf } from "./coLoadingAgentRecord";
 import { aboard, loadStateOf } from "./coLoadingLoadState";
 import type { ContainerCapacity } from "../../../lib/containerCapacity";
 import type { BoxFill, BoxMeter, BoxMeterState, BoxUtilization, BoxUtilizationRow, BoxWaitingBooking } from "../interfaces/interfaces";
@@ -42,6 +43,10 @@ export interface BoxShipment {
   linkedVolumeCbm?: string | null;
   /** Where it stands in the box, as marked by hand (lib/coLoadingLoadState); left out reads as "booked". */
   loadState?: string | null;
+  /** Why it was left behind, and how many of its colli were loaded when not all were (lib/coLoadingAgentRecord). */
+  shortReason?: string;
+  shortNote?: string;
+  loadedColli?: number | null;
   /** Whether it was dangerous goods on the day it was linked; null or left out when not remembered. */
   dangerousAtLink?: boolean | null;
   pcs: string | null;
@@ -177,6 +182,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       implausible: tooBig || oddDensity(weightKg, volumeCbm),
       lateReason: (s.linkedNote ?? "").trim(),
       loadState: loadStateOf(s.loadState),
+      loadNote: loadNoteOf(s, figures.colli),
       sinceLinked: sinceLinked({ weightKg, volumeCbm }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
     };
   });

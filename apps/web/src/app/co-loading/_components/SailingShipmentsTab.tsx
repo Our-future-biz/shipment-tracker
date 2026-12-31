@@ -34,9 +34,12 @@ import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisService
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, type LoadListKind } from "@/lib/loadList";
 import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
-import { LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, linkWords, loadStateOf, marksAllowed, marksLine, markTargets, markWords, moveWords, shortShippedAsks, type LoadState } from "../_lib/loadState";
+import { LOAD_PART, LOAD_STATE_HINT, LOAD_STATE_LABEL, LOAD_STATE_TONE, LOAD_STATES, linkWords, loadStateOf, marksAllowed, marksLine, markTargets, markWords, moveWords, shortShippedAsks, type LoadState } from "../_lib/loadState";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
+import { canLoadPart, NOTHING_SAID, reasonMissing, SHORT_REASONS, type Said } from "../_lib/agentRecord";
+import { LoadedPartModal } from "./LoadedPartModal";
+import { ReasonFields } from "./ReasonFields";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
 import { lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, linkNeedsReason, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
@@ -147,11 +150,11 @@ export function SailingShipmentsTab({
   const marks = marksLine(box?.rows ?? []);
   // Left behind and still on a sailing that has left: to move on to a sailing still to come.
   const leftBehind = stageHasLeft(sailing) ? linked.filter((s) => partOf.get(s.id)?.counted && loadStateOf(partOf.get(s.id)) === "short_shipped") : [];
-  // Short-shipped while on the sailing's Master Job, or while that is not known yet: asked first whether to take it off (Test Council S1-01).
+  // Short-shipped asks why, always (Council Outlay 18, T6) - and on the sailing's Master Job, or while that is not known yet, whether to take it off (Test Council S1-01).
   const [shortShipping, setShortShipping] = useState<{ ids: string[]; what: string; bulk: boolean } | null>(null);
   // `bulk`: the ticked ones, unticked once marked, as after a move or a removal.
-  const markNow = async (shipmentIds: string[], state: LoadState, what: string, bulk: boolean, leaveMasterJob?: boolean) => {
-    say(markWords(await mark.mutateAsync({ shipmentIds, state, leaveMasterJob }), state, what));
+  const markNow = async (shipmentIds: string[], state: LoadState, what: string, bulk: boolean, said: { leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null } = {}) => {
+    say(markWords(await mark.mutateAsync({ shipmentIds, state, ...said }), state, what));
     if (bulk) setTicked([]);
   };
   const onMasterJobOf = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => {
@@ -160,12 +163,11 @@ export function SailingShipmentsTab({
   };
   const asksFirst = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => shortShippedAsks({ answered: !!masterJobData, onMasterJob: onMasterJobOf(masterJobData, shipmentIds) > 0 });
   const setMark = async (shipmentIds: string[], state: LoadState, what: string, bulk = false) => {
-    if (state === "short_shipped" && asksFirst(masterJobData, shipmentIds)) return setShortShipping({ ids: shipmentIds, what, bulk });
+    if (state === "short_shipped") return setShortShipping({ ids: shipmentIds, what, bulk });
     try {
-      await markNow(shipmentIds, state, what, bulk);
+      // Loaded from here is all of it: "Loaded in part" is said on its own.
+      await markNow(shipmentIds, state, what, bulk, state === "loaded" ? { loadedColli: null } : {});
     } catch (err) {
-      // Refused because one is on a Master Job this page did not know of: it is read again, and asked about as usual.
-      if (state === "short_shipped" && asksFirst((await refetchMasterJob()).data ?? null, shipmentIds)) return setShortShipping({ ids: shipmentIds, what, bulk });
       message.error(apiErrorMessage(err));
     }
   };
@@ -187,6 +189,16 @@ export function SailingShipmentsTab({
   // Once the sailing has left, Booked and In hub are a manager's (Test Council S1-06); the server judges the same.
   const { user } = useAuth();
   const allowedMarks = marksAllowed(sailing, canManageServices(user?.role));
+  const [loadingPart, setLoadingPart] = useState<{ id: string; jobNumber: string; colli: number } | null>(null);
+  const loadPartItem = {
+    key: LOAD_PART,
+    disabled: !allowedMarks.includes("loaded"),
+    label: (
+      <span>
+        Loaded in part… <span className="text-[12px] text-slate-500">· Not all of its colli went in</span>
+      </span>
+    ),
+  };
   const markItems = LOAD_STATES.map((state) => ({
     key: state,
     disabled: !allowedMarks.includes(state),
@@ -507,7 +519,8 @@ export function SailingShipmentsTab({
                   {!part || !part.counted ? (
                     EMPTY_CELL
                   ) : (
-                    <Dropdown trigger={["click"]} disabled={closed} menu={{ items: markItems, selectedKeys: [loadStateOf(part)], onClick: ({ key }) => void setMark([s.id], key as LoadState, s.jobNumber) }}>
+                    <>
+                    <Dropdown trigger={["click"]} disabled={closed} menu={{ items: canLoadPart(colli) ? [...markItems, loadPartItem] : markItems, selectedKeys: [loadStateOf(part)], onClick: ({ key }) => (key === LOAD_PART ? setLoadingPart({ id: s.id, jobNumber: s.jobNumber, colli }) : void setMark([s.id], key as LoadState, s.jobNumber)) }}>
                       <button type="button" className="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default" disabled={closed} aria-label={`${s.jobNumber} is ${LOAD_STATE_LABEL[loadStateOf(part)]} in the box. Change the mark`}>
                         <Pill tone={LOAD_STATE_TONE[loadStateOf(part)]}>
                           {LOAD_STATE_LABEL[loadStateOf(part)]}
@@ -515,6 +528,8 @@ export function SailingShipmentsTab({
                         </Pill>
                       </button>
                     </Dropdown>
+                      {part.loadNote && <span className="block text-[11px] text-slate-600 [overflow-wrap:anywhere]">{part.loadNote}</span>}
+                    </>
                   )}
                 </td>
                 {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
@@ -663,14 +678,31 @@ export function SailingShipmentsTab({
         onClose={() => setShortShipping(null)}
         what={shortShipping?.what ?? ""}
         several={(shortShipping?.ids.length ?? 0) > 1}
-        on={shortShipping ? { count: onMasterJobOf(masterJobData, shortShipping.ids), of: shortShipping.ids.length } : undefined}
-        // Null while the Master Job's read has not answered: the dialog then says they may be on it.
-        masterJob={masterJobData ? (masterJobData.masterJob?.mczNumber ?? "") : null}
-        masterJobFailed={masterJobFailed}
+        // The number is null while the Master Job's read has not answered: the dialog then says they may be on it.
+        masterJob={
+          shortShipping && asksFirst(masterJobData, shortShipping.ids)
+            ? { number: masterJobData ? (masterJobData.masterJob?.mczNumber ?? "") : null, failed: masterJobFailed, on: { count: onMasterJobOf(masterJobData, shortShipping.ids), of: shortShipping.ids.length } }
+            : null
+        }
+        hint="It stands beside the mark. The service's handling agent reads it too, on its own shipments."
         marking={mark.isPending}
-        onMark={async (leaveMasterJob) => {
+        onMark={async (said, leaveMasterJob) => {
           if (!shortShipping) return;
-          await markNow(shortShipping.ids, "short_shipped", shortShipping.what, shortShipping.bulk, leaveMasterJob);
+          try {
+            await markNow(shortShipping.ids, "short_shipped", shortShipping.what, shortShipping.bulk, { shortReason: said.reason, shortNote: said.note, leaveMasterJob });
+          } catch (err) {
+            // Refused because one is on a Master Job this page did not know of: it is read again, and the dialog asks about it.
+            await refetchMasterJob();
+            throw err;
+          }
+        }}
+      />
+      <LoadedPartModal
+        shipment={loadingPart}
+        onClose={() => setLoadingPart(null)}
+        marking={mark.isPending}
+        onMark={async (loadedColli) => {
+          if (loadingPart) await markNow([loadingPart.id], "loaded", loadingPart.jobNumber, false, { loadedColli });
         }}
       />
       <MoveShipmentModal
@@ -745,7 +777,7 @@ export function SailingShipmentsTab({
         onClose={() => setPicking(false)}
         lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
         hasLeft={stageHasLeft(sailing)}
-        onLink={async (ids, reason, loadState) => say(linkWords(await link.mutateAsync({ shipmentIds: ids, reason, loadState }), ids.length, name))}
+        onLink={async (ids, reason, loadState, said) => say(linkWords(await link.mutateAsync({ shipmentIds: ids, reason, loadState, shortReason: said?.reason, shortNote: said?.note }), ids.length, name))}
       />
     </SectionCard>
   );
@@ -785,7 +817,7 @@ function LinkSailingShipmentsModal({
   /** That read failed: whether the shipments fit is then said not to be known. */
   boxFailed: boolean;
   onClose: () => void;
-  onLink: (shipmentIds: string[], reason?: string, loadState?: "loaded" | "short_shipped") => Promise<void>;
+  onLink: (shipmentIds: string[], reason?: string, loadState?: "loaded" | "short_shipped", said?: Said) => Promise<void>;
 }) {
   const message = useMessages();
   const [query, setQuery] = useState("");
@@ -793,6 +825,7 @@ function LinkSailingShipmentsModal({
   // On a sailing that has left, whether these shipments sailed on it: a link then starts Loaded or Short-shipped, so it
   // is on "Sailed", its customer is told and it gets the departure date - not left "Booked" for ever (Test Council S1-07).
   const [sailed, setSailed] = useState<"loaded" | "short_shipped" | null>(null);
+  const [said, setSaid] = useState<Said>(NOTHING_SAID);
   const [selected, setSelected] = useState<string[]>([]);
   // What each ticked shipment would add to the box, kept by id: a tick stays through a new search. With its
   // job number and its parties' screening as read when it was ticked (Test Council S2-Q2).
@@ -824,13 +857,14 @@ function LinkSailingShipmentsModal({
     setCargoOf({});
     setReason("");
     setSailed(null);
+    setSaid(NOTHING_SAID);
     onClose();
   };
   const handleLink = async () => {
     if (selected.length === 0 || linking) return;
     setLinking(true);
     try {
-      await onLink(selected, lateStage ? reason.trim() : undefined, hasLeft && sailed ? sailed : undefined);
+      await onLink(selected, lateStage ? reason.trim() : undefined, hasLeft && sailed ? sailed : undefined, hasLeft && sailed === "short_shipped" ? said : undefined);
       close();
     } catch (err) {
       const refusal = apiErrorMessage(err);
@@ -862,7 +896,7 @@ function LinkSailingShipmentsModal({
             </Button>
             <Button
               type="primary"
-              disabled={selected.length === 0 || selected.length > LINK_AT_ONCE_MAX || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && sailed === null)}
+              disabled={selected.length === 0 || selected.length > LINK_AT_ONCE_MAX || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && (sailed === null || (sailed === "short_shipped" && reasonMissing(said) !== null)))}
               loading={linking}
               onClick={handleLink}
             >
@@ -900,6 +934,7 @@ function LinkSailingShipmentsModal({
               <Radio value="loaded">Yes, loaded</Radio>
               <Radio value="short_shipped">No, short-shipped</Radio>
             </Radio.Group>
+            {sailed === "short_shipped" && <ReasonFields id="link-short-shipped" reasons={SHORT_REASONS} said={said} set={setSaid} label="Why they were left behind" />}
           </div>
         )}
         {screeningWarning && (

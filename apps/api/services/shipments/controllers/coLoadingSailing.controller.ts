@@ -152,6 +152,9 @@ interface CoLoadingSailingLinkRequest {
   reason?: string & MaxLen<1200>;
   /** On a sailing that has left, needed: the mark they start with, "loaded" or "short_shipped"; a Loaded one takes the day it left as its ATD (Review R1-m5). On one still to come, they start Booked */
   loadState?: string & MaxLen<20>;
+  /** With "short_shipped", needed: why, as with a mark (coLoadingSailingLoadStates) */
+  shortReason?: string & MaxLen<20>;
+  shortNote?: string & MaxLen<1200>;
 }
 
 // Links shipments to the sailing (its box), all or none: the service's own (its Service Name), each on
@@ -159,8 +162,8 @@ interface CoLoadingSailingLinkRequest {
 // and one that has left only with their mark (Test Council S1-07, Review R1-m5). `notes`: what could not be written with it.
 export const coLoadingSailingLinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/shipments" },
-  async ({ id, shipmentIds, reason, loadState }: CoLoadingSailingLinkRequest): Promise<{ linked: number; notes: string[] }> => {
-    return coLoadingRollService.link(id, shipmentIds, getAuthData()!, reason, loadState);
+  async ({ id, shipmentIds, reason, loadState, shortReason, shortNote }: CoLoadingSailingLinkRequest): Promise<{ linked: number; notes: string[] }> => {
+    return coLoadingRollService.link(id, shipmentIds, getAuthData()!, reason, loadState, undefined, { reason: shortReason, note: shortNote });
   },
 );
 
@@ -231,14 +234,19 @@ interface CoLoadingSailingLoadStatesRequest {
   state: string & MaxLen<20>;
   /** With "short_shipped": also take them off the sailing's Master Job, where they are on it (Test Council S1-01). Left out while one is on it, the mark is refused: the page did not ask */
   leaveMasterJob?: boolean;
+  /** With "short_shipped", needed: why, one of lib/coLoadingAgentRecord SHORT_REASONS, with words of at most 300 characters. The handling agent reads it */
+  shortReason?: string & MaxLen<20>;
+  shortNote?: string & MaxLen<1200>;
+  /** With "loaded" and one shipment: how many of its colli went in, when not all did; null for all */
+  loadedColli?: number | null;
 }
 
 // Marks where these shipments stand in the sailing's box, all or none (Owl Council 2, L1). Anyone; refused while the service is closed.
 // Once it has left, Booked and In hub are a manager's (Test Council S1-06).
 export const coLoadingSailingLoadStates = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/load-states" },
-  async ({ id, shipmentIds, state, leaveMasterJob }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
-    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob, getAuthData()!);
+  async ({ id, shipmentIds, state, leaveMasterJob, shortReason, shortNote, loadedColli }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
+    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob, getAuthData()!, undefined, { reason: shortReason, note: shortNote, loadedColli });
   },
 );
 

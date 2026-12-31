@@ -11,6 +11,7 @@ const log = vi.hoisted(() => {
 const sailings = vi.hoisted(() => ({ get: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn() }));
 const services = vi.hoisted(() => ({ get: vi.fn(), requireOpen: vi.fn() }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Jana Nová" }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: log.repo, NoteChangedMeanwhile: log.NoteChangedMeanwhile }));

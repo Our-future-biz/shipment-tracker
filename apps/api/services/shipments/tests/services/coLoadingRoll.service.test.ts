@@ -11,6 +11,8 @@ const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
 const hub = vi.hoisted(() => ({ facts: vi.fn() }));
 vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseFactsOf: hub.facts }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+const agentRecord = vi.hoisted(() => ({ weDid: vi.fn() }));
+vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: agentRecord }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: chat.post } }));
@@ -103,6 +105,10 @@ beforeEach(() => {
     { id: "u-user", email: "me@x.cz", displayName: "Jana" },
   ]);
 });
+
+/** Why cargo was left behind: always asked. */
+const WHY = { reason: "no_space" };
+const NO_SPACE = { shortReason: "no_space", shortNote: "", loadedColli: null, words: "No space" };
 
 describe("a roll with everything asked", () => {
   it("tells the shipments' people when a handling agent moves them, whose account may not read our users: read as the company's own", async () => {
@@ -197,7 +203,7 @@ describe("a roll with everything asked", () => {
     expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
     expect(chat.post).toHaveBeenCalledTimes(2);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [A.toUpperCase()], "short_shipped", true, USER)).toMatchObject({ marked: 1, leftMasterJob: 1 });
+    expect(await service.mark(FROM, [A.toUpperCase()], "short_shipped", true, USER, undefined, WHY)).toMatchObject({ marked: 1, leftMasterJob: 1 });
     sailings.unlinkShipment.mockResolvedValue(undefined);
     expect(await service.remove(FROM, [A.toUpperCase()], "Not ready", true, USER, true)).toMatchObject({ removed: 1, leftMasterJob: 1 });
   });
@@ -400,15 +406,15 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
     const tick = (word: string) => ({ message: expect.stringContaining(`untick "Take ${word} off this sailing's Master Job"`) });
     await expect(service.remove(FROM, [A], "Short-shipped", true, USER, true)).rejects.toMatchObject(tick("it"));
     await expect(service.remove(FROM, [A, B], "Short-shipped", true, USER)).rejects.toMatchObject(tick("them"));
-    await expect(service.mark(FROM, [A], "short_shipped", true, USER)).rejects.toMatchObject(tick("it"));
-    await expect(service.mark(FROM, [A, B], "short_shipped", true, USER)).rejects.toMatchObject(tick("them"));
+    await expect(service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY)).rejects.toMatchObject(tick("it"));
+    await expect(service.mark(FROM, [A, B], "short_shipped", true, USER, undefined, WHY)).rejects.toMatchObject(tick("them"));
     await expect(service.move(FROM, [A], TO, "Late", both, USER, true)).rejects.toMatchObject(tick("it"));
   });
 
   it("takes a house marked Short-shipped off the Master Job, and never one marked Loaded", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [A], "short_shipped", true, USER)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER, undefined);
+    expect(await service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER, undefined, NO_SPACE);
     expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
     vi.clearAllMocks();
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
@@ -484,7 +490,7 @@ describe("a shipment marked Short-shipped and kept on the Master Job carries non
   it("asks for the split once, only for one that was in the box before", async () => {
     repo.leftBehindAmong.mockResolvedValueOnce([b]).mockResolvedValue([a, b]);
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
-    await service.mark(FROM, [A, B], "short_shipped", false, USER);
+    await service.mark(FROM, [A, B], "short_shipped", false, USER, undefined, WHY);
     expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-user", USER.role]]);
     expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
   });
@@ -495,26 +501,26 @@ describe("a shipment marked Short-shipped and kept on the Master Job carries non
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     const within = async () => undefined;
     const byAgent = { ...USER, userID: "u-agent", role: "agent" };
-    await service.mark(FROM, [A], "short_shipped", false, byAgent, within);
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", byAgent, within);
+    await service.mark(FROM, [A], "short_shipped", false, byAgent, within, WHY);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", byAgent, within, NO_SPACE);
     expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-agent", "agent"]]);
   });
 
   it("does so for one linked as Short-shipped, and asks nothing for one taken off the Master Job", async () => {
     repo.leftBehindAmong.mockResolvedValueOnce([]).mockResolvedValue([a]);
     sailings.linkShipments.mockResolvedValue({ linked: 1 });
-    await service.link(FROM, [A], USER, "Left in Prague", "short_shipped");
+    await service.link(FROM, [A], USER, "Left in Prague", "short_shipped", undefined, WHY);
     expect(masterJobs.splitFollowsBox).toHaveBeenCalledTimes(1);
     repo.leftBehindAmong.mockReset().mockResolvedValue([]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    await service.mark(FROM, [A], "short_shipped", true, USER);
+    await service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY);
     expect(masterJobs.splitFollowsBox).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the mark when it cannot be read who was left behind", async () => {
     repo.leftBehindAmong.mockRejectedValue(new Error("down"));
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [A], "short_shipped", false, USER)).toMatchObject({ marked: 1 });
+    expect(await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY)).toMatchObject({ marked: 1 });
     expect(masterJobs.splitFollowsBox).not.toHaveBeenCalled();
   });
 });
@@ -536,7 +542,7 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
       expect(masterJobs.takeBoxFactsBack).not.toHaveBeenCalled();
       return { marked: 1 };
     });
-    expect(await service.mark(FROM, [A], "short_shipped", false, USER)).toEqual({
+    expect(await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY)).toEqual({
       marked: 1,
       leftMasterJob: 0,
       notes: ["CZLCL00000001: taken off it as the box's - Vessel WEEK 51, Voyage 445W, ETD 19.11.2026, ETA 24.12.2026 and ATD 20.11.2026. It stays on the Master Job."],
@@ -548,30 +554,30 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
   it("does so for one linked again as Short-shipped, and says nothing when it held nothing of the box's", async () => {
     sailings.linkShipments.mockResolvedValue({ linked: 1 });
     masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: {} });
-    expect(await service.link(FROM, [A], USER, "Left in Prague", "short_shipped")).toEqual({ linked: 1, notes: [] });
+    expect(await service.link(FROM, [A], USER, "Left in Prague", "short_shipped", undefined, WHY)).toEqual({ linked: 1, notes: [] });
     expect(masterJobs.takeBoxFactsBack.mock.calls).toEqual([[A, COMPANY, EDITOR]]);
   });
 
   it("names one it could not be taken off, and keeps the mark", async () => {
     masterJobs.takeBoxFactsBack.mockResolvedValueOnce({ why: "it is already invoiced, and its ATA / ATD can't change: credit the invoice first", was: {} }).mockRejectedValueOnce(new Error("down"));
-    const { marked, notes } = await service.mark(FROM, [A, B], "short_shipped", false, USER);
+    const { marked, notes } = await service.mark(FROM, [A, B], "short_shipped", false, USER, undefined, WHY);
     expect(marked).toBe(1);
     expect(notes[0]).toBe("CZLCL00000001: the vessel, voyage and dates the box gave were not taken off - it is already invoiced, and its ATA / ATD can't change: credit the invoice first.");
     expect(notes[1]).toMatch(/^CZLCL00000002: the vessel, voyage and dates the box gave were not taken off - /);
     expect(notes).toHaveLength(2);
     repo.leftBehindAmong.mockRejectedValue(new Error("down"));
-    expect((await service.mark(FROM, [A], "short_shipped", false, USER)).notes).toEqual([expect.stringMatching(/^CZLCL00000001: .* - it could not be read whether they are left behind/)]);
+    expect((await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY)).notes).toEqual([expect.stringMatching(/^CZLCL00000001: .* - it could not be read whether they are left behind/)]);
   });
 
   it("asks nothing before the sailing leaves, nor of a shipment on another Master Job", async () => {
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "closed", masterJobId: MCZ }));
     // What it has stays on it and follows the Master Job no more: that is said (check before the commit).
-    expect((await service.mark(FROM, [A], "short_shipped", false, USER)).notes).toEqual([
+    expect((await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY)).notes).toEqual([
       "CZLCL00000001 stays on the Master Job with the vessel and dates it has now, and follows the Master Job's no more: correct them on the shipment yourself.",
     ]);
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20", masterJobId: MCZ }));
     repo.shipmentFacts.mockResolvedValue([onIt(A, "CZLCL00000001", { masterJobId: "44444444-4444-4444-8444-444444444444" })]);
-    await service.mark(FROM, [A], "short_shipped", false, USER);
+    await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY);
     expect(masterJobs.takeBoxFactsBack).not.toHaveBeenCalled();
   });
 });
@@ -585,12 +591,12 @@ describe("a shipment linked or marked Loaded after its sailing left (S1-07)", ()
 
   it("takes the day it left as its ATD when it carries none, through its own rules", async () => {
     expect(await service.link(FROM, [A, B], USER, "Forgot to link", "loaded")).toEqual({ linked: 2, notes: [] });
-    expect(sailings.linkShipments).toHaveBeenCalledWith(FROM, [A, B], USER, "Forgot to link", "loaded", undefined);
+    expect(sailings.linkShipments).toHaveBeenCalledWith(FROM, [A, B], USER, "Forgot to link", "loaded", undefined, undefined);
     expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-20" }, "u-user", "user"]]);
   });
 
   it("writes nothing when it is linked Short-shipped, and names a refusal", async () => {
-    await service.link(FROM, [B], USER, "Left in Shanghai", "short_shipped");
+    await service.link(FROM, [B], USER, "Left in Shanghai", "short_shipped", undefined, WHY);
     expect(shipments.update).not.toHaveBeenCalled();
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     shipments.update.mockRejectedValue(APIError.permissionDenied("Only its Person in Charge changes it."));
@@ -652,12 +658,12 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(sailings.setLoadStates).not.toHaveBeenCalled();
     // Short-shipped is what the refusal asks for: cargo still at the hub, in no box, is not held.
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [A], "short_shipped", false, MANAGER)).toMatchObject({ marked: 1 });
+    expect(await service.mark(FROM, [A], "short_shipped", false, MANAGER, undefined, WHY)).toMatchObject({ marked: 1 });
   });
 
   it("refuses Short-shipped for a house stuffed in a box at the hub, as a roll and a removal; one only planned, and no answer from the warehouse, go through", async () => {
     hub.facts.mockResolvedValue(new Map([inBox(A, true)]));
-    await expect(service.mark(FROM, [A, B], "short_shipped", false, MANAGER)).rejects.toMatchObject({
+    await expect(service.mark(FROM, [A, B], "short_shipped", false, MANAGER, undefined, WHY)).rejects.toMatchObject({
       code: "failed_precondition",
       message:
         "CZLCL00000001 is stuffed in container MSCU6119027 at the warehouse: it would leave in that box all the same. Nothing was marked: ask the warehouse to take it out of the container first (a manager voids its close), then do it again.",
@@ -666,9 +672,9 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(sailings.setLoadStates).not.toHaveBeenCalled();
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     hub.facts.mockResolvedValue(new Map([inBox(A, false)]));
-    await service.mark(FROM, [A], "short_shipped", false, MANAGER);
+    await service.mark(FROM, [A], "short_shipped", false, MANAGER, undefined, WHY);
     hub.facts.mockResolvedValue(new Map());
-    await service.mark(FROM, [A], "short_shipped", false, MANAGER);
+    await service.mark(FROM, [A], "short_shipped", false, MANAGER, undefined, WHY);
     expect(sailings.setLoadStates).toHaveBeenCalledTimes(2);
   });
 
@@ -676,14 +682,14 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { masterJobId: MCZ }));
     repo.shipmentFacts.mockResolvedValue([fact(A, "CZLCL00000001", { masterJobId: MCZ }), fact(B, "CZLCL00000002")]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    await expect(service.mark(FROM, [A, B], "short_shipped", undefined, USER)).rejects.toMatchObject({
+    await expect(service.mark(FROM, [A, B], "short_shipped", undefined, USER, undefined, WHY)).rejects.toMatchObject({
       code: "failed_precondition",
       message: "CZLCL00000001 is on the Master Job of WEEK 51. Nothing was marked: read the page again, then say whether to take it off the Master Job too.",
     });
     expect(sailings.setLoadStates).not.toHaveBeenCalled();
     // On none: nothing to ask. Answered No: marked, and left on it as the person said. Another mark is never asked about.
-    await service.mark(FROM, [B], "short_shipped", undefined, USER);
-    await service.mark(FROM, [A], "short_shipped", false, USER);
+    await service.mark(FROM, [B], "short_shipped", undefined, USER, undefined, WHY);
+    await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY);
     await service.mark(FROM, [A], "booked", undefined, USER);
     expect(sailings.setLoadStates).toHaveBeenCalledTimes(3);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
@@ -703,7 +709,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(shipments.update).not.toHaveBeenCalled();
     // Linked Short-shipped, one still in the warehouse is where it is said to be.
     sailings.linkShipments.mockResolvedValue({ linked: 1 });
-    await service.link(FROM, [B], USER, "Left in Prague", "short_shipped");
+    await service.link(FROM, [B], USER, "Left in Prague", "short_shipped", undefined, WHY);
     // To a sailing still to leave (the link keeps no mark then), the warehouse is not asked.
     hub.facts.mockClear();
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "open" }));
@@ -716,7 +722,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     repo.get.mockResolvedValue(sailing(FROM, "WEEK 51", { stage: "departed", departureDate: "2026-11-20" }));
     repo.shipmentsToLink.mockResolvedValue([fact(A, "CZLCL00000001"), fact(B, "CZLCL00000002")]);
     hub.facts.mockResolvedValue(new Map([[B, { shipmentId: B, ref: "WCZ2026112602", box: { number: "MSCU6119027", stuffed: true }, stillAtHub: true }]]));
-    await expect(service.link(FROM, [A, B], USER, "Left in Prague", "short_shipped")).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/CZLCL00000002.*MSCU6119027.*linked/s) });
+    await expect(service.link(FROM, [A, B], USER, "Left in Prague", "short_shipped", undefined, WHY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/CZLCL00000002.*MSCU6119027.*linked/s) });
     expect(sailings.linkShipments).not.toHaveBeenCalled();
   });
 
@@ -741,10 +747,25 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     vi.useRealTimers();
   });
 
+  // Asked before anything is read or marked; what is marked is told to the box's agent.
+  it("asks our own people why too, and tells the agent of the box in its own words", async () => {
+    await expect(service.mark(FROM, [A], "short_shipped", false, USER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringMatching(/reason/) });
+    await expect(service.link(FROM, [A], USER, "Left in Prague", "short_shipped")).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(sailings.setLoadStates).not.toHaveBeenCalled();
+    expect(agentRecord.weDid).not.toHaveBeenCalled();
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY);
+    expect(agentRecord.weDid).toHaveBeenCalledWith(FROM, "marked", [A], expect.any(Function), USER);
+    expect((agentRecord.weDid.mock.calls[0]![3] as (jobs: string) => object)("CZ1")).toEqual({ text: "CZ1 marked Short-shipped: No space" });
+    // In hub is our own hub's word.
+    await service.mark(FROM, [A], "in_hub", false, USER);
+    expect(agentRecord.weDid).toHaveBeenCalledTimes(1);
+  });
+
   it("marks Loaded as before where the warehouse knows nothing of them", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER, undefined);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER, undefined, undefined);
   });
 
   it("sets Departed once the house kept behind is marked Short-shipped, and when nothing is marked by the step", async () => {
@@ -1168,7 +1189,7 @@ describe("a house that did not sail gives back what the box gave it, its departu
   });
 
   it("found left behind after Departed: marked Short-shipped with the tick, then rolled - its ATD is gone and the new sailing's facts are written (council scenario 32)", async () => {
-    const marked = await service.mark(FROM, [A], "short_shipped", true, USER);
+    const marked = await service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY);
     expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
     // Its departure first, in an update of its own, through its own rules.
     expect(shipments.update.mock.calls[0]).toEqual([A, COMPANY, { actualDeparture: null }, "u-user", "user"]);
@@ -1198,7 +1219,7 @@ describe("a house that did not sail gives back what the box gave it, its departu
     store.set(A, record(A, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
     // Another with a day of its own, which stays - named as one to check (second review, Minor 1).
     store.set(B, record(B, { actualDeparture: "2026-11-22", masterBolNumber: "", bookingNumber: "" }));
-    const marked = await service.mark(FROM, [A, B], "short_shipped", true, USER);
+    const marked = await service.mark(FROM, [A, B], "short_shipped", true, USER, undefined, WHY);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
     expect(shipments.update.mock.calls).toEqual([[A, COMPANY, { actualDeparture: null }, "u-user", "user"]]);
     expect(marked.notes).toEqual([
@@ -1327,7 +1348,7 @@ describe("an ATD that stays though the shipment did not sail in the box, named a
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     sailings.unlinkShipment.mockResolvedValue(undefined);
     const words = "CZLCL00000002: its ATD 20.11.2026 was left as it is - it is not the departure date of WEEK 51 (18.11.2026): check it.";
-    expect((await service.mark(FROM, [B], "short_shipped", true, USER)).notes).toEqual([words]);
+    expect((await service.mark(FROM, [B], "short_shipped", true, USER, undefined, WHY)).notes).toEqual([words]);
     expect((await service.remove(FROM, [B], "Short-shipped", true, USER, true)).notes).toEqual([words]);
     expect(shipments.update).not.toHaveBeenCalled();
     const rolled = await service.move(FROM, [B], TO, "Left behind", both, USER, true);
@@ -1345,7 +1366,7 @@ describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => 
     stored.shipment.mockResolvedValue(record(B, { actualDeparture: "2026-11-20", masterBolNumber: "", bookingNumber: "" }));
     stored.containers.mockResolvedValue([]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    await service.mark(FROM, [B], "short_shipped", false, USER);
+    await service.mark(FROM, [B], "short_shipped", false, USER, undefined, WHY);
     expect((shipments.update.mock.calls[0] as unknown as [string, string, object])[2]).toEqual({ actualDeparture: null });
   });
 
@@ -1404,7 +1425,7 @@ describe("Short-shipped while the sailing is set to Departed (COL-2803)", () => 
     repo.get.mockResolvedValueOnce(sailing(FROM, "WEEK 51", { departureDate: "2026-11-20" })).mockRejectedValue(new Error("connection reset"));
     repo.shipmentFacts.mockResolvedValue([fact(B, "CZLCL00000002")]);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
-    expect(await service.mark(FROM, [B], "short_shipped", false, USER)).toEqual({ marked: 1, leftMasterJob: 0, notes: [unread] });
+    expect(await service.mark(FROM, [B], "short_shipped", false, USER, undefined, WHY)).toEqual({ marked: 1, leftMasterJob: 0, notes: [unread] });
   });
 
   it("stands by a removal or a move when the sailing cannot be read again, and says what is not known", async () => {
@@ -1508,7 +1529,7 @@ describe("a read that fails after the action is saved (second review, Minor 8)",
   it("keeps a mark and a removal and says what was not done, never a raw error", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     stored.masterJob.mockRejectedValue(new Error("connection reset"));
-    const marked = await service.mark(FROM, [A], "short_shipped", true, USER);
+    const marked = await service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY);
     expect(marked).toMatchObject({ marked: 1, leftMasterJob: 1 });
     expect(marked.notes[0]).toBe("The Master Job of WEEK 51 could not be read: what it gave CZLCL00000001 was not taken off it - check it yourself.");
     stored.masterJob.mockResolvedValue({ id: MCZ, mczNumber: "MCZCONSOL00000030", actualDeparture: null });

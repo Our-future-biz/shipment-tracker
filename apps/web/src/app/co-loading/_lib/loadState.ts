@@ -8,6 +8,8 @@ import { SAILING_STAGE_LABEL, SAILING_STAGES, stageHasLeft, stageOf, type Sailin
 export const LOAD_STATES = ["booked", "in_hub", "loaded", "short_shipped"] as const;
 export type LoadState = (typeof LOAD_STATES)[number];
 export const LOAD_STATE_LABEL: Record<LoadState, string> = { booked: "Booked", in_hub: "In hub", loaded: "Loaded", short_shipped: "Short-shipped" };
+/** The menu's "Loaded in part": Loaded, with how many of its colli went in. */
+export const LOAD_PART = "loaded_part";
 /** What each mark says, for the menu that sets it. */
 export const LOAD_STATE_HINT: Record<LoadState, string> = {
   booked: "It has a place in the box",

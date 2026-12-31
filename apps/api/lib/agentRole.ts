@@ -25,6 +25,10 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   // proposes, and its own shipments put in, taken out, moved and marked in our boxes, and a box closed for cargo.
   { method: "GET", path: /^\/co-loading\/agent\/queue\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/queue\/received\/?$/i },
+  // Why its cargo waits; and what we did that it has to know, with its taking off (schemas/coLoadingAgentAct: never who of us did it).
+  { method: "POST", path: /^\/co-loading\/agent\/queue\/hold\/?$/i },
+  { method: "GET", path: /^\/co-loading\/agent\/news\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/news\/seen\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/services\/[0-9a-f-]{36}\/cargo\/?$/i },
   { method: "PUT", path: /^\/co-loading\/agent\/cargo\/[0-9a-f-]{36}\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/cargo\/[0-9a-f-]{36}\/withdraw\/?$/i },

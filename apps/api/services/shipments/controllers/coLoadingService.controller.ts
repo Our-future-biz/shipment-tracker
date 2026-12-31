@@ -203,6 +203,15 @@ export const coLoadingServiceHandlingAgent = api(
   },
 );
 
+// A manager names who hears in the bell what the service's handling agent does and asks; with none, the managers do.
+export const coLoadingServiceCoordinators = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/services/:id/coordinators" },
+  async ({ id, coordinatorIds, expected }: { id: string; coordinatorIds: (string & MaxLen<36>)[] & MaxLen<20>; expected?: (string & MaxLen<36>)[] & MaxLen<20> }): Promise<{ service: CoLoadingServiceItem }> => {
+    const actor = managers();
+    return { service: await service.setCoordinators(id, coordinatorIds, actor.companyID, expected, actor.userID) };
+  },
+);
+
 // A manager closes a service: its tile is hidden from users, nothing new goes in until it is reopened.
 export const coLoadingServiceClose = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/close" },

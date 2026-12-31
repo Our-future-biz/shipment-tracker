@@ -2970,6 +2970,8 @@ export interface CoLoadingServiceItem {
   hubDays: number | null;
   /** The handling agent at the origin (import) or the destination (export): a company of the Customer Database; null for none. */
   handlingAgentId: string | null;
+  /** Our people who hear in the bell what that agent does and asks, by user id; empty: the managers do. */
+  coordinatorIds: string[];
   /**
    * On the list of services only: another open service that takes the same Service Name's shipments
    * by the same kind of freight - two made before the lane rule, or at the same moment - by its name
@@ -3036,6 +3038,8 @@ export interface AgentShipment {
   outOfGauge: boolean;
   temperatureControlled: boolean;
   loadState: "booked" | "in_hub" | "loaded" | "short_shipped";
+  /** Why it was left behind, or how many of its colli were loaded, in words: "No space: 3 pallets too high", "6 of 10 colli"; "" for neither. */
+  loadNote: string;
 }
 
 /** A sailing's box as the agent portal shows it: BoxUtilization's meters and totals, the agent's own shipments, the rest as figures only. */
@@ -3129,6 +3133,43 @@ export interface AgentShipmentToBook {
   dangerous: boolean;
 }
 
+/** Why cargo was left behind (lib/coLoadingAgentRecord SHORT_REASONS). */
+export type ShortReason = "no_space" | "not_ready" | "customs" | "documents" | "damaged" | "other";
+
+/** Why a handling agent's cargo waits (lib/coLoadingAgentRecord HOLD_REASONS). */
+export type AgentHoldReason = "shipper" | "not_ready" | "customs" | "documents" | "damaged" | "other";
+
+/** What is said with a mark: with Short-shipped the reason, with Loaded how many colli when not all were (null: all). */
+export interface LoadMarkSaid {
+  /** ShortReason */
+  reason?: string;
+  note?: string;
+  loadedColli?: number | null;
+}
+
+/** A line of the record between us and a handling agent. */
+export interface AgentRecordLine {
+  id: string;
+  at: string;
+  side: "agent" | "ours";
+  /** Who did it, as named then; to the agent, "" for our people. */
+  byName: string;
+  text: string;
+}
+
+/** What we did that the agent has not taken off its news yet. */
+export interface AgentNewsLine {
+  id: string;
+  at: string;
+  serviceId: string;
+  service: string;
+  /** Null for what is about no box, or one removed since. */
+  sailingId: string | null;
+  /** "MSC Anna 041E"; "" with no box. */
+  sailing: string;
+  text: string;
+}
+
 /** Where a shipment of the agent's queue stands (lib/coLoadingAgentQueue queueStatus). */
 export type AgentQueueStatus = "waiting_box" | "in_box" | "loaded" | "short_shipped" | "sailed" | "cancelled";
 
@@ -3155,6 +3196,12 @@ export interface AgentQueueShipment {
   /** The day the cargo came to the agent's warehouse; null while it has not. */
   receivedOn: string | null;
   confirmedAt: string | null;
+  /** Our instruction to the agent about it; "" for none. */
+  ourNote: string;
+  /** Why the agent has it waiting; null while it said nothing, and once it is in a box. */
+  hold: { reason: AgentHoldReason; note: string; at: string } | null;
+  /** Why it was left behind, or how many of its colli were loaded, in words; "" for neither. */
+  loadNote: string;
 }
 
 /** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
@@ -3244,7 +3291,7 @@ export interface ServiceAgentQueue {
 /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
 export interface AgentWork {
   waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[];
-  acts: { id: string; serviceId: string; sailingId: string; service: string; sailing: string; text: string; byName: string; at: string }[];
+  acts: { id: string; serviceId: string; /** Null for what is about cargo in no box. */ sailingId: string | null; service: string; sailing: string; text: string; byName: string; at: string }[];
 }
 
 /** One of the agent's bookings in its list across sailings: what waits for us, and what we answered lately. No money: that is on the sailing's page. */
@@ -3469,6 +3516,8 @@ export interface SailingLog {
   noteAt: string | null;
   /** The latest first: its making, every kept change of it, every shipment that came on or left. */
   history: SailingHistoryEntry[];
+  /** Who did what between us and the service's handling agent, the latest first; the agent reads the same in its portal. */
+  agentRecord: AgentRecordLine[];
 }
 
 /** A Co-Loading service's sailing, as its page lists it (lib/coLoadingSailing). */
@@ -3887,6 +3936,8 @@ export interface BoxUtilizationRow {
    * short-shipped one is not in the box: it is listed, but takes no room in it and no share of its costs.
    */
   loadState?: "booked" | "in_hub" | "loaded" | "short_shipped";
+  /** Why it was left behind, or how many of its colli were loaded, in words: "No space: 3 pallets too high", "6 of 10 colli"; "" or left out for neither. */
+  loadNote?: string;
   /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
   dangerousSinceLinked?: boolean;
   /**

@@ -1,7 +1,7 @@
 import { api, type Query } from "encore.dev/api";
 import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
-import type { AgentAnsweredBooking, AgentBox, AgentCharge, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBox, AgentCharge, AgentRecordLine, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { coLoadingAgentService } from "../services/coLoadingAgent.service";
 
 // The agent portal: the only endpoints a handling agent's account reaches besides its own session
@@ -17,7 +17,7 @@ export const coLoadingAgentSailings = api(
 
 export const coLoadingAgentSailing = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/agent/sailings/:id" },
-  async ({ id, agent }: { id: string; agent?: Query<string & MaxLen<36>> }): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[] }> => {
+  async ({ id, agent }: { id: string; agent?: Query<string & MaxLen<36>> }): Promise<{ sailing: AgentSailing; box: AgentBox; answered: AgentAnsweredBooking[]; record: AgentRecordLine[] }> => {
     return coLoadingAgentService.sailing(id, getAuthData()!, agent);
   },
 );

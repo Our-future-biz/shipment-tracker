@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // A shipment linked to a Co-Loading sailing (its box), on the sailing's Linked shipments tab.
@@ -39,6 +39,12 @@ export const coLoadingSailingShipmentTable = pgTable(
     loadState: text("load_state").notNull().default("booked"),
     loadStateByName: text("load_state_by_name").notNull().default(""),
     loadStateAt: timestamp("load_state_at", { withTimezone: true }),
+    // Why it was left behind (Council Outlay 18, T6): a code of lib/coLoadingAgentRecord SHORT_REASONS with its words. ""
+    // unless it is short_shipped, and on one marked before the reason was asked.
+    shortReason: text("short_reason").notNull().default(""),
+    shortNote: text("short_note").notNull().default(""),
+    // On a loaded one: how many of its colli went in, when not all did. A remark: its weight, volume and money stay whole.
+    loadedColli: integer("loaded_colli"),
     // Short-shipped here and still on this Master Job when the link was taken off, or when the Master Job was taken off
     // the sailing: it keeps its own vessel and dates all the same (coLoadingSailing.repository leftBehindOf). Null
     // once it leaves the Master Job; while the two are still together the sailing says it itself.

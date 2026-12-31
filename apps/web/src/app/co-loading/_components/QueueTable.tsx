@@ -6,10 +6,11 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import type { AgentQueueShipment } from "@/hooks/useCoLoadingServices";
 import { useNarrowWindow } from "@/hooks/useNarrowWindow";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, formatDate } from "@/lib/date";
 import { LINK_PLAIN, REF, TD, TH } from "@/styles/ui";
 import { NEXT_SORT, type ReceivedSort } from "../_lib/agentHome";
 import { QUEUE_STATUS_LABEL, QUEUE_STATUS_TONE, tickedAll, ticksFull } from "../_lib/agentQueue";
+import { queueNotes } from "../_lib/agentRecord";
 import { tableCbm, tableKg } from "../_lib/boxUtilization";
 import { PhoneCard, PhoneCards } from "./PhoneCards";
 
@@ -62,6 +63,13 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
       {s.dangerous && s.adr.length === 0 && <Pill tone="amber">Dangerous goods</Pill>}
     </>
   );
+  // What is said of it: our note, why it waits, why it was left behind.
+  const notes = (s: AgentQueueShipment) =>
+    queueNotes(s, (at) => day(businessDayOf(at))).map((n) => (
+      <span key={n.key} className={`block text-[12px] [overflow-wrap:anywhere] ${n.tone === "amber" ? "text-amber-700" : "text-slate-600"}`}>
+        {n.text}
+      </span>
+    ));
   const aged = (s: AgentQueueShipment) => {
     const said = age?.(s);
     return !said ? null : said.tone === "plain" ? <span className="text-[11px] text-slate-500">{said.text}</span> : <Pill tone={said.tone}>{said.text}</Pill>;
@@ -85,6 +93,7 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
               marks={marks(s)}
               lines={[
                 aged(s),
+                ...notes(s),
                 [s.houseBolNumber && `HBL ${s.houseBolNumber}`, s.reference && `Ref. ${s.reference}`, serviceName?.(s.serviceId)].filter(Boolean).join(" · "),
                 [s.shipper, s.consignee].filter(Boolean).join(" → "),
                 [s.colli > 0 && `${s.colli.toLocaleString("en-US")} colli`, s.weightKg > 0 && `${tableKg(s.weightKg)} kg`, s.volumeCbm > 0 && `${tableCbm(s.volumeCbm)} cbm`].filter(Boolean).join(" · "),
@@ -145,6 +154,7 @@ export function QueueTable({ shipments, ticks, job, box, serviceName, sort, day 
                   {marks(s)}
                   {aged(s)}
                 </span>
+                <span className="block max-w-[280px]">{notes(s)}</span>
               </td>
               <td className={`${TD} !pr-4`}>{s.sailing ? box(s.sailing, s) : EMPTY_CELL}</td>
             </tr>

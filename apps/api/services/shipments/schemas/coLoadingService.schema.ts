@@ -34,6 +34,9 @@ export const coLoadingServiceTable = pgTable(
     // destination of an export one: a company of the Customer Database (another service's database, so a bare
     // uuid), set by a manager; null for none. Its accounts (role "agent") get the service's sailings in the agent portal.
     handlingAgentId: uuid("handling_agent_id"),
+    // Our people who hear in the bell what that agent does and asks, by user id, named by a manager (Council Outlay 18, D7);
+    // with none, the managers and whoever made the service or the sailing hear it.
+    coordinatorIds: jsonb("coordinator_ids").$type<string[]>().notNull().default([]),
     // Managers' money settings (Council Outlay 14, B4). The box costs a new sailing of the service
     // starts with, for each of its containers: Origin Costs, Ocean Freight, Destination Costs as
     // { kind, amount, currency, note }; null for none. And the least a shipment should earn per W/M

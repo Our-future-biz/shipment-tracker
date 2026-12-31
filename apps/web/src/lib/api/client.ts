@@ -3784,6 +3784,11 @@ export namespace shipments {
             this.coLoadingAgentCargoChange = this.coLoadingAgentCargoChange.bind(this)
             this.coLoadingAgentCargoWithdraw = this.coLoadingAgentCargoWithdraw.bind(this)
             this.coLoadingAgentReceived = this.coLoadingAgentReceived.bind(this)
+            this.coLoadingAgentHold = this.coLoadingAgentHold.bind(this)
+            this.coLoadingAgentNews = this.coLoadingAgentNews.bind(this)
+            this.coLoadingAgentNewsSeen = this.coLoadingAgentNewsSeen.bind(this)
+            this.coLoadingAgentNote = this.coLoadingAgentNote.bind(this)
+            this.coLoadingServiceCoordinators = this.coLoadingServiceCoordinators.bind(this)
             this.coLoadingAgentPut = this.coLoadingAgentPut.bind(this)
             this.coLoadingAgentTakeOut = this.coLoadingAgentTakeOut.bind(this)
             this.coLoadingAgentMove = this.coLoadingAgentMove.bind(this)
@@ -4291,10 +4296,11 @@ export namespace shipments {
 
         /**
          * Marks where these shipments stand in the sailing's box, all or none: "booked", "in_hub", "loaded" or "short_shipped".
+         * "short_shipped" needs its reason, "other" with a note; "loaded" of one shipment takes loadedColli when not all went in.
          * With "short_shipped" and leaveMasterJob, off the sailing's Master Job too. leftMasterJob and notes are read with a
          * guard: an older API sends neither.
          */
-        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean }): Promise<{ marked: number; leftMasterJob?: number; notes?: string[] }> {
+        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null }): Promise<{ marked: number; leftMasterJob?: number; notes?: string[] }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/load-states`, JSON.stringify(params))
             return await resp.json() as { marked: number; leftMasterJob?: number; notes?: string[] }
@@ -4417,6 +4423,28 @@ export namespace shipments {
         /**
          * The agent puts confirmed shipments in the box, all or none, at once.
          */
+        /**
+         * Why the agent's cargo waits, "other" with a note; reason "" says it waits no more.
+         */
+        public async coLoadingAgentHold(params: { shipmentIds: string[]; reason: string; note: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/queue/hold`, JSON.stringify(params))
+        }
+
+        /**
+         * What we did on the agent's services that this account has not taken off yet. `agent`: for our own people, whose news to show.
+         */
+        public async coLoadingAgentNews(params: { agent?: string }): Promise<{ news: interfaces.AgentNewsLine[] }> {
+            const query = makeRecord<string, string | string[]>({
+                agent: params.agent,
+            })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/news`, undefined, { query })
+            return await resp.json() as { news: interfaces.AgentNewsLine[] }
+        }
+
+        public async coLoadingAgentNewsSeen(params: { ids: string[] }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/news/seen`, JSON.stringify(params))
+        }
+
         public async coLoadingAgentPut(id: string, params: { shipmentIds: string[] }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/put`, JSON.stringify(params))
         }
@@ -4437,8 +4465,9 @@ export namespace shipments {
 
         /**
          * The agent marks shipments loaded or short_shipped, or takes the mark back (booked), until the box leaves.
+         * shortReason, shortNote and loadedColli: as our own people's marks (coLoadingSailingLoadStates).
          */
-        public async coLoadingAgentMark(id: string, params: { shipmentIds: string[]; state: string }): Promise<void> {
+        public async coLoadingAgentMark(id: string, params: { shipmentIds: string[]; state: string; shortReason?: string; shortNote?: string; loadedColli?: number | null }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/mark`, JSON.stringify(params))
         }
 
@@ -4473,11 +4502,18 @@ export namespace shipments {
         }
 
         /**
-         * Confirms our shipments to the service's handling agent, all or none.
+         * Confirms our shipments to the service's handling agent, all or none, with our note to it.
          */
-        public async coLoadingAgentConfirm(id: string, params: { shipmentIds: string[] }): Promise<{ confirmed: number }> {
+        public async coLoadingAgentConfirm(id: string, params: { shipmentIds: string[]; note?: string }): Promise<{ confirmed: number }> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/confirm`, JSON.stringify(params))
             return await resp.json() as { confirmed: number }
+        }
+
+        /**
+         * Our note to the agent about shipments confirmed to it; "" takes it off.
+         */
+        public async coLoadingAgentNote(id: string, params: { shipmentIds: string[]; note: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/note`, JSON.stringify(params))
         }
 
         /**
@@ -4543,7 +4579,7 @@ export namespace shipments {
         /**
          * One sailing of the agent portal with its box. `agent`: whose portal our own people look at; an agent's account always gets its own.
          */
-        public async coLoadingAgentSailing(id: string, params: { agent?: string }): Promise<{ sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[] }> {
+        public async coLoadingAgentSailing(id: string, params: { agent?: string }): Promise<{ sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[]; record?: interfaces.AgentRecordLine[] }> {
             const query = makeRecord<string, string | string[]>({ agent: params.agent })
             const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/sailings/${encodeURIComponent(id)}`, undefined, {query})
             return await resp.json() as { sailing: interfaces.AgentSailing; box: interfaces.AgentBox; answered: interfaces.AgentAnsweredBooking[] }
@@ -4733,6 +4769,14 @@ export namespace shipments {
          */
         public async coLoadingServiceTransit(id: string, params: { transitDays: number | null; hubDays: number | null; expected?: { transitDays: number | null; hubDays: number | null } }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/transit`, JSON.stringify(params))
+            return await resp.json() as { service: interfaces.CoLoadingServiceItem }
+        }
+
+        /**
+         * A manager names who hears in the bell what the service's handling agent does and asks; none: the managers do.
+         */
+        public async coLoadingServiceCoordinators(id: string, params: { coordinatorIds: string[]; expected?: string[] }): Promise<{ service: interfaces.CoLoadingServiceItem }> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/services/${encodeURIComponent(id)}/coordinators`, JSON.stringify(params))
             return await resp.json() as { service: interfaces.CoLoadingServiceItem }
         }
 
@@ -10998,6 +11042,12 @@ export namespace controllers {
          * day it left as its ATD. On one still to come, they start Booked
          */
         loadState?: string
+
+        /**
+         * With "short_shipped", needed: why, "other" with a note
+         */
+        shortReason?: string
+        shortNote?: string
     }
 
     export interface CoLoadingServiceCreateRequest {
@@ -20768,6 +20818,11 @@ export namespace interfaces {
         loadState?: "booked" | "in_hub" | "loaded" | "short_shipped"
 
         /**
+         * Why it was left behind, or how many of its colli were loaded, in words; "" or left out for neither.
+         */
+        loadNote?: string
+
+        /**
          * Dangerous goods now, and not on the day it was linked; false or left out otherwise.
          */
         dangerousSinceLinked?: boolean
@@ -21039,6 +21094,8 @@ export namespace interfaces {
       outOfGauge: boolean
       temperatureControlled: boolean
       loadState: "booked" | "in_hub" | "loaded" | "short_shipped"
+      /** Why it was left behind, or how many of its colli were loaded, in words; an older API leaves it out. */
+      loadNote?: string
     }
 
     /** A sailing's box as the agent portal shows it: BoxUtilization's meters and totals, the agent's own shipments, the rest as figures only. */
@@ -21132,6 +21189,27 @@ export namespace interfaces {
       dangerous: boolean
     }
 
+    /** A line of the record between us and a handling agent. `byName`: to the agent, "" for our people. */
+    export interface AgentRecordLine {
+      id: string
+      at: string
+      side: "agent" | "ours"
+      byName: string
+      text: string
+    }
+
+    /** What we did that the agent has not taken off its news yet. */
+    export interface AgentNewsLine {
+      id: string
+      at: string
+      serviceId: string
+      service: string
+      /** Null for what is about no box, or one removed since. */
+      sailingId: string | null
+      sailing: string
+      text: string
+    }
+
     /** Where a shipment of the agent's queue stands (lib/coLoadingAgentQueue queueStatus). */
     export type AgentQueueStatus = "waiting_box" | "in_box" | "loaded" | "short_shipped" | "sailed" | "cancelled"
 
@@ -21158,6 +21236,12 @@ export namespace interfaces {
       /** The day the cargo came to the agent's warehouse; null while it has not. */
       receivedOn: string | null
       confirmedAt: string | null
+      /** Our instruction to the agent about it; "" for none. An older API leaves these three out. */
+      ourNote?: string
+      /** Why the agent has it waiting; null while it said nothing, and once it is in a box. */
+      hold?: { reason: string; note: string; at: string } | null
+      /** Why it was left behind, or how many of its colli were loaded, in words; "" for neither. */
+      loadNote?: string
     }
 
     /** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
@@ -21247,7 +21331,7 @@ export namespace interfaces {
     /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
     export interface AgentWork {
       waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[]
-      acts: { id: string; serviceId: string; sailingId: string; service: string; sailing: string; text: string; byName: string; at: string }[]
+      acts: { id: string; serviceId: string; sailingId: string | null; service: string; sailing: string; text: string; byName: string; at: string }[]
     }
 
     /** The agent portal's list. */
@@ -21658,6 +21742,11 @@ export namespace interfaces {
         handlingAgentId: string | null
 
         /**
+         * Who hears in the bell what that agent does and asks, by user id; empty: the managers. An older API leaves it out.
+         */
+        coordinatorIds?: string[]
+
+        /**
          * On the list of services only: another open service that takes the same Service Name's shipments by the same
          * kind of freight, by its name. Left out when there is none.
          */
@@ -21866,6 +21955,10 @@ export namespace interfaces {
         noteByName: string
         noteAt: string | null
         history: SailingHistoryEntry[]
+        /**
+         * Who did what between us and the handling agent, the latest first. An older API leaves it out.
+         */
+        agentRecord?: AgentRecordLine[]
     }
 
     /**

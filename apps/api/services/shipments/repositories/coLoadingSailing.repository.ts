@@ -178,6 +178,14 @@ async function bookingsWaiting(tx: Tx, sailingId: string, companyId: string): Pr
   return row?.n ?? 0;
 }
 
+/** What was said with a mark, as the link keeps it, and in words for the sailing's record of changes. */
+export interface SaidOfMark {
+  shortReason: string;
+  shortNote: string;
+  loadedColli: number | null;
+  words: string;
+}
+
 /** A check of the box that takes the shipments, in the transaction that puts them in - or marks them - and before it does; `from`: the sailing they are moved off. It throws to refuse. */
 export type WithinBox = (tx: Tx, sailing: CoLoadingSailingRecord, from?: CoLoadingSailingRecord) => Promise<void>;
 
@@ -260,7 +268,7 @@ class CoLoadingSailingRepository {
    * linked then. "taken" when one of them was linked meanwhile (to any sailing), which the one live
    * link per shipment refuses; "gone" when the sailing is not found.
    */
-  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }, within?: WithinBox): Promise<LinkOutcome> {
+  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }, within?: WithinBox, said?: SaidOfMark): Promise<LinkOutcome> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
@@ -269,7 +277,7 @@ class CoLoadingSailingRepository {
         const judged = judge(now);
         const { note, loadState } = typeof judged === "string" ? { note: judged, loadState: undefined } : judged;
         // A mark given with the link is somebody's word about the shipment, kept as a mark set by hand is.
-        const marked = loadState ? { loadState, loadStateByName: by.name, loadStateAt: new Date() } : {};
+        const marked = loadState ? { loadState, loadStateByName: by.name, loadStateAt: new Date(), shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "" } : {};
         const rows = await tx
           .insert(links)
           .values(shipmentIds.map((shipmentId) => ({ companyId, sailingId, shipmentId, createdById: by.id, createdByName: by.name, linkedNote: note, ...marked })))
@@ -280,7 +288,7 @@ class CoLoadingSailingRepository {
         // Linked Short-shipped, it is left behind as before.
         if (loadState !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
         // And recorded in the sailing's changes as a mark set by hand is (setLoadStates): who said that they sailed, or did not.
-        if (loadState) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(rows.length), oldNote: "", newNote: loadState, changedById: by.id, changedByName: by.name });
+        if (loadState) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(rows.length), oldNote: "", newNote: loadState, reason: said?.words ?? "", changedById: by.id, changedByName: by.name });
         return "linked";
       });
     } catch (err) {
@@ -320,7 +328,7 @@ class CoLoadingSailingRepository {
       if (!change) return now;
       if (marks.markLoaded(now.stage)) {
         const at = new Date();
-        const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, updatedAt: at }).where(unmarked).returning({ id: links.id });
+        const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, shortReason: "", shortNote: "", loadedColli: null, updatedAt: at }).where(unmarked).returning({ id: links.id });
         if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", changedById: by.id, changedByName: by.name });
       }
       const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
@@ -359,7 +367,7 @@ class CoLoadingSailingRepository {
    * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
    */
-  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void, within?: WithinBox): Promise<boolean> {
+  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void, within?: WithinBox, said?: SaidOfMark): Promise<boolean> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
@@ -368,23 +376,23 @@ class CoLoadingSailingRepository {
         judge?.(now);
         const at = new Date();
         const on = await tx
-          .select({ id: links.id, loadState: links.loadState })
+          .select({ id: links.id, loadState: links.loadState, shortReason: links.shortReason, shortNote: links.shortNote, loadedColli: links.loadedColli })
           .from(links)
           .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)));
         if (on.length !== shipmentIds.length) throw new LinkedMeanwhile();
-        const other = on.filter((l) => l.loadState !== state).map((l) => l.id);
+        const other = on.filter((l) => l.loadState !== state || (said && (l.shortReason !== said.shortReason || l.shortNote !== said.shortNote || l.loadedColli !== said.loadedColli))).map((l) => l.id);
         const marked =
           other.length > 0
             ? await tx
                 .update(links)
-                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, updatedAt: at })
+                .set({ loadState: state, loadStateByName: by.name, loadStateAt: at, shortReason: said?.shortReason ?? "", shortNote: said?.shortNote ?? "", loadedColli: said?.loadedColli ?? null, updatedAt: at })
                 .where(and(eq(links.companyId, companyId), inArray(links.id, other), isNull(links.deletedAt)))
                 .returning({ id: links.id })
             : [];
         // One taken off meanwhile undoes them all.
         if (marked.length !== other.length) throw new LinkedMeanwhile();
         if (state !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
-        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, changedById: by.id, changedByName: by.name });
+        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, reason: said?.words ?? "", changedById: by.id, changedByName: by.name });
         return true;
       });
     } catch (err) {
@@ -988,6 +996,9 @@ class CoLoadingSailingRepository {
         linkedWeightKg: links.linkedWeightKg,
         linkedVolumeCbm: links.linkedVolumeCbm,
         loadState: links.loadState,
+        shortReason: links.shortReason,
+        shortNote: links.shortNote,
+        loadedColli: links.loadedColli,
         dangerousAtLink: links.dangerousAtLink,
         pcs: shipmentTable.pcs,
         totalWeightTons: shipmentTable.totalWeightTons,

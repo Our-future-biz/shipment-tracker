@@ -136,7 +136,7 @@ export function removalReasonRefusal(stage: string, reason: string | undefined):
 export const loadStateChange = (state: LoadState, count: number): SailingChangeNote => ({ kind: "load_state", oldAmount: null, newAmount: count, oldNote: "", newNote: state });
 
 /** That change in words, for the sailing's history: "3 shipments marked Loaded". */
-export const loadStateChangeWords = (state: string, count: number): string => `${count === 1 ? "1 shipment" : `${count} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf(state)]}`;
+export const loadStateChangeWords = (state: string, count: number, said = ""): string => `${count === 1 ? "1 shipment" : `${count} shipments`} marked ${LOAD_STATE_LABEL[loadStateOf(state)]}${said ? `: ${said}` : ""}`;
 
 /**
  * Whether a row is in the box or meant for it: counted, and not Short-shipped. Only these fill the box and share its costs

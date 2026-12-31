@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import type { BookingFields } from "../lib/coLoadingBooking";
@@ -10,6 +10,7 @@ import { coLoadingServiceTable as services, type CoLoadingServiceRecord } from "
 import { coLoadingSailingTable as sailingTable, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
+import { hearsService, inCharge, type Hearer } from "./coLoadingAgentRecord.repository";
 import { endLeftBehind, heldLive } from "./coLoadingSailing.repository";
 import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
 
@@ -339,16 +340,17 @@ class CoLoadingAgentBookingRepository {
   }
 
   /**
-   * The live sailings with bookings waiting, the longest waiting first. `madeBy`: only those of a sailing or a
-   * service this person made; null for all of them.
+   * The live sailings with bookings waiting, the longest waiting first: of the services this person hears of, and the
+   * bookings that name a shipment they have in charge or cover.
    */
-  async waitingSailings(companyId: string, madeBy: string | null): Promise<{ sailingId: string; serviceId: string; vessel: string; voyage: string; service: string; waiting: number; since: Date }[]> {
+  async waitingSailings(companyId: string, hearer: Hearer): Promise<{ sailingId: string; serviceId: string; vessel: string; voyage: string; service: string; waiting: number; since: Date }[]> {
     const rows = await db
       .select({ sailingId: sailingTable.id, serviceId: services.id, vessel: sailingTable.vessel, voyage: sailingTable.voyage, service: services.name, waiting: count(), since: sql<Date | string>`min(${bookings.createdAt})` })
       .from(bookings)
       .innerJoin(sailingTable, and(eq(sailingTable.id, bookings.sailingId), eq(sailingTable.companyId, companyId), isNull(sailingTable.deletedAt)))
       .innerJoin(services, and(eq(services.id, sailingTable.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .where(and(eq(bookings.companyId, companyId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt), madeBy ? or(eq(sailingTable.createdById, madeBy), eq(services.createdById, madeBy)) : undefined))
+      .leftJoin(shipmentTable, and(eq(shipmentTable.id, bookings.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .where(and(eq(bookings.companyId, companyId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt), or(hearsService(hearer, or(eq(sailingTable.createdById, hearer.userId), eq(services.createdById, hearer.userId))), and(isNotNull(shipmentTable.id), inCharge(hearer.userId)))))
       .groupBy(sailingTable.id, services.id)
       .orderBy(sql`min(${bookings.createdAt})`)
       .limit(50);

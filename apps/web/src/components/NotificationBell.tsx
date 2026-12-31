@@ -1065,7 +1065,7 @@ export function NotificationBell() {
       ))}
       {agentWork.acts.length > 0 && <div className={headingClass}>Done by handling agents</div>}
       {agentWork.acts.map((a) => (
-        <button key={`aa:${a.id}`} type="button" onClick={() => go(`/co-loading/${a.serviceId}/sailings/${a.sailingId}?tab=box`, () => agentWork.seen.mutate(agentWork.acts.filter((x) => x.sailingId === a.sailingId).map((x) => x.id)))} className={rowClass}>
+        <button key={`aa:${a.id}`} type="button" onClick={() => go(a.sailingId ? `/co-loading/${a.serviceId}/sailings/${a.sailingId}?tab=box` : `/co-loading/${a.serviceId}`, () => agentWork.seen.mutate(agentWork.acts.filter((x) => x.serviceId === a.serviceId && x.sailingId === a.sailingId).map((x) => x.id)))} className={rowClass}>
           <span className="flex items-center gap-2">
             <span role="img" aria-label="Unread" className="shrink-0 w-2 h-2 rounded-full bg-indigo-500" />
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{[a.service, a.sailing].filter(Boolean).join(" · ")}</span>

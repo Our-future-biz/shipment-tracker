@@ -179,6 +179,7 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
           outOfGauge: r.outOfGauge,
           temperatureControlled: r.temperatureControlled,
           loadState: r.loadState ?? "booked",
+          loadNote: r.loadNote ?? "",
         },
       ];
     }),

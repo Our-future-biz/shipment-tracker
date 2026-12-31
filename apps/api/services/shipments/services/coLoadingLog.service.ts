@@ -5,6 +5,7 @@ import { userNameOf } from "../lib/userName";
 import { coLoadingLogRepository as repo, NoteChangedMeanwhile } from "../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository as sailingRepo } from "../repositories/coLoadingSailing.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
+import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 
 // A sailing's checklist, hand-over note and history (Council Outlay 14, C5). Read by everyone; a
@@ -19,12 +20,13 @@ class CoLoadingLogService {
 
   async log(id: string, companyId: string): Promise<SailingLog> {
     const sailing = await this.sailing(id, companyId);
-    const [service, setting, ticks, changes, links] = await Promise.all([
+    const [service, setting, ticks, changes, links, agentRecord] = await Promise.all([
       coLoadingServiceService.get(sailing.serviceId, companyId),
       coLoadingSettingRepository.get(companyId),
       repo.ticks(sailing.id, companyId),
       repo.sailingChanges(sailing.id, companyId),
       repo.historyLinks(sailing.id, companyId),
+      coLoadingAgentRecordService.ofSailing(sailing.id, companyId, null),
     ]);
     return {
       checklist: checklistOf(checklistFor(setting, service.direction), ticks),
@@ -36,6 +38,7 @@ class CoLoadingLogService {
         changes,
         links.map((l) => ({ ...l, movedTo: [l.movedToVessel, l.movedToVoyage].filter(Boolean).join(" ") })),
       ),
+      agentRecord,
     };
   }
 

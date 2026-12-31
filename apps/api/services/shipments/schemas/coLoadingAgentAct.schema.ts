@@ -1,23 +1,44 @@
-import { index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { tenantColumns } from "../../../lib/db/defaults";
 
-// What a handling agent did by itself in our boxes (owner's request, 31 Dec 2026): shipments put in, taken out, moved,
-// marked, a box closed. It takes effect at once, so our people are told in the bell. Never changed but for who has seen it.
+// The record between us and a handling agent (Council Outlay 18, T2): what the agent did by itself in our boxes, and what our
+// people did that the agent has to know, each in the words of either side. Read by both on the sailing's page and kept for
+// good; the bell (what the agent did) and the agent's news (what we did) show its latest. Never changed but for who has seen it.
 export const coLoadingAgentActTable = pgTable(
   "co_loading_agent_act",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     ...tenantColumns,
     serviceId: uuid("service_id").notNull(),
-    sailingId: uuid("sailing_id").notNull(),
-    // In words, as the bell shows it (lib/coLoadingAgentQueue actWords).
+    // Null for what is about cargo in no box: confirmed, received, on hold.
+    sailingId: uuid("sailing_id"),
+    // The other sailing of a move.
+    toSailingId: uuid("to_sailing_id"),
+    // The agent's company it is with; null on a line from before 1 Jan 2027, which the agent is not shown.
+    agentCustomerId: uuid("agent_customer_id"),
+    // Whose act: "agent" or "ours".
+    side: text("side").notNull().default("agent"),
+    // What was done (lib/coLoadingAgentRecord ACT_KINDS); "" on a line from before it was kept.
+    did: text("did").notNull().default(""),
+    // In words, as our people read it.
     text: text("text").notNull(),
-    // The shipments it was about: whoever confirmed one of them is told too.
+    // As the agent reads it: never who of our people did it, nor why within our company. "" when it is not told to the agent.
+    agentText: text("agent_text").notNull().default(""),
+    // The shipments it was about: their persons in charge and covers are told too.
     shipmentIds: jsonb("shipment_ids").$type<string[]>().notNull().default([]),
+    byId: uuid("by_id"),
     byName: text("by_name").notNull().default(""),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
     // The users who took it off their bell.
     seenBy: jsonb("seen_by").$type<string[]>().notNull().default([]),
   },
-  (table) => [index("co_loading_agent_act_at_idx").on(table.companyId, table.at)],
+  (table) => [
+    index("co_loading_agent_act_at_idx").on(table.companyId, table.at),
+    index("co_loading_agent_act_sailing_idx").on(table.companyId, table.sailingId),
+    index("co_loading_agent_act_agent_idx").on(table.companyId, table.agentCustomerId, table.at),
+    check("co_loading_agent_act_side_check", sql`${table.side} IN ('agent', 'ours')`),
+  ],
 );
+
+export type CoLoadingAgentActRecord = typeof coLoadingAgentActTable.$inferSelect;

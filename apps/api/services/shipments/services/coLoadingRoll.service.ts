@@ -1,9 +1,10 @@
 import { APIError } from "encore.dev/api";
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import log from "encore.dev/log";
 import { companyUsers, userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { businessDay } from "../../../lib/businessDate";
-import type { CoLoadingSailingItem, ContainerLine, SailingDeparture } from "../interfaces/interfaces";
+import type { CoLoadingSailingItem, ContainerLine, LoadMarkSaid, SailingDeparture } from "../interfaces/interfaces";
 import {
   actualDepartureRefusal,
   atdToCheckWords,
@@ -48,6 +49,9 @@ import { masterJobService } from "./masterJob.service";
 import { keptBehindRefusal, plannedNote, stuffedRefusal, type WarehouseFact } from "../lib/coLoadingWarehouseRule";
 import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
 import { keptCargo } from "../lib/masterJobSync";
+import { markWords, sentences } from "../lib/coLoadingAgentRecord";
+import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
+import { saidOf } from "./coLoadingLoadSaid";
 import { readAs } from "./coLoadingReadAs";
 import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
 
@@ -463,6 +467,9 @@ class CoLoadingRollService {
     const behind = await repo.leftBehindAmong(stay, actor.companyID);
     if (single) await coLoadingSailingService.moveShipment(sailingId, shipmentIds[0] ?? "", toSailingId, reason, actor);
     else await coLoadingSailingService.moveShipments(sailingId, shipmentIds, toSailingId, reason, actor, within);
+    const target = actor.role === AGENT_ROLE ? null : await repo.get(toSailingId, actor.companyID).catch(() => null);
+    const where = target ? nameOf(target) : "another sailing";
+    await coLoadingAgentRecordService.weDid(sailingId, "moved", shipmentIds, (jobs) => ({ text: sentences(`Moved to ${where}: ${jobs}`, reason.trim() && `Reason: ${reason.trim()}`), agentText: `Moved to ${where}: ${jobs}` }), actor, toSailingId);
     const outcome: RollOutcome = { moved: before.length || shipmentIds.length, copied: 0, leftMasterJob: 0, notes: [] };
     // Only planned into a box at the hub, not stuffed: moved, and the person is told to have it taken off the plan (S5-05).
     const planned = plannedNote(before, hub);
@@ -584,6 +591,7 @@ class CoLoadingRollService {
     const stuffed = stuffedRefusal(inBox, hub, "removed");
     if (stuffed) throw APIError.failedPrecondition(stuffed);
     const removed = single ? (await coLoadingSailingService.unlinkShipment(sailingId, shipmentIds[0] ?? "", actor, reason), 1) : (await coLoadingSailingService.unlinkShipments(sailingId, shipmentIds, actor, reason)).removed;
+    await coLoadingAgentRecordService.weDid(sailingId, "out", shipmentIds, (jobs) => ({ text: sentences(`Taken out of the box: ${jobs}`, reason?.trim() ? `Reason: ${reason.trim()}` : ""), agentText: `Taken out of the box: ${jobs}` }), actor);
     const answer = { removed, leftMasterJob: 0, notes: [] as string[] };
     const planned = plannedNote(inBox, hub);
     if (planned) answer.notes.push(planned);
@@ -605,9 +613,12 @@ class CoLoadingRollService {
    *
    * `leaveMasterJob` left out: the page did not ask. A shipment to be marked Short-shipped that is on
    * the Master Job is then refused, never silently left on it: the page reads the Master Job again and asks.
+   *
+   * `said`: Short-shipped takes its reason, always (Council Outlay 18, T6); Loaded may take how many colli went in.
    */
-  async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor, within?: WithinBox): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+  async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor, within?: WithinBox, said?: LoadMarkSaid): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
     const shipmentIds = asStored(ids);
+    const saying = await saidOf(state, shipmentIds, said, actor.companyID);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     const asked = from && (state === "short_shipped" || state === "loaded") ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
     const onMj = state === "short_shipped" && leaveMasterJob && from?.masterJobId ? asked.filter((s) => s.masterJobId === from.masterJobId) : [];
@@ -635,7 +646,9 @@ class CoLoadingRollService {
     }
     const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const already = state === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
-    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor, within);
+    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor, within, saying);
+    // In hub is our own hub's word: nothing of the agent's.
+    if (state !== "in_hub") await coLoadingAgentRecordService.weDid(sailingId, "marked", shipmentIds, (jobs) => ({ text: markWords(state, jobs, saying?.words) }), actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
     await backInBox(behind, actor, answer.notes);
     // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
@@ -676,8 +689,9 @@ class CoLoadingRollService {
    * Links shipments to the sailing (the sailing service's rules): one linked Loaded to a sailing that has left takes the day it
    * left (Test Council S1-07). The link is saved first: a read after it that fails is said, never a raw error (second review, Minor 8).
    */
-  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox): Promise<{ linked: number; notes: string[] }> {
+  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox, said?: LoadMarkSaid): Promise<{ linked: number; notes: string[] }> {
     const shipmentIds = asStored(asked);
+    const saying = loadState === "short_shipped" ? await saidOf(loadState, shipmentIds, said, actor.companyID) : undefined;
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
     // give the house the box's departure (Test Council S5-06). Only a sailing that has left keeps the mark on the link;
     // the job numbers are read only where the warehouse knows any of them. Linked Short-shipped, a house stuffed in a
@@ -694,7 +708,8 @@ class CoLoadingRollService {
     // One left behind of its Master Job, taken off that sailing and linked to it anew, is in the box again.
     const behind = loadState === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const already = loadState === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
-    const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState, within);
+    const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState, within, saying);
+    await coLoadingAgentRecordService.weDid(sailingId, "put", shipmentIds, (jobs) => ({ text: sentences(`Put in the box: ${jobs}`, saying ? `Short-shipped: ${saying.words}` : "") }), actor);
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
     if (loadState === "short_shipped") await leftOutOfBox(shipmentIds.filter(isUuid), already, actor);

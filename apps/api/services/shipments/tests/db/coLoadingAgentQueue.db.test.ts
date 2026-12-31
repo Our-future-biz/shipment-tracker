@@ -6,13 +6,16 @@ import { db } from "../../db/db";
 import type { BookingFields } from "../../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
 import { coLoadingAgentQueueRepository as repo, askedByAgent, queueWaiting } from "../../repositories/coLoadingAgentQueue.repository";
-import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
+import { coLoadingAgentRecordRepository as record, type Hearer, type NewAct } from "../../repositories/coLoadingAgentRecord.repository";
+import { coLoadingSailingRepository, type SaidOfMark } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../../repositories/coLoadingService.repository";
 import { coLoadingAgentCargoTable as cargo } from "../../schemas/coLoadingAgentCargo.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable as services } from "../../schemas/coLoadingService.schema";
+import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 
 // The queue of a handling agent who runs the consolidation, against the shipments database. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
@@ -21,6 +24,9 @@ const BY = { id: randomUUID(), name: "Jana" };
 const WANG = { id: randomUUID(), name: "Agent Wang" };
 const fields: BookingFields = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 4, weightKg: 1200.5, volumeCbm: 5.125, dangerous: false, adrUn: "", adrClass: "", charges: [] };
 const pass = () => undefined;
+/** Who reads the bell. */
+const person = (userId: string): Hearer => ({ userId, manager: false, unheard: [] });
+const manager: Hearer = { ...person(randomUUID()), manager: true };
 const long = new Date("2020-01-01");
 
 async function world() {
@@ -136,10 +142,10 @@ describe("shipments confirmed to the agent", () => {
     const w = await world();
     const [s, other, next] = [await w.newShipment(), await w.newService("Domestic"), randomUUID()];
     await w.confirm(s.id);
-    await repo.setReceived(w.agent, [s.id], "2026-12-20", w.companyId, "Wang");
+    await repo.setReceived(w.agent, [s.id], "2026-12-20", w.companyId, WANG);
     const last = async () => (await db.select().from(cargo).where(eq(cargo.shipmentId, s.id))).find((r) => !r.deletedAt);
     await repo.confirm(other.id, w.agent, [s.id], w.companyId, BY, pass);
-    expect(await last()).toMatchObject({ serviceId: other.id, receivedOn: "2026-12-20", receivedByName: "Wang" });
+    expect(await last()).toMatchObject({ serviceId: other.id, receivedOn: "2026-12-20", receivedByName: "Agent Wang" });
     await repo.confirm(other.id, next, [s.id], w.companyId, BY, pass);
     expect(await last()).toMatchObject({ agentCustomerId: next, receivedOn: null, receivedByName: "" });
     await repo.confirm(other.id, w.agent, [s.id], w.companyId, BY, pass);
@@ -203,12 +209,12 @@ describe("shipments confirmed to the agent", () => {
     const w = await world();
     const s = await w.newShipment();
     await db.insert(links).values({ companyId: w.companyId, sailingId: (await w.newSailing()).id, shipmentId: s.id });
-    expect(await repo.setReceived(w.agent, [s.id], "2026-12-30", w.companyId, "Wang")).toBe(false);
+    expect(await repo.setReceived(w.agent, [s.id], "2026-12-30", w.companyId, WANG)).toBeNull();
     await repo.ensureConfirmed(w.service.id, w.agent, [s.id], w.companyId);
     await repo.ensureConfirmed(w.service.id, w.agent, [s.id], w.companyId);
-    expect(await repo.setReceived(w.agent, [s.id], "2026-12-30", w.companyId, "Wang")).toBe(true);
+    expect(await repo.setReceived(w.agent, [s.id], "2026-12-30", w.companyId, WANG)).toMatchObject([{ shipmentId: s.id, serviceId: w.service.id }]);
     expect((await w.listed())[0]).toMatchObject({ receivedOn: "2026-12-30" });
-    expect(await repo.setReceived(randomUUID(), [s.id], null, w.companyId, "")).toBe(false);
+    expect(await repo.setReceived(randomUUID(), [s.id], null, w.companyId, WANG)).toBeNull();
     expect(await repo.ownInBox((await w.listed())[0]!.sailingId!, w.agent, [s.id], w.companyId)).toMatchObject([{ id: s.id, loadState: "booked" }]);
   });
 });
@@ -252,7 +258,7 @@ describe("what the agent asks", () => {
     const box = { vessel: "WEEK 3", voyage: "", pol: "A", pod: "B", hub: "C", containerType: "40' HC", containerCount: 1, cutoffDate: null, departureDate: null };
     const id = await repo.propose({ serviceId: w.service.id, agentCustomerId: w.agent, note: "", ...box }, w.companyId, WANG, pass);
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(2);
-    expect(await repo.waitingForUs(w.companyId, null)).toMatchObject([{ serviceId: w.service.id, asked: 1, proposals: 1 }]);
+    expect(await repo.waitingForUs(w.companyId, manager)).toMatchObject([{ serviceId: w.service.id, asked: 1, proposals: 1 }]);
     // Nor is the service turned to export meanwhile: it would have no queue to answer them in. Its other fields are free.
     const { name, serviceName, frequency, mode, origin, destination, note } = w.service;
     const values = { name, serviceName, frequency, direction: "import", mode, origin, destination, note } as Parameters<typeof coLoadingServiceRepository.update>[2];
@@ -261,9 +267,9 @@ describe("what the agent asks", () => {
     };
     await expect(coLoadingServiceRepository.update(w.service.id, w.companyId, { ...values, direction: "export" }, { judge })).rejects.toThrow("2 wait");
     expect(await coLoadingServiceRepository.update(w.service.id, w.companyId, { ...values, note: "New" }, { judge })).toMatchObject({ direction: "import", note: "New" });
-    expect(await repo.waitingForUs(w.companyId, BY.id)).toHaveLength(1);
-    expect(await repo.waitingForUs(w.companyId, randomUUID())).toEqual([]);
-    expect(await repo.waitingForUs(randomUUID(), null)).toEqual([]);
+    expect(await repo.waitingForUs(w.companyId, person(BY.id))).toHaveLength(1);
+    expect(await repo.waitingForUs(w.companyId, person(randomUUID()))).toEqual([]);
+    expect(await repo.waitingForUs(randomUUID(), manager)).toEqual([]);
     // Approved once: the second answer finds it settled, and a sailing whose approval fails is not made.
     const made = await coLoadingSailingRepository.create({ companyId: w.companyId, serviceId: w.service.id, ...box }, async (tx, s) => void (await repo.settleProposal(id, w.companyId, { status: "approved", sailingId: s.id }, BY, tx)));
     expect(await repo.proposal(id, w.companyId)).toMatchObject({ status: "approved", sailingId: made.id });
@@ -279,22 +285,105 @@ describe("what the agent asks", () => {
   });
 });
 
-describe("what the agent did by itself", () => {
-  it("is told to managers, to who made the box or the service and to who confirmed the shipment, until each takes it off", async () => {
+describe("the record between us and the agent", () => {
+  const act = (w: { companyId: string; agent: string; service: { id: string } }, more: Partial<NewAct>): NewAct => ({ companyId: w.companyId, serviceId: w.service.id, sailingId: null, agentCustomerId: w.agent, side: "agent", did: "put", text: "Put in the box: T1", agentText: "Put in the box: T1", shipmentIds: [], byId: WANG.id, byName: "Wang", ...more });
+
+  it("is told to who hears of the service, and of a shipment to its person in charge and cover, until each takes it off", async () => {
     const w = await world();
-    const [s, box, confirmer, stranger] = [await w.newShipment(), await w.newSailing(), randomUUID(), randomUUID()];
+    const [charge, cover, coordinator, confirmer, stranger] = Array.from({ length: 5 }, () => randomUUID()) as [string, string, string, string, string];
+    const [s, box] = [await w.newShipment({ personInChargeUserId: charge, holidayCoverUserId: cover }), await w.newSailing()];
     await repo.confirm(w.service.id, w.agent, [s.id], w.companyId, { id: confirmer, name: "K" }, pass);
-    await repo.addAct({ companyId: w.companyId, serviceId: w.service.id, sailingId: box.id, text: "Put in the box: T1", shipmentIds: [s.id], byName: "Wang" });
-    const seenBy = async (user: string, all = false) => (await repo.actsFor(w.companyId, user, all, long)).map((a) => a.text);
-    for (const user of [confirmer, BY.id]) expect(await seenBy(user)).toEqual(["Put in the box: T1"]);
-    expect(await seenBy(stranger)).toEqual([]);
-    expect(await seenBy(stranger, true)).toHaveLength(1);
-    const [act] = await repo.actsFor(w.companyId, confirmer, false, long);
-    await repo.actsSeen([act!.id], randomUUID(), confirmer);
-    expect(await seenBy(confirmer)).toHaveLength(1);
-    await repo.actsSeen([act!.id], w.companyId, confirmer);
-    await repo.actsSeen([act!.id], w.companyId, confirmer);
-    expect(await seenBy(confirmer)).toEqual([]);
-    expect(await seenBy(BY.id)).toHaveLength(1);
+    await record.add(act(w, { sailingId: box.id, shipmentIds: [s.id] }));
+    await record.add(act(w, { did: "received", text: "Received", shipmentIds: [] }));
+    // Said elsewhere already, or ours: never in our bell.
+    await record.add(act(w, { did: "booked", sailingId: box.id, text: "Booked" }));
+    await record.add(act(w, { side: "ours", did: "confirmed", text: "Confirmed", shipmentIds: [s.id] }));
+    const heard = async (who: Hearer) => (await record.bellFor(w.companyId, who, long)).map((a) => a.text).sort();
+    const both = ["Put in the box: T1", "Received"];
+    expect(await heard(manager)).toEqual(both);
+    expect(await heard(person(BY.id))).toEqual(both);
+    for (const who of [charge, cover, confirmer]) expect(await heard(person(who)), who).toEqual(["Put in the box: T1"]);
+    expect(await heard(person(stranger))).toEqual([]);
+    // With a coordinator named: they hear it, no longer the managers or its maker - but for the shipment's own people.
+    await coLoadingServiceRepository.setCoordinators(w.service.id, w.companyId, [coordinator], (ids) => ids.join());
+    expect(await heard(person(coordinator))).toEqual(both);
+    for (const who of [manager, person(BY.id), person(confirmer)]) expect(await heard(who)).toEqual([]);
+    expect(await heard(person(charge))).toEqual(["Put in the box: T1"]);
+    expect(await heard({ ...manager, unheard: [w.service.id] })).toEqual(both);
+    const [line] = await record.bellFor(w.companyId, person(charge), long);
+    await record.seen([line!.id], randomUUID(), charge, { side: "agent" });
+    await record.seen([line!.id], w.companyId, charge, { side: "ours", agentCustomerId: w.agent });
+    expect(await heard(person(charge))).toHaveLength(1);
+    await record.seen([line!.id], w.companyId, charge, { side: "agent" });
+    expect(await heard(person(charge))).toEqual([]);
+    expect(await heard(person(coordinator))).toEqual(both);
+  });
+
+  it("gives the agent only what it was told, and each sailing its own lines with those of its shipments", async () => {
+    const w = await world();
+    const [a, b, box, other, me] = [await w.newShipment(), await w.newShipment(), await w.newSailing(), await w.newSailing(), randomUUID()];
+    await db.insert(links).values({ companyId: w.companyId, sailingId: box.id, shipmentId: a.id });
+    await record.add(act(w, { side: "ours", did: "confirmed", text: "Confirmed A", agentText: "A for you", shipmentIds: [a.id] }));
+    await record.add(act(w, { side: "ours", did: "confirmed", text: "Confirmed B", agentText: "B for you", shipmentIds: [b.id] }));
+    await record.add(act(w, { did: "moved", text: "Moved here", agentText: "Moved here", sailingId: other.id, toSailingId: box.id }));
+    await record.add(act(w, { side: "ours", did: "marked", text: "Ours alone", agentText: "", sailingId: box.id }));
+    const texts = async (agent: string | null, company = w.companyId) => (await record.ofSailing(box.id, company, agent)).map((l) => l.text).sort();
+    expect(await texts(null)).toEqual(["Confirmed A", "Moved here", "Ours alone"]);
+    expect(await texts(w.agent)).toEqual(["Confirmed A", "Moved here"]);
+    expect(await texts(randomUUID())).toEqual([]);
+    expect(await texts(null, randomUUID())).toEqual([]);
+    const news = async (agent = w.agent, user: string | null = me) => (await record.newsOf([w.service.id], agent, w.companyId, user, long)).map((n) => n.text).sort();
+    expect(await news()).toEqual(["A for you", "B for you"]);
+    expect(await news(randomUUID())).toEqual([]);
+    const ids = (await record.newsOf([w.service.id], w.agent, w.companyId, me, long)).map((n) => n.id);
+    await record.seen(ids, w.companyId, me, { side: "ours", agentCustomerId: randomUUID() });
+    expect(await news()).toHaveLength(2);
+    await record.seen(ids, w.companyId, me, { side: "ours", agentCustomerId: w.agent });
+    expect(await news()).toEqual([]);
+    expect(await news(w.agent, null)).toHaveLength(2);
+  });
+});
+
+describe("the one note of each side", () => {
+  it("is kept on the shipment's row, all or none; a hold ends when the cargo comes in or goes in a box", async () => {
+    const w = await world();
+    const [a, b] = [await w.newShipment(), await w.newShipment()];
+    await repo.confirm(w.service.id, w.agent, [a.id, b.id], w.companyId, BY, pass, "By the 5th");
+    const of = async (id: string) => (await w.listed()).find((r) => r.id === id);
+    expect(await of(a.id)).toMatchObject({ ourNote: "By the 5th", holdReason: "" });
+    expect(await repo.setOurNote(w.agent, [a.id, b.id], "By the 6th", w.companyId)).toHaveLength(2);
+    expect(await repo.setOurNote(w.agent, [a.id, b.id], "By the 6th", w.companyId)).toEqual([]);
+    expect(await repo.setOurNote(w.agent, [a.id, randomUUID()], "x", w.companyId)).toBeNull();
+    expect(await repo.setHold(randomUUID(), [a.id], "shipper", "", w.companyId)).toBeNull();
+    await repo.setHold(w.agent, [a.id], "shipper", "called", w.companyId);
+    await repo.setHold(w.agent, [b.id], "customs", "", w.companyId);
+    expect(await of(a.id)).toMatchObject({ ourNote: "By the 6th", holdReason: "shipper", holdNote: "called", holdAt: expect.any(Date) });
+    await repo.setReceived(w.agent, [a.id, b.id], "2026-12-30", w.companyId, WANG);
+    expect(await of(a.id)).toMatchObject({ holdReason: "", holdNote: "", holdAt: null });
+    expect(await of(b.id)).toMatchObject({ holdReason: "customs" });
+    await db.transaction((tx) => repo.endHold(tx, [b.id], w.companyId));
+    expect(await of(b.id)).toMatchObject({ holdReason: "", ourNote: "By the 6th" });
+    // The day is in each shipment's history, once.
+    await repo.setReceived(w.agent, [a.id], "2026-12-30", w.companyId, WANG);
+    expect(await db.select().from(shipmentAuditTable).where(eq(shipmentAuditTable.shipmentId, a.id))).toMatchObject([{ field: "agentReceivedOn", oldValue: null, newValue: "2026-12-30", userId: WANG.id }]);
+  });
+
+  it("keeps why cargo was left behind until its next mark, and says it in the sailing's changes", async () => {
+    const w = await world();
+    const [s, box] = [await w.newShipment(), await w.newSailing()];
+    await db.insert(links).values({ companyId: w.companyId, sailingId: box.id, shipmentId: s.id });
+    const mark = (state: string, more?: Partial<SaidOfMark>) => coLoadingSailingRepository.setLoadStates(box.id, [s.id], w.companyId, state, WANG, undefined, undefined, more && { shortReason: "", shortNote: "", loadedColli: null, words: "", ...more });
+    const now = async () => (await db.select().from(links).where(eq(links.shipmentId, s.id)))[0];
+    await mark("short_shipped", { shortReason: "no_space", shortNote: "high", words: "No space: high" });
+    expect(await now()).toMatchObject({ loadState: "short_shipped", shortReason: "no_space", shortNote: "high" });
+    await mark("short_shipped", { shortReason: "customs", words: "Customs" });
+    expect(await now()).toMatchObject({ shortReason: "customs", shortNote: "" });
+    await mark("loaded", { loadedColli: 6, words: "6 of 10 colli" });
+    expect(await now()).toMatchObject({ loadState: "loaded", shortReason: "", loadedColli: 6 });
+    // The same mark once more, said of all of it: the remark goes.
+    await mark("loaded", {});
+    expect(await now()).toMatchObject({ loadState: "loaded", loadedColli: null });
+    const kept = await db.select().from(changes).where(eq(changes.sailingId, box.id));
+    expect(kept.map((c) => c.reason).sort()).toEqual(["", "6 of 10 colli", "Customs", "No space: high"]);
   });
 });

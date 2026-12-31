@@ -1,19 +1,29 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
+import { HOLDS_UNTIL_RECEIVED } from "../lib/coLoadingAgentRecord";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import type { SailingValues } from "../lib/coLoadingSailing";
-import { coLoadingAgentActTable as acts } from "../schemas/coLoadingAgentAct.schema";
+import { AGENT_RECEIVED_FIELD } from "../lib/shipmentHistory";
 import { coLoadingAgentCargoTable as cargo, type CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.schema";
 import { coLoadingBoxProposalTable as proposals, type CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { coLoadingServiceTable as services, type CoLoadingServiceRecord } from "../schemas/coLoadingService.schema";
 import { shipmentTable } from "../schemas/shipment.schema";
+import { shipmentAuditTable } from "../schemas/shipmentAudit.schema";
+import { hearsService, type Hearer } from "./coLoadingAgentRecord.repository";
 import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
 
 type By = { id: string; name: string };
 type ServiceJudge = (service: CoLoadingServiceRecord | undefined, waiting: number) => void;
+
+/** A shipment something was said of, and the service it is confirmed on. */
+export interface Told {
+  serviceId: string;
+  shipmentId: string;
+  jobNumber: string;
+}
 
 /** The most shipments one list holds. */
 export const QUEUE_MAX = 500;
@@ -90,6 +100,13 @@ class CoLoadingAgentQueueRepository {
         cutoffDate: sailings.cutoffDate,
         departureDate: sailings.departureDate,
         loadState: links.loadState,
+        shortReason: links.shortReason,
+        shortNote: links.shortNote,
+        loadedColli: links.loadedColli,
+        ourNote: sql<string>`COALESCE(${cargo.ourNote}, '')`,
+        holdReason: sql<string>`COALESCE(${cargo.holdReason}, '')`,
+        holdNote: sql<string>`COALESCE(${cargo.holdNote}, '')`,
+        holdAt: cargo.holdAt,
       })
       .from(shipmentTable)
       .leftJoin(cargo, onCargo)
@@ -164,11 +181,11 @@ class CoLoadingAgentQueueRepository {
     return { rows: rows.slice(0, QUEUE_MAX), more: rows.length > QUEUE_MAX };
   }
 
-  /** Confirms our shipments to the agent, all or none. */
-  async confirm(serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: By, judge: ServiceJudge): Promise<void> {
+  /** Confirms our shipments to the agent, all or none, with our `note` to it; "" for none. */
+  async confirm(serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: By, judge: ServiceJudge, note = ""): Promise<void> {
     await db.transaction(async (tx) => {
       judge(await heldService(tx, serviceId, companyId), 0);
-      const rows = await this.insertConfirmed(tx, serviceId, agentCustomerId, shipmentIds, companyId, by);
+      const rows = await this.insertConfirmed(tx, serviceId, agentCustomerId, shipmentIds, companyId, by, note);
       if (rows !== shipmentIds.length) throw new ConfirmedMeanwhile();
     });
   }
@@ -177,7 +194,7 @@ class CoLoadingAgentQueueRepository {
    * One confirmed before to another agent, or on another service - changed on the shipment since - leaves that queue. The day
    * the cargo came in stays while it is this agent who had it last: it is in the same warehouse.
    */
-  private async insertConfirmed(tx: Tx, serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: { id: string | null; name: string }): Promise<number> {
+  private async insertConfirmed(tx: Tx, serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: { id: string | null; name: string }, note = ""): Promise<number> {
     const now = new Date();
     await tx
       .update(cargo)
@@ -194,7 +211,7 @@ class CoLoadingAgentQueueRepository {
     };
     const rows = await tx
       .insert(cargo)
-      .values(shipmentIds.map((shipmentId) => ({ companyId, serviceId, agentCustomerId, shipmentId, status: "confirmed", decidedById: by.id, decidedByName: by.name, decidedAt: now, ...received(shipmentId) })))
+      .values(shipmentIds.map((shipmentId) => ({ companyId, serviceId, agentCustomerId, shipmentId, status: "confirmed", decidedById: by.id, decidedByName: by.name, decidedAt: now, ourNote: note, ourNoteAt: note ? now : null, ...received(shipmentId) })))
       .onConflictDoNothing()
       .returning({ id: cargo.id });
     return rows.length;
@@ -257,16 +274,60 @@ class CoLoadingAgentQueueRepository {
       .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt), inArray(links.shipmentId, shipmentIds), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCustomerId), isNull(shipmentTable.deletedAt)));
   }
 
-  /** Says on which day the cargo came to the agent's warehouse, or that it has not (null), all or none. */
-  async setReceived(agentCustomerId: string, shipmentIds: string[], day: string | null, companyId: string, byName: string): Promise<boolean> {
+  /** These shipments' rows with the agent, held for a write, with their numbers; null when one is no longer confirmed to it. */
+  private async heldRows(tx: Tx, agentCustomerId: string, shipmentIds: string[], companyId: string) {
+    const rows = await tx
+      .select({ id: cargo.id, serviceId: cargo.serviceId, shipmentId: shipmentTable.id, jobNumber: shipmentTable.jobNumber, receivedOn: cargo.receivedOn, ourNote: cargo.ourNote, holdReason: cargo.holdReason, holdNote: cargo.holdNote })
+      .from(cargo)
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, cargo.shipmentId), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCustomerId), isNull(shipmentTable.deletedAt)))
+      .where(and(live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId), inArray(cargo.shipmentId, shipmentIds)))
+      .orderBy(asc(cargo.id))
+      .for("update", { of: cargo });
+    return rows.length === shipmentIds.length ? rows : null;
+  }
+
+  /**
+   * Says on which day the cargo came to the agent's warehouse, or that it has not (null), all or none, with a line in each
+   * shipment's history. What waited for the cargo to come waits no more. Answers those whose day changed; null when one is no longer with the agent.
+   */
+  async setReceived(agentCustomerId: string, shipmentIds: string[], day: string | null, companyId: string, by: By): Promise<Told[] | null> {
     return db.transaction(async (tx) => {
-      if ((await this.holdConfirmed(tx, agentCustomerId, shipmentIds, companyId)) !== shipmentIds.length) return false;
-      await tx
-        .update(cargo)
-        .set({ receivedOn: day, receivedByName: day ? byName : "", updatedAt: new Date() })
-        .where(and(live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId), inArray(cargo.shipmentId, shipmentIds)));
-      return true;
+      const rows = await this.heldRows(tx, agentCustomerId, shipmentIds, companyId);
+      if (!rows) return null;
+      const changed = rows.filter((r) => r.receivedOn !== day);
+      if (changed.length === 0) return [];
+      const now = new Date();
+      const these = and(eq(cargo.companyId, companyId), inArray(cargo.id, changed.map((r) => r.id)));
+      await tx.update(cargo).set({ receivedOn: day, receivedByName: day ? by.name : "", updatedAt: now }).where(these);
+      if (day) await tx.update(cargo).set({ holdReason: "", holdNote: "", holdAt: null }).where(and(these, inArray(cargo.holdReason, [...HOLDS_UNTIL_RECEIVED])));
+      await tx.insert(shipmentAuditTable).values(changed.map((r) => ({ companyId, shipmentId: r.shipmentId, userId: by.id, field: AGENT_RECEIVED_FIELD, oldValue: r.receivedOn, newValue: day, changedAt: now })));
+      return changed;
     });
+  }
+
+  /** Why the agent's cargo waits, or that it does no more (reason ""), all or none. Answers those it changed for; null when one is no longer with the agent. */
+  async setHold(agentCustomerId: string, shipmentIds: string[], reason: string, note: string, companyId: string): Promise<Told[] | null> {
+    return this.setOnRows(agentCustomerId, shipmentIds, companyId, (r) => r.holdReason !== reason || r.holdNote !== note, (at) => ({ holdReason: reason, holdNote: note, holdAt: reason ? at : null }));
+  }
+
+  /** Our instruction to the agent about these shipments; "" takes it off. As setHold answers. */
+  async setOurNote(agentCustomerId: string, shipmentIds: string[], note: string, companyId: string): Promise<Told[] | null> {
+    return this.setOnRows(agentCustomerId, shipmentIds, companyId, (r) => r.ourNote !== note, (at) => ({ ourNote: note, ourNoteAt: note ? at : null }));
+  }
+
+  private async setOnRows(agentCustomerId: string, shipmentIds: string[], companyId: string, differs: (row: { ourNote: string; holdReason: string; holdNote: string }) => boolean, set: (at: Date) => Partial<CoLoadingAgentCargoRecord>): Promise<Told[] | null> {
+    return db.transaction(async (tx) => {
+      const rows = await this.heldRows(tx, agentCustomerId, shipmentIds, companyId);
+      const changed = rows?.filter(differs) ?? [];
+      const now = new Date();
+      if (changed.length > 0) await tx.update(cargo).set({ ...set(now), updatedAt: now }).where(and(eq(cargo.companyId, companyId), inArray(cargo.id, changed.map((r) => r.id))));
+      return rows && changed;
+    });
+  }
+
+  /** Cargo put in a box waits no more. */
+  async endHold(tx: Tx, shipmentIds: string[], companyId: string): Promise<void> {
+    await tx.update(cargo).set({ holdReason: "", holdNote: "", holdAt: null }).where(and(live(companyId), eq(cargo.status, "confirmed"), inArray(cargo.shipmentId, shipmentIds), ne(cargo.holdReason, "")));
   }
 
   // ─── Cargo the agent asks to book ───
@@ -373,42 +434,17 @@ class CoLoadingAgentQueueRepository {
 
   // ─── The bell ───
 
-  async addAct(act: { companyId: string; serviceId: string; sailingId: string; text: string; shipmentIds: string[]; byName: string }): Promise<void> {
-    await db.insert(acts).values(act);
-  }
-
-  /** What waits for us, by service: the agents' bookings and proposed boxes. `madeBy`: only of the services this person made; null for all. */
-  async waitingForUs(companyId: string, madeBy: string | null): Promise<{ serviceId: string; service: string; asked: number; proposals: number; since: Date }[]> {
+  /** What waits for us, by service: the agents' bookings and proposed boxes. Of the services this person hears of. */
+  async waitingForUs(companyId: string, hearer: Hearer): Promise<{ serviceId: string; service: string; asked: number; proposals: number; since: Date }[]> {
     const asked = sql`SELECT service_id, 1 AS asked, 0 AS proposed, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
     const proposed = sql`SELECT service_id, 0 AS asked, 1 AS proposed, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
     const { rows } = await db.execute<{ service_id: string; name: string; asked: number; proposed: number; since: Date | string }>(sql`
-      SELECT w.service_id, s.name, sum(w.asked)::int AS asked, sum(w.proposed)::int AS proposed, min(w.created_at) AS since
+      SELECT w.service_id, ${services.name}, sum(w.asked)::int AS asked, sum(w.proposed)::int AS proposed, min(w.created_at) AS since
       FROM (${asked} UNION ALL ${proposed}) w
-      JOIN co_loading_service s ON s.id = w.service_id AND s.company_id = ${companyId} AND s.deleted_at IS NULL
-      ${madeBy ? sql`WHERE s.created_by_id = ${madeBy}` : sql``}
-      GROUP BY w.service_id, s.name ORDER BY min(w.created_at) LIMIT 50`);
+      JOIN ${services} ON ${services.id} = w.service_id AND ${services.companyId} = ${companyId} AND ${services.deletedAt} IS NULL
+      WHERE ${hearsService(hearer, eq(services.createdById, hearer.userId))}
+      GROUP BY w.service_id, ${services.name} ORDER BY min(w.created_at) LIMIT 50`);
     return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, proposals: r.proposed, since: new Date(r.since) }));
-  }
-
-  /** What agents did since `since` that this person has not taken off the bell. `all` false: only in boxes or services they made, or with a shipment they confirmed. */
-  async actsFor(companyId: string, userId: string, all: boolean, since: Date) {
-    const theirs = sql`(${sailings.createdById} = ${userId} OR ${services.createdById} = ${userId} OR EXISTS (SELECT 1 FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.decidedById} = ${userId} AND ${cargo.deletedAt} IS NULL AND ${acts.shipmentIds} ? ${cargo.shipmentId}::text))`;
-    return db
-      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: acts.sailingId, service: services.name, vessel: sailings.vessel, voyage: sailings.voyage, text: acts.text, byName: acts.byName, at: acts.at })
-      .from(acts)
-      .innerJoin(sailings, and(eq(sailings.id, acts.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
-      .innerJoin(services, and(eq(services.id, acts.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))
-      .where(and(eq(acts.companyId, companyId), gte(acts.at, since), sql`NOT (${acts.seenBy} ? ${userId})`, all ? undefined : theirs))
-      .orderBy(desc(acts.at))
-      .limit(50);
-  }
-
-  async actsSeen(ids: string[], companyId: string, userId: string): Promise<void> {
-    if (ids.length === 0) return;
-    await db
-      .update(acts)
-      .set({ seenBy: sql`${acts.seenBy} || to_jsonb(${userId}::text)` })
-      .where(and(eq(acts.companyId, companyId), inArray(acts.id, ids), sql`NOT (${acts.seenBy} ? ${userId})`));
   }
 }
 
