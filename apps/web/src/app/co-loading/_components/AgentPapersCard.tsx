@@ -8,6 +8,7 @@ import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useDecideAgentFile, useServiceAgentFiles, useShowToAgent, type AgentFileToCheck, type ServiceShownFile } from "@/hooks/useAgentFiles";
 import { useFilePreview } from "@/hooks/useFilePreview";
 import { apiErrorMessage } from "@/lib/api";
+import { useCanManageDocuments } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessToday, formatDayWords } from "@/lib/date";
 import { DOCUMENT_TYPES, documentTypeLabel } from "@/lib/documentTypes";
 import { notAddedMessage } from "@/lib/files";
@@ -32,8 +33,9 @@ interface AgentPapersCardProps {
 // The files the handling agent sent and wait for our check, and what it sees of our documents.
 export function AgentPapersCard({ serviceId, sailingId }: AgentPapersCardProps) {
   const { waiting, shown, isError, error, refreshFailed, refetch, previewSource } = useServiceAgentFiles(serviceId);
-  const { accept, refuse } = useDecideAgentFile();
+  const { accept, acceptOne, refuse, refresh } = useDecideAgentFile();
   const show = useShowToAgent();
+  const canManageDocuments = useCanManageDocuments();
   const preview = useFilePreview();
   const message = useMessages();
   const [asked, setAsked] = useState<{ file: AgentFileToCheck; yes: boolean } | null>(null);
@@ -69,7 +71,8 @@ export function AgentPapersCard({ serviceId, sailingId }: AgentPapersCardProps) 
   const acceptPhotos = async (of: readonly AgentFileToCheck[]) => {
     setMany(true);
     const failed: { name: string; reason: string }[] = [];
-    for (const file of of) await accept.mutateAsync({ file }).catch((err: unknown) => failed.push({ name: file.fileName, reason: apiErrorMessage(err) }));
+    for (const file of of) await acceptOne({ file }).catch((err: unknown) => failed.push({ name: file.fileName, reason: apiErrorMessage(err) }));
+    await refresh(of);
     setMany(false);
     if (failed.length > 0) message.error(notAddedMessage(failed));
     else message.success(of.length === 1 ? "Photo accepted" : `${of.length} photos accepted`);
@@ -201,9 +204,12 @@ export function AgentPapersCard({ serviceId, sailingId }: AgentPapersCardProps) 
                         setProblem(null);
                       }}
                     >
-                      <Radio value="replace">This one replaces it: the earlier stays, marked REPLACED</Radio>
+                      <Radio value="replace" disabled={asked.file.earlierApproved && !canManageDocuments}>
+                        This one replaces it: the earlier stays, marked REPLACED, and counts no more
+                      </Radio>
                       <Radio value="add">Keep both</Radio>
                     </Radio.Group>
+                    {asked.file.earlierApproved && <p className={`${HINT} m-0`}>Customs approved the earlier one{canManageDocuments ? ": the new one waits for their review again." : ": only a manager replaces it."}</p>}
                   </>
                 )}
               </>

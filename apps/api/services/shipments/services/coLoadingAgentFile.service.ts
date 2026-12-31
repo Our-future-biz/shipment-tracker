@@ -9,6 +9,7 @@ import { AGENT_FILE_KINDS, AGENT_FILE_MAX_BYTES, AGENT_FILE_NOTE_MAX, agentFileR
 import { refuseReasonProblem } from "../lib/coLoadingAgentQueue";
 import { sentences } from "../lib/coLoadingAgentRecord";
 import { agentFileContentUrl, companyOfAgentFileToken, type AgentLinkKind } from "../lib/contentToken";
+import { canManageDocuments, replaceApprovedRefusal } from "../lib/documentRules";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { documentTypeLabel, documentTypeRefusal } from "../lib/requiredDocuments";
 import { userNameOf } from "../lib/userName";
@@ -172,7 +173,7 @@ class CoLoadingAgentFileService {
           askedByName: r.askedByName,
           documentType: isAgentFileKind(r.kind) ? AGENT_FILE_KINDS[r.kind].documentType : "Other",
           masterJob: r.masterJobId ? { id: r.masterJobId, mczNumber: r.mczNumber } : null,
-          earlier: (await this.earlierOf(r, r.masterJobId))?.fileName ?? null,
+          ...(await this.earlierOf(r, r.masterJobId).then((e) => ({ earlier: e?.fileName ?? null, earlierApproved: e?.approved ?? false }))),
         })),
       ),
       shown: shown.filter((f) => f.serviceId === service.id).map((f) => ({ ...shownItem(f, companyId), documentId: f.documentId, masterJobId: f.masterJobId, sharedByName: f.sharedByName })),
@@ -180,18 +181,18 @@ class CoLoadingAgentFileService {
   }
 
   /** The last paper of the same kind we accepted for the same place that is still among our documents and replaced by none. */
-  private async earlierOf(row: CoLoadingAgentFileRecord, masterJobId: string | null): Promise<{ sourceRef: string; fileName: string } | null> {
+  private async earlierOf(row: CoLoadingAgentFileRecord, masterJobId: string | null): Promise<{ sourceRef: string; fileName: string; approved: boolean } | null> {
     if (!isReplaceable(row.kind)) return null;
     const refs = (await repo.acceptedBefore(row, row.companyId)).map((f) => agentFileRef(f.id));
     if (refs.length === 0) return null;
     const kept = row.shipmentId ? await shipmentAttachmentRepository.bySourceRefs(row.shipmentId, row.companyId, refs) : masterJobId ? await masterJobDocumentRepository.bySourceRefs(masterJobId, row.companyId, refs) : [];
     const last = refs.map((ref) => kept.find((d) => d.sourceRef === ref && !d.fileName.startsWith(REPLACED_PREFIX))).find((d) => d !== undefined);
-    return last ? { sourceRef: last.sourceRef, fileName: last.fileName } : null;
+    return last ? { sourceRef: last.sourceRef, fileName: last.fileName, approved: "customsStatus" in last && last.customsStatus === "approved" } : null;
   }
 
   /**
    * One of us accepts the file: a copy becomes a document of the shipment, or of the box's Master Job, under `documentType`.
-   * `how`, asked when an earlier one stands there: beside it ("add"), or the earlier one is marked as replaced ("replace").
+   * `how`, asked when an earlier one stands there: beside it ("add"), or the earlier one is set aside, marked as replaced ("replace"): a manager's to do when customs approved it.
    */
   async accept(id: string, expected: string, said: { documentType?: string; how?: string }, actor: Caller): Promise<void> {
     const { companyID: companyId, userID: userId } = actor;
@@ -204,6 +205,7 @@ class CoLoadingAgentFileService {
     const earlier = await this.earlierOf(row, masterJobId);
     if (earlier && said.how !== "add" && said.how !== "replace") throw APIError.failedPrecondition(`${earlier.fileName} was accepted before: say whether this file replaces it or is kept beside it.`);
     const replaces = said.how === "replace" ? earlier : null;
+    if (replaces?.approved && !canManageDocuments(actor.role)) throw APIError.permissionDenied(replaceApprovedRefusal(replaces.fileName));
     const by = await this.by(actor);
     const settle = async (tx: Parameters<typeof repo.settle>[5]) => {
       if (!(await repo.settle(row.id, companyId, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
@@ -213,16 +215,16 @@ class CoLoadingAgentFileService {
     const { shipmentId } = row;
     if (shipmentId) {
       await attachmentService.addTogether(shipmentId, companyId, { ...file, contentBase64: bytes.toString("base64") }, null, (storeRecord) =>
-        documentTurn(shipmentId, companyId, userId, async (tx) => {
+        documentTurn(shipmentId, companyId, userId, async (tx, note) => {
           await settle(tx);
           await storeRecord(tx);
-          if (replaces) await shipmentAttachmentRepository.markReplaced(shipmentId, companyId, replaces.sourceRef, REPLACED_PREFIX, tx);
+          if (replaces) await attachmentService.setAside(tx, note, shipmentId, companyId, replaces.sourceRef, { ...file, from: "sent by the handling agent" }, actor.role);
         }),
       );
     } else {
       await masterJobDocumentService.addWith(masterJobId!, companyId, { ...file, bytes }, async (tx) => {
         await settle(tx);
-        if (replaces) await masterJobDocumentRepository.markReplaced(tx, masterJobId!, companyId, replaces.sourceRef, REPLACED_PREFIX);
+        if (replaces) await masterJobDocumentRepository.setAside(tx, masterJobId!, companyId, replaces.sourceRef, REPLACED_PREFIX);
       });
     }
     await record.add("ours", { ...this.of(row), did: "answered", text: `Accepted the agent's file: ${words(row)}${replaces ? `, in place of ${replaces.fileName}` : ""}`, agentText: `Your file is accepted: ${words(row)}` }, actor);

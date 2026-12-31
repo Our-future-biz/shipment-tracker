@@ -7,7 +7,7 @@ import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { AgentCompanyName } from "@/components/AgentCompanySelect";
 import { Pill } from "@/components/Pill";
-import { useAgentBookingsWaiting, useAgentWork, useCoLoadingAgentManifest, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingAgentManifest, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { useUsers } from "@/hooks/useUsers";
 import { apiErrorMessage } from "@/lib/api";
@@ -16,7 +16,6 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, CARD, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
-import { askedOf } from "../_lib/agentQueue";
 import { agentEnd, canManageServices, closedLine, closedServiceWords, coordinatorNames, tileLine } from "../_lib/services";
 import { AgentAccountsLine } from "./AgentAccountsLine";
 import { AgentChangesCard } from "./AgentChangesCard";
@@ -50,8 +49,6 @@ export function CoLoadingServicePage() {
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
   const manifest = useCoLoadingAgentManifest(serviceId);
-  const waiting = useAgentBookingsWaiting();
-  const { waiting: agentWork } = useAgentWork();
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const [inlandOpen, setInlandOpen] = useState(false);
@@ -69,15 +66,11 @@ export function CoLoadingServicePage() {
 
   const onClose = () => {
     if (!service) return;
-    // The work under way that closing hides: said, not refused - only bookings of the agent that wait are, by the server.
+    // The work under way that closing hides: said, not refused - only what the agent sent and waits is, by the server.
     const warning =
       sailingsLoading || sailingsFailed
         ? 'Its sailings are not read, so check them first: while the service is closed, those still to come or on the water disappear from "Sailings to come" for everyone, managers too.'
-        : closingWarning(
-            sailings,
-            service.direction,
-            waiting.reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0) + askedOf(agentWork, service.id),
-          );
+        : closingWarning(sailings, service.direction, service.agentWaiting);
     modal.confirm({
       title: `Close "${service.name}"?`,
       content: (

@@ -2980,6 +2980,8 @@ export interface CoLoadingServiceItem {
    * (Test Council S1-13). Left out when there is none.
    */
   sameLaneAs?: string;
+  /** On a service read by itself only: how many requests and files of its handling agent wait for us. Until they are answered it is not closed, nor given another agent. */
+  agentWaiting?: number;
 }
 
 /** A sailing as the handling agent of its service sees it in the agent portal (lib/coLoadingAgent). No money, nobody of ours named. */
@@ -3238,6 +3240,8 @@ export interface AgentFileToCheck extends AgentFile {
   masterJob: { id: string; mczNumber: string } | null;
   /** The last file of the same kind accepted for the same place, which this one may replace. */
   earlier: string | null;
+  /** Customs approved that one: only a manager replaces it. */
+  earlierApproved: boolean;
 }
 
 /** A document of ours the agent sees, because one of us switched it on. */

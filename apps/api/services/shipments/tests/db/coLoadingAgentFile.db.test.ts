@@ -1,9 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { and, eq, isNull } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
 
 // The papers between us and the handling agents, against the shipments database. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
+vi.mock("~encore/clients", () => ({ auth: { usersList: async () => ({ users: [] }), userLookup: async () => ({ users: [] }) }, customers: {}, invoicing: {}, quotes: {}, warehouse: {} }));
+vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipmentPartiesChanged: { publish: vi.fn() } }));
+vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async () => ({ userID: "svc" }) }));
+
 import { db } from "../../db/db";
 import { coLoadingAgentFileRepository as repo } from "../../repositories/coLoadingAgentFile.repository";
 import { queueWaiting } from "../../repositories/coLoadingAgentQueue.repository";
@@ -15,6 +19,9 @@ import { masterJobTable } from "../../schemas/masterJob.schema";
 import { masterJobDocumentTable } from "../../schemas/masterJobDocument.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAttachmentTable } from "../../schemas/shipmentAttachment.schema";
+import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
+import { coLoadingAgentFileService as service } from "../../services/coLoadingAgentFile.service";
+import { agentFileBucket } from "../../storage/agentFileBucket";
 
 const DAY = new Date(Date.now() - 86_400_000);
 const pass = () => undefined;
@@ -63,6 +70,60 @@ describe("a file of the agent's", () => {
     expect(await repo.acceptedBefore(again, w.companyId)).toEqual([{ id: first.id, fileName: "m.pdf" }]);
     expect(await repo.acceptedBefore({ ...again, kind: "mbl" }, w.companyId)).toEqual([]);
     expect(await repo.acceptedBefore({ ...again, shipmentId: w.mine.id }, w.companyId)).toEqual([]);
+  });
+});
+
+describe("our answer to a file", () => {
+  it("files it, and one it replaces stands for the paperwork no more: approved by customs, that is a manager's", async () => {
+    const w = await world();
+    const clerk = { userID: randomUUID(), companyID: w.companyId, role: "user" };
+    const boss = { ...clerk, role: "manager" };
+    const packing = async (fileName: string) => {
+      const storageKey = randomUUID();
+      await agentFileBucket.upload(storageKey, Buffer.from(fileName));
+      const id = (await w.send({ shipmentId: w.mine.id, kind: "packing", fileName, sha256: fileName, storageKey }))!;
+      return { id, at: (await repo.get(id, w.companyId))!.updatedAt.toISOString() };
+    };
+    const docs = async () => (await db.select().from(shipmentAttachmentTable).where(and(eq(shipmentAttachmentTable.shipmentId, w.mine.id), isNull(shipmentAttachmentTable.deletedAt))).orderBy(shipmentAttachmentTable.createdAt)).map((d) => [d.fileName, d.documentType, d.customsStatus]);
+    const first = await packing("1.pdf");
+    await service.accept(first.id, first.at, {}, clerk);
+    await db.update(shipmentAttachmentTable).set({ customsStatus: "approved", customsReviewedAt: new Date() }).where(eq(shipmentAttachmentTable.shipmentId, w.mine.id));
+    const second = await packing("2.pdf");
+    await expect(service.accept(second.id, second.at, { how: "replace" }, clerk)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(await docs()).toEqual([["1.pdf", "Packing list", "approved"]]);
+    expect((await repo.get(second.id, w.companyId))!.status).toBe("waiting");
+    await service.accept(second.id, second.at, { how: "replace" }, boss);
+    expect(await docs()).toEqual([["REPLACED – 1.pdf", "Other", ""], ["2.pdf", "Packing list", ""]]);
+    const history = await db.select().from(shipmentAuditTable).where(and(eq(shipmentAuditTable.shipmentId, w.mine.id), eq(shipmentAuditTable.field, "documentReplaced")));
+    expect(history).toMatchObject([{ oldValue: expect.stringMatching(/^1\.pdf \(Packing list\): approved/), newValue: "2.pdf (Packing list), sent by the handling agent" }]);
+  });
+
+  it("files a box's paper on the Master Job, the earlier one set aside", async () => {
+    const w = await world();
+    const boss = { userID: randomUUID(), companyID: w.companyId, role: "manager" };
+    for (const [i, name] of ["a.pdf", "b.pdf"].entries()) {
+      const storageKey = randomUUID();
+      await agentFileBucket.upload(storageKey, Buffer.from(name));
+      const id = (await w.send({ kind: "mbl", fileName: name, sha256: name, storageKey }))!;
+      await service.accept(id, (await repo.get(id, w.companyId))!.updatedAt.toISOString(), i ? { how: "replace" } : {}, boss);
+    }
+    const rows = await db.select().from(masterJobDocumentTable).where(eq(masterJobDocumentTable.masterJobId, w.mj.id)).orderBy(masterJobDocumentTable.createdAt);
+    expect(rows.map((d) => [d.fileName, d.documentType])).toEqual([["REPLACED – a.pdf", "Other"], ["b.pdf", "Master Bill of Lading"]]);
+  });
+
+  it("is asked on the sailing the shipment is in now", async () => {
+    const w = await world();
+    const id = await w.send({ shipmentId: w.mine.id, kind: "packing", sailingId: null });
+    const list = async () => (await repo.list(w.companyId, { serviceId: w.service.id })).find((f) => f.id === id)!;
+    expect(await list()).toMatchObject({ sailingId: w.sailing.id, vessel: "MSC ANNA" });
+    expect((await repo.get(id!, w.companyId))!.sailingId).toBe(w.sailing.id);
+    // On a sailing of another service, which may be another agent's, it is named to nobody.
+    const [other] = await db.insert(services).values({ ...w.service, id: randomUUID(), name: "Other lane", serviceName: `Other ${w.companyId}` }).returning();
+    await db.update(sailings).set({ serviceId: other!.id }).where(eq(sailings.id, w.sailing.id));
+    expect(await list()).toMatchObject({ sailingId: null, vessel: "" });
+    await db.update(sailings).set({ serviceId: w.service.id }).where(eq(sailings.id, w.sailing.id));
+    await db.update(links).set({ deletedAt: new Date() }).where(eq(links.shipmentId, w.mine.id));
+    expect(await list()).toMatchObject({ sailingId: null, vessel: "", jobNumber: w.mine.jobNumber });
   });
 });
 

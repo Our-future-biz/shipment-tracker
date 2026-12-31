@@ -24,7 +24,7 @@ export const coLoadingServiceList = api(
 export const coLoadingServiceGet = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id" },
   async ({ id }: { id: string }): Promise<CoLoadingServiceItem> => {
-    return service.get(id, getAuthData()!.companyID);
+    return service.page(id, getAuthData()!.companyID);
   },
 );
 

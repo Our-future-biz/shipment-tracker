@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
+const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), waitingOn: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
 const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn(), _internalCompaniesWithRole: vi.fn() }));
@@ -204,7 +204,7 @@ describe("closing and reopening a service", () => {
 
   it("is refused while bookings of its handling agent wait: the agent could not follow them any more", async () => {
     repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => (args[4] as (waiting: number) => void)(2));
-    await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 2 bookings or proposed boxes of its handling agent waiting: accept or refuse them first." });
+    await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 2 requests or files of its handling agent waiting: accept or refuse them first." });
     repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => ((args[4] as (waiting: number) => void)(0), row({ closedAt: new Date() })));
     await expect(service.close(SERVICE, MANAGER)).resolves.toMatchObject({ id: SERVICE });
   });
@@ -222,6 +222,14 @@ describe("closing and reopening a service", () => {
     repo.get.mockResolvedValue(null);
     await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "not_found" });
     await expect(service.get("not-an-id", COMPANY)).rejects.toMatchObject({ code: "not_found" });
+    await expect(service.page("not-an-id", COMPANY)).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("says on its own page how much of its agent waits, to whoever opens it", async () => {
+    repo.get.mockResolvedValue(row());
+    repo.waitingOn.mockResolvedValue(4);
+    expect(await service.page(SERVICE, COMPANY)).toMatchObject({ id: SERVICE, agentWaiting: 4 });
+    expect(repo.waitingOn).toHaveBeenCalledWith(SERVICE, COMPANY);
   });
 });
 
@@ -449,7 +457,7 @@ describe("a service's handling agent", () => {
   it("is not changed while bookings of the present one wait: they would stay in the box, seen by nobody at the other end", async () => {
     repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
     repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => (args[6] as (waiting: number) => void)(1));
-    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 booking or proposed box of its handling agent waiting: accept or refuse it first." });
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 request or file of its handling agent waiting: accept or refuse it first." });
     repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => ((args[6] as (waiting: number) => void)(0), row({ handlingAgentId: AGENT })));
     expect((await service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
   });

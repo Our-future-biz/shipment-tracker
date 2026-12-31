@@ -59,21 +59,19 @@ export function useServiceAgentFiles(serviceId: string) {
 /** Our answer to an agent's file. Accepted, it is a document: the lists of them, and what a shipment shows by them, are read again. */
 export function useDecideAgentFile() {
   const qc = useQueryClient();
-  const refresh = (file: Pick<AgentFileToCheck, "shipmentId" | "masterJob">) => {
+  const refresh = (files: readonly Pick<AgentFileToCheck, "shipmentId" | "masterJob">[]) => {
     void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
-    if (file.shipmentId) {
-      void qc.invalidateQueries({ queryKey: shipmentAttachmentsKey(file.shipmentId) });
-      void qc.invalidateQueries({ queryKey: ["shipments"] });
-    } else if (file.masterJob) void qc.invalidateQueries({ queryKey: masterJobDocumentsKey(file.masterJob.id) });
+    for (const id of new Set(files.flatMap((f) => f.shipmentId ?? []))) void qc.invalidateQueries({ queryKey: shipmentAttachmentsKey(id) });
+    for (const id of new Set(files.flatMap((f) => f.masterJob?.id ?? []))) void qc.invalidateQueries({ queryKey: masterJobDocumentsKey(id) });
+    if (files.some((f) => f.shipmentId)) void qc.invalidateQueries({ queryKey: ["shipments"] });
     return qc.invalidateQueries({ queryKey: CO_LOADING_KEY });
   };
   type Of = { file: AgentFileToCheck };
-  const accept = useMutation({
-    mutationFn: ({ file, ...said }: Of & { documentType?: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentFileAccept(file.id, { expected: file.updatedAt, ...said }),
-    onSettled: (_d, _e, { file }) => refresh(file),
-  });
-  const refuse = useMutation({ mutationFn: ({ file, reason }: Of & { reason: string }) => api.shipments.coLoadingAgentFileRefuse(file.id, { expected: file.updatedAt, reason }), onSettled: (_d, _e, { file }) => refresh(file) });
-  return { accept, refuse };
+  /** One of several: `refresh` follows once, after the last. */
+  const acceptOne = ({ file, ...said }: Of & { documentType?: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentFileAccept(file.id, { expected: file.updatedAt, ...said });
+  const accept = useMutation({ mutationFn: acceptOne, onSettled: (_d, _e, { file }) => refresh([file]) });
+  const refuse = useMutation({ mutationFn: ({ file, reason }: Of & { reason: string }) => api.shipments.coLoadingAgentFileRefuse(file.id, { expected: file.updatedAt, reason }), onSettled: (_d, _e, { file }) => refresh([file]) });
+  return { accept, acceptOne, refuse, refresh };
 }
 
 type DocumentsOf = { shipmentId: string } | { masterJobId: string };

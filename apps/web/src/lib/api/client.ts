@@ -21581,6 +21581,8 @@ export namespace interfaces {
       masterJob: { id: string; mczNumber: string } | null;
       /** The last file of the same kind accepted for the same place, which this one may replace. */
       earlier: string | null;
+      /** Customs approved that one: only a manager replaces it. */
+      earlierApproved: boolean;
     }
 
     /** A document of ours the agent sees, because one of us switched it on. */
@@ -22410,6 +22412,12 @@ export namespace interfaces {
          * kind of freight, by its name. Left out when there is none.
          */
         sameLaneAs?: string
+
+        /**
+         * On a service read by itself only: how many requests and files of its handling agent wait for us. Until they are
+         * answered it is not closed, nor given another agent.
+         */
+        agentWaiting?: number
     }
 
     /**

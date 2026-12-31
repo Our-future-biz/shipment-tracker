@@ -329,11 +329,11 @@ export function sailingEdit(
 }
 
 /**
- * Why nothing is done to `what` ("This sailing", "This service") while agents' bookings wait on it, or null: the agent
+ * Why nothing is done to `what` ("This sailing", "This service") while agents' bookings wait on it - on a service their other requests and files too - or null: the agent
  * could no longer reach them, or they could no longer be accepted.
  */
 export const bookingsWaitRefusal = (what: "This sailing" | "This service", waiting: number): string | null =>
-  waiting > 0 ? `${what} has ${waiting} ${waiting === 1 ? "booking" : "bookings"}${what === "This service" ? ` or proposed ${waiting === 1 ? "box" : "boxes"}` : ""} of its handling agent waiting: accept or refuse ${waiting === 1 ? "it" : "them"} first.` : null;
+  waiting > 0 ? `${what} has ${waiting} ${what === "This service" ? (waiting === 1 ? "request or file" : "requests or files") : waiting === 1 ? "booking" : "bookings"} of its handling agent waiting: accept or refuse ${waiting === 1 ? "it" : "them"} first.` : null;
 
 /**
  * Why a sailing cannot be removed, or null when it can (Council Outlay 14, D4): one made by mistake

@@ -117,8 +117,8 @@ describe("closing a service with work under way (Co-Loading medium fault 3)", ()
   });
 
   it("asks for the waiting bookings of its handling agent first, with or without sailings to name", () => {
-    expect(closingWarning([], "import", 1)).toBe("1 booking of the handling agent waits: accept or refuse it before the service is closed.");
-    expect(closingWarning([at("WEEK 52", "open")], "import", 2)).toMatch(/^2 bookings of the handling agent wait: accept or refuse them before the service is closed\. It has sailings still Open/);
+    expect(closingWarning([], "import", 1)).toBe("1 request or file of the handling agent waits: accept or refuse it before the service is closed.");
+    expect(closingWarning([at("WEEK 52", "open")], "import", 2)).toMatch(/^2 requests or files of the handling agent wait: accept or refuse them before the service is closed\. It has sailings still Open/);
   });
 
   it("says nothing without any, and counts the rest of many", () => {

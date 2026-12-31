@@ -202,9 +202,9 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
   }
 
   /** The live files handed over under these source refs (a Trucking POD: "trucking:<sha256>"). */
-  async bySourceRefs(shipmentId: string, companyId: string, sourceRefs: string[]): Promise<ShipmentAttachmentRecord[]> {
+  async bySourceRefs(shipmentId: string, companyId: string, sourceRefs: string[], tx?: Tx): Promise<ShipmentAttachmentRecord[]> {
     if (!sourceRefs.length) return [];
-    return this.db
+    return (tx ?? this.db)
       .select()
       .from(shipmentAttachmentTable)
       .where(
@@ -218,8 +218,8 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
   }
 
   /** Marks a handed-over file replaced (its name gets `prefix`, once); whether one was. */
-  async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string, tx?: Tx): Promise<boolean> {
-    const rows = await (tx ?? this.db)
+  async markReplaced(shipmentId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
+    const rows = await this.db
       .update(shipmentAttachmentTable)
       .set({ fileName: sql`${prefix} || ${shipmentAttachmentTable.fileName}` })
       .where(
@@ -233,6 +233,15 @@ class ShipmentAttachmentRepository extends TenantRepository<typeof shipmentAttac
       )
       .returning({ id: shipmentAttachmentTable.id });
     return rows.length > 0;
+  }
+
+  /** Sets a replaced document aside: it keeps its file under a name that starts with `prefix`, and stands for no type any more, nor for a verdict on it. */
+  async setAside(tx: Tx, id: string, shipmentId: string, companyId: string, prefix: string): Promise<void> {
+    const a = shipmentAttachmentTable;
+    await tx
+      .update(a)
+      .set({ fileName: sql`${prefix} || ${a.fileName}`, documentType: "Other", customsStatus: "", customsNote: "", customsReviewedAt: null, customsReviewedById: null, updatedAt: new Date() })
+      .where(and(eq(a.companyId, companyId), eq(a.shipmentId, shipmentId), eq(a.id, id), isNull(a.deletedAt)));
   }
 
   /** Adds a handed-over file unless one with its `sourceRef` is there; whether it did. In `tx` when given. */

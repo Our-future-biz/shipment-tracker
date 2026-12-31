@@ -54,7 +54,9 @@ export function cleanFileName(name: string): string {
     // Control characters, and those that turn the direction of text: "exe.pdf" may read "fdp.exe" with them.
     .replace(/[\p{Cc}\p{Cf}]/gu, "")
     .replace(/[<>:"|?*]/g, "_")
-    .trim();
+    .trim()
+    // Our own mark of a paper a newer one replaced: only we put it there.
+    .replace(/^(?:REPLACED\s*[-–—]\s*)+/i, "");
   if (base.length <= NAME_MAX) return base;
   const dot = base.lastIndexOf(".");
   const ext = dot > 0 ? base.slice(dot).slice(0, 10) : "";

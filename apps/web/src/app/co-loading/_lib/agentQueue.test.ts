@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { agentAge, addUp, askedOf, boxesFor, countsOf, overPlanWords, placesOf, proposalStart, routeWords, shipmentsWords, statusCounts, stillWithAgent, tickedAll, ticksFull } from "./agentQueue";
+import { agentAge, addUp, boxesFor, countsOf, overPlanWords, placesOf, proposalStart, routeWords, shipmentsWords, statusCounts, stillWithAgent, tickedAll, ticksFull } from "./agentQueue";
 
 const sailing = (more: Partial<interfaces.AgentSailing>) => ({ id: "s", serviceId: "a", stage: "open", departureDate: null, pol: "Shanghai", pod: "Hamburg", hub: "Praha", containerType: "40' HC", ...more }) as interfaces.AgentSailing;
 
@@ -50,8 +50,7 @@ describe("the agent's queue", () => {
     expect([ticksFull(199), ticksFull(200)]).toEqual([false, true]);
   });
 
-  it("counts what waits on a service", () => {
-    expect(askedOf([{ serviceId: "a", asked: 1, proposals: 2 }, { serviceId: "b", asked: 5, proposals: 0 }], "a")).toBe(3);
+  it("says how many shipments", () => {
     expect([shipmentsWords(1), shipmentsWords(2)]).toEqual(["1 shipment", "2 shipments"]);
   });
 });

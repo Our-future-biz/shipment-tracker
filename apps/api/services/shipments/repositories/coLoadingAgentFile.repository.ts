@@ -42,6 +42,13 @@ export interface ShownFile {
 }
 
 const live = (companyId: string) => and(eq(t.companyId, companyId), isNull(t.deletedAt));
+/**
+ * The sailing a file is of: a box's own; for a shipment the one it is in now, not where it was when the file came - and only one of
+ * the file's service, as another service may be another agent's.
+ */
+const linkNow = (companyId: string) => and(eq(links.shipmentId, t.shipmentId), eq(links.companyId, companyId), isNull(links.deletedAt));
+const sailingNow = (companyId: string) =>
+  and(sql`${sailings.id} = CASE WHEN ${t.shipmentId} IS NULL THEN ${t.sailingId} ELSE ${links.sailingId} END`, eq(sailings.serviceId, t.serviceId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
 
 /** The most files a list holds, the newest kept. */
 export const AGENT_FILES_MAX = 300;
@@ -69,24 +76,32 @@ export const coLoadingAgentFileRepository = {
     });
   },
 
+  /** The file, on the sailing it is of now (sailingNow). */
   async get(id: string, companyId: string): Promise<CoLoadingAgentFileRecord | null> {
-    const [row] = await db.select().from(t).where(and(live(companyId), eq(t.id, id))).limit(1);
-    return row ?? null;
+    const [row] = await db
+      .select({ file: t, onSailing: sailings.id })
+      .from(t)
+      .leftJoin(links, linkNow(companyId))
+      .leftJoin(sailings, sailingNow(companyId))
+      .where(and(live(companyId), eq(t.id, id)))
+      .limit(1);
+    return row ? { ...row.file, sailingId: row.onSailing } : null;
   },
 
-  /** With `serviceId`, what waits for our answer on it, the oldest first; with `agentCustomerId`, all of the agent's but the withdrawn, what waits first. */
+  /** With `serviceId`, what waits for our answer on it, the oldest first; with `agentCustomerId`, all of the agent's but the withdrawn, what waits first. Each on the sailing it is of now (sailingNow). */
   async list(companyId: string, of: { serviceId: string } | { agentCustomerId: string }): Promise<ListedFile[]> {
     const ours = "serviceId" in of;
     const rows = await db
-      .select({ file: t, jobNumber: text(sql`${shipmentTable.jobNumber}`), shipper: text(sql`${shipmentTable.shipper}`), vessel: text(sailings.vessel), voyage: text(sql`${sailings.voyage}`), masterJobId: masterJobTable.id, mczNumber: text(sql`${masterJobTable.mczNumber}`) })
+      .select({ file: t, onSailing: sailings.id, jobNumber: text(sql`${shipmentTable.jobNumber}`), shipper: text(sql`${shipmentTable.shipper}`), vessel: text(sailings.vessel), voyage: text(sql`${sailings.voyage}`), masterJobId: masterJobTable.id, mczNumber: text(sql`${masterJobTable.mczNumber}`) })
       .from(t)
       .leftJoin(shipmentTable, and(eq(shipmentTable.id, t.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
-      .leftJoin(sailings, and(eq(sailings.id, t.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .leftJoin(links, linkNow(companyId))
+      .leftJoin(sailings, sailingNow(companyId))
       .leftJoin(masterJobTable, and(eq(masterJobTable.id, sailings.masterJobId), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
       .where(and(live(companyId), ours ? and(eq(t.serviceId, of.serviceId), eq(t.status, "waiting")) : and(eq(t.agentCustomerId, of.agentCustomerId), sql`${t.status} <> 'withdrawn'`)))
       .orderBy(...(ours ? [asc(t.createdAt), asc(t.id)] : [sql`CASE WHEN ${t.status} = 'waiting' THEN 0 ELSE 1 END`, desc(t.createdAt), desc(t.id)]))
       .limit(AGENT_FILES_MAX);
-    return rows.map(({ file, ...rest }) => ({ ...file, ...rest }));
+    return rows.map(({ file, onSailing, ...rest }) => ({ ...file, ...rest, sailingId: onSailing }));
   },
 
   /** The files of the same kind and place we accepted before, the last first: what a new one may replace. */

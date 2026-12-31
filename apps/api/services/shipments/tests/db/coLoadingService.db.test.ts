@@ -159,6 +159,7 @@ describe("a service with bookings of its handling agent waiting", () => {
     const made = await book();
     if (typeof made === "string" || "earlier" in made) throw new Error("not booked");
     const other = randomUUID();
+    expect([await repo.waitingOn(service.id, companyId), await repo.waitingOn(service.id, randomUUID())]).toEqual([1, 0]);
     await expect(repo.setHandlingAgent(service.id, companyId, other, nameOf, agent, BY, none)).rejects.toThrow("1 waiting");
     await expect(repo.setHandlingAgent(service.id, companyId, null, nameOf, agent, BY, none)).rejects.toThrow("1 waiting");
     await expect(repo.setClosed(service.id, companyId, true, BY, none)).rejects.toThrow("1 waiting");

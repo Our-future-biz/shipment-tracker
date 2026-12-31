@@ -247,13 +247,16 @@ const NAMED = 10;
 /** The start of a sentence: bookings of the handling agent that wait for our answer, which the server asks for first. */
 export const waitingBookingsWords = (n: number): string => (n === 1 ? "1 booking of the handling agent waits: accept or refuse it" : `${n} bookings of the handling agent wait: accept or refuse them`);
 
+/** The same of a whole service, where what the agent asks for and its files wait too. */
+export const waitingOnServiceWords = (n: number): string => (n === 1 ? "1 request or file of the handling agent waits: accept or refuse it" : `${n} requests or files of the handling agent wait: accept or refuse them`);
+
 /**
  * What closing a service warns of: its sailings still Open or Closed for cargo and those on the water, by name - they are
- * gone from "Sailings to come" for everyone while it is closed - and the `waiting` bookings of its handling agent:
+ * gone from "Sailings to come" for everyone while it is closed - and what of its handling agent is `waiting`:
  * closing is refused until they are answered. "" when it has none.
  */
 export function closingWarning(sailings: readonly { stage?: string | null; vessel: string; voyage: string }[], direction: string, waiting = 0): string {
-  const bookings = waiting > 0 ? `${waitingBookingsWords(waiting)} before the service is closed.` : "";
+  const bookings = waiting > 0 ? `${waitingOnServiceWords(waiting)} before the service is closed.` : "";
   const names = (list: typeof sailings) => `${list.slice(0, NAMED).map(sailingTitle).join(", ")}${list.length > NAMED ? ` and ${list.length - NAMED} more` : ""}`;
   const ahead = sailings.filter((s) => !stageHasLeft(s));
   const water = sailings.filter((s) => onTheWater({ stage: s.stage, direction }));

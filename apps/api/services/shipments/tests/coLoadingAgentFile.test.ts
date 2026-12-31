@@ -23,6 +23,7 @@ describe("a handling agent's file", () => {
     expect(cleanFileName("C:\\tmp\\..\\pack ing.pdf")).toBe("pack ing.pdf");
     expect(cleanFileName("../../etc/a.pdf")).toBe("a.pdf");
     expect(cleanFileName("in\u202evoice\r\n<1>.pdf")).toBe("invoice_1_.pdf");
+    expect(cleanFileName("REPLACED – Replaced - pl.pdf")).toBe("pl.pdf");
     const long = cleanFileName(`${"x".repeat(400)}.pdf`);
     expect([long.length, long.endsWith(".pdf")]).toEqual([200, true]);
   });

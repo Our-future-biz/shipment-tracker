@@ -11,6 +11,9 @@ export const canManageDocuments = (role: string): boolean => MANAGER_ROLES.inclu
 /** What a regular user is told when they try to change an approved document (its review or its type). */
 export const APPROVED_DOCUMENT_REFUSAL = "This document is approved: to change it, send a request for a manager's approval";
 
+/** What a regular user is told when a handling agent's newer file would replace a document customs approved. */
+export const replaceApprovedRefusal = (fileName: string): string => `Customs approved ${fileName}: only a manager replaces it. Keep both, or let a manager accept this file.`;
+
 /**
  * Why this user may not give this review, or null when they may. An approved document stays
  * approved for a regular user: changing it takes a manager's approval, or anyone could undo one.

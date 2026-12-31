@@ -99,6 +99,12 @@ class CoLoadingServiceService {
     return toItem(await this.row(id, companyId));
   }
 
+  /** The service for its own page: with how much of its agent waits, which the bell tells its coordinators only. */
+  async page(id: string, companyId: string): Promise<CoLoadingServiceItem> {
+    const row = await this.row(id, companyId);
+    return { ...toItem(row), agentWaiting: await repo.waitingOn(row.id, companyId) };
+  }
+
   private async row(id: string, companyId: string): Promise<CoLoadingServiceRecord> {
     const row = isUuid(id) ? await repo.get(id, companyId) : null;
     if (!row) throw APIError.notFound("Service not found");

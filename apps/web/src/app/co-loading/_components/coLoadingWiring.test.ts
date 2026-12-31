@@ -33,8 +33,8 @@ describe("the Co-Loading screens' wiring", () => {
   });
 
   it("says the handling agent's waiting bookings before the agent is changed, the service is closed or the sailing leaves", () => {
-    expect(source("HandlingAgentModal.tsx")).toMatch(/shown !== null && waiting > 0 && \([\s\S]*?waitingBookingsWords\(waiting\)/);
-    expect(source("CoLoadingServicePage.tsx")).toMatch(/: closingWarning\(\s*sailings,\s*service\.direction,\s*waiting\.reduce/);
+    expect(source("HandlingAgentModal.tsx")).toMatch(/shown !== null && waiting > 0 && \([\s\S]*?waitingOnServiceWords\(waiting\)/);
+    expect(source("CoLoadingServicePage.tsx")).toMatch(/: closingWarning\(sailings, service\.direction, service\.agentWaiting\)/);
     expect(source("SailingStageControl.tsx")).toMatch(/\{leaving && \([\s\S]*?waitingBookingsWords\(waiting\.length\)/);
   });
 

@@ -114,7 +114,9 @@ call (`expose: false`) are not held to it.
 - **The papers with a handling agent** (Council Outlay 18, step 10; `shipments/lib/coLoadingAgentFile.ts`). What the agent sends
   (`/co-loading/agent/files`, on its list) lies in its own bucket and table, apart from our documents, until one of us accepts it
   under `/co-loading/agent-files`; accepted, a copy is filed on the shipment or the sailing's Master Job (`source_ref` `agent:<id>`,
-  no uploader of ours). A file is taken for what its bytes are, never by its name alone, and has its own daily limit. Of our documents the
+  no uploader of ours). A newer paper may replace an accepted one, which stays as "REPLACED – …" of type Other, so it counts for nothing;
+  one customs approved is a manager's to replace (`attachmentService.setAside`). A shipment's file belongs to the sailing the shipment is in now
+  (`sailingNow`), not to the one it was sent on. A file is taken for what its bytes are, never by its name alone, and has its own daily limit. Of our documents the
   agent sees only those switched on one by one (`co_loading_agent_share`), never one of a "… Charges" type; whether it still may is judged at
   every read (`shown`), not when it was switched on. Both open through the public `/co-loading/agent-papers/:kind/:id/content` with an
   hour-long signed token, judged again each time, so switching off ends the link too. The agent's calls never answer with a shipment's own list of documents.

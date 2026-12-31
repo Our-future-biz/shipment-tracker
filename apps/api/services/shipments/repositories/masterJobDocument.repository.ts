@@ -9,12 +9,12 @@ class MasterJobDocumentRepository extends TenantRepository<typeof masterJobDocum
     super(db, masterJobDocumentTable, "master_job_document");
   }
 
-  /** Marks a handed-over document replaced (its name gets `prefix`, once); whether one was. */
-  async markReplaced(tx: Tx, masterJobId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
+  /** Sets a replaced handed-over document aside: its name gets `prefix`, once, and it stands for no type any more; whether one was. */
+  async setAside(tx: Tx, masterJobId: string, companyId: string, sourceRef: string, prefix: string): Promise<boolean> {
     const m = masterJobDocumentTable;
     const rows = await tx
       .update(m)
-      .set({ fileName: sql`${prefix} || ${m.fileName}` })
+      .set({ fileName: sql`${prefix} || ${m.fileName}`, documentType: "Other", updatedAt: new Date() })
       .where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), eq(m.sourceRef, sourceRef), isNull(m.deletedAt), sql`left(${m.fileName}, ${prefix.length}) <> ${prefix}`))
       .returning({ id: m.id });
     return rows.length > 0;

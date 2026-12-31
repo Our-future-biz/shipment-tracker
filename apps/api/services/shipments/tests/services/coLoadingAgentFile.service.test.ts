@@ -7,11 +7,12 @@ const m = vi.hoisted(() => {
     repo: { get: vi.fn(), settle: vi.fn(), add: vi.fn(), list: vi.fn(), acceptedBefore: vi.fn(), placeOfShipment: vi.fn(), placeOfMasterJob: vi.fn(), share: vi.fn(), unshare: vi.fn(), shown: vi.fn(), sharedOf: vi.fn() },
     sailings: { get: vi.fn(), shipmentsToLink: vi.fn() },
     masterJobs: { getByIdForCompany: vi.fn() },
-    mjDocs: { bySourceRefs: vi.fn(), markReplaced: vi.fn(), getForMasterJob: vi.fn() },
-    docs: { bySourceRefs: vi.fn(), markReplaced: vi.fn(), getForShipment: vi.fn() },
+    mjDocs: { bySourceRefs: vi.fn(), setAside: vi.fn(), getForMasterJob: vi.fn() },
+    docs: { bySourceRefs: vi.fn(), getForShipment: vi.fn() },
     portal: { bookingAgent: vi.fn(), agentOf: vi.fn(), servicesOf: vi.fn(), found: vi.fn() },
     record: { add: vi.fn() },
     addTogether: vi.fn(),
+    setAside: vi.fn(),
     addWith: vi.fn(),
     agentFiles: bucket(),
     attachments: bucket(),
@@ -31,9 +32,9 @@ vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAtt
 vi.mock("../../storage/agentFileBucket", () => ({ agentFileBucket: m.agentFiles }));
 vi.mock("../../storage/attachmentBucket", () => ({ attachmentBucket: m.attachments }));
 vi.mock("../../storage/masterJobDocumentBucket", () => ({ masterJobDocumentBucket: m.masterJobFiles }));
-vi.mock("../../services/attachment.service", () => ({ REPLACED_PREFIX: "REPLACED – ", attachmentService: { addTogether: m.addTogether } }));
+vi.mock("../../services/attachment.service", () => ({ REPLACED_PREFIX: "REPLACED – ", attachmentService: { addTogether: m.addTogether, setAside: m.setAside } }));
 vi.mock("../../services/masterJobDocument.service", () => ({ masterJobDocumentService: { addWith: m.addWith } }));
-vi.mock("../../services/documentTurn", () => ({ documentTurn: (_s: string, _c: string, _u: string, work: (tx: object) => unknown) => work({}) }));
+vi.mock("../../services/documentTurn", () => ({ documentTurn: (_s: string, _c: string, _u: string, work: (tx: object, note: string) => unknown) => work({}, "note") }));
 vi.mock("../../services/coLoadingAgent.service", () => ({ coLoadingAgentService: m.portal }));
 vi.mock("../../services/coLoadingAgentLimit", () => ({ dayStart: () => new Date(0), requireUnderDaily: vi.fn(), withDailyLimit: (_of: object, _by: object, run: () => unknown) => run() }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: m.record }));
@@ -144,9 +145,22 @@ describe("our answer", () => {
     await expect(service.accept(ID, AT, {}, clerk)).rejects.toThrow("b.pdf was accepted before");
     expect(m.repo.settle).not.toHaveBeenCalled();
     await service.accept(ID, AT, { how: "add" }, clerk);
-    expect(m.docs.markReplaced).not.toHaveBeenCalled();
+    expect(m.setAside).not.toHaveBeenCalled();
     await service.accept(ID, AT, { how: "replace" }, clerk);
-    expect(m.docs.markReplaced).toHaveBeenCalledWith(JOB, "c1", "agent:f2", "REPLACED – ", {});
+    expect(m.setAside).toHaveBeenCalledWith({}, "note", JOB, "c1", "agent:f2", expect.objectContaining({ fileName: "pl.pdf", documentType: "Packing list" }), "user");
+  });
+
+  it("leaves one customs approved to a manager", async () => {
+    m.repo.acceptedBefore.mockResolvedValue([{ id: "f2" }]);
+    m.docs.bySourceRefs.mockResolvedValue([{ sourceRef: "agent:f2", fileName: "b.pdf", customsStatus: "approved" }]);
+    m.repo.list.mockResolvedValue([{ ...row(), jobNumber: "CZ1", shipper: "", vessel: "", voyage: "", masterJobId: null, mczNumber: "" }]);
+    m.repo.shown.mockResolvedValue([]);
+    expect((await service.ofService("lane", "c1")).waiting).toMatchObject([{ earlier: "b.pdf", earlierApproved: true }]);
+    await expect(service.accept(ID, AT, { how: "replace" }, clerk)).rejects.toMatchObject({ code: "permission_denied" });
+    expect(m.addTogether).not.toHaveBeenCalled();
+    await service.accept(ID, AT, { how: "add" }, clerk);
+    await service.accept(ID, AT, { how: "replace" }, { ...clerk, role: "manager" });
+    expect(m.setAside).toHaveBeenCalledTimes(1);
   });
 
   it("refuses with a reason the agent reads", async () => {

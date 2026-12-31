@@ -45,6 +45,11 @@ class CoLoadingServiceRepository {
       .orderBy(asc(services.createdAt));
   }
 
+  /** How much of its handling agent waits for us on the service: what closing it, or another agent on it, is refused for. */
+  waitingOn(id: string, companyId: string): Promise<number> {
+    return db.transaction((tx) => bookingsWaiting(tx, id, companyId));
+  }
+
   async get(id: string, companyId: string): Promise<CoLoadingServiceRecord | null> {
     const [row] = await db
       .select()

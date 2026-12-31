@@ -5,13 +5,13 @@ import { Button, Checkbox } from "antd";
 import { AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AppModal } from "@/components/AppModal";
 import { useAgentAccounts } from "@/hooks/useAgentAccounts";
-import { useAgentBookingsWaiting, useAgentWork, useCoLoadingHandlingAgent, useServiceAgentQueue } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingHandlingAgent, useServiceAgentQueue } from "@/hooks/useCoLoadingServices";
 import { useCustomer } from "@/hooks/useCustomers";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { waitingBookingsWords } from "../_lib/attention";
-import { agentRunsBoxes, askedOf, shipmentsWords, stillWithAgent } from "../_lib/agentQueue";
+import { waitingOnServiceWords } from "../_lib/attention";
+import { agentRunsBoxes, shipmentsWords, stillWithAgent } from "../_lib/agentQueue";
 import { agentEnd } from "../_lib/services";
 import { AgentAccountsLine } from "./AgentAccountsLine";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
@@ -21,7 +21,7 @@ import { useMeanwhileForm } from "./useMeanwhileForm";
 interface HandlingAgentModalProps {
   open: boolean;
   onClose: () => void;
-  service: { id: string; name: string; direction: string; handlingAgentId: string | null };
+  service: { id: string; name: string; direction: string; handlingAgentId: string | null; agentWaiting?: number };
 }
 
 // The handling agent a service is worked with at its other end, a company with the Handling agent role in the Customer Database: the agent
@@ -33,8 +33,8 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
   const { agent } = edited.form;
   const shown = edited.shown.agent;
   const { customer: stored } = useCustomer(open ? shown : null);
-  // The bell's list, up to a minute old: said before Save, and the server judges.
-  const waiting = useAgentBookingsWaiting().reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0) + askedOf(useAgentWork().waiting, service.id);
+  // As the page last read it: said before Save, and the server judges.
+  const waiting = service.agentWaiting ?? 0;
 
   // Shipments with the agent on an import service leave its list with the service: agreed to first, for the agent they are with.
   const { queue } = useServiceAgentQueue(service.id, open && agentRunsBoxes(service) && shown !== null);
@@ -93,7 +93,7 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
         )}
         {shown !== null && waiting > 0 && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
-            {waitingBookingsWords(waiting)} before the agent is changed: only the agent who sent them can follow them.
+            {waitingOnServiceWords(waiting)} before the agent is changed: only the agent who sent them can follow them.
           </p>
         )}
         {still > 0 && (

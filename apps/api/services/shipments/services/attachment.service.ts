@@ -6,8 +6,8 @@ import type { Tx } from "../db/db";
 import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import type { ShipmentAttachmentRecord } from "../schemas/shipmentAttachment.schema";
 import { attachmentBucket } from "../storage/attachmentBucket";
-import { DOCUMENT_DELETED_FIELD, DOCUMENT_REVIEW_FIELD, documentName, reviewLine, verdictWords } from "../lib/documentHistory";
-import { APPROVED_DOCUMENT_REFUSAL, canManageDocuments, documentReviewRefusal, ownUploadApprovalRefusal } from "../lib/documentRules";
+import { DOCUMENT_DELETED_FIELD, DOCUMENT_REPLACED_FIELD, DOCUMENT_REVIEW_FIELD, documentName, reviewLine, verdictWords } from "../lib/documentHistory";
+import { APPROVED_DOCUMENT_REFUSAL, canManageDocuments, documentReviewRefusal, ownUploadApprovalRefusal, replaceApprovedRefusal } from "../lib/documentRules";
 import { documentTypeLabel, documentTypeRefusal, isReviewedDocumentType } from "../lib/requiredDocuments";
 import { selfClosedComment } from "../lib/selfClosed";
 import { documentChangeRequestRepository } from "../repositories/documentChangeRequest.repository";
@@ -215,6 +215,20 @@ class AttachmentService {
   async markReplacedFromModule(shipmentId: string, companyId: string, sourceRef: string): Promise<boolean> {
     await shipmentService.requireLive(shipmentId, companyId);
     return shipmentAttachmentRepository.markReplaced(shipmentId, companyId, sourceRef, REPLACED_PREFIX);
+  }
+
+  /**
+   * In the shipment's document turn: a handed-over document gives way to a newer one (`by`) that is filed with it. It stays,
+   * marked, but as no invoice or packing list any more: customs would have to review it too, and it would go out with the
+   * paperwork. One customs approved is a manager's to replace, as on the Documents tab. Gone meanwhile, there is nothing to do.
+   */
+  async setAside(tx: Tx, note: NoteHistory, shipmentId: string, companyId: string, sourceRef: string, by: { fileName: string; documentType: string; from: string }, role: string): Promise<void> {
+    const [old] = await shipmentAttachmentRepository.bySourceRefs(shipmentId, companyId, [sourceRef], tx);
+    if (!old || old.fileName.startsWith(REPLACED_PREFIX)) return;
+    if (old.customsStatus === "approved" && !canManageDocuments(role)) throw APIError.permissionDenied(replaceApprovedRefusal(old.fileName));
+    const verdict = isReviewedDocumentType(old.documentType) ? `: ${verdictWords(old, nameIn(await namesOf(old), old.customsReviewedById))}` : "";
+    await shipmentAttachmentRepository.setAside(tx, old.id, shipmentId, companyId, REPLACED_PREFIX);
+    await note(DOCUMENT_REPLACED_FIELD, `${documentName(old)}${verdict}`, `${documentName(by)}, ${by.from}`);
   }
 
   /**
