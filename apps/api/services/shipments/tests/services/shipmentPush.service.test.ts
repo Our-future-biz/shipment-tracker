@@ -14,6 +14,8 @@ vi.mock("../../repositories/shipmentPushOutbox.repository", () => ({
 }));
 const bookingOf = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: bookingOf } }));
+const chargesOf = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ coLoadingAgentQueueRepository: { chargesOf } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: vi.fn(async (companyId: string) => ({ userID: "svc", companyID: companyId, role: "user" })) }));
@@ -49,6 +51,17 @@ describe("passing a shipment's change on", () => {
     expect(trucking._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(warehouse._internalShipmentChanged).toHaveBeenCalledWith({ shipmentId: SHIPMENT, changes }, { authData: JAN });
     expect(outbox.markSent).toHaveBeenCalledTimes(2);
+  });
+
+  // An import service's cargo was asked for off any sailing: its money is on the agent's queue.
+  it("finds the charges of cargo confirmed from the agent's queue", async () => {
+    const charges = [{ type: "collectable", what: "Pick-up", amount: 50, currency: "USD" }];
+    outbox.claimDue.mockResolvedValueOnce([owed("invoicing", { changes: { agentCharges: { from: "", to: "cargo-1" } } })]).mockResolvedValue([]);
+    bookingOf.mockResolvedValue(null);
+    chargesOf.mockResolvedValue({ id: "cargo-1", shipmentId: SHIPMENT, charges });
+    await deliverShipmentPushes(SHIPMENT);
+    expect(chargesOf).toHaveBeenCalledWith("cargo-1", COMPANY);
+    expect(invoicing._internalAgentCharges).toHaveBeenCalledWith({ shipmentId: SHIPMENT, bookingId: "cargo-1", charges }, { authData: JAN });
   });
 
   // Co-Loading agent portal, step 5: the booking's money, read when it is sent.

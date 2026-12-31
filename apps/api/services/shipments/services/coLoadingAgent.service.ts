@@ -8,9 +8,11 @@ import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentSailing, A
 import { boxFigures } from "../lib/boxUtilization";
 import { agentAnswered, agentBooking, agentBox, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
 import { bookingClosed, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { agentRunsBoxes } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking } from "../repositories/coLoadingAgentBooking.repository";
+import { askedByAgent } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingAgentBookingRecord } from "../schemas/coLoadingAgentBooking.schema";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
@@ -40,7 +42,7 @@ class CoLoadingAgentService {
    * The company whose portal is read. An agent's account: its own, from the account - what the request asks for
    * (`asked`) is not looked at. Our own people, who may look at the portal as any agent: the one asked for.
    */
-  private async agentOf(caller: Caller, asked: string | undefined): Promise<string> {
+  async agentOf(caller: Caller, asked: string | undefined): Promise<string> {
     if (caller.role === AGENT_ROLE) {
       const { agentCustomerId } = await auth._internalAgentCompany();
       if (!agentCustomerId) throw APIError.permissionDenied("This account has no agent's company");
@@ -51,7 +53,7 @@ class CoLoadingAgentService {
   }
 
   /** The open services that name the company; a closed one is gone from the portal, as its tile is for users. */
-  private async servicesOf(agentCustomerId: string, companyId: string) {
+  async servicesOf(agentCustomerId: string, companyId: string) {
     return (await coLoadingServiceService.list(companyId, "user")).filter((s) => s.handlingAgentId === agentCustomerId);
   }
 
@@ -64,7 +66,10 @@ class CoLoadingAgentService {
 
   /** What of Co-Loading rests on this company as a handling agent, asked before it is deleted (Customers). */
   async agentUseOf(customerId: string, companyId: string): Promise<{ services: number; bookings: number }> {
-    return isUuid(customerId) ? bookingRepo.agentUseOf(customerId.toLowerCase(), companyId) : { services: 0, bookings: 0 };
+    if (!isUuid(customerId)) return { services: 0, bookings: 0 };
+    const id = customerId.toLowerCase();
+    const [use, asked] = await Promise.all([bookingRepo.agentUseOf(id, companyId), askedByAgent(id, companyId)]);
+    return { services: use.services, bookings: use.bookings + asked };
   }
 
   /** The agent's sailings still to come and those on the water, as the board lists them. */
@@ -110,7 +115,7 @@ class CoLoadingAgentService {
     return { sailing: agentSailing({ ...toItem(row, service), ...arrivals.get(row.id) }, service, box, mine, bookings.length, refused), box: agentBox(box, mine, bookings), answered };
   }
 
-  private async found(id: string, agentCustomerId: string, companyId: string) {
+  async found(id: string, agentCustomerId: string, companyId: string) {
     const row = isUuid(id) ? await repo.get(id, companyId) : null;
     const service = row ? (await this.servicesOf(agentCustomerId, companyId)).find((s) => s.id === row.serviceId) : undefined;
     if (!row || !service) throw APIError.notFound("Sailing not found");
@@ -118,7 +123,7 @@ class CoLoadingAgentService {
   }
 
   /** Booking is the agent's own act: our people link shipments on the sailing itself. */
-  private async bookingAgent(caller: Caller): Promise<string> {
+  async bookingAgent(caller: Caller): Promise<string> {
     if (caller.role !== AGENT_ROLE) throw APIError.permissionDenied("Only the handling agent books cargo here. Link shipments on the sailing's Linked shipments.");
     return this.agentOf(caller, undefined);
   }
@@ -135,6 +140,7 @@ class CoLoadingAgentService {
     const { companyID: companyId } = caller;
     const agent = await this.bookingAgent(caller);
     const { row, service } = await this.found(id, agent, companyId);
+    this.requireBooksOnto(service);
     const { shipments, more } = await bookingRepo.shipmentsToBook(agent, companyId, service);
     const ids = shipments.map((s) => s.id);
     const [judged, cargo] = await Promise.all([this.refusalsOf(ids, row.id, service, companyId), repo.cargoOfShipments(ids, companyId)]);
@@ -155,6 +161,7 @@ class CoLoadingAgentService {
     const { companyID: companyId } = caller;
     const agent = await this.bookingAgent(caller);
     const { row, service } = await this.found(id, agent, companyId);
+    this.requireBooksOnto(service);
     if (!isBookingKind(kind)) throw APIError.invalidArgument("A shipment is either Nominated or Routed.");
     if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
     if (shipmentId && kind !== "nominated") throw APIError.invalidArgument("Only a nominated booking names one of our shipments.");
@@ -241,6 +248,11 @@ class CoLoadingAgentService {
     const result = checkBooking(kind, input, named);
     if ("error" in result) throw APIError.invalidArgument(result.error);
     return result.fields;
+  }
+
+  /** On an import service the agent fills the boxes itself from its queue (coLoadingAgentQueue.service). Bookings made on its sailings before that stay to be answered. */
+  private requireBooksOnto(service: { direction: string }): void {
+    if (agentRunsBoxes(service)) throw APIError.failedPrecondition("On an import service, book the cargo under Your shipments: once we confirm it, you put it in a box yourself.");
   }
 
   private requireOpen(stage: string): void {

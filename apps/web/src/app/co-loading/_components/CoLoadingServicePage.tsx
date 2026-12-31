@@ -7,7 +7,7 @@ import { App } from "antd";
 import { LockSimpleIcon, LockSimpleOpenIcon } from "@phosphor-icons/react";
 import { AgentCompanyName } from "@/components/AgentCompanySelect";
 import { Pill } from "@/components/Pill";
-import { useAgentBookingsWaiting, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsWaiting, useAgentWork, useCoLoadingSailings, useCoLoadingService, useCoLoadingServiceClosing, useCoLoadingServiceEdit } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -15,7 +15,9 @@ import { formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, CARD, HINT, LINK, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { closingWarning } from "../_lib/attention";
+import { askedOf } from "../_lib/agentQueue";
 import { agentEnd, canManageServices, closedLine, closedServiceWords, tileLine } from "../_lib/services";
+import { AgentQueueCard } from "./AgentQueueCard";
 import { HandlingAgentModal } from "./HandlingAgentModal";
 import { InlandWeightModal } from "./InlandWeightModal";
 import { NewServiceModal } from "./NewServiceModal";
@@ -42,6 +44,7 @@ export function CoLoadingServicePage() {
   const { sailings, isLoading: sailingsLoading, isError: sailingsFailed } = useCoLoadingSailings(serviceId);
   const { close, reopen } = useCoLoadingServiceClosing();
   const waiting = useAgentBookingsWaiting();
+  const { waiting: agentWork } = useAgentWork();
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
   const [inlandOpen, setInlandOpen] = useState(false);
@@ -64,7 +67,7 @@ export function CoLoadingServicePage() {
         : closingWarning(
             sailings,
             service.direction,
-            waiting.reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0),
+            waiting.reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0) + askedOf(agentWork, service.id),
           );
     modal.confirm({
       title: `Close "${service.name}"?`,
@@ -211,6 +214,7 @@ export function CoLoadingServicePage() {
             )}
             <div className="mt-4 flex flex-col gap-5">
               <CoLoadingSailings serviceId={service.id} closed={!!service.closedAt} frequency={service.frequency} />
+              <AgentQueueCard service={service} />
               {/* How the service's last sailings did: managers only, as all of its money. */}
               {isManager && <ServiceTrendCard serviceId={service.id} />}
               {/* The service month by month (Owl Council 2, M4): managers only, as its money. */}

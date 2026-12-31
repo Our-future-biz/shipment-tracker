@@ -19,6 +19,20 @@ export const AGENT_ROLE_OPEN: readonly { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/bookings\/?$/i },
   { method: "PUT", path: /^\/co-loading\/agent\/bookings\/[0-9a-f-]{36}\/?$/i },
   { method: "POST", path: /^\/co-loading\/agent\/bookings\/[0-9a-f-]{36}\/withdraw\/?$/i },
+  // On import services it runs the consolidation (shipments coLoadingAgentQueue.controller): its queue, cargo it asks to book, boxes it
+  // proposes, and its own shipments put in, taken out, moved and marked in our boxes, and a box closed for cargo.
+  { method: "GET", path: /^\/co-loading\/agent\/queue\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/queue\/received\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/services\/[0-9a-f-]{36}\/cargo\/?$/i },
+  { method: "PUT", path: /^\/co-loading\/agent\/cargo\/[0-9a-f-]{36}\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/cargo\/[0-9a-f-]{36}\/withdraw\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/services\/[0-9a-f-]{36}\/boxes\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/boxes\/[0-9a-f-]{36}\/withdraw\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/put\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/take-out\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/move\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/mark\/?$/i },
+  { method: "POST", path: /^\/co-loading\/agent\/sailings\/[0-9a-f-]{36}\/close\/?$/i },
 ];
 
 export const AGENT_ROLE_REFUSAL = "An agent's account works in the agent portal only.";

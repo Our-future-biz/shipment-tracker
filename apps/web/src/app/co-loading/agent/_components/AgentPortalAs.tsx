@@ -8,7 +8,7 @@ import { useCoLoadingServices } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { agentsOf, agentShown } from "../../_lib/agentPortal";
-import { AgentSailings } from "./AgentSailings";
+import { AgentHome } from "./AgentHome";
 
 // The portal as our own people see it: exactly what the agent picked is shown. The agent is kept in the address.
 export function AgentPortalAs() {
@@ -35,9 +35,9 @@ export function AgentPortalAs() {
           As seen by
         </label>
         <Select id="agent-portal-as" value={agent} onChange={pick} className="w-[320px] max-w-full" options={agents.map((id) => ({ value: id, label: <AgentCompanyName customerId={id} /> }))} />
-        <span className={HINT}>What this agent&apos;s accounts see: no earnings, no links to shipments, and other cargo as figures only. Only the agent adds shipments.</span>
+        <span className={HINT}>What this agent&apos;s accounts see: no earnings, no links to shipments, and other cargo as figures only. Only the agent can change anything here.</span>
       </div>
-      <AgentSailings agent={agent} />
+      <AgentHome agent={agent} />
     </div>
   );
 }

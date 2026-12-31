@@ -726,6 +726,83 @@ export function useAgentBookingsWaiting() {
   return query.data ?? [];
 }
 
+export type AgentQueue = interfaces.AgentQueue;
+export type AgentQueueShipment = interfaces.AgentQueueShipment;
+export type AgentAskedCargo = interfaces.AgentAskedCargo;
+export type AgentBoxProposal = interfaces.AgentBoxProposal;
+export type BoxProposalInput = Parameters<typeof api.shipments.coLoadingAgentBoxPropose>[1];
+
+/** The queue of the agent on its import services (`agent`: whose, for our own people). */
+export function useAgentQueue(agent?: string, enabled = true) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent", agent ?? "own", "queue"],
+    queryFn: () => api.shipments.coLoadingAgentQueue({ agent }),
+    enabled,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  return { queue: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+/** What the agent does with its queue and the boxes of its import services. All of Co-Loading is read again after each, a refused one too. */
+export function useAgentQueueActions() {
+  const qc = useQueryClient();
+  const onSettled = () => qc.invalidateQueries({ queryKey: LIST_KEY });
+  type Some = { sailingId: string; shipmentIds: string[] };
+  const ask = useMutation({ mutationFn: ({ serviceId, ...input }: AgentBookingInput & { serviceId: string; kind: string; requestId?: string }) => api.shipments.coLoadingAgentCargoAsk(serviceId, input), onSettled });
+  const change = useMutation({ mutationFn: ({ id, ...input }: AgentBookingInput & { id: string; expected: string }) => api.shipments.coLoadingAgentCargoChange(id, input), onSettled });
+  const withdraw = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoWithdraw(id, { expected }), onSettled });
+  const received = useMutation({ mutationFn: (input: { shipmentIds: string[]; day: string | null }) => api.shipments.coLoadingAgentReceived(input), onSettled });
+  const put = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentPut(sailingId, { shipmentIds }), onSettled });
+  const takeOut = useMutation({ mutationFn: ({ sailingId, shipmentIds }: Some) => api.shipments.coLoadingAgentTakeOut(sailingId, { shipmentIds }), onSettled });
+  const move = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { toSailingId: string; reason: string }) => api.shipments.coLoadingAgentMove(sailingId, input), onSettled });
+  const mark = useMutation({ mutationFn: ({ sailingId, ...input }: Some & { state: string }) => api.shipments.coLoadingAgentMark(sailingId, input), onSettled });
+  const close = useMutation({ mutationFn: (sailingId: string) => api.shipments.coLoadingAgentClose(sailingId), onSettled });
+  const propose = useMutation({ mutationFn: ({ serviceId, ...input }: BoxProposalInput & { serviceId: string }) => api.shipments.coLoadingAgentBoxPropose(serviceId, input), onSettled });
+  const withdrawBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxWithdraw(id), onSettled });
+  return { ask, change, withdraw, received, put, takeOut, move, mark, close, propose, withdrawBox };
+}
+
+/** An import service's handling agent's queue, for our people. */
+export function useServiceAgentQueue(serviceId: string, enabled: boolean) {
+  const query = useQuery({
+    queryKey: [...LIST_KEY, "agent-queue", serviceId],
+    queryFn: () => api.shipments.coLoadingServiceAgentQueue(serviceId),
+    enabled: enabled && isUuid(serviceId),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  return { queue: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+}
+
+const AGENT_WORK_KEY = ["co-loading-agent-work"] as const;
+
+/** What our people confirm to a handling agent and answer it. The pages and the bell are read again after each, a refused one too. */
+export function useServiceAgentActions(serviceId: string) {
+  const qc = useQueryClient();
+  const onSettled = () => {
+    void qc.invalidateQueries({ queryKey: AGENT_WORK_KEY });
+    return afterShipmentSailingWrite(qc);
+  };
+  const confirm = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentConfirm(serviceId, { shipmentIds }), onSettled });
+  const takeBack = useMutation({ mutationFn: (shipmentIds: string[]) => api.shipments.coLoadingAgentTakeBack(serviceId, { shipmentIds }), onSettled });
+  const accept = useMutation({ mutationFn: ({ id, expected }: { id: string; expected: string }) => api.shipments.coLoadingAgentCargoAccept(id, { expected }), onSettled });
+  const refuse = useMutation({ mutationFn: ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentCargoRefuse(id, params), onSettled });
+  const approveBox = useMutation({ mutationFn: (id: string) => api.shipments.coLoadingAgentBoxApprove(id), onSettled });
+  const refuseBox = useMutation({ mutationFn: ({ id, reason }: { id: string; reason: string }) => api.shipments.coLoadingAgentBoxRefuse(id, { reason }), onSettled });
+  return { confirm, takeBack, accept, refuse, approveBox, refuseBox };
+}
+
+/** The bell: what handling agents wait for on import services, and what they did in our boxes. */
+export function useAgentWork() {
+  const qc = useQueryClient();
+  useBellBeat(AGENT_WORK_KEY, 60_000);
+  const query = useQuery({ queryKey: AGENT_WORK_KEY, queryFn: () => bellRead("agentWork", () => api.shipments.coLoadingAgentWork()) });
+  const seen = useMutation({ mutationFn: (ids: string[]) => api.shipments.coLoadingAgentWorkSeen({ ids }), onSettled: () => qc.invalidateQueries({ queryKey: AGENT_WORK_KEY }) });
+  return { waiting: query.data?.waiting ?? [], acts: query.data?.acts ?? [], seen };
+}
+
 /** One sailing of the agent portal with its box. */
 export function useAgentSailing(id: string, agent?: string, enabled = true) {
   const isId = isUuid(id);

@@ -2,6 +2,7 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { auth } from "~encore/clients";
 import { colleaguesAmong } from "./agentRole";
+import type { ServiceActor } from "./outbox/serviceIdentity";
 import { storedEmail, type CompanyUser } from "./personPick";
 
 export { matchUser, normaliseName, requireUserEmail, storedEmail, userByEmail, type CompanyUser } from "./personPick";
@@ -10,15 +11,17 @@ export { matchUser, normaliseName, requireUserEmail, storedEmail, userByEmail, t
  * The live (non-system) users of the caller's company, with their roles: requireUserEmail refuses a
  * warehouse account by it. Without the handling agents' accounts, here and below: they are people of
  * other companies, never picked, tagged or told anything. Throws when they can't be loaded.
+ *
+ * `as`: read as the company's service identity, for what an account does that may not read the users itself (a handling agent's).
  */
-export async function companyUsers(): Promise<CompanyUser[]> {
-  const { users } = await auth.usersList();
+export async function companyUsers(as?: ServiceActor): Promise<CompanyUser[]> {
+  const { users } = await (as ? auth.usersList({ authData: as }) : auth.usersList());
   return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
 }
 
-/** The same users with their roles, for who may be told something. Throws when they can't be loaded. */
-export async function companyUsersWithRoles(): Promise<(CompanyUser & { role: string })[]> {
-  const { users } = await auth.usersList();
+/** The same users with their roles, for who may be told something; `as` as above. Throws when they can't be loaded. */
+export async function companyUsersWithRoles(as?: ServiceActor): Promise<(CompanyUser & { role: string })[]> {
+  const { users } = await (as ? auth.usersList({ authData: as }) : auth.usersList());
   return colleaguesAmong(users).map((u) => ({ id: u.id, email: storedEmail(u.email), displayName: u.displayName, role: u.role }));
 }
 

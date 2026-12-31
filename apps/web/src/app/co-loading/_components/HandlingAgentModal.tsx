@@ -3,12 +3,13 @@
 import { Button } from "antd";
 import { AgentCompanySelect } from "@/components/AgentCompanySelect";
 import { AppModal } from "@/components/AppModal";
-import { useAgentBookingsWaiting, useCoLoadingHandlingAgent } from "@/hooks/useCoLoadingServices";
+import { useAgentBookingsWaiting, useAgentWork, useCoLoadingHandlingAgent } from "@/hooks/useCoLoadingServices";
 import { useCustomer } from "@/hooks/useCustomers";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { waitingBookingsWords } from "../_lib/attention";
+import { askedOf } from "../_lib/agentQueue";
 import { agentEnd } from "../_lib/services";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { useMeanwhileForm } from "./useMeanwhileForm";
@@ -29,7 +30,7 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
   const shown = edited.shown.agent;
   const { customer: stored } = useCustomer(open ? shown : null);
   // The bell's list, up to a minute old: said before Save, and the server judges.
-  const waiting = useAgentBookingsWaiting().reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0);
+  const waiting = useAgentBookingsWaiting().reduce((sum, s) => sum + (s.serviceId === service.id ? s.waiting : 0), 0) + askedOf(useAgentWork().waiting, service.id);
 
   const handleSave = async () => {
     try {

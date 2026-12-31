@@ -204,7 +204,7 @@ describe("closing and reopening a service", () => {
 
   it("is refused while bookings of its handling agent wait: the agent could not follow them any more", async () => {
     repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => (args[4] as (waiting: number) => void)(2));
-    await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 2 bookings of its handling agent waiting: accept or refuse them first." });
+    await expect(service.close(SERVICE, MANAGER)).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 2 bookings or proposed boxes of its handling agent waiting: accept or refuse them first." });
     repo.setClosed.mockImplementationOnce(async (...args: unknown[]) => ((args[4] as (waiting: number) => void)(0), row({ closedAt: new Date() })));
     await expect(service.close(SERVICE, MANAGER)).resolves.toMatchObject({ id: SERVICE });
   });
@@ -372,7 +372,7 @@ describe("a save over a colleague's change since the dialog opened", () => {
     // Changed between the check and the write: the row's lock tells.
     repo.update.mockRejectedValueOnce(new ChangedMeanwhile());
     await expect(service.update(SERVICE, { ...input, note: "x" }, COMPANY, shown, "u-manager")).rejects.toMatchObject(refusal("This service was"));
-    expect(repo.update).toHaveBeenCalledWith(SERVICE, COMPANY, expect.objectContaining({ note: "x" }), { withoutSailings: false, expected: shown, by: JANA });
+    expect(repo.update).toHaveBeenCalledWith(SERVICE, COMPANY, expect.objectContaining({ note: "x" }), { withoutSailings: false, expected: shown, by: JANA, judge: expect.any(Function) });
   });
 });
 
@@ -386,6 +386,11 @@ describe("editing a service", () => {
     repo.update.mockImplementation(async (_id: string, _companyId: string, values: object) => row(values));
   });
 
+  it("keeps its direction while its handling agent waits for an answer: the queue it is given in would be gone", async () => {
+    repo.update.mockImplementationOnce(async (...args: unknown[]) => (args[3] as { judge: (waiting: number) => void }).judge(1));
+    await expect(edit({ direction: "export" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(/waiting: accept or refuse it first/) });
+  });
+
   it("does not change the Service Name of a service with a sailing: nothing is written", async () => {
     sailingRepo.listByService.mockResolvedValueOnce([{ id: "sailing-1" }]);
     await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(LOCKED) });
@@ -394,13 +399,13 @@ describe("editing a service", () => {
 
   it("writes a new lane only while the service still has no sailing, and refuses it when one was made since they were counted", async () => {
     await edit({ serviceName: "Domestic" });
-    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ serviceName: "Domestic" }), { withoutSailings: true, by: JANA });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ serviceName: "Domestic" }), { withoutSailings: true, by: JANA, judge: expect.any(Function) });
     // A sailing made between the count and the write: the write changes nothing, though the service is still there.
     repo.update.mockResolvedValueOnce(null);
     await expect(edit({ serviceName: "Domestic" })).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringMatching(LOCKED) });
     // An edit that keeps the lane is not held to the sailings.
     await edit({ name: "Shanghai weekly" });
-    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ name: "Shanghai weekly" }), { withoutSailings: false, by: JANA });
+    expect(repo.update).toHaveBeenLastCalledWith(SERVICE, COMPANY, expect.objectContaining({ name: "Shanghai weekly" }), { withoutSailings: false, by: JANA, judge: expect.any(Function) });
   });
 
   it("refuses a name another service has, also when the database's rule stops it at the same moment", async () => {
@@ -444,7 +449,7 @@ describe("a service's handling agent", () => {
   it("is not changed while bookings of the present one wait: they would stay in the box, seen by nobody at the other end", async () => {
     repo.get.mockResolvedValue(row({ handlingAgentId: OLD }));
     repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => (args[6] as (waiting: number) => void)(1));
-    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 booking of its handling agent waiting: accept or refuse it first." });
+    await expect(service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).rejects.toMatchObject({ code: "failed_precondition", message: "This service has 1 booking or proposed box of its handling agent waiting: accept or refuse it first." });
     repo.setHandlingAgent.mockImplementationOnce(async (...args: unknown[]) => ((args[6] as (waiting: number) => void)(0), row({ handlingAgentId: AGENT })));
     expect((await service.setHandlingAgent(SERVICE, AGENT, COMPANY, OLD, "u-manager")).handlingAgentId).toBe(AGENT);
   });

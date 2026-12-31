@@ -134,6 +134,13 @@
       "when": 1798711413158,
       "tag": "0018_neat_emma_frost",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798728846293,
+      "tag": "0019_special_argent",
+      "breakpoints": true
     }
   ]
 }

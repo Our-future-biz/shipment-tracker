@@ -3719,6 +3719,27 @@ export namespace shipments {
             this.coLoadingAgentBookingsWaiting = this.coLoadingAgentBookingsWaiting.bind(this)
             this.coLoadingAgentBookingAccept = this.coLoadingAgentBookingAccept.bind(this)
             this.coLoadingAgentBookingRefuse = this.coLoadingAgentBookingRefuse.bind(this)
+            this.coLoadingAgentQueue = this.coLoadingAgentQueue.bind(this)
+            this.coLoadingAgentCargoAsk = this.coLoadingAgentCargoAsk.bind(this)
+            this.coLoadingAgentCargoChange = this.coLoadingAgentCargoChange.bind(this)
+            this.coLoadingAgentCargoWithdraw = this.coLoadingAgentCargoWithdraw.bind(this)
+            this.coLoadingAgentReceived = this.coLoadingAgentReceived.bind(this)
+            this.coLoadingAgentPut = this.coLoadingAgentPut.bind(this)
+            this.coLoadingAgentTakeOut = this.coLoadingAgentTakeOut.bind(this)
+            this.coLoadingAgentMove = this.coLoadingAgentMove.bind(this)
+            this.coLoadingAgentMark = this.coLoadingAgentMark.bind(this)
+            this.coLoadingAgentClose = this.coLoadingAgentClose.bind(this)
+            this.coLoadingAgentBoxPropose = this.coLoadingAgentBoxPropose.bind(this)
+            this.coLoadingAgentBoxWithdraw = this.coLoadingAgentBoxWithdraw.bind(this)
+            this.coLoadingServiceAgentQueue = this.coLoadingServiceAgentQueue.bind(this)
+            this.coLoadingAgentConfirm = this.coLoadingAgentConfirm.bind(this)
+            this.coLoadingAgentTakeBack = this.coLoadingAgentTakeBack.bind(this)
+            this.coLoadingAgentCargoAccept = this.coLoadingAgentCargoAccept.bind(this)
+            this.coLoadingAgentCargoRefuse = this.coLoadingAgentCargoRefuse.bind(this)
+            this.coLoadingAgentBoxApprove = this.coLoadingAgentBoxApprove.bind(this)
+            this.coLoadingAgentBoxRefuse = this.coLoadingAgentBoxRefuse.bind(this)
+            this.coLoadingAgentWork = this.coLoadingAgentWork.bind(this)
+            this.coLoadingAgentWorkSeen = this.coLoadingAgentWorkSeen.bind(this)
             this.coLoadingAgentSailing = this.coLoadingAgentSailing.bind(this)
             this.coLoadingAgentSailings = this.coLoadingAgentSailings.bind(this)
             this.coLoadingAgentShipments = this.coLoadingAgentShipments.bind(this)
@@ -4291,6 +4312,164 @@ export namespace shipments {
          */
         public async coLoadingAgentBookingRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-bookings/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent portal on import services: the cargo confirmed to the agent and where it stands, what it asks to book and the boxes it proposes. `agent`: whose, for our own people.
+         */
+        public async coLoadingAgentQueue(params: { agent?: string }): Promise<interfaces.AgentQueue> {
+            const query = makeRecord<string, string | string[]>({
+                agent: params.agent,
+            })
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent/queue`, undefined, { query })
+            return await resp.json() as interfaces.AgentQueue
+        }
+
+        /**
+         * The agent asks us to confirm cargo, with no box picked. `requestId`: the form's own id, the same on a second send.
+         */
+        public async coLoadingAgentCargoAsk(id: string, params: interfaces.AgentBookingInput & { kind: string; requestId?: string }): Promise<{ id: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/services/${encodeURIComponent(id)}/cargo`, JSON.stringify(params))
+            return await resp.json() as { id: string }
+        }
+
+        /**
+         * The agent changes what it asked for while it waits. `expected`: its updatedAt as shown.
+         */
+        public async coLoadingAgentCargoChange(id: string, params: interfaces.AgentBookingInput & { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("PUT", `/co-loading/agent/cargo/${encodeURIComponent(id)}`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent withdraws what it asked for while it waits.
+         */
+        public async coLoadingAgentCargoWithdraw(id: string, params: { expected: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/cargo/${encodeURIComponent(id)}/withdraw`, JSON.stringify(params))
+        }
+
+        /**
+         * The day the cargo came to the agent's warehouse; null takes it back.
+         */
+        public async coLoadingAgentReceived(params: { shipmentIds: string[]; day: string | null }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/queue/received`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent puts confirmed shipments in the box, all or none, at once.
+         */
+        public async coLoadingAgentPut(id: string, params: { shipmentIds: string[] }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/put`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent takes shipments out of an open box: they wait for a box again.
+         */
+        public async coLoadingAgentTakeOut(id: string, params: { shipmentIds: string[] }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/take-out`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent moves shipments to another box of the service.
+         */
+        public async coLoadingAgentMove(id: string, params: { shipmentIds: string[]; toSailingId: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/move`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent marks shipments loaded or short_shipped, or takes the mark back (booked), until the box leaves.
+         */
+        public async coLoadingAgentMark(id: string, params: { shipmentIds: string[]; state: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/mark`, JSON.stringify(params))
+        }
+
+        /**
+         * The agent closes an open box for cargo.
+         */
+        public async coLoadingAgentClose(id: string): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/sailings/${encodeURIComponent(id)}/close`)
+        }
+
+        /**
+         * The agent proposes a new box on its import service; we approve it.
+         */
+        public async coLoadingAgentBoxPropose(id: string, params: { vessel: string; voyage?: string; pol: string; pod: string; hub: string; containerType: string; containerCount?: number; cutoffDate?: string | null; departureDate?: string | null; note?: string }): Promise<{ id: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent/services/${encodeURIComponent(id)}/boxes`, JSON.stringify(params))
+            return await resp.json() as { id: string }
+        }
+
+        /**
+         * The agent withdraws a proposed box while it waits.
+         */
+        public async coLoadingAgentBoxWithdraw(id: string): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent/boxes/${encodeURIComponent(id)}/withdraw`)
+        }
+
+        /**
+         * For our people: what an import service has to confirm to its handling agent, what the agent asks, and where its cargo stands.
+         */
+        public async coLoadingServiceAgentQueue(id: string): Promise<interfaces.ServiceAgentQueue> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/agent-queue`)
+            return await resp.json() as interfaces.ServiceAgentQueue
+        }
+
+        /**
+         * Confirms our shipments to the service's handling agent, all or none.
+         */
+        public async coLoadingAgentConfirm(id: string, params: { shipmentIds: string[] }): Promise<{ confirmed: number }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/confirm`, JSON.stringify(params))
+            return await resp.json() as { confirmed: number }
+        }
+
+        /**
+         * Takes confirmed shipments back from the agent while they are in no box.
+         */
+        public async coLoadingAgentTakeBack(id: string, params: { shipmentIds: string[] }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/agent-queue/take-back`, JSON.stringify(params))
+        }
+
+        /**
+         * Confirms cargo the agent asked to book: it becomes a shipment, in no box.
+         */
+        public async coLoadingAgentCargoAccept(id: string, params: { expected: string }): Promise<{ shipmentId: string; jobNumber: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-cargo/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
+            return await resp.json() as { shipmentId: string; jobNumber: string }
+        }
+
+        /**
+         * Refuses cargo the agent asked to book, with the reason the agent reads.
+         */
+        public async coLoadingAgentCargoRefuse(id: string, params: { expected: string; reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-cargo/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * Approves a proposed box: it becomes a sailing.
+         */
+        public async coLoadingAgentBoxApprove(id: string): Promise<{ sailingId: string }> {
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/agent-boxes/${encodeURIComponent(id)}/approve`)
+            return await resp.json() as { sailingId: string }
+        }
+
+        /**
+         * Refuses a proposed box with the reason the agent reads.
+         */
+        public async coLoadingAgentBoxRefuse(id: string, params: { reason: string }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-boxes/${encodeURIComponent(id)}/refuse`, JSON.stringify(params))
+        }
+
+        /**
+         * The bell: what handling agents wait for, and what they did by themselves.
+         */
+        public async coLoadingAgentWork(): Promise<interfaces.AgentWork> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/agent-work`)
+            return await resp.json() as interfaces.AgentWork
+        }
+
+        /**
+         * Takes what an agent did off the signed-in user's bell.
+         */
+        public async coLoadingAgentWorkSeen(params: { ids: string[] }): Promise<void> {
+            await this.baseClient.callTypedAPI("POST", `/co-loading/agent-work/seen`, JSON.stringify(params))
         }
 
         /**
@@ -20708,6 +20887,7 @@ export namespace interfaces {
     /** A sailing as the handling agent of its service sees it in the agent portal (lib/coLoadingAgent). No money, nobody of ours named. */
     export interface AgentSailing {
       id: string
+      serviceId: string
       /** Its service's name: "Import from Shanghai". */
       serviceLabel: string
       /** import | export */
@@ -20740,6 +20920,7 @@ export namespace interfaces {
 
     /** A shipment in the box that names the agent's company as its Agent. */
     export interface AgentShipment {
+      id: string
       jobNumber: string
       houseBolNumber: string
       shipper: string
@@ -20852,6 +21033,108 @@ export namespace interfaces {
       weightKg: number
       volumeCbm: number
       dangerous: boolean
+    }
+
+    /** Where a shipment of the agent's queue stands (lib/coLoadingAgentQueue queueStatus). */
+    export type AgentQueueStatus = "waiting_box" | "in_box" | "loaded" | "short_shipped" | "sailed" | "cancelled"
+
+    /** A shipment we confirmed to the handling agent, or one that names it and is in a box of its service. */
+    export interface AgentQueueShipment {
+      id: string
+      serviceId: string
+      jobNumber: string
+      houseBolNumber: string
+      shipper: string
+      consignee: string
+      cargoDescription: string
+      colli: number
+      weightKg: number
+      volumeCbm: number
+      dangerous: boolean
+      /** "UN 1263 · class 3", each once. */
+      adr: string[]
+      status: AgentQueueStatus
+      /** The box it is in; null while it waits for one. */
+      sailing: { id: string; name: string; stage: string; departureDate: string | null } | null
+      /** The day the cargo came to the agent's warehouse; null while it has not. */
+      receivedOn: string | null
+      confirmedAt: string | null
+    }
+
+    /** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
+    export interface AgentAskedCargo extends AgentBookingInput {
+      id: string
+      serviceId: string
+      kind: "nominated" | "routed"
+      status: "asked" | "refused"
+      freightTons: number
+      /** Why we refused it; "" while it waits. */
+      reason: string
+      askedByName: string
+      createdAt: string
+      updatedAt: string
+    }
+
+    /** A new box the agent proposes. */
+    export interface AgentBoxProposal {
+      id: string
+      serviceId: string
+      status: "waiting" | "refused"
+      vessel: string
+      voyage: string
+      pol: string
+      pod: string
+      hub: string
+      containerType: string
+      containerCount: number
+      cutoffDate: string | null
+      departureDate: string | null
+      note: string
+      reason: string
+      proposedByName: string
+      createdAt: string
+    }
+
+    /** The handling agent's queue on its import services. */
+    export interface AgentQueue {
+      /** The import services it runs; empty when it runs none, and the portal then shows no queue. */
+      services: { id: string; name: string; origin: string; destination: string }[]
+      shipments: AgentQueueShipment[]
+      asked: AgentAskedCargo[]
+      proposals: AgentBoxProposal[]
+      /** Only the newest shipments are listed. */
+      more: boolean
+    }
+
+    /** One of our shipments that may be confirmed to the handling agent. */
+    export interface ShipmentToConfirm {
+      id: string
+      jobNumber: string
+      customer: string
+      shipper: string
+      consignee: string
+      status: string
+      colli: number
+      weightKg: number
+      volumeCbm: number
+    }
+
+    /** A service's agent queue for our people: what to confirm, what the agent asks, and where its cargo stands. */
+    export interface ServiceAgentQueue {
+      toConfirm: ShipmentToConfirm[]
+      /** Only the newest are listed: the rest shows once these are confirmed. */
+      moreToConfirm: boolean
+      shipments: AgentQueueShipment[]
+      /** Not all are listed: what has sailed is left out first. */
+      more: boolean
+      asked: AgentAskedCargo[]
+      proposals: AgentBoxProposal[]
+    }
+
+    /** The bell: what a handling agent waits for on a service, and what it did by itself since. */
+    export interface AgentWork {
+      waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[]
+      acts: { id: string; serviceId: string; sailingId: string; service: string; sailing: string; text: string; byName: string; at: string }[]
     }
 
     /** The agent portal's list. */

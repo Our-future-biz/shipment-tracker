@@ -1,0 +1,127 @@
+import { api, type Query } from "encore.dev/api";
+import type { MaxLen } from "encore.dev/validate";
+import { getAuthData } from "~encore/auth";
+import type { AgentCharge, AgentQueue } from "../interfaces/interfaces";
+import { coLoadingAgentQueueService as service } from "../services/coLoadingAgentQueue.service";
+
+// The agent portal on import services, where the agent runs the consolidation (lib/coLoadingAgentQueue): its queue, and
+// what it does with the boxes. On the agent's allow list (lib/agentRole AGENT_ROLE_OPEN); every write is the agent's
+// account only, its company read from the account, never from the request.
+
+type Ids = (string & MaxLen<36>)[] & MaxLen<200>;
+
+/** `agent`: for our own people, whose queue to show. */
+export const coLoadingAgentQueue = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/agent/queue" },
+  async ({ agent }: { agent?: Query<string & MaxLen<36>> }): Promise<AgentQueue> => service.queue(getAuthData()!, agent),
+);
+
+interface CargoFieldsRequest {
+  shipper: string & MaxLen<800>;
+  consignee: string & MaxLen<800>;
+  reference: string & MaxLen<800>;
+  cargoDescription: string & MaxLen<4000>;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  dangerous: boolean;
+  adrUn: string & MaxLen<20>;
+  adrClass: string & MaxLen<20>;
+  /** On routed cargo only, and at least one there. */
+  charges: AgentCharge[] & MaxLen<20>;
+}
+
+export interface AgentCargoAskRequest extends CargoFieldsRequest {
+  /** The service. */
+  id: string;
+  /** nominated | routed */
+  kind: string & MaxLen<20>;
+  /** Made by the form when it opens, the same on a second send: one form books once. */
+  requestId?: string & MaxLen<36>;
+}
+
+export interface AgentCargoChangeRequest extends CargoFieldsRequest {
+  id: string;
+  /** Its updatedAt as the page showed it. */
+  expected: string & MaxLen<40>;
+}
+
+export const coLoadingAgentCargoAsk = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/services/:id/cargo" },
+  async ({ id, kind, requestId, ...input }: AgentCargoAskRequest): Promise<{ id: string }> => service.ask(id, kind, input, requestId, getAuthData()!),
+);
+
+export const coLoadingAgentCargoChange = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/agent/cargo/:id" },
+  async ({ id, expected, ...input }: AgentCargoChangeRequest): Promise<void> => service.changeAsked(id, input, expected, getAuthData()!),
+);
+
+export const coLoadingAgentCargoWithdraw = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/cargo/:id/withdraw" },
+  async ({ id, expected }: { id: string; expected: string & MaxLen<40> }): Promise<void> => service.withdrawAsked(id, expected, getAuthData()!),
+);
+
+/** `day`: when the cargo came to the agent's warehouse, YYYY-MM-DD; null takes it back. */
+export const coLoadingAgentReceived = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/queue/received" },
+  async ({ shipmentIds, day }: { shipmentIds: Ids; day: (string & MaxLen<10>) | null }): Promise<void> => service.received(shipmentIds, day, getAuthData()!),
+);
+
+export const coLoadingAgentPut = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/put" },
+  async ({ id, shipmentIds }: { id: string; shipmentIds: Ids }): Promise<void> => service.put(id, shipmentIds, getAuthData()!),
+);
+
+export const coLoadingAgentTakeOut = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/take-out" },
+  async ({ id, shipmentIds }: { id: string; shipmentIds: Ids }): Promise<void> => service.takeOut(id, shipmentIds, getAuthData()!),
+);
+
+export interface AgentMoveRequest {
+  id: string;
+  shipmentIds: Ids;
+  toSailingId: string & MaxLen<36>;
+  /** At most 300 characters, counted by the service: this counts bytes. */
+  reason: string & MaxLen<1200>;
+}
+
+export const coLoadingAgentMove = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/move" },
+  async ({ id, shipmentIds, toSailingId, reason }: AgentMoveRequest): Promise<void> => service.move(id, shipmentIds, toSailingId, reason, getAuthData()!),
+);
+
+/** `state`: loaded | short_shipped, or booked to take the mark back. */
+export const coLoadingAgentMark = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/mark" },
+  async ({ id, shipmentIds, state }: { id: string; shipmentIds: Ids; state: string & MaxLen<20> }): Promise<void> => service.mark(id, shipmentIds, state, getAuthData()!),
+);
+
+export const coLoadingAgentClose = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/sailings/:id/close" },
+  async ({ id }: { id: string }): Promise<void> => service.close(id, getAuthData()!),
+);
+
+export interface AgentBoxProposeRequest {
+  /** The service. */
+  id: string;
+  vessel: string & MaxLen<400>;
+  voyage?: string & MaxLen<160>;
+  pol: string & MaxLen<200>;
+  pod: string & MaxLen<200>;
+  hub: string & MaxLen<200>;
+  containerType: string & MaxLen<20>;
+  containerCount?: number;
+  cutoffDate?: string | null;
+  departureDate?: string | null;
+  note?: string & MaxLen<2000>;
+}
+
+export const coLoadingAgentBoxPropose = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/services/:id/boxes" },
+  async ({ id, note, ...input }: AgentBoxProposeRequest): Promise<{ id: string }> => service.propose(id, input, note ?? "", getAuthData()!),
+);
+
+export const coLoadingAgentBoxWithdraw = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/agent/boxes/:id/withdraw" },
+  async ({ id }: { id: string }): Promise<void> => service.withdrawProposal(id, getAuthData()!),
+);

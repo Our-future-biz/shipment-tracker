@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { Button } from "antd";
+import { Button, Checkbox } from "antd";
 import { PlusOutlined, WarningOutlined } from "@ant-design/icons";
 import { BackLink } from "@/components/BackLink";
 import { ConfirmModal } from "@/components/ConfirmModal";
@@ -20,6 +20,7 @@ import { useMessages } from "@/lib/toast";
 import { CARD, EMPTY_STATE, HINT, LABEL_TEXT, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
 import { acceptedNote, BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
 import { agentMissingWords } from "../../_lib/agentPortal";
+import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
 import { arrivalWords, sailingTitle } from "../../_lib/sailings";
@@ -27,6 +28,7 @@ import { Meter, NoMeter } from "../../_components/BoxMeters";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { SailingStagePill } from "../../_components/SailingStageControl";
 import { AgentBookingModal } from "./AgentBookingModal";
+import { AgentBoxWork } from "./AgentBoxWork";
 import { AgentFrame } from "./AgentFrame";
 
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -176,7 +178,8 @@ function Answers({ answered }: { answered: AgentAnsweredBooking[] }) {
   );
 }
 
-function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
+/** `bar`: what the agent does with its ticked shipments in a box it fills itself. */
+function BoxShipments({ box, isAgent, bar }: { box: AgentBox; isAgent: boolean; bar?: { ticked: readonly string[]; set: (ids: string[]) => void; buttons: ReactNode } }) {
   const { own, others, totals } = box;
   // The bookings stand in their own table above; here they are one line, so that the lines add up to the total.
   const waiting = box.bookings
@@ -190,8 +193,12 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
       <td className={`${cell} text-right tabular-nums`}>{f.freightTons > 0 ? tableFreightTons(f.freightTons) : EMPTY_CELL}</td>
     </>
   );
+  const span = bar ? 5 : 4;
+  const able = bar ? own.filter((s) => !s.cancelled).map((s) => s.id) : [];
+  const all = able.length > 0 && able.every((id) => bar!.ticked.includes(id));
   return (
     <SectionCard title="Shipments in the box" bodyClassName="p-0" extra={totals.shipments > 0 ? <CountChip count={totals.shipments} /> : undefined}>
+      {bar && own.length > 0 && <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2.5">{bar.buttons}</div>}
       {totals.shipments === 0 && own.length === 0 ? (
         <p className={`${EMPTY_STATE} m-0`}>No shipment is in the box yet.</p>
       ) : (
@@ -199,7 +206,12 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
           <table className="w-full border-collapse">
             <thead>
               <tr>
-                <th className={`${TH} !pl-4`}>Shipment</th>
+                {bar && (
+                  <th className={`${TH} w-10 !pl-4`}>
+                    <Checkbox aria-label="Tick all" checked={all} indeterminate={!all && bar.ticked.length > 0} disabled={able.length === 0} onChange={(e) => bar.set(e.target.checked ? able : [])} />
+                  </th>
+                )}
+                <th className={`${TH} ${bar ? "" : "!pl-4"}`}>Shipment</th>
                 <th className={TH}>Shipper</th>
                 <th className={TH}>Consignee</th>
                 <th className={TH}>Customer</th>
@@ -215,7 +227,12 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
               {own.map((s, i) => (
                 // Its cells are grey when it is cancelled or Short-shipped, as on Box utilization.
                 <tr key={s.jobNumber || i} className={isAboard({ counted: !s.cancelled, loadState: s.loadState }) ? "" : "[&>td]:!text-slate-400"}>
-                  <td className={`${TD} !pl-4`}>
+                  {bar && (
+                    <td className={`${TD} !pl-4`}>
+                      <Checkbox aria-label={`Tick ${s.jobNumber}`} checked={bar.ticked.includes(s.id)} disabled={s.cancelled} onChange={(e) => bar.set(e.target.checked ? [...bar.ticked, s.id] : bar.ticked.filter((id) => id !== s.id))} />
+                    </td>
+                  )}
+                  <td className={`${TD} ${bar ? "" : "!pl-4"}`}>
                     <span className={`${REF} font-semibold`}>{s.jobNumber || "(no number yet)"}</span>
                     {s.houseBolNumber && <span className="block text-[11px] text-slate-500">HBL {s.houseBolNumber}</span>}
                   </td>
@@ -242,7 +259,7 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
               ))}
               {waiting.count > 0 && (
                 <tr>
-                  <td className={`${TD} !pl-4`} colSpan={4}>
+                  <td className={`${TD} !pl-4`} colSpan={span}>
                     {isAgent ? "Your bookings waiting" : "The agent's bookings waiting"} · {waiting.count}
                   </td>
                   {figures(waiting, TD)}
@@ -253,7 +270,7 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
               {/* Whose it is, is not said: only what it takes of the box. */}
               {others.map((o, i) => (
                 <tr key={`other-${i}`}>
-                  <td className={`${TD} !pl-4`} colSpan={4}>
+                  <td className={`${TD} !pl-4`} colSpan={span}>
                     Other cargo
                   </td>
                   {figures(o, TD)}
@@ -264,7 +281,7 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
             </tbody>
             <tfoot>
               <tr>
-                <td className={`${TD_TOTAL} !pl-4`} colSpan={4}>
+                <td className={`${TD_TOTAL} !pl-4`} colSpan={span}>
                   Total
                 </td>
                 {figures(totals, TD_TOTAL)}
@@ -282,7 +299,8 @@ function BoxShipments({ box, isAgent }: { box: AgentBox; isAgent: boolean }) {
 
 // A sailing in the agent portal: its facts, how full its box is, and what is in it - the agent's own shipments in
 // full, the rest as figures only - and the agent's bookings on it, made here. No way into a shipment, and no money but
-// what the agent gave with a booking. Our own people read it as the agent; only the agent books.
+// what the agent gave with a booking. On an export service the agent books onto it; on an import service the agent fills
+// the box itself (AgentBoxWork). Our own people read it as the agent; only the agent changes anything.
 export function AgentSailingPage() {
   const { sailingId } = useParams<{ sailingId: string }>();
   const { user } = useAuth();
@@ -314,6 +332,7 @@ export function AgentSailingPage() {
     setLeavingBox(null);
   };
   const openForCargo = data?.sailing.stage === "open";
+  const fills = !!data && agentRunsBoxes(data.sailing);
   const missing = box ? agentMissingWords(box.missing) : "";
   return (
     <AgentFrame back={<BackLink href={agent ? `${AGENT_HOME}?agent=${encodeURIComponent(agent)}` : AGENT_HOME} className="mb-2">Sailings</BackLink>}>
@@ -321,7 +340,7 @@ export function AgentSailingPage() {
         <div className="flex flex-col gap-4">
           {refreshFailed && <RefreshFailed boxed what="sailing" onRetry={refetch} />}
           <SailingFacts sailing={data.sailing} />
-          {isAgent && (
+          {isAgent && !fills && (
             <div className="flex flex-wrap items-center gap-3">
               <Button type="primary" icon={<PlusOutlined />} disabled={!openForCargo} onClick={() => openForm(null)}>
                 Add shipment
@@ -348,10 +367,10 @@ export function AgentSailingPage() {
           <Bookings bookings={box.bookings} open={openForCargo} actions={isAgent ? { change: openForm, withdraw: setLeavingBox } : undefined} />
           {/* A guard for an older API, which sends none. */}
           <Answers answered={data.answered ?? []} />
-          <BoxShipments box={box} isAgent={isAgent} />
+          {isAgent && fills ? <AgentBoxWork sailing={data.sailing} box={box}>{(bar) => <BoxShipments box={box} isAgent bar={bar} />}</AgentBoxWork> : <BoxShipments box={box} isAgent={isAgent} />}
           {isAgent && (
             <>
-              <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} sailing={data.sailing} box={box} booking={formOf} />
+              <AgentBookingModal open={formOpen} onClose={() => setFormOpen(false)} on={{ sailing: data.sailing, box }} booking={formOf} />
               <ConfirmModal
                 open={leavingBox !== null}
                 onClose={() => setLeavingBox(null)}

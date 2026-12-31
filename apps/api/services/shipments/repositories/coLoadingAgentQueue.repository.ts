@@ -1,0 +1,398 @@
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { db, type Tx } from "../db/db";
+import type { BookingFields } from "../lib/coLoadingBooking";
+import { CANCELLED_STATUS } from "../lib/fieldDefaults";
+import type { SailingValues } from "../lib/coLoadingSailing";
+import { coLoadingAgentActTable as acts } from "../schemas/coLoadingAgentAct.schema";
+import { coLoadingAgentCargoTable as cargo, type CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.schema";
+import { coLoadingBoxProposalTable as proposals, type CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
+import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
+import { coLoadingServiceTable as services, type CoLoadingServiceRecord } from "../schemas/coLoadingService.schema";
+import { shipmentTable } from "../schemas/shipment.schema";
+import { boxKindMatch, serviceNameMatch } from "./shipment.repository";
+
+type By = { id: string; name: string };
+type ServiceJudge = (service: CoLoadingServiceRecord | undefined, waiting: number) => void;
+
+/** The most shipments one list holds. */
+export const QUEUE_MAX = 500;
+
+/** Undoes a transaction that found something else than it was started for. */
+export class ConfirmedMeanwhile extends Error {}
+
+const live = (companyId: string) => and(eq(cargo.companyId, companyId), isNull(cargo.deletedAt));
+const stored = (f: BookingFields) => ({ ...f, weightKg: String(f.weightKg), volumeCbm: String(f.volumeCbm) });
+/** Never the same moment twice: the next save is told apart from this one. */
+const after = (was: Date) => new Date(Math.max(Date.now(), was.getTime() + 1));
+
+const heldService = async (tx: Tx, id: string, companyId: string): Promise<CoLoadingServiceRecord | undefined> => {
+  const [row] = await tx
+    .select()
+    .from(services)
+    .where(and(eq(services.id, id), eq(services.companyId, companyId), isNull(services.deletedAt)))
+    .for("share");
+  return row;
+};
+
+// The queue of a handling agent who runs the consolidation (schemas/coLoadingAgentCargo), the boxes it proposes and what
+// it did by itself, always read within one company. A write holds the service: its agent is not changed, nor the
+// service closed, between the judging and the write.
+class CoLoadingAgentQueueRepository {
+  /**
+   * The agent's shipments on these services - what waits for a box or was left behind first, what has sailed last, the newest
+   * first among each, so that a list cut short leaves out what needs nothing any more: those confirmed to it and still naming it, and those naming
+   * it that our people put in a box themselves. One waiting for a box is left out once it is cancelled or has departed; one
+   * in a box once that is devanned - but not one Short-shipped: it was left behind, and is still to be moved to another box.
+   */
+  async shipmentsOf(serviceIds: string[], agentCustomerId: string, companyId: string) {
+    if (serviceIds.length === 0) return { rows: [], more: false };
+    const stillHere = and(isNull(shipmentTable.actualDeparture), sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`);
+    const rows = await db
+      .select({
+        id: shipmentTable.id,
+        jobNumber: shipmentTable.jobNumber,
+        houseBolNumber: shipmentTable.houseBolNumber,
+        shipper: shipmentTable.shipper,
+        consignee: shipmentTable.consignee,
+        cargoDescription: shipmentTable.cargoDescription,
+        cancelled: sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED_STATUS}, FALSE)`,
+        serviceId: sql<string>`COALESCE(${sailings.serviceId}, ${cargo.serviceId})`,
+        receivedOn: cargo.receivedOn,
+        confirmedAt: cargo.decidedAt,
+        sailingId: sailings.id,
+        vessel: sailings.vessel,
+        voyage: sailings.voyage,
+        stage: sailings.stage,
+        departureDate: sailings.departureDate,
+        loadState: links.loadState,
+      })
+      .from(shipmentTable)
+      .leftJoin(cargo, and(eq(cargo.shipmentId, shipmentTable.id), live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId)))
+      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
+      .leftJoin(sailings, and(eq(sailings.id, links.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .where(
+        and(
+          eq(shipmentTable.companyId, companyId),
+          eq(shipmentTable.agentId, agentCustomerId),
+          isNull(shipmentTable.deletedAt),
+          or(
+            and(isNotNull(sailings.id), inArray(sailings.serviceId, serviceIds), or(ne(sailings.stage, "devanned"), and(eq(links.loadState, "short_shipped"), stillHere))),
+            and(isNull(sailings.id), isNotNull(cargo.id), inArray(cargo.serviceId, serviceIds), stillHere),
+          ),
+        ),
+      )
+      .orderBy(sql`CASE WHEN ${sailings.id} IS NULL OR ${links.loadState} = 'short_shipped' THEN 0 WHEN ${sailings.stage} IN ('open', 'closed') THEN 1 ELSE 2 END`, desc(shipmentTable.createdAt), desc(shipmentTable.id))
+      .limit(QUEUE_MAX + 1);
+    return { rows: rows.slice(0, QUEUE_MAX), more: rows.length > QUEUE_MAX };
+  }
+
+  /** What the agent asked to book and we have not confirmed: what waits, the oldest first, then what was refused since `refusedSince`. */
+  async askedOf(serviceIds: string[], agentCustomerId: string, companyId: string, refusedSince: Date): Promise<CoLoadingAgentCargoRecord[]> {
+    if (serviceIds.length === 0) return [];
+    return db
+      .select()
+      .from(cargo)
+      .where(and(live(companyId), inArray(cargo.serviceId, serviceIds), eq(cargo.agentCustomerId, agentCustomerId), or(eq(cargo.status, "asked"), and(eq(cargo.status, "refused"), gte(cargo.decidedAt, refusedSince)))))
+      .orderBy(asc(cargo.status), asc(cargo.createdAt))
+      .limit(QUEUE_MAX);
+  }
+
+  async proposalsOf(serviceIds: string[], agentCustomerId: string, companyId: string, refusedSince: Date): Promise<CoLoadingBoxProposalRecord[]> {
+    if (serviceIds.length === 0) return [];
+    return db
+      .select()
+      .from(proposals)
+      .where(and(eq(proposals.companyId, companyId), isNull(proposals.deletedAt), inArray(proposals.serviceId, serviceIds), eq(proposals.agentCustomerId, agentCustomerId), or(eq(proposals.status, "waiting"), and(eq(proposals.status, "refused"), gte(proposals.decidedAt, refusedSince)))))
+      .orderBy(desc(proposals.status), asc(proposals.createdAt))
+      .limit(100);
+  }
+
+  /** The service's shipments that name the agent, are in no box and are not confirmed to it yet, the newest first; only `ids` when given. */
+  async toConfirm(service: { id: string; serviceName: string; mode: string; direction: string }, agentCustomerId: string, companyId: string, ids?: string[]) {
+    const rows = await db
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, customer: shipmentTable.customer, shipper: shipmentTable.shipper, consignee: shipmentTable.consignee, status: shipmentTable.status })
+      .from(shipmentTable)
+      .where(
+        and(
+          eq(shipmentTable.companyId, companyId),
+          eq(shipmentTable.agentId, agentCustomerId),
+          isNull(shipmentTable.deletedAt),
+          isNull(shipmentTable.actualDeparture),
+          sql`${shipmentTable.status} IS DISTINCT FROM ${CANCELLED_STATUS}`,
+          serviceNameMatch(service.serviceName),
+          boxKindMatch(service.mode, service.direction),
+          ids ? inArray(shipmentTable.id, ids) : undefined,
+          sql`NOT EXISTS (SELECT 1 FROM ${links} WHERE ${links.shipmentId} = ${shipmentTable.id} AND ${links.companyId} = ${companyId} AND ${links.deletedAt} IS NULL)`,
+          sql`NOT EXISTS (SELECT 1 FROM ${cargo} WHERE ${cargo.shipmentId} = ${shipmentTable.id} AND ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'confirmed' AND ${cargo.agentCustomerId} = ${agentCustomerId} AND ${cargo.serviceId} = ${service.id} AND ${cargo.deletedAt} IS NULL)`,
+        ),
+      )
+      .orderBy(desc(shipmentTable.createdAt), desc(shipmentTable.id))
+      .limit(QUEUE_MAX + 1);
+    return { rows: rows.slice(0, QUEUE_MAX), more: rows.length > QUEUE_MAX };
+  }
+
+  /** Confirms our shipments to the agent, all or none. */
+  async confirm(serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: By, judge: ServiceJudge): Promise<void> {
+    await db.transaction(async (tx) => {
+      judge(await heldService(tx, serviceId, companyId), 0);
+      const rows = await this.insertConfirmed(tx, serviceId, agentCustomerId, shipmentIds, companyId, by);
+      if (rows !== shipmentIds.length) throw new ConfirmedMeanwhile();
+    });
+  }
+
+  /**
+   * One confirmed before to another agent, or on another service - changed on the shipment since - leaves that queue. The day
+   * the cargo came in stays while it is this agent who had it last: it is in the same warehouse.
+   */
+  private async insertConfirmed(tx: Tx, serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string, by: { id: string | null; name: string }): Promise<number> {
+    const now = new Date();
+    await tx
+      .update(cargo)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(and(live(companyId), eq(cargo.status, "confirmed"), inArray(cargo.shipmentId, shipmentIds), sql`(${cargo.agentCustomerId} <> ${agentCustomerId} OR ${cargo.serviceId} <> ${serviceId})`));
+    const before = await tx
+      .select({ shipmentId: cargo.shipmentId, agentCustomerId: cargo.agentCustomerId, receivedOn: cargo.receivedOn, receivedByName: cargo.receivedByName })
+      .from(cargo)
+      .where(and(eq(cargo.companyId, companyId), eq(cargo.status, "confirmed"), inArray(cargo.shipmentId, shipmentIds)))
+      .orderBy(desc(cargo.updatedAt), desc(cargo.createdAt));
+    const received = (shipmentId: string) => {
+      const last = before.find((r) => r.shipmentId === shipmentId);
+      return last?.agentCustomerId === agentCustomerId ? { receivedOn: last.receivedOn, receivedByName: last.receivedByName } : {};
+    };
+    const rows = await tx
+      .insert(cargo)
+      .values(shipmentIds.map((shipmentId) => ({ companyId, serviceId, agentCustomerId, shipmentId, status: "confirmed", decidedById: by.id, decidedByName: by.name, decidedAt: now, ...received(shipmentId) })))
+      .onConflictDoNothing()
+      .returning({ id: cargo.id });
+    return rows.length;
+  }
+
+  /** Those our people put in a box themselves have no row: taken out of it by the agent, they go to its queue. Whoever is confirmed already stays. */
+  async ensureConfirmed(serviceId: string, agentCustomerId: string, shipmentIds: string[], companyId: string): Promise<void> {
+    await db.transaction((tx) => this.insertConfirmed(tx, serviceId, agentCustomerId, shipmentIds, companyId, { id: null, name: "" }));
+  }
+
+  /** Takes confirmed shipments back, all or none. "in_box": one is in a box by now. The rows are held, and the agent's putting in holds them too (holdConfirmed). */
+  async takeBack(serviceId: string, shipmentIds: string[], companyId: string): Promise<"done" | "gone" | "in_box"> {
+    return db.transaction(async (tx) => {
+      const rows = await tx
+        .select({ id: cargo.id })
+        .from(cargo)
+        .where(and(live(companyId), eq(cargo.serviceId, serviceId), eq(cargo.status, "confirmed"), inArray(cargo.shipmentId, shipmentIds)))
+        .orderBy(asc(cargo.id))
+        .for("update");
+      if (rows.length !== shipmentIds.length) return "gone";
+      const [on] = await tx.select({ n: count() }).from(links).where(and(eq(links.companyId, companyId), inArray(links.shipmentId, shipmentIds), isNull(links.deletedAt)));
+      if ((on?.n ?? 0) > 0) return "in_box";
+      const now = new Date();
+      await tx.update(cargo).set({ deletedAt: now, updatedAt: now }).where(and(eq(cargo.companyId, companyId), inArray(cargo.id, rows.map((r) => r.id))));
+      return "done";
+    });
+  }
+
+  /** How many of these are confirmed to the agent and still name it, held until the transaction ends. */
+  async holdConfirmed(tx: Tx, agentCustomerId: string, shipmentIds: string[], companyId: string): Promise<number> {
+    const rows = await tx
+      .select({ id: cargo.id })
+      .from(cargo)
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, cargo.shipmentId), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCustomerId), isNull(shipmentTable.deletedAt)))
+      .where(and(live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId), inArray(cargo.shipmentId, shipmentIds)))
+      .orderBy(asc(cargo.id))
+      .for("share", { of: cargo });
+    return rows.length;
+  }
+
+  /** The service, held; and the agent's changes of one box take turns, so that two at once do not fill it past its real size. Answers which shipments are in the box now: a Short-shipped one is not. */
+  async holdBox(tx: Tx, sailing: { id: string; serviceId: string }, companyId: string): Promise<{ service: CoLoadingServiceRecord | undefined; inBox: string[] }> {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-box:${companyId}:${sailing.id}`}))`);
+    const service = await heldService(tx, sailing.serviceId, companyId);
+    const on = await tx
+      .select({ id: links.shipmentId })
+      .from(links)
+      .innerJoin(shipmentTable, and(eq(shipmentTable.id, links.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailing.id), ne(links.loadState, "short_shipped"), isNull(links.deletedAt)));
+    return { service, inBox: on.map((l) => l.id) };
+  }
+
+  /** The agent's own shipments among these on the sailing, as they stand in its box. */
+  async ownInBox(sailingId: string, agentCustomerId: string, shipmentIds: string[], companyId: string) {
+    if (shipmentIds.length === 0) return [];
+    return db
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, masterJobId: shipmentTable.masterJobId, loadState: links.loadState })
+      .from(links)
+      .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))
+      .where(and(eq(links.companyId, companyId), eq(links.sailingId, sailingId), isNull(links.deletedAt), inArray(links.shipmentId, shipmentIds), eq(shipmentTable.companyId, companyId), eq(shipmentTable.agentId, agentCustomerId), isNull(shipmentTable.deletedAt)));
+  }
+
+  /** Says on which day the cargo came to the agent's warehouse, or that it has not (null), all or none. */
+  async setReceived(agentCustomerId: string, shipmentIds: string[], day: string | null, companyId: string, byName: string): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      if ((await this.holdConfirmed(tx, agentCustomerId, shipmentIds, companyId)) !== shipmentIds.length) return false;
+      await tx
+        .update(cargo)
+        .set({ receivedOn: day, receivedByName: day ? byName : "", updatedAt: new Date() })
+        .where(and(live(companyId), eq(cargo.status, "confirmed"), eq(cargo.agentCustomerId, agentCustomerId), inArray(cargo.shipmentId, shipmentIds)));
+      return true;
+    });
+  }
+
+  // ─── Cargo the agent asks to book ───
+
+  async byRequest(requestId: string, agentCustomerId: string, companyId: string, on: Pick<Tx, "select"> = db): Promise<CoLoadingAgentCargoRecord | null> {
+    const [row] = await on.select().from(cargo).where(and(live(companyId), eq(cargo.agentCustomerId, agentCustomerId), eq(cargo.requestId, requestId))).limit(1);
+    return row ?? null;
+  }
+
+  /** Asks to book cargo; a second send of one form (`requestId`) gets the first one's row, as `earlier`. `judge` throws to refuse. */
+  async ask(values: { serviceId: string; agentCustomerId: string; kind: string; fields: BookingFields; requestId: string | null }, companyId: string, by: By, judge: ServiceJudge): Promise<CoLoadingAgentCargoRecord | { earlier: CoLoadingAgentCargoRecord }> {
+    const { serviceId, agentCustomerId, kind, fields, requestId } = values;
+    return db.transaction(async (tx) => {
+      const service = await heldService(tx, serviceId, companyId);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-ask:${companyId}:${agentCustomerId}`}))`);
+      const earlier = requestId ? await this.byRequest(requestId, agentCustomerId, companyId, tx) : null;
+      if (earlier) return { earlier };
+      const [waiting] = await tx.select({ n: count() }).from(cargo).where(and(live(companyId), eq(cargo.serviceId, serviceId), eq(cargo.agentCustomerId, agentCustomerId), eq(cargo.status, "asked")));
+      judge(service, waiting?.n ?? 0);
+      const [row] = await tx
+        .insert(cargo)
+        .values({ companyId, serviceId, agentCustomerId, status: "asked", kind, requestId, ...stored(fields), askedById: by.id, askedByName: by.name })
+        .returning();
+      return row!;
+    });
+  }
+
+  async cargoOf(id: string, companyId: string): Promise<CoLoadingAgentCargoRecord | null> {
+    const [row] = await db.select().from(cargo).where(and(live(companyId), eq(cargo.id, id))).limit(1);
+    return row ?? null;
+  }
+
+  /** What the agent gave with cargo that became a shipment, taken back from its queue since or not: the shipment is owed its charges all the same. */
+  async chargesOf(id: string, companyId: string): Promise<Pick<CoLoadingAgentCargoRecord, "id" | "shipmentId" | "charges"> | null> {
+    const [row] = await db.select({ id: cargo.id, shipmentId: cargo.shipmentId, charges: cargo.charges }).from(cargo).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id))).limit(1);
+    return row ?? null;
+  }
+
+  /** The row while it waits for us and is as the page showed it (`expected`, its updatedAt), held until the transaction ends. */
+  async holdAsked(tx: Tx, id: string, companyId: string, expected: string): Promise<CoLoadingAgentCargoRecord | "decided" | "changed"> {
+    const [now] = await tx.select().from(cargo).where(and(live(companyId), eq(cargo.id, id))).for("update");
+    if (!now || now.status !== "asked") return "decided";
+    return now.updatedAt.toISOString() === expected ? now : "changed";
+  }
+
+  /** Changes what waits (`fields`), or withdraws it (null). */
+  async change(id: string, fields: BookingFields | null, companyId: string, expected: string): Promise<"done" | "decided" | "changed"> {
+    return db.transaction(async (tx) => {
+      const now = await this.holdAsked(tx, id, companyId, expected);
+      if (typeof now === "string") return now;
+      await tx.update(cargo).set({ ...(fields ? stored(fields) : { status: "withdrawn" }), updatedAt: after(now.updatedAt) }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
+      return "done";
+    });
+  }
+
+  /** The held row confirmed as this shipment, in the caller's transaction. */
+  async confirmAsked(tx: Tx, now: CoLoadingAgentCargoRecord, shipmentId: string, by: By): Promise<void> {
+    const at = after(now.updatedAt);
+    await tx.update(cargo).set({ status: "confirmed", shipmentId, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, now.companyId), eq(cargo.id, now.id)));
+  }
+
+  async refuseAsked(id: string, companyId: string, expected: string, reason: string, by: By): Promise<"done" | "decided" | "changed"> {
+    return db.transaction(async (tx) => {
+      const now = await this.holdAsked(tx, id, companyId, expected);
+      if (typeof now === "string") return now;
+      const at = after(now.updatedAt);
+      await tx.update(cargo).set({ status: "refused", refusedReason: reason, decidedById: by.id, decidedByName: by.name, decidedAt: at, updatedAt: at }).where(and(eq(cargo.companyId, companyId), eq(cargo.id, id)));
+      return "done";
+    });
+  }
+
+  // ─── The boxes the agent proposes ───
+
+  async propose(values: { serviceId: string; agentCustomerId: string; note: string } & SailingValues, companyId: string, by: By, judge: ServiceJudge): Promise<string> {
+    return db.transaction(async (tx) => {
+      const service = await heldService(tx, values.serviceId, companyId);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-ask:${companyId}:${values.agentCustomerId}`}))`);
+      const [waiting] = await tx
+        .select({ n: count() })
+        .from(proposals)
+        .where(and(eq(proposals.companyId, companyId), isNull(proposals.deletedAt), eq(proposals.serviceId, values.serviceId), eq(proposals.agentCustomerId, values.agentCustomerId), eq(proposals.status, "waiting")));
+      judge(service, waiting?.n ?? 0);
+      const [row] = await tx.insert(proposals).values({ companyId, ...values, proposedById: by.id, proposedByName: by.name }).returning({ id: proposals.id });
+      return row!.id;
+    });
+  }
+
+  async proposal(id: string, companyId: string): Promise<CoLoadingBoxProposalRecord | null> {
+    const [row] = await db.select().from(proposals).where(and(eq(proposals.id, id), eq(proposals.companyId, companyId), isNull(proposals.deletedAt))).limit(1);
+    return row ?? null;
+  }
+
+  /** Settles a proposal that waits, in the caller's transaction when given; false when it no longer waits. */
+  async settleProposal(id: string, companyId: string, set: { status: "approved"; sailingId: string } | { status: "refused"; refusedReason: string } | { status: "withdrawn" }, by: By, on: Pick<Tx, "update"> = db): Promise<boolean> {
+    const now = new Date();
+    const decided = set.status === "withdrawn" ? {} : { decidedById: by.id, decidedByName: by.name, decidedAt: now };
+    const rows = await on
+      .update(proposals)
+      .set({ ...set, ...decided, updatedAt: now })
+      .where(and(eq(proposals.id, id), eq(proposals.companyId, companyId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt)))
+      .returning({ id: proposals.id });
+    return rows.length > 0;
+  }
+
+  // ─── The bell ───
+
+  async addAct(act: { companyId: string; serviceId: string; sailingId: string; text: string; shipmentIds: string[]; byName: string }): Promise<void> {
+    await db.insert(acts).values(act);
+  }
+
+  /** What waits for us, by service: the agents' bookings and proposed boxes. `madeBy`: only of the services this person made; null for all. */
+  async waitingForUs(companyId: string, madeBy: string | null): Promise<{ serviceId: string; service: string; asked: number; proposals: number; since: Date }[]> {
+    const asked = sql`SELECT service_id, 1 AS asked, 0 AS proposed, created_at FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL`;
+    const proposed = sql`SELECT service_id, 0 AS asked, 1 AS proposed, created_at FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL`;
+    const { rows } = await db.execute<{ service_id: string; name: string; asked: number; proposed: number; since: Date | string }>(sql`
+      SELECT w.service_id, s.name, sum(w.asked)::int AS asked, sum(w.proposed)::int AS proposed, min(w.created_at) AS since
+      FROM (${asked} UNION ALL ${proposed}) w
+      JOIN co_loading_service s ON s.id = w.service_id AND s.company_id = ${companyId} AND s.deleted_at IS NULL
+      ${madeBy ? sql`WHERE s.created_by_id = ${madeBy}` : sql``}
+      GROUP BY w.service_id, s.name ORDER BY min(w.created_at) LIMIT 50`);
+    return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, proposals: r.proposed, since: new Date(r.since) }));
+  }
+
+  /** What agents did since `since` that this person has not taken off the bell. `all` false: only in boxes or services they made, or with a shipment they confirmed. */
+  async actsFor(companyId: string, userId: string, all: boolean, since: Date) {
+    const theirs = sql`(${sailings.createdById} = ${userId} OR ${services.createdById} = ${userId} OR EXISTS (SELECT 1 FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.decidedById} = ${userId} AND ${cargo.deletedAt} IS NULL AND ${acts.shipmentIds} ? ${cargo.shipmentId}::text))`;
+    return db
+      .select({ id: acts.id, serviceId: acts.serviceId, sailingId: acts.sailingId, service: services.name, vessel: sailings.vessel, voyage: sailings.voyage, text: acts.text, byName: acts.byName, at: acts.at })
+      .from(acts)
+      .innerJoin(sailings, and(eq(sailings.id, acts.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
+      .innerJoin(services, and(eq(services.id, acts.serviceId), eq(services.companyId, companyId), isNull(services.deletedAt)))
+      .where(and(eq(acts.companyId, companyId), gte(acts.at, since), sql`NOT (${acts.seenBy} ? ${userId})`, all ? undefined : theirs))
+      .orderBy(desc(acts.at))
+      .limit(50);
+  }
+
+  async actsSeen(ids: string[], companyId: string, userId: string): Promise<void> {
+    if (ids.length === 0) return;
+    await db
+      .update(acts)
+      .set({ seenBy: sql`${acts.seenBy} || to_jsonb(${userId}::text)` })
+      .where(and(eq(acts.companyId, companyId), inArray(acts.id, ids), sql`NOT (${acts.seenBy} ? ${userId})`));
+  }
+}
+
+/** What waits for us on a service, counted in its held transaction: a service with any is not closed, nor given to another agent. */
+export async function queueWaiting(tx: Tx, serviceId: string, companyId: string, agentCustomerId?: string): Promise<number> {
+  const [[asked], [proposed]] = [
+    await tx.select({ n: count() }).from(cargo).where(and(live(companyId), eq(cargo.serviceId, serviceId), eq(cargo.status, "asked"), agentCustomerId ? eq(cargo.agentCustomerId, agentCustomerId) : undefined)),
+    await tx.select({ n: count() }).from(proposals).where(and(eq(proposals.companyId, companyId), eq(proposals.serviceId, serviceId), eq(proposals.status, "waiting"), isNull(proposals.deletedAt), agentCustomerId ? eq(proposals.agentCustomerId, agentCustomerId) : undefined)),
+  ];
+  return (asked?.n ?? 0) + (proposed?.n ?? 0);
+}
+
+/** How many of this agent's bookings wait for us off any sailing. */
+export async function askedByAgent(agentCustomerId: string, companyId: string): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(cargo).where(and(live(companyId), eq(cargo.agentCustomerId, agentCustomerId), eq(cargo.status, "asked")));
+  return row?.n ?? 0;
+}
+
+export const coLoadingAgentQueueRepository = new CoLoadingAgentQueueRepository();

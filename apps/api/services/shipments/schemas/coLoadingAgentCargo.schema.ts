@@ -1,0 +1,60 @@
+import { sql } from "drizzle-orm";
+import { boolean, check, date, index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
+import type { AgentCharge } from "../interfaces/interfaces";
+
+// The queue of a handling agent who runs the consolidation of an import service (owner's request, 31 Dec 2026): cargo
+// we confirmed to it, which it puts in the boxes itself. A row starts as one of our shipments that we confirm
+// ("confirmed" at once), or as cargo the agent asks to book ("asked"), which becomes a shipment when we confirm it.
+// Where a confirmed shipment stands (in which box, loaded, sailed) is not kept here: its link to the sailing says it.
+export const coLoadingAgentCargoTable = pgTable(
+  "co_loading_agent_cargo",
+  {
+    ...defaultTableColumns,
+    ...tenantColumns,
+    serviceId: uuid("service_id").notNull(),
+    // The agent's company in the Customer Database when it was confirmed or asked.
+    agentCustomerId: uuid("agent_customer_id").notNull(),
+    status: text("status").notNull(),
+    // The shipment; null only for cargo asked for that has none yet, or never got one.
+    shipmentId: uuid("shipment_id"),
+    // What the agent typed about cargo it asks to book (lib/coLoadingBooking checkBooking); the starting values on a shipment of ours.
+    kind: text("kind").notNull().default("nominated"),
+    shipper: text("shipper").notNull().default(""),
+    consignee: text("consignee").notNull().default(""),
+    reference: text("reference").notNull().default(""),
+    cargoDescription: text("cargo_description").notNull().default(""),
+    colli: integer("colli").notNull().default(0),
+    weightKg: numeric("weight_kg", { precision: 12, scale: 1 }).notNull().default("0"),
+    volumeCbm: numeric("volume_cbm", { precision: 12, scale: 3 }).notNull().default("0"),
+    dangerous: boolean("dangerous").notNull().default(false),
+    adrUn: text("adr_un").notNull().default(""),
+    adrClass: text("adr_class").notNull().default(""),
+    charges: jsonb("charges").$type<AgentCharge[]>().notNull().default([]),
+    // Made by the form when it opens: a send whose answer was lost is not booked twice.
+    requestId: uuid("request_id"),
+    askedById: uuid("asked_by_id"),
+    askedByName: text("asked_by_name").notNull().default(""),
+    // Who of our people confirmed or refused it, and when; the reason of a refusal, which the agent reads.
+    decidedById: uuid("decided_by_id"),
+    decidedByName: text("decided_by_name").notNull().default(""),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    refusedReason: text("refused_reason").notNull().default(""),
+    // The day the cargo came to the agent's warehouse, said by the agent; null while it has not.
+    receivedOn: date("received_on", { mode: "string" }),
+    receivedByName: text("received_by_name").notNull().default(""),
+  },
+  (table) => [
+    ...defaultTableIndexes("co_loading_agent_cargo", table),
+    tenantIndex("co_loading_agent_cargo", table),
+    index("co_loading_agent_cargo_service_idx").on(table.companyId, table.serviceId, table.status),
+    // A shipment is confirmed to one agent at a time; taking it back marks the row deleted.
+    uniqueIndex("co_loading_agent_cargo_one_shipment").on(table.companyId, table.shipmentId).where(sql`status = 'confirmed' AND deleted_at IS NULL`),
+    uniqueIndex("co_loading_agent_cargo_request").on(table.companyId, table.agentCustomerId, table.requestId).where(sql`deleted_at IS NULL`),
+    check("co_loading_agent_cargo_kind_check", sql`${table.kind} IN ('nominated', 'routed')`),
+    check("co_loading_agent_cargo_status_check", sql`${table.status} IN ('asked', 'confirmed', 'refused', 'withdrawn')`),
+    check("co_loading_agent_cargo_shipment_check", sql`${table.status} <> 'confirmed' OR ${table.shipmentId} IS NOT NULL`),
+  ],
+);
+
+export type CoLoadingAgentCargoRecord = typeof coLoadingAgentCargoTable.$inferSelect;

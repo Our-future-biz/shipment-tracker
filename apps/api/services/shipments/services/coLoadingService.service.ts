@@ -290,7 +290,8 @@ class CoLoadingServiceService {
   /**
    * A manager edits a service after it was made: by the rules a new one is made by (checkServiceInput),
    * its name still the company's only one of that name and, while it is open, its lane no other open
-   * service's. Its Service Name, direction and mode stay once it has sailings (serviceEditProblem).
+   * service's. Its Service Name, direction and mode stay once it has sailings (serviceEditProblem), and its direction while
+   * its handling agent waits for an answer.
    * `expected`: the service as the form showed it.
    */
   async update(id: string, input: CoLoadingServiceInput, companyId: string, expected?: CoLoadingServiceInput, userId?: string): Promise<CoLoadingServiceItem> {
@@ -314,7 +315,7 @@ class CoLoadingServiceService {
     const by = await whoIs(userId);
     let saved: CoLoadingServiceRecord | null;
     try {
-      saved = await unlessChanged("This service was", repo.update(id, companyId, checked.values, { withoutSailings: runChanges, expected, by }));
+      saved = await unlessChanged("This service was", repo.update(id, companyId, checked.values, { withoutSailings: runChanges, expected, by, judge: requireNoneWaiting }));
     } catch (err) {
       // Another service took the name or the lane at the same moment.
       if (!isUniqueViolation(err)) throw err;

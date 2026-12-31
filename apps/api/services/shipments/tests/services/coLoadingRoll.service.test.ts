@@ -21,6 +21,7 @@ vi.mock("../../repositories/container.repository", () => ({ containerRepository:
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentId: async () => [] } }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentId: async () => [] } }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, userEmailOf: chat.email }));
+vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "svc", companyID, role: "user" }) }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: sailings }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: serviceOf }));
 vi.mock("../../services/masterJob.service", () => ({ masterJobService: masterJobs }));
@@ -104,9 +105,16 @@ beforeEach(() => {
 });
 
 describe("a roll with everything asked", () => {
+  it("tells the shipments' people when a handling agent moves them, whose account may not read our users: read as the company's own", async () => {
+    const outcome = await service.move(FROM, [B], TO, "Box full", { copyFacts: false, leaveMasterJob: false }, { ...USER, userID: "u-agent", role: "agent" });
+    expect(chat.users).toHaveBeenCalledWith({ userID: "svc", companyID: COMPANY, role: "user" });
+    expect(chat.post).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ shipmentId: B, authorId: "u-agent", mentionedUserIds: ["u-pic", "u-sales"] }));
+    expect(outcome.notes).toEqual([]);
+  });
+
   it("moves by the sailing's own rules first, then takes the shipment off the old Master Job and tells its people what really changed (S1-03)", async () => {
     const outcome = await service.move(FROM, [A, B], TO, " Box full ", both, USER);
-    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, " Box full ", USER);
+    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, " Box full ", USER, undefined);
     // Only the one that sat on the old sailing's Master Job leaves it, as the one who rolled it (its split is asked about there).
     expect(masterJobs.unlinkShipment.mock.calls).toEqual([[MCZ, COMPANY, A, "u-user"]]);
     expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
@@ -185,7 +193,7 @@ describe("a roll with everything asked", () => {
 
   it("knows a shipment sent with its id in capitals: off the Master Job, the new dates, its chat - as in small letters", async () => {
     const outcome = await service.move(FROM, [A.toUpperCase(), B.toUpperCase()], TO, "Box full", both, USER);
-    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER);
+    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER, undefined);
     expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
     expect(chat.post).toHaveBeenCalledTimes(2);
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
@@ -223,7 +231,7 @@ describe("a roll by someone who may not change a house (S1-04, S1-Q1 (a))", () =
       if (id === A) throw APIError.permissionDenied("Only the user in this shipment's Handled By or Holiday Cover, or a manager, can change its details");
     });
     const outcome = await service.move(FROM, [A, B], TO, "Box full", { copyFacts: true, leaveMasterJob: false }, USER);
-    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER);
+    expect(sailings.moveShipments).toHaveBeenCalledWith(FROM, [A, B], TO, "Box full", USER, undefined);
     expect(outcome.moved).toBe(2);
     expect(outcome.copied).toBe(1);
     expect(outcome.notes).toEqual(["CZLCL00000001: the new sailing's vessel and dates were not written - Only the user in this shipment's Handled By or Holiday Cover, or a manager, can change its details"]);
@@ -400,7 +408,7 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
   it("takes a house marked Short-shipped off the Master Job, and never one marked Loaded", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     expect(await service.mark(FROM, [A], "short_shipped", true, USER)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER, undefined);
     expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
     vi.clearAllMocks();
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
@@ -466,7 +474,7 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
     repo.leftBehindAmong.mockResolvedValueOnce([a, b]).mockResolvedValue([b]);
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     await service.mark(FROM, [A, B], "loaded", false, USER);
-    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "back_in_box", "u-user"]]);
+    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "back_in_box", "u-user", USER.role]]);
   });
 });
 
@@ -477,8 +485,19 @@ describe("a shipment marked Short-shipped and kept on the Master Job carries non
     repo.leftBehindAmong.mockResolvedValueOnce([b]).mockResolvedValue([a, b]);
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     await service.mark(FROM, [A, B], "short_shipped", false, USER);
-    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-user"]]);
+    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-user", USER.role]]);
     expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
+  });
+
+  // Its account reads neither our costs nor our users: the Master Job is told whose act it was, and reads them as the company.
+  it("asks the same when a handling agent marks it, with the check of the agent's box run in the mark's own transaction", async () => {
+    repo.leftBehindAmong.mockResolvedValueOnce([]).mockResolvedValue([a]);
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    const within = async () => undefined;
+    const byAgent = { ...USER, userID: "u-agent", role: "agent" };
+    await service.mark(FROM, [A], "short_shipped", false, byAgent, within);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", byAgent, within);
+    expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-agent", "agent"]]);
   });
 
   it("does so for one linked as Short-shipped, and asks nothing for one taken off the Master Job", async () => {
@@ -566,7 +585,7 @@ describe("a shipment linked or marked Loaded after its sailing left (S1-07)", ()
 
   it("takes the day it left as its ATD when it carries none, through its own rules", async () => {
     expect(await service.link(FROM, [A, B], USER, "Forgot to link", "loaded")).toEqual({ linked: 2, notes: [] });
-    expect(sailings.linkShipments).toHaveBeenCalledWith(FROM, [A, B], USER, "Forgot to link", "loaded");
+    expect(sailings.linkShipments).toHaveBeenCalledWith(FROM, [A, B], USER, "Forgot to link", "loaded", undefined);
     expect(shipments.update.mock.calls).toEqual([[B, COMPANY, { actualDeparture: "2026-11-20" }, "u-user", "user"]]);
   });
 
@@ -725,7 +744,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
   it("marks Loaded as before where the warehouse knows nothing of them", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER, undefined);
   });
 
   it("sets Departed once the house kept behind is marked Short-shipped, and when nothing is marked by the step", async () => {

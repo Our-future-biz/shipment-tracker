@@ -1,0 +1,539 @@
+import { isDeepStrictEqual } from "node:util";
+import { APIError, ErrCode } from "encore.dev/api";
+import log from "encore.dev/log";
+import { businessDay } from "../../../lib/businessDate";
+import { userEmailOf } from "../../../lib/companyUsers";
+import { isUuid } from "../../../lib/uuid";
+import type { AgentAskedCargo, AgentBookingInput, AgentBoxProposal, AgentQueue, AgentQueueShipment, AgentWork, BoxUtilization, ServiceAgentQueue } from "../interfaces/interfaces";
+import { adrOf, boxFigures } from "../lib/boxUtilization";
+import { ACTS_SHOWN_DAYS, actWords, agentRunsBoxes, ASKED_MAX, boxTakesNoCargo, isAgentMark, markRefusal, overRealBox, PROPOSAL_NOTE_MAX, PROPOSALS_MAX, queueStatus, receivedDayProblem, REFUSED_SHOWN_DAYS, refuseReasonProblem, takeOutRefusal } from "../lib/coLoadingAgentQueue";
+import { bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
+import { checkSailingInput, LINK_AT_ONCE_MAX, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
+import { canManageServices } from "../lib/coLoadingService";
+import { userNameOf } from "../lib/userName";
+import { coLoadingAgentQueueRepository as queueRepo, ConfirmedMeanwhile } from "../repositories/coLoadingAgentQueue.repository";
+import { coLoadingSailingRepository as sailingRepo, type WithinBox } from "../repositories/coLoadingSailing.repository";
+import type { CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.schema";
+import type { CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
+import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
+import { coLoadingAgentService } from "./coLoadingAgent.service";
+import { coLoadingDepartureService, coLoadingRollService } from "./coLoadingRoll.service";
+import { coLoadingSailingService, fillOf } from "./coLoadingSailing.service";
+import { coLoadingServiceService } from "./coLoadingService.service";
+import { waitingInBoxes } from "./coLoadingWaiting";
+import { shipmentService } from "./shipment.service";
+import { deliverShipmentPushes, oweAgentCharges } from "./shipmentPush.service";
+
+interface Caller {
+  userID: string;
+  companyID: string;
+  role: string;
+}
+
+const nameOf = (s: { vessel: string; voyage: string }) => [s.vessel, s.voyage].filter(Boolean).join(" ");
+const today = () => businessDay(new Date());
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+
+/** The ids a request names, each once, as the database stores them. */
+function idsOf(ids: readonly string[]): string[] {
+  const once = [...new Set(ids.map((id) => id.toLowerCase()))];
+  if (once.length === 0) throw APIError.invalidArgument("Pick the shipments first.");
+  if (once.length > LINK_AT_ONCE_MAX) throw APIError.invalidArgument(`At most ${LINK_AT_ONCE_MAX} shipments at once.`);
+  if (!once.every(isUuid)) throw APIError.notFound("A shipment was not found.");
+  return once;
+}
+
+/** Written out field by field: a field added to the row later reaches the agent only once it is named here. */
+const askedItem = (r: CoLoadingAgentCargoRecord): AgentAskedCargo => ({
+  id: r.id,
+  serviceId: r.serviceId,
+  kind: r.kind as AgentAskedCargo["kind"],
+  status: r.status === "refused" ? "refused" : "asked",
+  shipper: r.shipper,
+  consignee: r.consignee,
+  reference: r.reference,
+  cargoDescription: r.cargoDescription,
+  colli: r.colli,
+  weightKg: Number(r.weightKg),
+  volumeCbm: Number(r.volumeCbm),
+  freightTons: bookingFreightTons(Number(r.weightKg), Number(r.volumeCbm)),
+  dangerous: r.dangerous,
+  adrUn: r.adrUn,
+  adrClass: r.adrClass,
+  charges: r.charges.map((c) => ({ type: c.type, what: c.what, amount: c.amount, currency: c.currency })),
+  reason: r.status === "refused" ? r.refusedReason : "",
+  askedByName: r.askedByName,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+});
+
+const proposalItem = (r: CoLoadingBoxProposalRecord): AgentBoxProposal => ({
+  id: r.id,
+  serviceId: r.serviceId,
+  status: r.status === "refused" ? "refused" : "waiting",
+  vessel: r.vessel,
+  voyage: r.voyage,
+  pol: r.pol,
+  pod: r.pod,
+  hub: r.hub,
+  containerType: r.containerType,
+  containerCount: r.containerCount,
+  cutoffDate: r.cutoffDate,
+  departureDate: r.departureDate,
+  note: r.note,
+  reason: r.status === "refused" ? r.refusedReason : "",
+  proposedByName: r.proposedByName,
+  createdAt: r.createdAt.toISOString(),
+});
+
+// The queue of a handling agent who runs the consolidation of an import service (owner's request, 31 Dec 2026; rules
+// in lib/coLoadingAgentQueue). Our people confirm cargo to the agent; the agent puts it in our sailings' boxes, takes it
+// out, moves and marks it and closes the box, at once, through the same services as our own pages - and proposes new
+// boxes, which we approve. What it does is told in our bell.
+class CoLoadingAgentQueueService {
+  // ─── The agent's side ───
+
+  /** The agent's queue. Our own people read it as an agent (`asked`). */
+  async queue(caller: Caller, asked?: string): Promise<AgentQueue> {
+    const agent = await coLoadingAgentService.agentOf(caller, asked);
+    const services = (await coLoadingAgentService.servicesOf(agent, caller.companyID)).filter(agentRunsBoxes);
+    const { shipments, more, asked: cargo, proposals } = await this.read(services.map((s) => s.id), agent, caller.companyID);
+    return { services: services.map((s) => ({ id: s.id, name: s.name, origin: s.origin, destination: s.destination })), shipments, asked: cargo, proposals, more };
+  }
+
+  private async read(serviceIds: string[], agent: string, companyId: string) {
+    const since = daysAgo(REFUSED_SHOWN_DAYS);
+    const [{ rows, more }, asked, proposals] = await Promise.all([queueRepo.shipmentsOf(serviceIds, agent, companyId), queueRepo.askedOf(serviceIds, agent, companyId, since), queueRepo.proposalsOf(serviceIds, agent, companyId, since)]);
+    const cargo = await sailingRepo.cargoOfShipments(rows.map((r) => r.id), companyId);
+    const shipments = rows.map((r): AgentQueueShipment => {
+      const own = cargo.get(r.id);
+      const figures = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
+      const adr = own ? adrOf(own.cargoDimensions) : [];
+      const sailing = r.sailingId ? { id: r.sailingId, name: nameOf({ vessel: r.vessel ?? "", voyage: r.voyage ?? "" }), stage: r.stage ?? "open", departureDate: r.departureDate } : null;
+      return {
+        id: r.id,
+        serviceId: r.serviceId,
+        jobNumber: r.jobNumber,
+        houseBolNumber: r.houseBolNumber,
+        shipper: r.shipper,
+        consignee: r.consignee,
+        cargoDescription: r.cargoDescription,
+        colli: figures.colli,
+        weightKg: figures.weightKg,
+        volumeCbm: figures.volumeCbm,
+        dangerous: adr.length > 0 || own?.dangerous.trim().toLowerCase() === "yes",
+        adr,
+        status: queueStatus({ cancelled: r.cancelled, sailing: sailing && { stage: sailing.stage, loadState: r.loadState ?? "booked" } }),
+        sailing,
+        receivedOn: r.receivedOn,
+        confirmedAt: r.confirmedAt?.toISOString() ?? null,
+      };
+    });
+    return { shipments, more, asked: asked.map(askedItem), proposals: proposals.map(proposalItem) };
+  }
+
+  /** The import service of this agent, open and named on it; not found otherwise. */
+  private async runBy(serviceId: string, agent: string, companyId: string) {
+    const service = (await coLoadingAgentService.servicesOf(agent, companyId)).find((s) => s.id === serviceId.toLowerCase());
+    if (!service || !agentRunsBoxes(service)) throw APIError.notFound("Service not found");
+    return service;
+  }
+
+  /** The judge of a write that holds the service: still open, still an import one, still this agent's. */
+  private stillRuns(agent: string) {
+    return (service: { closedAt: Date | null; direction: string; handlingAgentId: string | null } | undefined) => {
+      if (!service || service.closedAt || !agentRunsBoxes(service) || service.handlingAgentId !== agent) throw APIError.notFound("Service not found");
+    };
+  }
+
+  /** Asks us to confirm cargo we do not have yet, with no box picked. A second send of one form (`requestId`) books it once. */
+  async ask(serviceId: string, kind: string, input: AgentBookingInput, requestId: string | undefined, caller: Caller): Promise<{ id: string }> {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const service = await this.runBy(serviceId, agent, caller.companyID);
+    if (!isBookingKind(kind)) throw APIError.invalidArgument("A shipment is either Nominated or Routed.");
+    if (requestId !== undefined && !isUuid(requestId)) throw APIError.invalidArgument("Open the form again: its request could not be told apart.");
+    const fields = this.checked(kind, input);
+    const still = this.stillRuns(agent);
+    const row = await queueRepo.ask({ serviceId: service.id, agentCustomerId: agent, kind, fields, requestId: requestId?.toLowerCase() ?? null }, caller.companyID, await this.by(caller), (now, waiting) => {
+      still(now);
+      if (waiting >= ASKED_MAX) throw APIError.failedPrecondition(`You have ${waiting} bookings waiting for us: no more can be added until some are confirmed.`);
+    });
+    if (!("earlier" in row)) return { id: row.id };
+    const sent = row.earlier;
+    const kept = { ...sent, weightKg: Number(sent.weightKg), volumeCbm: Number(sent.volumeCbm) };
+    const same = sent.serviceId === service.id && sent.kind === kind && (sent.status === "asked" || sent.status === "confirmed") && (Object.keys(fields) as (keyof BookingFields)[]).every((k) => isDeepStrictEqual(fields[k], kept[k]));
+    if (!same) throw APIError.failedPrecondition("This booking was sent already, before your last changes: close this form and look at it in your list.");
+    return { id: sent.id };
+  }
+
+  async changeAsked(id: string, input: AgentBookingInput, expected: string, caller: Caller): Promise<void> {
+    const row = await this.ownAsked(id, caller);
+    this.settled(await queueRepo.change(row.id, this.checked(row.kind as BookingKind, input), caller.companyID, expected));
+  }
+
+  async withdrawAsked(id: string, expected: string, caller: Caller): Promise<void> {
+    const row = await this.ownAsked(id, caller);
+    this.settled(await queueRepo.change(row.id, null, caller.companyID, expected));
+  }
+
+  private async ownAsked(id: string, caller: Caller) {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const row = isUuid(id) ? await queueRepo.cargoOf(id, caller.companyID) : null;
+    if (!row || row.agentCustomerId !== agent) throw APIError.notFound("Booking not found");
+    await this.runBy(row.serviceId, agent, caller.companyID);
+    return row;
+  }
+
+  /** Says on which day the cargo came to the agent's warehouse; null takes it back. */
+  async received(shipmentIds: string[], day: string | null, caller: Caller): Promise<void> {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const ids = idsOf(shipmentIds);
+    const problem = day === null ? null : receivedDayProblem(day, today());
+    if (problem) throw APIError.invalidArgument(problem);
+    await this.rowsFor(ids, agent, caller.companyID);
+    if (!(await queueRepo.setReceived(agent, ids, day, caller.companyID, (await this.by(caller)).name))) throw APIError.notFound("A shipment is no longer in your list: nothing was saved. Read the list again.");
+  }
+
+  /** Those of the agent's shipments our people put in a box themselves get their row, so that what the agent says of them is kept. */
+  private async rowsFor(ids: string[], agent: string, companyId: string): Promise<void> {
+    const services = (await coLoadingAgentService.servicesOf(agent, companyId)).filter(agentRunsBoxes).map((s) => s.id);
+    const { rows } = await queueRepo.shipmentsOf(services, agent, companyId);
+    const bare = rows.filter((r) => ids.includes(r.id) && r.confirmedAt === null && r.sailingId !== null);
+    for (const serviceId of new Set(bare.map((r) => r.serviceId))) await queueRepo.ensureConfirmed(serviceId, agent, bare.filter((r) => r.serviceId === serviceId).map((r) => r.id), companyId);
+  }
+
+  /** The box, of an import service this agent runs. */
+  private async boxOf(sailingId: string, agent: string, companyId: string) {
+    const { row, service } = await coLoadingAgentService.found(sailingId, agent, companyId);
+    if (!agentRunsBoxes(service)) throw APIError.failedPrecondition("On an export service we put the cargo in the boxes: book it on the sailing.");
+    return { row, service };
+  }
+
+  /** The box as it is filled now, and the check for the transaction that adds to it: it holds nothing more than was measured here, and the service is still this agent's. `ids`: the shipments that are to go in. */
+  private async measured(row: CoLoadingSailingRecord, service: Parameters<typeof fillOf>[1], ids: string[], agent: string, companyId: string): Promise<{ box: BoxUtilization; unchanged: WithinBox }> {
+    const [planningPct, inside, waiting] = await Promise.all([coLoadingServiceService.planningVolumePct(companyId), sailingRepo.boxShipments(row.id, companyId), waitingInBoxes([row], companyId, ids)]);
+    const box = fillOf(row, service, planningPct, inside, waiting.get(row.id) ?? []);
+    const inBox = new Set(box.rows.filter((r) => r.loadState !== "short_shipped").map((r) => r.shipmentId));
+    const still = this.stillRuns(agent);
+    const unchanged: WithinBox = async (tx, now) => {
+      const held = await queueRepo.holdBox(tx, now, companyId);
+      still(held.service);
+      if (held.inBox.some((id) => !inBox.has(id))) throw APIError.aborted("Something was put in this box meanwhile: nothing was changed. Look at it again.");
+    };
+    return { box, unchanged };
+  }
+
+  /**
+   * Refuses cargo that does not fit in the real box, and answers the check to run in the transaction that puts it in: the
+   * box holds nothing more than what was measured here, is still open, and the service still this agent's.
+   */
+  private async fits(row: CoLoadingSailingRecord, service: Parameters<typeof fillOf>[1], ids: string[], agent: string, companyId: string, confirmed: boolean): Promise<WithinBox> {
+    const closed = boxTakesNoCargo(row, today());
+    if (closed) throw APIError.failedPrecondition(closed);
+    const [{ box, unchanged }, cargo] = await Promise.all([this.measured(row, service, ids, agent, companyId), sailingRepo.cargoOfShipments(ids, companyId)]);
+    const added = { weightKg: 0, volumeCbm: 0 };
+    for (const own of cargo.values()) {
+      const f = boxFigures(own);
+      added.weightKg += f.weightKg;
+      added.volumeCbm += f.volumeCbm;
+    }
+    const over = overRealBox(box, added);
+    if (over) throw APIError.failedPrecondition(over);
+    return async (tx, now) => {
+      const shut = boxTakesNoCargo(now, today());
+      if (shut) throw APIError.failedPrecondition(shut);
+      await unchanged(tx, now);
+      if (confirmed && (await queueRepo.holdConfirmed(tx, agent, ids, companyId)) !== ids.length) throw APIError.failedPrecondition("A shipment is no longer in your list: nothing was changed. Read the list again.");
+    };
+  }
+
+  /** Puts confirmed shipments in the box, all or none, at once. */
+  async put(sailingId: string, shipmentIds: string[], caller: Caller): Promise<void> {
+    const { companyID: companyId } = caller;
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const ids = idsOf(shipmentIds);
+    const { row, service } = await this.boxOf(sailingId, agent, companyId);
+    const { rows } = await queueRepo.shipmentsOf([service.id], agent, companyId);
+    const mine = rows.filter((r) => ids.includes(r.id));
+    if (mine.length !== ids.length) throw APIError.notFound("A shipment is not in your list for this service. Read the list again.");
+    const placed = mine.filter((r) => r.sailingId !== null);
+    if (placed.length > 0) throw APIError.failedPrecondition(`${placed.map((r) => r.jobNumber).join(", ")} ${placed.length === 1 ? "is" : "are"} in a box already: use Move.`);
+    // Changed since it was confirmed - its Service Name, its load type: said for all of them, as our own link does.
+    const refusals = (await sailingRepo.shipmentsToLink(ids, companyId)).flatMap((s) => linkRefusal({ ...s, onSailing: null }, service.serviceName, row.id, service.mode, service.direction) ?? []);
+    if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
+    const within = await this.fits(row, service, ids, agent, companyId, true);
+    const { notes } = await coLoadingRollService.link(row.id, ids, caller, undefined, undefined, within);
+    await this.told(row, actWords("put", mine.map((r) => r.jobNumber), "", notes), ids, caller);
+  }
+
+  /** Takes shipments out of an open box: they wait for a box again. */
+  async takeOut(sailingId: string, shipmentIds: string[], caller: Caller): Promise<void> {
+    const { row, service, ids, mine, agent } = await this.ownIn(sailingId, shipmentIds, caller);
+    const refusal = takeOutRefusal(row.stage, mine, "take out");
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    await queueRepo.ensureConfirmed(service.id, agent, ids, caller.companyID);
+    const { notes } = await coLoadingRollService.remove(row.id, ids, undefined, false, caller);
+    await this.told(row, actWords("out", mine.map((s) => s.jobNumber), "", notes), ids, caller);
+  }
+
+  /** Moves shipments to another box of the service, with the reason: from an open box, or those marked Short-shipped from any. */
+  async move(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, caller: Caller): Promise<void> {
+    const { row, service, ids, mine, agent } = await this.ownIn(sailingId, shipmentIds, caller);
+    const why = reason.trim();
+    if (!why) throw APIError.invalidArgument("Say why the cargo is moved.");
+    if (why.length > MOVE_REASON_MAX) throw APIError.invalidArgument(`Keep the reason to ${MOVE_REASON_MAX} characters.`);
+    const refusal = takeOutRefusal(row.stage, mine, "move");
+    if (refusal) throw APIError.failedPrecondition(refusal);
+    const to = await this.boxOf(toSailingId, agent, caller.companyID);
+    if (to.service.id !== service.id) throw APIError.failedPrecondition("A shipment moves only to another box of the same service.");
+    if (to.row.id === row.id) throw APIError.invalidArgument("Pick another box to move it to.");
+    const fits = await this.fits(to.row, service, ids, agent, caller.companyID, false);
+    const within: WithinBox = async (tx, now, from) => {
+      // Closed meanwhile.
+      const shut = from ? takeOutRefusal(from.stage, mine, "move") : null;
+      if (shut) throw APIError.failedPrecondition(shut);
+      await fits(tx, now);
+    };
+    await queueRepo.ensureConfirmed(service.id, agent, ids, caller.companyID);
+    // The shipments' own people are told in their chats by the move itself.
+    const { notes } = await coLoadingRollService.move(row.id, ids, to.row.id, why, { copyFacts: false, leaveMasterJob: false }, caller, false, within);
+    await this.told(row, actWords("moved", mine.map((s) => s.jobNumber), nameOf(to.row), [`Reason: ${why}`, ...notes]), ids, caller);
+  }
+
+  /**
+   * Marks shipments Loaded or Short-shipped, or takes the mark back, until the box leaves. One Short-shipped takes no room:
+   * any other mark puts it back in the box, so it has to fit there as cargo put in does.
+   */
+  async mark(sailingId: string, shipmentIds: string[], state: string, caller: Caller): Promise<void> {
+    if (!isAgentMark(state)) throw APIError.invalidArgument("Pick the mark: Loaded, Short-shipped or none.");
+    const { row, service, ids, mine, agent } = await this.ownIn(sailingId, shipmentIds, caller);
+    const open = (stage: string) => {
+      const refusal = markRefusal(stage);
+      if (refusal) throw APIError.failedPrecondition(refusal);
+    };
+    open(row.stage);
+    const back = state === "short_shipped" ? [] : mine.filter((s) => s.loadState === "short_shipped").map((s) => s.id);
+    const measured = back.length > 0 ? await this.measured(row, service, back, agent, caller.companyID) : null;
+    if (measured) {
+      const added = measured.box.rows.filter((r) => r.counted && back.includes(r.shipmentId));
+      const over = overRealBox(measured.box, { weightKg: added.reduce((n, r) => n + r.weightKg, 0), volumeCbm: added.reduce((n, r) => n + r.volumeCbm, 0) });
+      if (over) throw APIError.failedPrecondition(over);
+    }
+    // Judged again as it stands when they are marked: it may have left, or been filled, meanwhile.
+    const within: WithinBox = async (tx, now) => {
+      open(now.stage);
+      await measured?.unchanged(tx, now);
+    };
+    // One on our Master Job stays on it: taking it off is ours to decide, and the note in the bell says so.
+    const { notes } = await coLoadingRollService.mark(row.id, ids, state, false, caller, within);
+    await this.told(row, actWords(state, mine.map((s) => s.jobNumber), "", notes), ids, caller);
+  }
+
+  /** Closes an open box for cargo. */
+  async close(sailingId: string, caller: Caller): Promise<void> {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const { row } = await this.boxOf(sailingId, agent, caller.companyID);
+    if (row.stage !== "open") throw APIError.failedPrecondition("This box is closed already.");
+    try {
+      await coLoadingDepartureService.setStage(row.id, "closed", { markLoaded: false }, caller);
+    } catch (err) {
+      // Held back for a manager of ours, by the sanctions screening: why is not the agent's to read.
+      if (err instanceof APIError && err.code === ErrCode.PermissionDenied) {
+        await this.told(row, "The agent tried to close the box: a manager has to do it. Look at the sailing", [], caller);
+        throw APIError.failedPrecondition("This box can't be closed from here just now. We were told and will close it.");
+      }
+      throw err;
+    }
+    await this.told(row, actWords("closed", []), [], caller);
+  }
+
+  private async ownIn(sailingId: string, shipmentIds: string[], caller: Caller) {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const ids = idsOf(shipmentIds);
+    const { row, service } = await this.boxOf(sailingId, agent, caller.companyID);
+    const mine = (await queueRepo.ownInBox(row.id, agent, ids, caller.companyID)).map((s) => ({ ...s, onMasterJob: row.masterJobId !== null && s.masterJobId === row.masterJobId }));
+    if (mine.length !== ids.length) throw APIError.notFound("A shipment is no longer in this box: nothing was changed. Read the page again.");
+    return { row, service, ids, mine, agent };
+  }
+
+  /** Our bell. Best effort: what the agent did stands. */
+  private async told(sailing: CoLoadingSailingRecord, text: string, shipmentIds: string[], caller: Caller): Promise<void> {
+    try {
+      await queueRepo.addAct({ companyId: caller.companyID, serviceId: sailing.serviceId, sailingId: sailing.id, text, shipmentIds, byName: (await this.by(caller)).name });
+    } catch (err) {
+      log.warn(err, "Co-Loading: what a handling agent did could not be told in the bell", { sailingId: sailing.id });
+    }
+  }
+
+  async propose(serviceId: string, input: SailingInput, note: string, caller: Caller): Promise<{ id: string }> {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const service = await this.runBy(serviceId, agent, caller.companyID);
+    const checked = checkSailingInput(input, today());
+    if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    const words = note.trim();
+    if (words.length > PROPOSAL_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${PROPOSAL_NOTE_MAX} characters.`);
+    const still = this.stillRuns(agent);
+    const id = await queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting) => {
+      still(now);
+      if (waiting >= PROPOSALS_MAX) throw APIError.failedPrecondition(`You have ${waiting} proposed boxes waiting for us: no more can be added until some are answered.`);
+    });
+    return { id };
+  }
+
+  async withdrawProposal(id: string, caller: Caller): Promise<void> {
+    const agent = await coLoadingAgentService.bookingAgent(caller);
+    const row = await this.proposalOf(id, caller.companyID);
+    if (row.agentCustomerId !== agent) throw APIError.notFound("Proposed box not found");
+    if (!(await queueRepo.settleProposal(row.id, caller.companyID, { status: "withdrawn" }, await this.by(caller)))) throw this.answered();
+  }
+
+  // ─── Our people's side ───
+
+  /** The queue of the agent this import service names; empty lists where it names none. */
+  async ofService(serviceId: string, companyId: string): Promise<ServiceAgentQueue> {
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    if (!agentRunsBoxes(service) || !service.handlingAgentId) return { toConfirm: [], moreToConfirm: false, shipments: [], more: false, asked: [], proposals: [] };
+    const agent = service.handlingAgentId;
+    const [{ rows: found, more: moreToConfirm }, { shipments, more, asked, proposals }] = await Promise.all([queueRepo.toConfirm(service, agent, companyId), this.read([service.id], agent, companyId)]);
+    const cargo = await sailingRepo.cargoOfShipments(found.map((s) => s.id), companyId);
+    const toConfirm = found.map((s) => {
+      const own = cargo.get(s.id);
+      const { colli, weightKg, volumeCbm } = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
+      return { id: s.id, jobNumber: s.jobNumber, customer: s.customer, shipper: s.shipper, consignee: s.consignee, status: s.status, colli, weightKg, volumeCbm };
+    });
+    return { toConfirm, moreToConfirm, shipments, more, asked, proposals };
+  }
+
+  /** Confirms our shipments to the service's handling agent, all or none: they are in its queue at once. */
+  async confirm(serviceId: string, shipmentIds: string[], actor: Caller): Promise<{ confirmed: number }> {
+    const ids = idsOf(shipmentIds);
+    const service = await coLoadingServiceService.requireOpen(serviceId, actor.companyID);
+    const agent = service.handlingAgentId;
+    if (!agentRunsBoxes(service)) throw APIError.failedPrecondition("Shipments are confirmed to the agent on import services only.");
+    if (!agent) throw APIError.failedPrecondition("This service has no handling agent: a manager names it first.");
+    const changed = "A shipment can't be confirmed any more: it is confirmed or in a box already, or no longer names this agent. Nothing was confirmed. Read the list again.";
+    if ((await queueRepo.toConfirm(service, agent, actor.companyID, ids)).rows.length !== ids.length) throw APIError.failedPrecondition(changed);
+    try {
+      await queueRepo.confirm(service.id, agent, ids, actor.companyID, await this.by(actor), this.stillRuns(agent));
+    } catch (err) {
+      if (err instanceof ConfirmedMeanwhile) throw APIError.failedPrecondition(changed);
+      throw err;
+    }
+    return { confirmed: ids.length };
+  }
+
+  /** Takes confirmed shipments back from the agent, while they are in no box. */
+  async takeBack(serviceId: string, shipmentIds: string[], actor: Caller): Promise<void> {
+    const ids = idsOf(shipmentIds);
+    const service = await coLoadingServiceService.get(serviceId, actor.companyID);
+    const outcome = await queueRepo.takeBack(service.id, ids, actor.companyID);
+    if (outcome === "in_box") throw APIError.failedPrecondition("The agent has put a shipment in a box: remove it from the sailing first. Nothing was taken back.");
+    if (outcome === "gone") throw APIError.notFound("A shipment is no longer confirmed to the agent. Read the list again.");
+  }
+
+  /** Confirms cargo the agent asked to book: it becomes a shipment, in the agent's queue and in no box. */
+  async acceptAsked(id: string, expected: string, actor: Caller): Promise<{ shipmentId: string; jobNumber: string }> {
+    const { companyID: companyId, userID } = actor;
+    const row = await this.askedOfCompany(id, companyId);
+    const service = await coLoadingServiceService.requireOpen(row.serviceId, companyId);
+    if (service.handlingAgentId !== row.agentCustomerId) throw APIError.failedPrecondition("This service has another handling agent now: the booking can only be refused.");
+    // No box yet: where it loads is the service's origin, the rest is filled in on the shipment.
+    const values = shipmentOfBooking({ ...row, weightKg: Number(row.weightKg), volumeCbm: Number(row.volumeCbm) }, service, { pol: service.origin, pod: "", hub: "" });
+    const personInCharge = actor.role === "superadmin" ? "" : (await userEmailOf(userID)).trim().toLowerCase();
+    const by = await this.by(actor);
+    let held: CoLoadingAgentCargoRecord;
+    const made = await shipmentService.create(companyId, { ...values, personInCharge }, userID, {
+      within: {
+        before: async (tx) => {
+          const now = await queueRepo.holdAsked(tx, row.id, companyId, expected);
+          if (typeof now === "string") throw this.outcome(now, "The agent changed this booking meanwhile, so nothing was saved: look at it as it is now.");
+          held = now;
+        },
+        after: async (tx, created) => {
+          await queueRepo.confirmAsked(tx, held, created.id, by);
+          if (row.charges.length > 0) await oweAgentCharges(tx, { companyId, shipmentId: created.id, userId: userID, role: actor.role }, row.id);
+        },
+      },
+    });
+    if (row.charges.length > 0) await deliverShipmentPushes(made.shipment.id);
+    return { shipmentId: made.shipment.id, jobNumber: made.shipment.jobNumber };
+  }
+
+  async refuseAsked(id: string, expected: string, reason: string, actor: Caller): Promise<void> {
+    const problem = refuseReasonProblem(reason);
+    if (problem) throw APIError.invalidArgument(problem);
+    const row = await this.askedOfCompany(id, actor.companyID);
+    const outcome = await queueRepo.refuseAsked(row.id, actor.companyID, expected, reason.trim(), await this.by(actor));
+    if (outcome !== "done") throw this.outcome(outcome, "The agent changed this booking meanwhile, so nothing was saved: look at it as it is now.");
+  }
+
+  /** Approves a proposed box: it becomes a sailing of the service, as if one of us had made it. */
+  async approve(id: string, actor: Caller): Promise<{ sailingId: string }> {
+    const row = await this.proposalOf(id, actor.companyID);
+    const service = await coLoadingServiceService.requireOpen(row.serviceId, actor.companyID);
+    if (service.handlingAgentId !== row.agentCustomerId) throw APIError.failedPrecondition("This service has another handling agent now: the box can only be refused.");
+    const { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate } = row;
+    const by = await this.by(actor);
+    const sailing = await coLoadingSailingService.create(row.serviceId, { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate }, actor, async (tx, made) => {
+      if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "approved", sailingId: made.id }, by, tx))) throw this.answered();
+    });
+    return { sailingId: sailing.id };
+  }
+
+  async refuseProposal(id: string, reason: string, actor: Caller): Promise<void> {
+    const problem = refuseReasonProblem(reason);
+    if (problem) throw APIError.invalidArgument(problem);
+    const row = await this.proposalOf(id, actor.companyID);
+    if (!(await queueRepo.settleProposal(row.id, actor.companyID, { status: "refused", refusedReason: reason.trim() }, await this.by(actor)))) throw this.answered();
+  }
+
+  /** The bell: managers hear of every service, anybody else of what they made or confirmed. */
+  async work(actor: Caller): Promise<AgentWork> {
+    const all = canManageServices(actor.role);
+    const [waiting, acts] = await Promise.all([queueRepo.waitingForUs(actor.companyID, all ? null : actor.userID), queueRepo.actsFor(actor.companyID, actor.userID, all, daysAgo(ACTS_SHOWN_DAYS))]);
+    return {
+      waiting: waiting.map((w) => ({ serviceId: w.serviceId, service: w.service, asked: w.asked, proposals: w.proposals, since: w.since.toISOString() })),
+      acts: acts.map((a) => ({ id: a.id, serviceId: a.serviceId, sailingId: a.sailingId, service: a.service, sailing: nameOf(a), text: a.text, byName: a.byName, at: a.at.toISOString() })),
+    };
+  }
+
+  async seen(ids: string[], actor: Caller): Promise<void> {
+    await queueRepo.actsSeen([...new Set(ids.filter(isUuid))], actor.companyID, actor.userID);
+  }
+
+  private async askedOfCompany(id: string, companyId: string) {
+    const row = isUuid(id) ? await queueRepo.cargoOf(id, companyId) : null;
+    if (!row) throw APIError.notFound("Booking not found");
+    return row;
+  }
+
+  private async proposalOf(id: string, companyId: string) {
+    const row = isUuid(id) ? await queueRepo.proposal(id, companyId) : null;
+    if (!row) throw APIError.notFound("Proposed box not found");
+    return row;
+  }
+
+  private answered(): APIError {
+    return APIError.failedPrecondition("This proposed box no longer waits: it was approved, refused or withdrawn meanwhile.");
+  }
+
+  private checked(kind: BookingKind, input: AgentBookingInput): BookingFields {
+    const result = checkBooking(kind, input);
+    if ("error" in result) throw APIError.invalidArgument(result.error);
+    return result.fields;
+  }
+
+  private outcome(why: "decided" | "changed", changed: string): APIError {
+    return why === "changed" ? APIError.aborted(changed) : APIError.failedPrecondition("This booking no longer waits: it was confirmed, refused or withdrawn meanwhile.");
+  }
+
+  private settled(why: "done" | "decided" | "changed"): void {
+    if (why !== "done") throw this.outcome(why, "This booking was changed meanwhile, so nothing was saved: open it again to see it as it is now.");
+  }
+
+  private async by({ userID }: Caller) {
+    return { id: userID, name: await userNameOf(userID) };
+  }
+}
+
+export const coLoadingAgentQueueService = new CoLoadingAgentQueueService();

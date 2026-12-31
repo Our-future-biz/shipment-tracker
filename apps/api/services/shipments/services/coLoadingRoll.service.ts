@@ -33,7 +33,7 @@ import { CONTAINERS_CHANGED } from "../lib/cargoLinesGuard";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { isDetailsManager, isOpenToPerson } from "../lib/shipmentEditRule";
 import { shipmentService, type ShipmentUpdateData } from "./shipment.service";
-import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
+import { coLoadingSailingRepository as repo, type WithinBox } from "../repositories/coLoadingSailing.repository";
 import { cargoDimensionRepository } from "../repositories/cargoDimension.repository";
 import { cargoItemRepository } from "../repositories/cargoItem.repository";
 import { containerRepository } from "../repositories/container.repository";
@@ -48,6 +48,7 @@ import { masterJobService } from "./masterJob.service";
 import { keptBehindRefusal, plannedNote, stuffedRefusal, type WarehouseFact } from "../lib/coLoadingWarehouseRule";
 import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
 import { keptCargo } from "../lib/masterJobSync";
+import { readAs } from "./coLoadingReadAs";
 import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
 
 type Actor = { userID: string; companyID: string; role: string };
@@ -396,7 +397,7 @@ export async function backInBox(before: readonly { id: string; jobNumber: string
       notGiven(s.jobNumber, whyNot(err));
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not take its Master Job's vessel and days", { shipmentId: s.id });
     }
-    await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "back_in_box", actor.userID);
+    await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "back_in_box", actor.userID, actor.role);
   }
   return given;
 }
@@ -419,7 +420,7 @@ async function leftOutOfBox(shipmentIds: string[], before: readonly { id: string
   if (!before) return;
   try {
     const now = await repo.leftBehindAmong(shipmentIds, actor.companyID);
-    for (const s of now.filter((n) => !before.some((b) => b.id === n.id))) await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "left_behind", actor.userID);
+    for (const s of now.filter((n) => !before.some((b) => b.id === n.id))) await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "left_behind", actor.userID, actor.role);
   } catch (err) {
     log.warn(err, "Co-Loading: the shipments left behind could not be read to ask for their Master Job's split", {});
   }
@@ -436,7 +437,7 @@ async function leftOutOfBox(shipmentIds: string[], before: readonly { id: string
 // shipments, and a line in each shipment's chat for its Person in Charge and Sales Person saying
 // exactly what was done (S1-03).
 class CoLoadingRollService {
-  async move(sailingId: string, asked: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single = false): Promise<RollOutcome> {
+  async move(sailingId: string, asked: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single = false, within?: WithinBox): Promise<RollOutcome> {
     const shipmentIds = asStored(asked);
     // What nobody may do comes first: no one is sent to a colleague or a manager over a move that is refused anyway.
     await coLoadingSailingService.moveAsked(sailingId, toSailingId, reason, actor.companyID, shipmentIds.length > 1);
@@ -461,7 +462,7 @@ class CoLoadingRollService {
     const stay = shipmentIds.filter((id) => isUuid(id) && !leaving.some((s) => s.id === id));
     const behind = await repo.leftBehindAmong(stay, actor.companyID);
     if (single) await coLoadingSailingService.moveShipment(sailingId, shipmentIds[0] ?? "", toSailingId, reason, actor);
-    else await coLoadingSailingService.moveShipments(sailingId, shipmentIds, toSailingId, reason, actor);
+    else await coLoadingSailingService.moveShipments(sailingId, shipmentIds, toSailingId, reason, actor, within);
     const outcome: RollOutcome = { moved: before.length || shipmentIds.length, copied: 0, leftMasterJob: 0, notes: [] };
     // Only planned into a box at the hub, not stuffed: moved, and the person is told to have it taken off the plan (S5-05).
     const planned = plannedNote(before, hub);
@@ -534,7 +535,7 @@ class CoLoadingRollService {
 
     // Each shipment's people are told in its chat: where it went, why, what was done and what still shows the old sailing.
     const untold: string[] = [];
-    const users = await companyUsers().catch((err: unknown) => {
+    const users = await readAs(actor.role, actor.companyID).then(companyUsers).catch((err: unknown) => {
       log.warn(err, "Co-Loading roll: the company's users could not be read", { sailingId: from.id });
       return null;
     });
@@ -605,7 +606,7 @@ class CoLoadingRollService {
    * `leaveMasterJob` left out: the page did not ask. A shipment to be marked Short-shipped that is on
    * the Master Job is then refused, never silently left on it: the page reads the Master Job again and asks.
    */
-  async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+  async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor, within?: WithinBox): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
     const shipmentIds = asStored(ids);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     const asked = from && (state === "short_shipped" || state === "loaded") ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
@@ -634,7 +635,7 @@ class CoLoadingRollService {
     }
     const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const already = state === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
-    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor);
+    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor, within);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };
     await backInBox(behind, actor, answer.notes);
     // The stage as it is now, after the mark: one set to Departed while this mark was on its way has
@@ -675,7 +676,7 @@ class CoLoadingRollService {
    * Links shipments to the sailing (the sailing service's rules): one linked Loaded to a sailing that has left takes the day it
    * left (Test Council S1-07). The link is saved first: a read after it that fails is said, never a raw error (second review, Minor 8).
    */
-  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string): Promise<{ linked: number; notes: string[] }> {
+  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox): Promise<{ linked: number; notes: string[] }> {
     const shipmentIds = asStored(asked);
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
     // give the house the box's departure (Test Council S5-06). Only a sailing that has left keeps the mark on the link;
@@ -693,7 +694,7 @@ class CoLoadingRollService {
     // One left behind of its Master Job, taken off that sailing and linked to it anew, is in the box again.
     const behind = loadState === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const already = loadState === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
-    const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState);
+    const { linked } = await coLoadingSailingService.linkShipments(sailingId, shipmentIds, actor, reason, loadState, within);
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
     if (loadState === "short_shipped") await leftOutOfBox(shipmentIds.filter(isUuid), already, actor);

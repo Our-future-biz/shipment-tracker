@@ -20,8 +20,8 @@ export const inBox = (b: WaitingBooking): BoxWaitingBooking => ({
   bookedByName: b.createdByName,
 });
 
-/** The handling agents' bookings that wait on these sailings and take room in their boxes, by sailing id. */
-export async function waitingInBoxes(sailings: readonly Pick<CoLoadingSailingRecord, "id" | "stage">[], companyId: string): Promise<Map<string, BoxWaitingBooking[]>> {
+/** The handling agents' bookings that wait on these sailings and take room in their boxes, by sailing id. `but`: not those naming one of these shipments - what is put in is counted as itself. */
+export async function waitingInBoxes(sailings: readonly Pick<CoLoadingSailingRecord, "id" | "stage">[], companyId: string, but: readonly string[] = []): Promise<Map<string, BoxWaitingBooking[]>> {
   const waiting = await coLoadingAgentBookingRepository.waitingOf(sailings.map((s) => s.id), companyId);
-  return new Map(sailings.map((s) => [s.id, (waiting.get(s.id) ?? []).filter((b) => notCountedWhy(s, b) === null).map(inBox)]));
+  return new Map(sailings.map((s) => [s.id, (waiting.get(s.id) ?? []).filter((b) => notCountedWhy(s, b) === null && !(b.shipmentId && but.includes(b.shipmentId))).map(inBox)]));
 }

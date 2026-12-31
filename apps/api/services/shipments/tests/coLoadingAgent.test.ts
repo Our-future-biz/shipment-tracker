@@ -78,7 +78,7 @@ describe("the agent's sailing", () => {
   it("has its dates, its fill and the room left, and nobody of ours", () => {
     const s = agentSailing({ ...item, atd: { written: 1, notes: ["SECRET"] } }, { name: "Import from Shanghai", direction: "import" }, box, own);
     expect(s).toMatchObject({ id: "sail", serviceLabel: "Import from Shanghai", cutoffDate: "2027-01-05", etaPort: null, masterJobArrival: null, free: { cbm: 30, kg: 30 }, ownShipments: 1, fill: { fullPct: 50, shipments: 3 } });
-    expect(JSON.stringify(s)).not.toMatch(/SECRET|createdBy|costed|notTold|serviceId/);
+    expect(JSON.stringify(s)).not.toMatch(/SECRET|createdBy|costed|notTold/);
   });
 
   it("stands by its cut-off, else its departure, the undated last", () => {

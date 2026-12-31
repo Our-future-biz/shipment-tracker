@@ -3,6 +3,7 @@ import { db, type Tx } from "../db/db";
 import { changesBetween, HANDLING_AGENT_KIND, MONEY_KIND, SERVICE_KINDS, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { ChangedMeanwhile, moneyDiffers, serviceDiffers, transitDiffers, type MoneyShown, type TransitShown } from "../lib/coLoadingMeanwhile";
 import type { CoLoadingServiceInput } from "../lib/coLoadingService";
+import { queueWaiting } from "./coLoadingAgentQueue.repository";
 import { coLoadingAgentBookingTable as agentBookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingSailingTable as sailings } from "../schemas/coLoadingSailing.schema";
 import { coLoadingChangeRepository } from "./coLoadingChange.repository";
@@ -28,7 +29,8 @@ async function bookingsWaiting(tx: Tx, serviceId: string, companyId: string, age
     .from(agentBookings)
     .innerJoin(sailings, and(eq(sailings.id, agentBookings.sailingId), eq(sailings.companyId, companyId), isNull(sailings.deletedAt)))
     .where(and(eq(agentBookings.companyId, companyId), eq(sailings.serviceId, serviceId), eq(agentBookings.status, "waiting"), isNull(agentBookings.deletedAt), agentCustomerId ? eq(agentBookings.agentCustomerId, agentCustomerId) : undefined));
-  return row?.n ?? 0;
+  // Off any sailing, on an import service: cargo the agent asks to book, and boxes it proposes.
+  return (row?.n ?? 0) + (await queueWaiting(tx, serviceId, companyId, agentCustomerId));
 }
 
 // Co-Loading's services (lib/coLoadingService), always read within one company.
@@ -159,12 +161,13 @@ class CoLoadingServiceRepository {
    * Changes what a service is called and runs (lib checkServiceInput); the service as it is now, null when not found.
    * `withoutSailings`: written only while the service has no live sailing, in the same statement - null when it has one
    * (lib serviceEditProblem). `expected`: the service as the form showed it (write). A unique index may refuse it (name, open lane).
+   * `judge`: asked when its direction changes, with how much its handling agent waits for: only an import service has a queue to answer it in.
    */
   async update(
     id: string,
     companyId: string,
     values: Pick<NewCoLoadingServiceRecord, "name" | "serviceName" | "frequency" | "direction" | "mode" | "origin" | "destination" | "note">,
-    { withoutSailings = false, expected, by = NOBODY }: { withoutSailings?: boolean; expected?: CoLoadingServiceInput; by?: ChangedBy } = {},
+    { withoutSailings = false, expected, by = NOBODY, judge }: { withoutSailings?: boolean; expected?: CoLoadingServiceInput; by?: ChangedBy; judge?: WaitingJudge } = {},
   ): Promise<CoLoadingServiceRecord | null> {
     const noSailing = notExists(
       db
@@ -172,7 +175,12 @@ class CoLoadingServiceRepository {
         .from(sailings)
         .where(and(eq(sailings.companyId, companyId), eq(sailings.serviceId, id), isNull(sailings.deletedAt))),
     );
-    return this.write(id, companyId, values, (now) => !!expected && serviceDiffers(now, expected), by, (now) => changesBetween(now, values, SERVICE_KINDS), { only: withoutSailings ? noSailing : undefined });
+    return this.write(id, companyId, values, (now) => !!expected && serviceDiffers(now, expected), by, (now) => changesBetween(now, values, SERVICE_KINDS), {
+      only: withoutSailings ? noSailing : undefined,
+      check: async (tx, now) => {
+        if (judge && now.direction !== values.direction) judge(await bookingsWaiting(tx, id, companyId));
+      },
+    });
   }
 
   /** The new service; null when the company has a live one of that name already (any case). */

@@ -178,6 +178,9 @@ async function bookingsWaiting(tx: Tx, sailingId: string, companyId: string): Pr
   return row?.n ?? 0;
 }
 
+/** A check of the box that takes the shipments, in the transaction that puts them in - or marks them - and before it does; `from`: the sailing they are moved off. It throws to refuse. */
+export type WithinBox = (tx: Tx, sailing: CoLoadingSailingRecord, from?: CoLoadingSailingRecord) => Promise<void>;
+
 /**
  * The live sailings of these ids, held with a lock that a removal of one (removeJudged), an Edit
  * sailing and a save of its box costs wait for - and that waits for them: what is judged under it
@@ -241,11 +244,12 @@ class CoLoadingSailingRepository {
    * linked then. "taken" when one of them was linked meanwhile (to any sailing), which the one live
    * link per shipment refuses; "gone" when the sailing is not found.
    */
-  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }): Promise<LinkOutcome> {
+  async link(sailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, judge: (now: CoLoadingSailingRecord) => string | { note: string; loadState?: string }, within?: WithinBox): Promise<LinkOutcome> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
         if (!now) return "gone";
+        await within?.(tx, now);
         const judged = judge(now);
         const { note, loadState } = typeof judged === "string" ? { note: judged, loadState: undefined } : judged;
         // A mark given with the link is somebody's word about the shipment, kept as a mark set by hand is.
@@ -339,11 +343,12 @@ class CoLoadingSailingRepository {
    * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
    */
-  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void): Promise<boolean> {
+  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void, within?: WithinBox): Promise<boolean> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
         if (!now) return false;
+        await within?.(tx, now);
         judge?.(now);
         const at = new Date();
         const on = await tx
@@ -837,13 +842,15 @@ class CoLoadingSailingRepository {
    * cargo) or throws to refuse: nothing is written then. "not_on_it", with nothing written, when one
    * of them is not on the first sailing; "gone" when the first sailing is not found.
    */
-  async moveMany(fromSailingId: string, toSailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, note: string, judge: MoveJudge): Promise<MoveOutcome> {
+  async moveMany(fromSailingId: string, toSailingId: string, shipmentIds: string[], companyId: string, by: { id: string; name: string }, note: string, judge: MoveJudge, within?: WithinBox): Promise<MoveOutcome> {
     try {
       return await db.transaction(async (tx) => {
         const held = await heldLive(tx, [fromSailingId, toSailingId], companyId);
         const from = held.find((r) => r.id === fromSailingId);
         if (!from) return "gone";
-        const linkedNote = judge(from, held.find((r) => r.id === toSailingId) ?? null);
+        const target = held.find((r) => r.id === toSailingId) ?? null;
+        const linkedNote = judge(from, target);
+        if (target) await within?.(tx, target, from);
         const now = new Date();
         const off = await tx
           .update(links)
@@ -1271,9 +1278,17 @@ class CoLoadingSailingRepository {
       .orderBy(asc(shipmentTable.jobNumber));
   }
 
-  async create(values: NewCoLoadingSailingRecord): Promise<CoLoadingSailingRecord> {
-    const [row] = await db.insert(sailings).values(values).returning();
-    return row!;
+  /** `within`: written with it, in one transaction; it throws to undo both. */
+  async create(values: NewCoLoadingSailingRecord, within?: (tx: Tx, row: CoLoadingSailingRecord) => Promise<void>): Promise<CoLoadingSailingRecord> {
+    if (!within) {
+      const [row] = await db.insert(sailings).values(values).returning();
+      return row!;
+    }
+    return db.transaction(async (tx) => {
+      const [row] = await tx.insert(sailings).values(values).returning();
+      await within(tx, row!);
+      return row!;
+    });
   }
 }
 

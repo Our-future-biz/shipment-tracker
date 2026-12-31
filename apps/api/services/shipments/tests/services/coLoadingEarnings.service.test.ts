@@ -844,7 +844,7 @@ describe("linking shipments to a sailing", () => {
 
   it("links them all, each once, as the one who links", async () => {
     expect(await service.linkShipments(SAILING, [...ids, ids[0]!], USER)).toEqual({ linked: 2 });
-    expect(repo.link).toHaveBeenCalledWith(SAILING, ids, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function));
+    expect(repo.link).toHaveBeenCalledWith(SAILING, ids, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined);
     expect(kept).toEqual([""]);
   });
 
@@ -948,7 +948,7 @@ describe("linking shipments to a sailing", () => {
       repo.setLoadStates.mockResolvedValue(true);
       expect(await service.setLoadStates(SAILING, [ids[0]!, ids[1]!, ids[0]!], "short_shipped", USER)).toEqual({ marked: 2 });
       // With the judge of the mark's rule on the stage under the sailing's lock (Review R1-m11).
-      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function));
+      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined);
       await expect(service.setLoadStates(SAILING, [ids[0]!], "sunk", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the mark: Booked, In hub, Loaded, Short-shipped." });
       await expect(service.setLoadStates(SAILING, [], "loaded", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the shipments to mark." });
       repo.setLoadStates.mockResolvedValue(false);
@@ -1107,7 +1107,7 @@ describe("a new sailing", () => {
   it("is made on an open service by the one who makes it", async () => {
     repo.create.mockImplementation(async (values: object) => sailing(values));
     await service.create(SERVICE, input, USER);
-    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, serviceId: SERVICE, vessel: "WEEK 51", containerCount: 1, createdById: "u-user", createdByName: "Jana Nová" }));
+    expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, serviceId: SERVICE, vessel: "WEEK 51", containerCount: 1, createdById: "u-user", createdByName: "Jana Nová" }), undefined);
   });
 });
 
@@ -1296,7 +1296,7 @@ describe("moving or removing several shipments at once (Council Outlay 14, A9)",
 
   it("moves them all with the one reason, each once, as the one who moves", async () => {
     await expect(service.moveShipments(SAILING, [A, B, A], OTHER, "  Box full  ", USER)).resolves.toEqual({ moved: 2 });
-    expect(repo.moveMany).toHaveBeenCalledWith(SAILING, OTHER, [A, B], COMPANY, { id: "u-user", name: "Jana Nová" }, "Box full", expect.any(Function));
+    expect(repo.moveMany).toHaveBeenCalledWith(SAILING, OTHER, [A, B], COMPANY, { id: "u-user", name: "Jana Nová" }, "Box full", expect.any(Function), undefined);
   });
 
   it("keeps the reason on the new links when the sailing they go to is closed for cargo, as it is under the lock (C3)", async () => {
@@ -1561,6 +1561,15 @@ describe("cargo changed since linked (Council Outlay 14, C4)", () => {
       // The mark stands when the box cannot be read for it.
       repo.boxShipments.mockRejectedValueOnce(new Error("down"));
       expect(await service.setLoadStates(SAILING, [A], "loaded", { userID: OTHER_USER, companyID: COMPANY, role: "manager" })).toEqual({ marked: 1 });
+    });
+
+    it("tells it when a handling agent marks it back, whose account may not read our users", async () => {
+      repo.setLoadStates.mockResolvedValue(true);
+      repo.claimDangerousNotice.mockResolvedValue(true);
+      repo.boxShipments.mockResolvedValue([dg({ loadState: "booked" })]);
+      await service.setLoadStates(SAILING, [A], "booked", { userID: OTHER_USER, companyID: COMPANY, role: "agent" });
+      expect(chat.users).toHaveBeenLastCalledWith({ userID: "u-system", companyID: COMPANY, role: "user" });
+      expect(chat.post).toHaveBeenCalledTimes(1);
     });
 
     it("tells nothing for one dangerous when it was linked, one whose link remembers nothing, or a cancelled one", async () => {

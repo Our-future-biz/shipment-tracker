@@ -8,6 +8,7 @@ vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ auth }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: repo }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: bookings }));
+vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ askedByAgent: async () => 3 }));
 vi.mock("../../lib/userName", () => ({ userNameOf: async () => "Agent Wang" }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: lanes }));
 vi.mock("../../services/coLoadingSailing.service", () => ({
@@ -100,7 +101,7 @@ describe("one sailing of the agent portal", () => {
 describe("the agent's bookings", () => {
   const SHIPMENT = "eeeeeeee-5555-4555-8555-555555555555";
   const input = { shipper: "Tools", consignee: "Trade", reference: "", cargoDescription: "", colli: 1, weightKg: 100, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", charges: [] };
-  const named = { id: SHIPMENT, jobNumber: "CZ1", status: "Booked", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Import" };
+  const named = { id: SHIPMENT, jobNumber: "CZ1", status: "Booked", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "LCL", tradeDirection: "Export" };
   const own = { id: SHIPMENT, shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "" };
   const REQUEST = "99999999-7777-4777-8777-777777777777";
   type Judge = (sailing: { stage: string }, waiting: number, service?: { closedAt: Date | null; handlingAgentId: string | null }) => void;
@@ -108,6 +109,8 @@ describe("the agent's bookings", () => {
   const LANE = { closedAt: null, handlingAgentId: MINE };
   const booking = { id: "ffffffff-6666-4666-8666-666666666666", companyId: COMPANY, sailingId: SAILING, kind: "nominated", shipmentId: null };
   beforeEach(() => {
+    // Export services: on an import one the agent fills the boxes itself.
+    lanes.list.mockResolvedValue([lane("mine", MINE), lane("theirs", THEIRS)].map((l) => ({ ...l, direction: "export" })));
     repo.get.mockResolvedValue({ id: SAILING, serviceId: "mine", stage: "open" });
     repo.shipmentsToLink.mockResolvedValue([named]);
     bookings.shipmentsToBook.mockResolvedValue({ shipments: [own], more: false });
@@ -122,6 +125,13 @@ describe("the agent's bookings", () => {
     for (const call of [() => service.book(SAILING, "nominated", null, input, staff), () => service.changeBooking(booking.id, input, "x", staff), () => service.withdrawBooking(booking.id, "x", staff), () => service.shipmentsToBook(SAILING, staff)])
       await expect(call()).rejects.toMatchObject({ code: "permission_denied" });
     expect(bookings.create).not.toHaveBeenCalled();
+  });
+
+  it("are not made on an import service, whose boxes the agent fills from its queue; one made before is still changed", async () => {
+    lanes.list.mockResolvedValue([lane("mine", MINE)]);
+    for (const call of [() => service.book(SAILING, "nominated", null, input, agent), () => service.shipmentsToBook(SAILING, agent)]) await expect(call()).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("Your shipments") });
+    expect(bookings.create).not.toHaveBeenCalled();
+    await expect(service.changeBooking(booking.id, input, "x", agent)).resolves.toBeUndefined();
   });
 
   it("are kept for the account's company, on a sailing of its service only", async () => {
@@ -148,7 +158,7 @@ describe("the agent's bookings", () => {
   it("offer only the shipments the sailing's service takes", async () => {
     repo.cargoOfShipments.mockResolvedValue(new Map([[SHIPMENT, { pcs: "4", totalWeightTons: "1.2", totalVolumeCbm: "5.5", cargoDimensions: [], containers: [], dangerous: "Yes", freightMode: "Sea Freight" }]]));
     expect(await service.shipmentsToBook(SAILING, agent)).toEqual({ data: [{ id: SHIPMENT, jobNumber: "CZ1", shipper: "Real Shipper", consignee: "Real Consignee", cargoDescription: "", colli: 4, weightKg: 1200, volumeCbm: 5.5, dangerous: true }], more: false });
-    expect(bookings.shipmentsToBook).toHaveBeenCalledWith(MINE, COMPANY, expect.objectContaining({ serviceName: "ISHA", mode: "sea_lcl", direction: "import" }));
+    expect(bookings.shipmentsToBook).toHaveBeenCalledWith(MINE, COMPANY, expect.objectContaining({ serviceName: "ISHA", mode: "sea_lcl", direction: "export" }));
     repo.shipmentsToLink.mockResolvedValue([{ ...named, serviceName: "Other lane" }]);
     bookings.shipmentsToBook.mockResolvedValue({ shipments: [own], more: true });
     // Older ones left out are said, also when none of the read ones can be booked.

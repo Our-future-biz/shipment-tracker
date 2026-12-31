@@ -2,6 +2,7 @@ import { APIError, ErrCode } from "encore.dev/api";
 import log from "encore.dev/log";
 import { invoicing, trucking, warehouse } from "~encore/clients";
 import { sql } from "drizzle-orm";
+import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingAgentBookingRepository } from "../repositories/coLoadingAgentBooking.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentPushOutboxRepository } from "../repositories/shipmentPushOutbox.repository";
@@ -112,7 +113,8 @@ const handlers: OutboxHandlers<ShipmentPushOutboxRecord> = {
     if (row.target === "invoicing") {
       const { customerId: customer, agentCharges } = parseShipmentChanges(row.changes);
       if (agentCharges) {
-        const booking = await coLoadingAgentBookingRepository.getOfCompany(agentCharges.to, row.companyId);
+        // A booking on a sailing, or cargo asked for off any (an import service's queue).
+        const booking = (await coLoadingAgentBookingRepository.getOfCompany(agentCharges.to, row.companyId)) ?? (await coLoadingAgentQueueRepository.chargesOf(agentCharges.to, row.companyId));
         // A job deleted since needs none.
         if (booking?.shipmentId === row.shipmentId && booking.charges.length > 0 && (await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId)))
           await invoicing._internalAgentCharges({ shipmentId: row.shipmentId, bookingId: booking.id, charges: booking.charges }, { authData });

@@ -81,7 +81,7 @@ call (`expose: false`) are not held to it.
 - **The handling agent's account.** The role `agent` is a person of another company. The same
   `warehouseRoleGuard`, and Warehouse's own guard, refuse it every exposed endpoint but those on
   `AGENT_ROLE_OPEN` in `lib/agentRole.ts` (`GET /auth/me`, the agent portal's reads under
-  `/co-loading/agent/sailings`, and its own bookings: book, change, withdraw). An endpoint on that list must answer only what the
+  `/co-loading/agent/sailings`, its own bookings: book, change, withdraw, and its queue on import services, below). An endpoint on that list must answer only what the
   agent's own company (`app_user.agent_customer_id`, read with `auth._internalAgentCompany`, never
   from the request) may see, written out field by field (`shipments/lib/coLoadingAgent.ts`).
   Only the agent's account books (`shipments/lib/coLoadingBooking.ts`); our own people read the portal as
@@ -91,6 +91,15 @@ call (`expose: false`) are not held to it.
   Invoicing through the shipment push outbox, once per booking (`source_agent_ref`). The agent is shown the
   answer (`agentAnswered`): the job number, or the reason of a refusal - never a reason kept with an
   acceptance, nor who of us decided.
+- **The agent's queue on import services.** There the agent runs the consolidation (`agentRunsBoxes`), so it fills the
+  boxes itself and books on no sailing; export services stay as above. Our people confirm shipments to it, and it asks for
+  new cargo and new boxes that we answer (`coLoadingAgentWork.controller.ts`, ours). What it does in a box takes effect at once:
+  put in, take out, move, mark and close (`coLoadingAgentQueue.controller.ts`, on the agent's list). Each goes through our own
+  services (link, roll, stage) as the agent's account, is judged again under the sailing's lock (`WithinBox`), and is told to our bell
+  (`co_loading_agent_act`). The agent passes the planned limit, never the container's real volume or weight (`overRealBox`); what is on
+  the box's Master Job is ours to move. A sanctions match is told to us, never to the agent. The agent's account may not
+  call our other exposed endpoints from inside our services either: what its acts tell our people reads our users and costs as
+  the company's service identity (`readAs`).
 
 ```typescript
 // services/customers/encore.service.ts

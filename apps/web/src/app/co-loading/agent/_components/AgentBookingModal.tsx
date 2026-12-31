@@ -5,13 +5,14 @@ import { Button, Checkbox, Input, InputNumber, Segmented, Select } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
-import { useAgentBooking, useAgentShipments, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
+import { useAgentBooking, useAgentQueueActions, useAgentShipments, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { CURRENCIES } from "@/lib/enums";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, CHARGE_LABEL, CHARGES_MAX, emptyCharge, withShipment, type BookingForm, type BookingKind, type ChargeForm } from "../../_lib/agentBooking";
+import { routeWords } from "../../_lib/agentQueue";
 import { cutoffState, sailingTitle } from "../../_lib/sailings";
 import { AmountRead, AmountsHeld } from "../../_components/AmountRead";
 import { useAmountsRead, type AmountField } from "../../_components/useAmountsRead";
@@ -19,8 +20,10 @@ import { useAmountsRead, type AmountField } from "../../_components/useAmountsRe
 interface AgentBookingModalProps {
   open: boolean;
   onClose: () => void;
-  sailing: AgentSailing;
-  box: AgentBox;
+  /** The sailing it goes on; null for cargo of an import service, asked for with no box picked: the agent puts it in one itself once we confirm it. */
+  on: { sailing: AgentSailing; box: AgentBox } | null;
+  /** Where it goes when it is on no sailing. */
+  service?: { id: string; name: string; origin: string; destination: string };
   /** The booking to change; null for a new one. */
   booking: AgentBooking | null;
 }
@@ -38,8 +41,9 @@ const AMOUNT_MAX = 99_999_999.99;
 
 // The agent books cargo in a sailing's box, or changes a booking that still waits. It takes its room at once; our
 // people accept it afterwards. After the cut-off, and over the box's limit, it warns and still sends.
-export function AgentBookingModal({ open, onClose, sailing, box, booking }: AgentBookingModalProps) {
+export function AgentBookingModal({ open, onClose, on, service, booking }: AgentBookingModalProps) {
   const { book, change } = useAgentBooking();
+  const queue = useAgentQueueActions();
   const message = useMessages();
   const read = useAmountsRead();
   const [form, setForm] = useState<BookingForm>(bookingForm(null));
@@ -63,8 +67,8 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
     // Only opening sets this off: a refresh behind the form never undoes what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  const saving = book.isPending || change.isPending;
-  const candidates = useAgentShipments(sailing.id, open && !booking);
+  const saving = book.isPending || change.isPending || queue.ask.isPending || queue.change.isPending;
+  const candidates = useAgentShipments(on?.sailing.id ?? "", open && !booking && on !== null);
   const named = shown ? shown.jobNumber !== "" : form.shipmentId !== null;
 
   const edit = (more: Partial<BookingForm>) => {
@@ -99,17 +103,18 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
     if (why) return setProblem(why);
     if (read.hold(amountsUsed)) return;
     try {
-      if (shown) await change.mutateAsync({ id: shown.id, expected: shown.updatedAt, ...bookingRequest(form) });
-      else await book.mutateAsync({ sailingId: sailing.id, kind: form.kind, shipmentId: form.shipmentId, requestId: requestId.current, ...bookingRequest(form) });
-      message.success(shown ? "Booking changed" : "Booking sent: it waits to be accepted");
+      if (shown) await (on ? change : queue.change).mutateAsync({ id: shown.id, expected: shown.updatedAt, ...bookingRequest(form) });
+      else if (!on) await queue.ask.mutateAsync({ serviceId: service?.id ?? "", kind: form.kind, requestId: requestId.current, ...bookingRequest(form) });
+      else await book.mutateAsync({ sailingId: on.sailing.id, kind: form.kind, shipmentId: form.shipmentId, requestId: requestId.current, ...bookingRequest(form) });
+      message.success(shown ? "Booking changed" : on ? "Booking sent: it waits to be accepted" : "Booking sent: it waits to be confirmed");
       onClose();
     } catch (err) {
       setProblem(apiErrorMessage(err));
     }
   };
 
-  const late = cutoffState(sailing.cutoffDate, businessToday()) === "passed";
-  const over = bookingOverWords(box, form, shown && !shown.notCounted ? shown : null);
+  const late = on !== null && cutoffState(on.sailing.cutoffDate, businessToday()) === "passed";
+  const over = on && bookingOverWords(on.box, form, shown && !shown.notCounted ? shown : null);
   const figure = (name: "weight" | "volume", label: string, value: number | null, onChange: (v: number | null) => void, max: number) => (
     <div className="flex flex-col gap-1">
       <label htmlFor={`agent-booking-${name}`} className={LABEL_TEXT}>
@@ -135,8 +140,8 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
       size="large"
       maskClosable={false}
       closable={!saving}
-      title={shown ? "Change booking" : "Add shipment"}
-      subtitle={`${sailingTitle(sailing)} · ${sailing.pol} → ${sailing.pod}`}
+      title={shown ? "Change booking" : on ? "Add shipment" : "Book new cargo"}
+      subtitle={on ? `${sailingTitle(on.sailing)} · ${on.sailing.pol} → ${on.sailing.pod}` : service && [service.name, routeWords(service)].filter(Boolean).join(" · ")}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           {leaving ? (
@@ -164,11 +169,11 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
         ) : (
           <div className="flex flex-col gap-1.5">
             <Segmented className="self-start" aria-label="Kind of shipment" options={KINDS} value={form.kind} onChange={(v) => pickKind(v as BookingKind)} />
-            <p className={`${HINT} m-0`}>{KIND_HINT[form.kind]}</p>
+            <p className={`${HINT} m-0`}>{on || form.kind === "routed" ? KIND_HINT[form.kind] : "Cargo of our customer that is not in your list yet."}</p>
           </div>
         )}
 
-        {!shown && form.kind === "nominated" && (
+        {!shown && on && form.kind === "nominated" && (
           <div className="flex flex-col gap-1">
             <label htmlFor="agent-booking-shipment" className={LABEL_TEXT}>
               Our shipment (optional)
@@ -243,9 +248,9 @@ export function AgentBookingModal({ open, onClose, sailing, box, booking }: Agen
           </div>
         )}
 
-        {late && (
+        {late && on && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
-            The cut-off was on {formatDate(sailing.cutoffDate)}. You can still send it, but it may not be accepted.
+            The cut-off was on {formatDate(on.sailing.cutoffDate)}. You can still send it, but it may not be accepted.
           </p>
         )}
         {over && (

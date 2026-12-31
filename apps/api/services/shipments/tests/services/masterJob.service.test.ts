@@ -1661,6 +1661,16 @@ describe("a house leaving a master job whose costs were split (Test Council S1-Q
     for (const m of said) expect(m).toContain("Process the split again on MCZCONSOL00000030's Costs Breakdown.");
   });
 
+  it("asks for a handling agent's mark too, whose account may read neither our costs nor our users", async () => {
+    vi.mocked(invoicing.invoicingMasterJobCosts).mockResolvedValue(split(3, false) as never);
+    const usersRead = vi.mocked(companyUsers).mock.calls.length;
+    await masterJobService.splitFollowsBox(OLD, COMPANY, [{ id: S, jobNumber: "CZLCL00000299" }], "left_behind", USER, "agent");
+    const company = { userID: "u-system", companyID: COMPANY, role: "user" };
+    expect(invoicing.invoicingMasterJobCosts).toHaveBeenLastCalledWith({ masterJobId: OLD }, { authData: company });
+    expect(vi.mocked(companyUsers).mock.calls.slice(usersRead)).toEqual([[company]]);
+    expect(post).toHaveBeenCalledWith(COMPANY, expect.objectContaining({ authorId: USER, mentionedUserIds: ["u-petra"] }));
+  });
+
   it("tags the master job's people, never the one who took the house off", () => {
     const users = [{ id: "u-petra", email: "petra@cto.cz", displayName: "Petra" }, { id: "u-eva", email: "eva@cto.cz", displayName: "" }];
     const notice = resplitNotice({ jobNumber: "CZLCL00000299" }, { mczNumber: "MCZCONSOL00000030", personInCharge: "petra@cto.cz", holidayCover: "eva@cto.cz — Eva" }, users, "u-petra");

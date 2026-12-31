@@ -70,6 +70,7 @@ vi.mock("../../repositories/masterJobDocument.repository", () => ({ masterJobDoc
 vi.mock("../../services/masterJobRenames.service", () => ({ renameContainersInTurn: vi.fn(async () => false), deliverContainerRenames: vi.fn() }));
 // The push service reads an accepted agent booking's charges from it.
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { getOfCompany: vi.fn() } }));
+vi.mock("../../repositories/coLoadingAgentQueue.repository", () => ({ coLoadingAgentQueueRepository: { cargoOf: vi.fn() } }));
 vi.mock("../../repositories/shipmentRefCounter.repository", () => ({ shipmentRefCounterRepository: { peek: vi.fn() } }));
 vi.mock("../../repositories/container.repository", () => ({
   containerRepository: { syncForShipment: vi.fn(async () => new Map()), listByShipmentId: vi.fn(), listByShipmentIds: vi.fn(), searchMain: vi.fn() },

@@ -80,7 +80,18 @@ describe("the handling agent's account", () => {
     // Its bookings: read what it may book, book, change, withdraw.
     for (const [method, path] of [["GET", `/co-loading/agent/sailings/${id}/shipments`], ["POST", `/co-loading/agent/sailings/${id}/bookings`], ["PUT", `/co-loading/agent/bookings/${id}`], ["POST", `/co-loading/agent/bookings/${id}/withdraw`]] as const)
       expect(agentRoleRefusal("agent", method, path), path).toBeNull();
+    // On import services: its queue, and its own cargo in our boxes.
+    for (const [method, path] of [["GET", `/co-loading/agent/queue`], ["POST", `/co-loading/agent/queue/received`], ["POST", `/co-loading/agent/services/${id}/cargo`], ["PUT", `/co-loading/agent/cargo/${id}`], ["POST", `/co-loading/agent/cargo/${id}/withdraw`], ["POST", `/co-loading/agent/services/${id}/boxes`], ["POST", `/co-loading/agent/boxes/${id}/withdraw`], ["POST", `/co-loading/agent/sailings/${id}/put`], ["POST", `/co-loading/agent/sailings/${id}/take-out`], ["POST", `/co-loading/agent/sailings/${id}/move`], ["POST", `/co-loading/agent/sailings/${id}/mark`], ["POST", `/co-loading/agent/sailings/${id}/close`]] as const)
+      expect(agentRoleRefusal("agent", method, path), path).toBeNull();
     for (const [method, path] of [
+      // Our side of its queue.
+      ["GET", `/co-loading/services/${id}/agent-queue`],
+      ["POST", `/co-loading/services/${id}/agent-queue/confirm`],
+      ["POST", `/co-loading/services/${id}/agent-queue/take-back`],
+      ["POST", `/co-loading/agent-cargo/${id}/accept`],
+      ["POST", `/co-loading/agent-boxes/${id}/approve`],
+      ["GET", "/co-loading/agent-work"],
+      ["PUT", `/co-loading/sailings/${id}/stage`],
       // Our own reads of the same sailings: they carry customers, remarks and what the box is earning.
       ["GET", "/co-loading/board"],
       ["GET", `/co-loading/sailings/${id}`],
@@ -108,7 +119,7 @@ describe("the handling agent's account", () => {
       expect(agentRoleRefusal("agent", method, path), `${method} ${path}`).toBe(AGENT_ROLE_REFUSAL);
     }
     expect(agentRoleRefusal("agent", undefined, undefined)).toBe(AGENT_ROLE_REFUSAL);
-    expect(AGENT_ROLE_OPEN).toHaveLength(7);
+    expect(AGENT_ROLE_OPEN).toHaveLength(19);
   });
 
   it("holds nobody else", () => {
@@ -141,8 +152,28 @@ describe("the guards every service registers", () => {
         (err: Error) => expect(err.message, `${e.service} ${e.name}`).toBe(AGENT_ROLE_REFUSAL),
       );
     }
-    expect(reached.sort()).toEqual(["GET /auth/me", "GET /co-loading/agent/sailings", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001", "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/shipments", "POST /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001/withdraw", "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/bookings", "PUT /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001"]);
-    expect(next).toHaveBeenCalledTimes(7);
+    expect(reached.sort()).toEqual([
+      "GET /auth/me",
+      "GET /co-loading/agent/queue",
+      "GET /co-loading/agent/sailings",
+      "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001",
+      "GET /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/shipments",
+      "POST /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
+      "POST /co-loading/agent/boxes/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
+      "POST /co-loading/agent/cargo/7d9f1c2e-0000-4000-8000-000000000001/withdraw",
+      "POST /co-loading/agent/queue/received",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/bookings",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/close",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/mark",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/move",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/put",
+      "POST /co-loading/agent/sailings/7d9f1c2e-0000-4000-8000-000000000001/take-out",
+      "POST /co-loading/agent/services/7d9f1c2e-0000-4000-8000-000000000001/boxes",
+      "POST /co-loading/agent/services/7d9f1c2e-0000-4000-8000-000000000001/cargo",
+      "PUT /co-loading/agent/bookings/7d9f1c2e-0000-4000-8000-000000000001",
+      "PUT /co-loading/agent/cargo/7d9f1c2e-0000-4000-8000-000000000001",
+    ]);
+    expect(next).toHaveBeenCalledTimes(19);
   });
 
   it("refuses the agent at every endpoint of Warehouse, which has its own guard", async () => {

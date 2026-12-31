@@ -2981,6 +2981,7 @@ export interface CoLoadingServiceItem {
 /** A sailing as the handling agent of its service sees it in the agent portal (lib/coLoadingAgent). No money, nobody of ours named. */
 export interface AgentSailing {
   id: string;
+  serviceId: string;
   /** Its service's name: "Import from Shanghai". */
   serviceLabel: string;
   /** import | export */
@@ -3013,6 +3014,7 @@ export interface AgentSailing {
 
 /** A shipment in the box that names the agent's company as its Agent. */
 export interface AgentShipment {
+  id: string;
   jobNumber: string;
   houseBolNumber: string;
   shipper: string;
@@ -3125,6 +3127,108 @@ export interface AgentShipmentToBook {
   weightKg: number;
   volumeCbm: number;
   dangerous: boolean;
+}
+
+/** Where a shipment of the agent's queue stands (lib/coLoadingAgentQueue queueStatus). */
+export type AgentQueueStatus = "waiting_box" | "in_box" | "loaded" | "short_shipped" | "sailed" | "cancelled";
+
+/** A shipment we confirmed to the handling agent, or one that names it and is in a box of its service. */
+export interface AgentQueueShipment {
+  id: string;
+  serviceId: string;
+  jobNumber: string;
+  houseBolNumber: string;
+  shipper: string;
+  consignee: string;
+  cargoDescription: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  dangerous: boolean;
+  /** "UN 1263 · class 3", each once. */
+  adr: string[];
+  status: AgentQueueStatus;
+  /** The box it is in; null while it waits for one. */
+  sailing: { id: string; name: string; stage: string; departureDate: string | null } | null;
+  /** The day the cargo came to the agent's warehouse; null while it has not. */
+  receivedOn: string | null;
+  confirmedAt: string | null;
+}
+
+/** Cargo the agent asks to book, with no box picked: it goes in its queue once we confirm it. */
+export interface AgentAskedCargo extends AgentBookingInput {
+  id: string;
+  serviceId: string;
+  kind: "nominated" | "routed";
+  status: "asked" | "refused";
+  freightTons: number;
+  /** Why we refused it; "" while it waits. */
+  reason: string;
+  askedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A new box the agent proposes. */
+export interface AgentBoxProposal {
+  id: string;
+  serviceId: string;
+  status: "waiting" | "refused";
+  vessel: string;
+  voyage: string;
+  pol: string;
+  pod: string;
+  hub: string;
+  containerType: string;
+  containerCount: number;
+  cutoffDate: string | null;
+  departureDate: string | null;
+  note: string;
+  reason: string;
+  proposedByName: string;
+  createdAt: string;
+}
+
+/** The handling agent's queue on its import services. */
+export interface AgentQueue {
+  /** The import services it runs; empty when it runs none, and the portal then shows no queue. */
+  services: { id: string; name: string; origin: string; destination: string }[];
+  shipments: AgentQueueShipment[];
+  asked: AgentAskedCargo[];
+  proposals: AgentBoxProposal[];
+  /** Not all shipments are listed: what has sailed is left out first. */
+  more: boolean;
+}
+
+/** One of our shipments that may be confirmed to the handling agent. */
+export interface ShipmentToConfirm {
+  id: string;
+  jobNumber: string;
+  customer: string;
+  shipper: string;
+  consignee: string;
+  status: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+}
+
+/** A service's agent queue for our people: what to confirm, what the agent asks, and where its cargo stands. */
+export interface ServiceAgentQueue {
+  toConfirm: ShipmentToConfirm[];
+  /** Only the newest are listed: the rest shows once these are confirmed. */
+  moreToConfirm: boolean;
+  shipments: AgentQueueShipment[];
+  /** Not all are listed: what has sailed is left out first. */
+  more: boolean;
+  asked: AgentAskedCargo[];
+  proposals: AgentBoxProposal[];
+}
+
+/** The bell: what a handling agent waits for on a service, and what it did by itself since. */
+export interface AgentWork {
+  waiting: { serviceId: string; service: string; asked: number; proposals: number; since: string }[];
+  acts: { id: string; serviceId: string; sailingId: string; service: string; sailing: string; text: string; byName: string; at: string }[];
 }
 
 /** The agent portal's list. */

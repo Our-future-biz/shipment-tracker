@@ -1,0 +1,67 @@
+import type { interfaces } from "@/lib/api/client";
+import type { PillTone } from "@/components/Pill";
+import { overBy } from "./boxUtilization";
+import { LINK_AT_ONCE_MAX } from "./sailings";
+
+// The queue of a handling agent who runs the consolidation of an import service, in words (the server keeps the rules:
+// shipments lib/coLoadingAgentQueue). Pure.
+
+type Status = interfaces.AgentQueueStatus;
+type Shipment = interfaces.AgentQueueShipment;
+type Sailing = interfaces.AgentSailing;
+
+/** The agent fills the boxes itself on import services only. */
+export const agentRunsBoxes = (s: { direction: string }): boolean => s.direction.trim().toLowerCase() === "import";
+
+export const QUEUE_STATUS_LABEL: Record<Status, string> = { waiting_box: "Waiting for a box", in_box: "In a box", loaded: "Loaded", short_shipped: "Short-shipped", sailed: "Sailed", cancelled: "Cancelled" };
+export const QUEUE_STATUS_TONE: Record<Status, PillTone> = { waiting_box: "amber", in_box: "indigo", loaded: "green", short_shipped: "red", sailed: "slate", cancelled: "slate" };
+export const QUEUE_STATUSES = Object.keys(QUEUE_STATUS_LABEL) as Status[];
+
+/** How many stand at each status, only those with any, in the order cargo goes through them. */
+export const statusCounts = (shipments: readonly Pick<Shipment, "status">[]): { status: Status; count: number }[] =>
+  QUEUE_STATUSES.map((status) => ({ status, count: shipments.filter((s) => s.status === status).length })).filter((c) => c.count > 0);
+
+export interface Added {
+  shipments: number;
+  weightKg: number;
+  volumeCbm: number;
+}
+export const addUp = (shipments: readonly { weightKg: number; volumeCbm: number }[]): Added =>
+  shipments.reduce<Added>((sum, s) => ({ shipments: sum.shipments + 1, weightKg: sum.weightKg + s.weightKg, volumeCbm: sum.volumeCbm + s.volumeCbm }), { shipments: 0, weightKg: 0, volumeCbm: 0 });
+
+/** The boxes the agent may put cargo of this service in: open, their departure not passed. `but`: the one it is in. */
+export const boxesFor = (sailings: readonly Sailing[], serviceId: string, today: string, but = ""): Sailing[] =>
+  sailings.filter((s) => s.serviceId === serviceId && s.id !== but && s.stage === "open" && !(s.departureDate !== null && s.departureDate < today));
+
+/** The warning that this cargo takes the box over its planning limit, or null. The server refuses only what the container itself cannot hold. */
+export function overPlanWords(free: Sailing["free"], added: Pick<Added, "weightKg" | "volumeCbm">): string | null {
+  const over = (left: number | null, more: number, kind: "volume" | "weight") => (left !== null && more > left && more > 0 ? overBy(kind, more - left) : "");
+  const parts = [over(free.cbm, added.volumeCbm, "volume"), over(free.kg, added.weightKg, "weight")].filter(Boolean);
+  return parts.length > 0 ? `This goes over the box's planned limit by ${parts.join(" and ")}. You can still do it, up to what the container itself holds.` : null;
+}
+
+/** What asking for cargo shows in the booking form's own terms. */
+export const askedAsBooking = (a: interfaces.AgentAskedCargo): interfaces.AgentBooking => ({ ...a, jobNumber: "", notCounted: "", bookedByName: a.askedByName });
+
+/** What "Tick all" ticks: the first ones, up to what the server takes at once. */
+export const tickedAll = (ids: readonly string[]): string[] => ids.slice(0, LINK_AT_ONCE_MAX);
+/** Nothing more can be ticked: said beside the ticks, in words. */
+export const ticksFull = (ticked: number): boolean => ticked >= LINK_AT_ONCE_MAX;
+export const TICKS_FULL_WORDS = `${LINK_AT_ONCE_MAX} are ticked: that is the most at once.`;
+
+export const shipmentsWords = (n: number): string => `${n} ${n === 1 ? "shipment" : "shipments"}`;
+
+/** A proposed box starts from the service's last sailing: its ports, hub and container; the vessel and the dates are new. */
+export function proposalStart(sailings: readonly Sailing[], serviceId: string) {
+  const last = sailings.filter((s) => s.serviceId === serviceId).at(-1);
+  return { vessel: "", voyage: "", pol: last?.pol ?? "", pod: last?.pod ?? "", hub: last?.hub ?? "", containerType: last?.containerType ?? "", containerCount: 1 as number | null, cutoffDate: null as string | null, departureDate: null as string | null };
+}
+
+/** The places the service's sailings name, each once, to pick from. */
+export const placesOf = (sailings: readonly Sailing[], serviceId: string, of: "pol" | "pod" | "hub"): string[] => [...new Set(sailings.filter((s) => s.serviceId === serviceId).map((s) => s[of]).filter(Boolean))];
+
+/** A service's route; "" when neither end is given, so no lone arrow is shown. */
+export const routeWords = (s: { origin: string; destination: string }): string => [s.origin, s.destination].filter(Boolean).join(" → ");
+
+/** The agent's bookings and proposed boxes that wait on the service: they hold its closing and another agent on it. */
+export const askedOf = (waiting: readonly { serviceId: string; asked: number; proposals: number }[], serviceId: string): number => waiting.reduce((n, w) => n + (w.serviceId === serviceId ? w.asked + w.proposals : 0), 0);

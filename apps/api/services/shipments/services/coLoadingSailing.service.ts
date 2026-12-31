@@ -34,7 +34,7 @@ import { companyUsers, companyUsersWithRoles } from "../../../lib/companyUsers";
 import { detailsTold, earlierSaves, goodsCompleted, isDangerousNotice, type CargoLinesSave } from "../lib/coLoadingDangerousDetails";
 import { shipmentAuditRepository } from "../repositories/shipmentAudit.repository";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
-import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown } from "../repositories/coLoadingSailing.repository";
+import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SailingShown, type WithinBox } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
@@ -47,6 +47,7 @@ import { monthSailings, serviceMonths, type ServiceMonths } from "../lib/coLoadi
 import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoadingAccruals";
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
+import { readAs } from "./coLoadingReadAs";
 import { warehouseStatesOf } from "./coLoadingWarehouseFacts";
 import { waitingInBoxes } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
@@ -979,7 +980,7 @@ class CoLoadingSailingService {
    * S1-06) - judged again on the stage under the sailing's lock, which a stage change takes too: one
    * set to Departed while the mark waited for it holds (Review R1-m11).
    */
-  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }): Promise<{ marked: number }> {
+  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox): Promise<{ marked: number }> {
     const ids = this.several(shipmentIds, "mark");
     if (!isLoadState(state)) throw APIError.invalidArgument(`Pick the mark: ${Object.values(LOAD_STATE_LABEL).join(", ")}.`);
     const sailing = await this.get(id, actor.companyID);
@@ -994,7 +995,7 @@ class CoLoadingSailingService {
       const refusal = loadMarkRefusal(now.stage, state, isManager) ?? loadedWithMatchRefusal(now.stage, state, isManager, aboard);
       if (refusal) throw APIError.permissionDenied(refusal);
     };
-    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged, within))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
     // Short-shipped takes it out of the box, any other mark puts it back: the "told that it is over" mark follows.
     await this.boxTouched(sailing.id, actor.companyID, [], false);
     if (state !== "short_shipped") await this.tellDangerousAboard(sailing.id, ids, actor);
@@ -1005,13 +1006,13 @@ class CoLoadingSailingService {
    * Dangerous goods declared on a shipment while it was Short-shipped were told to nobody: it was not in the box. Marked
    * back into it, they are told now, once (tellDangerous claims it). Best effort: the mark stands.
    */
-  private async tellDangerousAboard(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string }): Promise<void> {
+  private async tellDangerousAboard(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }): Promise<void> {
     try {
       const sailing = await repo.get(sailingId, actor.companyID);
       if (!sailing) return;
       const service = await coLoadingServiceService.get(sailing.serviceId, actor.companyID);
       const box = fillOf(sailing, service, await coLoadingServiceService.planningVolumePct(actor.companyID), await repo.boxShipments(sailing.id, actor.companyID));
-      for (const row of box.rows) if (shipmentIds.includes(row.shipmentId) && row.dangerousSinceLinked) await this.tellDangerous(sailing, box, row.shipmentId, actor.companyID, actor.userID);
+      for (const row of box.rows) if (shipmentIds.includes(row.shipmentId) && row.dangerousSinceLinked) await this.tellDangerous(sailing, box, row.shipmentId, actor.companyID, actor.userID, undefined, actor.role);
     } catch (err) {
       log.warn(err, "Co-Loading: the box could not be read for dangerous goods after a mark", { sailingId });
     }
@@ -1418,9 +1419,9 @@ class CoLoadingSailingService {
    * sailing - once: the telling is claimed on its link first, and given back when the line cannot be
    * written. A link from before this was remembered tells nothing. Told while a line was half filled, it is
    * told once more by the save that completes the line for the first time (`lines`; lib/coLoadingDangerousDetails).
-   * Best effort, never throws.
+   * `role`: of who did it, for whom the users are read as (readAs). Best effort, never throws.
    */
-  private async tellDangerous(sailing: CoLoadingSailingRecord, box: BoxUtilization, shipmentId: string, companyId: string, authorId: string, lines?: CargoLinesSave): Promise<void> {
+  private async tellDangerous(sailing: CoLoadingSailingRecord, box: BoxUtilization, shipmentId: string, companyId: string, authorId: string, lines?: CargoLinesSave, role?: string): Promise<void> {
     try {
       const row = box.rows.find((r) => r.shipmentId === shipmentId);
       if (!row || !dangerousAboard(row) || !row.dangerousSinceLinked) return;
@@ -1429,8 +1430,9 @@ class CoLoadingSailingService {
       const tell = async (completed: boolean, since: Date, said: (messages: string[]) => boolean): Promise<void> => {
         const author = isUuid(authorId) ? authorId : (await serviceActor(companyId)).userID;
         // Once the box has sailed, the managers hear of it too (Test Council S1-11); the line is worded by the stage.
-        const managers = stageHasLeft(sailing.stage) ? (await companyUsersWithRoles()).filter((u) => canManageServices(u.role)) : [];
-        const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById, stage: sailing.stage }, await companyUsers(), row.adr, author, managers, completed);
+        const as = await readAs(role, companyId);
+        const managers = stageHasLeft(sailing.stage) ? (await companyUsersWithRoles(as)).filter((u) => canManageServices(u.role)) : [];
+        const notice = dangerousSinceLinkedNotice(shipment, { name: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), createdById: sailing.createdById, stage: sailing.stage }, await companyUsers(as), row.adr, author, managers, completed);
         await shipmentCommentRepository.createUnless(companyId, { shipmentId, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) }, since, said);
       };
       const claiming = new Date();
@@ -1468,7 +1470,7 @@ class CoLoadingSailingService {
    * Moves several shipments to another sailing of the service with one reason, all or none (Council
    * Outlay 14, A9): the rules of a single move hold for each. Not while the service is closed.
    */
-  async moveShipments(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, actor: { userID: string; companyID: string }): Promise<{ moved: number }> {
+  async moveShipments(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, actor: { userID: string; companyID: string }, within?: WithinBox): Promise<{ moved: number }> {
     const ids = this.several(shipmentIds, "move");
     const { from, day } = await this.moveAsked(sailingId, toSailingId, reason, actor.companyID, ids.length > 1);
     // A shipment the box is not for stays out of the next box too (K3): none is moved while one of them is such.
@@ -1479,7 +1481,7 @@ class CoLoadingSailingService {
     });
     if (odd.length > 0) throw APIError.failedPrecondition(`${odd.join(", ")}: ${odd.length === 1 ? "it" : "they"} cannot go on another sailing of this service. Remove ${odd.length === 1 ? "it" : "them"} from this one instead. Nothing was moved.`);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const outcome = await repo.moveMany(from.id, toSailingId, ids, actor.companyID, by, reason.trim(), this.moveJudged(reason, day));
+    const outcome = await repo.moveMany(from.id, toSailingId, ids, actor.companyID, by, reason.trim(), this.moveJudged(reason, day), within);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "not_on_it") throw APIError.notFound("A shipment is no longer on this sailing: nothing was moved. Read the list again.");
     await Promise.all([this.boxTouched(toSailingId, actor.companyID, ids, false), this.boxTouched(from.id, actor.companyID, [], false)]);
@@ -1521,7 +1523,7 @@ class CoLoadingSailingService {
    * R1-m5): every screen that links to one asks first. Linked Loaded there with a party that matched in
    * sanctions screening is a manager's word, as marking it Loaded is (loadedWithMatchRefusal).
    */
-  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }, reason?: string, loadState?: string): Promise<{ linked: number }> {
+  async linkShipments(sailingId: string, shipmentIds: string[], actor: { userID: string; companyID: string; role?: string }, reason?: string, loadState?: string, within?: WithinBox): Promise<{ linked: number }> {
     const ids = [...new Set(shipmentIds)];
     if (ids.length === 0) throw APIError.invalidArgument("Pick the shipments to link.");
     // The API takes no more (MaxLen); never some of them in silence.
@@ -1549,7 +1551,7 @@ class CoLoadingSailingService {
       if (matched) throw APIError.permissionDenied(matched);
       const note = now.stage === "open" ? "" : (reason ?? "").trim();
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
-    });
+    }, within);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     // Linked meanwhile by someone else: nothing is linked, and the list read again shows where.
     if (outcome === "taken") throw APIError.alreadyExists("A shipment was linked to a sailing meanwhile: nothing was linked. Try again.");
@@ -1587,7 +1589,7 @@ class CoLoadingSailingService {
     if (left) await this.boxTouched(left, companyId, [], false);
   }
 
-  async create(serviceId: string, input: SailingInput, actor: { userID: string; companyID: string }): Promise<CoLoadingSailingItem> {
+  async create(serviceId: string, input: SailingInput, actor: { userID: string; companyID: string }, within?: Parameters<typeof repo.create>[1]): Promise<CoLoadingSailingItem> {
     const checked = checkSailingInput(input, today());
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
     // A closed service takes nothing new until it is reopened.
@@ -1599,7 +1601,7 @@ class CoLoadingSailingService {
       ...checked.values,
       createdById: by.id,
       createdByName: by.name,
-    });
+    }, within);
     // The service's default box costs, on each of the new sailing's containers (Council Outlay 14, B4):
     // it has costs from day one, which a manager corrects. Set by nobody, so they lock neither Edit
     // sailing nor a removal of a sailing made by mistake (coLoadingBoxCost.repository costedContainers).

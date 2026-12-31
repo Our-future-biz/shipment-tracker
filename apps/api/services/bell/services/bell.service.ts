@@ -24,6 +24,7 @@ const READS = {
   coverNotes: () => shipments.coverNotesForMe(),
   importInstructions: () => shipments.importInstructionsWaiting(),
   agentBookings: () => shipments.coLoadingAgentBookingsWaiting(),
+  agentWork: () => shipments.coLoadingAgentWork(),
   sellingAmounts: () => invoicing.sellingAmountRequestForMe(),
   creditNotes: () => invoicing.creditNoteRequestForMe(),
   invoiceChanges: () => invoicing.invoiceChangeRequestForMe(),

@@ -10,7 +10,7 @@ export type BellPartName =
   | "customsOfficeAnswers" | "customsOfficeWaiting" | "documentChangeAnswers" | "documentChangeWaiting"
   | "releaseAnswers" | "releaseWaiting" | "customsVerdicts" | "trackingNotices" | "coverNotes" | "importInstructions"
   | "sellingAmounts" | "creditNotes" | "invoiceChanges" | "supplierInvoices" | "receivables" | "supplierApprovals"
-  | "approvalChats" | "warehouseHandovers" | "truckingNotices" | "truckingApprovals" | "agentBookings";
+  | "approvalChats" | "warehouseHandovers" | "truckingNotices" | "truckingApprovals" | "agentBookings" | "agentWork";
 
 /** The parts asked within this long of each other go in one request. */
 const GATHER_MS = 10;

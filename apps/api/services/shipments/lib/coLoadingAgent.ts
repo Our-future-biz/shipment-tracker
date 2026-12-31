@@ -68,6 +68,7 @@ export function agentSailing(item: CoLoadingSailingItem, service: { name: string
   const arrival = item.masterJobArrival;
   return {
     id: item.id,
+    serviceId: item.serviceId,
     serviceLabel: service.name,
     direction: service.direction,
     vessel: item.vessel,
@@ -134,6 +135,7 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
       if (!facts) return [];
       return [
         {
+          id: r.shipmentId,
           jobNumber: r.jobNumber,
           houseBolNumber: facts.houseBolNumber,
           shipper: facts.shipper,

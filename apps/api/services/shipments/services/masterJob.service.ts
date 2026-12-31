@@ -23,6 +23,7 @@ import { masterJobNumberFor } from "../lib/masterJobNumber";
 import { goingModesOf, housesDirection, linkKindProblem, linkModeProblem, loadTypeKindProblem, loadTypesOf, masterJobMode, masterModeProblem } from "../lib/masterJobKind";
 import { containerChanges, fieldChanges } from "../lib/masterJobHistory";
 import { masterJobHistoryRepository } from "../repositories/masterJobHistory.repository";
+import { readAs } from "./coLoadingReadAs";
 import { masterJobHistoryService } from "./masterJobHistory.service";
 import { followBoxesInTurn, numbersByHouse, recordedOfBoxes, type HadContainers } from "./masterJobBoxFollow";
 import { deliverContainerRenames, renameContainersInTurn } from "./masterJobRenames.service";
@@ -1431,14 +1432,15 @@ class MasterJobService {
    * process the split again (Test Council S1-Q4 (b)). The split is a person's decision: nothing is
    * re-split here. Best effort: the house is off the master job either way.
    */
-  private async askToResplit(masterJobId: string, companyId: string, house: { id: string; jobNumber: string }, userId?: string, what: SplitMoved = "left"): Promise<void> {
+  private async askToResplit(masterJobId: string, companyId: string, house: { id: string; jobNumber: string }, userId?: string, what: SplitMoved = "left", role?: string): Promise<void> {
     try {
-      const { split } = await invoicing.invoicingMasterJobCosts({ masterJobId });
+      const as = await readAs(role, companyId);
+      const { split } = await (as ? invoicing.invoicingMasterJobCosts({ masterJobId }, { authData: as }) : invoicing.invoicingMasterJobCosts({ masterJobId }));
       if (!resplitNeeded(split)) return;
       const masterJob = await masterJobRepository.getByIdForCompany(masterJobId, companyId);
       if (!masterJob) return;
       const author = await this.authorOf(companyId, userId);
-      const notice = resplitNotice(house, masterJob, await companyUsers(), author, split, what);
+      const notice = resplitNotice(house, masterJob, await companyUsers(as), author, split, what);
       await shipmentCommentRepository.createForCompany(companyId, { shipmentId: house.id, authorId: author, message: notice.message, mentionedUserIds: notice.tagged.map((u) => u.id) });
     } catch (err) {
       log.warn(err, "master job: the people were not asked to process the split again", { masterJobId, shipmentId: house.id });
@@ -1447,10 +1449,10 @@ class MasterJobService {
 
   /**
    * Shipments still on this master job that are in its box no more (Short-shipped), or are again: only what sailed carries
-   * its costs, so its people are asked to process the split again, as when one leaves. Best effort: the mark stands.
+   * its costs, so its people are asked to process the split again, as when one leaves. `role`: of who marked it (readAs). Best effort: the mark stands.
    */
-  async splitFollowsBox(masterJobId: string, companyId: string, houses: readonly { id: string; jobNumber: string }[], what: "left_behind" | "back_in_box", userId: string): Promise<void> {
-    for (const house of houses) await this.askToResplit(masterJobId, companyId, house, userId, what);
+  async splitFollowsBox(masterJobId: string, companyId: string, houses: readonly { id: string; jobNumber: string }[], what: "left_behind" | "back_in_box", userId: string, role?: string): Promise<void> {
+    for (const house of houses) await this.askToResplit(masterJobId, companyId, house, userId, what, role);
   }
 
   /** The company's live master jobs among `ids`; ids that are no ids, deleted or unknown ones are left out. */

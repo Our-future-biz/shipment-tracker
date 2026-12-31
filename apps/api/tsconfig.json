@@ -18,5 +18,6 @@
       "~encore/*": ["./encore.gen/*"]
     }
   },
-  "include": ["**/*"]
+  "include": ["**/*"],
+  "exclude": ["node_modules", "encore.gen/internal/entrypoints/combined/main.ts"]
 }

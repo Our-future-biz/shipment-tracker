@@ -13,6 +13,7 @@ import { coLoadingServiceTable as services } from "../../schemas/coLoadingServic
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { waitingInBoxes } from "../../services/coLoadingWaiting";
 
 // A handling agent's bookings against the shipments database. Runs only under `encore test`
 // (SHIPMENTS_DB_TESTS=1 encore test services/shipments/tests/db).
@@ -49,6 +50,15 @@ describe("a handling agent's booking", () => {
     expect((await repo.waitingOf([s.id], randomUUID())).size).toBe(0);
     const [kept] = await db.select().from(changes).where(and(eq(changes.sailingId, s.id), eq(changes.kind, "agent_booking")));
     expect(kept).toMatchObject({ changedByName: "Agent Wang", newNote: "Agent booking made: routed, Tools, 4 colli, 1,200.5 kg, 5.125 cbm" });
+  });
+
+  it("takes room in the box, but no second room beside the shipment it names when that is put in", async () => {
+    const [companyId, agent] = [randomUUID(), randomUUID()];
+    const [s, own] = [await newSailing(companyId), await newShipment(companyId, agent)];
+    const [named, loose] = [await book(s.id, companyId, agent, own.id), await book(s.id, companyId, agent)] as { id: string }[];
+    const held = async (but?: string[]) => (await waitingInBoxes([s], companyId, but)).get(s.id)!.map((b) => b.id);
+    expect((await held()).sort()).toEqual([named!.id, loose!.id].sort());
+    expect(await held([own.id])).toEqual([loose!.id]);
   });
 
   it("is not made on a closed sailing or in another company", async () => {
