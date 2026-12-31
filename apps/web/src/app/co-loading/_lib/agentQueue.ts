@@ -1,7 +1,7 @@
 import type { interfaces } from "@/lib/api/client";
 import type { PillTone } from "@/components/Pill";
 import { overBy } from "./boxUtilization";
-import { LINK_AT_ONCE_MAX } from "./sailings";
+import { cutoffState, cutoffWords, LINK_AT_ONCE_MAX } from "./sailings";
 
 // The queue of a handling agent who runs the consolidation of an import service, in words (the server keeps the rules:
 // shipments lib/coLoadingAgentQueue). Pure.
@@ -53,6 +53,25 @@ export function overPlanWords(free: Sailing["free"], added: Pick<Added, "weightK
 
 /** What asking for cargo shows in the booking form's own terms. */
 export const askedAsBooking = (a: interfaces.AgentAskedCargo): interfaces.AgentBooking => ({ ...a, jobNumber: "", notCounted: "", bookedByName: a.askedByName });
+
+/** From how many days in the agent's warehouse without a box a shipment is marked for us (Council Outlay 18, D10). */
+export const NO_BOX_DAYS = 3;
+const daysSince = (day: string, today: string) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
+const agoWords = (n: number) => (n <= 0 ? "today" : n === 1 ? "yesterday" : `${n} days ago`);
+
+/**
+ * How long a shipment has stood with the agent, for our own people: red once its box's cut-off has passed and it is not marked
+ * Loaded, amber after three days received without a box. `confirmedDay`: the day we confirmed it, on Prague's calendar. Null when there is nothing to say.
+ */
+export function agentAge(s: Pick<Shipment, "status" | "receivedOn" | "sailing">, confirmedDay: string, today: string): { tone: "red" | "amber" | "plain"; text: string } | null {
+  if (s.status === "in_box" && s.sailing && cutoffState(s.sailing.cutoffDate ?? null, today) === "passed") return { tone: "red", text: `Cut-off passed ${cutoffWords(s.sailing.cutoffDate!, today)}, not marked Loaded` };
+  if (s.status !== "waiting_box") return null;
+  if (s.receivedOn) {
+    const days = daysSince(s.receivedOn, today);
+    return days >= NO_BOX_DAYS ? { tone: "amber", text: `Received, ${days} days without a box` } : null;
+  }
+  return confirmedDay ? { tone: "plain", text: `Confirmed ${agoWords(daysSince(confirmedDay, today))}` } : null;
+}
 
 /** What "Tick all" ticks: the first ones, up to what the server takes at once. */
 export const tickedAll = (ids: readonly string[]): string[] => ids.slice(0, LINK_AT_ONCE_MAX);

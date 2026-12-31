@@ -12,11 +12,11 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
-import { onTheWater, waterAttention } from "../_lib/attention";
+import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { SailingStagePill } from "./SailingStageControl";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder, stageBehind } from "../_lib/sailings";
 import { canManageServices } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
@@ -42,8 +42,8 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
   );
 }
 
-// A Co-Loading service's sailings over its shipments: those still to come by departure, the
-// soonest first, then the ones that have left, folded away (Council Outlay 14, A2). "Create new
+// A Co-Loading service's sailings over its shipments: those past their date and still not set to Departed,
+// those still to come by departure, the soonest first, then the ones that have left, folded away (Council Outlay 14, A2). "Create new
 // sailing" on the right, above the grid's Export. A closed service takes no new sailing until it is reopened.
 export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId: string; closed: boolean; /** weekly | bi_weekly | ad_hoc: how far the next sailing is moved on */ frequency: string }) {
   const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create } = useCoLoadingSailings(serviceId);
@@ -56,10 +56,13 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
   const [creating, setCreating] = useState(false);
   const [showDeparted, setShowDeparted] = useState(false);
   const today = businessToday();
-  const { coming, departed } = sailingsInOrder(sailings, today);
+  const { coming, departed: past } = sailingsInOrder(sailings, today);
+  // One past its departure date that nobody set to Departed is not folded away with those that left: it needs a look, so it stands first.
+  const behind = past.filter((s) => stageBehind(s, today));
+  const departed = past.filter((s) => !behind.includes(s));
   // With nothing to come, the ones that left are the list.
-  const departedShown = showDeparted || coming.length === 0;
-  const shown = departedShown ? [...coming, ...departed] : coming;
+  const departedShown = showDeparted || coming.length + behind.length === 0;
+  const shown = [...behind, ...coming, ...(departedShown ? departed : [])];
 
   const button = (
     <button
@@ -148,6 +151,8 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     <SailingStagePill sailing={s} />
                     {/* Left behind and still on it, as the board says it (COL-1022). */}
                     {onTheWater(s) && <AttentionChips flags={waterAttention(s)} />}
+                    {/* A box still open past its dates, as the board says it (Council Outlay 18, H8). */}
+                    {stageBehind(s, today) && <AttentionChips flags={sailingAttention(s, today).filter((f) => f.key === "stage")} />}
                   </td>
                   <td className={TD}>{s.voyage || "—"}</td>
                   <td className={TD}>{s.pol}</td>
@@ -178,7 +183,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
             </tbody>
           </table>
           {/* The sailings that have left stay in the app, a click away. */}
-          {coming.length > 0 && departed.length > 0 && (
+          {coming.length + behind.length > 0 && departed.length > 0 && (
             <button type="button" className={`${LINK} mt-2 cursor-pointer border-0 bg-transparent p-0 text-[12px]`} aria-expanded={departedShown} onClick={() => setShowDeparted((v) => !v)}>
               {departedShown ? "Hide" : "Show"} the {departed.length === 1 ? "1 sailing that has left" : `${departed.length} sailings that have left`}
             </button>

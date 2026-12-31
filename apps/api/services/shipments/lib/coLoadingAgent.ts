@@ -1,4 +1,4 @@
-import type { AgentAnsweredBooking, AgentBooking, AgentBox, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { AgentAnsweredBooking, AgentBooking, AgentBox, AgentHomeBooking, AgentSailing, AgentShipment, BoxMeter, BoxUtilization, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { boxFillOf } from "./boxUtilization";
 import { bookingFreightTons } from "./coLoadingBooking";
 import { aboard } from "./coLoadingLoadState";
@@ -57,6 +57,31 @@ export function agentAnswered(
     reason: refused ? b.decisionReason : "",
     shipmentIs: refused ? "" : b.shipmentCancelled ? "cancelled" : b.onSailingId === b.sailingId ? "in_box" : "off_sailing",
     decidedAt: (b.decidedAt ?? b.updatedAt).toISOString(),
+  };
+}
+
+/** A booking in the agent's list across sailings. */
+export function agentHomeBooking(b: Parameters<typeof agentAnswered>[0] & { serviceId: string; vessel: string; voyage: string; createdAt: Date }): AgentHomeBooking {
+  const waits = b.status === "waiting";
+  const answer = waits ? null : agentAnswered(b);
+  return {
+    id: b.id,
+    serviceId: b.serviceId,
+    sailingId: b.sailingId,
+    sailing: [b.vessel, b.voyage].filter(Boolean).join(" "),
+    kind: b.kind as AgentBooking["kind"],
+    status: answer?.status ?? "waiting",
+    jobNumber: b.jobNumber,
+    shipper: b.shipper,
+    consignee: b.consignee,
+    reference: b.reference,
+    cargoDescription: b.cargoDescription,
+    colli: b.colli,
+    weightKg: Number(b.weightKg),
+    volumeCbm: Number(b.volumeCbm),
+    reason: answer?.reason ?? "",
+    shipmentIs: answer?.shipmentIs ?? "",
+    at: answer?.decidedAt ?? b.createdAt.toISOString(),
   };
 }
 
@@ -162,9 +187,9 @@ export function agentBox(box: BoxUtilization, own: OwnShipments, bookings: Agent
   };
 }
 
-/** The soonest first by what closes: the cut-off, else the departure; then the undated, and last those whose departure day has passed: nothing is booked on them. */
+/** What takes cargo first, the soonest by what closes - the cut-off, else the departure - then the undated; after them those closed for cargo, and last those whose departure day has passed. */
 export const agentOrder = (today: string) => (a: AgentSailing, b: AgentSailing): number => {
-  const late = (s: AgentSailing) => Number(s.departureDate !== null && s.departureDate < today);
+  const rank = (s: AgentSailing) => (s.departureDate !== null && s.departureDate < today ? 2 : s.stage === "open" ? 0 : 1);
   const day = (s: AgentSailing) => s.cutoffDate ?? s.departureDate ?? "9999-12-31";
-  return late(a) - late(b) || day(a).localeCompare(day(b)) || a.vessel.localeCompare(b.vessel);
+  return rank(a) - rank(b) || day(a).localeCompare(day(b)) || a.vessel.localeCompare(b.vessel);
 };

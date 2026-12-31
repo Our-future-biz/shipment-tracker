@@ -2,88 +2,63 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Button, Select } from "antd";
-import { PlusOutlined } from "@ant-design/icons";
+import { Button } from "antd";
+import { DownloadOutlined, PlusOutlined } from "@ant-design/icons";
 import { ConfirmModal } from "@/components/ConfirmModal";
-import { EMPTY_CELL } from "@/components/EmptyCell";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
-import { useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentAskedCargo, type AgentBoxProposal } from "@/hooks/useCoLoadingServices";
+import { useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentAskedCargo, type AgentBoxProposal, type AgentQueueShipment } from "@/hooks/useCoLoadingServices";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate } from "@/lib/date";
+import { downloadCsv } from "@/lib/csv";
+import { businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
-import { BOOKING_KIND_LABEL, chargeWords } from "../../_lib/agentBooking";
+import { EMPTY_STATE, HINT, LINK, REF } from "@/styles/ui";
+import { answersShown, bookingMatches, byReceived, fileName, queueCsv, receivedNoBox, shipmentMatches, toReceive, type HomeService, type HomeView, type ReceivedSort } from "../../_lib/agentHome";
 import { agentSailingHref, notAllWords } from "../../_lib/agentPortal";
-import { askedAsBooking, countsOf, QUEUE_STATUS_LABEL, routeWords, ticksFull, TICKS_FULL_WORDS } from "../../_lib/agentQueue";
-import { containersWords, tableCbm, tableKg } from "../../_lib/boxUtilization";
+import { askedAsBooking, countsOf, QUEUE_STATUS_LABEL, shipmentsWords, statusCounts, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../../_lib/agentQueue";
+import { containersWords } from "../../_lib/boxUtilization";
 import { sailingTitle } from "../../_lib/sailings";
+import { PhoneBar } from "../../_components/PhoneCards";
 import { QueueTable } from "../../_components/QueueTable";
 import { RefreshFailed } from "../../_components/ReadFailed";
 import { AgentBookingModal } from "./AgentBookingModal";
+import { BookingRows } from "./BookingRows";
 import { PickBoxModal } from "./PickBoxModal";
 import { ProposeBoxModal } from "./ProposeBoxModal";
 import { ReceivedModal } from "./ReceivedModal";
 
+const ASKED = { asked: { tone: "amber", text: "Waiting for us" }, confirmed: { tone: "green", text: "Confirmed" }, refused: { tone: "red", text: "Refused" } } as const;
+
 function Asked({ asked, actions }: { asked: AgentAskedCargo[]; actions?: { change: (a: AgentAskedCargo) => void; withdraw: (a: AgentAskedCargo) => void } }) {
-  if (asked.length === 0) return null;
+  const size = useNarrowWindow() ? "large" : "small";
   return (
-    <SectionCard title="Bookings we have not confirmed" bodyClassName="p-0" extra={<CountChip count={asked.length} />}>
-      <div className="relative overflow-x-auto">
-        <table className="w-full border-collapse">
-          <thead>
-            <tr>
-              <th className={`${TH} !pl-4`}>Booking</th>
-              <th className={TH}>Shipper</th>
-              <th className={TH}>Consignee</th>
-              <th className={`${TH} !text-right`}>Colli</th>
-              <th className={`${TH} !text-right`}>Weight (kg)</th>
-              <th className={`${TH} !text-right`}>Volume (cbm)</th>
-              <th className={TH}>Revenue and collectables</th>
-              <th className={`${TH} !pr-4`}>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {asked.map((a) => (
-              <tr key={a.id}>
-                <td className={`${TD} !pl-4`}>
-                  <span className="font-semibold">{BOOKING_KIND_LABEL[a.kind]}</span>
-                  {a.reference && <span className={`block text-[11px] text-slate-500 ${REF}`}>{a.reference}</span>}
-                  {a.cargoDescription && <span className="block max-w-[260px] truncate text-[11px] text-slate-500">{a.cargoDescription}</span>}
-                </td>
-                <td className={TD}>{a.shipper || EMPTY_CELL}</td>
-                <td className={TD}>{a.consignee || EMPTY_CELL}</td>
-                <td className={`${TD} text-right tabular-nums`}>{a.colli.toLocaleString("en-US")}</td>
-                <td className={`${TD} text-right tabular-nums`}>{tableKg(a.weightKg)}</td>
-                <td className={`${TD} text-right tabular-nums`}>{tableCbm(a.volumeCbm)}</td>
-                <td className={`${TD} tabular-nums`}>{a.charges.length === 0 ? EMPTY_CELL : a.charges.map((c, i) => <span key={i} className="block">{chargeWords(c)}</span>)}</td>
-                <td className={`${TD} !pr-4`}>
-                  <span className="flex flex-wrap items-center gap-1">
-                    <Pill tone={a.status === "refused" ? "red" : "amber"}>{a.status === "refused" ? "Refused" : "Waiting for us"}</Pill>
-                    {actions && a.status === "asked" && (
-                      <span className="ml-auto flex gap-1">
-                        <Button size="small" onClick={() => actions.change(a)}>
-                          Change
-                        </Button>
-                        <Button size="small" danger onClick={() => actions.withdraw(a)}>
-                          Withdraw
-                        </Button>
-                      </span>
-                    )}
-                  </span>
-                  {a.reason && <span className="mt-0.5 block max-w-[320px] text-[12px] [overflow-wrap:anywhere]">{a.reason}</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </SectionCard>
+    <BookingRows
+      title={actions ? "Your bookings" : "The agent's bookings"}
+      rows={asked}
+      statusTitle="Our answer"
+      status={(a) => <Pill tone={ASKED[a.status].tone}>{ASKED[a.status].text}</Pill>}
+      note={(a) => a.reason}
+      actions={(a) =>
+        actions && a.status === "asked" ? (
+          <>
+            <Button size={size} onClick={() => actions.change(a)}>
+              Change
+            </Button>
+            <Button size={size} danger onClick={() => actions.withdraw(a)}>
+              Withdraw
+            </Button>
+          </>
+        ) : null
+      }
+      footer={<p className={`${HINT} m-0 px-4 py-3`}>What we answered stays here for 30 days. A confirmed one is among the shipments, with our job number.</p>}
+    />
   );
 }
 
 function Proposals({ proposals, withdraw }: { proposals: AgentBoxProposal[]; withdraw?: (p: AgentBoxProposal) => void }) {
+  const size = useNarrowWindow() ? "large" : "small";
   if (proposals.length === 0) return null;
   return (
     <SectionCard title="Proposed boxes" bodyClassName="p-0" extra={<CountChip count={proposals.length} />}>
@@ -93,13 +68,13 @@ function Proposals({ proposals, withdraw }: { proposals: AgentBoxProposal[]; wit
             <span className={`${REF} font-semibold`}>{sailingTitle(p)}</span>
             <span>
               {p.pol} → {p.pod} · {containersWords(p)}
-              {p.cutoffDate && ` · cut-off ${formatDate(p.cutoffDate)}`}
-              {p.departureDate && ` · departure ${formatDate(p.departureDate)}`}
+              {p.cutoffDate && ` · cut-off ${formatDayWords(p.cutoffDate)}`}
+              {p.departureDate && ` · departure ${formatDayWords(p.departureDate)}`}
             </span>
             <Pill tone={p.status === "refused" ? "red" : "amber"}>{p.status === "refused" ? "Refused" : "Waiting for us"}</Pill>
             {p.reason && <span className="[overflow-wrap:anywhere]">{p.reason}</span>}
             {withdraw && p.status === "waiting" && (
-              <Button size="small" danger className="ml-auto" onClick={() => withdraw(p)}>
+              <Button size={size} danger className="ml-auto" onClick={() => withdraw(p)}>
                 Withdraw
               </Button>
             )}
@@ -110,39 +85,62 @@ function Proposals({ proposals, withdraw }: { proposals: AgentBoxProposal[]; wit
   );
 }
 
-// The queue of a handling agent who runs the consolidation of import services: the shipments we confirmed, with where
-// each stands, to tick and put in a box - and what the agent asked us for. Nothing is shown to an agent of export
-// services only. `agent`: whose queue our own people look at; they change nothing in it.
-export function AgentQueue({ agent }: { agent?: string }) {
+interface AgentQueueProps {
+  /** Whose queue our own people look at; they change nothing in it. */
+  agent?: string;
+  service: HomeService;
+  /** The count pressed on top; null for the whole queue. */
+  view: HomeView | null;
+  search: string;
+}
+
+/** Received, and in no box: a tab beside those of the statuses. */
+const RECEIVED_NO_BOX = "received_no_box";
+
+// The queue of a handling agent who runs the consolidation of an import service: the shipments we confirmed, with where
+// each stands, to tick and put in a box - and what the agent asked us for.
+export function AgentQueue({ agent, service, view, search }: AgentQueueProps) {
   const { queue, isLoading, isError, error, refreshFailed, refetch } = useAgentQueue(agent);
   const { sailings } = useAgentSailings(agent);
   const actions = useAgentQueueActions();
   const message = useMessages();
-  const [picked, setPicked] = useState<string | null>(null);
+  const narrow = useNarrowWindow();
   const [status, setStatus] = useState<string>("all");
+  const [sort, setSort] = useState<ReceivedSort>("");
   const [ticked, setTicked] = useState<string[]>([]);
+  // The one shipment whose own button was pressed; null while the dialogs are for the ticked ones.
+  const [one, setOne] = useState<AgentQueueShipment | null>(null);
   const [open, setOpen] = useState<"box" | "received" | "book" | "propose" | null>(null);
   const [changed, setChanged] = useState<AgentAskedCargo | null>(null);
   const [leaving, setLeaving] = useState<{ asked: AgentAskedCargo } | { box: AgentBoxProposal } | null>(null);
   const isAgent = !agent;
-  const services = queue?.services ?? [];
-  const service = services.find((s) => s.id === picked) ?? services[0] ?? null;
-  const own = (queue?.shipments ?? []).filter((s) => s.serviceId === service?.id);
-  const shown = status === "all" ? own : own.filter((s) => s.status === status);
-  const chosen = shown.filter((s) => ticked.includes(s.id));
-  // What a tick can do nothing with has none; a shipment that left the list loses its own.
-  useEffect(() => setTicked([]), [service?.id, status]);
+  const mine = <T extends { serviceId: string }>(list: readonly T[]) => list.filter((x) => x.serviceId === service.id);
+  const own = mine(queue?.shipments ?? []);
+  const found = own.filter((s) => shipmentMatches(s, search));
+  const inView = (s: AgentQueueShipment) => (view === "receive" ? toReceive(s) : view === "box" ? s.status === "waiting_box" : status === "all" || (status === RECEIVED_NO_BOX ? receivedNoBox(s) : s.status === status));
+  const shown = byReceived(found.filter(inView), sort);
+  // Ticks stay through a search, so that shipments looked up one after another are done together; a shipment that left the list loses its own.
+  const chosen = own.filter((s) => inView(s) && ticked.includes(s.id));
+  useEffect(() => setTicked([]), [status, view]);
 
   if (isLoading) return <p className={`${HINT} m-0`}>Loading your shipments…</p>;
   if (!queue) return <LoadFailed what="the shipments" error={isError ? apiErrorMessage(error) : ""} onRetry={() => void refetch()} />;
-  if (!service) return null;
 
-  const counts = countsOf(queue, service.id);
+  // While searching, what was found is counted: the server's counts are of all of them.
+  const counts = search ? statusCounts(found) : countsOf(queue, service.id);
   const total = counts.reduce((n, c) => n + c.count, 0);
-  const inTab = status === "all" ? total : (counts.find((c) => c.status === status)?.count ?? 0);
+  const noBox = found.filter(receivedNoBox).length;
+  // What a cut list leaves out is known for the statuses only.
+  const inTab = view === "receive" || status === RECEIVED_NO_BOX ? shown.length : view === "box" ? (counts.find((c) => c.status === "waiting_box")?.count ?? 0) : status === "all" ? total : (counts.find((c) => c.status === status)?.count ?? 0);
   const coming = sailings?.coming ?? [];
   const boxable = chosen.length > 0 && chosen.every((s) => s.status === "waiting_box");
-  const mine = <T extends { serviceId: string }>(list: readonly T[]) => list.filter((x) => x.serviceId === service.id);
+  const forModal = one ? [one] : chosen;
+  const start = (what: "box" | "received", s: AgentQueueShipment | null) => {
+    setOne(s);
+    setOpen(what);
+  };
+  // "Tick all" is for what is listed: what was ticked before a search stays.
+  const tick = (ids: string[]) => setTicked(ids.length === 0 ? [] : tickedAll([...new Set([...chosen.filter((s) => !shown.includes(s)).map((s) => s.id), ...ids])]));
   const withdraw = async () => {
     if (!leaving) return;
     try {
@@ -154,91 +152,125 @@ export function AgentQueue({ agent }: { agent?: string }) {
     }
     setLeaving(null);
   };
+  const tickWords = [chosen.length > 0 && `${shipmentsWords(chosen.length)} ticked.`, ticksFull(chosen.length) && TICKS_FULL_WORDS, chosen.length > 0 && !boxable && "Move or take out what is in a box on the box's own page."].filter(Boolean).join(" ");
+  const buttons = (
+    <>
+      <Button size={narrow ? "large" : "middle"} disabled={chosen.length === 0} onClick={() => start("received", null)}>
+        Mark received
+      </Button>
+      <Button size={narrow ? "large" : "middle"} type="primary" disabled={!boxable} onClick={() => start("box", null)}>
+        Put in a box
+      </Button>
+    </>
+  );
+  const title = view === "receive" ? "To receive" : view === "box" ? "To put in a box" : isAgent ? "Your shipments" : "The agent's shipments";
 
   return (
     <div className="flex flex-col gap-4">
       {refreshFailed && <RefreshFailed boxed what="list of shipments" onRetry={refetch} />}
-      <div className="flex flex-wrap items-center gap-2">
-        {services.length > 1 ? (
-          <Select aria-label="Service" className="min-w-[260px]" value={service.id} onChange={setPicked} options={services.map((s) => ({ value: s.id, label: s.name }))} />
-        ) : (
-          <span className="text-[14px] font-semibold text-slate-900">{service.name}</span>
-        )}
-        <span className={HINT}>{routeWords(service)}</span>
-        {isAgent && (
-          <span className="ml-auto flex flex-wrap gap-2">
-            <Button
-              icon={<PlusOutlined />}
-              onClick={() => {
-                setChanged(null);
-                setOpen("book");
-              }}
-            >
-              Book new cargo
-            </Button>
-            <Button icon={<PlusOutlined />} onClick={() => setOpen("propose")}>
-              Propose a box
-            </Button>
-          </span>
-        )}
-      </div>
-      <SectionCard title={isAgent ? "Your shipments" : "The agent's shipments"} bodyClassName="p-0" extra={total > 0 ? <CountChip count={total} /> : undefined}>
-        {total === 0 ? (
-          <p className={`${EMPTY_STATE} m-0`}>No shipment is confirmed yet.</p>
-        ) : (
-          <>
-            <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
-              <PillTabs tabs={[{ key: "all", label: `All ${total}` }, ...counts.map((c) => ({ key: c.status as string, label: `${QUEUE_STATUS_LABEL[c.status]} ${c.count}` }))]} active={status} onChange={setStatus} />
-              {isAgent && (
-                <span className="ml-auto flex flex-wrap items-center gap-2">
-                  {ticksFull(chosen.length) && <span className={HINT}>{TICKS_FULL_WORDS}</span>}
-                  {chosen.length > 0 && !boxable && <span className={HINT}>Move or take out what is in a box on the box&apos;s own page.</span>}
-                  <Button disabled={chosen.length === 0} onClick={() => setOpen("received")}>
-                    Mark received
-                  </Button>
-                  <Button type="primary" disabled={!boxable} onClick={() => setOpen("box")}>
-                    Put in a box
-                  </Button>
-                </span>
-              )}
-            </div>
-            {shown.length === 0 ? (
-              <p className={`${EMPTY_STATE} m-0`}>{inTab > 0 ? "None of these is listed: your list is full." : "No shipment stands there now."}</p>
-            ) : (
-              <QueueTable
-                shipments={shown}
-                ticks={isAgent ? { ticked: chosen.map((s) => s.id), set: setTicked, can: (s) => s.status !== "sailed" && s.status !== "cancelled" } : undefined}
-                job={(s) => s.jobNumber || "(no number yet)"}
-                box={(sailing) => (
-                  <Link href={agentSailingHref(sailing.id, agent)} className={`${LINK} ${REF}`}>
-                    {sailing.name}
-                  </Link>
+      {isAgent && view === null && (
+        <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
+          <Button
+            size={narrow ? "large" : "middle"}
+            icon={<PlusOutlined />}
+            onClick={() => {
+              setChanged(null);
+              setOpen("book");
+            }}
+          >
+            Book new cargo
+          </Button>
+          <Button size={narrow ? "large" : "middle"} icon={<PlusOutlined />} onClick={() => setOpen("propose")}>
+            Propose a box
+          </Button>
+        </div>
+      )}
+      {view !== "waiting" && view !== "refused" && (
+        <SectionCard title={title} bodyClassName="p-0" extra={inTab > 0 ? <CountChip count={view ? inTab : total} /> : undefined}>
+          {total === 0 ? (
+            <p className={`${EMPTY_STATE} m-0 px-4`}>{search ? "No shipment matches." : "No shipment is confirmed yet. We confirm them to you, or you ask for cargo with Book new cargo."}</p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-2.5">
+                {view === null && (
+                  <PillTabs
+                    tabs={[
+                      { key: "all", label: `All ${total}` },
+                      ...counts.map((c) => ({ key: c.status as string, label: `${QUEUE_STATUS_LABEL[c.status]} ${c.count}` })),
+                      ...(noBox > 0 || status === RECEIVED_NO_BOX ? [{ key: RECEIVED_NO_BOX, label: `Received, not in a box ${noBox}` }] : []),
+                    ]}
+                    active={status}
+                    onChange={setStatus}
+                  />
                 )}
-              />
-            )}
-            {inTab > shown.length && <p className={`${HINT} m-0 px-4 py-3`}>{notAllWords(shown.length, inTab, "shipments")} What has sailed is left out first.</p>}
-          </>
-        )}
-      </SectionCard>
-      <Asked
-        asked={mine(queue.asked)}
-        actions={
-          isAgent
-            ? {
-                change: (a) => {
-                  setChanged(a);
-                  setOpen("book");
-                },
-                withdraw: (a) => setLeaving({ asked: a }),
-              }
-            : undefined
-        }
-      />
-      <Proposals proposals={mine(queue.proposals)} withdraw={isAgent ? (p) => setLeaving({ box: p }) : undefined} />
+                <span className="ml-auto flex flex-wrap items-center gap-2">
+                  {!narrow && isAgent && tickWords && <span className={HINT}>{tickWords}</span>}
+                  <Button icon={<DownloadOutlined />} disabled={shown.length === 0} onClick={() => downloadCsv(fileName("shipments", service.name, businessToday()), queueCsv(shown))}>
+                    CSV
+                  </Button>
+                  {!narrow && isAgent && buttons}
+                </span>
+              </div>
+              {shown.length === 0 ? (
+                <p className={`${EMPTY_STATE} m-0`}>{search ? "No shipment matches here." : inTab > 0 ? "None of these is listed: your list is full." : "No shipment stands there now."}</p>
+              ) : (
+                <QueueTable
+                  shipments={shown}
+                  ticks={isAgent ? { ticked: chosen.map((s) => s.id), set: tick, can: (s) => s.status !== "sailed" && s.status !== "cancelled" } : undefined}
+                  sort={{ by: sort, set: setSort }}
+                  day={formatDayWords}
+                  job={(s) => s.jobNumber || "(no number yet)"}
+                  box={(sailing) => (
+                    <Link href={agentSailingHref(sailing.id, agent)} className={`${LINK} ${REF}`}>
+                      {sailing.name}
+                    </Link>
+                  )}
+                  phoneActions={
+                    isAgent
+                      ? (s) =>
+                          toReceive(s) ? (
+                            <Button size="large" aria-label={`Received ${s.jobNumber}`} onClick={() => start("received", s)}>
+                              Received
+                            </Button>
+                          ) : receivedNoBox(s) ? (
+                            <Button size="large" aria-label={`Put ${s.jobNumber} in a box`} onClick={() => start("box", s)}>
+                              Put in a box
+                            </Button>
+                          ) : null
+                      : undefined
+                  }
+                />
+              )}
+              {!search && inTab > shown.length && <p className={`${HINT} m-0 px-4 py-3`}>{notAllWords(shown.length, inTab, "shipments")} What has sailed is left out first.</p>}
+              {search && queue.more && <p className={`${HINT} m-0 px-4 py-3`}>Your list is full: older shipments that have sailed are not searched.</p>}
+            </>
+          )}
+        </SectionCard>
+      )}
+      {(view === null || view === "waiting" || view === "refused") && (
+        <>
+          <Asked
+            asked={answersShown(mine(queue.asked), view).filter((a) => bookingMatches(a, search))}
+            actions={
+              isAgent
+                ? {
+                    change: (a) => {
+                      setChanged(a);
+                      setOpen("book");
+                    },
+                    withdraw: (a) => setLeaving({ asked: a }),
+                  }
+                : undefined
+            }
+          />
+          <Proposals proposals={answersShown(mine(queue.proposals), view)} withdraw={isAgent ? (p) => setLeaving({ box: p }) : undefined} />
+        </>
+      )}
+      {narrow && isAgent && chosen.length > 0 && <PhoneBar words={tickWords}>{buttons}</PhoneBar>}
       {isAgent && (
         <>
-          <PickBoxModal open={open === "box"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={chosen} serviceId={service.id} sailings={coming} from={null} />
-          <ReceivedModal open={open === "received"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={chosen} />
+          <PickBoxModal open={open === "box"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={forModal} serviceId={service.id} sailings={coming} from={null} />
+          <ReceivedModal open={open === "received"} onClose={() => setOpen(null)} onDone={() => setTicked([])} shipments={forModal} />
           <AgentBookingModal open={open === "book"} onClose={() => setOpen(null)} on={null} service={service} booking={changed && askedAsBooking(changed)} />
           <ProposeBoxModal open={open === "propose"} onClose={() => setOpen(null)} service={service} sailings={coming} />
           <ConfirmModal

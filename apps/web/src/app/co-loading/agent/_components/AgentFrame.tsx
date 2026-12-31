@@ -12,12 +12,12 @@ export function AgentFrame({ back, children }: { back?: ReactNode; children: Rea
   const { user, company, logout } = useAuth();
   const agent = isAgentAccount(user);
   return (
-    <div className="mx-auto max-w-[1400px] p-6">
+    <div className="mx-auto max-w-[1400px] p-6 max-md:p-3">
       {back}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className={`${PAGE_TITLE} mb-1`}>Agent portal</h1>
-          <p className={PAGE_SUBTITLE}>{agent ? `${user?.displayName || user?.email}${company?.name ? ` · working with ${company.name}` : ""}` : "What a handling agent sees after signing in."}</p>
+          <p className={PAGE_SUBTITLE}>{agent ? `${user?.displayName || user?.email}${company?.name ? ` · working with ${company.name}` : ""} · days are counted in Prague time` : "What a handling agent sees after signing in. Days are counted in Prague time."}</p>
         </div>
         {agent && (
           <Button icon={<LogoutOutlined />} onClick={logout}>

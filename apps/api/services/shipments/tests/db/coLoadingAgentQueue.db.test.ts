@@ -232,8 +232,12 @@ describe("what the agent asks", () => {
       const held = await repo.holdAsked(tx, row.id, w.companyId, now!.updatedAt.toISOString());
       await repo.confirmAsked(tx, held as typeof cargo.$inferSelect, s.id, BY);
     });
-    expect((await w.listed()).map((r) => r.id)).toEqual([s.id]);
-    expect(await repo.askedOf([w.service.id], w.agent, w.companyId, long)).toEqual([]);
+    // Its own reference stays beside the shipment, and what was asked stays listed with our job number for a while; what we confirmed ourselves was never asked.
+    expect(await w.listed()).toMatchObject([{ id: s.id, reference: fields.reference }]);
+    const ours = await w.newShipment();
+    await repo.confirm(w.service.id, w.agent, [ours.id], w.companyId, BY, pass);
+    expect(await repo.askedOf([w.service.id], w.agent, w.companyId, long)).toMatchObject([{ id: row.id, status: "confirmed", jobNumber: s.jobNumber }]);
+    expect(await repo.askedOf([w.service.id], w.agent, w.companyId, new Date(Date.now() + 60_000))).toEqual([]);
     expect(await repo.refuseAsked(row.id, w.companyId, now!.updatedAt.toISOString(), "late", BY)).toBe("decided");
     // Taken back before Invoicing was reached: the shipment is owed the agent's charges all the same.
     expect(await repo.takeBack(w.service.id, [s.id], w.companyId)).toBe("done");

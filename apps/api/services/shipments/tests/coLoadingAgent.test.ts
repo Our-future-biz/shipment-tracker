@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import type { AgentBooking, BoxUtilization, BoxWaitingBooking, BoxUtilizationRow, CoLoadingSailingItem } from "../interfaces/interfaces";
-import { agentAnswered, agentBox, agentOrder, agentSailing } from "../lib/coLoadingAgent";
+import { agentAnswered, agentBox, agentHomeBooking, agentOrder, agentSailing } from "../lib/coLoadingAgent";
 
 // What leaves the building for a handling agent: everything put in is searched for in what comes out.
 
@@ -82,16 +82,29 @@ describe("the agent's sailing", () => {
   });
 
   it("stands by its cut-off, else its departure, the undated last", () => {
-    const at = (vessel: string, cutoffDate: string | null, departureDate: string | null) => agentSailing({ ...item, vessel, cutoffDate, departureDate }, { name: "", direction: "import" }, box, own);
+    const at = (vessel: string, cutoffDate: string | null, departureDate: string | null, stage: CoLoadingSailingItem["stage"] = "open") => agentSailing({ ...item, vessel, cutoffDate, departureDate, stage }, { name: "", direction: "import" }, box, own);
     expect([at("C", null, null), at("B", null, "2027-01-09"), at("A", "2027-01-05", "2027-01-20")].sort(agentOrder("2027-01-01")).map((s) => s.vessel)).toEqual(["A", "B", "C"]);
     // One whose departure day has passed takes nothing: after all the others.
     expect([at("Late", "2026-12-01", "2026-12-10"), at("C", null, null), at("Today", null, "2027-01-01")].sort(agentOrder("2027-01-01")).map((s) => s.vessel)).toEqual(["Today", "C", "Late"]);
+    // What takes cargo stands before what is closed for it, however soon that closes.
+    expect([at("Closed", "2027-01-02", null, "closed"), at("Late", null, "2026-12-10", "closed"), at("Open", "2027-02-01", null)].sort(agentOrder("2027-01-01")).map((s) => s.vessel)).toEqual(["Open", "Closed", "Late"]);
   });
 });
 
 describe("our answer to the agent's booking", () => {
   const at = new Date("2026-12-29T10:00:00Z");
   const b = { id: "b", companyId: "SECRET", createdById: "SECRET", decidedById: "SECRET", decidedByName: "SECRET COLLEAGUE", shipmentId: "SECRET ID", kind: "routed", status: "accepted", sailingId: "sail", jobNumber: "CZLCL1", shipmentCancelled: false, onSailingId: "sail" as string | null, shipper: "Tools", consignee: "Trade", reference: "R1", cargoDescription: "", colli: 4, weightKg: "1200.5", volumeCbm: "5.125", charges: [], decisionReason: "SECRET REMARK", decidedAt: at, updatedAt: at };
+
+  it("stands in the list across sailings with its sailing, and none of our remarks, names or money", () => {
+    const on = { ...b, serviceId: "svc", vessel: "MSC Anna", voyage: "041E", createdByName: "SECRET", createdAt: new Date("2026-12-20T10:00:00Z"), charges: [{ type: "revenue" as const, what: "SECRET", amount: 5, currency: "EUR" }] };
+    const home = agentHomeBooking(on);
+    expect(home).toMatchObject({ serviceId: "svc", sailingId: "sail", sailing: "MSC Anna 041E", status: "accepted", jobNumber: "CZLCL1", reason: "", shipmentIs: "in_box", weightKg: 1200.5, at: at.toISOString() });
+    expect(JSON.stringify(home)).not.toMatch(/SECRET/);
+    expect(agentHomeBooking({ ...on, status: "refused", decisionReason: "Full" })).toMatchObject({ status: "refused", reason: "Full", shipmentIs: "" });
+    const waits = agentHomeBooking({ ...on, status: "waiting", decidedAt: null });
+    expect(waits).toMatchObject({ status: "waiting", reason: "", shipmentIs: "", at: "2026-12-20T10:00:00.000Z" });
+    expect(JSON.stringify(waits)).not.toMatch(/SECRET/);
+  });
 
   it("gives the job number, and none of our remarks or names", () => {
     const answer = agentAnswered(b);

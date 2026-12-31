@@ -77,6 +77,7 @@ class CoLoadingAgentQueueRepository {
         houseBolNumber: shipmentTable.houseBolNumber,
         shipper: shipmentTable.shipper,
         consignee: shipmentTable.consignee,
+        reference: sql<string>`COALESCE(${cargo.reference}, '')`,
         cargoDescription: shipmentTable.cargoDescription,
         cancelled: IS_CANCELLED,
         serviceId: SERVICE_ID,
@@ -86,6 +87,7 @@ class CoLoadingAgentQueueRepository {
         vessel: sailings.vessel,
         voyage: sailings.voyage,
         stage: sailings.stage,
+        cutoffDate: sailings.cutoffDate,
         departureDate: sailings.departureDate,
         loadState: links.loadState,
       })
@@ -114,15 +116,18 @@ class CoLoadingAgentQueueRepository {
       .groupBy(sql`1`, sql`2`, sql`3`, sql`4`);
   }
 
-  /** What the agent asked to book and we have not confirmed: what waits, the oldest first, then what was refused since `refusedSince`. */
-  async askedOf(serviceIds: string[], agentCustomerId: string, companyId: string, refusedSince: Date): Promise<CoLoadingAgentCargoRecord[]> {
+  /** What the agent asked to book: what waits, the oldest first, then what was confirmed or refused since `answeredSince`. What we confirmed ourselves was never asked for. */
+  async askedOf(serviceIds: string[], agentCustomerId: string, companyId: string, answeredSince: Date): Promise<(CoLoadingAgentCargoRecord & { jobNumber: string })[]> {
     if (serviceIds.length === 0) return [];
-    return db
-      .select()
+    const answered = and(or(eq(cargo.status, "refused"), and(eq(cargo.status, "confirmed"), isNotNull(cargo.askedById))), gte(cargo.decidedAt, answeredSince));
+    const rows = await db
+      .select({ asked: cargo, jobNumber: sql<string>`COALESCE(${shipmentTable.jobNumber}, '')` })
       .from(cargo)
-      .where(and(live(companyId), inArray(cargo.serviceId, serviceIds), eq(cargo.agentCustomerId, agentCustomerId), or(eq(cargo.status, "asked"), and(eq(cargo.status, "refused"), gte(cargo.decidedAt, refusedSince)))))
-      .orderBy(asc(cargo.status), asc(cargo.createdAt))
+      .leftJoin(shipmentTable, and(eq(shipmentTable.id, cargo.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .where(and(live(companyId), inArray(cargo.serviceId, serviceIds), eq(cargo.agentCustomerId, agentCustomerId), or(eq(cargo.status, "asked"), answered)))
+      .orderBy(sql`CASE WHEN ${cargo.status} = 'asked' THEN 0 ELSE 1 END`, sql`CASE WHEN ${cargo.status} = 'asked' THEN ${cargo.createdAt} END`, desc(cargo.decidedAt), asc(cargo.id))
       .limit(QUEUE_MAX);
+    return rows.map(({ asked, jobNumber }) => ({ ...asked, jobNumber }));
   }
 
   async proposalsOf(serviceIds: string[], agentCustomerId: string, companyId: string, refusedSince: Date): Promise<CoLoadingBoxProposalRecord[]> {

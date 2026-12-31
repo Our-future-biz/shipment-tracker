@@ -6,9 +6,9 @@ import { businessDay } from "../../../lib/businessDate";
 import { isUuid } from "../../../lib/uuid";
 import type { AgentAnsweredBooking, AgentBookingInput, AgentBox, AgentSailing, AgentSailings, AgentShipmentToBook } from "../interfaces/interfaces";
 import { boxFigures } from "../lib/boxUtilization";
-import { agentAnswered, agentBooking, agentBox, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
+import { agentAnswered, agentBooking, agentBox, agentHomeBooking, agentOrder, agentSailing, type OwnShipments } from "../lib/coLoadingAgent";
 import { bookingClosed, checkBooking, isBookingKind, notCountedWhy, WAITING_MAX, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
-import { agentRunsBoxes, overRealBox } from "../lib/coLoadingAgentQueue";
+import { agentRunsBoxes, overRealBox, REFUSED_SHOWN_DAYS } from "../lib/coLoadingAgentQueue";
 import { linkRefusal } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookingRepo, type WaitingBooking, type WaitingSum } from "../repositories/coLoadingAgentBooking.repository";
@@ -76,19 +76,20 @@ class CoLoadingAgentService {
     return { services: use.services, bookings: use.bookings + asked };
   }
 
-  /** The agent's sailings still to come and those on the water, as the board lists them. */
+  /** The agent's sailings still to come and those on the water, as the board lists them, and its bookings on them all. */
   async sailings(caller: Caller, asked?: string): Promise<AgentSailings> {
     const { companyID: companyId } = caller;
     const agent = await this.agentOf(caller, asked);
     const services = await this.servicesOf(agent, companyId);
-    if (services.length === 0) return { coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0 };
+    if (services.length === 0) return { coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0, serviceList: [], bookings: [], moreBookings: false };
     const ids = services.map((s) => s.id);
     const serviceOf = (r: CoLoadingSailingRecord) => services.find((s) => s.id === r.serviceId);
     const [day, arrivedSince] = [today(), new Date(Date.now() - ARRIVED_SHOWN_DAYS * 86_400_000)];
-    const [coming, water, totals, planningPct] = await Promise.all([
+    const [coming, water, totals, booked, planningPct] = await Promise.all([
       repo.comingOfServices(ids, companyId, day, true),
       repo.onTheWaterOfServices(ids, companyId, arrivedSince),
       repo.agentTotals(ids, companyId, day, arrivedSince),
+      bookingRepo.homeOf(ids, agent, companyId, new Date(Date.now() - REFUSED_SHOWN_DAYS * 86_400_000)),
       coLoadingServiceService.planningVolumePct(companyId),
     ]);
     const all = [...coming, ...water];
@@ -100,7 +101,15 @@ class CoLoadingAgentService {
       const { inside, mine } = bookingsOf(r, waiting.get(r.id) ?? [], agent);
       return [agentSailing({ ...toItem(r, service), ...arrivals.get(r.id) }, service, fillOf(r, service, planningPct, cargo.get(r.id) ?? [], inside), own.get(r.id) ?? new Map(), mine.length, refused.get(r.id) ?? 0)];
     };
-    return { coming: coming.flatMap(row).sort(agentOrder(day)), onTheWater: water.flatMap(row), totals, services: services.length };
+    return {
+      coming: coming.flatMap(row).sort(agentOrder(day)),
+      onTheWater: water.flatMap(row),
+      totals,
+      services: services.length,
+      serviceList: services.map((s) => ({ id: s.id, name: s.name, direction: s.direction, origin: s.origin, destination: s.destination })),
+      bookings: booked.rows.map(agentHomeBooking),
+      moreBookings: booked.more,
+    };
   }
 
   /** One sailing with its box, and our answers to the agent's bookings on it. One of a service that does not name the agent is not found, as one that does not exist. */

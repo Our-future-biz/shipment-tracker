@@ -493,4 +493,26 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     const from = hooks.indexOf("export function useSailingCostsChecked(");
     expect(hooks.slice(from, hooks.indexOf("\n}\n", from))).toMatch(/onSettled: \(\) => qc\.invalidateQueries/);
   });
+
+  it("shows the handling agent one service at a time, and opens the booking form from Book cargo once (Council Outlay 18, H1-H3)", () => {
+    const agent = (file: string) => readFileSync(join(__dirname, "../agent/_components", file), "utf8");
+    expect(agent("AgentSailings.tsx")).toMatch(/!agent && takes && !agentRunsBoxes\(s\) \? \(\s*<Button[^\n]*agentSailingHref\(s\.id, agent, true\)/);
+    expect(agent("AgentSailings.tsx").match(/s\.serviceId === service\.id/g)).toHaveLength(2);
+    expect(agent("AgentSailingPage.tsx")).toMatch(/opened\.current\) return;\s+opened\.current = true;\s+router\.replace\([^\n]+\s+if \(isAgent && !fills && openForCargo\) openForm\(null\);/);
+    // Two cards side by side with one key would be drawn double on every change of the page.
+    const keys = [...agent("AgentHome.tsx").matchAll(/<Agent\w+ key=\{([^}]*\}?[^}]*)\}/g)].map((m) => m[1]);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    // A box's own buttons stand above its meters (H6).
+    expect(agent("AgentSailingPage.tsx").match(/<Meter kind="volume"/g)).toHaveLength(1);
+    expect(agent("AgentSailingPage.tsx")).toMatch(/<AgentBoxWork [^>]*>\s*\{\(bar\) => inside\(box, data, bar\)\}/);
+  });
+
+  it("writes every day of the agent portal in words, and says how long cargo stands with the agent on our side only (H7, H8)", () => {
+    const dir = join(__dirname, "../agent/_components");
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) expect(readFileSync(join(dir, file), "utf8"), file).not.toMatch(/\bformatDate\b|\bage=/);
+    expect(source("AgentQueueCard.tsx")).toMatch(/age=\{\(s\) => agentAge\(/);
+    // A box still open past its date is marked, and not folded away with those that left.
+    expect(source("CoLoadingSailings.tsx")).toMatch(/const shown = \[\.\.\.behind, \.\.\.coming, /);
+  });
 });

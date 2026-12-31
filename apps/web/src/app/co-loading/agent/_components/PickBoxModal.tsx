@@ -5,7 +5,7 @@ import { Button, Input, Select } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { useAgentQueueActions, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { addUp, boxesFor, overPlanWords, shipmentsWords } from "../../_lib/agentQueue";
@@ -98,7 +98,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
                 setPicked(id);
                 setProblem(null);
               }}
-              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), s.cutoffDate ? `cut-off ${formatDate(s.cutoffDate)}` : "", s.departureDate ? `departure ${formatDate(s.departureDate)}` : "", `room ${freeWords(s.free)}`].filter(Boolean).join(" · ") }))}
+              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), s.cutoffDate ? `cut-off ${formatDayWords(s.cutoffDate)}` : "", s.departureDate ? `departure ${formatDayWords(s.departureDate)}` : "", `room ${freeWords(s.free)}`].filter(Boolean).join(" · ") }))}
             />
           </div>
           {from && (
@@ -120,7 +120,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
           )}
           {late && (
             <p className="m-0 text-[13px] text-amber-700" role="status">
-              The cut-off of this box was on {formatDate(target.cutoffDate)}.
+              The cut-off of this box was on {formatDayWords(target.cutoffDate)}.
             </p>
           )}
           {over && (

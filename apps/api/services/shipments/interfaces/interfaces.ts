@@ -3140,6 +3140,8 @@ export interface AgentQueueShipment {
   houseBolNumber: string;
   shipper: string;
   consignee: string;
+  /** The agent's own reference, given when it asked for the cargo; "" for a shipment of ours. */
+  reference: string;
   cargoDescription: string;
   colli: number;
   weightKg: number;
@@ -3149,7 +3151,7 @@ export interface AgentQueueShipment {
   adr: string[];
   status: AgentQueueStatus;
   /** The box it is in; null while it waits for one. */
-  sailing: { id: string; name: string; stage: string; departureDate: string | null } | null;
+  sailing: { id: string; name: string; stage: string; cutoffDate: string | null; departureDate: string | null } | null;
   /** The day the cargo came to the agent's warehouse; null while it has not. */
   receivedOn: string | null;
   confirmedAt: string | null;
@@ -3160,7 +3162,10 @@ export interface AgentAskedCargo extends AgentBookingInput {
   id: string;
   serviceId: string;
   kind: "nominated" | "routed";
-  status: "asked" | "refused";
+  /** confirmed: only for 30 days, so that the agent finds our job number beside what it asked. */
+  status: "asked" | "confirmed" | "refused";
+  /** The shipment it became once confirmed; "" before. */
+  jobNumber: string;
   freightTons: number;
   /** Why we refused it; "" while it waits. */
   reason: string;
@@ -3242,6 +3247,32 @@ export interface AgentWork {
   acts: { id: string; serviceId: string; sailingId: string; service: string; sailing: string; text: string; byName: string; at: string }[];
 }
 
+/** One of the agent's bookings in its list across sailings: what waits for us, and what we answered lately. No money: that is on the sailing's page. */
+export interface AgentHomeBooking {
+  id: string;
+  serviceId: string;
+  sailingId: string;
+  /** Its sailing's name: "MSC Anna 041E". */
+  sailing: string;
+  kind: "nominated" | "routed";
+  status: "waiting" | "accepted" | "refused";
+  /** The shipment it became, or the one it named; "" when there is none. */
+  jobNumber: string;
+  shipper: string;
+  consignee: string;
+  reference: string;
+  cargoDescription: string;
+  colli: number;
+  weightKg: number;
+  volumeCbm: number;
+  /** Why it was refused; "" otherwise. */
+  reason: string;
+  /** Where an accepted one's shipment stands now, as AgentAnsweredBooking says it; "" for the others. */
+  shipmentIs: "" | "in_box" | "off_sailing" | "cancelled";
+  /** When it was booked while it waits, else when we answered. */
+  at: string;
+}
+
 /** The agent portal's list. */
 export interface AgentSailings {
   /** Still to come, the soonest cut-off first, with those whose date has passed and that have not left. */
@@ -3252,6 +3283,12 @@ export interface AgentSailings {
   totals: { coming: number; onTheWater: number };
   /** How many open services name the company as their handling agent. */
   services: number;
+  /** Those services, to pick from. */
+  serviceList: { id: string; name: string; direction: string; origin: string; destination: string }[];
+  /** Its bookings on all their sailings: those waiting first, then those answered in the last 30 days, the last answered first. */
+  bookings: AgentHomeBooking[];
+  /** Not all bookings are listed. */
+  moreBookings: boolean;
 }
 
 /** A service's money settings, for managers (Council Outlay 14, B4). */

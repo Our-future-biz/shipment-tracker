@@ -7,7 +7,7 @@ import { AppModal } from "@/components/AppModal";
 import { DecimalInput } from "@/components/DecimalInput";
 import { useAgentBooking, useAgentQueueActions, useAgentShipments, type AgentBooking, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDayWords } from "@/lib/date";
 import { CURRENCIES } from "@/lib/enums";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
@@ -140,7 +140,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
       size="large"
       maskClosable={false}
       closable={!saving}
-      title={shown ? "Change booking" : on ? "Add shipment" : "Book new cargo"}
+      title={shown ? "Change booking" : on ? "Book cargo" : "Book new cargo"}
       subtitle={on ? `${sailingTitle(on.sailing)} · ${on.sailing.pol} → ${on.sailing.pod}` : service && [service.name, routeWords(service)].filter(Boolean).join(" · ")}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
@@ -250,7 +250,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
 
         {late && on && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
-            The cut-off was on {formatDate(on.sailing.cutoffDate)}. You can still send it, but it may not be accepted.
+            The cut-off was on {formatDayWords(on.sailing.cutoffDate)}. You can still send it, but it may not be accepted.
           </p>
         )}
         {over && (

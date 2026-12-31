@@ -44,11 +44,12 @@ function idsOf(ids: readonly string[]): string[] {
 }
 
 /** Written out field by field: a field added to the row later reaches the agent only once it is named here. */
-const askedItem = (r: CoLoadingAgentCargoRecord): AgentAskedCargo => ({
+const askedItem = (r: CoLoadingAgentCargoRecord & { jobNumber: string }): AgentAskedCargo => ({
   id: r.id,
   serviceId: r.serviceId,
   kind: r.kind as AgentAskedCargo["kind"],
-  status: r.status === "refused" ? "refused" : "asked",
+  status: r.status === "refused" || r.status === "confirmed" ? r.status : "asked",
+  jobNumber: r.jobNumber,
   shipper: r.shipper,
   consignee: r.consignee,
   reference: r.reference,
@@ -109,7 +110,7 @@ class CoLoadingAgentQueueService {
       const own = cargo.get(r.id);
       const figures = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
       const adr = own ? adrOf(own.cargoDimensions) : [];
-      const sailing = r.sailingId ? { id: r.sailingId, name: nameOf({ vessel: r.vessel ?? "", voyage: r.voyage ?? "" }), stage: r.stage ?? "open", departureDate: r.departureDate } : null;
+      const sailing = r.sailingId ? { id: r.sailingId, name: nameOf({ vessel: r.vessel ?? "", voyage: r.voyage ?? "" }), stage: r.stage ?? "open", cutoffDate: r.cutoffDate, departureDate: r.departureDate } : null;
       return {
         id: r.id,
         serviceId: r.serviceId,
@@ -117,6 +118,7 @@ class CoLoadingAgentQueueService {
         houseBolNumber: r.houseBolNumber,
         shipper: r.shipper,
         consignee: r.consignee,
+        reference: r.reference,
         cargoDescription: r.cargoDescription,
         colli: figures.colli,
         weightKg: figures.weightKg,

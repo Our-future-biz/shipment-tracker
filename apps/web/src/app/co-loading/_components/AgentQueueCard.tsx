@@ -9,12 +9,12 @@ import { Pill } from "@/components/Pill";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { useServiceAgentActions, useServiceAgentQueue, type AgentAskedCargo, type AgentBoxProposal, type CoLoadingService } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { formatDate } from "@/lib/date";
+import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, chargeWords } from "../_lib/agentBooking";
-import { agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
+import { agentAge, agentRunsBoxes, countsOf, shipmentsWords, tickedAll, ticksFull, TICKS_FULL_WORDS } from "../_lib/agentQueue";
 import { containersWords, tableCbm, tableKg } from "../_lib/boxUtilization";
 import { sailingTitle } from "../_lib/sailings";
 import { notAllWords } from "../_lib/agentPortal";
@@ -233,6 +233,7 @@ export function AgentQueueCard({ service }: { service: CoLoadingService }) {
               shipments={shipments}
               ticks={{ ticked: returned.map((s) => s.id), set: setBack, can: (s) => s.status === "waiting_box", of: " to take back" }}
               job={jobLink}
+              age={(s) => agentAge(s, businessDayOf(s.confirmedAt), businessToday())}
               box={(sailing) => (
                 <Link href={`/co-loading/${service.id}/sailings/${sailing.id}?tab=box`} className={`${LINK} ${REF}`}>
                   {sailing.name}

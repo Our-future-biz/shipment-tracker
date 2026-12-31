@@ -26,6 +26,7 @@ export function AgentPortalAs() {
   const pick = (id: string) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("agent", id);
+    params.delete("service");
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   };
   return (

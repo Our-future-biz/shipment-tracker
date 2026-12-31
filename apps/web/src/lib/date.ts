@@ -27,6 +27,15 @@ export function formatDate(value?: string | null): string {
   return d.isValid() ? d.format("DD.MM.YYYY") : value;
 }
 
+const DAY_WORDS = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+/** "25 Dec 2026": a stored day for readers outside the country, who may read 05.12. as the 12th of May. Empty for none; what is no day stays as it is. */
+export function formatDayWords(day?: string | null): string {
+  if (!day) return "";
+  const at = new Date(`${day.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? day : DAY_WORDS.format(at).replace("Sept", "Sep");
+}
+
 /** The formats of a date picker that shows D.M.YYYY (the first): a day typed with the zeros (04.01.2027) is read too. */
 export const SHORT_DATE_FORMATS = ["D.M.YYYY", "DD.MM.YYYY"];
 

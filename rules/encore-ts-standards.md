@@ -93,6 +93,8 @@ call (`expose: false`) are not held to it.
   Invoicing through the shipment push outbox, once per booking (`source_agent_ref`). The agent is shown the
   answer (`agentAnswered`): the job number, or the reason of a refusal - never a reason kept with an
   acceptance, nor who of us decided.
+  The list of sailings brings its bookings on them all too (`agentHomeBooking`): those waiting and those answered
+  in the last 30 days, without their money.
 - **The agent's queue on import services.** There the agent runs the consolidation (`agentRunsBoxes`), so it fills the
   boxes itself and books on no sailing; export services stay as above. Our people confirm shipments to it, and it asks for
   new cargo and new boxes that we answer (`coLoadingAgentWork.controller.ts`, ours). What it does in a box takes effect at once:

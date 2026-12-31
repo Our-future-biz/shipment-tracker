@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { agentPath } from "@/lib/agentAccount";
-import { agentMissingWords, agentSailingHref, agentSailingMark, agentsOf, agentShown, noAgentSailings, noCargoWords, notAllWords, takesCargo } from "./agentPortal";
+import { agentMissingWords, agentHomeHref, agentSailingHref, agentSailingMarks, agentsOf, agentShown, noAgentSailings, noCargoWords, notAllWords, takesCargo } from "./agentPortal";
 
 describe("the agent portal", () => {
   it("links a sailing inside the only part of the app an agent may open", () => {
     expect(agentPath(agentSailingHref("s1"))).toBe(true);
     expect(agentSailingHref("s1", "a1")).toBe("/co-loading/agent/s1?agent=a1");
+    expect([agentSailingHref("s1", undefined, true), agentHomeHref(undefined, "x"), agentHomeHref("a1", "x"), agentHomeHref()]).toEqual(["/co-loading/agent/s1?book=1", "/co-loading/agent?service=x", "/co-loading/agent?agent=a1&service=x", "/co-loading/agent"]);
   });
 
   it("offers each agent an open service names once, and shows the one asked for while there is one", () => {
@@ -25,11 +26,14 @@ describe("the agent portal", () => {
     const at = (more: object) => ({ stage: "open", direction: "export", cutoffDate: null, departureDate: null, ...more });
     const today = "2026-12-31";
     const [late, slipped] = [at({ cutoffDate: "2026-12-30", departureDate: today }), at({ cutoffDate: "2026-12-20", departureDate: "2026-12-30" })];
-    expect(agentSailingMark(at({ cutoffDate: today }), today)).toBeNull();
-    expect(agentSailingMark(late, today)?.text).toBe("Cut-off passed: late booking");
-    expect(agentSailingMark({ ...late, direction: "import" }, today)?.text).toBe("Cut-off passed");
-    expect(agentSailingMark(slipped, today)?.text).toBe("Awaiting departure");
-    expect(agentSailingMark({ ...slipped, stage: "departed" }, today)).toBeNull();
+    const marks = (s: Parameters<typeof agentSailingMarks>[0]) => agentSailingMarks(s, today).map((m) => m.text);
+    expect(marks(at({ cutoffDate: today }))).toEqual([]);
+    expect(marks(late)).toEqual(["Departs today", "Cut-off passed: late booking on request"]);
+    expect(marks({ ...late, direction: "import" })).toEqual(["Departs today", "Cut-off passed"]);
+    // Closed for cargo is said by its stage's own mark; one still Open past its day says it here.
+    expect(marks({ ...late, stage: "closed" })).toEqual(["Departs today"]);
+    expect([marks(slipped), marks({ ...slipped, stage: "closed" })]).toEqual([["Closed for cargo: awaiting departure"], ["Awaiting departure"]]);
+    expect([marks({ ...slipped, stage: "departed" }), marks({ ...late, stage: "departed" })]).toEqual([[], []]);
     expect([takesCargo(late, today), takesCargo(slipped, today), takesCargo(at({ stage: "closed" }), today)]).toEqual([true, false, false]);
     expect([noCargoWords(late, today), noCargoWords(slipped, today)]).toEqual([null, expect.stringMatching(/departure date/)]);
   });

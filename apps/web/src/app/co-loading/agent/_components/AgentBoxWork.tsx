@@ -5,20 +5,33 @@ import { Button, Checkbox } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
+import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { useAgentQueue, useAgentQueueActions, useAgentSailings, type AgentBox, type AgentSailing } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessToday, formatDayWords } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { HINT, REF } from "@/styles/ui";
 import { addUp, boxesFor, overPlanWords, shipmentsWords, ticksFull } from "../../_lib/agentQueue";
 import { tableCbm, tableKg } from "../../_lib/boxUtilization";
 import { stageHasLeft } from "../../_lib/sailings";
+import { PhoneBar } from "../../_components/PhoneCards";
 import { PickBoxModal } from "./PickBoxModal";
+
+/** What the agent does with its shipments in a box it fills itself. */
+export interface BoxBar {
+  ticked: readonly string[];
+  set: (ids: string[]) => void;
+  /** The buttons for the ticked ones, over the table. On a phone they are at the bottom of the screen instead. */
+  buttons: ReactNode;
+  /** On a phone, the large Loaded button of one shipment; null once it cannot be marked. */
+  loaded: ((s: AgentBox["own"][number]) => ReactNode) | null;
+}
 
 interface AgentBoxWorkProps {
   sailing: AgentSailing;
   box: AgentBox;
-  children: (bar: { ticked: readonly string[]; set: (ids: string[]) => void; buttons: ReactNode } | undefined) => ReactNode;
+  /** The rest of the page: its buttons stand above it. */
+  children: (bar: BoxBar) => ReactNode;
 }
 
 // What the agent does with a box of an import service: puts waiting shipments in, takes them out, moves and marks them,
@@ -28,6 +41,7 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
   const { sailings } = useAgentSailings();
   const { put, takeOut, mark, close } = useAgentQueueActions();
   const message = useMessages();
+  const narrow = useNarrowWindow();
   const [ticked, setTicked] = useState<string[]>([]);
   const [adding, setAdding] = useState<string[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -52,7 +66,7 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
     setAsked(null);
   };
   const ids = chosen.map((s) => s.id);
-  const setMark = (state: string, done: string) => run(() => mark.mutateAsync({ sailingId: sailing.id, shipmentIds: ids, state }), done);
+  const setMark = (state: string, done: string, of = ids) => run(() => mark.mutateAsync({ sailingId: sailing.id, shipmentIds: of, state }), done);
   const putIn = async () => {
     try {
       await put.mutateAsync({ sailingId: sailing.id, shipmentIds: picked.map((s) => s.id) });
@@ -65,40 +79,52 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
 
   const none = chosen.length === 0;
   const busy = mark.isPending || takeOut.isPending;
-  const buttons = (
+  const size = narrow ? "large" : "small";
+  const acts = (
     <>
-      <span className={HINT}>{none ? "Tick shipments to change them." : `${shipmentsWords(chosen.length)} ticked`}</span>
-      <span className="ml-auto flex flex-wrap gap-2">
         {!left && (
           <>
-            <Button size="small" disabled={none || busy} onClick={() => void setMark("loaded", "Marked Loaded")}>
+            <Button size={size} disabled={none || busy} onClick={() => void setMark("loaded", "Marked Loaded")}>
               Loaded
             </Button>
-            <Button size="small" disabled={none || busy} onClick={() => void setMark("short_shipped", "Marked Short-shipped")}>
+            <Button size={size} disabled={none || busy} onClick={() => void setMark("short_shipped", "Marked Short-shipped")}>
               Short-shipped
             </Button>
-            <Button size="small" disabled={none || busy} onClick={() => void setMark("booked", "Mark taken back")}>
+            <Button size={size} disabled={none || busy} onClick={() => void setMark("booked", "Mark taken back")}>
               Clear mark
             </Button>
           </>
         )}
-        <Button size="small" disabled={none || busy || !movable} onClick={() => setAsked("move")}>
+        <Button size={size} disabled={none || busy || !movable} onClick={() => setAsked("move")}>
           Move
         </Button>
         {isOpen && (
-          <Button size="small" danger disabled={none || busy} onClick={() => setAsked("out")}>
+          <Button size={size} danger disabled={none || busy} onClick={() => setAsked("out")}>
             Take out
           </Button>
         )}
-      </span>
     </>
   );
+  const tickWords = none ? "Tick shipments to change them." : `${shipmentsWords(chosen.length)} ticked`;
+  const buttons = narrow ? null : (
+    <>
+      <span className={HINT}>{tickWords}</span>
+      <span className="ml-auto flex flex-wrap gap-2">{acts}</span>
+    </>
+  );
+  const loaded = (s: AgentBox["own"][number]) =>
+    s.cancelled || (s.loadState !== "booked" && s.loadState !== "in_hub") ? null : (
+      <Button size="large" disabled={busy} aria-label={`Loaded ${s.jobNumber}`} onClick={() => void setMark("loaded", `${s.jobNumber} marked Loaded`, [s.id])}>
+        Loaded
+      </Button>
+    );
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="primary"
+          size={narrow ? "large" : "middle"}
           disabled={!takes}
           onClick={() => {
             setAdding([]);
@@ -107,11 +133,12 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
         >
           Put shipments in{waiting.length > 0 ? ` (${waiting.length} waiting)` : ""}
         </Button>
-        {isOpen && <Button onClick={() => setAsked("close")}>Close box</Button>}
+        {isOpen && <Button size={narrow ? "large" : "middle"} onClick={() => setAsked("close")}>Close box</Button>}
         {!isOpen && <span className={HINT}>{left ? "This box has left." : "This box is closed for cargo. Ask us to open it again."}</span>}
         {isOpen && !takes && <span className={HINT}>Its departure date has passed: ask us before putting cargo in it.</span>}
       </div>
-      {children({ ticked: ids, set: setTicked, buttons })}
+      {children({ ticked: ids, set: setTicked, buttons, loaded: left ? null : loaded })}
+      {narrow && !none && <PhoneBar words={tickWords}>{acts}</PhoneBar>}
       <AppModal
         open={adding !== null}
         onClose={() => setAdding(null)}
@@ -151,7 +178,7 @@ export function AgentBoxWork({ sailing, box, children }: AgentBoxWorkProps) {
                     }}
                   >
                     <span className={`${REF} font-semibold`}>{s.jobNumber}</span> · {[s.shipper, s.consignee].filter(Boolean).join(" → ")} · {s.weightKg > 0 ? `${tableKg(s.weightKg)} kg` : EMPTY_CELL} · {s.volumeCbm > 0 ? `${tableCbm(s.volumeCbm)} cbm` : EMPTY_CELL}
-                    {s.receivedOn && <span className="text-slate-500"> · received {formatDate(s.receivedOn)}</span>}
+                    {s.receivedOn && <span className="text-slate-500"> · received {formatDayWords(s.receivedOn)}</span>}
                   </Checkbox>
                 </li>
               ))}

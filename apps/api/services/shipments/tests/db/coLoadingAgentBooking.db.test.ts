@@ -349,6 +349,12 @@ describe("a handling agent's booking", () => {
       expect(await repo.answeredOf(s.id, a, c)).toEqual([]);
       expect((await repo.refusedCounts([s.id], a, c)).size).toBe(0);
     }
+    // The list across sailings: what waits first, then the answers since a day; of the named services, this agent and this company only.
+    const home = async (service = s.serviceId, a = agent, c = companyId, since = new Date(0)) => (await repo.homeOf([randomUUID(), service], a, c, since)).rows;
+    expect((await home()).map((b) => [b.status, b.jobNumber, b.serviceId, b.vessel])).toEqual([["waiting", "", s.serviceId, "WEEK 2"], ["refused", "", s.serviceId, "WEEK 2"], ["accepted", mine.jobNumber, s.serviceId, "WEEK 2"]]);
+    expect((await home(s.serviceId, agent, companyId, new Date(Date.now() + 60_000))).map((b) => b.id)).toEqual([waits.id]);
+    for (const none of [await home(randomUUID()), await home(s.serviceId, randomUUID()), await home(s.serviceId, agent, randomUUID())]) expect(none).toEqual([]);
+    expect(await repo.homeOf([], agent, companyId, new Date(0))).toEqual({ rows: [], more: false });
     // Taken off the sailing, then cancelled.
     await db.update(links).set({ deletedAt: new Date() }).where(eq(links.shipmentId, mine.id));
     await db.update(shipmentTable).set({ status: CANCELLED_STATUS }).where(eq(shipmentTable.id, mine.id));

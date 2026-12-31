@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import dayjs from "dayjs";
 import customParseFormat from "dayjs/plugin/customParseFormat";
-import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime, formatNoticeTime, SHORT_DATE_FORMATS } from "./date";
+import { addDays, businessDateTime, businessDay, businessDayOf, businessMoment, businessTime, formatDayWords, formatNoticeTime, SHORT_DATE_FORMATS } from "./date";
 
 describe("SHORT_DATE_FORMATS", () => {
   // antd's picker reads a typed day strictly, one format after the other.
@@ -42,5 +42,9 @@ describe("company-calendar dates and times (Prague)", () => {
   it("moves a day across month and year ends", () => {
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+  });
+
+  it("writes a day in words for readers abroad, the same wherever they sit", () => {
+    expect([formatDayWords("2026-12-25"), formatDayWords("2026-09-05T23:30:00Z"), formatDayWords(null), formatDayWords("soon")]).toEqual(["25 Dec 2026", "5 Sep 2026", "", "soon"]);
   });
 });

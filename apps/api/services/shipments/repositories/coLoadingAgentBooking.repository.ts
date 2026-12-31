@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import type { BookingFields } from "../lib/coLoadingBooking";
@@ -19,6 +19,9 @@ export type WaitingBooking = CoLoadingAgentBookingRecord & { jobNumber: string; 
 /** A booking our people answered, with where its shipment stands now. */
 export type AnsweredBooking = CoLoadingAgentBookingRecord & { jobNumber: string; shipmentCancelled: boolean; onSailingId: string | null };
 
+/** A booking in the agent's list across sailings, with the sailing it is on. */
+export type HomeBooking = AnsweredBooking & { serviceId: string; vessel: string; voyage: string };
+
 type By = { id: string; name: string };
 /** What all bookings waiting on a sailing come to, whether they take room or not. */
 export interface WaitingSum {
@@ -37,6 +40,9 @@ async function sumWaiting(tx: Tx, sailingId: string, companyId: string): Promise
     .where(and(eq(bookings.companyId, companyId), eq(bookings.sailingId, sailingId), eq(bookings.status, "waiting"), isNull(bookings.deletedAt)));
   return { weightKg: Number(row?.weightKg ?? 0), volumeCbm: Number(row?.volumeCbm ?? 0) };
 }
+
+/** The most bookings the agent's list across sailings holds. */
+export const HOME_BOOKINGS_MAX = 300;
 
 /** The most shipments the form offers. */
 export const SHIPMENTS_TO_BOOK_MAX = 500;
@@ -97,6 +103,37 @@ class CoLoadingAgentBookingRepository {
       .orderBy(desc(bookings.decidedAt), desc(bookings.id))
       .limit(200);
     return rows.map(({ booking, ...now }) => ({ ...booking, ...now }));
+  }
+
+  /** This agent's bookings on all sailings of these services: those waiting first, the oldest of them first, then those answered since `answeredSince`, the last answered first. */
+  async homeOf(serviceIds: string[], agentCustomerId: string, companyId: string, answeredSince: Date): Promise<{ rows: HomeBooking[]; more: boolean }> {
+    if (serviceIds.length === 0) return { rows: [], more: false };
+    const rows = await db
+      .select({
+        booking: bookings,
+        jobNumber: sql<string>`COALESCE(${shipmentTable.jobNumber}, '')`,
+        shipmentCancelled: sql<boolean>`COALESCE(${shipmentTable.status} = ${CANCELLED_STATUS}, FALSE)`,
+        onSailingId: links.sailingId,
+        serviceId: sailingTable.serviceId,
+        vessel: sailingTable.vessel,
+        voyage: sailingTable.voyage,
+      })
+      .from(bookings)
+      .innerJoin(sailingTable, and(eq(sailingTable.id, bookings.sailingId), eq(sailingTable.companyId, companyId), isNull(sailingTable.deletedAt)))
+      .leftJoin(shipmentTable, and(eq(shipmentTable.id, bookings.shipmentId), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt)))
+      .leftJoin(links, and(eq(links.shipmentId, shipmentTable.id), eq(links.companyId, companyId), isNull(links.deletedAt)))
+      .where(
+        and(
+          eq(bookings.companyId, companyId),
+          eq(bookings.agentCustomerId, agentCustomerId),
+          isNull(bookings.deletedAt),
+          inArray(sailingTable.serviceId, serviceIds),
+          or(eq(bookings.status, "waiting"), and(inArray(bookings.status, ["accepted", "refused"]), gte(bookings.decidedAt, answeredSince))),
+        ),
+      )
+      .orderBy(sql`CASE WHEN ${bookings.status} = 'waiting' THEN 0 ELSE 1 END`, sql`CASE WHEN ${bookings.status} = 'waiting' THEN ${bookings.createdAt} END`, desc(bookings.decidedAt), desc(bookings.id))
+      .limit(HOME_BOOKINGS_MAX + 1);
+    return { rows: rows.slice(0, HOME_BOOKINGS_MAX).map(({ booking, ...now }) => ({ ...booking, ...now })), more: rows.length > HOME_BOOKINGS_MAX };
   }
 
   /** How many of this agent's bookings were refused on each of these sailings. */

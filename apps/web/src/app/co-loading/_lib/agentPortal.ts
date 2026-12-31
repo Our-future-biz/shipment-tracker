@@ -4,8 +4,16 @@ import { cutoffState } from "./sailings";
 
 // The agent portal's words and links. Pure.
 
-/** A sailing's page in the portal; `agent`: the one our own people look at it as. */
-export const agentSailingHref = (sailingId: string, agent?: string): string => `${AGENT_HOME}/${sailingId}${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`;
+const query = (params: Record<string, string | undefined>): string => {
+  const said = Object.entries(params).flatMap(([k, v]) => (v ? [`${k}=${encodeURIComponent(v)}`] : []));
+  return said.length > 0 ? `?${said.join("&")}` : "";
+};
+
+/** A sailing's page in the portal; `agent`: the one our own people look at it as; `book`: its booking form opens with it. */
+export const agentSailingHref = (sailingId: string, agent?: string, book = false): string => `${AGENT_HOME}/${sailingId}${query({ agent, book: book ? "1" : undefined })}`;
+
+/** The portal's home, at one of its services. */
+export const agentHomeHref = (agent?: string, service?: string): string => `${AGENT_HOME}${query({ agent, service })}`;
 
 type Dated = { stage: string; direction: string; cutoffDate: string | null; departureDate: string | null };
 
@@ -15,11 +23,14 @@ export const awaitsDeparture = (s: Pick<Dated, "stage" | "departureDate">, today
 /** Cargo is still taken on it. */
 export const takesCargo = (s: Pick<Dated, "stage" | "departureDate">, today: string): boolean => s.stage === "open" && !awaitsDeparture(s, today);
 
-/** Where an agent's sailing stands beside today, in a few words; null when it is simply open, or its stage says it. `today` is Prague's. */
-export function agentSailingMark(s: Dated, today: string): { tone: "amber" | "slate"; text: string } | null {
-  if (awaitsDeparture(s, today)) return { tone: "slate", text: "Awaiting departure" };
-  if (s.stage !== "open" || cutoffState(s.cutoffDate, today) !== "passed") return null;
-  return { tone: "amber", text: agentRunsBoxes(s) ? "Cut-off passed" : "Cut-off passed: late booking" };
+/** Where an agent's sailing stands beside today, in a few words; none when it is simply open. That it is closed for cargo its stage says. `today` is Prague's. */
+export function agentSailingMarks(s: Dated, today: string): { tone: "amber" | "slate"; text: string }[] {
+  if (awaitsDeparture(s, today)) return [{ tone: "slate", text: s.stage === "open" ? "Closed for cargo: awaiting departure" : "Awaiting departure" }];
+  const waits = s.stage === "open" || s.stage === "closed";
+  return [
+    ...(waits && s.departureDate === today ? [{ tone: "amber" as const, text: "Departs today" }] : []),
+    ...(s.stage === "open" && cutoffState(s.cutoffDate, today) === "passed" ? [{ tone: "amber" as const, text: agentRunsBoxes(s) ? "Cut-off passed" : "Cut-off passed: late booking on request" }] : []),
+  ];
 }
 
 /** Why cargo cannot be added on a sailing's page, or null. */
@@ -49,3 +60,10 @@ export const noAgentSailings = (services: number, agent: boolean): string =>
       ? "No service is assigned to your company yet. Your contact here can assign one."
       : "No open service names this handling agent."
     : "No sailing is still to come.";
+
+/** One service's list of sailings to come is empty: what to do then. */
+export const noSailingsWords = (s: { direction: string }, agent: boolean): string => `No sailing of this service is planned yet.${agent ? (agentRunsBoxes(s) ? " Press Propose a box above to suggest one, or ask your contact here." : " Ask your contact here when the next one is planned: it is shown here as soon as we enter it.") : ""}`;
+
+/** What to do on the home, in one line. */
+export const homeHelp = (s: { direction: string }): string =>
+  agentRunsBoxes(s) ? "Mark cargo received when it comes to your warehouse, then put it in a box. Cargo that is not in your list yet: Book new cargo." : "Press Book cargo on a sailing. The cargo holds its room in the box at once and waits for our answer.";

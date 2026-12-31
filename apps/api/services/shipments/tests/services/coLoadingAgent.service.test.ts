@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ _internalAgentCompany: vi.fn() }));
 const repo = vi.hoisted(() => ({ get: vi.fn(), comingOfServices: vi.fn(), onTheWaterOfServices: vi.fn(), agentTotals: vi.fn(async () => ({ coming: 201, onTheWater: 0 })), boxShipments: vi.fn(), boxShipmentsOf: vi.fn(), agentShipmentsOf: vi.fn(), shipmentsToLink: vi.fn(), sailingsOf: vi.fn(async () => []), cargoOfShipments: vi.fn() }));
-const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), shipmentToBook: vi.fn(), byRequest: vi.fn(), create: vi.fn(), change: vi.fn() }));
+const bookings = vi.hoisted(() => ({ waitingOf: vi.fn(), answeredOf: vi.fn(), homeOf: vi.fn(), refusedCounts: vi.fn(), get: vi.fn(), shipmentsToBook: vi.fn(), shipmentToBook: vi.fn(), byRequest: vi.fn(), create: vi.fn(), change: vi.fn() }));
 const EMPTY = vi.hoisted(() => ({ containerType: "40' HC", capacity: null, volume: null, weight: null, fullPct: null, limitedBy: null, totals: { shipments: 0, colli: 0, weightKg: 0, volumeCbm: 0, freightTons: 0 }, missing: { weight: 0, volume: 0 }, notCounted: 0, shortShipped: 0, rows: [] }));
 const fill = vi.hoisted(() => ({ fillOf: vi.fn() }));
 const lanes = vi.hoisted(() => ({ list: vi.fn(), planningVolumePct: vi.fn(async () => 85) }));
@@ -40,6 +40,7 @@ beforeEach(() => {
   repo.boxShipmentsOf.mockResolvedValue(new Map());
   bookings.waitingOf.mockResolvedValue(new Map());
   bookings.answeredOf.mockResolvedValue([]);
+  bookings.homeOf.mockResolvedValue({ rows: [], more: false });
   bookings.refusedCounts.mockResolvedValue(new Map());
   repo.comingOfServices.mockResolvedValue([{ id: SAILING, serviceId: "mine", vessel: "WEEK 2" }]);
 });
@@ -60,8 +61,18 @@ describe("the agent portal's sailings", () => {
 
   it("are none, and nothing is read, for an agent no service names", async () => {
     auth._internalAgentCompany.mockResolvedValue({ agentCustomerId: "dddddddd-4444-4444-8444-444444444444" });
-    expect(await service.sailings(agent)).toEqual({ coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0 });
+    expect(await service.sailings(agent)).toEqual({ coming: [], onTheWater: [], totals: { coming: 0, onTheWater: 0 }, services: 0, serviceList: [], bookings: [], moreBookings: false });
     expect(repo.comingOfServices).not.toHaveBeenCalled();
+    expect(bookings.homeOf).not.toHaveBeenCalled();
+  });
+
+  it("come with their services and the agent's own bookings on them all, those answered in the last 30 days", async () => {
+    const at = new Date("2026-12-29T10:00:00Z");
+    bookings.homeOf.mockResolvedValue({ rows: [{ id: "b", serviceId: "mine", sailingId: SAILING, vessel: "WEEK 2", voyage: "", kind: "routed", status: "refused", jobNumber: "", charges: [], decisionReason: "Full", decidedAt: at, createdAt: at, updatedAt: at }], more: true });
+    const answer = await service.sailings(agent, THEIRS);
+    expect(answer).toMatchObject({ serviceList: [{ id: "mine", name: "mine", direction: "import" }], bookings: [{ id: "b", sailing: "WEEK 2", status: "refused", reason: "Full" }], moreBookings: true });
+    expect(bookings.homeOf).toHaveBeenCalledWith(["mine"], MINE, COMPANY, expect.any(Date));
+    expect(Math.round((Date.now() - (bookings.homeOf.mock.calls[0]![3] as Date).getTime()) / 86_400_000)).toBe(30);
   });
 
   it("are refused to an agent's account without a company", async () => {
