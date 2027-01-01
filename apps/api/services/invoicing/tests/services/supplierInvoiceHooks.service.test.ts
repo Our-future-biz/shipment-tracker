@@ -54,6 +54,7 @@ vi.mock("../../repositories/invoiceCost.repository", async () => {
     sourceQuoteTrucking: false,
     collectedSellingId: null,
     sourceAgentRef: null,
+    afterInvoicing: false,
     replacedByTruckingRef: null,
     createdAt: new Date(next * 1000),
     updatedAt: new Date(next * 1000),

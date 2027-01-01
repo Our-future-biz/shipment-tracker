@@ -183,6 +183,7 @@ export const sailingProfitOf = (sailingId: string, e: SailingEarnings): interfac
   revenueComplete: e.notes.noSelling === 0,
   provisional: profitProvisional(e),
   ...(e.totals.shipments === 0 ? { nothingLoaded: true } : {}),
+  ...(e.belowFloor ? { belowFloor: e.belowFloor } : {}),
 });
 
 /** What makes a profit less than final, the gravest first, in a few words each; empty for a firm profit. */
@@ -193,6 +194,22 @@ export function profitRemarks(p: Pick<interfaces.SailingProfit, "complete" | "bo
   if (!p.revenueComplete) out.push("revenue not complete");
   if (p.provisional) out.push("provisional");
   return out;
+}
+
+/** The mark beside a sailing's profit for its shipments below the service's minimum per W/M (Council Outlay 19, F6): "2 below minimum"; null for none. */
+export const belowFloorMark = (p: Pick<interfaces.SailingProfit, "belowFloor"> | null | undefined): string | null => (p?.belowFloor ? `${p.belowFloor} below minimum` : null);
+export const BELOW_FLOOR_TITLE = "Shipments that earn less per W/M before the box than the service's minimum. The sailing's Earnings tab names them.";
+
+/**
+ * The profit with the box costs at their invoices, beside the estimate's (Council Outlay 19, F4): the figure, how many of the
+ * costs are invoiced, and whether it is the result. Null while none is, or nothing is loaded.
+ */
+export function invoicedProfit(e: SailingEarnings): { main: string; note: string; loss: boolean; final: boolean } | null {
+  const at = e.atInvoiced;
+  if (!at || e.totals.shipments === 0) return null;
+  const costs = at.allIn ? (at.costs === 1 ? "the cost is invoiced" : `all ${at.costs} costs invoiced`) : `${at.invoiced} of ${at.costs} costs invoiced${at.invoiced < at.costs ? ", the rest at the estimate" : ", a cost is not set"}`;
+  if (!at.profit) return { main: "Not known", note: `${costs} · an amount has no exchange rate`, loss: false, final: false };
+  return { main: amountWords(at.profit).main, note: [costs, at.marginPct === null ? "" : `margin ${marginWords(at.marginPct)}`].filter(Boolean).join(" · "), loss: lead(at.profit) < 0, final: at.allIn };
 }
 
 /** A sailing's profit for its header and the list of sailings: the figure, a remark and a tone. */

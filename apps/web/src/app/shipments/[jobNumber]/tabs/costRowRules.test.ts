@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
+import { billedDeleteOpen, billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
 import { chargeOptions } from "@/lib/chargeCodes";
 
 // A stand-in for an element: its tag, its type and the selectors it sits inside.
@@ -204,5 +204,16 @@ describe("Copy from buying after Copy from quote (no. 17)", () => {
     expect(leftToQuote(0)).toBe("");
     expect(leftToQuote(1)).toBe("1 buying row from the quote was not copied: the quote's selling lines are here already");
     expect(leftToQuote(3)).toMatch(/^3 buying rows from the quote were not copied/);
+  });
+});
+
+describe("a cost agreed with the agent after the invoicing (Council Outlay 19, F2)", () => {
+  const line = { afterInvoicing: true, realAmount: "", invoiceNumber: "" };
+  it("is a manager's to take off a billed shipment while no invoice of it is in, and no other line is anyone's", () => {
+    expect(billedDeleteOpen(line, true)).toBe(true);
+    expect(billedDeleteOpen(line, false)).toBe(false);
+    expect(billedDeleteOpen({ ...line, realAmount: "60" }, true)).toBe(false);
+    expect(billedDeleteOpen({ ...line, invoiceNumber: "FV1" }, true)).toBe(false);
+    expect(billedDeleteOpen({ realAmount: "", invoiceNumber: "" }, true)).toBe(false);
   });
 });

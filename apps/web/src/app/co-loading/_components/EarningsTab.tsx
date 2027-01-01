@@ -16,8 +16,11 @@ import { boxCurrency, boxPerWmOf, earnedPerWm, sellRestOf, sellRestWords } from 
 import { WhatIfCard } from "./WhatIfCard";
 import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
+import type { EarningsHeading } from "../_lib/earningsSheet";
 import { tableFreightTons } from "../_lib/boxUtilization";
-import { floorWords,
+import {
+  floorWords,
+  invoicedProfit,
   departureMovedSinceCosts,
   BOX_COST_LABEL,
   amountWords,
@@ -43,6 +46,7 @@ import { floorWords,
   type SailingBoxCosts,
 } from "../_lib/earnings";
 import { BoxCostsModal } from "./BoxCostsModal";
+import { EarningsDownloads } from "./EarningsDownloads";
 
 /** An amount in a table cell: EUR, with CZK underneath; a dash when the shipment's money is not known. */
 function Amount({ amount, known = true, negativeRed = false }: { amount: EarningsAmount; known?: boolean; negativeRed?: boolean }) {
@@ -323,6 +327,8 @@ function Checks({ checks }: { checks: EarningsCheck[] }) {
 
 interface EarningsTabProps {
   sailingId: string;
+  /** What a download is headed by: the service, the sailing and its dates. */
+  heading: EarningsHeading;
   /** "40' HC": what the sailing's containers are, for the box costs. */
   containerType: string;
   /** The service is closed: box costs may still be corrected, the departure date not until it is reopened. */
@@ -341,8 +347,8 @@ interface EarningsTabProps {
 // The answer stands first (Council Review 7, K17): the tiles in the order of the sum, with what is
 // earned before the box costs and the profit as two fixed figures; then one line of things to
 // check, break-even, the box costs, and the shipments, the one that earns least first.
-export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenShipments }: EarningsTabProps) {
-  const { earnings, isLoading, isError, isFetching, refetch } = useSailingEarnings(sailingId);
+export function EarningsTab({ sailingId, heading, containerType, closed, hasLeft, onOpenShipments }: EarningsTabProps) {
+  const { earnings, isLoading, isError, isFetching, refetch, readAt } = useSailingEarnings(sailingId);
   // The box's room, for what the free space must earn (Council Outlay 14, B1) and "What if I add this" (B3).
   const { box, isError: boxFailed } = useSailingUtilization(sailingId);
   const boxCard = useRef<HTMLDivElement>(null);
@@ -387,6 +393,7 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
   // Nothing loaded, or only cancelled or Short-shipped shipments: the box costs alone are no loss yet (CO31-2020, CO31-2057).
   const empty = totals.shipments === 0;
   const profit = known && !empty ? totals.profit : null;
+  const atInvoiced = invoicedProfit(earnings);
   const margin = known && totals.marginPct !== null ? `margin ${marginWords(totals.marginPct)}` : null;
 
   return (
@@ -400,6 +407,8 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
           </button>
         </p>
       )}
+
+      {linked > 0 && <EarningsDownloads earnings={earnings} heading={heading} readAt={new Date(readAt).toISOString()} />}
 
       <div className={KPI_GRID_CLASS}>
         <KpiTile label="Revenue" value={tile(totals.selling)} size="text" hint={known && linked > 0 ? invoicedHint(earnings) : undefined} />
@@ -430,6 +439,16 @@ export function EarningsTab({ sailingId, containerType, closed, hasLeft, onOpenS
           hintTone={profit && remarks.length > 0 ? "amber" : undefined}
         />
       </div>
+
+      {/* The same profit once the invoices of the box are counted (Council Outlay 19, F4): beside the estimate's, never in its place. */}
+      {atInvoiced && (
+        <section className={`${CARD} flex flex-wrap items-baseline gap-x-3 gap-y-1 px-5 py-3 text-[13px] text-slate-700`} aria-label="Profit at invoiced costs">
+          <span className="font-medium text-slate-900">Profit at invoiced costs</span>
+          <span className={`text-[15px] font-semibold tabular-nums ${atInvoiced.loss ? "text-red-600" : "text-slate-900"}`}>{atInvoiced.main}</span>
+          <span className="text-slate-500">{atInvoiced.note}</span>
+          {atInvoiced.final && <span className={`${HINT} basis-full`}>The box costs are all in: this is the figure the service&apos;s trend and months count.</span>}
+        </section>
+      )}
 
       <Checks checks={earningsChecks(earnings)} />
       {/* The service's minimum earning per W/M (Council Outlay 14, B4): how the shipments stand against it. A mark only. */}

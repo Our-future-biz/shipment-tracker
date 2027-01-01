@@ -76,7 +76,7 @@ export function AccrualsModal({ open, onClose }: { open: boolean; onClose: () =>
       onClose={onClose}
       size="xlarge"
       title="Month-end accruals"
-      subtitle="Co-Loading boxes of every service whose tax date is in the month - an import box by its arrival, an export box by its departure - and whose box costs are not invoiced in full yet. The app books nothing: it lists."
+      subtitle="Co-Loading boxes of every service whose tax date is in the month - an import box by its arrival, an export box by its departure - and whose box costs are not invoiced in full yet, or whose shipments are not invoiced to their customers. The app books nothing: it lists."
       footer={
         <div className="flex justify-end gap-2">
           <Button disabled={!accruals || accruals.rows.length === 0} onClick={() => accruals && downloadCsv(accrualFileName(accruals.month), accrualCells(accruals))}>
@@ -147,10 +147,11 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
       </h4>
       <p className={`${HINT} m-0`}>{hint}</p>
       <div className="relative overflow-x-auto">
-        <table className="w-full min-w-[1180px] border-collapse">
+        <table className="w-full min-w-[1500px] border-collapse">
           <thead>
             <tr>
-              <th className={TH}>Sailing</th>
+              {/* Kept in view while the table is moved sideways. */}
+              <th className={`${TH} sticky left-0 z-10 bg-white`}>Sailing</th>
               <th className={`${TH} w-[160px]`}>Service</th>
               <th className={`${TH} w-[130px]`}>Accrued by</th>
               <th className={`${TH} w-[60px] text-right`}>Boxes</th>
@@ -164,13 +165,20 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
                 Master Job extras
               </th>
               <th className={`${TH} w-[110px] text-right`}>Difference</th>
+              <th className={`${TH} w-[120px] text-right`} title="What the customers of the shipments in the box are to be invoiced, in CZK at each shipment's own rate.">
+                Revenue
+              </th>
+              <th className={`${TH} w-[120px] text-right`}>Revenue invoiced</th>
+              <th className={`${TH} w-[120px] text-right`} title="No open invoice has it yet. Below 0, a credit note is owed.">
+                To invoice
+              </th>
               <th className={`${TH} w-[190px]`}>Remarks</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.sailingId}>
-                <td className={TD}>
+                <td className={`${TD} sticky left-0 z-10 bg-white`}>
                   <Link href={`/co-loading/${r.serviceId}/sailings/${r.sailingId}?tab=earnings`} className={`${LINK} font-semibold`}>
                     {r.name || "—"}
                   </Link>
@@ -199,6 +207,16 @@ function AccrualGroupTable({ label, hint, rows }: { label: string; hint: string;
                 <td className={`${TD} text-right tabular-nums`}>{extrasWords(r) ? <span className="text-amber-800">{extrasWords(r)}</span> : <span className="text-slate-400">—</span>}</td>
                 <td className={`${TD} text-right tabular-nums ${r.variance && r.variance.czk < 0 ? "!text-emerald-700" : r.variance ? "!text-red-600" : ""}`}>
                   {r.variance ? fmtMoney(r.variance.czk, "CZK", true) : <span className="text-slate-400">—</span>}
+                </td>
+                {/* Both sides of the month (Council Outlay 19, F3): the box's revenue beside its costs. */}
+                <td className={`${TD} text-right tabular-nums`}>
+                  <Money inCurrencies="" value={r.revenue?.total ?? null} />
+                </td>
+                <td className={`${TD} text-right tabular-nums`}>
+                  <Money inCurrencies="" value={r.revenue?.invoiced ?? null} />
+                </td>
+                <td className={`${TD} text-right tabular-nums ${r.revenue && r.revenue.openShipments > 0 ? "!text-amber-800" : ""}`}>
+                  <Money inCurrencies="" value={r.revenue?.toInvoice ?? null} strong={(r.revenue?.openShipments ?? 0) > 0} />
                 </td>
                 <td className={`${TD} text-[12px]`}>
                   {accrualRemarks(r).join(" · ") || <span className="text-slate-400">—</span>}

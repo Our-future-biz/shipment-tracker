@@ -1,0 +1,1 @@
+ALTER TABLE "invoice_cost" ADD COLUMN "after_invoicing" boolean DEFAULT false NOT NULL;

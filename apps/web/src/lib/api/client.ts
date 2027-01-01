@@ -4757,9 +4757,10 @@ export namespace shipments {
 
         /**
          * A manager accepts it. `how`, for a container's only: added to the box cost there, or put in its place. `kind`,
-         * for such a one too: the box cost it goes into when it is not the one its charge code names.
+         * for such a one too: the box cost it goes into when it is not the one its charge code names. `afterInvoicing`, for a
+         * shipment's only: agreed though the shipment is invoiced to its customer, as a cost expected after invoicing.
          */
-        public async coLoadingAgentChargeAccept(id: string, params: { expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination" }): Promise<void> {
+        public async coLoadingAgentChargeAccept(id: string, params: { expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination"; afterInvoicing?: boolean }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-charges/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
         }
 
@@ -20769,6 +20770,10 @@ export namespace interfaces {
          * No shipment is loaded: the profit is the box costs alone, which nobody carries yet. Left out otherwise.
          */
         nothingLoaded?: boolean
+        /**
+         * How many loaded shipments earn less per W/M than the service's minimum. Left out for none.
+         */
+        belowFloor?: number
     }
 
     /**
@@ -20849,6 +20854,10 @@ export namespace interfaces {
         accruedAtMasterJob: boolean
         estimateValue: EarningsAmount | null
         bookedValue: EarningsAmount | null
+        /**
+         * What it comes to as things stand: its invoices and, at the estimate, what is still to come of it; null while an amount has no rate.
+         */
+        comesTo: EarningsAmount | null
         /**
          * Invoiced: what is invoiced less the estimate, at the estimate's rates; null otherwise.
          */
@@ -21082,6 +21091,14 @@ export namespace interfaces {
          * What of the box is invoiced, cost by cost, beside its estimate: the rule of the month-end accrual list too (Test Council S2-03).
          */
         booked?: BoxBooked
+        /**
+         * The profit with the box costs at their invoices, one not invoiced yet at its estimate; `invoiced` of `costs` are invoiced in full. Left out while none is.
+         */
+        atInvoiced?: { invoiced: number; costs: number; allIn: boolean; profit: EarningsAmount | null; marginPct: number | null }
+        /**
+         * What the customers of the shipments in the box are to be invoiced in all, what of it is, and how many shipments are not invoiced in full. Left out by an older API.
+         */
+        revenue?: { total: EarningsAmount; invoiced: EarningsAmount; toInvoice: EarningsAmount; openShipments: number }
         /**
          * The box costs are set but no shipment has a W/M to share them by.
          */
@@ -21609,6 +21626,8 @@ export namespace interfaces {
       currency: string
       status: "waiting" | "accepted" | "refused"
       reason: string
+      /** Accepted once its shipment was invoiced to the customer: "Agreed, send your invoice". Left out otherwise. */
+      afterInvoicing?: boolean
       askedAt: string
       decidedAt: string | null
       updatedAt: string
@@ -21616,6 +21635,8 @@ export namespace interfaces {
 
     export interface AgentCostToDecide extends AgentCostCharge {
       shipmentId: string | null
+      /** Its shipment is invoiced to the customer: it can be agreed as a cost expected after invoicing. Left out otherwise. */
+      invoiced?: boolean
       shipper: string
       askedByName: string
       /** For a manager, of a container's charge: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
@@ -22644,6 +22665,10 @@ export namespace interfaces {
          * not priced yet). A profit at a rate that may still move is known.
          */
         profitEur: number | null
+        /**
+         * Its profit is at the invoices of all its box costs, no estimate any more. Left out otherwise.
+         */
+        atInvoiced?: boolean
         /**
          * Null whenever its profit is.
          */
@@ -28545,6 +28570,11 @@ export namespace interfaces {
         fromAgent?: boolean
 
         /**
+         * That charge was agreed once the shipment was invoiced to its customer: expected until the agent's invoice comes
+         */
+        afterInvoicing?: boolean
+
+        /**
          * Where else the supplier invoice is that this save put the line on: job numbers, "a Master Job". Two different
          * invoices given one number by mistake would be approved and paid as one. Set by a line's save only.
          */
@@ -32332,6 +32362,11 @@ export namespace interfaces {
 
         mine: boolean
         jobBilled: boolean
+
+        /**
+         * A handling agent's charge agreed once the job was invoiced. Left out otherwise
+         */
+        afterInvoicing?: boolean
 
         /**
          * A haulier cost from Trucking: its invoice is entered in Trucking, not here (Owl Council 3, F1 · M6)
@@ -38554,6 +38589,10 @@ export namespace interfaces {
             profitEur: number | null
             profitPerBoxEur: number | null
             profitKnown: number
+            /**
+             * Of them, how many at the invoices of all their box costs. Left out by an older API.
+             */
+            atInvoiced?: number
             sailed: number
             rolled: number
             toTell: number
@@ -38595,7 +38634,7 @@ export namespace interfaces {
             /**
              * "to_check": nothing to accrue by the list's rule, but a person must look - Master Job extras, a cost not valued, a cost invoiced only with a house's own line or beside one (Review 2 money); "not_departed": no departure date and never set to Departed, yet its shipments carry a date in the month.
              */
-            group: "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs"
+            group: "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "revenue_open" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs"
             estimate: EarningsAmount | null
             costsNotSet: number
             /**
@@ -38619,6 +38658,10 @@ export namespace interfaces {
              * Each currency of it (Test Council S2-Q4).
              */
             amounts: { currency: string; estimate: number; booked: number; onExpected: number; toAccrue: number }[]
+            /**
+             * The revenue of the shipments in the box: in all, invoiced and still to invoice, at each shipment's own rates; null where it was not read or the box did not sail. Left out by an older API.
+             */
+            revenue?: { total: EarningsAmount; invoiced: EarningsAmount; toInvoice: EarningsAmount; shipments: number; openShipments: number; notPriced: number; complete: boolean } | null
             variance: EarningsAmount | null
             /**
              * How each box cost stands; `short`: its invoices are far below its estimate, by `shortBy` - partly invoiced, the rest to accrue (Review money M1); `ownInvoiced`: a house's invoiced lines counted toward its invoices (Review 2 money minor 1); `unvalued`: not set against its estimate for want of a rate (Review 2 money minor 2).
@@ -38662,6 +38705,10 @@ export namespace interfaces {
         toAccrueCzk: number
         toAccrueByCurrency: MoneyIn[]
         /**
+         * The revenue still to invoice of the month's own boxes, in CZK. Left out by an older API, as the two below.
+         */
+        toInvoiceCzk?: number
+        /**
          * The boxes of earlier months still open, as things stand today (Review money M3): the rows with `fromMonth`. The month's own figures above leave them out.
          */
         earlier: {
@@ -38669,11 +38716,13 @@ export namespace interfaces {
             boxes: number
             toAccrueCzk: number
             toAccrueByCurrency: MoneyIn[]
+            toInvoiceCzk?: number
             notJudged: number
             olderNotLookedAt: number
         }
         totalToAccrueCzk: number
         totalToAccrueByCurrency: MoneyIn[]
+        totalToInvoiceCzk?: number
         /**
          * More sailings than one read takes: boxes may be missing. Left out when all were read.
          */

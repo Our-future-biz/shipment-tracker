@@ -32,7 +32,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
   const message = useMessages();
   const [asked, setAsked] = useState<AgentCostToDecide | null>(null);
   const [refusing, setRefusing] = useState<ToRefuse[] | null>(null);
-  const [several, setSeveral] = useState<(ToAnswer & { expected: string })[] | null>(null);
+  const [several, setSeveral] = useState<(ToAnswer & { expected: string; invoiced: boolean })[] | null>(null);
   const [how, setHow] = useState<How | null>(null);
   // The box cost picked in place of the one the charge code names (Council Outlay 19, F1).
   const [picked, setPicked] = useState<BoxCostKind | null>(null);
@@ -45,6 +45,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
   const here = sailingId ? charges.filter((c) => c.sailing.id === sailingId) : charges;
   const list = useRequestList(here, (c) => [chargePlace(c), c.shipper, c.what, c.sailing.name, c.askedByName, String(c.amount), c.currency]);
   const missing = sailingId ? [] : notOnJob;
+  const afterInvoicing = several?.filter((c) => c.invoiced).length ?? 0;
   const today = businessToday();
   const busy = accept.isPending;
 
@@ -73,8 +74,8 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
     if (stands && !how) return setProblem("Say whether it is added to the box cost or put in its place.");
     try {
       // The cost is sent only when it is not the one the charge code names: an older API knows no `kind`.
-      await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(asked.shipmentId ? {} : { how: how ?? "add", ...(picked ? { kind: picked } : {}) }) });
-      message.success("The charge is accepted");
+      await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(asked.shipmentId ? (asked.invoiced ? { afterInvoicing: true } : {}) : { how: how ?? "add", ...(picked ? { kind: picked } : {}) }) });
+      message.success(asked.invoiced ? "Agreed: the agent is asked for its invoice" : "The charge is accepted");
       setAsked(null);
     } catch (err) {
       setProblem(apiErrorMessage(err));
@@ -86,7 +87,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
       {refreshFailed && <RefreshFailed what="agent's charges" onRetry={refetch} />}
       {isManager && (
         <RequestTools list={list} what="charges">
-          <Button type="primary" disabled={forShipments.length === 0} title="Charges for a box are accepted one by one." onClick={() => setSeveral(forShipments.map((c) => ({ ...words(c), expected: c.updatedAt })))}>
+          <Button type="primary" disabled={forShipments.length === 0} title="Charges for a box are accepted one by one." onClick={() => setSeveral(forShipments.map((c) => ({ ...words(c), expected: c.updatedAt, invoiced: !!c.invoiced })))}>
             Accept {forShipments.length > 0 && forShipments.length}
           </Button>
           <Button disabled={list.ticked.length === 0} onClick={() => setRefusing(list.ticked.map(toRefuse))}>
@@ -119,6 +120,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
                 )}{" "}
                 {c.shipper}
                 <span className="block">{c.what}</span>
+                {c.invoiced && <span className="block text-amber-700">The customer is invoiced already: agree it as a cost after invoicing, or refuse it.</span>}
                 <span className="block text-[12px] text-slate-500">
                   {c.askedByName || "The agent"} charges us · waits <span className={waits.late ? "font-semibold text-red-600" : ""}>{waits.text}</span>
                   {c.shipmentId && !sailingId && c.sailing.name && ` · in ${c.sailing.name}`}
@@ -128,8 +130,8 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
               {c.amountHidden ? <span className={HINT}>amount: managers only</span> : <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>}
               {isManager ? (
                 <span className="flex gap-2">
-                  <Button size="small" type="primary" aria-label={`Accept the charge for ${chargePlace(c)}`} onClick={() => setAsked(c)}>
-                    Accept
+                  <Button size="small" type="primary" aria-label={`${c.invoiced ? "Agree" : "Accept"} the charge for ${chargePlace(c)}`} onClick={() => setAsked(c)}>
+                    {c.invoiced ? "Agree" : "Accept"}
                   </Button>
                   <Button size="small" aria-label={`Refuse the charge for ${chargePlace(c)}`} onClick={() => setRefusing([toRefuse(c)])}>
                     Refuse
@@ -145,7 +147,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
       <AppModal
         open={asked !== null}
         onClose={busy ? () => undefined : () => setAsked(null)}
-        title="Accept this charge?"
+        title={asked?.invoiced ? "Agreed, send your invoice?" : "Accept this charge?"}
         subtitle={asked ? `${chargePlace(asked)} · ${fmtMoney(asked.amount, asked.currency, true)}` : undefined}
         footer={
           <div className="flex justify-end gap-2">
@@ -153,7 +155,7 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
               Back
             </Button>
             <Button type="primary" loading={busy} onClick={() => void send()}>
-              Accept
+              {asked?.invoiced ? "Agree" : "Accept"}
             </Button>
           </div>
         }
@@ -213,11 +215,11 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
       <AnswerSeveralModal
         items={several}
         title={several?.length === 1 ? "Accept this charge?" : `Accept ${counted(several?.length ?? 0, CHARGES)}?`}
-        subtitle="Each becomes an estimated cost of its shipment."
+        subtitle={`Each becomes an estimated cost of its shipment.${afterInvoicing > 0 ? ` ${afterInvoicing} of them ${afterInvoicing === 1 ? "is for a shipment" : "are for shipments"} invoiced to the customer already: agreed as a cost after invoicing, and the agent is asked for its invoice.` : ""}`}
         verb="Accept"
         did="accepted"
         answer={async (c) => {
-          await acceptOne({ id: c.id, expected: c.expected });
+          await acceptOne({ id: c.id, expected: c.expected, ...(c.invoiced ? { afterInvoicing: true } : {}) });
           return "";
         }}
         refresh={refresh}

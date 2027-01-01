@@ -87,7 +87,7 @@ export function useSailingEarnings(id: string, enabled = true) {
     // A selling line fixed in another tab shows as soon as the manager is back here (K15).
     refetchOnWindowFocus: true,
   });
-  return { earnings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch };
+  return { earnings: query.data ?? null, isLoading: query.isLoading, isError: query.isError, isFetching: query.isFetching, refetch: query.refetch, readAt: query.dataUpdatedAt };
 }
 
 type BoxCostInput = { kind: string; amount: number | null; currency: string; note: string };

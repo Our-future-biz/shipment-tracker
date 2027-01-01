@@ -295,7 +295,7 @@ export function useDecideAgentCharge() {
     return afterShipmentSailingWrite(qc);
   };
   /** One of several: `refresh` follows once, after the last. */
-  const acceptOne = ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination" }) => api.shipments.coLoadingAgentChargeAccept(id, params);
+  const acceptOne = ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination"; afterInvoicing?: boolean }) => api.shipments.coLoadingAgentChargeAccept(id, params);
   const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentChargeRefuse(id, params);
   const accept = useMutation({ mutationFn: acceptOne, onSettled });
   return { accept, acceptOne, refuseOne, refresh: onSettled };

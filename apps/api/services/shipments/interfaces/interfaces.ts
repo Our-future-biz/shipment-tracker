@@ -3182,6 +3182,8 @@ export interface AgentCostCharge {
   status: "waiting" | "accepted" | "refused";
   /** Why it was refused. */
   reason: string;
+  /** Accepted once its shipment was invoiced to the customer (Council Outlay 19, F2): "Agreed, send your invoice". Left out otherwise. */
+  afterInvoicing?: boolean;
   askedAt: string;
   decidedAt: string | null;
   updatedAt: string;
@@ -3190,6 +3192,8 @@ export interface AgentCostCharge {
 /** The same as our people answer it. */
 export interface AgentCostToDecide extends AgentCostCharge {
   shipmentId: string | null;
+  /** Its shipment is invoiced to the customer: it can be agreed as a cost expected after invoicing (F2). Left out where it is not, or could not be read. */
+  invoiced?: boolean;
   shipper: string;
   askedByName: string;
   /** For a manager, of a charge for a container: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
@@ -3742,6 +3746,8 @@ export interface TrendSailing {
    * rate that may still move is known.
    */
   profitEur: number | null;
+  /** Its profit is at the invoices of all its box costs, no estimate any more (Council Outlay 19, F4). Left out otherwise. */
+  atInvoiced?: boolean;
   /** Null whenever its profit is. */
   marginPct: number | null;
   /** True when it did not cover its box costs; null while that cannot be said (a loaded shipment not priced, a box cost not valued, a container without box costs). */
@@ -4573,6 +4579,19 @@ export interface EarningsRow {
 }
 
 /** A Co-Loading sailing's earnings (lib/coLoadingEarnings). Managers only. */
+/**
+ * A sailing's profit with each box cost at its invoices, one not invoiced yet at its estimate (Council Outlay 19, F4).
+ * `invoiced` of `costs` are invoiced in full; `allIn`: every one is, so it is the result and no estimate any more. The
+ * profit is null while an amount has no exchange rate.
+ */
+export interface ProfitAtInvoiced {
+  invoiced: number;
+  costs: number;
+  allIn: boolean;
+  profit: EarningsAmount | null;
+  marginPct: number | null;
+}
+
 export interface SailingEarnings {
   /** False when the shipments' money could not be read at all. */
   moneyKnown: boolean;
@@ -4622,9 +4641,16 @@ export interface SailingEarnings {
   /**
    * What of the box is invoiced, cost by cost, beside its estimate (Test Council S2-01, S2-03, S2-04):
    * the one rule the month-end accrual list follows too (lib/coLoadingBooked). Left out where it is
-   * not read (the list of sailings, the trend, the month view).
+   * not read (the list of sailings).
    */
   booked?: BoxBooked;
+  /** The profit once the box's invoices are counted (Council Outlay 19, F4). Left out while none of its costs is invoiced, or where that is not read. */
+  atInvoiced?: ProfitAtInvoiced;
+  /**
+   * The revenue (Council Outlay 19, F3): what the customers of the shipments in the box are to be invoiced in all and what of it is, an
+   * extra sold on at its full amount too. `openShipments`: how many are not invoiced in full, or are owed a credit note.
+   */
+  revenue?: { total: EarningsAmount; invoiced: EarningsAmount; toInvoice: EarningsAmount; openShipments: number };
   /** The box costs are set but no shipment has a W/M to share them by: the total carries them, no row does. */
   boxUnshared: boolean;
   /**
@@ -4779,6 +4805,11 @@ export interface BoxCostBooking {
   /** The estimate and what is invoiced, in CZK and EUR at the estimate's rates (the departure day's); null for none, or while an amount has no rate. */
   estimateValue: EarningsAmount | null;
   bookedValue: EarningsAmount | null;
+  /**
+   * What it comes to as things stand (Council Outlay 19, F4): its invoices and, at the estimate, what is still to come of
+   * it - in CZK and EUR at the estimate's rates; null while an amount has no rate. 0 where there is nothing of it.
+   */
+  comesTo: EarningsAmount | null;
   /** Invoiced, and every container estimated: what is invoiced less the estimate, at the estimate's rates - a price difference, never accrued; null otherwise. */
   variance: EarningsAmount | null;
   /**
@@ -4896,6 +4927,8 @@ export interface SailingProfit {
   provisional: boolean;
   /** No shipment is loaded: the profit is the box costs alone, which nobody carries yet. Left out otherwise. */
   nothingLoaded?: boolean;
+  /** How many loaded shipments earn less per W/M than the service's minimum (Council Outlay 19, F6), as its Earnings tab marks them. Left out for none. */
+  belowFloor?: number;
 }
 
 /** Who set a shipment's customs status to Customs Cleared/Released, for Warehouse's customs follow (Owl Council 2, C3). */

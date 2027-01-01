@@ -13,7 +13,7 @@ export type AccrualGroup = AccrualRow["group"];
 export type AccrualAmount = AccrualRow["amounts"][number];
 
 /** The groups in the order the list shows them: what is to accrue first, what is only for the record last. */
-export const ACCRUAL_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "not_departed", "differs"];
+export const ACCRUAL_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "revenue_open", "no_costs", "not_read", "not_sailed", "not_departed", "differs"];
 
 export const ACCRUAL_GROUP_LABEL: Record<AccrualGroup, string> = {
   nothing_booked: "Estimated, nothing invoiced",
@@ -22,6 +22,7 @@ export const ACCRUAL_GROUP_LABEL: Record<AccrualGroup, string> = {
   incomplete: "Estimate incomplete",
   // Review 2 money minors 1, 2, 3: nothing to accrue by the list's rule, but a person must look - never "for the record".
   to_check: "Invoiced, to check",
+  revenue_open: "Costs all in, revenue not invoiced",
   no_costs: "No box costs",
   not_read: "Invoices could not be read",
   not_sailed: "Did it sail?",
@@ -36,6 +37,8 @@ export const ACCRUAL_GROUP_HINT: Record<AccrualGroup, string> = {
   incomplete: "What is estimated is invoiced, but a box cost is not set, so what the box costs is not known. Set it, or type 0 where there is none.",
   to_check:
     "Nothing of the box costs is accrued here, but each needs a person - the remarks say why. Master Job extras with no invoice yet are on Accounts Payable's Expected list, which accrues them: do not accrue them again. A cost whose invoices could not be set against its estimate, for want of an exchange rate, may still be short. A cost invoiced in full only with a line on a shipment's own Costs, or beside one, may be entered twice: delete the one too many, or tick \"All invoices are in\" once you have checked it.",
+  revenue_open:
+    "Nothing to accrue: every box cost is invoiced. But a shipment in the box is not invoiced to its customer in full, or has no price yet, so the month would show the cost without its revenue. Invoice it, or book the revenue still to invoice. The box stays on later months' lists until every shipment with a price is invoiced.",
   no_costs: "Nobody has estimated what the box costs: ask for its box costs before the month is closed.",
   not_read: "What is invoiced could not be read: open the sailing's Earnings to try again.",
   not_sailed: "Nothing is on it and it was never set to Departed, so most likely it did not sail: nothing is accrued here. Set it to Departed if it did. If it did not, delete the estimates left on its Master Job: Accounts Payable's Expected accrues them.",
@@ -81,7 +84,9 @@ export const ACCRUALS_EXPLAINED = [
   "Origin Costs, Ocean Freight and Destination Costs are each judged by themselves: once one is invoiced nothing of it is accrued, and a difference from its estimate is only shown - unless its invoices are far below the estimate (more than a quarter, or on a box of several containers most of one container's): then one invoice may still be to come, and what it is short by is accrued until it is in - or until a manager ticks \"All invoices are in\" on it, which holds while its invoices stay as they are.",
   "Estimates typed on the sailing's Master Job or on the shipments' own Costs are on Accounts Payable's Expected list, which accrues them: they are taken off here.",
   "CZK at the ČNB rates of the departure day, which value the estimate.",
+  "Revenue is what the customers of the shipments in the box are to be invoiced, at each shipment's own rate: its selling lines ticked Invoice, whole - a Master Job's extra sold on too - without what we collect for an agent. To invoice is what no open invoice has yet; below 0, a credit note is owed.",
   "A box stays on every later month's list until it is invoiced in full or its open costs are ticked \"All invoices are in\", so a month's accruals can be reversed and booked again whole.",
+  "It stays on them, too, until every shipment in it that has a price is invoiced to its customer.",
   "The list is worked out as things stand today, not as they stood at that month's end, and looks back 24 months.",
 ].join(" ");
 
@@ -90,16 +95,18 @@ export const ACCRUALS_EXPLAINED = [
  * invoiced in full and how many need a look; how many of earlier months are still open (Review money M3); and what is to
  * accrue - said only when there is a box at all.
  */
-export function accrualsSummary(list: Pick<interfaces.MonthAccruals, "month" | "monthOpen" | "to" | "sailings" | "bookedInFull" | "rows" | "toAccrueCzk" | "toAccrueByCurrency"> & Partial<Pick<interfaces.MonthAccruals, "earlier" | "totalToAccrueCzk" | "totalToAccrueByCurrency">>): string {
+export function accrualsSummary(list: Pick<interfaces.MonthAccruals, "month" | "monthOpen" | "to" | "sailings" | "bookedInFull" | "rows" | "toAccrueCzk" | "toAccrueByCurrency"> & Partial<Pick<interfaces.MonthAccruals, "earlier" | "totalToAccrueCzk" | "totalToAccrueByCurrency" | "toInvoiceCzk" | "totalToInvoiceCzk">>): string {
   const month = monthWords(list.month);
   const needLook = needLookCount(list);
   const earlier = earlierRows(list).length;
   const full = list.bookedInFull === 0 ? "none is" : list.bookedInFull === 1 ? "1 is" : `${list.bookedInFull} are`;
   const look = needLook === 0 ? "none needs" : needLook === 1 ? "1 needs" : `${needLook} need`;
+  const toInvoice = list.totalToInvoiceCzk ?? list.toInvoiceCzk ?? 0;
   return [
     list.sailings === 0 ? `No box is in ${month}${list.monthOpen ? " so far" : ""}.` : `${boxes(list.sailings)} in ${month}${list.monthOpen ? ` up to ${formatDate(list.to)}` : ""}: ${full} invoiced in full, ${look} a look.`,
     earlier > 0 ? `${boxes(earlier)} of earlier months ${earlier === 1 ? "is" : "are"} still open.` : "",
     list.sailings > 0 || earlier > 0 ? toAccrueHeadline(list) : "",
+    toInvoice !== 0 ? `Revenue still to invoice: ${fmtMoney(toInvoice, "CZK", true)}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -295,6 +302,18 @@ function unconfirmedRemark(row: Pick<AccrualRow, "unconfirmed" | "containers">):
   return `${named} ${costs.length === 1 ? "is the service's default: nobody has confirmed it" : "are the service's defaults: nobody has confirmed them"} for this sailing`;
 }
 
+/** What the revenue of a row says in words: how many shipments are not invoiced in full, or have no price, or are left out of it. */
+export function revenueRemarks(row: Pick<AccrualRow, "revenue">): string[] {
+  const r = row.revenue;
+  if (!r) return [];
+  const of = `of ${r.shipments} ${r.shipments === 1 ? "shipment" : "shipments"}`;
+  return [
+    r.openShipments > 0 ? `${r.openShipments} ${of} not invoiced in full` : "",
+    r.notPriced > 0 ? `${r.notPriced} ${of} with no price yet` : "",
+    r.complete ? "" : "revenue not complete: an amount has no exchange rate, or a shipment's money could not be read",
+  ].filter(Boolean);
+}
+
 /** What else a row says, in words: how each box cost stands, costs not set, a currency left out, a rate that may move, a stage not moved on, freight maybe entered twice, extras not invoiced. */
 export function accrualRemarks(row: AccrualRow): string[] {
   const costs = row.costs ?? [];
@@ -335,6 +354,7 @@ export function accrualRemarks(row: AccrualRow): string[] {
     // Review 2 money M2: a manager's "All invoices are in" of a cost - who and when - or that its invoices changed since.
     ...(judged ? costs.map(invoicesInRemark) : []),
     atMasterJob.length > 0 ? `${atMasterJob.join(", ")} not set on the sailing: accrued at the Master Job's estimate on Accounts Payable's Expected` : "",
+    ...revenueRemarks(row),
     row.costsNotSet > 0 ? `${row.costsNotSet === 1 ? "1 cost" : `${row.costsNotSet} costs`} not set${row.costsNotSetKinds?.length ? `: ${row.costsNotSetKinds.map((k) => BOX_COST_WORDS[k]).join(", ")}` : ""}` : "",
     unconfirmedRemark(row),
     row.missingCurrencies.length > 0 ? `${row.missingCurrencies.join(", ")} left out of CZK: no rate` : "",
@@ -342,7 +362,7 @@ export function accrualRemarks(row: AccrualRow): string[] {
     row.stageBehind ? "stage still not Departed" : "",
     (row.alsoOwn ?? []).length > 0 ? `also on the shipments' own Costs: ${moneyList(row.alsoOwn)} - check it is not entered twice` : "",
     // Nothing of the box is open here, yet an estimate of it is still typed: Accounts Payable accrues it until it is invoiced or deleted.
-    (row.group === "differs" || row.group === "to_check") && currencyWords(row, "onExpected") ? `still on Accounts Payable's Expected, which accrues it: ${currencyWords(row, "onExpected")} - delete the estimate if no invoice will come` : "",
+    (row.group === "differs" || row.group === "to_check" || row.group === "revenue_open") && currencyWords(row, "onExpected") ? `still on Accounts Payable's Expected, which accrues it: ${currencyWords(row, "onExpected")} - delete the estimate if no invoice will come` : "",
     // Review money minor 3: no box cost. Accounts Payable's Expected list accrues them, as every Master Job line with no invoice.
     (row.extrasNotInvoiced ?? []).length > 0 ? `Master Job extras not invoiced (demurrage, storage, …): ${moneyList(row.extrasNotInvoiced)} - no box costs, outside the box's total: accrued on Accounts Payable's Expected` : "",
   ].filter(Boolean);
@@ -379,6 +399,9 @@ export function accrualCells(list: interfaces.MonthAccruals): string[][] {
     "Master Job extras, on AP's Expected",
     "Sailing to accrue CZK",
     "Sailing difference CZK",
+    "Sailing revenue CZK",
+    "Sailing revenue invoiced CZK",
+    "Sailing revenue to invoice CZK",
     "Remarks",
   ];
   return [
@@ -412,6 +435,9 @@ export function accrualCells(list: interfaces.MonthAccruals): string[][] {
         line ? fixed(line.extra) : "",
         i === 0 ? czk(r.toAccrue) : "",
         i === 0 ? czk(r.variance ?? null) : "",
+        i === 0 ? czk(r.revenue?.total ?? null) : "",
+        i === 0 ? czk(r.revenue?.invoiced ?? null) : "",
+        i === 0 ? czk(r.revenue?.toInvoice ?? null) : "",
         i === 0 ? accrualRemarks(r).join("; ") : "",
       ]);
     }),

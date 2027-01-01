@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, unvaluedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
+import { belowFloorMark, invoicedProfit, estimateMeetsBooked, departureMovedSinceCosts, checksSummary, earningsChecks, unpricedShipments, unvaluedShipments, lead, breakEvenWords, profitGlance, unsoldWords, profitProvisional, amountWords, boxCostWords, boxRateWords, changeWords, earningsNotes, floorWords, invoicesInWords, trendArrow, trendWords, earningsWarnings, invoicedHint, marginWords, sailingProfitOf, type BoxCostChange, type EarningsAmount, type EarningsRow, type SailingBoxCosts, type SailingEarnings } from "./earnings";
 // The server's own reading of a sailing's profit (shipments lib/coLoadingEarnings): pure, so it runs here
 // beside the header's copy, and the two cannot drift apart unseen.
+import { earningsCells, earningsFileName, earningsSheet } from "./earningsSheet";
 import { sailingProfit as serverSailingProfit } from "../../../../../api/services/shipments/lib/coLoadingEarnings";
 
 const amt = (czk: number, eur: number | null = czk / 25): EarningsAmount => ({ czk, eur });
@@ -227,6 +228,7 @@ describe("the estimate beside what is invoiced, passed-on extras and unconfirmed
     source: "master_job",
     state: "not_invoiced",
     estimate: [],
+    comesTo: null,
     notSet: [],
     booked: [],
     estimatedOnMasterJob: [],
@@ -785,5 +787,59 @@ describe("a Short-shipped shipment on the Earnings tab (owner's decision, 31 Dec
     const e = earnings({ rows: [behind], totals: { ...earnings().totals, shipments: 0, freightTons: 0 }, boxUnshared: true, boxCosts: box({ set: true }), unsold: { pct: 100, cost: amt(25000) } });
     expect(unsoldWords(e)).toContain("Nothing is loaded");
     expect(earningsWarnings(e).join(" ")).not.toContain("cannot be shared");
+  });
+});
+
+describe("the profit at invoiced costs (Council Outlay 19, F4)", () => {
+  const at = { invoiced: 2, costs: 3, allIn: false, profit: amt(32_500), marginPct: 13 };
+  it("says how many of the costs are invoiced, and that the rest is at the estimate", () => {
+    expect(invoicedProfit(earnings({ atInvoiced: at }))).toEqual({ main: "1,300.00 EUR", note: "2 of 3 costs invoiced, the rest at the estimate · margin 13.0%", loss: false, final: false });
+    expect(invoicedProfit(earnings({ atInvoiced: { ...at, invoiced: 3, allIn: true, profit: amt(-2500) } }))).toMatchObject({ note: "all 3 costs invoiced · margin 13.0%", loss: true, final: true });
+    expect(invoicedProfit(earnings({ atInvoiced: { ...at, profit: null, marginPct: null } }))).toMatchObject({ main: "Not known" });
+    expect(invoicedProfit(earnings({ atInvoiced: { ...at, invoiced: 1, costs: 1 } }))!.note).toMatch(/a cost is not set/);
+  });
+  it("is not shown while nothing of the box is invoiced", () => {
+    expect(invoicedProfit(earnings())).toBeNull();
+  });
+});
+
+describe("shipments below the minimum beside the profit (Council Outlay 19, F6)", () => {
+  it("is a mark with their number, as the server counts them, and none for none", () => {
+    expect(belowFloorMark({ belowFloor: 2 })).toBe("2 below minimum");
+    expect(belowFloorMark({})).toBeNull();
+    const e = earnings({ belowFloor: 2 });
+    expect(sailingProfitOf("s", e)).toEqual(serverSailingProfit("s", e));
+    expect(belowFloorMark(sailingProfitOf("s", e))).toBe("2 below minimum");
+  });
+});
+
+describe("a sailing's earnings to take away (Council Outlay 19, F5)", () => {
+  const heading = { service: "Import z Číny", sailing: "WEEK 52 / 1", vessel: "MSC ANNA 041E", departureDate: "2026-12-20", containers: "1 x 40' HC" };
+  const e = earnings({ rows: [row({ boxShare: amt(10_000), profit: amt(10_000) }), row({ jobNumber: "CZLCL00000002", leftBehind: true }), row({ jobNumber: "CZLCL00000003", counted: false })], atInvoiced: { invoiced: 1, costs: 3, allIn: false, profit: amt(7500), marginPct: 30 } });
+
+  it("as CSV has each shipment with the day it was read and the sailing, amounts in EUR and CZK, and says what is not counted", () => {
+    const cells = earningsCells(e, heading, "31.12.2026 14:05");
+    expect(cells[0]!.slice(0, 10)).toEqual(["Read", "Service", "Sailing", "Departure", "Shipment", "Customer", "Counted", "W/M", "Revenue EUR", "Revenue CZK"]);
+    expect(cells[1]!.slice(0, 10)).toEqual(["31.12.2026 14:05", "Import z Číny", "WEEK 52 / 1", "2026-12-20", "CZLCL00000001", "Alfa s.r.o.", "yes", "2", "1000,00", "25000,00"]);
+    expect(cells.slice(1, 4).map((r) => r[6])).toEqual(["yes", "no, Short-shipped", "no, cancelled"]);
+    expect(cells[4]![4]).toBe("Total");
+    expect(new Set(cells.slice(0, 5).map((r) => r.length)).size).toBe(1);
+    expect(cells.at(-1)).toEqual(["", "1", "3", "300,00", "7500,00", "30"]);
+  });
+
+  it("as a page says when it was read, the profit both ways and the shipments", () => {
+    const sheet = earningsSheet(e, heading, "31.12.2026 14:05");
+    expect(sheet.readAt).toMatch(/^Read 31\.12\.2026 14:05\./);
+    expect(sheet.figures.map((f) => f.label)).toEqual(["Revenue", "Inland delivery and other costs", "Box costs", "Profit"]);
+    expect(sheet.lines[0]).toMatch(/^Profit at invoiced costs: 300\.00 EUR \(1 of 3 costs invoiced/);
+    expect(sheet.rows.map((r) => r.grey)).toEqual([false, true, true]);
+    expect(sheet.total.shipment).toBe("Total, 1 shipment");
+  });
+
+  it("says no money that was not read, and names the file by the sailing and the day", () => {
+    const sheet = earningsSheet(earnings({ moneyKnown: false }), heading, "31.12.2026 14:05");
+    expect(sheet.figures[0]!.value).toBe("Not known");
+    expect(sheet.total.revenue).toBe("");
+    expect(earningsFileName(heading, "2026-12-31")).toBe("Earnings_WEEK_52_1_2026-12-31");
   });
 });

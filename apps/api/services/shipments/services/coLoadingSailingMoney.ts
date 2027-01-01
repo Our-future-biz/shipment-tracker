@@ -7,7 +7,7 @@ import type { BoxCostChange, SailingEarnings, SailingProfit, ServiceTrend } from
 import { boxCostLeftOutRefusal, boxCostReasonRefusal, boxCostsOf, checkBoxCosts, type BoxCostLineInput, type BoxCostStored } from "../lib/coLoadingBoxCosts";
 import { changedMeanwhileWords } from "../lib/coLoadingMeanwhile";
 import { BoxCostsChangedMeanwhile, coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
-import { sailingEarnings, sailingProfit } from "../lib/coLoadingEarnings";
+import { sailingEarnings, profitAtInvoiced, sailingProfit } from "../lib/coLoadingEarnings";
 // What of a box is invoiced, and which month it is accrued in (Test Council S2-01, S2-03, S2-05, S2-Q1): the money methods' own imports.
 import { boxBooked, masterJobOfSailing, ownLinesOf, sameAmounts } from "../lib/coLoadingBooked";
 import { accrualDayIn, accrualWindow, dayAfter, daySetToLeave, EARLIER_READ_LIMIT, lookBackFrom, MONTH_READ_LIMIT, notDepartedDayIn, type AccrualSailing } from "../lib/coLoadingAccruals";
@@ -75,7 +75,8 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     const unconfirmedLines = unconfirmedCosts(records, sailing.containerCount);
     const unconfirmedContainers = [...new Set(unconfirmedLines.map((l) => l.containerNo))];
     // The service's minimum earning per W/M marks the rows below it (Council Outlay 14, B4).
-    return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers, unconfirmedLines, booked };
+    const atInvoiced = profitAtInvoiced({ ...earnings, booked });
+    return { ...withFloor(earnings, (await coLoadingServiceService.money(sailing.serviceId, companyId)).minEarningPerWm), unconfirmedContainers, unconfirmedLines, booked, ...(atInvoiced ? { atInvoiced } : {}) };
   }
 
   /**
@@ -89,7 +90,8 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
    */
   async profits(serviceId: string, companyId: string, left?: number): Promise<SailingProfit[]> {
     const { service, rows } = await this.ofPage(serviceId, companyId, left);
-    return (await this.earningsOf(rows, [service], companyId)).map(({ row, earnings }) => sailingProfit(row.id, earnings));
+    const [read, { minEarningPerWm }] = await Promise.all([this.earningsOf(rows, [service], companyId), coLoadingServiceService.money(serviceId, companyId)]);
+    return read.map(({ row, earnings }) => sailingProfit(row.id, withFloor(earnings, minEarningPerWm)));
   }
 
   /**
@@ -137,7 +139,8 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     // are counted first - a count, no money.
     const counted = await this.maybeBlank(all, companyId);
     const picked = trendSailings(all, day, (r) => counted.get(r.id) ?? 0);
-    const chosen = await this.earningsOf(picked.chosen, [service], companyId);
+    // With what is invoiced of each box: a sailing whose box costs are all invoiced counts at its invoices (Council Outlay 19, F4).
+    const chosen = await this.earningsOf(picked.chosen, [service], companyId, { booked: true });
     return serviceTrend(
       chosen.map(({ row, fullPct, earnings }) => ({ sailingId: row.id, name: [row.vessel, row.voyage].filter(Boolean).join(" "), departureDate: row.departureDate, cutoffDate: row.cutoffDate, stage: row.stage, createdAt: row.createdAt, fullPct, earnings })),
       day,
@@ -161,7 +164,7 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
     // be one, and its counted shipments are counted - a count, no money (as the trend does).
     const maybeBlank = new Set(all.filter((r) => !stageHasLeft(r.stage) && r.departureDate !== null && r.departureDate < day).map((r) => r.id));
     const [withMoney, told, counted] = await Promise.all([
-      this.earningsOf(chosen, [service], companyId),
+      this.earningsOf(chosen, [service], companyId, { booked: true }),
       this.toldOf(chosen, companyId),
       maybeBlank.size > 0 ? repo.countedShipmentsOf([...maybeBlank], companyId, CANCELLED_STATUS) : Promise.resolve(new Map<string, number>()),
     ]);
@@ -291,7 +294,7 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
 
   /**
    * These sailings with their earnings, read together (see `profits`); `services` holds the service of
-   * each. With `booked` (the month-end list, Test Council S2-01), what of each box is invoiced too: its
+   * each. With `booked` (the month-end list, Test Council S2-01; the trend and the months, Council Outlay 19, F4), what of each box is invoiced too: its
    * Master Job's lines in one more call, and the rates of every departure day - an invoice in another
    * currency is valued at them though no box cost is set. `cargo`: the boxes' shipments, read already.
    */
@@ -338,9 +341,10 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
       const earnings = sailingEarnings(declaredRows(box), money, mastersOf(linked), boxCosts, box.fullPct);
       if (!more.booked) return [{ row: r, fullPct: box.fullPct, earnings }];
       const booked = boxBooked(boxCosts, masterJobs ? (masterJobs.get(r.id) ?? null) : null, ownLinesOf(inBoxOf(countedOf(r)), money), day, ticksOf(ticks, r.id));
+      const atInvoiced = profitAtInvoiced({ ...earnings, booked });
       // Its costs nobody confirmed on the sailing, which the month-end list says as Earnings does (CO31-0458).
       const unconfirmedLines = unconfirmedCosts(costs.filter((c) => c.sailingId === r.id), r.containerCount);
-      return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, unconfirmedLines, booked } }];
+      return [{ row: r, fullPct: box.fullPct, earnings: { ...earnings, unconfirmedLines, booked, ...(atInvoiced ? { atInvoiced } : {}) } }];
     });
     await rememberLapsed(ticks, read.flatMap((s) => ("booked" in s.earnings && s.earnings.booked ? [{ sailingId: s.row.id, booked: s.earnings.booked }] : [])), companyId);
     return read;
@@ -443,6 +447,7 @@ export class CoLoadingSailingMoney extends CoLoadingSailingReads {
   async boardProfits(companyId: string): Promise<SailingProfit[]> {
     const services = await coLoadingServiceService.list(companyId, "user");
     const coming = await repo.comingOfServices(services.map((s) => s.id), companyId, today(), true);
-    return (await this.earningsOf(coming, services, companyId)).map(({ row, earnings }) => sailingProfit(row.id, earnings));
+    const [read, minimums] = await Promise.all([this.earningsOf(coming, services, companyId), coLoadingServiceService.minimums(companyId)]);
+    return read.map(({ row, earnings }) => sailingProfit(row.id, withFloor(earnings, minimums.get(row.serviceId) ?? null)));
   }
 }

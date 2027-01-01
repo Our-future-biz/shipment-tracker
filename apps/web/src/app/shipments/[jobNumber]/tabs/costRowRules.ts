@@ -56,6 +56,13 @@ export const billedRealCostOpen = (
 ): boolean => !invoicePaid && !!number.trim() && (!row.realAmount.trim() || !!row.lateRealCostOpen);
 
 /**
+ * Whether a manager can take a line off a billed shipment: only a handling agent's charge agreed after the invoicing, while
+ * no invoice of it is in (Council Outlay 19, F2; the server checks the same, lib/billedLock expectedAfterInvoicing).
+ */
+export const billedDeleteOpen = (row: { afterInvoicing?: boolean; realAmount: string; invoiceNumber: string }, isManager: boolean): boolean =>
+  isManager && !!row.afterInvoicing && !row.realAmount.trim() && !row.invoiceNumber.trim();
+
+/**
  * The invoice numbers typed into a billed shipment's rows (billedRealCostOpen's `number`), once a row's save of
  * `saved` is back: its own dropped, so the row's real cost follows the number the line holds again - one changed
  * from elsewhere later (another user, Document Reading) no longer leaves it open on the number typed here, to be

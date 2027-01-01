@@ -70,7 +70,7 @@ describe("coLoadingMoney", () => {
   it("adds up selling ticked for invoice, and what of it is invoiced", () => {
     const rows = [sell("800"), sell("25", { qty: "2" }), sell("100", { invoice: false }), sell("0")];
     const money = coLoadingMoney([], rows, RATES, new Set([rows[0]!.id]));
-    expect(money).toMatchObject({ sellingCzk: 21250, invoicedCzk: 20000, sellingLines: 2, untickedLines: 1 });
+    expect(money).toMatchObject({ sellingCzk: 21250, invoicedCzk: 20000, billableCzk: 21250, billedCzk: 20000, sellingLines: 2, untickedLines: 1 });
   });
 
   it("sorts buying lines into the baskets, the real cost once it is filled", () => {
@@ -160,7 +160,7 @@ describe("a master job's cost passed on to the shipment (Owl Council 2, F2)", ()
     // Copied by hand from a share of an extra (detention), priced up: its margin, the invoiced part too.
     const detention = buy("container_detention", "300", { id: "b2", sourceMasterJobRef: "mj-det" });
     const copy = sell("350", { sourceBuyId: "b2" });
-    expect(coLoadingMoney([detention], [copy], RATES, new Set([copy.id]))).toMatchObject({ sellingCzk: 1250, invoicedCzk: 1250, passedOnCzk: 8750, passedOnCostCzk: 7500 });
+    expect(coLoadingMoney([detention], [copy], RATES, new Set([copy.id]))).toMatchObject({ sellingCzk: 1250, invoicedCzk: 1250, billableCzk: 8750, billedCzk: 8750, passedOnCzk: 8750, passedOnCostCzk: 7500 });
     // The real cost counts once it is in, and a share passed on by two rows has its cost taken off once.
     const storage = buy("container_storage", "100", { id: "b3", sourceMasterJobRef: "mj-sto", realAmount: "120" });
     expect(coLoadingMoney([storage], [sell("120", { sourceBuyId: "b3" }), sell("30", { sourceBuyId: "b3" })], RATES, new Set()).sellingCzk).toBe(750);

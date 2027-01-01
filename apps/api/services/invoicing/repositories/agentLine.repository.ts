@@ -90,20 +90,23 @@ export const agentLineRepository = {
     sourceAgentRef: string,
     line: { category: string; description: string; amount: string; currency: string; supplierCustomerId: string; vendor: string },
     check: boolean,
-  ): Promise<{ outcome: "written" | "same" | "billed"; text: string }> {
+    late = false,
+  ): Promise<{ outcome: "written" | "late" | "same" | "billed"; text: string }> {
     return db.transaction(async (tx) => {
       await billingCurrencyLock(tx, companyId, shipmentId, "shared");
       await truckingLinesLock(tx, shipmentId);
-      const [before] = await tx.select({ id: costs.id }).from(costs).where(and(eq(costs.companyId, companyId), eq(costs.sourceAgentRef, sourceAgentRef))).limit(1);
-      if (before) return { outcome: "same", text: "" };
-      if ((await invoiceRepository.billedShipmentIds([shipmentId], companyId, tx)).has(shipmentId)) return { outcome: "billed", text: "" };
-      if (check) return { outcome: "written", text: "" };
+      const [before] = await tx.select({ afterInvoicing: costs.afterInvoicing }).from(costs).where(and(eq(costs.companyId, companyId), eq(costs.sourceAgentRef, sourceAgentRef))).limit(1);
+      if (before) return { outcome: before.afterInvoicing ? "late" : "same", text: "" };
+      const billed = (await invoiceRepository.billedShipmentIds([shipmentId], companyId, tx)).has(shipmentId);
+      if (billed && !late) return { outcome: "billed", text: "" };
+      const outcome = billed ? "late" : "written";
+      if (check) return { outcome, text: "" };
       const { amount, currency, ...rest } = line;
       const [row] = await tx
         .insert(costs)
-        .values({ companyId, shipmentId, ...rest, estQty: "1.00", estAmount: amount, estCurrency: currency, sourceAgentRef, sortOrder: await nextSort(tx, companyId, shipmentId) })
+        .values({ companyId, shipmentId, ...rest, estQty: "1.00", estAmount: amount, estCurrency: currency, sourceAgentRef, afterInvoicing: billed, sortOrder: await nextSort(tx, companyId, shipmentId) })
         .returning();
-      return { outcome: "written", text: buyingLineText(row!) };
+      return { outcome, text: buyingLineText(row!) };
     });
   },
 

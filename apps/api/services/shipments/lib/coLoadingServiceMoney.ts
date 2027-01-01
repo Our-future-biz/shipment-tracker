@@ -7,7 +7,7 @@
 import type { EarningsRow, SailingEarnings, ServiceMoney, ServiceTrend, TrendSailing } from "../interfaces/interfaces";
 import { checkBoxCosts, type BoxCostLineInput } from "./coLoadingBoxCosts";
 import type { BoxCostKind } from "../interfaces/interfaces";
-import { onSailing, sailingProfit } from "./coLoadingEarnings";
+import { onSailing, countedProfit, sailingProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
 import { boxNeverSailed, leftDay } from "./coLoadingMonths";
 
@@ -140,15 +140,17 @@ export function serviceTrend(sailings: readonly TrendInput[], today: string, lef
   const rows: TrendSailing[] = chosen.map((s) => {
     const e = s.earnings;
     const shown = sailingProfit(s.sailingId, e);
-    const known = shown.profit !== null && shown.complete && shown.boxCostsComplete && shown.revenueComplete;
+    const counted = countedProfit(s.sailingId, e);
     return {
       sailingId: s.sailingId,
       name: s.name,
       departureDate: s.departureDate,
       fullPct: s.fullPct,
-      profitEur: known ? shown.profit!.eur : null,
-      marginPct: known ? shown.marginPct : null,
-      belowBreakEven: e.breakEven && shown.boxCostsComplete ? !e.breakEven.reached : null,
+      profitEur: counted?.eur ?? null,
+      ...(counted?.atInvoiced ? { atInvoiced: true } : {}),
+      marginPct: counted?.marginPct ?? null,
+      // At its invoices, the box is covered when its profit says so: the break-even is the estimate's.
+      belowBreakEven: counted?.atInvoiced && counted.eur !== null ? counted.eur < 0 : e.breakEven && shown.boxCostsComplete ? !e.breakEven.reached : null,
     };
   });
   const profits = rows.flatMap((r) => (r.profitEur === null ? [] : [r.profitEur]));

@@ -36,6 +36,8 @@ import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
  *   Job carries extras with no invoice yet, which Accounts Payable's Expected list accrues (minor 3); a cost's invoices could not be set
  *   against its estimate for want of a rate, so it may be short (minor 2); or a cost is invoiced in full only with a line
  *   on a shipment's own Costs, or beside one, which may be entered twice (minor 1). Never counted as invoiced in full.
+ * - revenue_open: the costs are all in, and a shipment in the box is not invoiced to its customer in full, or has no price yet
+ *   (Council Outlay 19, F3). An earlier month's box stays listed until every shipment with a price is invoiced.
  * - no_costs: no box cost estimated, and nothing on its Master Job or its shipments: somebody must say what the box costs.
  * - not_read: what is invoiced could not be read (Invoicing did not answer, or whose Master Job it is): not judged.
  * - not_sailed: nothing is on it and its stage was never set to Departed: most likely it never sailed; nothing is accrued (S2-07).
@@ -44,8 +46,8 @@ import { SAILING_STAGE_LABEL, stageHasLeft } from "./coLoadingSailing";
  * - differs: invoiced in full at another figure than estimated, or a cost a manager ticked "All invoices are in" (Review 2
  *   money M2): nothing to accrue, the difference is shown for the record (S2-04).
  */
-export type AccrualGroup = "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs";
-export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "no_costs", "not_read", "not_sailed", "not_departed", "differs"];
+export type AccrualGroup = "nothing_booked" | "part_booked" | "incomplete" | "to_check" | "revenue_open" | "no_costs" | "not_read" | "not_sailed" | "not_departed" | "differs";
+export const ACCRUAL_GROUP_ORDER: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check", "revenue_open", "no_costs", "not_read", "not_sailed", "not_departed", "differs"];
 
 /**
  * What a box's accrual day is: its actual arrival, its estimated one, the one from the transit days, its actual
@@ -82,6 +84,8 @@ export const MONTH_READ_LIMIT = 2000;
 
 /** The groups a box of an earlier month is carried in: still something to accrue, or a person must look (Review money M3). */
 const CARRIED_GROUPS: readonly AccrualGroup[] = ["nothing_booked", "part_booked", "incomplete", "to_check"];
+/** Whether a box of an earlier month is carried: with its costs all in, only while an amount is still to invoice - a shipment nobody prices would stay for good. */
+const carriedOn = (r: AccrualRow): boolean => CARRIED_GROUPS.includes(r.group) || (r.group === "revenue_open" && (r.revenue?.openShipments ?? 0) > 0);
 
 export interface AccrualSailing {
   sailingId: string;
@@ -150,6 +154,12 @@ export interface AccrualRow {
   toAccrue: EarningsAmount | null;
   /** Each currency of it (Test Council S2-Q4). */
   amounts: AccrualAmount[];
+  /**
+   * The revenue of the shipments in the box (Council Outlay 19, F3): in all, invoiced and still to invoice, at each
+   * shipment's own rates; `openShipments` are not invoiced in full, `notPriced` have no price yet, and `complete` is false where
+   * an amount is left out. null where it was not read, and for a box that did not sail or is not known to have.
+   */
+  revenue: { total: EarningsAmount; invoiced: EarningsAmount; toInvoice: EarningsAmount; shipments: number; openShipments: number; notPriced: number; complete: boolean } | null;
   /** The invoiced costs' difference from their estimate, at the estimate's rates: price, never accrued; null when there is none to say. */
   variance: EarningsAmount | null;
   /**
@@ -221,16 +231,19 @@ export interface MonthAccruals {
   toAccrueCzk: number;
   /** And in each currency (Test Council S2-Q4). */
   toAccrueByCurrency: MoneyIn[];
+  /** The revenue still to invoice of the month's own boxes, in CZK (Council Outlay 19, F3). */
+  toInvoiceCzk: number;
   /**
    * The boxes of earlier months still open (Review money M3, the owner's "yes"), as things stand today: they are the rows
    * with `fromMonth`, after the month's own. `from`: the first day the list looked back to; `boxes`: how many are listed,
    * and what they accrue; `notJudged`: earlier boxes whose invoices could not be read just now, so not judged;
    * `olderNotLookedAt`: sailings with a departure before `from`, not looked at. The month's own figures above leave them out.
    */
-  earlier: { from: string; boxes: number; toAccrueCzk: number; toAccrueByCurrency: MoneyIn[]; notJudged: number; olderNotLookedAt: number };
+  earlier: { from: string; boxes: number; toAccrueCzk: number; toAccrueByCurrency: MoneyIn[]; toInvoiceCzk: number; notJudged: number; olderNotLookedAt: number };
   /** The month's own boxes and those of earlier months together (Review money M3). */
   totalToAccrueCzk: number;
   totalToAccrueByCurrency: MoneyIn[];
+  totalToInvoiceCzk: number;
   /** More sailings than one read takes (MONTH_READ_LIMIT): boxes may be missing. Left out when all were read. */
   notAllRead?: boolean;
 }
@@ -411,6 +424,8 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   // nothing else of the box open it is listed for the record, its difference shown, so the tick is seen and can be undone.
   const ticked = costs.some(holds);
   const variance = read ? b.totals.variance : null;
+  const notPriced = e.moneyKnown ? e.notes.noSelling : 0;
+  const revenueOpen = e.moneyKnown && ((e.revenue?.openShipments ?? 0) > 0 || notPriced > 0);
   let group: AccrualGroup;
   // Nothing on it and never set to Departed (Test Council S2-07): a box that most likely never sailed - its vessel
   // cancelled, every shipment rolled - and kept its box costs. Listed apart, nothing accrued.
@@ -421,10 +436,11 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
   // A cost not set is accrued nowhere: the box stays on the list, whatever is invoiced (Test Council S2-18).
   else if (notSet) group = "incomplete";
   else if (toCheck) group = "to_check";
+  else if (revenueOpen) group = "revenue_open";
   else if ((variance && Math.abs(variance.czk) >= DIFFERS_CZK) || ticked) group = "differs";
   else return null;
   // Not said to have left - no departure date, never set to Departed: what is open of it is told, not accrued (CO31-2322).
-  if (s.departureDate === null && !stageHasLeft(s.stage) && (group === "nothing_booked" || group === "part_booked")) group = "not_departed";
+  if (s.departureDate === null && !stageHasLeft(s.stage) && (group === "nothing_booked" || group === "part_booked" || group === "revenue_open")) group = "not_departed";
   // A box that did not sail, or not known to have, or that nobody costed, has nothing worked out to accrue: not 0, nothing.
   const judged = read && group !== "not_sailed" && group !== "not_departed" && group !== "no_costs";
   // With no box cost set at all the box's own count of them is empty (boxCostsOf): then every cost is not set (CO31-2363).
@@ -451,6 +467,10 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
     booked: read ? b.totals.booked : null,
     onExpected: read ? b.totals.onExpected : null,
     toAccrue: judged ? b!.totals.toAccrue : null,
+    revenue:
+      e.moneyKnown && e.revenue && group !== "not_sailed" && group !== "not_departed"
+        ? { ...e.revenue, shipments: e.totals.shipments, notPriced, complete: e.notes.missingCurrencies.length === 0 && e.rows.every((r) => !r.counted || r.leftBehind || r.moneyKnown) }
+        : null,
     amounts: judged ? amountsOf(costs) : amountsOf(costs).map((a) => ({ ...a, toAccrue: 0 })),
     variance: variance && Math.abs(variance.czk) >= DIFFERS_CZK ? variance : null,
     costs: costs.map((c) => ({
@@ -473,6 +493,7 @@ export function accrualRow(s: AccrualSailing): AccrualRow | null {
 }
 
 const czkOf = (rows: readonly AccrualRow[]) => round2(rows.reduce((sum, r) => sum + (r.toAccrue?.czk ?? 0), 0));
+const toInvoiceOf = (rows: readonly AccrualRow[]) => round2(rows.reduce((sum, r) => sum + (r.revenue?.toInvoice.czk ?? 0), 0));
 const byCurrencyOf = (rows: readonly AccrualRow[]) => byCurrency(rows.flatMap((r) => r.amounts.map((a) => ({ currency: a.currency, amount: a.toAccrue })))).filter((m) => m.amount !== 0);
 
 /**
@@ -492,7 +513,7 @@ export function monthAccruals(
   rows.sort((a, b) => ACCRUAL_GROUP_ORDER.indexOf(a.group) - ACCRUAL_GROUP_ORDER.indexOf(b.group) || a.accrualDate.localeCompare(b.accrualDate) || a.name.localeCompare(b.name));
   const judgedEarlier = earlier.sailings.flatMap((s) => accrualRow(s) ?? []);
   const carried = judgedEarlier
-    .filter((r) => CARRIED_GROUPS.includes(r.group))
+    .filter(carriedOn)
     .map((r) => ({ ...r, fromMonth: r.accrualDate.slice(0, 7) }))
     .sort((a, b) => a.accrualDate.localeCompare(b.accrualDate) || ACCRUAL_GROUP_ORDER.indexOf(a.group) - ACCRUAL_GROUP_ORDER.indexOf(b.group) || a.name.localeCompare(b.name));
   const all = [...rows, ...carried];
@@ -504,15 +525,18 @@ export function monthAccruals(
     rows: all,
     toAccrueCzk: czkOf(rows),
     toAccrueByCurrency: byCurrencyOf(rows),
+    toInvoiceCzk: toInvoiceOf(rows),
     earlier: {
       from: earlier.from,
       boxes: carried.length,
       toAccrueCzk: czkOf(carried),
       toAccrueByCurrency: byCurrencyOf(carried),
+      toInvoiceCzk: toInvoiceOf(carried),
       notJudged: judgedEarlier.filter((r) => r.group === "not_read").length,
       olderNotLookedAt: earlier.olderNotLookedAt,
     },
     totalToAccrueCzk: czkOf(all),
     totalToAccrueByCurrency: byCurrencyOf(all),
+    totalToInvoiceCzk: toInvoiceOf(all),
   };
 }

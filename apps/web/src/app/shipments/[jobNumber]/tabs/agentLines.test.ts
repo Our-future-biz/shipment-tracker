@@ -44,3 +44,9 @@ describe("the handling agent's lines on Costs Breakdown", () => {
     expect([...typedTwice(rows, (r) => r.id !== "kept")]).toEqual(["h1", "h2"]);
   });
 });
+
+it("marks a charge agreed after the invoicing in place of the plain mark (Council Outlay 19, F2)", () => {
+  const line = { collectedSellingId: null, collected: undefined, fromAgent: true } as unknown as Parameters<typeof buyTagOf>[0];
+  expect(buyTagOf(line)?.text).toBe("Agent's charge");
+  expect(buyTagOf({ ...line, afterInvoicing: true })).toMatchObject({ text: "After invoicing", tone: "amber" });
+});

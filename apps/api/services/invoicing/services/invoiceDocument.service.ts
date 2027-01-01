@@ -1125,8 +1125,9 @@ class InvoiceDocumentService {
   }
 
   /** Of the shipments, those with an issued, not credited invoice: openInvoiceCount for many at once. */
-  async shipmentsWithOpenInvoices(shipmentIds: string[], companyId: string): Promise<string[]> {
-    return [...(await invoiceRepository.openInvoiceShipmentIds(shipmentIds.filter(isUuid), companyId))];
+  async shipmentsWithOpenInvoices(shipmentIds: string[], companyId: string, own = false): Promise<string[]> {
+    const ids = shipmentIds.filter(isUuid);
+    return [...(await (own ? invoiceRepository.billedShipmentIds(ids, companyId) : invoiceRepository.openInvoiceShipmentIds(ids, companyId)))];
   }
 
   /**

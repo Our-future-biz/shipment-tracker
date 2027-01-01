@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { bookingRequest, bookingForm, chargeForms, bookingProblem } from "./agentBooking";
-import { acceptCostWords, againstCost, agentChargeOptions, goesToKind, goesToWords, boxCostWords, canAdd, changedWords, chargeNote, chargePlace, chargeText, pickedProblem, totalLines, unusualWords, versionsShown } from "./agentMoney";
+import { acceptCostWords, againstCost, agentChargeOptions, goesToKind, goesToWords, boxCostWords, canAdd, changedWords, chargeNote, chargeStatusText, chargePlace, chargeText, pickedProblem, totalLines, unusualWords, versionsShown } from "./agentMoney";
 
 const cost = (more: Partial<interfaces.AgentCostToDecide>): interfaces.AgentCostToDecide => ({ id: "c", serviceId: "s", sailing: { id: "x", name: "MSC ANNA 041E" }, jobNumber: "CZ1", containerNo: 0, what: "CFS", amount: 60, currency: "USD", status: "waiting", reason: "", askedAt: "", decidedAt: null, updatedAt: "", shipmentId: "j", shipper: "", askedByName: "", boxCost: null, ...more });
 
@@ -44,6 +44,9 @@ describe("the agent's money", () => {
   it("says where a charge goes, and what stands there", () => {
     expect([chargePlace(cost({})), chargePlace(cost({ containerNo: 2, jobNumber: "" }))]).toEqual(["CZ1", "Container 2 of MSC ANNA 041E"]);
     expect(acceptCostWords(cost({}))).toMatch(/estimated cost on Costs Breakdown of CZ1/);
+    // Invoiced already: agreed as a cost after invoicing (Council Outlay 19, F2).
+    expect(acceptCostWords(cost({ invoiced: true }))).toMatch(/^CZ1 is invoiced to the customer already.*Expected list/);
+    expect([chargeStatusText({ status: "accepted" }), chargeStatusText({ status: "accepted", afterInvoicing: true })]).toEqual(["Accepted", "Agreed, send your invoice"]);
     const box = cost({ shipmentId: null, containerNo: 1, boxCost: { kind: "origin", amount: 50, currency: "EUR", isDefault: true } });
     expect(acceptCostWords(box)).toBe("It goes into the origin box cost of container 1 of MSC ANNA 041E.");
     expect(boxCostWords(box)).toMatch(/50.*the service's default/);

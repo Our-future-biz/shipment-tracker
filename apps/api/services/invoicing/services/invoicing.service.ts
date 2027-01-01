@@ -11,7 +11,9 @@ import {
   billedBuyingProblem,
   billedRefusesOutright,
   billedLateRealCosts,
+  AFTER_INVOICING_MANAGERS,
   changesVendorOnly,
+  expectedAfterInvoicing,
   isBilled,
   keepsItsInvoice,
   lateRealCost,
@@ -120,6 +122,7 @@ const toCostItem = (r: InvoiceCostRecord): InvoiceCostItem => ({
   sourceQuoteNumber: r.sourceQuoteNumber,
   ...(r.collectedSellingId ? { collectedSellingId: r.collectedSellingId } : {}),
   ...(r.sourceAgentRef ? { fromAgent: true } : {}),
+  ...(r.afterInvoicing ? { afterInvoicing: true } : {}),
 });
 
 /** A line's real cost as the page sent it was ("" for none), as stored: undefined for a part not sent. */
@@ -705,9 +708,11 @@ class InvoicingService {
   }
 
   // A row copied from a quote is not deleted: the estimate stays the quote's. `again`: as in updateBuyingCost.
-  async deleteBuyingCost(id: string, companyId: string, shipmentId: string, actorUserId = "", again = false): Promise<void> {
-    await assertNotBilled(shipmentId, companyId);
+  // An agent's charge agreed after the invoicing goes on a billed shipment too, by a manager's hand (`role`; expectedAfterInvoicing).
+  async deleteBuyingCost(id: string, companyId: string, shipmentId: string, actorUserId = "", again = false, role?: string): Promise<void> {
     const current = await invoiceCostRepository.findLine(id, companyId, shipmentId);
+    if (!expectedAfterInvoicing(current)) await assertNotBilled(shipmentId, companyId);
+    else if (role !== undefined && !canDecideQuoteInquiry(role)) throw APIError.permissionDenied(AFTER_INVOICING_MANAGERS);
     if (!current) throw APIError.notFound("Buying cost not found");
     if (current.sourceQuoteNumber) {
       throw APIError.failedPrecondition(`this cost was copied from ${current.sourceQuoteNumber}: it stays as the quote has it`);
@@ -721,7 +726,7 @@ class InvoicingService {
     if (!deleted) {
       const now = await invoiceCostRepository.findLine(id, companyId, shipmentId);
       if (!now) throw APIError.notFound("Buying cost not found");
-      if (!again) return this.deleteBuyingCost(id, companyId, shipmentId, actorUserId, true);
+      if (!again) return this.deleteBuyingCost(id, companyId, shipmentId, actorUserId, true, role);
       throw APIError.aborted(LINE_CHANGED);
     }
     await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: buyingLineText(current), after: "" }]);

@@ -114,6 +114,8 @@ export interface BuyingRow {
   collected?: interfaces.CollectedState;
   /** Made from the handling agent's own charge to us. */
   fromAgent?: boolean;
+  /** That charge was agreed once the shipment was invoiced to its customer. */
+  afterInvoicing?: boolean;
 }
 
 export interface SellingRow {

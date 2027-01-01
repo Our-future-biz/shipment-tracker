@@ -107,15 +107,16 @@ export async function oweAgentCost(tx: Tx, row: { companyId: string; shipmentId:
   ]);
 }
 
-/** An accepted charge of the agent's, onto the job's costs. It was asked whether it can be before it was accepted: the job invoiced since, that is said in the bell. */
+/** An accepted charge of the agent's, onto the job's costs. On a job invoiced to its customer it is a cost expected after invoicing (Council Outlay 19, F2); invoiced only since it was accepted, that is said in the bell. */
 async function addAgentCost(row: ShipmentPushOutboxRecord, chargeId: string, authData: Awaited<ReturnType<typeof callAs>>): Promise<void> {
   const charge = await coLoadingAgentChargeRepository.get(chargeId, row.companyId);
   const job = await shipmentRepository.getByIdForCompany(row.shipmentId, row.companyId);
   // A job deleted since needs none.
   if (!charge || charge.status !== "accepted" || charge.shipmentId !== row.shipmentId || !job) return;
-  const { outcome } = await invoicing._internalAgentCost({ shipmentId: row.shipmentId, chargeId, agentId: charge.agentCustomerId, code: charge.code, what: charge.what, amount: Number(charge.amount), currency: charge.currency, check: false }, { authData });
-  if (outcome !== "billed") return;
-  const text = `The agent's charge for ${job.jobNumber || "a shipment"} was accepted but not written: the job was invoiced meanwhile. Enter the agent's own invoice on Costs Breakdown when it comes`;
+  const { outcome } = await invoicing._internalAgentCost({ shipmentId: row.shipmentId, chargeId, agentId: charge.agentCustomerId, code: charge.code, what: charge.what, amount: Number(charge.amount), currency: charge.currency, check: false, late: true }, { authData });
+  if (outcome !== "late" || charge.afterInvoicing) return;
+  await coLoadingAgentChargeRepository.setAfterInvoicing(chargeId, row.companyId);
+  const text = `The agent's charge for ${job.jobNumber || "a shipment"} was accepted, and the job was invoiced meanwhile: it waits as a cost after invoicing on Accounts Payable's Expected list. The customer's invoice does not have it`;
   await coLoadingAgentRecordRepository.add({ companyId: row.companyId, serviceId: charge.serviceId, agentCustomerId: charge.agentCustomerId, sailingId: charge.sailingId, side: "agent", did: "unwritten", text, agentText: "", shipmentIds: [row.shipmentId], byId: charge.decidedById ?? row.actingUserId, byName: charge.decidedByName });
 }
 

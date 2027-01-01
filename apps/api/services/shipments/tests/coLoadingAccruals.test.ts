@@ -18,11 +18,16 @@ const line = (kind: BoxBookingLine["kind"], amount: number, currency = "EUR", bo
 // The pilot box: 1,850 USD of ocean freight and 9,000 CZK at destination; origin known to cost nothing.
 const PILOT = [cost("origin", 0, "CZK"), cost("ocean", 1850, "USD"), cost("destination", 9000, "CZK")];
 
-type Box = { stored?: BoxCostStored[]; containers?: number; masterJob?: BoxBookingLine[] | null; own?: BoxBookingLine[] | null; shipments?: number; known?: boolean };
+type Box = { stored?: BoxCostStored[]; containers?: number; masterJob?: BoxBookingLine[] | null; own?: BoxBookingLine[] | null; shipments?: number; known?: boolean; /** CZK of revenue, and what of it is invoiced; fully invoiced when left out. */ revenue?: [number, number]; open?: number; unpriced?: number };
+const eurOf = (czk: number) => ({ czk, eur: czk / 25 });
+const revenueOf = (b: Box) => {
+  const [all, done] = b.revenue ?? [100000, 100000];
+  return { total: eurOf(all), invoiced: eurOf(done), toInvoice: eurOf(all - done), openShipments: b.open ?? (all === done ? 0 : 1) };
+};
 const earnings = (b: Box = {}): SailingEarnings => {
   const box = boxCostsOf(b.containers ?? 1, b.stored ?? PILOT, RATES, "2026-11-03");
   const booked = boxBooked(box, b.masterJob === null ? null : { id: "mj-1", lines: b.masterJob ?? [] }, b.own === undefined ? [] : b.own, RATES);
-  return { moneyKnown: b.known ?? true, totals: { shipments: b.shipments ?? 3 }, boxCosts: box, booked } as unknown as SailingEarnings;
+  return { moneyKnown: b.known ?? true, totals: { shipments: b.shipments ?? 3 }, notes: { noSelling: b.unpriced ?? 0, missingCurrencies: [] }, rows: [], revenue: revenueOf(b), boxCosts: box, booked } as unknown as SailingEarnings;
 };
 const sailing = (name: string, b: Box = {}, more: Partial<AccrualSailing> = {}): AccrualSailing => ({
   sailingId: name,
@@ -327,7 +332,7 @@ describe("a box cost a manager ticked \"All invoices are in\" (Review 2 money M2
   const rowOf = (masterJob: BoxBookingLine[], ticks: ReturnType<typeof ticked> = []) => {
     const box = boxCostsOf(2, TWO, RATES, "2026-11-03");
     const booked = boxBooked(box, { id: "mj-1", lines: masterJob }, [], RATES, ticks);
-    return sailing("WEEK 48", {}, { containers: 2, earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings });
+    return sailing("WEEK 48", {}, { containers: 2, earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings });
   };
   const ONE_IN = [line("ocean", 1850, "USD", true), line("destination", 18000, "CZK", true)];
 
@@ -369,7 +374,7 @@ describe("a box of an earlier month still open (Review money M3)", () => {
   const tickedOcean = (ticks: { kind: "ocean"; invoiced: { currency: string; amount: number }[]; byName: string; at: string }[]) => {
     const box = boxCostsOf(1, PILOT, RATES, "2026-10-03");
     const booked = boxBooked(box, { id: "mj-40", lines: [line("ocean", 1300, "USD", true), line("destination", 9000, "CZK", true)] }, [], RATES, ticks);
-    return sailing("WEEK 40", {}, { ...october, earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings });
+    return sailing("WEEK 40", {}, { ...october, earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings });
   };
 
   it("stays on a later month's list while not invoiced in full, judged as its own month's row is, with its month", () => {
@@ -401,7 +406,7 @@ describe("a box of an earlier month still open (Review money M3)", () => {
     expect(accrualRow(noCosts)).toMatchObject({ group: "no_costs" });
     const list = monthAccruals("2026-11", MONTH, [], { ...earlier(neverSailed, noCosts, notRead), olderNotLookedAt: 4 });
     expect(list.rows).toEqual([]);
-    expect(list.earlier).toEqual({ from: "2024-11-01", boxes: 0, toAccrueCzk: 0, toAccrueByCurrency: [], notJudged: 1, olderNotLookedAt: 4 });
+    expect(list.earlier).toEqual({ from: "2024-11-01", boxes: 0, toAccrueCzk: 0, toAccrueByCurrency: [], toInvoiceCzk: 0, notJudged: 1, olderNotLookedAt: 4 });
   });
 
   it("leaves the month's own figures as they were, and gives the earlier months' and the sum apart", () => {
@@ -423,7 +428,7 @@ describe("a box of an earlier month still open (Review money M3)", () => {
       totalToAccrueByCurrency: [{ currency: "CZK", amount: 27000 }, { currency: "USD", amount: 3700 }],
     });
     // With no earlier months read, the list says none.
-    expect(alone.earlier).toEqual({ from: "2026-11-01", boxes: 0, toAccrueCzk: 0, toAccrueByCurrency: [], notJudged: 0, olderNotLookedAt: 0 });
+    expect(alone.earlier).toEqual({ from: "2026-11-01", boxes: 0, toAccrueCzk: 0, toAccrueByCurrency: [], toInvoiceCzk: 0, notJudged: 0, olderNotLookedAt: 0 });
     expect(alone).toMatchObject({ totalToAccrueCzk: alone.toAccrueCzk, totalToAccrueByCurrency: alone.toAccrueByCurrency });
   });
 
@@ -497,16 +502,16 @@ describe("a box to check (Review 2 money minors 1, 2, 3)", () => {
     // A USD estimate, a CZK invoice of 20,000 - about 37,000 at the rates - and the rates not read just then.
     const box = boxCostsOf(1, PILOT, null, "2026-11-03");
     const booked = boxBooked(box, { id: "mj-1", lines: [line("ocean", 20000, "CZK", true), line("destination", 9000, "CZK", true)] }, [], null);
-    const row = accrualRow(sailing("WEEK 47", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings }))!;
+    const row = accrualRow(sailing("WEEK 47", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings }))!;
     expect(row).toMatchObject({ group: "to_check", ratesNotRead: true, missingCurrencies: ["USD"] });
     expect(row.costs.find((c) => c.kind === "ocean")).toMatchObject({ state: "invoiced", unvalued: true });
-    expect(monthAccruals("2026-11", MONTH, [sailing("WEEK 47", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings })])).toMatchObject({ bookedInFull: 0 });
+    expect(monthAccruals("2026-11", MONTH, [sailing("WEEK 47", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings })])).toMatchObject({ bookedInFull: 0 });
   });
 
   it("lists a box whose Master Job could not be told as not read, said so: the read of other sailings' Master Jobs failed", () => {
     const box = boxCostsOf(1, PILOT, RATES, "2026-11-03");
     const booked = boxBooked(box, { id: null, lines: [], leftOut: "not_read" }, [], RATES);
-    expect(accrualRow(sailing("WEEK 49", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings }))).toMatchObject({ group: "not_read", toAccrue: null, masterJobLeftOut: "not_read" });
+    expect(accrualRow(sailing("WEEK 49", {}, { earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings }))).toMatchObject({ group: "not_read", toAccrue: null, masterJobLeftOut: "not_read" });
   });
 });
 
@@ -544,7 +549,7 @@ describe("a box cost on a shipment beside a Master Job invoiced in full", () => 
   const IN_FULL = [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)];
   const box = boxCostsOf(1, PILOT, RATES, "2026-11-03");
   const withTick = (own: BoxBookingLine[]) =>
-    ({ moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked: boxBooked(box, { id: "mj-1", lines: IN_FULL }, own, RATES, [{ kind: "ocean", invoiced: [{ currency: "USD", amount: 1850 }], byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z" }]) }) as unknown as SailingEarnings;
+    ({ moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked: boxBooked(box, { id: "mj-1", lines: IN_FULL }, own, RATES, [{ kind: "ocean", invoiced: [{ currency: "USD", amount: 1850 }], byName: "Jana Nová", at: "2026-11-27T09:00:00.000Z" }]) }) as unknown as SailingEarnings;
 
   it.each([
     ["an invoice", true, 0],
@@ -619,7 +624,7 @@ describe("a box invoiced in full partly through a house's own line, on later mon
   const week40 = (ticks: { kind: "ocean"; invoiced: { currency: string; amount: number }[]; byName: string; at: string }[]) => {
     const box = boxCostsOf(2, TWO, RATES, "2026-10-03");
     const booked = boxBooked(box, { id: "mj-40", lines: [line("ocean", 1850, "USD", true), line("destination", 18000, "CZK", true)] }, [line("ocean", 1850, "USD", true)], RATES, ticks);
-    return sailing("WEEK 40", {}, { ...october, containers: 2, earnings: { moneyKnown: true, totals: { shipments: 3 }, boxCosts: box, booked } as unknown as SailingEarnings });
+    return sailing("WEEK 40", {}, { ...october, containers: 2, earnings: { moneyKnown: true, totals: { shipments: 3 }, notes: { noSelling: 0, missingCurrencies: [] }, rows: [], boxCosts: box, booked } as unknown as SailingEarnings });
   };
   const earlier = (...sailings: AccrualSailing[]) => ({ from: "2024-11-01", sailings, olderNotLookedAt: 0 });
 
@@ -634,5 +639,43 @@ describe("a box invoiced in full partly through a house's own line, on later mon
     expect(monthAccruals("2026-11", MONTH, [], earlier(ticked))).toMatchObject({ rows: [], earlier: { boxes: 0 } });
     // Its own month lists it for the record, the tick shown.
     expect(accrualRow(ticked)).toMatchObject({ group: "differs" });
+  });
+});
+
+describe("the revenue beside the costs (Council Outlay 19, F3)", () => {
+  const INVOICED = { masterJob: [line("ocean", 1850, "USD", true), line("destination", 9000, "CZK", true)] };
+  const DECEMBER = { from: "2026-12-01", to: "2026-12-31", monthOpen: false };
+  const later = (s: AccrualSailing) => monthAccruals("2026-12", DECEMBER, [], { from: "2024-12-01", sailings: [s], olderNotLookedAt: 0 });
+
+  it("lists a box with its costs all in and a shipment not invoiced, in this month and every later one", () => {
+    const box = sailing("WEEK 45", { ...INVOICED, revenue: [100000, 60000] });
+    expect(accrualRow(box)).toMatchObject({ group: "revenue_open", toAccrue: { czk: 0 }, revenue: { total: { czk: 100000 }, invoiced: { czk: 60000 }, toInvoice: { czk: 40000, eur: 1600 }, openShipments: 1, notPriced: 0, complete: true } });
+    expect(monthAccruals("2026-11", MONTH, [box])).toMatchObject({ bookedInFull: 0, toInvoiceCzk: 40000, totalToInvoiceCzk: 40000, toAccrueCzk: 0 });
+    expect(later(box)).toMatchObject({ rows: [{ group: "revenue_open", fromMonth: "2026-11" }], toInvoiceCzk: 0, earlier: { toInvoiceCzk: 40000 }, totalToInvoiceCzk: 40000 });
+  });
+
+  it("leaves the list once the last shipment is invoiced", () => {
+    const box = sailing("WEEK 45", INVOICED);
+    expect(accrualRow(box)).toBeNull();
+    expect(later(box).rows).toEqual([]);
+  });
+
+  it("keeps a box with one shipment owed a credit and another not invoiced, though the sums meet", () => {
+    expect(accrualRow(sailing("WEEK 45", { ...INVOICED, revenue: [100000, 100000], open: 2 }))).toMatchObject({ group: "revenue_open", revenue: { openShipments: 2 } });
+  });
+
+  it("lists a box for a shipment with no price in its own month only", () => {
+    const box = sailing("WEEK 45", { ...INVOICED, unpriced: 1 });
+    expect(accrualRow(box)).toMatchObject({ group: "revenue_open", revenue: { notPriced: 1 } });
+    expect(later(box).rows).toEqual([]);
+  });
+
+  it("says the revenue of a box still waiting for its costs too, in its own group", () => {
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [], revenue: [100000, 0] }))).toMatchObject({ group: "nothing_booked", revenue: { toInvoice: { czk: 100000 } } });
+  });
+
+  it("says none where the money was not read, or the box did not sail", () => {
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [], known: false }))!.revenue).toBeNull();
+    expect(accrualRow(sailing("WEEK 45", { masterJob: [], shipments: 0, revenue: [0, 0] }, { stage: "planned" }))).toMatchObject({ group: "not_sailed", revenue: null });
   });
 });

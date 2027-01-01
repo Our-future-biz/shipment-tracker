@@ -109,9 +109,25 @@ describe("our answer", () => {
     expect([said.text.includes("60.00"), said.agentText.includes("60.00 USD")]).toEqual([false, true]);
   });
 
+  // Council Outlay 19, F2.
+  it("agrees a charge for a job invoiced already as a cost after invoicing, and asks the agent for its invoice", async () => {
+    m.cost.mockResolvedValueOnce({ outcome: "late" });
+    await service.accept(ID, AT, "", boss, undefined, true);
+    expect(m.cost).toHaveBeenLastCalledWith(expect.objectContaining({ check: true, late: true }));
+    expect(m.charge.settle.mock.calls[0]!.slice(0, 4)).toEqual([ID, "c1", AT, { status: "accepted", afterInvoicing: true }]);
+    expect(m.record.answered.mock.calls[0]![1].agentText).toMatch(/^Agreed, send your invoice: 60\.00 USD/);
+    expect(m.push.oweAgentCost).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a plain acceptance where the job turns out not to be invoiced", async () => {
+    await service.accept(ID, AT, "", boss, undefined, true);
+    expect(m.charge.settle.mock.calls[0]![3]).toEqual({ status: "accepted" });
+  });
+
   it("is a refusal only on a job that is invoiced, cancelled or gone, and nothing is accepted that changed meanwhile", async () => {
     m.cost.mockResolvedValueOnce({ outcome: "billed" });
-    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/has an invoice/);
+    await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/is invoiced to the customer/);
+    expect(m.cost).toHaveBeenLastCalledWith(expect.objectContaining({ check: true, late: false }));
     m.shipment.getById.mockResolvedValueOnce({ jobNumber: "CZ1", status: "Cancelled Shipment" });
     await expect(service.accept(ID, AT, "", boss)).rejects.toThrow(/cancelled/);
     m.shipment.getById.mockResolvedValueOnce(null);

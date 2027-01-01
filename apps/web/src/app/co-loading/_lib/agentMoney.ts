@@ -52,6 +52,8 @@ export function changedWords(c: interfaces.AgentMoneyCharge): string | null {
 }
 
 export const CHARGE_STATUS = { waiting: { tone: "amber", text: "Waiting for our answer" }, accepted: { tone: "green", text: "Accepted" }, refused: { tone: "red", text: "Refused" } } as const;
+/** Our answer as the agent reads it; one agreed once the shipment was invoiced asks for its invoice (Council Outlay 19, F2). */
+export const chargeStatusText = (c: Pick<interfaces.AgentCostCharge, "status" | "afterInvoicing">): string => (c.status === "accepted" && c.afterInvoicing ? "Agreed, send your invoice" : CHARGE_STATUS[c.status].text);
 
 /** What a charge is for: the shipment's number, or the container of the sailing. */
 export const chargePlace = (c: Pick<interfaces.AgentCostCharge, "jobNumber" | "containerNo" | "sailing">): string => (c.containerNo > 0 ? `Container ${c.containerNo} of ${c.sailing.name || "the sailing"}` : c.jobNumber || "(no number yet)");
@@ -95,6 +97,7 @@ export const canAdd = (c: Pick<ToDecide, "boxCost" | "currency">): boolean => c.
 
 /** What accepting a charge does. */
 export const acceptCostWords = (c: ToDecide): string =>
+  c.shipmentId && c.invoiced ? `${c.jobNumber || "The shipment"} is invoiced to the customer already, and that invoice stays as it is: this charge lowers our profit. It waits as a cost after invoicing on Accounts Payable's Expected list, and the agent reads "Agreed, send your invoice".` :
   c.shipmentId ? `It becomes an estimated cost on Costs Breakdown of ${c.jobNumber || "the shipment"}, with the agent as the supplier. The real cost is entered from the agent's invoice.` : c.boxCost ? `It goes into the ${KIND[c.boxCost.kind]} box cost of ${chargePlace(c).replace(/^C/, "c")}.` : "It goes into no box cost until one is picked.";
 
 /** What a booking's amounts come to, one line for each currency. */

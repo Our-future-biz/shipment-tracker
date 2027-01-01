@@ -572,7 +572,15 @@ describe("a billed shipment's buying", () => {
     await expect(invoicingService.updateBuyingCost("row", "co", "ship", { realAmount: "10" })).rejects.toThrow(/billed: a real cost goes in only with the supplier's invoice number/);
     delete (invoiceCostRepository as unknown as { findLine?: unknown }).findLine;
     billed();
-    await expect(invoicingService.deleteBuyingCost("row", "co", "ship")).rejects.toThrow(refused);
+    (invoiceCostRepository as unknown as { findLine: unknown }).findLine = vi.fn(async () => ({ id: "row", invoiceNumber: "", realAmount: null, afterInvoicing: false }));
+    await expect(invoicingService.deleteBuyingCost("row", "co", "ship", "", false, "manager")).rejects.toThrow(refused);
+    // A charge agreed after the invoicing is a manager's to take off, while no invoice of it is in (Council Outlay 19, F2).
+    (invoiceCostRepository as unknown as { findLine: unknown }).findLine = vi.fn(async () => ({ id: "row", invoiceNumber: "", realAmount: null, afterInvoicing: true }));
+    await expect(invoicingService.deleteBuyingCost("row", "co", "ship", "", false, "user")).rejects.toThrow(/manager/);
+    (invoiceCostRepository as unknown as { findLine: unknown }).findLine = vi.fn(async () => ({ id: "row", invoiceNumber: "FV1", realAmount: "60.00", afterInvoicing: true }));
+    billed();
+    await expect(invoicingService.deleteBuyingCost("row", "co", "ship", "", false, "manager")).rejects.toThrow(refused);
+    delete (invoiceCostRepository as unknown as { findLine?: unknown }).findLine;
     billed();
     await expect(invoicingService.restoreBuyingCost("row", "co", "ship")).rejects.toThrow(refused);
     billed();

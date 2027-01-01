@@ -75,7 +75,8 @@ interface DeleteBuyingResponse {
 export const invoicingDeleteBuyingCost = api(
   { expose: true, auth: true, method: "DELETE", path: "/invoicing/:shipmentId/buying/:costId" },
   async (req: DeleteBuyingRequest): Promise<DeleteBuyingResponse> => {
-    await invoicingService.deleteBuyingCost(req.costId, getAuthData()!.companyID, req.shipmentId, getAuthData()!.userID);
+    const { companyID, userID, role } = getAuthData()!;
+    await invoicingService.deleteBuyingCost(req.costId, companyID, req.shipmentId, userID, false, role);
     return { ok: true };
   },
 );

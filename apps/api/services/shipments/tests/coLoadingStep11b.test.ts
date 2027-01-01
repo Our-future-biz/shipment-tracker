@@ -132,8 +132,8 @@ describe("a service month by month (M4)", () => {
       TODAY,
     );
     expect(view.months).toEqual([
-      { month: "2026-11", sailings: 2, boxes: 2, averageFillPct: 90, profitEur: 200, profitPerBoxEur: 100, profitKnown: 2, sailed: 8, rolled: 0, toTell: 8, told: 7 },
-      { month: "2026-10", sailings: 1, boxes: 2, averageFillPct: 70, profitEur: 900, profitPerBoxEur: 450, profitKnown: 1, sailed: 4, rolled: 2, toTell: 6, told: 5 },
+      { month: "2026-11", sailings: 2, boxes: 2, averageFillPct: 90, profitEur: 200, profitPerBoxEur: 100, profitKnown: 2, atInvoiced: 0, sailed: 8, rolled: 0, toTell: 8, told: 7 },
+      { month: "2026-10", sailings: 1, boxes: 2, averageFillPct: 70, profitEur: 900, profitPerBoxEur: 450, profitKnown: 1, atInvoiced: 0, sailed: 4, rolled: 2, toTell: 6, told: 5 },
     ]);
   });
 
@@ -159,6 +159,8 @@ describe("the month-end accrual list (F10)", () => {
     ({
       moneyKnown: money.known ?? true,
       totals: { shipments: money.shipments ?? 1 },
+      notes: { noSelling: 0, missingCurrencies: [] },
+      rows: [],
       boxCosts: { set: true, total: amount(2000), notSet: [], missingCurrencies: money.missing ?? [], rateProvisional: false },
     }) as unknown as SailingEarnings;
   const sailing = (name: string, departureDate: string, money: Money = {}, more: Partial<AccrualSailing> = {}): AccrualSailing => ({

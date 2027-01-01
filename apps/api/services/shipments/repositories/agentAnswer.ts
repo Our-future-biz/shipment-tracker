@@ -7,7 +7,7 @@ import type { coLoadingAgentFileTable } from "../schemas/coLoadingAgentFile.sche
 /** Who acts, as a record keeps them. */
 export type By = { id: string; name: string };
 /** How what the agent asked for ends: we accept or refuse it, or the agent takes it back. */
-export type Answer = { status: "accepted" } | { status: "refused"; refusedReason: string } | { status: "withdrawn" };
+export type Answer = { status: "accepted"; afterInvoicing?: boolean } | { status: "refused"; refusedReason: string } | { status: "withdrawn" };
 /** The tables of what the agent asks for that all end the same way. */
 type AskedTable = typeof coLoadingAgentChangeTable | typeof coLoadingAgentChargeTable | typeof coLoadingAgentFileTable;
 

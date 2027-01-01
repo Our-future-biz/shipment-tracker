@@ -20,7 +20,8 @@ const changeOf = vi.hoisted(() => vi.fn());
 const told = vi.hoisted(() => vi.fn());
 vi.mock("../../repositories/coLoadingAgentChange.repository", () => ({ coLoadingAgentChangeRepository: { get: changeOf } }));
 const chargeOf = vi.hoisted(() => vi.fn());
-vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: { get: chargeOf } }));
+const lateOf = vi.hoisted(() => vi.fn());
+vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: { get: chargeOf, setAfterInvoicing: lateOf } }));
 vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: { add: told } }));
 vi.mock("../../repositories/shipment.repository", () => ({ shipmentRepository: { getByIdForCompany: vi.fn() } }));
 vi.mock("../../../../lib/outbox/shipmentUpdateAs", () => ({ actingAuthNow: vi.fn() }));
@@ -81,16 +82,20 @@ describe("passing a shipment's change on", () => {
     };
     await send({}, "written");
     expect(chargeOf).toHaveBeenCalledWith("c1", COMPANY);
-    expect(invoicing._internalAgentCost).toHaveBeenCalledWith({ shipmentId: SHIPMENT, chargeId: "c1", agentId: "agent", code: "cfs_origin", what: "CFS", amount: 60, currency: "USD", check: false }, { authData: JAN });
+    expect(invoicing._internalAgentCost).toHaveBeenCalledWith({ shipmentId: SHIPMENT, chargeId: "c1", agentId: "agent", code: "cfs_origin", what: "CFS", amount: 60, currency: "USD", check: false, late: true }, { authData: JAN });
     expect(told).not.toHaveBeenCalled();
     await send({ status: "waiting" }, "written");
     await send({ shipmentId: "another" }, "written");
     vi.mocked(shipmentRepository.getByIdForCompany).mockResolvedValueOnce(null as never);
     await send({}, "written");
     expect(invoicing._internalAgentCost).toHaveBeenCalledTimes(1);
-    await send({}, "billed");
+    // One agreed after the invoicing is no news; one invoiced meanwhile is marked so, and said.
+    await send({ afterInvoicing: true }, "late");
+    expect(told).not.toHaveBeenCalled();
+    await send({}, "late");
+    expect(lateOf).toHaveBeenCalledWith("c1", COMPANY);
     expect(told).toHaveBeenCalledWith(expect.objectContaining({ did: "unwritten", agentText: "", text: expect.stringContaining("was invoiced meanwhile") }));
-    expect(outbox.markSent).toHaveBeenCalledTimes(5);
+    expect(outbox.markSent).toHaveBeenCalledTimes(6);
   });
 
   // Council Outlay 18, K2: an accepted change of the amounts.

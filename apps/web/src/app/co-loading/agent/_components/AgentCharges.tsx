@@ -10,7 +10,7 @@ import { useNarrowWindow } from "@/hooks/useNarrowWindow";
 import { businessDayOf, formatDayWords } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { HINT, REF } from "@/styles/ui";
-import { CHARGE_STATUS, chargePlace } from "../../_lib/agentMoney";
+import { CHARGE_STATUS, chargePlace, chargeStatusText } from "../../_lib/agentMoney";
 import { useTakeBack } from "./useTakeBack";
 
 type Charge = AgentMoney["charges"][number];
@@ -35,7 +35,7 @@ export function AgentCharges({ charges, isAgent, note }: { charges: readonly Cha
             </span>
             <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>
             <span className="flex flex-wrap items-center gap-2">
-              <Pill tone={CHARGE_STATUS[c.status].tone}>{CHARGE_STATUS[c.status].text}</Pill>
+              <Pill tone={CHARGE_STATUS[c.status].tone}>{chargeStatusText(c)}</Pill>
               <span className="text-[11px] text-slate-500">
                 {c.status === "waiting" && "since "}
                 {formatDayWords(businessDayOf(c.decidedAt ?? c.askedAt))}

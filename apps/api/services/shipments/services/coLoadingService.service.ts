@@ -165,6 +165,11 @@ class CoLoadingServiceService {
     return moneyOfRow(await this.row(id, companyId));
   }
 
+  /** The minimum earning per W/M of each of the company's services, null for none: marks the sailings' profits (Council Outlay 19, F6). */
+  async minimums(companyId: string): Promise<Map<string, number | null>> {
+    return new Map((await repo.list(companyId)).map((r) => [r.id, moneyOfRow(r).minEarningPerWm]));
+  }
+
   /** A manager sets the box costs a new sailing starts with and the minimum earning per W/M. Sailings that exist keep their own box costs. `expected`: the settings the dialog showed. */
   async saveMoney(id: string, input: ServiceMoneyInput, companyId: string, userId?: string, expected?: MoneyShown): Promise<ServiceMoney> {
     const cleaned = cleanServiceMoney(input);

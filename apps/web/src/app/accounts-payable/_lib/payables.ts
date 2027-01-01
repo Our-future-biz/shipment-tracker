@@ -649,9 +649,11 @@ export function invoicesCsv(rows: readonly PayableRow[]): string[][] {
 }
 
 /** The marks of an expected cost, the same in the table and the export. */
-export function expectedMarks(e: Pick<PayableExpected, "jobBilled" | "realCostIn">): (Chip & { key: string })[] {
+export function expectedMarks(e: Pick<PayableExpected, "jobBilled" | "realCostIn" | "afterInvoicing">): (Chip & { key: string })[] {
   const out: (Chip & { key: string })[] = [];
-  if (e.jobBilled) out.push({ key: "billed", label: "Job billed", tone: "amber", tip: "The job is invoiced to the customer already, and this cost is still expected" });
+  // Said instead of "Job billed": it is known and agreed, not forgotten (Council Outlay 19, F2).
+  if (e.afterInvoicing) out.push({ key: "after", label: "After invoicing", tone: "indigo", tip: "The agent's charge, agreed by a manager once the customer was invoiced: the customer's invoice does not have it. The agent was asked for its invoice" });
+  else if (e.jobBilled) out.push({ key: "billed", label: "Job billed", tone: "amber", tip: "The job is invoiced to the customer already, and this cost is still expected" });
   if (e.realCostIn) {
     out.push({
       key: "number",

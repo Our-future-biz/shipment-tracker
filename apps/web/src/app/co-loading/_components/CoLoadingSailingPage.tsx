@@ -310,7 +310,10 @@ export function CoLoadingSailingPage() {
           // Until the service is read the ticks and the note stay read-only, and the tab says why: a closed service changes nothing.
           <SailingLogTab sailingId={sailing.id} service={service} serviceLoading={serviceLoading} onReadService={refetchService} />
         ) : sailing ? (
-          <EarningsTab sailingId={sailing.id} containerType={sailing.containerType} closed={!!service?.closedAt} hasLeft={stageHasLeft(sailing)} onOpenShipments={() => openTab("shipments")} />
+          <EarningsTab
+            sailingId={sailing.id}
+            heading={{ service: service?.name ?? "", sailing: sailingTitle(sailing), vessel: [sailing.vessel, sailing.voyage].filter(Boolean).join(" "), departureDate: sailing.departureDate, containers: containersWords(sailing) }}
+            containerType={sailing.containerType} closed={!!service?.closedAt} hasLeft={stageHasLeft(sailing)} onOpenShipments={() => openTab("shipments")} />
         ) : isLoading ? (
           <div className="flex justify-center p-20">
             <Spin size="large" />

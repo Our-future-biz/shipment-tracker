@@ -49,13 +49,13 @@ class AgentChargesService {
     return { outcome };
   }
 
-  /** The agent's own charge to us for one shipment, accepted by a manager: an estimated cost of the job with the agent as its supplier (M3). Once, as the bookings' lines. */
-  async cost(companyId: string, shipmentId: string, chargeId: string, agentId: string, charge: { code: string; what: string; amount: number; currency: string }, check: boolean): Promise<{ outcome: "written" | "same" | "billed" }> {
+  /** The agent's own charge to us for one shipment, accepted by a manager: an estimated cost of the job with the agent as its supplier (M3). Once, as the bookings' lines. `late`: on an invoiced job too, as a cost expected after invoicing (Council Outlay 19, F2). */
+  async cost(companyId: string, shipmentId: string, chargeId: string, agentId: string, charge: { code: string; what: string; amount: number; currency: string }, check: boolean, late = false): Promise<{ outcome: "written" | "late" | "same" | "billed" }> {
     if (![shipmentId, chargeId, agentId].every(isUuid)) throw APIError.invalidArgument("Not a shipment, the charge and the agent");
     if (!isChargeCode(charge.code)) throw APIError.invalidArgument("Not a charge of the list");
     await assertShipmentExists(shipmentId);
     const line = { category: charge.code, description: charge.what, amount: charge.amount.toFixed(2), currency: charge.currency, supplierCustomerId: agentId, vendor: check ? "" : await nameOf(agentId) };
-    const { outcome, text } = await agentLineRepository.addCharge(companyId, shipmentId, agentCostRef(chargeId), line, check);
+    const { outcome, text } = await agentLineRepository.addCharge(companyId, shipmentId, agentCostRef(chargeId), line, check, late);
     if (text) await tellCostHistory(companyId, shipmentId, [{ what: "buying", before: "", after: text }]);
     return { outcome };
   }

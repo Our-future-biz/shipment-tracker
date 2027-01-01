@@ -64,6 +64,13 @@
       "when": 1798755772635,
       "tag": "0008_sloppy_corsair",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798798333809,
+      "tag": "0009_panoramic_kabuki",
+      "breakpoints": true
     }
   ]
 }

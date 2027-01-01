@@ -9,7 +9,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { PillTabs } from "@/components/SectionCard";
 import { byCutoff, freeWords } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
-import { profitGlance } from "../_lib/earnings";
+import { BELOW_FLOOR_TITLE, belowFloorMark, profitGlance } from "../_lib/earnings";
 import { arrivalWords, notInHubHref, sailingHref, sailingTitle } from "../_lib/sailings";
 import { checklistCount } from "../_lib/inTheBox";
 import { BOARD_FILTERS, boardRows, scopedBoard, type BoardDirection, type BoardShow } from "../_lib/today";
@@ -165,6 +165,7 @@ export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: 
                             <span className="inline-flex flex-col items-end leading-tight">
                               <span className={glance.tone === "red" ? "font-semibold text-red-600" : glance.tone === "amber" ? "text-amber-700" : glance.tone === "slate" ? "text-slate-500" : "font-semibold"}>{glance.main}</span>
                               {glance.note && <span className="text-[11px] text-slate-500">{glance.note}</span>}
+                              {belowFloorMark(profit) && <span className="text-[11px] font-medium text-amber-700" title={BELOW_FLOOR_TITLE}>{belowFloorMark(profit)}</span>}
                             </span>
                           )}
                         </td>

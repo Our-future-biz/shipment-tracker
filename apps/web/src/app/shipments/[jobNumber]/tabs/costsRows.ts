@@ -62,6 +62,7 @@ export const buyRowsOf = (costs: InvoicingData["costs"] | undefined): BuyingRow[
     chargedOn: !!c.chargedOn,
     ...(c.collectedSellingId ? { collectedSellingId: c.collectedSellingId, collected: c.collected } : {}),
     ...(c.fromAgent ? { fromAgent: true } : {}),
+    ...(c.afterInvoicing ? { afterInvoicing: true } : {}),
   }));
 
 export const sellRowsOf = (sellingCosts: InvoicingData["sellingCosts"] | undefined): SellingRow[] =>

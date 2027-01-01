@@ -1,0 +1,1 @@
+ALTER TABLE "co_loading_agent_charge" ADD COLUMN "after_invoicing" boolean DEFAULT false NOT NULL;

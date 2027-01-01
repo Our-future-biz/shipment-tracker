@@ -72,7 +72,7 @@ const boxCosts = vi.hoisted(() => {
 });
 const told = vi.hoisted(() => ({ log: { departureChangesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
 const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), usersWithRoles: vi.fn(async () => [] as { id: string; email: string; displayName: string; role: string }[]), post: vi.fn(), messages: [] as string[], history: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }));
-const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
+const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), minimums: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
 const invoicing = vi.hoisted(() => ({ _internalCoLoadingMoney: vi.fn(), _internalCoLoadingMasterJobLines: vi.fn() }));
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(async (..._args: unknown[]): Promise<{ parties: object[] }> => ({ parties: [] })) }));
@@ -202,6 +202,7 @@ beforeEach(() => {
   boxCosts.repo.costedContainers.mockResolvedValue([]);
   services.get.mockResolvedValue({ id: SERVICE, mode: "sea_lcl", inlandWeightKg: null, serviceName: "ISHA", closedAt: null });
   services.money.mockResolvedValue({ defaultBoxCosts: null, minEarningPerWm: null });
+  services.minimums.mockResolvedValue(new Map());
   services.requireOpen.mockResolvedValue({ id: SERVICE, mode: "sea_lcl", inlandWeightKg: null, serviceName: "ISHA", closedAt: null });
   services.planningVolumePct.mockResolvedValue(85);
   fx.fxRatesOn.mockResolvedValue(rates());
@@ -1466,6 +1467,22 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     expect(profits.map((p) => p.sailingId)).toEqual([SAILING]);
   });
 
+  // Council Outlay 19, F6: beside the profit in the list of sailings and on the board, by the rule of the Earnings tab.
+  it("says how many shipments of a sailing earn less than its service's minimum, in the list and on the board", async () => {
+    repo.listByService.mockResolvedValue([sailing()]);
+    boxCosts.repo.listOf.mockResolvedValue([]);
+    const low = shipment();
+    repo.boxShipments.mockResolvedValue([low]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([[SAILING, [low]]]));
+    expect((await service.boardProfits(COMPANY))[0]).not.toHaveProperty("belowFloor");
+    services.minimums.mockResolvedValue(new Map([[SERVICE, 1_000_000]]));
+    services.money.mockResolvedValue({ defaultBoxCosts: null, minEarningPerWm: 1_000_000 });
+    const tab = (await service.earnings(SAILING, COMPANY)).belowFloor;
+    expect(tab).toBe(1);
+    expect((await service.boardProfits(COMPANY))[0]).toMatchObject({ belowFloor: tab });
+    expect((await service.profits(SERVICE, COMPANY))[0]).toMatchObject({ belowFloor: tab });
+  });
+
   it("finds services and sailings by every word typed, as the asker sees the services", async () => {
     expect((await service.searchMain(COMPANY, "user", "shanghai import", 5)).items.map((i) => [i.kind, i.title])).toEqual([["service", "Import from Shanghai"], ["sailing", "WEEK 51"]]);
     expect(services.list).toHaveBeenLastCalledWith(COMPANY, "user");
@@ -2204,7 +2221,7 @@ describe("the month view, the accrual list and the screening mark: what is read 
 
   it("keeps a box of an earlier month still open on a later month's list, judged today with the month's in one batch, looking back 24 months (Review money M3)", async () => {
     // 26 November, closing October. WEEK 40 is October's. WEEK 25 arrived in June: nothing of it is invoiced yet. WEEK 14
-    // arrived in April, its Ocean Freight invoiced in full at its estimate, nothing else to it: it is on no later list.
+    // arrived in April, its Ocean Freight invoiced in full at its estimate, nothing else to it: only its revenue is still to invoice.
     const week40 = sailing({ vessel: "WEEK 40", departureDate: "2026-10-02", stage: "arrived" });
     const week25 = sailing({ id: OTHER, vessel: "WEEK 25", departureDate: "2026-05-04", stage: "arrived" });
     const THIRD = "44444444-4444-4444-8444-444444444446";
@@ -2232,6 +2249,8 @@ describe("the month view, the accrual list and the screening mark: what is read 
     expect(invoicing._internalCoLoadingMoney).toHaveBeenCalledTimes(1);
     expect(list.rows.map((r) => [r.name, r.group, r.accrualDate, r.fromMonth])).toEqual([
       ["WEEK 40", "nothing_booked", "2026-10-28", undefined],
+      // Its costs are in, its shipment is not invoiced to the customer yet (Council Outlay 19, F3).
+      ["WEEK 14", "revenue_open", "2026-04-10", "2026-04"],
       ["WEEK 25", "nothing_booked", "2026-06-20", "2026-06"],
     ]);
     // The month's own figures leave the earlier box out; the sum holds both.
@@ -2240,7 +2259,7 @@ describe("the month view, the accrual list and the screening mark: what is read 
       bookedInFull: 0,
       toAccrueCzk: 50000,
       toAccrueByCurrency: [{ currency: "EUR", amount: 2000 }],
-      earlier: { from: "2024-10-01", boxes: 1, toAccrueCzk: 25000, toAccrueByCurrency: [{ currency: "EUR", amount: 1000 }], notJudged: 0, olderNotLookedAt: 3 },
+      earlier: { from: "2024-10-01", boxes: 2, toAccrueCzk: 25000, toAccrueByCurrency: [{ currency: "EUR", amount: 1000 }], notJudged: 0, olderNotLookedAt: 3 },
       totalToAccrueCzk: 75000,
       totalToAccrueByCurrency: [{ currency: "EUR", amount: 3000 }],
     });

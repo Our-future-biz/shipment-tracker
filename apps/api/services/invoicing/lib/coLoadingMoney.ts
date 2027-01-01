@@ -266,6 +266,8 @@ export function coLoadingMoney(
 
   let sellingCzk = 0;
   let invoicedCzk = 0;
+  let billableCzk = 0;
+  let billedCzk = 0;
   let passedOnCzk = 0;
   let passedOnCostCzk = 0;
   let sellingLines = 0;
@@ -285,8 +287,10 @@ export function coLoadingMoney(
       continue;
     }
     const passed = passedOn(r);
+    const value = czk(amount, r.currency || "CZK");
+    billableCzk += value ?? 0;
+    if (invoicedSellIds.has(r.id)) billedCzk += value ?? 0;
     if (passed) {
-      const value = czk(amount, r.currency || "CZK");
       const cost = costOf(passed.share);
       // A currency with no rate on either side: named, and the row left out.
       if (value === null || cost === null) continue;
@@ -297,7 +301,6 @@ export function coLoadingMoney(
       continue;
     }
     sellingLines++;
-    const value = czk(amount, r.currency || "CZK");
     if (value === null) continue;
     sellingCzk += value;
     if (invoicedSellIds.has(r.id)) invoicedCzk += value;
@@ -306,6 +309,8 @@ export function coLoadingMoney(
   return {
     sellingCzk: round2(sellingCzk),
     invoicedCzk: round2(invoicedCzk),
+    billableCzk: round2(billableCzk),
+    billedCzk: round2(billedCzk),
     inlandCzk: round2(baskets.inland),
     otherCzk: round2(baskets.other),
     ownBoxCzk: round2(baskets.box),

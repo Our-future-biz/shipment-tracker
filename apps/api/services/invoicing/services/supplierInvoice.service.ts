@@ -599,6 +599,7 @@ class SupplierInvoiceService {
         jobBilled: job.invoicingStatus === INVOICED,
         // A haulier cost from Trucking: its invoice is entered there (Owl Council 3, F1 · M6).
         fromTrucking: !!l.sourceTruckingRef,
+        ...(l.afterInvoicing ? { afterInvoicing: true } : {}),
       };
       return [{ at: l.createdAt, item }];
     });

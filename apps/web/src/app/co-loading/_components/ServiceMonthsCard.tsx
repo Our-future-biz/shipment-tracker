@@ -57,7 +57,7 @@ export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
                         not known{m.sailings > 1 ? ` (${m.profitKnown} of ${m.sailings})` : ""}
                       </span>
                     ) : (
-                      fmtMoney(m.profitPerBoxEur, "EUR", true)
+                      <span title={m.atInvoiced ? `${m.atInvoiced} of ${m.sailings} sailings at the invoices of their box costs, the rest at the estimate` : undefined}>{fmtMoney(m.profitPerBoxEur, "EUR", true)}</span>
                     )}
                   </td>
                   <td className={`${TD} text-right tabular-nums`}>{m.rolled}</td>
@@ -70,7 +70,7 @@ export function ServiceMonthsCard({ serviceId }: { serviceId: string }) {
       )}
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
         Live figures, by the month of each sailing&apos;s departure. A month&apos;s profit per box is &quot;not known&quot; until every sailing of it has a complete profit, as the trend counts
-        it. Rolled: shipments moved on from the month&apos;s sailings to a later one. Shipments told: of those that sailed and those rolled, the ones whose customer was told. A sailing with nothing on it that was
+        it: at the estimate, or at the invoices once all box costs of a sailing are in. Rolled: shipments moved on from the month&apos;s sailings to a later one. Shipments told: of those that sailed and those rolled, the ones whose customer was told. A sailing with nothing on it that was
         never set to Departed is in no month: most likely it did not sail.
       </p>
     </SectionCard>

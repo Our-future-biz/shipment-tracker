@@ -64,6 +64,8 @@ export interface InvoiceCostItem extends InvoiceElsewhere {
   collected?: CollectedState;
   /** Made from the handling agent's own charge to us, once a manager accepted it. */
   fromAgent?: boolean;
+  /** That charge was agreed once the shipment was invoiced to its customer: expected until the agent's invoice comes, and a manager can take it off while none is in. */
+  afterInvoicing?: boolean;
   sortOrder: number;
   /** The Trucking consignment / trip the row was pushed from ("trucking:trip:<id>"); null otherwise. Read-only then. */
   sourceTruckingRef: string | null;
@@ -1811,6 +1813,8 @@ export interface PayableExpectedItem {
   createdOn: string;
   mine: boolean;
   jobBilled: boolean;
+  /** A handling agent's charge agreed once the job was invoiced (Council Outlay 19, F2). Left out otherwise. */
+  afterInvoicing?: boolean;
   /** A haulier cost from Trucking: its invoice is entered in Trucking, not here (Owl Council 3, F1 · M6) */
   fromTrucking: boolean;
 }
@@ -2707,6 +2711,12 @@ export interface CoLoadingMoneyItem {
   sellingCzk: number;
   /** Of that, the rows an open invoice was made from. */
   invoicedCzk: number;
+  /**
+   * What its customer is to be invoiced in all, and what of it an open invoice has (Council Outlay 19, F3): the rows of
+   * sellingCzk at their full amount, those that pass a Master Job's extra on too - the revenue, where sellingCzk is what they earn.
+   */
+  billableCzk: number;
+  billedCzk: number;
   /** Its buying lines that are inland delivery. */
   inlandCzk: number;
   /** Its other buying lines of its own: customs, insurance, storage and the like. */

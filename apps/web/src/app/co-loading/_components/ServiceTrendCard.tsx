@@ -69,6 +69,7 @@ export function ServiceTrendCard({ serviceId }: { serviceId: string }) {
                       </td>
                       <td className={`${TD} text-right tabular-nums ${s.profitEur !== null && s.profitEur < 0 ? "!text-red-600" : ""}`}>
                         {s.profitEur === null ? <span className="text-slate-500">not known</span> : fmtMoney(s.profitEur, "EUR", true)}
+                        {s.atInvoiced && <span className="block text-[11px] text-slate-500">at invoiced costs</span>}
                         <Arrow way={trendArrow(s.profitEur, before?.profitEur)} />
                       </td>
                       <td className={`${TD} text-right tabular-nums`}>{marginWords(s.marginPct)}</td>
@@ -84,7 +85,7 @@ export function ServiceTrendCard({ serviceId }: { serviceId: string }) {
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
         Live figures, the oldest first: worked out now from each shipment&apos;s Costs Breakdown and the sailing&apos;s box costs as they stand, so they move when those do. A profit is &quot;not
         known&quot; while its sailing&apos;s figures are not complete - a container without box costs, a shipment not priced or whose money could not be read, an amount
-        with no EUR rate. Arrows compare with the sailing before.
+        with no EUR rate. Once all box costs of a sailing are invoiced, its profit is at those invoices. Arrows compare with the sailing before.
       </p>
     </SectionCard>
   );

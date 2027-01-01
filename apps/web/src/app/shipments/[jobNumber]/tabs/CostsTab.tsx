@@ -27,7 +27,7 @@ import { isDeliveryDated } from "@/lib/deliveryDated";
 import { uuid } from "@/lib/uuid";
 import { doubleClickGuard } from "@/lib/swallowSecondClick";
 import { StoredTextInput } from "./StoredTextInput";
-import { billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
+import { billedDeleteOpen, billedRealCostOpen, closesRow, copiedWithoutAmount, curBoxAfter, leftToQuote, ownDirectionFirst, placeForNewRow, pricedByQuote, typedNumbersAfterSave } from "./costRowRules";
 import { asData, computeTotals, isSalesQuoteRef, quoteProfitIn } from "@/app/sales/_lib/salesQuote";
 import { useMasterJobSplitStanding } from "@/hooks/useMasterJobSplitStanding";
 import { useSalesQuoteByRef } from "@/hooks/useSalesQuote";
@@ -615,9 +615,22 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
   const removeBuy = (row: BuyingRow, index: number) => {
     deleteBuy.mutateAsync(row.id).then(() => {
       if (!buyRowFilled(row)) return;
+      // Off a billed shipment it can't be brought back: the server takes no new cost there.
+      if (billed) return;
       undoBuyStack.current.push({ index, id: row.id });
       setUndoBuyCount(undoBuyStack.current.length);
     }, () => { /* onError has said why */ });
+  };
+  const askRemoveBuy = (row: BuyingRow, index: number) => {
+    if (!billed) return removeBuy(row, index);
+    modal.confirm({
+      title: "Delete this expected cost?",
+      content: "It was agreed with the agent after the customer was invoiced. Delete it only if the agent will not invoice it: it can't be brought back.",
+      okText: "Delete",
+      okButtonProps: { danger: true },
+      cancelText: "Keep it",
+      onOk: () => removeBuy(row, index),
+    });
   };
 
   /**
@@ -1275,9 +1288,9 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                     ) : (
                       <Tooltip title="Delete row">
                         <button
-                          onClick={() => removeBuy(r, rowIndex)}
+                          onClick={() => askRemoveBuy(r, rowIndex)}
                           // it goes with its line under Selling; left behind by one, it can be deleted
-                          disabled={billed || (owed && sellRows.some((s) => s.id === r.collectedSellingId))}
+                          disabled={(billed && !billedDeleteOpen(r, mayUntickSplit)) || (owed && sellRows.some((s) => s.id === r.collectedSellingId))}
                           aria-label="Delete buying cost row"
                           className={ROW_DELETE_BTN}
                         >

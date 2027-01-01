@@ -171,6 +171,15 @@ it("a job is billed by an invoice of our own money, not by one that only collect
   // One from before collectables had an invoice of their own bills both.
   const mixed = await issue(rows);
   expect(await read()).toEqual({ own: 1, any: 2, billed: 1, open: 1, at: true, on: 1 });
+  // Billed, another charge of the agent's is only what a manager agreed after the invoicing, once (Council Outlay 19, F2).
+  const late = randomUUID();
+  const charge = (check: boolean, agreed: boolean) => agentChargesService.cost(companyId, shipmentId, late, AGENT, { code: "cfs_origin", what: "CFS", amount: 75, currency: "USD" }, check, agreed);
+  expect(await charge(true, false)).toEqual({ outcome: "billed" });
+  expect(await charge(true, true)).toEqual({ outcome: "late" });
+  const lines = () => db.select().from(costs).where(and(eq(costs.companyId, companyId), eq(costs.sourceAgentRef, `agent-charge:${late}`)));
+  expect(await lines()).toHaveLength(0);
+  expect((await Promise.all([charge(false, true), charge(false, true)])).map((r) => r.outcome)).toEqual(["late", "late"]);
+  expect(await lines()).toMatchObject([{ afterInvoicing: true, estAmount: "75.00", realAmount: null, supplierCustomerId: AGENT }]);
   await db.update(invoiceTable).set({ status: "credited" }).where(eq(invoiceTable.id, mixed));
   await issue(rows.filter((r) => !r.collect));
   expect(await read()).toEqual({ own: 1, any: 2, billed: 1, open: 1, at: true, on: 1 });

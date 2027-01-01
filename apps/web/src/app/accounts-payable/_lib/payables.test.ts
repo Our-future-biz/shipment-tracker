@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  expectedMarks,
   HAULIER_UNAVAILABLE,
   payableHint,
   haulierBlockHint,
@@ -617,5 +618,12 @@ describe("what the page says of Trucking's haulier invoices", () => {
     expect(haulierBlockHint("included")).toMatch(/never added to the totals/);
     // Nobody is told to ask a superadmin: Trucking is open to every office role.
     expect(haulierBlockHint("included")).not.toMatch(/superadmin|switched/);
+  });
+});
+
+describe("a charge agreed after the invoicing (Council Outlay 19, F2)", () => {
+  it("is marked so in place of Job billed: agreed, not forgotten", () => {
+    expect(expectedMarks({ jobBilled: true, realCostIn: false }).map((m) => m.label)).toEqual(["Job billed"]);
+    expect(expectedMarks({ jobBilled: true, realCostIn: false, afterInvoicing: true }).map((m) => m.label)).toEqual(["After invoicing"]);
   });
 });

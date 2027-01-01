@@ -8,7 +8,7 @@
 // decision, 31 Dec 2026). An amount with no rate is left out and named: a total with gaps says
 // "incomplete". Money that could not be read is not known - never shown as 0.
 
-import type { BoxBookingLine, BoxUtilizationRow, EarningsAmount, EarningsRow, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
+import type { BoxBookingLine, BoxUtilizationRow, EarningsAmount, EarningsRow, ProfitAtInvoiced, SailingBoxCosts, SailingEarnings, SailingProfit } from "../interfaces/interfaces";
 import { boxCostsOf, shareCents } from "./coLoadingBoxCosts";
 import { aboard } from "./coLoadingLoadState";
 
@@ -21,6 +21,9 @@ export interface ShipmentMoney {
   otherCzk: number;
   ownBoxCzk: number;
   masterJobCzk: number;
+  /** What its customer is to be invoiced in all, and what of it is. Left out by an older answer. */
+  billableCzk?: number;
+  billedCzk?: number;
   /**
    * Selling that passes a Master Job's extra on, and what those extras cost: in `sellingCzk` only by what it
    * earns over that cost (Owl Council 2, F2; Test Council S2-02). Left out by an older answer.
@@ -39,6 +42,9 @@ export interface ShipmentMoney {
   eurRate: number | null;
 }
 
+/** A difference of a shipment's invoices from its revenue smaller than this, in CZK, is rounding. */
+const ROUNDING_CZK = 1;
+
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
 /** An amount in CZK and, at this rate, in EUR; no EUR figure without a rate. */
@@ -55,7 +61,7 @@ export const lead = (a: EarningsAmount): number => a.eur ?? a.czk;
 const inOne = (a: EarningsAmount, b: EarningsAmount): [number, number] => (a.eur !== null && b.eur !== null ? [a.eur, b.eur] : [a.czk, b.czk]);
 
 /** Profit as a share of the revenue, in %, one decimal, in the figures shown; null without revenue. */
-function marginOf(profit: EarningsAmount, selling: EarningsAmount): number | null {
+export function marginOf(profit: EarningsAmount, selling: EarningsAmount): number | null {
   const [p, s] = inOne(profit, selling);
   return s > 0 ? Math.round((p / s) * 1000) / 10 : null;
 }
@@ -150,6 +156,20 @@ export function sailingEarnings(
     ? { czk: round2(beforeBox.czk - box.total.czk), eur: beforeBox.eur !== null && box.total.eur !== null ? round2(beforeBox.eur - box.total.eur) : null }
     : null;
 
+  // The revenue still to invoice (Council Outlay 19, F3): shipment by shipment, so one owed a credit never hides another not invoiced.
+  const billing = inBox.map((r) => {
+    const m = money?.get(r.shipmentId);
+    const [all, done] = [m?.billableCzk ?? m?.sellingCzk ?? 0, m?.billedCzk ?? m?.invoicedCzk ?? 0];
+    const of = (czk: number) => amount(czk, m?.eurRate ?? null);
+    return { total: of(all), invoiced: of(done), toInvoice: of(all - done) };
+  });
+  const revenue: SailingEarnings["revenue"] = {
+    total: total(billing.map((b) => b.total)),
+    invoiced: total(billing.map((b) => b.invoiced)),
+    toInvoice: total(billing.map((b) => b.toInvoice)),
+    openShipments: billing.filter((b) => Math.abs(b.toInvoice.czk) >= ROUNDING_CZK).length,
+  };
+
   const missingCurrencies = [...new Set(inBox.flatMap((r) => r.missingCurrencies))].sort();
   const loadedWm = round2(inBox.reduce((t, r) => t + r.freightTons, 0) * 10) / 10;
   // Break-even: at what the loaded shipments earn per W/M before the box, the W/M that covers it.
@@ -201,6 +221,7 @@ export function sailingEarnings(
       marginPct: profit ? marginOf(profit, selling) : null,
     },
     boxCosts: box,
+    revenue,
     boxUnshared: box.set && czkParts === null,
     breakEven,
     breakEvenWaitsFor,
@@ -230,6 +251,36 @@ export function sailingEarnings(
 /** The shipments on the sailing that are not cancelled, a Short-shipped one too: what says whether the box ever sailed (lib/coLoadingMonths boxNeverSailed). */
 export const onSailing = (e: Pick<SailingEarnings, "totals" | "shortShipped">): number => e.totals.shipments + (e.shortShipped?.shipments ?? 0);
 
+/**
+ * The sailing's profit with its box costs at their invoices (Council Outlay 19, F4): a cost not invoiced yet, and what
+ * is still to come of one partly invoiced, counts at its estimate. Undefined while no cost has an invoice, or where what is
+ * invoiced, or the shipments' money, was not read. The rest - selling, inland, other costs - is as in the estimate's profit.
+ */
+export function profitAtInvoiced(e: Pick<SailingEarnings, "moneyKnown" | "totals" | "booked">): ProfitAtInvoiced | undefined {
+  const costs = e.booked?.read ? e.booked.costs : [];
+  if (!e.moneyKnown || !costs.some((c) => c.booked.length > 0)) return undefined;
+  // A cost nobody estimated and nothing came for is none of the box's.
+  const counted = costs.filter((c) => c.booked.length > 0 || c.comesTo === null || c.comesTo.czk !== 0);
+  const invoiced = counted.filter((c) => c.state === "invoiced" && !c.unvalued).length;
+  const values = counted.flatMap((c) => c.comesTo ?? []);
+  const cost = values.length === counted.length ? total(values) : null;
+  const before = e.totals.beforeBox;
+  const profit = cost && { czk: round2(before.czk - cost.czk), eur: before.eur !== null && cost.eur !== null ? round2(before.eur - cost.eur) : null };
+  return { invoiced, costs: counted.length, allIn: invoiced === counted.length && costs.every((c) => c.state !== "not_set"), profit, marginPct: profit && marginOf(profit, e.totals.selling) };
+}
+
+/**
+ * The profit the service's trend and months count, in EUR; null while it is not known (sailingProfit: a figure left out, a box cost
+ * not set, a shipment not priced). At the invoices once all the box costs are invoiced, at the estimate until then (Council Outlay 19, F4).
+ */
+export function countedProfit(sailingId: string, e: SailingEarnings): { eur: number | null; marginPct: number | null; atInvoiced: boolean } | null {
+  const shown = sailingProfit(sailingId, e);
+  const at = e.atInvoiced?.allIn && e.atInvoiced.profit ? e.atInvoiced : null;
+  if (!shown.moneyKnown || !shown.complete || !shown.revenueComplete || (!at && !shown.boxCostsComplete)) return null;
+  const profit = at ? at.profit : shown.profit;
+  return profit && { eur: profit.eur, marginPct: at ? at.marginPct : shown.marginPct, atInvoiced: !!at };
+}
+
 /** Whether the profit may still move: a box cost in another currency is valued at a rate not fixed yet. */
 export const profitProvisional = (e: SailingEarnings): boolean =>
   e.boxCosts.set && e.boxCosts.rateProvisional && e.boxCosts.containers.some((c) => c.lines.some((l) => l.amount !== null && l.currency !== "CZK"));
@@ -246,4 +297,5 @@ export const sailingProfit = (sailingId: string, e: SailingEarnings): SailingPro
   revenueComplete: e.notes.noSelling === 0,
   provisional: profitProvisional(e),
   ...(e.totals.shipments === 0 ? { nothingLoaded: true } : {}),
+  ...(e.belowFloor ? { belowFloor: e.belowFloor } : {}),
 });

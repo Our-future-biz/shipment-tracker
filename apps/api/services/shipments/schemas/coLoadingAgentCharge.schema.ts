@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { defaultTableColumns, defaultTableIndexes, tenantColumns, tenantIndex } from "../../../lib/db/defaults";
 
 // What a handling agent charges us itself (Council Outlay 18, M3; rules in lib/coLoadingAgentCharge): origin handling, CFS,
@@ -31,6 +31,8 @@ export const coLoadingAgentChargeTable = pgTable(
     decidedByName: text("decided_by_name").notNull().default(""),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     refusedReason: text("refused_reason").notNull().default(""),
+    // Accepted once the shipment was invoiced to its customer (Council Outlay 19, F2): the agent reads "Agreed, send your invoice".
+    afterInvoicing: boolean("after_invoicing").notNull().default(false),
   },
   (table) => [
     ...defaultTableIndexes("co_loading_agent_charge", table),

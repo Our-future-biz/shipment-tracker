@@ -181,6 +181,15 @@ export async function isBilled(shipmentId: string, companyId: string): Promise<b
   return (await invoiceRepository.countOpenInvoices(shipmentId, companyId, true)) > 0;
 }
 
+/**
+ * Whether a line is only what a handling agent was told to invoice after the billing (Council Outlay 19, F2), with no
+ * invoice yet: no part of what was billed, so a manager can take it off a billed shipment when the agent never invoices it.
+ */
+export const expectedAfterInvoicing = (line: { afterInvoicing?: boolean; realAmount: string | null; invoiceNumber: string } | null | undefined): boolean =>
+  !!line?.afterInvoicing && line.realAmount === null && !line.invoiceNumber.trim();
+
+export const AFTER_INVOICING_MANAGERS = "A manager agreed this cost with the agent after the invoicing: only a manager takes it off";
+
 /** Refuses a change of a shipment's buying costs once it has an issued invoice that was not credited. */
 export async function assertNotBilled(shipmentId: string, companyId: string): Promise<void> {
   if (await isBilled(shipmentId, companyId)) throw APIError.failedPrecondition(BILLED);

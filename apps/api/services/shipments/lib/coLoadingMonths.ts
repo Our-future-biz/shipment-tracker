@@ -6,7 +6,7 @@
 // so beside the figures. Pure.
 
 import type { SailingEarnings } from "../interfaces/interfaces";
-import { onSailing, sailingProfit } from "./coLoadingEarnings";
+import { onSailing, countedProfit } from "./coLoadingEarnings";
 import { stageHasLeft } from "./coLoadingSailing";
 
 /** How many months the view looks back over, this one included. */
@@ -72,8 +72,9 @@ export interface ServiceMonth {
   /** What its sailings made together, in EUR, and per box; null unless every sailing's profit is known. */
   profitEur: number | null;
   profitPerBoxEur: number | null;
-  /** How many of its sailings have a known profit. */
+  /** How many of its sailings have a known profit, and of them how many at the invoices of all their box costs. */
   profitKnown: number;
+  atInvoiced: number;
   sailed: number;
   rolled: number;
   /** Customers to tell (of the shipments that sailed and those rolled), and how many were told. */
@@ -95,10 +96,9 @@ export interface ServiceMonths {
 
 const round = (v: number, decimals: number) => Math.round(v * 10 ** decimals) / 10 ** decimals;
 
-/** A sailing's profit as the trend counts it: known only with its figures complete, and in EUR. */
+/** A sailing's profit as the trend counts it: known only with its figures complete, and in EUR - at its invoices once all its box costs are invoiced (Council Outlay 19, F4). */
 export function knownProfitEur(sailingId: string, earnings: SailingEarnings): number | null {
-  const shown = sailingProfit(sailingId, earnings);
-  return shown.profit !== null && shown.complete && shown.boxCostsComplete && shown.revenueComplete ? shown.profit.eur : null;
+  return countedProfit(sailingId, earnings)?.eur ?? null;
 }
 
 /**
@@ -137,6 +137,7 @@ export function serviceMonths(sailings: readonly MonthSailing[], left: readonly 
         profitEur,
         profitPerBoxEur: profitEur !== null && boxes > 0 ? round(profitEur / boxes, 2) : null,
         profitKnown: profits.length,
+        atInvoiced: list.filter((s) => countedProfit(s.sailingId, s.earnings)?.atInvoiced).length,
         sailed: list.reduce((n, s) => n + s.sailed, 0),
         rolled: list.reduce((n, s) => n + s.rolled, 0),
         toTell: list.reduce((n, s) => n + s.sailed + s.rolled, 0),

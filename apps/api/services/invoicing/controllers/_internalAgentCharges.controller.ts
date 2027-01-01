@@ -54,13 +54,15 @@ interface AgentCostRequest {
   currency: string;
   /** Nothing is written: only whether it can be. */
   check: boolean;
+  /** On a job invoiced to its customer too: as a cost expected after invoicing (Council Outlay 19, F2). */
+  late?: boolean;
 }
 
-/** Internal API of Shipments: a handling agent's own charge for one shipment becomes an estimated cost of the job. "billed": the job has an invoice, nothing was written. */
+/** Internal API of Shipments: a handling agent's own charge for one shipment becomes an estimated cost of the job. "late": the job has an invoice, and it is a cost expected after invoicing; "billed": the job has an invoice, nothing was written. */
 export const _internalAgentCost = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/agent-charges/:shipmentId/cost" },
-  async ({ shipmentId, chargeId, agentId, code, what, amount, currency, check }: AgentCostRequest): Promise<{ outcome: "written" | "same" | "billed" }> => {
-    return agentChargesService.cost(getAuthData()!.companyID, shipmentId, chargeId, agentId, { code, what, amount, currency }, check);
+  async ({ shipmentId, chargeId, agentId, code, what, amount, currency, check, late }: AgentCostRequest): Promise<{ outcome: "written" | "late" | "same" | "billed" }> => {
+    return agentChargesService.cost(getAuthData()!.companyID, shipmentId, chargeId, agentId, { code, what, amount, currency }, check, late ?? false);
   },
 );
 

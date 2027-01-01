@@ -99,6 +99,11 @@ export const invoiceCostTable = pgTable(
     collectedSellingId: uuid("collected_selling_id"),
     /** The handling agent's own charge to us the line was made from when a manager accepted it ("agent-charge:<id>", M3); null for any other. Told by a deleted row too. */
     sourceAgentRef: text("source_agent_ref"),
+    /**
+     * The agent's charge was agreed once the shipment was invoiced to its customer (Council Outlay 19, F2): what we still
+     * expect to pay, on Accounts Payable's Expected list until the agent's invoice comes. No line of the billing: it can be taken off while no invoice is in.
+     */
+    afterInvoicing: boolean("after_invoicing").notNull().default(false),
   },
   (table) => [
     ...defaultTableIndexes("invoice_cost", table),

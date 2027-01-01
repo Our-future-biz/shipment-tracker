@@ -21,8 +21,9 @@ export function collectedWords(c: interfaces.CollectedState | undefined): Pick<A
   return { text, tone: "amber", note: c.state === "open" ? `Not collected yet: ${c.invoiceNumber} is not paid` : "Not invoiced to the consignee yet" };
 }
 
-export function buyTagOf(r: Pick<BuyingRow, "collectedSellingId" | "collected" | "fromAgent">): AgentTag | null {
+export function buyTagOf(r: Pick<BuyingRow, "collectedSellingId" | "collected" | "fromAgent" | "afterInvoicing">): AgentTag | null {
   if (r.collectedSellingId) return { ...collectedWords(r.collected), title: "What the consignee pays for the agent, passed on to it: no cost of ours and not in the profit. It follows its line under Selling" };
+  if (r.afterInvoicing) return { text: "After invoicing", tone: "amber", title: "The agent's charge, agreed once the customer was invoiced: the customer's invoice does not have it. It waits on Accounts Payable's Expected list until the agent's invoice is entered here, its number first. A manager can delete it while no invoice is in" };
   return r.fromAgent ? { text: "Agent's charge", tone: "indigo", title: "The agent's own charge to us, accepted by a manager. The real cost comes with the agent's invoice" } : null;
 }
 

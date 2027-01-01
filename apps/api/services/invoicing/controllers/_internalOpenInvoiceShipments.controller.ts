@@ -5,6 +5,8 @@ import { invoiceDocumentService } from "../services/invoiceDocument.service";
 
 interface OpenInvoiceShipmentsRequest {
   shipmentIds: string[] & MaxLen<200>;
+  /** Only an invoice of our own money counts, as for the job's costs (lib/billedLock): one that only collects for an agent does not. */
+  own?: boolean;
 }
 
 interface OpenInvoiceShipmentsResponse {
@@ -16,7 +18,7 @@ interface OpenInvoiceShipmentsResponse {
 // together). A job with one has a final tax date: its exchange-rate lock can no longer move.
 export const _internalOpenInvoiceShipments = api(
   { expose: false, auth: true, method: "POST", path: "/internal/invoicing/open-invoice-shipments" },
-  async ({ shipmentIds }: OpenInvoiceShipmentsRequest): Promise<OpenInvoiceShipmentsResponse> => ({
-    shipmentIds: await invoiceDocumentService.shipmentsWithOpenInvoices(shipmentIds, getAuthData()!.companyID),
+  async ({ shipmentIds, own }: OpenInvoiceShipmentsRequest): Promise<OpenInvoiceShipmentsResponse> => ({
+    shipmentIds: await invoiceDocumentService.shipmentsWithOpenInvoices(shipmentIds, getAuthData()!.companyID, own),
   }),
 );

@@ -14,7 +14,7 @@ import { useMessages } from "@/lib/toast";
 import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
 import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
-import { profitGlance } from "../_lib/earnings";
+import { BELOW_FLOOR_TITLE, belowFloorMark, profitGlance } from "../_lib/earnings";
 import { CutoffCell } from "./CutoffCell";
 import { SailingStagePill } from "./SailingStageControl";
 import { arrivalWords, nextSailingStart, sailingDeparted, sailingHref, stageBehind } from "../_lib/sailings";
@@ -42,6 +42,7 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
       <span className={glance.tone === "red" ? "font-semibold text-red-600" : glance.tone === "amber" ? "text-amber-700" : glance.tone === "slate" ? "text-slate-500" : "font-semibold"}>{glance.main}</span>
       {/* A long remark wraps: on one line it pushed the table past the page. */}
       {glance.note && <span className="max-w-[150px] whitespace-normal text-[11px] text-slate-500">{glance.note}</span>}
+      {belowFloorMark(profit) && <span className="text-[11px] font-medium text-amber-700" title={BELOW_FLOOR_TITLE}>{belowFloorMark(profit)}</span>}
     </span>
   );
 }

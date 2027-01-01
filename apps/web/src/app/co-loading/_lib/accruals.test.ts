@@ -239,10 +239,13 @@ describe("the month-end accrual list", () => {
       "Master Job extras, on AP's Expected",
       "Sailing to accrue CZK",
       "Sailing difference CZK",
+      "Sailing revenue CZK",
+      "Sailing revenue invoiced CZK",
+      "Sailing revenue to invoice CZK",
       "Remarks",
     ]);
-    expect(cells[1]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000,00", "0,00", "0,00", "9000,00", "0,00", "9000,00", "-1000,00", "invoiced: Ocean Freight"]);
-    expect(cells[2]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850,00", "1850,00", "0,00", "0,00", "0,00", "", "", ""]);
+    expect(cells[1]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "CZK", "9000,00", "0,00", "0,00", "9000,00", "0,00", "9000,00", "-1000,00", "", "", "", "invoiced: Ocean Freight"]);
+    expect(cells[2]).toEqual(["2026-11", "Partly invoiced or on AP's Expected", "Import from Shanghai", "WEEK 45", "import", "arrival", "2026-11-21", "2026-11", "1", "USD", "1850,00", "1850,00", "0,00", "0,00", "0,00", "", "", "", "", "", ""]);
     // A sailing with no amount: one line, no currency, nothing to accrue worked out.
     expect(cells[3]!.slice(1, 17)).toEqual(["No box costs", "Import from Shanghai", "WEEK 47", "import", "arrival", "2026-11-21", "2026-11", "1", "", "", "", "", "", "", "", ""]);
     expect(cells).toHaveLength(4);
@@ -494,5 +497,28 @@ describe("a service month by month", () => {
     expect(toldWords({ told: 7, toTell: 8 })).toBe("7 of 8");
     expect(toldWords({ told: 8, toTell: 8 })).toBe("all 8");
     expect(toldWords({ told: 0, toTell: 0 })).toBe("—");
+  });
+});
+
+describe("the revenue beside the costs (Council Outlay 19, F3)", () => {
+  const revenue = { total: amount(100_000, 4000), invoiced: amount(60_000, 2400), toInvoice: amount(40_000, 1600), shipments: 3, openShipments: 2, notPriced: 1, complete: true };
+
+  it("is three columns of the CSV, on a sailing's first line only", () => {
+    const cells = accrualCells({ month: "2026-11", rows: [row({ revenue })] } as unknown as interfaces.MonthAccruals);
+    expect(cells[1]!.slice(17, 20)).toEqual(["100000,00", "60000,00", "40000,00"]);
+    expect(cells[2]!.slice(17, 20)).toEqual(["", "", ""]);
+  });
+
+  it("says which shipments are still open, and what is left out", () => {
+    expect(accrualRemarks(row({ revenue }))).toEqual(expect.arrayContaining(["2 of 3 shipments not invoiced in full", "1 of 3 shipments with no price yet"]));
+    expect(accrualRemarks(row({ revenue: { ...revenue, openShipments: 0, notPriced: 0, complete: false } })).join()).toMatch(/revenue not complete/);
+    expect(accrualRemarks(row({ revenue: null })).join()).not.toMatch(/revenue|shipments/);
+  });
+
+  it("needs a look and has its sum in the headline", () => {
+    const list = { month: "2026-11", monthOpen: false, to: "2026-11-30", sailings: 1, bookedInFull: 0, rows: [row({ group: "revenue_open", revenue })], toAccrueCzk: 0, toAccrueByCurrency: [], toInvoiceCzk: 40_000, totalToInvoiceCzk: 65_000 };
+    expect(needLookCount(list)).toBe(1);
+    expect(accrualsSummary(list)).toMatch(/Revenue still to invoice: 65,000\.00 CZK\.$/);
+    expect(accrualTables(list as unknown as interfaces.MonthAccruals).map((t) => t.label)).toContain("Costs all in, revenue not invoiced");
   });
 });

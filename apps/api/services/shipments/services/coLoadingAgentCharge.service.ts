@@ -33,6 +33,8 @@ interface Caller {
   role: string;
 }
 
+/** At most this many shipments in one question to Invoicing. */
+const INVOICED_ASK = 200;
 const NOT_WAITING = "This charge no longer waits: it was accepted, refused or withdrawn meanwhile.";
 const nameOf = (s: { vessel: string; voyage: string }) => [s.vessel, s.voyage].filter(Boolean).join(" ");
 const money = (c: { amount: string | number; currency: string }) => `${Number(c.amount).toFixed(2)} ${c.currency}`;
@@ -48,6 +50,7 @@ const item = (r: ListedCharge): AgentCostCharge => ({
   currency: r.currency,
   status: r.status === "accepted" || r.status === "refused" ? r.status : "waiting",
   reason: r.status === "refused" ? r.refusedReason : "",
+  ...(r.status === "accepted" && r.afterInvoicing ? { afterInvoicing: true } : {}),
   askedAt: r.createdAt.toISOString(),
   decidedAt: r.decidedAt?.toISOString() ?? null,
   updatedAt: r.updatedAt.toISOString(),
@@ -135,6 +138,7 @@ class CoLoadingAgentChargeService {
     const [rows, notOnJob] = await Promise.all([repo.list(companyId, { serviceId: service.id }), repo.notOnJob(service.id, companyId)]);
     const costs = await boxCosts.listOf([...new Set(rows.filter((r) => !r.shipmentId).map((r) => r.sailingId))], companyId);
     const isManager = canManageServices(actor.role);
+    const invoiced = await this.invoicedOf(rows.flatMap((r) => r.shipmentId ?? []), actor);
     const costOf = (r: (typeof rows)[number], kind: BoxCostKind) => {
       const now = costs.find((c) => c.sailingId === r.sailingId && c.containerNo === r.containerNo && c.kind === kind);
       return { kind, amount: now?.amount == null ? null : Number(now.amount), currency: now?.currency ?? "", isDefault: !!now && now.amount !== null && !now.updatedById };
@@ -142,7 +146,7 @@ class CoLoadingAgentChargeService {
     return {
       charges: rows.map((r): AgentCostToDecide => {
         const shown = item(r);
-        if (r.shipmentId) return { ...shown, shipmentId: r.shipmentId, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
+        if (r.shipmentId) return { ...shown, shipmentId: r.shipmentId, ...(invoiced.has(r.shipmentId) ? { invoiced: true } : {}), shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
         // A charge for the box is a box cost: its amount is a manager's to read, as the box costs are (Council Outlay 19, F12).
         if (!isManager) return { ...shown, amount: 0, currency: "", amountHidden: true, shipmentId: null, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
         // Where its charge code puts it (F1), which the manager may change: all three costs are given.
@@ -161,32 +165,51 @@ class CoLoadingAgentChargeService {
     };
   }
 
+  /** Of these shipments, those invoiced to their customer: none when Invoicing did not answer - accepting asks it again. */
+  private async invoicedOf(shipmentIds: string[], actor: Caller): Promise<Set<string>> {
+    if (!shipmentIds.length) return new Set();
+    try {
+      const authData = await readAs(actor.role, actor.companyID);
+      const ids = [...new Set(shipmentIds)];
+      const answers = await Promise.all(Array.from({ length: Math.ceil(ids.length / INVOICED_ASK) }, (_, i) => invoicing._internalOpenInvoiceShipments({ shipmentIds: ids.slice(i * INVOICED_ASK, (i + 1) * INVOICED_ASK), own: true }, authData && { authData })));
+      return new Set(answers.flatMap((a) => a.shipmentIds));
+    } catch (err) {
+      log.warn(err, "Co-Loading: which shipments with an agent's charge are invoiced could not be read");
+      return new Set();
+    }
+  }
+
   /**
    * A manager accepts the charge. One of a shipment becomes an estimated cost of the job with the agent as its supplier; one of
    * a container goes into its box costs - `how`: added to what stands there, or in its place. The real cost is the agent's invoice.
+   * `afterInvoicing`: one of a shipment invoiced to its customer is agreed too, as a cost expected after invoicing (Council
+   * Outlay 19, F2): the manager says so, as the customer's invoice stays as it is.
    */
-  async accept(id: string, expected: string, how: string, actor: Caller, kind?: string): Promise<void> {
+  async accept(id: string, expected: string, how: string, actor: Caller, kind?: string, afterInvoicing = false): Promise<void> {
     this.requireManager(actor);
     const row = await this.found(id, actor.companyID);
     if (row.status !== "waiting" || row.updatedAt.toISOString() !== expected) throw APIError.failedPrecondition(NOT_WAITING);
     const by = await this.by(actor);
-    const settle = async (tx: Tx) => {
-      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "accepted" }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
-      await record.answered(tx, { ...this.of(row), text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${money(row)}, ${row.what}` }, actor, by);
+    const settle = async (tx: Tx, late = false) => {
+      if (!(await repo.settle(row.id, actor.companyID, expected, { status: "accepted", ...(late ? { afterInvoicing: true } : {}) }, by, tx))) throw APIError.failedPrecondition(NOT_WAITING);
+      const told = late
+        ? { text: `Agreed the agent's charge after invoicing: ${row.what}`, agentText: `Agreed, send your invoice: ${money(row)}, ${row.what}` }
+        : { text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${money(row)}, ${row.what}` };
+      await record.answered(tx, { ...this.of(row), ...told }, actor, by);
     };
-    if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, settle, actor);
+    if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, settle, actor, afterInvoicing);
     else await this.acceptOnBox(row, settle, how, actor, by, kind);
   }
 
-  private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, settle: (tx: Tx) => Promise<void>, actor: Caller): Promise<void> {
+  private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, settle: (tx: Tx, late: boolean) => Promise<void>, actor: Caller, afterInvoicing: boolean): Promise<void> {
     const { companyID: companyId, userID: userId, role } = actor;
     const own = await shipmentService.getById(shipmentId, companyId);
     if (!own) throw APIError.failedPrecondition("The shipment was deleted: the charge can only be refused.");
     if (own.status === CANCELLED_STATUS) throw APIError.failedPrecondition(`${own.jobNumber} is cancelled: the charge can only be refused. What is owed all the same comes with the agent's invoice.`);
-    const { outcome } = await invoicing._internalAgentCost({ shipmentId, chargeId: row.id, agentId: row.agentCustomerId, code: row.code, what: row.what, amount: Number(row.amount), currency: row.currency, check: true });
-    if (outcome === "billed") throw APIError.failedPrecondition(`${own.jobNumber} has an invoice, so its estimated costs stay as they are: the charge can only be refused. Enter the agent's own invoice when it comes.`);
+    const { outcome } = await invoicing._internalAgentCost({ shipmentId, chargeId: row.id, agentId: row.agentCustomerId, code: row.code, what: row.what, amount: Number(row.amount), currency: row.currency, check: true, late: afterInvoicing });
+    if (outcome === "billed") throw APIError.failedPrecondition(`${own.jobNumber} is invoiced to the customer, so its estimated costs stay as they are. Look at the charge again: you can answer "Agreed, send your invoice", and it waits on Accounts Payable's Expected list.`);
     await db.transaction(async (tx) => {
-      await settle(tx);
+      await settle(tx, outcome === "late");
       await oweAgentCost(tx, { companyId, shipmentId, userId, role }, row.id);
     });
     // Straight away; what cannot go now is retried (shipmentPush). Never throws.

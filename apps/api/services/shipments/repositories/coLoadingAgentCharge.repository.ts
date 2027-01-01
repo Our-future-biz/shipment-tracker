@@ -72,6 +72,11 @@ export const coLoadingAgentChargeRepository = {
     return settleAsked(t, id, companyId, expected, answer, by, on);
   },
 
+  /** An accepted charge whose shipment was invoiced before it was written there: a cost expected after invoicing (Council Outlay 19, F2). */
+  async setAfterInvoicing(id: string, companyId: string): Promise<void> {
+    await db.update(t).set({ afterInvoicing: true }).where(and(live(companyId), eq(t.id, id)));
+  },
+
   /** The agent's routed bookings we accepted that still have their shipment, of these services, the last accepted first. */
   async moneyBookings(agentCustomerId: string, serviceIds: string[], companyId: string): Promise<{ rows: MoneyBooking[]; more: boolean }> {
     if (!serviceIds.length) return { rows: [], more: false };

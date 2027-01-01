@@ -313,6 +313,7 @@ export function boxBooked(
       accruedAtMasterJob: invoiced.length === 0 && estimate.length === 0 && estimatedOnMasterJob.length > 0,
       estimateValue,
       bookedValue,
+      comesTo: fullValue([...booked, ...gross], rates),
       // A cost invoiced while a container has no estimate of it is no difference to read: the invoice may cover that container too.
       variance: state === "invoiced" && !unvalued && notSet.length === 0 && estimateValue && bookedValue ? minus(bookedValue, estimateValue) : null,
       shortBy,
