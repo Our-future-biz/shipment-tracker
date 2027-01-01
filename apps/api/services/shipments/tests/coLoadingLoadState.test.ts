@@ -5,7 +5,7 @@ vi.mock("encore.dev/api", () => import("../../../lib/tests/encoreApi.stub"));
 
 import { boxUtilization } from "../lib/boxUtilization";
 import { changeEntry, linkEntries } from "../lib/coLoadingLog";
-import { isLoadState, linkMarkRefusal, loadedWithMatchRefusal, LOAD_STATE_LABEL, LOAD_STATES, loadMarkRefusal, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { isLoadState, linkMarkRefusal, loadedWithMatchRefusal, LOAD_STATE_LABEL, LOAD_STATES, loadMarkRefusal, loadStateChange, loadStateChangeWords, loadStateOf, marksLoadedOnLeaving, notMarked, removalReasonRefusal, screeningGoAheadNote, stageMoveRefusal, goAheadHolds, goAheadNote } from "../lib/coLoadingLoadState";
 import { stageChange } from "../lib/coLoadingSailing";
 import { sailedRows, type NoticeLink } from "../lib/coLoadingNotices";
 
@@ -188,5 +188,34 @@ describe("a link to a sailing that has left (Review R1-m5)", () => {
     // One still to come takes them as Booked, as before.
     expect(linkMarkRefusal("open", undefined)).toBeNull();
     expect(linkMarkRefusal("closed", undefined)).toBeNull();
+  });
+});
+
+describe("what holds a sailing until a manager says why (Council Outlay 19, C1, C3)", () => {
+  const user = { unmarked: 0, markLoaded: false, isManager: false };
+  const manager = { ...user, isManager: true };
+
+  it("holds closing and leaving for parties nobody screened, as for a match", () => {
+    expect(stageMoveRefusal("open", "closed", { ...user, unscreened: 2 })).toEqual({ denied: "2 parties on this sailing were not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
+    expect(stageMoveRefusal("closed", "departed", { ...manager, unscreened: 1 })).toEqual({ refused: "A party on this sailing was not screened, or not within the year: say why it goes ahead to Departed." });
+    expect(stageMoveRefusal("closed", "departed", { ...manager, unscreened: 1, screeningReason: "ordered" })).toBeNull();
+  });
+
+  it("holds leaving - not closing - for what the box has no record of", () => {
+    expect(goAheadHolds("open", "closed", { boxLacking: "the seal" })).toEqual([]);
+    expect(stageMoveRefusal("closed", "departed", { ...user, boxLacking: "the seal" })).toEqual({ denied: "The box has no record of the seal: only a manager sets it to Departed, with the reason." });
+    expect(stageMoveRefusal("departed", "arrived", { ...user, boxLacking: "the seal", unscreened: 3 })).toBeNull();
+  });
+
+  it("says every hold at once, and keeps each in the note with the one reason", () => {
+    const holds = goAheadHolds("closed", "departed", { screeningHits: 1, unscreened: 2, boxLacking: "the VGM" });
+    expect(holds.map((h) => h.kept)).toEqual(["screening match aboard", "2 parties not screened", "left without a record of the VGM"]);
+    expect(goAheadNote(holds, "agreed with compliance")).toBe("screening match aboard, 2 parties not screened, left without a record of the VGM, confirmed: agreed with compliance");
+    expect(goAheadNote([], "anything")).toBe("");
+    expect(goAheadNote(holds, "")).toBe("");
+  });
+
+  it("holds nothing on a set-back", () => {
+    expect(stageMoveRefusal("closed", "open", { ...user, unscreened: 5, screeningHits: 2 })).toBeNull();
   });
 });

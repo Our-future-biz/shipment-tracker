@@ -20,7 +20,7 @@ export interface TypedScreeningWrite {
 /** How a typed party's screening went: recorded on every shipment of the sailing that carries the name; no such shipment; or the sailing is gone. */
 export type TypedScreeningOutcome = { recorded: number } | "none" | "gone";
 
-/** A shipment's three parties as the screening reads them. */
+/** A shipment's parties as the screening reads them. */
 const partyColumns = {
   shipmentId: shipmentTable.id,
   jobNumber: shipmentTable.jobNumber,
@@ -31,10 +31,14 @@ const partyColumns = {
   shipper: shipmentTable.shipper,
   consigneeId: shipmentTable.consigneeId,
   consignee: shipmentTable.consignee,
+  agentId: shipmentTable.agentId,
+  agent: shipmentTable.agent,
+  principalPartyId: shipmentTable.principalPartyId,
+  principalParty: shipmentTable.principalParty,
 };
 
 /** A shipment's parties as the names typed on it are read: its id and the three parties. */
-type PartyNames = Pick<ShipmentParties, "shipmentId" | "customerId" | "customer" | "shipperId" | "shipper" | "consigneeId" | "consignee">;
+type PartyNames = Pick<ShipmentParties, "shipmentId" | "customerId" | "customer" | "shipperId" | "shipper" | "consigneeId" | "consignee" | "agentId" | "agent" | "principalPartyId" | "principalParty">;
 
 /** A screening as the rules read it: what it found, the lists, the note, who, when, and on which shipment. */
 const screeningColumns = {

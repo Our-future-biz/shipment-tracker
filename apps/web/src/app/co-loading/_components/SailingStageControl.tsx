@@ -20,7 +20,7 @@ import {
   takeOffWords,
   offSailingGiven,
   offSailingWords,
-  partiesMatchedWords,
+  goAheadHolds,
   replaceWords,
   setBackAtd,
   stagePick,
@@ -45,7 +45,7 @@ export function SailingStagePill({ sailing }: { sailing: { stage?: string | null
   return stage === "open" ? null : <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>;
 }
 
-/** What the open dialog is for: the sailing leaves, a manager sets one that left back, or a manager closes it with a screening match aboard. */
+/** What the open dialog is for: the sailing leaves, a manager sets one that left back, or a manager closes it past what holds it (a screening match, parties nobody screened). */
 type Asked = { stage: SailingStage; kind: "leave" | "back" | "reason" };
 
 // A sailing's stage in its header, set by hand (Council Outlay 14, C3): Open, Closed for cargo,
@@ -74,7 +74,9 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   // The screening marks as the sailing's card reads them: a match known counts whatever `read` says (Review R1-m4). The server judges again.
   const { screening } = useSailingScreening(sailing.id);
   const screeningHits = knownScreeningHits(screening);
-  const context = { unmarked: unmarkedCount(rows), isManager, screeningHits };
+  // Parties nobody screened hold it too (Council Outlay 19, C1): counted only where the screening was read.
+  const unscreened = screening?.read ? screening.unscreened : 0;
+  const context = { unmarked: unmarkedCount(rows), isManager, screeningHits, unscreened };
   const { bookings: waiting } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -147,7 +149,9 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   // What the box's marks are, said only once they are read.
   const marks = departureMarksWords(box ? rows : null, boxFailed);
   const offSailingAsk = departure?.masterJob ? offSailingWords(asks.offSailing, departure.masterJob.mczNumber) : null;
-  const needsReason = screeningHits > 0 && isManager && asked?.kind !== "back";
+  // What holds it until a manager says why: a match, parties nobody screened, and - as it leaves - what the box has no record of (Council Outlay 19, C1, C3).
+  const holds = asked && asked.kind !== "back" ? goAheadHolds(sailing, asked.stage, { screeningHits, unscreened, boxLacking: leaving ? (departure?.boxLacking ?? "") : "" }) : [];
+  const needsReason = holds.length > 0 && isManager;
   // On a set-back: what still carries the sailing's departure date as its ATD. Set waits until that is read.
   const back = setBackAtd({ departureDate: sailing.departureDate, departure, reading: departureReading, failed: departureFailed });
   const unreadLine = (
@@ -161,7 +165,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
 
   const confirm = async () => {
     if (!asked) return;
-    if (needsReason && !reason.trim()) return setError("Say why it goes ahead with a screening match aboard.");
+    if (needsReason && !reason.trim()) return setError("Say why it goes ahead all the same.");
     try {
       if (asked.kind === "leave") {
         if (!day) return setError("Give the day the sailing left.");
@@ -219,7 +223,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
             ? marks.subtitle
             : asked?.kind === "back"
               ? "What customers were told rests on it having left: set it back only to put a mistake right."
-              : `${partiesMatchedWords(screeningHits)}.`
+              : `${holds.join("; ")}.`
         }
         footer={
           <div className="flex justify-end gap-2">
@@ -319,10 +323,15 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
               {back.failed && unreadLine}
             </div>
           )}
+          {holds.length > 0 && !isManager && (
+            <p className="m-0 text-red-600" role="alert">
+              {holds.join("; ")}: only a manager sets it to {asked ? SAILING_STAGE_LABEL[asked.stage] : ""}, with the reason.
+            </p>
+          )}
           {needsReason && (
             <label className="flex flex-col gap-1">
-              <span className="text-[12px] font-medium text-red-700">{partiesMatchedWords(screeningHits)}: say why it goes ahead. The sailing&apos;s history keeps it.</span>
-              <Input.TextArea aria-label="Why the sailing goes ahead with a screening match aboard" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+              <span className="text-[12px] font-medium text-red-700">{holds.join("; ")}: say why it goes ahead. The sailing&apos;s history keeps it.</span>
+              <Input.TextArea aria-label="Why the sailing goes ahead all the same" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
             </label>
           )}
           {error && (

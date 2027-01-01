@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxCostWith, boxKindOfAgent, chargeTotals, checkOwnCharge, logged, moneyCharges } from "../lib/coLoadingAgentCharge";
+import { boxCostWith, boxKindOfAgent, boxKindOfCharge, extraChargeRefusal, isBoxCostKind, chargeTotals, checkOwnCharge, logged, moneyCharges } from "../lib/coLoadingAgentCharge";
 import { checkBooking } from "../lib/coLoadingBooking";
 
 const own = { code: "cfs_origin", what: " CFS  handling ", amount: 60, currency: "usd" };
@@ -51,5 +51,25 @@ describe("a booking's amounts", () => {
     const booking = { shipper: "A", consignee: "B", reference: "", cargoDescription: "", colli: 1, weightKg: 1, volumeCbm: 1, dangerous: false, adrUn: "", adrClass: "", adrProperName: "", adrPackingGroup: "" };
     expect(checkBooking("routed", { ...booking, charges: [{ ...revenue, code: "ocean_freight" }] } as never)).toMatchObject({ fields: { charges: [{ ...revenue, code: "ocean_freight" }] } });
     expect(checkBooking("routed", { ...booking, charges: [{ ...revenue, code: "nonsense" }] } as never)).toHaveProperty("error");
+  });
+});
+
+describe("the box cost an agent's charge for the box goes into (Council Outlay 19, F1)", () => {
+  const imp = { direction: "import", mode: "sea_lcl" };
+  it("is the one its invoice will be sorted under: by its charge code", () => {
+    expect(boxKindOfCharge("ocean_freight", imp)).toBe("ocean");
+    expect(boxKindOfCharge("cfs_origin", imp)).toBe("origin");
+    expect(boxKindOfCharge("cfs_destination", imp)).toBe("destination");
+    expect(boxKindOfCharge("OCEAN_FREIGHT", { direction: "export", mode: "sea_lcl" })).toBe("ocean");
+  });
+  it("is an extra for storage, demurrage, an inspection and customs work: into a box cost only when a manager picks one", () => {
+    expect(boxKindOfCharge("cfs_storage", imp)).toBe("extra");
+    expect(boxKindOfCharge("container_demurrage", imp)).toBe("extra");
+    expect(extraChargeRefusal("extra", undefined)).toMatch(/enter it on the Master Job/);
+    expect(extraChargeRefusal("extra", "origin")).toBeNull();
+    expect(extraChargeRefusal("ocean", undefined)).toBeNull();
+  });
+  it("knows the three costs", () => {
+    expect(["origin", "ocean", "destination", "extra", ""].map(isBoxCostKind)).toEqual([true, true, true, false, false]);
   });
 });

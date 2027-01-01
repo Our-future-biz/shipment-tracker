@@ -5,7 +5,9 @@ import { isUuid } from "../../../lib/uuid";
 import { db, type Tx } from "../db/db";
 import type { AgentLineChange } from "../../invoicing/interfaces/interfaces";
 import type { AgentCostCharge, AgentCostToDecide, AgentMoney } from "../interfaces/interfaces";
-import { boxCostWith, boxKindOfAgent, checkOwnCharge, moneyCharges, type OwnChargeInput } from "../lib/coLoadingAgentCharge";
+import { boxCostWith, boxKindOfAgent, boxKindOfCharge, checkOwnCharge, extraChargeRefusal, isBoxCostKind, moneyCharges, type OwnChargeInput } from "../lib/coLoadingAgentCharge";
+import { BOX_COST_KINDS } from "../lib/coLoadingBoxCosts";
+import type { BoxCostKind } from "../interfaces/interfaces";
 import { refuseReasonProblem } from "../lib/coLoadingAgentQueue";
 import { sentences } from "../lib/coLoadingAgentRecord";
 import { stageHasLeft } from "../lib/coLoadingSailing";
@@ -132,16 +134,27 @@ class CoLoadingAgentChargeService {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     const [rows, notOnJob] = await Promise.all([repo.list(companyId, { serviceId: service.id }), repo.notOnJob(service.id, companyId)]);
     const costs = await boxCosts.listOf([...new Set(rows.filter((r) => !r.shipmentId).map((r) => r.sailingId))], companyId);
-    const kind = boxKindOfAgent(service.direction);
+    const isManager = canManageServices(actor.role);
+    const costOf = (r: (typeof rows)[number], kind: BoxCostKind) => {
+      const now = costs.find((c) => c.sailingId === r.sailingId && c.containerNo === r.containerNo && c.kind === kind);
+      return { kind, amount: now?.amount == null ? null : Number(now.amount), currency: now?.currency ?? "", isDefault: !!now && now.amount !== null && !now.updatedById };
+    };
     return {
       charges: rows.map((r): AgentCostToDecide => {
-        const now = r.shipmentId ? undefined : costs.find((c) => c.sailingId === r.sailingId && c.containerNo === r.containerNo && c.kind === kind);
+        const shown = item(r);
+        if (r.shipmentId) return { ...shown, shipmentId: r.shipmentId, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
+        // A charge for the box is a box cost: its amount is a manager's to read, as the box costs are (Council Outlay 19, F12).
+        if (!isManager) return { ...shown, amount: 0, currency: "", amountHidden: true, shipmentId: null, shipper: r.shipper, askedByName: r.askedByName, boxCost: null };
+        // Where its charge code puts it (F1), which the manager may change: all three costs are given.
+        const goesTo = boxKindOfCharge(r.code, service);
         return {
-          ...item(r),
-          shipmentId: r.shipmentId,
+          ...shown,
+          shipmentId: null,
           shipper: r.shipper,
           askedByName: r.askedByName,
-          boxCost: r.shipmentId || !canManageServices(actor.role) ? null : { kind, amount: now?.amount == null ? null : Number(now.amount), currency: now?.currency ?? "", isDefault: !!now && now.amount !== null && !now.updatedById },
+          goesTo,
+          boxCosts: BOX_COST_KINDS.map((kind) => costOf(r, kind)),
+          boxCost: costOf(r, goesTo === "extra" ? boxKindOfAgent(service.direction) : goesTo),
         };
       }),
       notOnJob,
@@ -152,7 +165,7 @@ class CoLoadingAgentChargeService {
    * A manager accepts the charge. One of a shipment becomes an estimated cost of the job with the agent as its supplier; one of
    * a container goes into its box costs - `how`: added to what stands there, or in its place. The real cost is the agent's invoice.
    */
-  async accept(id: string, expected: string, how: string, actor: Caller): Promise<void> {
+  async accept(id: string, expected: string, how: string, actor: Caller, kind?: string): Promise<void> {
     this.requireManager(actor);
     const row = await this.found(id, actor.companyID);
     if (row.status !== "waiting" || row.updatedAt.toISOString() !== expected) throw APIError.failedPrecondition(NOT_WAITING);
@@ -162,7 +175,7 @@ class CoLoadingAgentChargeService {
       await record.answered(tx, { ...this.of(row), text: `Accepted the agent's charge: ${row.what}`, agentText: `Your charge is accepted: ${money(row)}, ${row.what}` }, actor, by);
     };
     if (row.shipmentId) await this.acceptOnJob(row, row.shipmentId, settle, actor);
-    else await this.acceptOnBox(row, settle, how, actor, by);
+    else await this.acceptOnBox(row, settle, how, actor, by, kind);
   }
 
   private async acceptOnJob(row: CoLoadingAgentChargeRecord, shipmentId: string, settle: (tx: Tx) => Promise<void>, actor: Caller): Promise<void> {
@@ -180,14 +193,19 @@ class CoLoadingAgentChargeService {
     await deliverShipmentPushes(shipmentId);
   }
 
-  private async acceptOnBox(row: CoLoadingAgentChargeRecord, settle: (tx: Tx) => Promise<void>, how: string, actor: Caller, by: { id: string; name: string }): Promise<void> {
+  private async acceptOnBox(row: CoLoadingAgentChargeRecord, settle: (tx: Tx) => Promise<void>, how: string, actor: Caller, by: { id: string; name: string }, picked?: string): Promise<void> {
     if (how !== "add" && how !== "replace") throw APIError.invalidArgument("Say whether the charge is added to the box cost or put in its place.");
+    if (picked !== undefined && !isBoxCostKind(picked)) throw APIError.invalidArgument("Pick the box cost: Origin Costs, Ocean Freight or Destination Costs.");
     const { companyID: companyId } = actor;
     const sailing = await sailings.get(row.sailingId, companyId);
     if (!sailing) throw APIError.failedPrecondition("The sailing was deleted: the charge can only be refused.");
     if (row.containerNo > sailing.containerCount) throw APIError.failedPrecondition(`The sailing has no container ${row.containerNo} any more: the charge can only be refused.`);
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
-    const kind = boxKindOfAgent(service.direction);
+    // By its charge code, as its invoice will be sorted (Council Outlay 19, F1), unless the manager picked another cost.
+    const goesTo = boxKindOfCharge(row.code, service);
+    const extra = extraChargeRefusal(goesTo, picked);
+    if (extra) throw APIError.failedPrecondition(extra);
+    const kind: BoxCostKind = picked !== undefined && isBoxCostKind(picked) ? picked : goesTo === "extra" ? boxKindOfAgent(service.direction) : goesTo;
     const stored = (await boxCosts.list(sailing.id, companyId)).filter((c) => c.containerNo === row.containerNo).map((c) => ({ kind: c.kind, amount: c.amount === null ? null : Number(c.amount), currency: c.currency, note: c.note }));
     const next = boxCostWith(stored.find((c) => c.kind === kind) ?? null, { what: row.what, amount: Number(row.amount), currency: row.currency }, how);
     if ("error" in next) throw APIError.failedPrecondition(next.error);

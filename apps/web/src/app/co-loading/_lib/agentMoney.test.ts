@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
 import { bookingRequest, bookingForm, chargeForms, bookingProblem } from "./agentBooking";
-import { acceptCostWords, agentChargeOptions, boxCostWords, canAdd, changedWords, chargeNote, chargePlace, chargeText, pickedProblem, totalLines, unusualWords, versionsShown } from "./agentMoney";
+import { acceptCostWords, againstCost, agentChargeOptions, goesToKind, goesToWords, boxCostWords, canAdd, changedWords, chargeNote, chargePlace, chargeText, pickedProblem, totalLines, unusualWords, versionsShown } from "./agentMoney";
 
 const cost = (more: Partial<interfaces.AgentCostToDecide>): interfaces.AgentCostToDecide => ({ id: "c", serviceId: "s", sailing: { id: "x", name: "MSC ANNA 041E" }, jobNumber: "CZ1", containerNo: 0, what: "CFS", amount: 60, currency: "USD", status: "waiting", reason: "", askedAt: "", decidedAt: null, updatedAt: "", shipmentId: "j", shipper: "", askedByName: "", boxCost: null, ...more });
 
@@ -65,5 +65,32 @@ describe("the agent's money", () => {
     expect(versionsShown([v("a")])).toEqual([]);
     expect(versionsShown(undefined)).toEqual([]);
     expect(versionsShown([v("a"), v("b")]).map((x) => x.byName)).toEqual(["b", "a"]);
+  });
+});
+
+describe("the box cost a container's charge goes into (Council Outlay 19, F1)", () => {
+  const costs = [
+    { kind: "origin" as const, amount: 50, currency: "USD", isDefault: true },
+    { kind: "ocean" as const, amount: null, currency: "", isDefault: false },
+    { kind: "destination" as const, amount: 20, currency: "EUR", isDefault: false },
+  ];
+  const charge = { shipmentId: null, goesTo: "ocean" as const, boxCost: costs[1]!, boxCosts: costs };
+  it("is the one its charge code names until the manager picks another", () => {
+    expect(goesToKind(charge, null)).toBe("ocean");
+    expect(goesToKind(charge, "destination")).toBe("destination");
+    expect(goesToKind({ ...charge, goesTo: "extra" }, null)).toBeNull();
+    expect(goesToKind({ ...charge, goesTo: "extra" }, "origin")).toBe("origin");
+    expect(goesToKind({ ...charge, shipmentId: "job" }, "origin")).toBeNull();
+    // An older API names no cost: the one it gives stands.
+    expect(goesToKind({ shipmentId: null, boxCost: costs[0]! }, null)).toBe("origin");
+  });
+  it("is read against the cost picked", () => {
+    expect(againstCost(charge, "destination").boxCost).toEqual(costs[2]);
+    expect(againstCost(charge, null).boxCost).toBeNull();
+  });
+  it("says where it goes, and that an extra goes to the Master Job", () => {
+    expect(goesToWords({ goesTo: "ocean" })).toMatch(/goes to Ocean Freight/);
+    expect(goesToWords({ goesTo: "extra" })).toMatch(/enter it on the Master Job/);
+    expect(goesToWords({})).toBe("");
   });
 });

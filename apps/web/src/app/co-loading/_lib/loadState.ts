@@ -68,13 +68,32 @@ export const isSetBack = (sailing: { stage?: string | null }, next: SailingStage
 /** How many parties aboard matched, as the server's refusal says it: "A party on this sailing matched", "2 parties on this sailing matched". */
 export const partiesMatchedWords = (hits: number): string => `${hits === 1 ? "A party" : `${hits} parties`} on this sailing matched in sanctions screening`;
 
-export function stagePick(sailing: { stage?: string | null }, next: SailingStage, context: { unmarked: number; isManager: boolean; screeningHits?: number }): StagePick {
+/** Parties nobody screened hold a sailing as a match does (Council Outlay 19, C1), in the words of the dialog. */
+export const partiesUnscreenedWords = (unscreened: number): string => `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or not within the year`;
+
+/**
+ * What holds a change of stage back until a manager says why, in words, as the server judges it (lib/coLoadingLoadState
+ * goAheadHolds): a screening match and parties nobody screened hold closing for cargo and leaving; what the box has no
+ * record of (`boxLacking`: a container number, a seal, the VGM) holds leaving only.
+ */
+export function goAheadHolds(sailing: { stage?: string | null }, next: SailingStage, context: { screeningHits?: number; unscreened?: number; boxLacking?: string }): string[] {
+  const goesAhead = isLeaving(sailing, next) || (stageOf(sailing) === "open" && next === "closed");
+  if (!goesAhead) return [];
+  return [
+    (context.screeningHits ?? 0) > 0 ? partiesMatchedWords(context.screeningHits!) : "",
+    (context.unscreened ?? 0) > 0 ? partiesUnscreenedWords(context.unscreened!) : "",
+    isLeaving(sailing, next) && context.boxLacking ? `The box has no record of ${context.boxLacking}` : "",
+  ].filter(Boolean);
+}
+
+export function stagePick(sailing: { stage?: string | null }, next: SailingStage, context: { unmarked: number; isManager: boolean; screeningHits?: number; unscreened?: number }): StagePick {
   const now = stageOf(sailing);
   const back = SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
   if (stageHasLeft(sailing) && back && !context.isManager) return { kind: "denied", why: `This sailing is set to ${SAILING_STAGE_LABEL[now]}: only managers and admins set it back.` };
-  const goesAhead = isLeaving(sailing, next) || (now === "open" && next === "closed");
-  if (goesAhead && (context.screeningHits ?? 0) > 0) {
-    if (!context.isManager) return { kind: "denied", why: `${partiesMatchedWords(context.screeningHits!)}: only a manager sets it to ${SAILING_STAGE_LABEL[next]}, with the reason.` };
+  // What the box lacks is read only once the dialog is open: the server judges it, and the dialog says it.
+  const holds = goAheadHolds(sailing, next, context);
+  if (holds.length > 0) {
+    if (!context.isManager) return { kind: "denied", why: `${holds.join("; ")}: only a manager sets it to ${SAILING_STAGE_LABEL[next]}, with the reason.` };
     if (!isLeaving(sailing, next)) return { kind: "reason" };
   }
   if (isLeaving(sailing, next) && context.unmarked > 0) return { kind: "confirm", unmarked: context.unmarked };

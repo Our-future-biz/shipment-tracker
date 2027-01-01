@@ -27,6 +27,7 @@ import { SailingMasterJobCard } from "./SailingMasterJobCard";
 import { SailingMasterJobFactsModal } from "./SailingMasterJobFactsModal";
 import { SailingAgentBoxCard } from "./SailingAgentBoxCard";
 import { SailingScreeningCard } from "./SailingScreeningCard";
+import { ReadAt } from "./ReadAt";
 import { SailingStageControl } from "./SailingStageControl";
 import { BoxUtilizationTab } from "./BoxUtilizationTab";
 import { EarningsTab } from "./EarningsTab";
@@ -70,7 +71,7 @@ const text = (v: string | null | undefined) =>
  */
 export function CoLoadingSailingPage() {
   const { sailingId } = useParams<{ serviceId: string; sailingId: string }>();
-  const { sailing, isLoading, notFound } = useCoLoadingSailing(sailingId);
+  const { sailing, isLoading, notFound, error, refetch, readAt } = useCoLoadingSailing(sailingId);
   const { service, isLoading: serviceLoading, error: serviceError, refetch: refetchService } = useCoLoadingService(sailing?.serviceId ?? "");
   // The browser tab: the sailing first, then its service, as several services sail in one week.
   useTabTitle(sailing ? [sailingTitle(sailing), service?.name].filter(Boolean).join(" · ") : undefined, "Co-Loading");
@@ -143,6 +144,7 @@ export function CoLoadingSailingPage() {
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
             {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} />}
+            {sailing && <ReadAt at={readAt} className="whitespace-nowrap" />}
             {/* All of the sailing: vessel, ports, containers and dates; not while the service is closed. */}
             {sailing && service && !service.closedAt && (
               <button type="button" className={BTN} onClick={() => setEditing(true)}>
@@ -302,8 +304,16 @@ export function CoLoadingSailingPage() {
             <Spin size="large" />
           </div>
         ) : (
-          <div className="p-10 text-center text-slate-500">
-            {notFound ? "Sailing not found." : "Could not load the sailing."}
+          <div className="flex flex-col items-center gap-3 p-10 text-center text-slate-500" role={notFound ? undefined : "alert"}>
+            {notFound ? (
+              "Sailing not found."
+            ) : (
+              <>
+                {/* Why, in the server's words, and a way on (Council Outlay 19, T3). */}
+                <span>Could not load the sailing - {apiErrorMessage(error)}.</span>
+                <Button onClick={() => void refetch()}>Try again</Button>
+              </>
+            )}
           </div>
         )}
       </div>

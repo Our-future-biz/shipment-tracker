@@ -274,6 +274,9 @@ export function useCoLoadingSailings(serviceId: string) {
   return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create };
 }
 
+/** How often a page of ours left open reads itself again (Council Outlay 19, T3). Not while its tab is hidden: the browser's own rule. */
+export const PAGE_REFRESH_MS = 120_000;
+
 /** One sailing, for its own page. Read again on every showing and on coming back to the window, as its box and its shipments are: a colleague's new stage shows. */
 export function useCoLoadingSailing(id: string) {
   const isId = isUuid(id);
@@ -283,11 +286,14 @@ export function useCoLoadingSailing(id: string) {
     enabled: isId,
     staleTime: 0,
     refetchOnWindowFocus: true,
+    // A page left open all morning keeps up with the others' work (Council Outlay 19, T3): read again every two minutes while shown.
+    refetchInterval: PAGE_REFRESH_MS,
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });
   // A sailing removed since is not shown from the copy the browser kept of it (LP30-2622).
   const notFound = !isId || isNotFound(query.error);
-  return { sailing: notFound ? null : (query.data ?? null), isLoading: isId && query.isLoading, notFound };
+  // `error`: why a first read failed, said with "Try again" (T3); `readAt`: when it was last read, for "read 08:14".
+  return { sailing: notFound ? null : (query.data ?? null), isLoading: isId && query.isLoading, notFound, error: notFound ? null : query.error, refetch: query.refetch, readAt: query.dataUpdatedAt };
 }
 
 /**
@@ -641,14 +647,15 @@ export function useLinkToSailing() {
 /**
  * A service's shipments waiting for a sailing (Owl Council 2, L3): its Service Name's jobs on no
  * sailing that have not departed and are not cancelled, made since the day the company's waiting
- * lists count from - the newest 100 of the kind the service's box takes (its mode and direction),
+ * lists count from - the 100 waiting longest of the kind the service's box takes (its mode and direction),
  * with how many there are in all. A shipments list, so a link
  * reads it again. (Link shipments still offers every job on no sailing that is not cancelled: useSailingCandidates.)
  */
 export function useWaitingShipments(serviceName: string, serviceMode: string, serviceDirection: string, enabled = true) {
   const query = useQuery({
     queryKey: ["shipments", "co-loading-waiting", serviceName, serviceMode, serviceDirection],
-    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "waiting", boxMode: serviceMode, boxDirection: serviceDirection, limit: 100 }),
+    // The oldest first (Council Outlay 19, K7): what waits longest is what the list is for.
+    queryFn: () => api.shipments.shipmentList({ serviceName, sailing: "waiting", boxMode: serviceMode, boxDirection: serviceDirection, limit: 100, sortDirection: "asc" }),
     enabled: enabled && !!serviceName,
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -961,7 +968,7 @@ export function useDecideAgentCharge() {
     return afterShipmentSailingWrite(qc);
   };
   /** One of several: `refresh` follows once, after the last. */
-  const acceptOne = ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace" }) => api.shipments.coLoadingAgentChargeAccept(id, params);
+  const acceptOne = ({ id, ...params }: { id: string; expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination" }) => api.shipments.coLoadingAgentChargeAccept(id, params);
   const refuseOne = ({ id, ...params }: { id: string; expected: string; reason: string }) => api.shipments.coLoadingAgentChargeRefuse(id, params);
   const accept = useMutation({ mutationFn: acceptOne, onSettled });
   return { accept, acceptOne, refuseOne, refresh: onSettled };
@@ -1002,8 +1009,9 @@ export function useCoLoadingBoard(enabled = true) {
     enabled,
     staleTime: 0,
     refetchOnWindowFocus: true,
+    refetchInterval: PAGE_REFRESH_MS,
   });
-  return { board: query.data ?? null, isLoading: query.isLoading, isError: query.isError, refreshFailed: refreshFailed(query), refetch: query.refetch };
+  return { board: query.data ?? null, isLoading: query.isLoading, isError: query.isError, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch, readAt: query.dataUpdatedAt };
 }
 export type BoardSailing = NonNullable<ReturnType<typeof useCoLoadingBoard>["board"]>["sailings"][number];
 

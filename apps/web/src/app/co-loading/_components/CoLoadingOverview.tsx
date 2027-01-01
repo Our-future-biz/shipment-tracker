@@ -60,7 +60,7 @@ export function CoLoadingOverview() {
   else if (shown.length === 0) empty = "No service matches this search.";
 
   return (
-    <div className="bg-slate-50 min-h-full px-8 py-6">
+    <div className="bg-slate-50 min-h-full px-4 py-6 md:px-8">
       <div className="max-w-[1400px] mx-auto flex flex-col gap-5">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">

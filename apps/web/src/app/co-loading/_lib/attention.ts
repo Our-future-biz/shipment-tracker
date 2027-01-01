@@ -215,14 +215,20 @@ export function sailingPageAttention(sailing: AttentionSailing, box: BoxUtilizat
   );
 }
 
+/** How much waits, after how many (Council Outlay 19, K7): " · 12.4 cbm, 3,400 kg" as the box would count it; "" when no figure is known or an older API says nothing. */
+export function waitingSizeWords(service: { waitingCbm?: number; waitingKg?: number }): string {
+  const parts = [(service.waitingCbm ?? 0) > 0 ? `${service.waitingCbm!.toLocaleString("en-US", { maximumFractionDigits: 1 })} cbm` : "", (service.waitingKg ?? 0) > 0 ? `${Math.round(service.waitingKg!).toLocaleString("en-US")} kg` : ""].filter(Boolean);
+  return parts.length ? ` · ${parts.join(", ")}` : "";
+}
+
 /**
  * A service's marks: shipments waiting for a box, and - on a service that sails every week or every
  * other week - no sailing ahead to put them on.
  */
-export function serviceAttention(service: { frequency: string; waiting: number }, comingSailings: number): AttentionFlag[] {
+export function serviceAttention(service: { frequency: string; waiting: number; waitingCbm?: number; waitingKg?: number }, comingSailings: number): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
   if (comingSailings === 0 && (sailingStepDays(service.frequency) !== null || service.waiting > 0)) flags.push({ key: "none-ahead", tone: "amber", text: "No sailing ahead" });
-  if (service.waiting > 0) flags.push({ key: "waiting", tone: comingSailings === 0 ? "amber" : "slate", text: `${service.waiting} waiting for a sailing` });
+  if (service.waiting > 0) flags.push({ key: "waiting", tone: comingSailings === 0 ? "amber" : "slate", text: `${service.waiting} waiting for a sailing${waitingSizeWords(service)}` });
   return flags;
 }
 

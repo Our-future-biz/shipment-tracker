@@ -3190,6 +3190,12 @@ export interface AgentCostToDecide extends AgentCostCharge {
   askedByName: string;
   /** For a manager, of a charge for a container: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
   boxCost: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean } | null;
+  /** For a manager, of a charge for a container: where its charge code puts it (Council Outlay 19, F1) - one of the box's costs, or "extra" for what a box estimate never includes. */
+  goesTo?: "origin" | "ocean" | "destination" | "extra";
+  /** For a manager, of a charge for a container: the box's three costs as they are now, for picking another than `goesTo`. */
+  boxCosts?: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean }[];
+  /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency), as the box costs are (Council Outlay 19, F12). */
+  amountHidden?: boolean;
 }
 
 /** The agent's Money page. */
@@ -4013,6 +4019,9 @@ export interface CoLoadingBoardService {
   frequency: string;
   /** Its shipments on no sailing yet: not cancelled, of the kind its box is for. */
   waiting: number;
+  /** What they would bring into a box, added up (Council Outlay 19, K7): by the box's own rule, from their Dimensions lines and typed totals. */
+  waitingCbm?: number;
+  waitingKg?: number;
   /** Another open service that takes the same shipments, by its name (Test Council S1-13); left out when there is none. */
   sameLaneAs?: string;
 }
@@ -4069,6 +4078,8 @@ export interface SailingDeparture {
   notYours: string[];
   /** The Master Job's cancelled houses: counted nowhere, but on it, so its save writes them - the dialog names them as cancelled (second review, Minor 4). */
   cancelledOnMasterJob?: string[];
+  /** What a box we send ourselves has no record of as it leaves, in words - a container number, a seal, the VGM on export; "" for nothing. A manager goes ahead with a reason (Council Outlay 19, C3). */
+  boxLacking?: string;
 }
 
 /** One thing of Co-Loading the main search found: a service, or a sailing. */

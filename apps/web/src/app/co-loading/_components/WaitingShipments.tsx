@@ -7,11 +7,12 @@ import { useCoLoadingSailings, useLinkToSailing, useSailingUtilization, useWaiti
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage } from "@/lib/api";
-import { businessToday, formatDate } from "@/lib/date";
+import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { boxCargoOf, cutoffWarning, fillWords, putFillWords, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
+import { waitingDays, waitingDaysWords, waitingTotalsWords } from "../_lib/waiting";
 import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sailingTitle, stageBehind, stageOf } from "../_lib/sailings";
 
 // "Not on a sailing yet" on a service's page (Council Outlay 14, A5): the service's shipments that
@@ -94,14 +95,24 @@ export function WaitingShipments({
     );
 
   return (
-    <SectionCard title="Not on a sailing yet" bodyClassName="p-0" extra={<CountChip count={waiting.length} />}>
+    <SectionCard
+      title="Not on a sailing yet"
+      bodyClassName="p-0"
+      extra={
+        <span className="flex items-center gap-2">
+          {/* How much waits, not only how many (Council Outlay 19, K7). */}
+          <span className={HINT}>{waitingTotalsWords(waiting.map(boxCargoOf))}</span>
+          <CountChip count={waiting.length} />
+        </span>
+      }
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-2.5">
         {coming.length === 0 && sailingsFailed ? (
           <span className="text-[13px] text-red-600" role="alert">
             Could not load the service&apos;s sailings - {apiErrorMessage(sailingsError)}.
           </span>
         ) : coming.length === 0 && sailingsLoading ? (
-          <span className={HINT}>Reading the sailings still to come…</span>
+          <span className={HINT}>Reading the sailings to come…</span>
         ) : coming.length === 0 ? (
           <span className="text-[13px] text-slate-700" role="status">
             {closed
@@ -146,7 +157,7 @@ export function WaitingShipments({
         </div>
       )}
       <div className="overflow-x-auto px-4 py-3">
-        <table className="w-full min-w-[980px] table-fixed border-collapse">
+        <table className="w-full min-w-[1080px] table-fixed border-collapse">
           <thead>
             <tr>
               <th className={`${TH} w-10`}>
@@ -161,6 +172,7 @@ export function WaitingShipments({
               <th className={`${TH} w-[160px]`}>Internal Reference</th>
               <th className={TH}>Customer</th>
               <th className={`${TH} w-[200px]`}>Status</th>
+              <th className={`${TH} w-[100px]`}>Waiting</th>
               <th className={`${TH} w-[70px] text-right`}>Colli</th>
               <th className={`${TH} w-[100px] text-right`}>Weight (kg)</th>
               <th className={`${TH} w-[100px] text-right`}>Volume (cbm)</th>
@@ -189,6 +201,7 @@ export function WaitingShipments({
                   </td>
                   <td className={`${TD} truncate`}>{s.customer ? <span title={s.customer}>{s.customer}</span> : EMPTY_CELL}</td>
                   <td className={`${TD} truncate`}>{s.status ? <span title={statusLabel(s.status)}>{statusLabel(s.status)}</span> : EMPTY_CELL}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{waitingDaysWords(waitingDays(businessDayOf(s.createdAt), today))}</td>
                   {/* A figure that is missing is a dash, never a 0. */}
                   <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                   <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>
@@ -199,7 +212,7 @@ export function WaitingShipments({
             })}
           </tbody>
         </table>
-        {total > all.length && <p className={`${HINT} m-0 mt-2`}>The newest {all.length} of {total} shipments on no sailing are read here.</p>}
+        {total > all.length && <p className={`${HINT} m-0 mt-2`}>The {all.length} waiting longest of {total} shipments on no sailing are read here.</p>}
       </div>
     </SectionCard>
   );

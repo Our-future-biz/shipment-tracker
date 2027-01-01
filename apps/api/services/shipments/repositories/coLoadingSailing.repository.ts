@@ -21,7 +21,7 @@ import { coLoadingChangeRepository } from "./coLoadingChange.repository";
 import { coLoadingPartyScreeningRepository } from "./coLoadingPartyScreening.repository";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import type { MeasuredFigures } from "../interfaces/interfaces";
-import type { BoxShipment } from "../lib/boxUtilization";
+import { boxFigures, type BoxShipment } from "../lib/boxUtilization";
 import { coLoadingAgentCargoTable as agentCargo } from "../schemas/coLoadingAgentCargo.schema";
 import type { BoxCostLineInput } from "../lib/coLoadingBoxCosts";
 import { MONTH_READ_LIMIT } from "../lib/coLoadingAccruals";
@@ -847,22 +847,25 @@ class CoLoadingSailingRepository {
    * type and Trade Direction: what each service's waiting shipments are worked out from. One with no Service Name
    * belongs to no service.
    */
-  async waitingByKind(companyId: string): Promise<{ serviceName: string; freightMode: string; loadType: string; tradeDirection: string; shipments: number }[]> {
-    const name = sql<string>`${serviceNameKey()}`;
-    return db
-      .select({ serviceName: name, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection, shipments: count() })
+  async waitingByKind(companyId: string): Promise<{ serviceName: string; freightMode: string; loadType: string; tradeDirection: string; shipments: number; volumeCbm: number; weightKg: number }[]> {
+    // One row a shipment, added up here: how much waits (Council Outlay 19, K7) is what each would bring into a box by the
+    // box's own rule (lib/boxUtilization boxFigures: its Dimensions lines, a figure they lack from its typed totals, then
+    // its containers), which SQL cannot say. Read as a linked shipment's cargo is (cargoOfShipments).
+    const rows = await db
+      .select({ id: shipmentTable.id, serviceName: sql<string>`${serviceNameKey()}`, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection })
       .from(shipmentTable)
-      .where(
-        and(
-          eq(shipmentTable.companyId, companyId),
-          isNull(shipmentTable.deletedAt),
-          sql`${name} <> ''`,
-          waitingForBox(),
-        ),
-      )
-      // Grouped by the first column's position: the key's characters to trim go as a parameter, so
-      // the same expression written again in GROUP BY would carry another one, and Postgres refuses it.
-      .groupBy(sql`1`, shipmentTable.freightMode, shipmentTable.loadType, shipmentTable.tradeDirection);
+      .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), sql`${serviceNameKey()} <> ''`, waitingForBox()));
+    const cargoOf = await this.cargoOfShipments(rows.map((r) => r.id), companyId);
+    const kinds = new Map<string, { serviceName: string; freightMode: string; loadType: string; tradeDirection: string; shipments: number; volumeCbm: number; weightKg: number }>();
+    for (const r of rows) {
+      const kind = { serviceName: r.serviceName, freightMode: r.freightMode ?? "", loadType: r.loadType ?? "", tradeDirection: r.tradeDirection ?? "" };
+      const key = JSON.stringify(kind);
+      const sum = kinds.get(key) ?? { ...kind, shipments: 0, volumeCbm: 0, weightKg: 0 };
+      const own = cargoOf.get(r.id);
+      const cargo = own ? boxFigures(own) : { volumeCbm: 0, weightKg: 0 };
+      kinds.set(key, { ...sum, shipments: sum.shipments + 1, volumeCbm: sum.volumeCbm + cargo.volumeCbm, weightKg: sum.weightKg + cargo.weightKg });
+    }
+    return [...kinds.values()];
   }
 
   /** Moves the shipment from one sailing to another in one turn: moveMany of one. */
@@ -1122,6 +1125,10 @@ class CoLoadingSailingRepository {
         shipper: shipmentTable.shipper,
         consigneeId: shipmentTable.consigneeId,
         consignee: shipmentTable.consignee,
+        agentId: shipmentTable.agentId,
+        agent: shipmentTable.agent,
+        principalPartyId: shipmentTable.principalPartyId,
+        principalParty: shipmentTable.principalParty,
         loadState: links.loadState,
       })
       .from(links)

@@ -4735,9 +4735,10 @@ export namespace shipments {
         }
 
         /**
-         * A manager accepts it. `how`, for a container's only: added to the box cost there, or put in its place.
+         * A manager accepts it. `how`, for a container's only: added to the box cost there, or put in its place. `kind`,
+         * for such a one too: the box cost it goes into when it is not the one its charge code names.
          */
-        public async coLoadingAgentChargeAccept(id: string, params: { expected: string; how?: "add" | "replace" }): Promise<void> {
+        public async coLoadingAgentChargeAccept(id: string, params: { expected: string; how?: "add" | "replace"; kind?: "origin" | "ocean" | "destination" }): Promise<void> {
             await this.baseClient.callTypedAPI("POST", `/co-loading/agent-charges/${encodeURIComponent(id)}/accept`, JSON.stringify(params))
         }
 
@@ -21532,6 +21533,12 @@ export namespace interfaces {
       askedByName: string
       /** For a manager, of a container's charge: the box cost it goes into, as it is now. `isDefault`: the service's, confirmed by nobody. */
       boxCost: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean } | null
+      /** For a manager, of a container's charge: where its charge code puts it - one of the box's costs, or "extra" for what a box estimate never includes. Left out by an older API. */
+      goesTo?: "origin" | "ocean" | "destination" | "extra"
+      /** For a manager, of a container's charge: the box's three costs as they are now, for picking another than `goesTo`. */
+      boxCosts?: { kind: "origin" | "ocean" | "destination"; amount: number | null; currency: string; isDefault: boolean }[]
+      /** A charge for the box read by someone who is no manager: its amount is left out (0, no currency). */
+      amountHidden?: boolean
     }
 
     export interface AgentMoney {
@@ -22078,6 +22085,12 @@ export namespace interfaces {
         waiting: number
 
         /**
+         * What they would bring into a box, added up by the box's own rule. Left out by an older API.
+         */
+        waitingCbm?: number
+        waitingKg?: number
+
+        /**
          * Another open service that takes the same shipments, by its name; left out when there is none.
          */
         sameLaneAs?: string
@@ -22139,6 +22152,12 @@ export namespace interfaces {
          * person may not change: writing the ATD is refused for them.
          */
         notYours: string[]
+
+        /**
+         * What a box we send ourselves has no record of as it leaves, in words: a container number, a seal, the VGM on
+         * export; "" for nothing. A manager goes ahead with a reason. Left out by an older API.
+         */
+        boxLacking?: string
 
         /**
          * The Master Job's cancelled houses: counted nowhere, but on it, so its save writes them. Left out by an older API.
@@ -38314,7 +38333,7 @@ export namespace interfaces {
     export interface ScreenedParty {
         customerId: string | null
         name: string
-        roles: ("Customer" | "Shipper" | "Consignee")[]
+        roles: ("Customer" | "Shipper" | "Consignee" | "Agent" | "Customs party" | "Handling agent")[]
         jobNumbers: string[]
         state: "clear" | "due" | "none" | "possible_match" | "match"
         screenedAt: string | null

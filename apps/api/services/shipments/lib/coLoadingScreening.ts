@@ -1,7 +1,8 @@
 // The parties a Co-Loading sailing carries and how each stands in sanctions screening (Owl Council 2,
 // C9). One listed party holds the whole shared box: every other customer's cargo is stuck with it.
 // So a sailing carrying a party nobody has screened - or one whose screening matched - is flagged.
-// The parties are each counted shipment's Customer, Shipper and Consignee. A company picked from the
+// The parties are each counted shipment's Customer, Shipper, Consignee, Agent and customs party, and the
+// service's handling agent (Council Outlay 19, C2). A company picked from the
 // Customer Database is screened on its page there. A name typed by hand has no such page: the desk
 // records its screening on the sailing's Screening card, kept with the shipment (Test Council S2-Q3),
 // and until it does, the name counts as not screened. A hit follows the name: a match or a possible
@@ -14,7 +15,7 @@
 import { loadStateOf } from "./coLoadingLoadState";
 import { isScreeningHit, isUnscreened, SCREENING_STATE_ORDER, screeningChangedSince, screeningNameKey, screeningState, type ScreeningResult, type ScreeningState } from "../../../lib/screening";
 
-export type PartyRole = "Customer" | "Shipper" | "Consignee";
+export type PartyRole = "Customer" | "Shipper" | "Consignee" | "Agent" | "Customs party" | "Handling agent";
 
 /**
  * A screening of a name typed by hand (Test Council S2-Q3), as a shipment's reading takes it: one of
@@ -53,6 +54,11 @@ export interface ShipmentParties {
   shipper: string;
   consigneeId: string | null;
   consignee: string;
+  /** Its Agent and the party customs clears it for (Council Outlay 19, C2): screened as the three above. Left out where they were not read. */
+  agentId?: string | null;
+  agent?: string;
+  principalPartyId?: string | null;
+  principalParty?: string;
   /**
    * The screenings of its parties typed by hand that its reading takes (Test Council S2-Q3, Review 2
    * R2-M1): each name's newest clear, possible match and match on any of the company's shipments, and
@@ -141,26 +147,25 @@ const pressing = (state: ScreeningState) => SCREENING_STATE_ORDER.indexOf(state)
 /** A result's weight: a match before a possible match before anything else. */
 const resultWeight = (result: string) => (result === "match" ? 0 : result === "possible_match" ? 1 : 2);
 
-/** The ids of the Customer Database companies these shipments name. */
-export const partyIdsOf = (shipments: readonly ShipmentParties[]): string[] => [
-  ...new Set(shipments.flatMap((s) => [s.customerId, s.shipperId, s.consigneeId].filter((id): id is string => !!id).map((id) => id.toLowerCase()))),
+type PartyNames = Pick<ShipmentParties, "customerId" | "customer" | "shipperId" | "shipper" | "consigneeId" | "consignee" | "agentId" | "agent" | "principalPartyId" | "principalParty">;
+
+/** A shipment's parties, each with the Customer Database id where one was picked, the name as the shipment shows it, and its role (Council Outlay 19, C2). */
+export const partiesOfShipment = (s: PartyNames): { id: string | null; name: string; role: PartyRole }[] => [
+  { id: s.customerId, name: s.customer, role: "Customer" },
+  { id: s.shipperId, name: s.shipper, role: "Shipper" },
+  { id: s.consigneeId, name: s.consignee, role: "Consignee" },
+  { id: s.agentId ?? null, name: s.agent ?? "", role: "Agent" },
+  { id: s.principalPartyId ?? null, name: s.principalParty ?? "", role: "Customs party" },
 ];
 
-type PartyNames = Pick<ShipmentParties, "customerId" | "customer" | "shipperId" | "shipper" | "consigneeId" | "consignee">;
+/** The ids of the Customer Database companies these shipments name. */
+export const partyIdsOf = (shipments: readonly PartyNames[]): string[] => [
+  ...new Set(shipments.flatMap((s) => partiesOfShipment(s).flatMap((p) => (p.id ? [p.id.toLowerCase()] : [])))),
+];
 
-/** The names these shipments type by hand - a Customer, Shipper or Consignee with no Customer Database company picked - by name key, each once. */
+/** The names these shipments type by hand - a party with no Customer Database company picked - by name key, each once. */
 export const typedNameKeysOf = (shipments: readonly PartyNames[]): string[] => [
-  ...new Set(
-    shipments.flatMap((s) =>
-      [
-        [s.customerId, s.customer],
-        [s.shipperId, s.shipper],
-        [s.consigneeId, s.consignee],
-      ]
-        .filter(([id, name]) => !id && !!name?.trim())
-        .map(([, name]) => nameKeyOf(name!)),
-    ),
-  ),
+  ...new Set(shipments.flatMap((s) => partiesOfShipment(s).filter((p) => !p.id && !!p.name?.trim()).map((p) => nameKeyOf(p.name)))),
 ];
 
 const newestFirst = (a: TypedScreening, b: TypedScreening) => Date.parse(b.at) - Date.parse(a.at);
@@ -210,7 +215,8 @@ const typedState = (recorded: TypedScreening | null, today: string): ScreeningSt
  * The sailing's parties with their screening, the most pressing first. `cancelledStatus` leaves a
  * cancelled shipment out, and a Short-shipped one is left out too (owner's decision, 29 Dec 2026):
  * their cargo is not in the box. `last` is each company's last screening by
- * id, null when it could not be read. `today` is YYYY-MM-DD. `matchedByName`: the Customer Database's
+ * id, null when it could not be read. `also`: the service's handling agent, a party of every box (Council
+ * Outlay 19, C2); its id is asked of the Customer Database with the shipments' (lastScreeningsOf). `today` is YYYY-MM-DD. `matchedByName`: the Customer Database's
  * companies that matched, by the name key a typed name reads as (Review money M2); left out when it
  * could not be read, a typed name's own screenings still known. A name typed by hand stands on each
  * shipment as typedNameScreening says (Review 2, R2-M1), and on several shipments is one party, as
@@ -222,11 +228,12 @@ export function sailingScreening(
   today: string,
   cancelledStatus: string,
   matchedByName?: ReadonlyMap<string, readonly LastScreening[]>,
+  also?: { id: string; name: string } | null,
 ): SailingScreening {
   const parties = new Map<string, ScreenedParty>();
   // A typed name's screening on each shipment it is on: its state is the most pressing of them.
   const typedOn = new Map<string, (TypedScreening | null)[]>();
-  const add = (s: ShipmentParties, id: string | null, name: string, role: PartyRole) => {
+  const add = (s: Pick<ShipmentParties, "jobNumber" | "typed">, id: string | null, name: string, role: PartyRole) => {
     const typed = name.trim();
     if (!id && !typed) return;
     const key = id ? `id:${id.toLowerCase()}` : `name:${nameKeyOf(typed)}`;
@@ -242,7 +249,7 @@ export function sailingScreening(
       ...(known && screeningChangedSince(known) ? { changedSince: true } : {}),
     };
     if (!party.roles.includes(role)) party.roles.push(role);
-    if (!party.jobNumbers.includes(s.jobNumber)) party.jobNumbers.push(s.jobNumber);
+    if (s.jobNumber && !party.jobNumbers.includes(s.jobNumber)) party.jobNumbers.push(s.jobNumber);
     parties.set(key, party);
     if (!id) {
       const nameKey = nameKeyOf(typed);
@@ -252,10 +259,10 @@ export function sailingScreening(
   };
   for (const s of shipments) {
     if (s.status === cancelledStatus || loadStateOf(s.loadState) === "short_shipped") continue;
-    add(s, s.customerId, s.customer, "Customer");
-    add(s, s.shipperId, s.shipper, "Shipper");
-    add(s, s.consigneeId, s.consignee, "Consignee");
+    for (const p of partiesOfShipment(s)) add(s, p.id, p.name, p.role);
   }
+  // The service's handling agent is aboard every box of it, on no one shipment (Council Outlay 19, C2).
+  if (also) add({ jobNumber: "" }, also.id, also.name, "Handling agent");
   for (const [key, seen] of typedOn) {
     const party = parties.get(key)!;
     // The most pressing of its shipments; of two alike, the older screening, which runs out first.
@@ -309,7 +316,7 @@ export function shipmentsScreening(
 export function shipmentsTyping(shipments: readonly ShipmentParties[], name: string, cancelledStatus: string): string[] {
   const key = nameKeyOf(name);
   return shipments
-    .filter((s) => s.status !== cancelledStatus && [[s.customerId, s.customer], [s.shipperId, s.shipper], [s.consigneeId, s.consignee]].some(([id, typed]) => !id && !!typed && nameKeyOf(typed) === key))
+    .filter((s) => s.status !== cancelledStatus && partiesOfShipment(s).some((p) => !p.id && !!p.name && nameKeyOf(p.name) === key))
     .map((s) => s.shipmentId);
 }
 

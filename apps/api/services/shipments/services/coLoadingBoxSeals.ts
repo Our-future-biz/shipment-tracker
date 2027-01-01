@@ -4,6 +4,8 @@ import { FULL_LOAD } from "../lib/masterJobSync";
 import { containerRepository } from "../repositories/container.repository";
 import { masterJobRepository } from "../repositories/masterJob.repository";
 import { masterJobContainerRepository } from "../repositories/masterJobContainer.repository";
+import { masterJobFilingRepository } from "../repositories/masterJobFiling.repository";
+import { masterJobPlannedContainerRepository } from "../repositories/masterJobPlannedContainer.repository";
 import { shipmentRepository } from "../repositories/shipment.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 
@@ -25,3 +27,37 @@ export async function masterJobSeals(masterJobId: string | null, companyId: stri
 /** What the sailing's box still lacks before it departs, in words; "" for nothing, and where nothing is asked. */
 export const lackingOf = (sailing: Pick<CoLoadingSailingRecord, "containerCount" | "agentBox">, service: Parameters<typeof needsSeals>[0], seals: readonly { containerNumber: string; sealNumber: string }[]): string =>
   needsSeals(service) ? boxLacks(sailing.containerCount, sailing.agentBox?.containers ?? [], seals) : "";
+
+/** Whether a box's service is one we fill and send ourselves: containers, and no handling agent who fills them (needsSeals asks those its own way). */
+const ownBox = (service: Parameters<typeof needsSeals>[0]): boolean => hasContainers(service.mode) && !needsSeals(service);
+
+/** Whether the VGM is to be on record before the box leaves: an export box of containers (SOLAS; Council Outlay 19, C3). */
+export const needsVgm = (service: { direction: string; mode: string }): boolean => (service.direction ?? "").trim().toLowerCase() === "export" && hasContainers(service.mode);
+
+/**
+ * Whether the VGM of the sailing's box is on record on its Master Job: marked as sent there, or a weight on every
+ * container of its plan, as many as the sailing has. False while the sailing has no Master Job.
+ */
+export async function vgmOnRecord(masterJobId: string | null, companyId: string, boxes: number): Promise<boolean> {
+  if (!masterJobId) return false;
+  if ((await masterJobFilingRepository.list(companyId, [masterJobId])).some((f) => f.filing === "vgmClosing")) return true;
+  const planned = await masterJobPlannedContainerRepository.list(masterJobId, companyId);
+  return planned.length >= Math.max(1, boxes) && planned.every((c) => c.vgmKg !== null);
+}
+
+/**
+ * What a box we send ourselves has no record of as it leaves, in words; "" for nothing (Council Outlay 19, C3, answer
+ * (a)): a number and a seal for every container, and the VGM on export. Unlike a box the agent fills, it still leaves:
+ * a manager says why. `vgmKnown`: vgmOnRecord, asked only where needsVgm.
+ */
+export function ownBoxLacking(sailing: Pick<CoLoadingSailingRecord, "containerCount" | "agentBox">, service: Parameters<typeof needsSeals>[0], seals: readonly { containerNumber: string; sealNumber: string }[], vgmKnown: boolean): string {
+  if (!ownBox(service)) return "";
+  return [boxLacks(sailing.containerCount, sailing.agentBox?.containers ?? [], seals), needsVgm(service) && !vgmKnown ? "the VGM" : ""].filter(Boolean).join(" and ");
+}
+
+/** ownBoxLacking, with what it is judged on read: for the dialog that sets the sailing to Departed. */
+export async function ownBoxLackingOf(sailing: Pick<CoLoadingSailingRecord, "containerCount" | "agentBox" | "masterJobId">, service: Parameters<typeof needsSeals>[0], companyId: string): Promise<string> {
+  if (!ownBox(service)) return "";
+  const [seals, vgmKnown] = await Promise.all([masterJobSeals(sailing.masterJobId, companyId), needsVgm(service) ? vgmOnRecord(sailing.masterJobId, companyId, sailing.containerCount) : true]);
+  return ownBoxLacking(sailing, service, seals, vgmKnown);
+}

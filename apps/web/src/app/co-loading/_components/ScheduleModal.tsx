@@ -16,11 +16,11 @@ import { downloadSchedulePdf } from "../_lib/schedulePdf";
 // money. Copied as text into an e-mail, or downloaded as a PDF; nothing is sent from here. While the
 // sailings are read it says so, and a read that failed is said with "Try again" (Test Council S2-10):
 // "No sailing is open for booking" only once the list is known.
-export function ScheduleModal({ open, onClose, service }: { open: boolean; onClose: () => void; service: { id: string; name: string; transitDays: number | null; hubDays: number | null } }) {
+export function ScheduleModal({ open, onClose, service }: { open: boolean; onClose: () => void; service: { id: string; name: string; direction?: string | null; transitDays: number | null; hubDays: number | null } }) {
   const message = useMessages();
   const { sailings, isLoading, isError, error, refetch } = useCoLoadingSailings(open ? service.id : "");
   const today = businessToday();
-  const schedule = scheduleOf(service.name, sailings ?? [], today, formatDate);
+  const schedule = scheduleOf(service.name, sailings ?? [], today, formatDate, service.direction);
   const view = scheduleView({ isLoading, isError }, schedule);
   // Nothing open for booking is an answer too: the text and the PDF say so (COL-2683). Only what is not read yet, or could not be, is not sent.
   const unread = view === "loading" || view === "failed";

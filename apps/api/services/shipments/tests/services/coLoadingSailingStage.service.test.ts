@@ -25,6 +25,8 @@ vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const onMasterJob = vi.hoisted(() => ({ containers: [] as { containerNumber: string; sealNumber: string }[] }));
+vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
+vi.mock("../../repositories/masterJobPlannedContainer.repository", () => ({ masterJobPlannedContainerRepository: { list: async () => [] } }));
 vi.mock("../../repositories/masterJob.repository", () => ({ masterJobRepository: { getByIdForCompany: async (id: string) => ({ id, loadType: "Consolidation" }) } }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobId: async () => onMasterJob.containers } }));
 vi.mock("../../repositories/container.repository", () => ({ containerRepository: {} }));
@@ -80,6 +82,8 @@ const sailing = (more = {}) => ({
   createdById: null,
   createdByName: "Jan",
   createdAt: new Date("2026-11-20T08:00:00Z"),
+  // Its box has its number and its seal: a box with neither leaves only on a manager's reason (Council Outlay 19, C3; tested below).
+  agentBox: { masterBolNumber: "", bookingNumber: "", stuffingDate: null, containers: [{ containerNumber: "MSKU6119029", sealNumber: "CZ1", tareKg: null, vgmKg: null }] } as object | null,
   ...more,
 });
 
@@ -378,7 +382,7 @@ describe("the board (Test Council S1-09, S1-13)", () => {
     expect(repo.comingOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), true);
     expect(repo.slippedBeforeOfServices).toHaveBeenCalledWith([SERVICE], COMPANY, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
     expect(board.slippedBefore).toEqual([{ serviceId: SERVICE, sailings: 4 }]);
-    expect(board.services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 0, sameLaneAs: "Shanghai second box" }]);
+    expect(board.services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 0, waitingCbm: 0, waitingKg: 0, sameLaneAs: "Shanghai second box" }]);
   });
 });
 
@@ -460,20 +464,101 @@ describe("Departed waits for the box's container and seal (Council Outlay 18, D1
   };
   beforeEach(() => {
     onMasterJob.containers = [];
+    // The handling agent is a party of the box (Council Outlay 19, C2): screened clear here.
+    customers._internalScreeningOf.mockResolvedValue({ parties: [{ id: ACME, companyName: "Acme s.r.o.", result: "clear", screenedAt: new Date().toISOString() }] });
   });
 
   it("is refused on an import service whose agent fills the box, saying what is missing", async () => {
-    await expect(depart({}, filled)).rejects.toThrow(/Missing: the container number and the seal/);
+    await expect(depart({ agentBox: null }, filled)).rejects.toThrow(/Missing: the container number and the seal/);
     await expect(depart({ agentBox: agentBox("") }, filled)).rejects.toThrow(/Missing: the seal of MSKU6119029/);
   });
 
   it("goes with both from the agent, or both on the Master Job", async () => {
     await expect(depart({ agentBox: agentBox("CZ1") }, filled)).resolves.toBeTruthy();
     onMasterJob.containers = [{ containerNumber: "MSKU6119029", sealNumber: "CZ1" }];
-    await expect(depart({ masterJobId: SERVICE }, filled)).resolves.toBeTruthy();
+    await expect(depart({ masterJobId: SERVICE, agentBox: null }, filled)).resolves.toBeTruthy();
   });
 
-  it("is not asked of an export service, of one with no agent, or by air", async () => {
-    for (const other of [{ direction: "export" }, { handlingAgentId: null }, { mode: "air" }]) await expect(depart({}, { ...filled, ...other })).resolves.toBeTruthy();
+  it("is not the agent's to give on a service with no agent, and is asked of no box by air", async () => {
+    // With no agent the box is our own: it leaves with its number and seal on record (the rule below when they are not).
+    await expect(depart({}, { ...filled, handlingAgentId: null })).resolves.toBeTruthy();
+    await expect(depart({ agentBox: null }, { ...filled, mode: "air" })).resolves.toBeTruthy();
+  });
+});
+
+describe("a box we send ourselves leaves with its number, seal and VGM on record, or on a manager's reason (Council Outlay 19, C3)", () => {
+  const own = { id: SERVICE, name: "Export to Shanghai", closedAt: null, direction: "export", mode: "sea_lcl", handlingAgentId: null };
+  const depart = (row: object, actor: typeof USER, options: object = {}) => {
+    const now = sailing(row);
+    repo.get.mockResolvedValue(now);
+    services.requireOpen.mockResolvedValue(own);
+    services.get.mockResolvedValue(own);
+    const seen = underLock(now);
+    return { seen, done: service.setStage(SAILING, "departed", actor, options) };
+  };
+  beforeEach(() => {
+    onMasterJob.containers = [];
+  });
+
+  it("keeps a plain user from letting it leave, saying what is missing", async () => {
+    await expect(depart({ agentBox: null }, USER).done).rejects.toMatchObject({ code: "permission_denied", message: "The box has no record of the container number and the seal and the VGM: only a manager sets it to Departed, with the reason." });
+  });
+
+  it("asks a manager why, and keeps the reason in the sailing's record", async () => {
+    await expect(depart({ agentBox: null }, MANAGER).done).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("say why it goes ahead to Departed") });
+    const { seen, done } = depart({ agentBox: null }, MANAGER, { screeningReason: "Seal comes with the carrier's release" });
+    await done;
+    expect(seen.change?.newNote).toBe("Departed · left without a record of the container number and the seal and the VGM, confirmed: Seal comes with the carrier's release");
+  });
+
+  it("asks only for the VGM once the number and the seal are there, and for nothing on an import box", async () => {
+    await expect(depart({}, MANAGER).done).rejects.toThrow(/The box has no record of the VGM: say why/);
+    const now = sailing();
+    repo.get.mockResolvedValue(now);
+    services.requireOpen.mockResolvedValue({ ...own, direction: "import" });
+    underLock(now);
+    await expect(service.setStage(SAILING, "departed", USER)).resolves.toBeTruthy();
+  });
+
+  it("is not asked when the box is only closed for cargo", async () => {
+    const now = sailing({ stage: "open", agentBox: null });
+    repo.get.mockResolvedValue(now);
+    services.requireOpen.mockResolvedValue(own);
+    underLock(now);
+    await expect(service.setStage(SAILING, "closed", USER)).resolves.toBeTruthy();
+  });
+});
+
+describe("parties nobody screened hold the box as a match does (Council Outlay 19, C1, C2)", () => {
+  const party = (more: object) => ({ sailingId: SAILING, shipmentId: "s1", jobNumber: "CZLCL1", status: "Booked [IMP]", customerId: null, customer: "", shipperId: null, shipper: "", consigneeId: null, consignee: "", ...more });
+  const clear = { id: ACME, companyName: "Acme s.r.o.", result: "clear", screenedAt: new Date().toISOString() };
+
+  it("keeps a plain user from closing it, and asks a manager why", async () => {
+    repo.partiesOf.mockResolvedValue([party({ consigneeId: ACME, consignee: "Acme" })]);
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "A party on this sailing was not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
+    await expect(service.setStage(SAILING, "closed", MANAGER)).rejects.toMatchObject({ code: "failed_precondition" });
+    const seen = underLock(sailing({ stage: "open" }));
+    await service.setStage(SAILING, "closed", MANAGER, { screeningReason: "Long-standing customer, screening ordered" });
+    expect(seen.change?.newNote).toBe("Closed for cargo · 1 party not screened, confirmed: Long-standing customer, screening ordered");
+  });
+
+  it("counts the shipment's agent and customs party, and the service's handling agent", async () => {
+    const AGENT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const HANDLER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    repo.partiesOf.mockResolvedValue([party({ customerId: ACME, customer: "Acme", agentId: AGENT, agent: "Ningbo Agent Ltd." })]);
+    services.get.mockResolvedValue({ id: SERVICE, name: "Import from Shanghai", transitDays: null, hubDays: null, mode: "sea_lcl", direction: "import", inlandWeightKg: null, handlingAgentId: HANDLER });
+    customers._internalScreeningOf.mockResolvedValue({ parties: [clear] });
+    const read = await service.screening(SAILING, COMPANY);
+    expect(read.unscreened).toBe(2);
+    expect(read.parties.map((p) => p.roles.join())).toEqual(expect.arrayContaining(["Customer", "Agent", "Handling agent"]));
+    expect(customers._internalScreeningOf).toHaveBeenCalledWith({ customerIds: expect.arrayContaining([ACME, AGENT, HANDLER]), withDeleted: true });
+  });
+
+  it("lets it go once every party is screened clear", async () => {
+    repo.partiesOf.mockResolvedValue([party({ consigneeId: ACME, consignee: "Acme" })]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [clear] });
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).resolves.toBeTruthy();
   });
 });

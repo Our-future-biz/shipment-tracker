@@ -37,6 +37,40 @@ export const SCREENING_REASON_MAX = 300;
 /** What the sailing's record keeps of a manager's go-ahead with a screening match aboard (Test Council S2-Q2). */
 export const screeningGoAheadNote = (reason: string): string => `screening match aboard, confirmed: ${reason.trim()}`;
 
+/** What may hold a sailing back from going ahead, which only a manager passes, with a reason (Test Council S2-Q2; Council Outlay 19, C1 and C3). */
+export interface GoAheadContext {
+  /** Parties aboard whose screening found a match or a possible match. */
+  screeningHits?: number;
+  /** Parties aboard never screened, or not within the year (Council Outlay 19, C1). */
+  unscreened?: number;
+  /** What the box lacks to leave, in words: a container number, a seal, the VGM (Council Outlay 19, C3); "" for nothing. */
+  boxLacking?: string;
+}
+
+/**
+ * What holds this change of stage back, each with the words said of it and the words its record keeps; none when it
+ * goes ahead freely. A match and parties nobody screened hold closing for cargo and leaving; what the box lacks holds
+ * leaving only.
+ */
+export function goAheadHolds(now: string, next: string, context: GoAheadContext): { said: string; kept: string }[] {
+  if (!goesAhead(now, next)) return [];
+  const holds: { said: string; kept: string }[] = [];
+  const hits = context.screeningHits ?? 0;
+  if (hits > 0) holds.push({ said: `${hits === 1 ? "A party on this sailing matched" : `${hits} parties on this sailing matched`} in sanctions screening`, kept: "screening match aboard" });
+  const unscreened = context.unscreened ?? 0;
+  if (unscreened > 0)
+    holds.push({
+      said: `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or not within the year`,
+      kept: `${unscreened === 1 ? "1 party" : `${unscreened} parties`} not screened`,
+    });
+  const lacking = (context.boxLacking ?? "").trim();
+  if (lacking && isLeaving(now, next)) holds.push({ said: `The box has no record of ${lacking}`, kept: `left without a record of ${lacking}` });
+  return holds;
+}
+
+/** What the sailing's record keeps of a manager's go-ahead past these holds; "" for none. */
+export const goAheadNote = (holds: readonly { kept: string }[], reason: string): string => (holds.length > 0 && reason.trim() ? `${holds.map((h) => h.kept).join(", ")}, confirmed: ${reason.trim()}` : "");
+
 /** What the record keeps when a manager went ahead while the screening could not be read. */
 export const SCREENING_UNREAD_NOTE = "the parties' sanctions screening could not be read";
 
@@ -53,14 +87,16 @@ export const SCREENING_UNREAD_NOTE = "the parties' sanctions screening could not
  *   and the sailing's Earnings, rest on it having left.
  * - Closed for cargo, or leaving, while a party aboard matched in sanctions screening
  *   (`screeningHits`, as the sailing's screening card counts them): a manager's step, with the
- *   reason (`screeningReason`) kept in the sailing's record (Test Council S2-Q2 (b)).
+ *   reason (`screeningReason`) kept in the sailing's record (Test Council S2-Q2 (b)). So it is while a party
+ *   aboard was never screened (`unscreened`), and - on leaving - while the box has no record of its container
+ *   number, seal or VGM (`boxLacking`; Council Outlay 19, C1 and C3): goAheadHolds.
  *   While the screening could not be read (`screeningUnread`) a match may be aboard: a manager's step too.
  * `unmarked`: its counted shipments still Booked or In hub.
  */
 export function stageMoveRefusal(
   now: string,
   next: SailingStage,
-  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningHits?: number; screeningReason?: string; screeningUnread?: boolean; waitingBookings?: number },
+  context: { unmarked: number; markLoaded: boolean; isManager: boolean; unmarkedSeen?: number; screeningReason?: string; screeningUnread?: boolean; waitingBookings?: number } & GoAheadContext,
 ): { denied: string } | { refused: string } | null {
   if (next === now) return null;
   const back = isSailingStage(now) && SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
@@ -73,11 +109,12 @@ export function stageMoveRefusal(
   if (leaving && context.markLoaded && context.unmarkedSeen !== undefined && context.unmarkedSeen !== context.unmarked)
     return { refused: `${shipments(context.unmarked)} not marked Loaded or Short-shipped now, not ${context.unmarkedSeen} as the dialog showed: a shipment was linked or marked meanwhile. Nothing was set: read the list again.` };
   const ahead = goesAhead(now, next);
-  if (ahead && (context.screeningHits ?? 0) > 0) {
-    const party = context.screeningHits === 1 ? "A party on this sailing matched" : `${context.screeningHits} parties on this sailing matched`;
-    if (!context.isManager) return { denied: `${party} in sanctions screening: only a manager sets it to ${stageWords(next)}, with the reason.` };
+  const holds = goAheadHolds(now, next, context);
+  if (holds.length > 0) {
+    const said = holds.map((h) => h.said).join("; ");
+    if (!context.isManager) return { denied: `${said}: only a manager sets it to ${stageWords(next)}, with the reason.` };
     const reason = (context.screeningReason ?? "").trim();
-    if (!reason) return { refused: `${party} in sanctions screening: say why it goes ahead to ${stageWords(next)}.` };
+    if (!reason) return { refused: `${said}: say why it goes ahead to ${stageWords(next)}.` };
     if (reason.length > SCREENING_REASON_MAX) return { refused: `Keep the reason to ${SCREENING_REASON_MAX} characters.` };
   } else if (ahead && context.screeningUnread && !context.isManager) {
     return { denied: `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager sets the sailing to ${stageWords(next)}.` };

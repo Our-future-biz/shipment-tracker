@@ -116,16 +116,16 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
               <tr>
                 <th className={TH}>Vessel</th>
                 <th className={TH}>Voyage</th>
-                <th className={TH}>Port of Loading</th>
-                <th className={TH}>Port of Discharge</th>
-                <th className={TH}>HUB</th>
-                <th className={TH}>Container Type</th>
+                <th className={`${TH} hidden md:table-cell`}>Port of Loading</th>
+                <th className={`${TH} hidden md:table-cell`}>Port of Discharge</th>
+                <th className={`${TH} hidden md:table-cell`}>HUB</th>
+                <th className={`${TH} hidden md:table-cell`}>Container Type</th>
                 <th className={TH}>Box utilization</th>
                 <th className={`${TH} !text-right`}>Shipments</th>
                 <th className={TH}>Cut-off</th>
                 <th className={TH}>Departure</th>
                 {isManager && <th className={`${TH} !text-right`}>Profit</th>}
-                <th className={TH}>Created</th>
+                <th className={`${TH} hidden md:table-cell`}>Created</th>
               </tr>
             </thead>
             <tbody>
@@ -161,10 +161,11 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     )}
                   </td>
                   <td className={TD}>{s.voyage || "—"}</td>
-                  <td className={TD}>{s.pol}</td>
-                  <td className={TD}>{s.pod}</td>
-                  <td className={TD}>{s.hub}</td>
-                  <td className={TD}>{containersWords(s)}</td>
+                  {/* On a phone the ports, the box type and who made it are left to the sailing's own page (Council Outlay 19, T3). */}
+                  <td className={`${TD} hidden md:table-cell`}>{s.pol}</td>
+                  <td className={`${TD} hidden md:table-cell`}>{s.pod}</td>
+                  <td className={`${TD} hidden md:table-cell`}>{s.hub}</td>
+                  <td className={`${TD} hidden md:table-cell`}>{containersWords(s)}</td>
                   <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
                   <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
@@ -178,7 +179,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                     {arrivalWords(s, formatDate) && <span className="block min-w-[150px] whitespace-normal text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                   </td>
                   {isManager && <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>{profitsLoading ? "…" : <ProfitCell profit={profits.get(s.id)} />}</td>}
-                  <td className={`${TD} whitespace-nowrap !text-slate-500`}>
+                  <td className={`${TD} hidden md:table-cell whitespace-nowrap !text-slate-500`}>
                     {formatDate(businessDayOf(s.createdAt))}
                     {/* Who, under the day: beside it the column ran off the table. */}
                     {s.createdByName && <span className="block max-w-[140px] truncate text-[11px]" title={s.createdByName}>{s.createdByName}</span>}

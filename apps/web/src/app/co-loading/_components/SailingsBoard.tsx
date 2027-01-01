@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useBoardProfits, useCoLoadingBoard } from "@/hooks/useCoLoadingServices";
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
+import { apiErrorMessage } from "@/lib/api";
 import { byCutoff, freeWords, sailingAttention, sailingsAhead, serviceAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle, slippedBeforeWords } from "../_lib/sailings";
 import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
+import { ReadAt } from "./ReadAt";
 import { RefreshFailed } from "./ReadFailed";
 import { SailingStagePill } from "./SailingStageControl";
 import { BoxFillChip } from "./BoxFillChip";
@@ -21,7 +23,7 @@ import { BoxFillChip } from "./BoxFillChip";
 // the services that have shipments waiting or no sailing ahead. For everyone, without money; managers
 // and admins also see each sailing's profit (D8).
 export function SailingsBoard({ isManager }: { isManager: boolean }) {
-  const { board, isLoading, refreshFailed, refetch } = useCoLoadingBoard();
+  const { board, isLoading, error, refreshFailed, refetch, readAt } = useCoLoadingBoard();
   const { profits, isLoading: profitsLoading } = useBoardProfits(isManager);
   const router = useRouter();
   const today = businessToday();
@@ -30,7 +32,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
   if (!board)
     return (
       <p className={`${HINT} m-0 flex flex-wrap items-center gap-2`} role="alert">
-        Could not load the sailings.
+        Could not load the sailings{error ? ` - ${apiErrorMessage(error)}` : ""}.
         <button type="button" className={BTN} onClick={() => void refetch()}>
           Try again
         </button>
@@ -49,6 +51,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
   return (
     <div className="flex flex-col gap-4">
       {refreshFailed && <RefreshFailed boxed what="list of sailings to come" onRetry={refetch} />}
+      <ReadAt at={readAt} />
       {services.length > 0 && (
         <section className={`${CARD} px-4 py-3`} aria-label="Services that need a look">
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -67,7 +70,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         </section>
       )}
 
-      <section className={`${CARD} px-4 py-3`} aria-label="Sailings still to come">
+      <section className={`${CARD} px-4 py-3`} aria-label="Sailings to come">
         {sailings.length === 0 ? (
           <p className={`${EMPTY_STATE} m-0 !py-4`}>No sailing is still to come. Create the next one on its service&apos;s page.</p>
         ) : (
@@ -80,7 +83,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                   <th className={TH}>Cut-off</th>
                   <th className={TH}>Departure</th>
                   <th className={TH}>Box utilization</th>
-                  <th className={TH}>Room left</th>
+                  <th className={`${TH} hidden md:table-cell`}>Room left</th>
                   <th className={`${TH} !text-right`}>Shipments</th>
                   <th className={TH}>Needs a look</th>
                   {isManager && <th className={`${TH} !text-right`}>Profit</th>}
@@ -113,7 +116,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                         {arrivalWords(s, formatDate) && <span className="block text-[11px] text-slate-500">{arrivalWords(s, formatDate)}</span>}
                       </td>
                       <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
-                      <td className={`${TD} whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>
+                      <td className={`${TD} hidden md:table-cell whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>
                       <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                       <td className={TD}>
                         <AttentionChips flags={flags} quiet="In order" />
@@ -143,8 +146,8 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         )}
       </section>
       {/* The boxes on the water (Owl Council 2, L6): left and not yet devanned - where most of an import box's work is. An export box leaves it at Arrived (Test Council S1-Q3). */}
-      <section className={`${CARD} px-4 py-3`} aria-label="Sailings departed and not yet devanned">
-        <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Departed, not devanned ({board.onTheWater.length})</h3>
+      <section className={`${CARD} px-4 py-3`} aria-label="Sailings on the water, not yet devanned">
+        <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">On the water, not devanned ({board.onTheWater.length})</h3>
         {board.onTheWater.length === 0 ? (
           <p className={`${EMPTY_STATE} m-0 !py-3`}>No box is on the water.</p>
         ) : (

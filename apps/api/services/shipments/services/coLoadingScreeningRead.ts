@@ -22,8 +22,9 @@ export interface PartiesScreening {
  * (Test Council S2-Q2). The names typed by hand go with the ids, in the same call: what is known of
  * them is known all at once, or not at all (S2-15).
  */
-export async function lastScreeningsOf(parties: readonly ShipmentParties[], companyId: string): Promise<PartiesScreening | null> {
-  return screeningsOf(partyIdsOf(parties), typedNameKeysOf(parties), companyId);
+export async function lastScreeningsOf(parties: readonly ShipmentParties[], companyId: string, also: readonly string[] = []): Promise<PartiesScreening | null> {
+  // `also`: companies aboard on no one shipment - a service's handling agent (Council Outlay 19, C2).
+  return screeningsOf([...new Set([...partyIdsOf(parties), ...also.map((id) => id.toLowerCase())])], typedNameKeysOf(parties), companyId);
 }
 
 /**

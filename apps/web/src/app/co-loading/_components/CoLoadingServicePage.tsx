@@ -113,7 +113,7 @@ export function CoLoadingServicePage() {
   };
 
   return (
-    <div className="bg-slate-50 min-h-full px-8 py-6">
+    <div className="bg-slate-50 min-h-full px-4 py-6 md:px-8">
       <div className="max-w-[1400px] mx-auto flex flex-col gap-2 min-w-0">
         <Link href="/co-loading" className={`${LINK} text-[13px] w-fit`}>
           ← Co-Loading

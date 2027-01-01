@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bookableSailings, missingDaysWords, scheduleFileName, scheduleOf, scheduleText, scheduleView } from "./schedule";
+import { bookableSailings, missingDaysWords, SCHEDULE_NOTE, SCHEDULE_NOTE_IMPORT, scheduleFileName, scheduleNote, scheduleOf, scheduleText, scheduleView } from "./schedule";
 import { buildSchedulePdf } from "./schedulePdf";
 import { arrivalWords, transitWords } from "./sailings";
 
@@ -44,6 +44,7 @@ describe("the schedule", () => {
       route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)",
       rowRoutes: false,
       madeOn: "26.11.2026",
+      note: SCHEDULE_NOTE,
       rows: [{ sailing: "WEEK 50", route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", cutoff: "01.12.2026", departure: "10.12.2026", eta: "21.12.2026", atHub: "24.12.2026" }],
     });
     expect(scheduleText(s).split("\n")).toEqual([
@@ -140,5 +141,14 @@ describe("the schedule", () => {
     expect(transitWords({ transitDays: 18, hubDays: 1 })).toBe("18 days at sea · 1 day to the hub");
     expect(transitWords({ transitDays: 1, hubDays: null })).toBe("1 day at sea");
     expect(transitWords({ transitDays: null, hubDays: null })).toBe("");
+  });
+});
+
+describe("the schedule's footnote (Council Outlay 19, S5)", () => {
+  it("says our warehouse on export and the agent's at origin on import", () => {
+    expect(scheduleNote("export")).toBe(SCHEDULE_NOTE);
+    expect(scheduleNote(" Import ")).toBe(SCHEDULE_NOTE_IMPORT);
+    expect(scheduleNote(undefined)).toBe(SCHEDULE_NOTE);
+    expect(scheduleText(scheduleOf("X", [], "2026-11-26", (d) => d, "import")).split("\n").at(-1)).toBe("Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our agent's warehouse at origin.");
   });
 });

@@ -70,6 +70,9 @@ describe("what needs a look on a service", () => {
   it("names waiting shipments, and a weekly service with no sailing ahead", () => {
     expect(serviceAttention({ frequency: "weekly", waiting: 0 }, 2)).toEqual([]);
     expect(texts(serviceAttention({ frequency: "weekly", waiting: 3 }, 1))).toEqual(["3 waiting for a sailing"]);
+    // How much waits, from the typed totals (Council Outlay 19, K7).
+    expect(texts(serviceAttention({ frequency: "weekly", waiting: 3, waitingCbm: 12.44, waitingKg: 3400 }, 1))).toEqual(["3 waiting for a sailing · 12.4 cbm, 3,400 kg"]);
+    expect(texts(serviceAttention({ frequency: "weekly", waiting: 3, waitingCbm: 0, waitingKg: 800 }, 1))).toEqual(["3 waiting for a sailing · 800 kg"]);
     expect(texts(serviceAttention({ frequency: "weekly", waiting: 0 }, 0))).toEqual(["No sailing ahead"]);
     expect(serviceAttention({ frequency: "bi_weekly", waiting: 2 }, 0).map((f) => [f.text, f.tone])).toEqual([["No sailing ahead", "amber"], ["2 waiting for a sailing", "amber"]]);
   });

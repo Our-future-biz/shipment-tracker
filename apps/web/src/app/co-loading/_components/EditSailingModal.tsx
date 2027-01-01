@@ -14,6 +14,7 @@ import { businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
 import { departureNotYet, droppedCostsWords, halfDayProblem, type HalfDays, masterJobKeepsSailing, mayMoveDeparture, putBackLocked, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { CutoffDayHint } from "./CutoffDayHint";
 import { SailingDayInput } from "./SailingDayInput";
 
 // The container types grouped by size, as Create new sailing offers them.
@@ -274,7 +275,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
           {field(
             "Cut-off",
             <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
-            cutoffProblem ?? "The day cargo must be in by. Leave it empty for none.",
+            cutoffProblem ?? <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="The day cargo must be in by. Leave it empty for none." />,
             cutoffProblem ? "red" : "hint",
           )}
           {field(

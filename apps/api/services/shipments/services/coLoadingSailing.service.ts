@@ -23,7 +23,7 @@ import type { BoxBooked, BoxBookingLine, BoxCostBooking, BoxCostKind } from "../
 import { boxFillOf, boxUtilization, dangerousAboard, declaredRows } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { aboard, goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, screeningGoAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { aboard, goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, goAheadHolds, goAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow, serviceTrend, trendSailings, withFloor } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -37,8 +37,8 @@ import { shipmentCommentRepository } from "../repositories/shipmentComment.repos
 import { coLoadingSailingRepository as repo, SailingChangedMeanwhile, type LinkedCargo, type MoveJudge, type RemovalJudge, type SaidOfMark, type SailingShown, type WithinBox } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingServiceService } from "./coLoadingService.service";
-import { departWithoutBoxRefusal } from "../lib/coLoadingAgentBox";
-import { lackingOf, masterJobSeals, needsSeals } from "./coLoadingBoxSeals";
+import { hasContainers, departWithoutBoxRefusal } from "../lib/coLoadingAgentBox";
+import { lackingOf, masterJobSeals, needsVgm, ownBoxLacking, vgmOnRecord } from "./coLoadingBoxSeals";
 import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
 import { serviceFillers, type NamedCompany, type ServiceFillers } from "../lib/coLoadingFillers";
 import { screeningNameKey } from "../../../lib/screening";
@@ -646,10 +646,12 @@ class CoLoadingSailingService {
   async screening(id: string, companyId: string): Promise<SailingScreening> {
     const sailing = await this.get(id, companyId);
     const parties = await repo.partiesOf([sailing.id], companyId);
-    const known = await this.lastScreenings(parties, companyId);
+    // The service's handling agent is a party of every box of it (Council Outlay 19, C2).
+    const agentId = (await this.serviceOrNone(sailing.serviceId, companyId))?.handlingAgentId ?? null;
+    const known = await this.lastScreenings(parties, companyId, agentId ? [agentId] : []);
     // A typed name that reads as a Customer Database company that matched is a match too (Review money M2); a
     // clear after a hit counts only on the shipments it was recorded with (Review 2, R2-M1).
-    return sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName);
+    return sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null);
   }
 
   /**
@@ -662,12 +664,16 @@ class CoLoadingSailingService {
   private async screeningMarksOf(sailings: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, { unscreened: number; hits: number; read?: false }>> {
     if (sailings.length === 0) return new Map();
     const parties = await repo.partiesOf(sailings.map((s) => s.id), companyId);
-    const known = await this.lastScreenings(parties, companyId);
+    // Each service's handling agent, a party of its boxes (Council Outlay 19, C2): one read a service.
+    const agentOf = new Map<string, string | null>();
+    for (const serviceId of new Set(sailings.map((s) => s.serviceId))) agentOf.set(serviceId, (await this.serviceOrNone(serviceId, companyId))?.handlingAgentId ?? null);
+    const known = await this.lastScreenings(parties, companyId, [...agentOf.values()].filter((id): id is string => !!id));
     const last = known?.byId ?? null;
     const day = today();
     return new Map(
       sailings.map((s) => {
-        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS, known?.matchedByName);
+        const agentId = agentOf.get(s.serviceId) ?? null;
+        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null);
         return [s.id, own.read ? { unscreened: own.unscreened, hits: own.hits } : { unscreened: 0, hits: own.hits, read: false as const }];
       }),
     );
@@ -678,9 +684,9 @@ class CoLoadingSailingService {
    * companies that matched whose name a party typed by hand on them reads as (Review money M2); null
    * when the Customer Database could not be read.
    */
-  private async lastScreenings(parties: readonly ShipmentParties[], companyId: string): Promise<PartiesScreening | null> {
+  private async lastScreenings(parties: readonly ShipmentParties[], companyId: string, also: readonly string[] = []): Promise<PartiesScreening | null> {
     // One read for the sailings and for the shipments Link shipments offers alike (Test Council S2-Q2).
-    return lastScreeningsOf(parties, companyId);
+    return lastScreeningsOf(parties, companyId, also);
   }
 
   /**
@@ -938,14 +944,16 @@ class CoLoadingSailingService {
     const service = await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const isManager = canManageServices(actor.role ?? "");
-    // The seals its Master Job holds, asked for only where a box needs them to depart (Council Outlay 18, D12).
-    const seals = stageHasLeft(stage) && needsSeals(service) ? await masterJobSeals((await repo.get(sailing.id, actor.companyID))?.masterJobId ?? null, actor.companyID) : [];
-    // Read before the lock (it asks the Customer Database), for any stage a match would hold back; judged under it.
-    // A match known counts whatever `read` says: when the Customer Database could not be read, `hits` holds the
-    // matches recorded for names typed by hand (Review R1-m4).
+    // The seals its Master Job holds, asked for where a box of containers leaves (Council Outlay 18, D12; Outlay 19, C3),
+    // and whether its VGM is on record where it is an export box.
+    const masterJobId = stageHasLeft(stage) && hasContainers(service.mode) ? ((await repo.get(sailing.id, actor.companyID))?.masterJobId ?? null) : null;
+    const seals = stageHasLeft(stage) && hasContainers(service.mode) ? await masterJobSeals(masterJobId, actor.companyID) : [];
+    const vgmKnown = stageHasLeft(stage) && needsVgm(service) ? await vgmOnRecord(masterJobId, actor.companyID, sailing.containerCount) : true;
     const screened = stage === "closed" || stageHasLeft(stage) ? await this.screening(sailing.id, actor.companyID) : null;
     const screeningHits = screened?.hits ?? 0;
     const screeningUnread = screened?.read === false;
+    // Parties nobody screened hold it as a match does (Council Outlay 19, C1); none are counted while the screening could not be read.
+    const unscreened = screened?.read ? screened.unscreened : 0;
     const reason = (opts.screeningReason ?? "").trim();
     const row = await repo.setStageRecorded(
       sailing.id,
@@ -953,7 +961,10 @@ class CoLoadingSailingService {
       stage,
       by,
       (now, unmarked, nowRow, waitingBookings) => {
-        const judged = stageChange(now, stage, screeningHits > 0 && reason ? screeningGoAheadNote(reason) : screeningUnread && goesAhead(now, stage) ? SCREENING_UNREAD_NOTE : "");
+        // What a box we send ourselves has no record of as it leaves: a manager's step, with the reason (Council Outlay 19, C3).
+        const boxLacking = nowRow && isLeaving(now, stage) ? ownBoxLacking(nowRow, service, seals, vgmKnown) : "";
+        const holds = { screeningHits, unscreened, boxLacking };
+        const judged = stageChange(now, stage, goAheadNote(goAheadHolds(now, stage, holds), reason) || (screeningUnread && goesAhead(now, stage) ? SCREENING_UNREAD_NOTE : ""));
         if ("error" in judged) throw APIError.invalidArgument(judged.error);
         // The stage is already this one - a colleague's change won, or the call was sent again: nothing is recorded,
         // so the day it left and the clearing of the ATD, which follow the change, are refused rather than done anyway
@@ -961,9 +972,14 @@ class CoLoadingSailingService {
         if (!judged.change && opts.departureDate) throw APIError.failedPrecondition(`This sailing is set to ${isSailingStage(now) ? SAILING_STAGE_LABEL[now] : now} already: no actual departure was written. Read the sailing again.`);
         if (!judged.change && opts.clearAtd) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
         if (!judged.change || !isSailingStage(stage)) return judged.change;
-        const refusal = stageMoveRefusal(now, stage, { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, screeningHits, screeningReason: reason, screeningUnread, waitingBookings });
-        if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
-        if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        const refuse = (refusal: ReturnType<typeof stageMoveRefusal>) => {
+          if (refusal && "denied" in refusal) throw APIError.permissionDenied(refusal.denied);
+          if (refusal) throw APIError.failedPrecondition(refusal.refused);
+        };
+        // What no reason gets past comes first; what a manager's reason gets past is asked last (below), so nobody
+        // writes a reason for a step that is then refused all the same (Council Outlay 19, C1, C3).
+        const judgedOn = { unmarked, markLoaded, isManager, unmarkedSeen: opts.unmarkedSeen, waitingBookings };
+        refuse(stageMoveRefusal(now, stage, judgedOn));
         // A set-back of a sailing that has left asks whether its ATD is cleared (S1-08): a call that says nothing
         // either way was judged on the sailing before it left, so it is refused for the page to read it again and ask.
         if (stageHasLeft(now) && !stageHasLeft(stage) && opts.clearAtd === undefined)
@@ -974,6 +990,7 @@ class CoLoadingSailingService {
         if (opts.departureDate && !leaving) throw APIError.invalidArgument("The actual departure is written when the sailing leaves: set it to Departed, Arrived or Devanned from Open or Closed for cargo.");
         if (leaving && !opts.departureDate && nowRow && !nowRow.departureDate) throw APIError.invalidArgument("This sailing has no departure date: give the day it left.");
         if (opts.clearAtd && !(stageHasLeft(now) && !stageHasLeft(stage))) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
+        refuse(stageMoveRefusal(now, stage, { ...judgedOn, ...holds, screeningReason: reason, screeningUnread }));
         return judged.change;
       },
       { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate },
@@ -1117,7 +1134,17 @@ class CoLoadingSailingService {
         // Of its Service Name, and of the kind its box is for: a full load or an air job waits for no LCL box.
         const mine = own ? waiting.filter((w) => w.serviceName === own && !oddInBox(s.mode, w, s.direction)) : [];
         // Two open services of one lane count the same shipments twice (Test Council S1-13): the other one is named (coLoadingServiceService list).
-        return { id: s.id, name: s.name, frequency: s.frequency, waiting: mine.reduce((n, w) => n + w.shipments, 0), ...(s.sameLaneAs ? { sameLaneAs: s.sameLaneAs } : {}) };
+        const sum = (of: (w: (typeof mine)[number]) => number) => mine.reduce((n, w) => n + Number(of(w) || 0), 0);
+        return {
+          id: s.id,
+          name: s.name,
+          frequency: s.frequency,
+          waiting: sum((w) => w.shipments),
+          // How much waits, as the box would count it (Council Outlay 19, K7).
+          waitingCbm: Math.round(sum((w) => w.volumeCbm) * 100) / 100,
+          waitingKg: Math.round(sum((w) => w.weightKg)),
+          ...(s.sameLaneAs ? { sameLaneAs: s.sameLaneAs } : {}),
+        };
       }),
       slippedBefore,
     };

@@ -36,7 +36,8 @@ const stageChanges = (s: { id: string; companyId: string }) => db.select().from(
 
 describe("two Departed at the same moment (fix step 1, S1-02, S1-08)", () => {
   it("lets one leave with its day; the other is refused under the lock, and writes no day", async () => {
-    const s = await newSailing();
+    // Its box has its number and its seal: without them only a manager lets it leave (Council Outlay 19, C3), which is not what is raced here.
+    const s = await newSailing({ agentBox: { masterBolNumber: "", bookingNumber: "", stuffingDate: null, containers: [{ containerNumber: "MSKU6119029", sealNumber: "CZ1", tareKg: null, vgmKg: null }] } });
     const [jana, eva] = [{ userID: randomUUID(), companyID: s.companyId, role: "user" }, { userID: randomUUID(), companyID: s.companyId, role: "user" }];
     const results = await Promise.allSettled([
       coLoadingSailingService.setStage(s.id, "departed", jana, { markLoaded: true, departureDate: "2026-11-24" }),

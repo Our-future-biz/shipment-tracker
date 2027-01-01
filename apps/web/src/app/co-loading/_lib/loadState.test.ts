@@ -36,6 +36,7 @@ import {
   removalNeedsReason,
   replaceWords,
   stagePick,
+  goAheadHolds,
   unmarkedCount,
 } from "./loadState";
 
@@ -454,5 +455,23 @@ describe("marking shipments Short-shipped (Test Council S1-01, Review R1-M1)", (
     expect(markTargets(["a"], linked)).toEqual({ ids: ["a"], leftOut: null });
     expect(markTargets(["a", "b"], linked)).toEqual({ ids: ["a"], leftOut: "CZ2 is cancelled and was not marked." });
     expect(markTargets(["b", "c"], linked)).toEqual({ ids: [], leftOut: "CZ2, CZ3 are cancelled and were not marked." });
+  });
+});
+
+describe("what holds a stage until a manager says why (Council Outlay 19, C1, C3)", () => {
+  const user = { unmarked: 0, isManager: false };
+  it("holds closing and leaving for parties nobody screened", () => {
+    expect(stagePick({ stage: "open" }, "closed", { ...user, unscreened: 2 })).toEqual({ kind: "denied", why: "2 parties on this sailing were not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
+    expect(stagePick({ stage: "open" }, "closed", { ...user, isManager: true, unscreened: 1 })).toEqual({ kind: "reason" });
+    expect(stagePick({ stage: "closed" }, "open", { ...user, unscreened: 2 })).toEqual({ kind: "set" });
+  });
+  it("names what the box has no record of only as it leaves, after the matches and the unscreened", () => {
+    expect(goAheadHolds({ stage: "closed" }, "departed", { screeningHits: 1, unscreened: 1, boxLacking: "the seal" })).toEqual([
+      "A party on this sailing matched in sanctions screening",
+      "A party on this sailing was not screened, or not within the year",
+      "The box has no record of the seal",
+    ]);
+    expect(goAheadHolds({ stage: "open" }, "closed", { boxLacking: "the seal" })).toEqual([]);
+    expect(goAheadHolds({ stage: "departed" }, "arrived", { unscreened: 4, boxLacking: "the seal" })).toEqual([]);
   });
 });

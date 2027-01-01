@@ -133,6 +133,22 @@ describe("our answer", () => {
     await expect(service.accept(ID, AT, "add", boss)).rejects.toThrow(/can't be added up/);
   });
 
+  it("puts it under the cost its charge code names, as its invoice will be sorted, unless the manager picks another (Council Outlay 19, F1)", async () => {
+    m.charge.get.mockResolvedValue(row({ ...box, code: "ocean_freight" }));
+    await service.accept(ID, AT, "add", boss);
+    await service.accept(ID, AT, "add", boss, "destination");
+    expect(m.boxCosts.save.mock.calls.map((c) => c[3][0].kind)).toEqual(["ocean", "destination"]);
+    await expect(service.accept(ID, AT, "add", boss, "somewhere")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
+  it("puts an extra - storage - into no box cost unless the manager picks one", async () => {
+    m.charge.get.mockResolvedValue(row({ ...box, code: "cfs_storage" }));
+    await expect(service.accept(ID, AT, "add", boss)).rejects.toThrow(/enter it on the Master Job/);
+    expect(m.boxCosts.save).not.toHaveBeenCalled();
+    await service.accept(ID, AT, "add", boss, "origin");
+    expect(m.boxCosts.save.mock.calls[0]![3][0].kind).toBe("origin");
+  });
+
   it("refuses with a reason the agent is told", async () => {
     await expect(service.refuse(ID, AT, " ", boss)).rejects.toMatchObject({ code: "invalid_argument" });
     await service.refuse(ID, AT, "Not agreed", boss);

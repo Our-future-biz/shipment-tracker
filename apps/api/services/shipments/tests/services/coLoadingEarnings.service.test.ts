@@ -80,7 +80,7 @@ const names = vi.hoisted(() => ({ userNameOf: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
-vi.mock("../../services/coLoadingBoxSeals", () => ({ needsSeals: () => false, masterJobSeals: vi.fn(async () => []), lackingOf: () => "" }));
+vi.mock("../../services/coLoadingBoxSeals", () => ({ needsSeals: () => false, masterJobSeals: vi.fn(async () => []), lackingOf: () => "", needsVgm: () => false, vgmOnRecord: async () => true, ownBoxLacking: () => "", ownBoxLackingOf: async () => "" }));
 vi.mock("~encore/clients", () => ({ fx, invoicing, customers }));
 vi.mock("../../lib/userName", () => names);
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
@@ -1362,12 +1362,12 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
 
   it("counts a service's waiting shipments: its Service Name, of the kind its box is for", async () => {
     repo.waitingByKind.mockResolvedValue([
-      { serviceName: "isha", freightMode: "Sea Freight", loadType: "Consolidation", shipments: 3 },
-      { serviceName: "isha", freightMode: "Sea Freight", loadType: "Full Load", shipments: 2 },
+      { serviceName: "isha", freightMode: "Sea Freight", loadType: "Consolidation", shipments: 3, volumeCbm: 12.404, weightKg: 3400.4 },
+      { serviceName: "isha", freightMode: "Sea Freight", loadType: "Full Load", shipments: 2, volumeCbm: 50, weightKg: 9000 },
       { serviceName: "isha", freightMode: "Air Freight", loadType: "", shipments: 1 },
       { serviceName: "domestic", freightMode: "Sea Freight", loadType: "Consolidation", shipments: 9 },
     ]);
-    expect((await service.board(COMPANY)).services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 3 }]);
+    expect((await service.board(COMPANY)).services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 3, waitingCbm: 12.4, waitingKg: 3400 }]);
   });
 
   it("marks how many customers are still to tell, and lists the boxes on the water with what is left on them (Owl Council 2, S2, L6)", async () => {

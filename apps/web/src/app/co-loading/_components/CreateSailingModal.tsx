@@ -14,6 +14,7 @@ import { HINT, LABEL_TEXT, MODAL_TITLE } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
 import { isEdited, startFrom, type Edited } from "../_lib/meanwhile";
 import { halfDayProblem, type HalfDays, sailingFormError, sailingWeek, sameSailingWords, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
+import { CutoffDayHint } from "./CutoffDayHint";
 import { SailingDayInput } from "./SailingDayInput";
 
 /** The form: as the sailing is sent, but an emptied Containers field stays empty - never taken as 1 (COL-2480). */
@@ -257,7 +258,7 @@ export function CreateSailingModal({
           {field(
             "Cut-off (optional)",
             <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day || null)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
-            cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : "The day cargo must be in by.",
+            cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="The day cargo must be in by." />,
           )}
           {field(
             "Departure date (optional)",

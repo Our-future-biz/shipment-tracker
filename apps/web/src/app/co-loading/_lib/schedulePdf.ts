@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
 import { oneLine, twoLines } from "@/lib/loadListPdf";
-import { SCHEDULE_NOTE, type Schedule } from "./schedule";
+import type { Schedule } from "./schedule";
 
 // The schedule to send as a PDF (Owl Council 2, S11): A4 upright, the service and route on top, one
 // row per sailing - each with its own route under it when the sailings take different ones. Made in
@@ -78,7 +78,7 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
     doc.line(MARGIN, y, MARGIN + WIDTH, y);
   }
   font("normal", 8, MUTED);
-  doc.text(doc.splitTextToSize(clean(SCHEDULE_NOTE), WIDTH) as string[], MARGIN, y + 7);
+  doc.text(doc.splitTextToSize(clean(s.note), WIDTH) as string[], MARGIN, y + 7);
   return doc;
 }
 

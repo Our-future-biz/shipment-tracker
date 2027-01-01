@@ -48,10 +48,10 @@ export const coLoadingAgentChargesWaiting = api(
   async ({ id }: { id: string }): Promise<{ charges: AgentCostToDecide[]; notOnJob: { shipmentId: string; jobNumber: string; failed: boolean }[] }> => service.waitingOn(id, getAuthData()!),
 );
 
-/** `how`, for a charge of a container only: "add" to the box cost there, or "replace" it. */
+/** `how`, for a charge of a container only: "add" to the box cost there, or "replace" it. `kind`, for such a one too: the box cost it goes into (origin, ocean, destination) when it is not the one its charge code names (Council Outlay 19, F1). */
 export const coLoadingAgentChargeAccept = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/agent-charges/:id/accept" },
-  async ({ id, expected, how }: { id: string; expected: string & MaxLen<40>; how?: string & MaxLen<10> }): Promise<void> => service.accept(id, expected, how ?? "", getAuthData()!),
+  async ({ id, expected, how, kind }: { id: string; expected: string & MaxLen<40>; how?: string & MaxLen<10>; kind?: string & MaxLen<20> }): Promise<void> => service.accept(id, expected, how ?? "", getAuthData()!, kind),
 );
 
 export const coLoadingAgentChargeRefuse = api(

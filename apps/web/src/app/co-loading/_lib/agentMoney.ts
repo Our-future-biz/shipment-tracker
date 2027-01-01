@@ -57,6 +57,34 @@ export const CHARGE_STATUS = { waiting: { tone: "amber", text: "Waiting for our 
 export const chargePlace = (c: Pick<interfaces.AgentCostCharge, "jobNumber" | "containerNo" | "sailing">): string => (c.containerNo > 0 ? `Container ${c.containerNo} of ${c.sailing.name || "the sailing"}` : c.jobNumber || "(no number yet)");
 
 const KIND: Record<"origin" | "ocean" | "destination", string> = { origin: "origin", ocean: "ocean", destination: "destination" };
+
+export type BoxCostKind = "origin" | "ocean" | "destination";
+/** The box's three costs by the names of its Earnings tab. */
+export const BOX_COST_LABEL: Record<BoxCostKind, string> = { origin: "Origin Costs", ocean: "Ocean Freight", destination: "Destination Costs" };
+export const BOX_COST_KINDS: readonly BoxCostKind[] = ["origin", "ocean", "destination"];
+
+/**
+ * The box cost a container's charge is accepted into (Council Outlay 19, F1): the one the manager picked, else the one
+ * its charge code names; null for an extra nobody picked a cost for, and for a shipment's charge.
+ */
+export function goesToKind(c: Pick<ToDecide, "goesTo" | "boxCost" | "shipmentId">, picked: BoxCostKind | null): BoxCostKind | null {
+  if (c.shipmentId) return null;
+  if (picked) return picked;
+  if (c.goesTo === "extra") return null;
+  return c.goesTo ?? c.boxCost?.kind ?? null;
+}
+
+/** The charge as it stands against one of the box's costs: what `boxCostWords` and `canAdd` read. An older API gives only the one cost. */
+export function againstCost<C extends Pick<ToDecide, "boxCost" | "boxCosts">>(c: C, kind: BoxCostKind | null): C {
+  const cost = kind ? (c.boxCosts?.find((b) => b.kind === kind) ?? (c.boxCost?.kind === kind ? c.boxCost : null)) : null;
+  return { ...c, boxCost: cost };
+}
+
+/** Where its charge code puts a container's charge, said before it is accepted. */
+export function goesToWords(c: Pick<ToDecide, "goesTo">): string {
+  if (c.goesTo === "extra") return "By its charge code this is an extra - storage, demurrage, an inspection or customs work - which a box's costs never include: refuse it and enter it on the Master Job, or pick the box cost it goes into all the same.";
+  return c.goesTo ? `By its charge code it goes to ${BOX_COST_LABEL[c.goesTo]}, where its invoice will be matched. Pick another cost only if the code is wrong.` : "";
+}
 /** The box cost an accepted charge of a container meets; null where there is none yet, or it is for a shipment. */
 export function boxCostWords(c: Pick<ToDecide, "boxCost">): string | null {
   const b = c.boxCost;
@@ -67,7 +95,7 @@ export const canAdd = (c: Pick<ToDecide, "boxCost" | "currency">): boolean => c.
 
 /** What accepting a charge does. */
 export const acceptCostWords = (c: ToDecide): string =>
-  c.shipmentId ? `It becomes an estimated cost on Costs Breakdown of ${c.jobNumber || "the shipment"}, with the agent as the supplier. The real cost is entered from the agent's invoice.` : `It goes into the ${c.boxCost ? KIND[c.boxCost.kind] : ""} box cost of ${chargePlace(c).replace(/^C/, "c")}.`.replace("  ", " ");
+  c.shipmentId ? `It becomes an estimated cost on Costs Breakdown of ${c.jobNumber || "the shipment"}, with the agent as the supplier. The real cost is entered from the agent's invoice.` : c.boxCost ? `It goes into the ${KIND[c.boxCost.kind]} box cost of ${chargePlace(c).replace(/^C/, "c")}.` : "It goes into no box cost until one is picked.";
 
 /** What a booking's amounts come to, one line for each currency. */
 export const totalLines = (m: interfaces.RequestMoney): string[] =>

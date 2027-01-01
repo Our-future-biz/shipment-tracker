@@ -12,7 +12,7 @@ import { businessDayOf, businessToday } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF } from "@/styles/ui";
-import { acceptCostWords, boxCostWords, canAdd, chargePlace } from "../_lib/agentMoney";
+import { acceptCostWords, againstCost, BOX_COST_KINDS, BOX_COST_LABEL, boxCostWords, canAdd, chargePlace, goesToKind, goesToWords, type BoxCostKind } from "../_lib/agentMoney";
 import { waitsWords } from "../_lib/agentQueue";
 import { counted } from "../_lib/requestList";
 import { canManageServices } from "../_lib/services";
@@ -34,10 +34,13 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
   const [refusing, setRefusing] = useState<ToRefuse[] | null>(null);
   const [several, setSeveral] = useState<(ToAnswer & { expected: string })[] | null>(null);
   const [how, setHow] = useState<How | null>(null);
+  // The box cost picked in place of the one the charge code names (Council Outlay 19, F1).
+  const [picked, setPicked] = useState<BoxCostKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     setProblem(null);
     setHow(null);
+    setPicked(null);
   }, [asked]);
   const here = sailingId ? charges.filter((c) => c.sailing.id === sailingId) : charges;
   const list = useRequestList(here, (c) => [chargePlace(c), c.shipper, c.what, c.sailing.name, c.askedByName, String(c.amount), c.currency]);
@@ -56,16 +59,21 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
     );
   if (here.length === 0 && missing.length === 0 && !asked && !refusing && !several) return refreshFailed ? <RefreshFailed boxed what="agent's charges" onRetry={refetch} /> : null;
 
-  const stands = asked && boxCostWords(asked);
+  // A container's charge as it stands against the cost it goes into: the picked one, else its charge code's.
+  const kind = asked ? goesToKind(asked, picked) : null;
+  const forBox = asked && !asked.shipmentId ? againstCost(asked, kind) : asked;
+  const stands = forBox && boxCostWords(forBox);
   const words = (c: AgentCostToDecide): ToAnswer => ({ id: c.id, words: [chargePlace(c), c.what, fmtMoney(c.amount, c.currency, true)].join(" · "), waits: waitsWords(businessDayOf(c.askedAt), today).text });
   const toRefuse = (c: AgentCostToDecide): ToRefuse => ({ ...words(c), refuse: (reason) => refuseOne({ id: c.id, expected: c.updatedAt, reason }) });
   // One for the box is answered on its own: what happens to the box cost already there may have to be said.
   const forShipments = list.ticked.filter((c) => c.shipmentId);
   const send = async () => {
     if (!asked) return;
+    if (!asked.shipmentId && !kind) return setProblem("Pick the box cost it goes into, or refuse it and enter it on the Master Job.");
     if (stands && !how) return setProblem("Say whether it is added to the box cost or put in its place.");
     try {
-      await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(asked.shipmentId ? {} : { how: how ?? "add" }) });
+      // The cost is sent only when it is not the one the charge code names: an older API knows no `kind`.
+      await accept.mutateAsync({ id: asked.id, expected: asked.updatedAt, ...(asked.shipmentId ? {} : { how: how ?? "add", ...(picked ? { kind: picked } : {}) }) });
       message.success("The charge is accepted");
       setAsked(null);
     } catch (err) {
@@ -116,7 +124,8 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
                   {c.shipmentId && !sailingId && c.sailing.name && ` · in ${c.sailing.name}`}
                 </span>
               </span>
-              <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>
+              {/* A charge for the box is a box cost: its amount is a manager's to read (Council Outlay 19, T3). */}
+              {c.amountHidden ? <span className={HINT}>amount: managers only</span> : <span className="whitespace-nowrap font-semibold tabular-nums text-slate-900">{fmtMoney(c.amount, c.currency, true)}</span>}
               {isManager ? (
                 <span className="flex gap-2">
                   <Button size="small" type="primary" aria-label={`Accept the charge for ${chargePlace(c)}`} onClick={() => setAsked(c)}>
@@ -152,7 +161,28 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
         {asked && (
           <div className="flex flex-col gap-3 text-[13px] text-slate-700">
             <p className="m-0">{asked.what}</p>
-            <p className="m-0">{acceptCostWords(asked)}</p>
+            <p className="m-0">{acceptCostWords(forBox ?? asked)}</p>
+            {!asked.shipmentId && asked.goesTo && (
+              <>
+                <p className={`m-0 ${asked.goesTo === "extra" ? "text-amber-700" : ""}`}>{goesToWords(asked)}</p>
+                <Radio.Group
+                  aria-label="The box cost it goes into"
+                  className="!flex flex-wrap gap-x-4 gap-y-1"
+                  value={kind}
+                  onChange={(e) => {
+                    setPicked(e.target.value === asked.goesTo ? null : (e.target.value as BoxCostKind));
+                    setHow(null);
+                    setProblem(null);
+                  }}
+                >
+                  {BOX_COST_KINDS.map((k) => (
+                    <Radio key={k} value={k}>
+                      {BOX_COST_LABEL[k]}
+                    </Radio>
+                  ))}
+                </Radio.Group>
+              </>
+            )}
                 {stands && (
                   <>
                     <p className="m-0">{stands}</p>
@@ -165,8 +195,8 @@ export function AgentChargesCard({ serviceId, sailingId }: { serviceId: string; 
                         setProblem(null);
                       }}
                     >
-                      <Radio value="add" disabled={!canAdd(asked)}>
-                        Add the charge to it{!canAdd(asked) && " (not possible: another currency)"}
+                      <Radio value="add" disabled={!canAdd(forBox ?? asked)}>
+                        Add the charge to it{!canAdd(forBox ?? asked) && " (not possible: another currency)"}
                       </Radio>
                       <Radio value="replace">Put the charge in its place</Radio>
                     </Radio.Group>

@@ -42,6 +42,8 @@ export interface Schedule {
   rowRoutes: boolean;
   /** The day it was made, as the app writes dates. */
   madeOn: string;
+  /** The footnote: where the cargo must be by the cut-off, by the service's direction (scheduleNote). */
+  note: string;
   rows: ScheduleRow[];
 }
 
@@ -72,7 +74,7 @@ const arrivalToSend = (s: ScheduleSailing): { eta: string | null | undefined; at
  * The schedule of a service's bookable sailings. A sailing's ports are its own (Edit sailing changes them): one route on
  * top only when every sailing listed takes it - else each row names its own, never the first sailing's over the others.
  */
-export function scheduleOf(serviceName: string, sailings: readonly ScheduleSailing[], today: string, fmt: (d: string) => string): Schedule {
+export function scheduleOf(serviceName: string, sailings: readonly ScheduleSailing[], today: string, fmt: (d: string) => string, direction?: string | null): Schedule {
   const next = bookableSailings(sailings, today);
   const routes = next.map(routeOf);
   const rowRoutes = new Set(routes).size > 1;
@@ -81,6 +83,7 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
     route: rowRoutes ? "" : (routes[0] ?? ""),
     rowRoutes,
     madeOn: fmt(today),
+    note: scheduleNote(direction),
     rows: next.map((s, i) => {
       const { eta, atHub } = arrivalToSend(s);
       return {
@@ -96,6 +99,10 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
 }
 
 export const SCHEDULE_NOTE = "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our warehouse.";
+/** An import box is filled by our agent at origin (Council Outlay 19, S5): the cargo goes to its warehouse, not ours. */
+export const SCHEDULE_NOTE_IMPORT = "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our agent's warehouse at origin.";
+/** The footnote of a service's schedule, by its direction. */
+export const scheduleNote = (direction: string | null | undefined): string => ((direction ?? "").trim().toLowerCase() === "import" ? SCHEDULE_NOTE_IMPORT : SCHEDULE_NOTE);
 
 /**
  * What "Schedule to send" shows (Test Council S2-10): the sailings while they are still being read
@@ -123,7 +130,7 @@ export function scheduleText(s: Schedule): string {
   const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];
   if (!s.rows.length) lines.push("No sailing open for booking at the moment.");
   for (const r of s.rows) lines.push(`${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: cut-off ${r.cutoff}, departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
-  lines.push("", SCHEDULE_NOTE);
+  lines.push("", s.note);
   return lines.join("\n");
 }
 

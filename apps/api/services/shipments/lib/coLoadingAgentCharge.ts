@@ -1,3 +1,4 @@
+import { boxKindOf } from "../../../lib/coLoadingBoxKind";
 import { isChargeCode } from "../../../lib/chargeCodes";
 import type { AgentCharge, AgentChargesLogEntry, AgentMoneyCharge } from "../interfaces/interfaces";
 import type { BoxCostKind } from "../interfaces/interfaces";
@@ -29,8 +30,23 @@ export function checkOwnCharge(input: OwnChargeInput): { charge: OwnChargeInput 
   return { charge: { code: input.code, what, amount, currency } };
 }
 
-/** The box cost an agent's charge for the box belongs to: an import service's agent works at the origin, an export one's at the destination. */
+/** The box cost an agent's charge for the box belongs to when its code says nothing: an import service's agent works at the origin, an export one's at the destination. */
 export const boxKindOfAgent = (direction: string): BoxCostKind => (direction === "import" ? "origin" : "destination");
+
+/**
+ * The box cost an agent's charge for the box goes into, by its charge code (Council Outlay 19, F1): the very rule the
+ * supplier's invoice is sorted by later (lib/coLoadingBoxKind), so the estimate and its invoice meet under one cost -
+ * ocean freight under Ocean Freight, the work at each end under that end. "extra" for what a box estimate never
+ * includes (storage, demurrage, an inspection, customs work). The manager may pick another cost.
+ */
+export const boxKindOfCharge = (code: string, service: { direction: string; mode: string }): BoxCostKind | "extra" => boxKindOf(code, service.direction, service.mode);
+
+/** Why a charge for the box is not written into a box cost unasked, or null: an extra goes there only when a manager picks the cost. */
+export const extraChargeRefusal = (goesTo: BoxCostKind | "extra", picked: string | undefined): string | null =>
+  goesTo === "extra" && !picked ? "This charge is an extra (storage, demurrage, an inspection or customs work): a box's costs never include it. Refuse it and enter it on the Master Job, or pick the box cost it goes into all the same." : null;
+
+/** Whether this is one of a box's three costs. */
+export const isBoxCostKind = (kind: string): kind is BoxCostKind => kind === "origin" || kind === "ocean" || kind === "destination";
 
 const NOTE_MAX = 200;
 type BoxCost = { amount: number | null; currency: string; note: string };

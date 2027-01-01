@@ -228,3 +228,25 @@ describe("each shipment's screening, where people decide (S2-Q2)", () => {
     expect(shipmentsScreening([shipment("CZLCL1")], null, TODAY, CANCELLED)).toEqual({ read: false, shipments: [{ shipmentId: "id-CZLCL1", parties: [], unscreened: 0, hits: 0 }] });
   });
 });
+
+describe("everyone aboard is screened (Council Outlay 19, C2)", () => {
+  const AGENT = "a0000000-0000-4000-8000-000000000002";
+  const HANDLER = "a0000000-0000-4000-8000-000000000003";
+  it("counts the shipment's agent and customs party, by their roles", () => {
+    const s = sailingScreening([shipment("J1", { shipper: "", agentId: AGENT, agent: "Ningbo Agent Ltd.", principalParty: "Broker s.r.o." })], acme(), TODAY, CANCELLED);
+    expect(s.parties.map((p) => p.roles.join())).toEqual(expect.arrayContaining(["Customer", "Agent", "Customs party"]));
+    expect(s.unscreened).toBe(2);
+  });
+  it("counts the service's handling agent once, on no one shipment", () => {
+    const s = sailingScreening([shipment("J1", { shipper: "" })], acme(), TODAY, CANCELLED, undefined, { id: HANDLER, name: "The service's handling agent" });
+    const handler = s.parties.find((p) => p.roles.includes("Handling agent"))!;
+    expect(handler).toMatchObject({ customerId: HANDLER, jobNumbers: [] });
+    expect(s.unscreened).toBe(1);
+  });
+  it("adds the role to a company already aboard under another", () => {
+    const s = sailingScreening([shipment("J1", { shipper: "" })], acme(), TODAY, CANCELLED, undefined, { id: ACME, name: "x" });
+    expect(s.parties).toHaveLength(1);
+    expect(s.parties[0]!.roles).toEqual(expect.arrayContaining(["Customer", "Handling agent"]));
+    expect(s.unscreened).toBe(0);
+  });
+});

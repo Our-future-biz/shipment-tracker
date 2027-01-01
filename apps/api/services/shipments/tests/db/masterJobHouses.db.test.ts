@@ -284,8 +284,10 @@ describe("a Short-shipped shipment that stays on its master job (decision 12)", 
     return { vessel, voyage, actualDeparture, actualArrival };
   };
 
+  // The box's number and seal are on record: without them only a manager's reason lets it leave (Council Outlay 19, C3), which is tested on its own.
+  const SEALED_BOX = { masterBolNumber: "", bookingNumber: "", stuffingDate: null, containers: [{ containerNumber: "MSKU6119029", sealNumber: "CZ1", tareKg: null, vgmKg: null }] };
   const newSailing = async (companyId: string, serviceId: string, masterJobId: string | null) =>
-    (await db.insert(coLoadingSailingTable).values({ companyId, serviceId, vessel: "WEEK 51", pol: "CNSHA", pod: "DEHAM", hub: "CZPRG", containerType: "40HC", masterJobId }).returning())[0]!;
+    (await db.insert(coLoadingSailingTable).values({ companyId, serviceId, vessel: "WEEK 51", pol: "CNSHA", pod: "DEHAM", hub: "CZPRG", containerType: "40HC", masterJobId, agentBox: SEALED_BOX }).returning())[0]!;
   /** A sailing with its master job, and a shipment left behind of it that is still on that master job. */
   const leftBehind = async () => {
     const companyId = randomUUID();

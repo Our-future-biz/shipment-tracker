@@ -44,6 +44,7 @@ import { shipmentRepository } from "../repositories/shipment.repository";
 import { shipmentCommentRepository } from "../repositories/shipmentComment.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
+import { ownBoxLackingOf } from "./coLoadingBoxSeals";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { masterJobService } from "./masterJob.service";
 import { keptBehindRefusal, plannedNote, stuffedRefusal, type WarehouseFact } from "../lib/coLoadingWarehouseRule";
@@ -854,6 +855,16 @@ class CoLoadingDepartureService {
     return this.planFrom(await this.boxOf(sailing, companyId), day, markLoaded, options);
   }
 
+  /** What a box we send ourselves has no record of as it leaves (Council Outlay 19, C3); "" where it could not be read: the stage change judges again. */
+  private async boxLackingOf(sailing: CoLoadingSailingRecord, companyId: string): Promise<string> {
+    try {
+      return await ownBoxLackingOf(sailing, await coLoadingServiceService.get(sailing.serviceId, companyId), companyId);
+    } catch (err) {
+      log.warn(err, "Co-Loading: what the box lacks could not be read for the Departed dialog", { sailingId: sailing.id });
+      return "";
+    }
+  }
+
   /**
    * What "Departed" would write, for its dialog: no write, for everyone. Its houses that did not sail
    * are listed whatever was answered for them; what differs and what the person may not change follow
@@ -878,6 +889,7 @@ class CoLoadingDepartureService {
       notYours: (await notYours(once(plan.touched), actor)).map((h) => h.jobNumber).sort(),
       // Counted nowhere but still on the Master Job, so its save writes them: the dialog names them as cancelled (second review, Minor 4).
       cancelledOnMasterJob: box.houses.filter((h) => h.status === CANCELLED_STATUS).map((h) => h.jobNumber).sort(),
+      boxLacking: stageHasLeft(sailing.stage) ? "" : await this.boxLackingOf(sailing, actor.companyID),
     };
   }
 
