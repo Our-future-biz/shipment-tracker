@@ -211,6 +211,13 @@
       "when": 1798792213214,
       "tag": "0029_strong_crystal",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798795159706,
+      "tag": "0030_public_tusk",
+      "breakpoints": true
     }
   ]
 }

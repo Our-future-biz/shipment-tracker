@@ -20,11 +20,12 @@ import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading service's sailings (lib/coLoadingSailing), for everyone in the company.
 
-// The service's sailings, the last one made first: the Sailings list on its page, which orders them by departure.
+// The service's sailings its page shows, the last one made first; the page orders them by departure. Those still to come, on
+// the water or with something open are always there, and the last `left` of the others; `older`: how many more there are.
 export const coLoadingSailingList = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/sailings" },
-  async ({ id }: { id: string }): Promise<{ data: CoLoadingSailingItem[] }> => {
-    return { data: await service.list(id, getAuthData()!.companyID) };
+  async ({ id, left }: { id: string; left?: Query<number> }): Promise<{ data: CoLoadingSailingItem[]; older: number }> => {
+    return service.list(id, getAuthData()!.companyID, left);
   },
 );
 
@@ -74,11 +75,11 @@ export const coLoadingSailingEarnings = api(
   },
 );
 
-// The profit of each of the service's sailings, for the list of sailings. Managers and admins only (D19).
+// The profit of each sailing the list shows (the same `left`), for the list of sailings. Managers and admins only (D19).
 export const coLoadingSailingProfits = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/sailing-profits" },
-  async ({ id }: { id: string }): Promise<{ data: SailingProfit[] }> => {
-    return { data: await service.profits(id, requireRole("superadmin", "admin", "manager").companyID) };
+  async ({ id, left }: { id: string; left?: Query<number> }): Promise<{ data: SailingProfit[] }> => {
+    return { data: await service.profits(id, requireRole("superadmin", "admin", "manager").companyID, left) };
   },
 );
 

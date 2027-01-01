@@ -4223,24 +4223,35 @@ export namespace shipments {
         }
 
         /**
-         * The profit of each of the service's sailings, for the list of sailings. Managers and admins only.
+         * The profit of each sailing the service's list shows (the same `left`). Managers and admins only.
          */
-        public async coLoadingSailingProfits(id: string): Promise<{ data: interfaces.SailingProfit[] }> {
+        public async coLoadingSailingProfits(id: string, params: { left?: number } = {}): Promise<{ data: interfaces.SailingProfit[] }> {
+            const query = makeRecord<string, string | string[]>({
+                left: params.left === undefined ? undefined : String(params.left),
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/sailing-profits`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/sailing-profits`, undefined, {query})
             return await resp.json() as { data: interfaces.SailingProfit[] }
         }
 
         /**
-         * The service's sailings, the newest first: the Sailings list on its page.
+         * The service's sailings its page shows, the newest first: all still to come, on the water or with something open, and
+         * the last `left` of the others (8 without it). `older`: how many more there are.
          */
-        public async coLoadingSailingList(id: string): Promise<{
+        public async coLoadingSailingList(id: string, params: { left?: number } = {}): Promise<{
     data: interfaces.CoLoadingSailingItem[]
+    older: number
 }> {
+            const query = makeRecord<string, string | string[]>({
+                left: params.left === undefined ? undefined : String(params.left),
+            })
+
             // Now make the actual call to the API
-            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/sailings`)
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/sailings`, undefined, {query})
             return await resp.json() as {
     data: interfaces.CoLoadingSailingItem[]
+    older: number
 }
         }
 

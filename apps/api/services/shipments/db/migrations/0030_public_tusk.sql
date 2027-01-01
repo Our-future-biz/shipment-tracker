@@ -1,0 +1,2 @@
+CREATE INDEX "co_loading_sailing_stage_idx" ON "co_loading_sailing" USING btree ("company_id","service_id","stage") WHERE deleted_at IS NULL;--> statement-breakpoint
+CREATE INDEX "co_loading_sailing_departure_idx" ON "co_loading_sailing" USING btree ("company_id","departure_date") WHERE deleted_at IS NULL;

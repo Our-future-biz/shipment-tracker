@@ -91,7 +91,8 @@ describe("nextOfService", () => {
     repo.masterJobArrivals.mockResolvedValue(new Map([["mj-1", { estimatedArrival: "2027-01-11", actualArrival: null }]]));
     const held = [{ estimatedArrival: "2027-01-11", actualArrival: null, availableAtHub: "2027-01-14" }, undefined, undefined];
     expect((await service.nextOfService(SERVICE, COMPANY, 3)).sailings.map((s) => s.masterJobArrival)).toEqual(held);
-    const listed = await service.list(SERVICE, COMPANY);
+    const { data: listed, older } = await service.list(SERVICE, COMPANY);
+    expect(older).toBe(0);
     expect(listed.map((s) => s.masterJobArrival)).toEqual(held);
     // With the service's direction, which the marks of an Arrived sailing follow.
     expect(listed.map((s) => s.direction)).toEqual(["import", "import", "import"]);

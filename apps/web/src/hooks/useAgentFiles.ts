@@ -53,7 +53,7 @@ export function useServiceAgentFiles(serviceId: string) {
     const { data } = await query.refetch();
     return data ? [...data.waiting, ...data.shown] : [];
   });
-  return { waiting: query.data?.waiting ?? [], shown: query.data?.shown ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch, previewSource };
+  return { waiting: query.data?.waiting ?? [], shown: query.data?.shown ?? [], loaded: query.data !== undefined, isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch, previewSource };
 }
 
 /** Our answer to an agent's file. Accepted, it is a document: the lists of them, and what a shipment shows by them, are read again. */

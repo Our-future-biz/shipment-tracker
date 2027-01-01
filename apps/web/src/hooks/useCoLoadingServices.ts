@@ -259,12 +259,15 @@ export type CoLoadingSailingNew = controllers.CoLoadingSailingCreateRequest;
  * its box's fill, which moves with the shipments' cargo and status changed elsewhere: read anew as
  * the profits beside it are, on every showing and on coming back to the window.
  */
-export function useCoLoadingSailings(serviceId: string) {
+export function useCoLoadingSailings(serviceId: string, left?: number) {
   const qc = useQueryClient();
   const key = [...LIST_KEY, "sailings", serviceId];
   const query = useQuery({
-    queryKey: key,
-    queryFn: () => api.shipments.coLoadingSailingList(serviceId),
+    // Under the list's own key, so what reads the list again reads a longer one too.
+    queryKey: left === undefined ? key : [...key, left],
+    queryFn: () => api.shipments.coLoadingSailingList(serviceId, { left }),
+    // While older ones are read, those shown stay.
+    placeholderData: (before, query) => (query?.queryKey.includes(serviceId) ? before : undefined),
     enabled: isUuid(serviceId),
     staleTime: 0,
     refetchOnWindowFocus: true,
@@ -274,7 +277,7 @@ export function useCoLoadingSailings(serviceId: string) {
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
   // `refetch`: a list that could not be read is read again by hand (Schedule to send, Test Council S2-10).
-  return { sailings: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create };
+  return { sailings: query.data?.data ?? [], older: query.data?.older ?? 0, isReadingMore: query.isPlaceholderData, isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create };
 }
 
 /** How often a page of ours left open reads itself again (Council Outlay 19, T3). Not while its tab is hidden: the browser's own rule. */
@@ -331,15 +334,16 @@ export function useSailingEarnings(id: string, enabled = true) {
 }
 
 /** The profit of each of a service's sailings, by sailing id. Managers only: `enabled` keeps others from asking. */
-export function useSailingProfits(serviceId: string, enabled: boolean) {
+export function useSailingProfits(serviceId: string, enabled: boolean, left?: number) {
   const query = useQuery({
-    queryKey: [...LIST_KEY, "sailings", serviceId, "profits"],
-    queryFn: () => api.shipments.coLoadingSailingProfits(serviceId),
+    queryKey: [...LIST_KEY, "sailings", serviceId, "profits", left ?? null],
+    queryFn: () => api.shipments.coLoadingSailingProfits(serviceId, { left }),
+    placeholderData: (before, query) => (query?.queryKey.includes(serviceId) ? before : undefined),
     enabled: enabled && isUuid(serviceId),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
-  return { profits: new Map((query.data?.data ?? []).map((p) => [p.sailingId, p])), isLoading: query.isLoading, isError: query.isError };
+  return { profits: new Map((query.data?.data ?? []).map((p) => [p.sailingId, p])), isLoading: query.isLoading || query.isPlaceholderData, isError: query.isError };
 }
 
 type BoxCostInput = { kind: string; amount: number | null; currency: string; note: string };
@@ -1003,7 +1007,7 @@ export function useServiceAgentCharges(serviceId: string) {
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
-  return { charges: query.data?.charges ?? [], notOnJob: query.data?.notOnJob ?? [], isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
+  return { charges: query.data?.charges ?? [], notOnJob: query.data?.notOnJob ?? [], loaded: query.data !== undefined, isError: query.isError && query.data === undefined, error: query.error, refreshFailed: refreshFailed(query), refetch: query.refetch };
 }
 
 /** A manager's answer: accepted, it is a cost of the shipment or of the box, so the costs shown elsewhere are read again. */

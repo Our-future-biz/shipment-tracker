@@ -1,7 +1,6 @@
 "use client";
 
-import { Button, Select } from "antd";
-import { AppModal } from "@/components/AppModal";
+import { Select } from "antd";
 import { useCoLoadingCoordinators } from "@/hooks/useCoLoadingServices";
 import { useUsers } from "@/hooks/useUsers";
 import { apiErrorMessage } from "@/lib/api";
@@ -10,20 +9,16 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { COORDINATORS_MAX, coordinatorNames } from "../_lib/services";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { SettingsPane } from "./SettingsPane";
 import { useMeanwhileForm } from "./useMeanwhileForm";
 
-interface CoordinatorsModalProps {
-  open: boolean;
-  onClose: () => void;
-  service: { id: string; name: string; coordinatorIds?: string[] };
-}
-
-// Who hears in the bell what a service's handling agent does and asks (Council Outlay 18, T1). Set by managers.
-export function CoordinatorsModal({ open, onClose, service }: CoordinatorsModalProps) {
+// Who hears in the bell of a service: its sailings with a red mark (Council Outlay 19, K5), and what its handling agent
+// does and asks (Council Outlay 18, T1). Set by managers.
+export function CoordinatorsSection({ service }: { service: { id: string; name: string; coordinatorIds?: string[] } }) {
   const save = useCoLoadingCoordinators(service.id);
   const message = useMessages();
   const { users, isLoading, loaded, refetch } = useUsers();
-  const edited = useMeanwhileForm<{ ids: string[] }>(open, { ids: service.coordinatorIds ?? [] });
+  const edited = useMeanwhileForm<{ ids: string[] }>(true, { ids: service.coordinatorIds ?? [] }, true);
   const { ids } = edited.form;
   const able = users.filter((u) => u.role !== "warehouse" && u.role !== "agent");
   // One who left the company cannot be kept: shown by no name, and taken out with the next save.
@@ -32,8 +27,8 @@ export function CoordinatorsModal({ open, onClose, service }: CoordinatorsModalP
   const handleSave = async () => {
     try {
       await save.mutateAsync({ coordinatorIds: kept, expected: edited.shown.ids });
-      message.success(kept.length === 0 ? `No coordinators on "${service.name}": its managers hear of the agent` : `Coordinators of "${service.name}" saved`);
-      onClose();
+      message.success(kept.length === 0 ? `No coordinators on "${service.name}": its managers hear of it` : `Coordinators of "${service.name}" saved`);
+      edited.saved();
     } catch (err) {
       message.error(apiErrorMessage(err));
       edited.refused(apiErrorMessage(err));
@@ -41,21 +36,15 @@ export function CoordinatorsModal({ open, onClose, service }: CoordinatorsModalP
   };
 
   return (
-    <AppModal
-      open={open}
-      onClose={save.isPending ? () => undefined : onClose}
+    <SettingsPane
+      id="coordinators"
       title="Coordinators"
-      subtitle={`Who hears what the handling agent of "${service.name}" does and asks.`}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="primary" loading={save.isPending} disabled={!loaded || (!edited.unsaved && kept.length === ids.length)} onClick={() => void handleSave()}>
-            Save
-          </Button>
-        </div>
-      }
+      subtitle={`Who looks after "${service.name}", and hears of it in the bell.`}
+      unsaved={edited.unsaved}
+      saving={save.isPending}
+      canSave={loaded && (edited.unsaved || kept.length !== ids.length)}
+      onSave={() => void handleSave()}
+      onUndo={edited.restart}
     >
       <div className="flex flex-col gap-2">
         <label htmlFor="co-loading-coordinators" className={LABEL_TEXT}>
@@ -81,9 +70,9 @@ export function CoordinatorsModal({ open, onClose, service }: CoordinatorsModalP
         />
         <ChangedMeanwhile now={edited.changed.map(() => `Coordinators are now ${coordinatorNames(edited.shown.ids, users) || "none"}`)} />
         <p className={`${HINT} m-0`}>
-          They see it all in the bell. A shipment&apos;s Person in Charge and Holiday Cover always hear what concerns that shipment. With no coordinator named, the managers hear it, and whoever made the service or its sailing.
+          They hear in the bell of its sailings with a red mark, and of all the handling agent does and asks. A shipment&apos;s Person in Charge and Holiday Cover always hear what concerns that shipment. With no coordinator named, the managers hear of the agent, and so does whoever made the service or its sailing.
         </p>
       </div>
-    </AppModal>
+    </SettingsPane>
   );
 }

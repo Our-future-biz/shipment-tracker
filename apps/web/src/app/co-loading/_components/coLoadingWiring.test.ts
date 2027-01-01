@@ -17,24 +17,24 @@ describe("the Co-Loading screens' wiring", () => {
   // "1,5" as 15 (COL-0265) - only the source shows: the web has no component harness to render the dialogs.
   it("reads a decimal comma in every money and whole-number field as a decimal (DecimalInput), never as thousands (COL-0265)", () => {
     for (const file of readdirSync(__dirname).filter((f) => f.endsWith(".tsx"))) expect(source(file), file).not.toMatch(/<InputNumber\b/);
-    const fields = [["ServiceMoneyModal.tsx", 2], ["WhatIfCard.tsx", 3], ["TransitDaysModal.tsx", 2], ["CreateSailingModal.tsx", 1], ["EditSailingModal.tsx", 1]] as const;
+    const fields = [["ServiceMoneySection.tsx", 2], ["WhatIfCard.tsx", 3], ["TransitDaysSection.tsx", 2], ["CreateSailingModal.tsx", 1], ["EditSailingModal.tsx", 1]] as const;
     for (const [file, n] of fields) expect(source(file).match(/<DecimalInput\b/g), file).toHaveLength(n);
   });
 
   it("sends what each service and settings dialog showed when it opened, not the values read since", () => {
-    expect(source("CoLoadingServicePage.tsx")).toMatch(/\.\.\.input, expected: shown \}/);
-    expect(source("TransitDaysModal.tsx")).toMatch(/expected: \{ transitDays: shown\.sea, hubDays: shown\.hubTyped \}/);
-    expect(source("InlandWeightModal.tsx")).toMatch(/expected: shown \}/);
-    expect(source("HandlingAgentModal.tsx")).toMatch(/handlingAgentId: agent, expected: shown, \.\.\.\(agreed \? \{ despiteCargo: true \} : \{\}\) \}/);
+    expect(source("ServiceSettingsModal.tsx")).toMatch(/\.\.\.input, expected: shown \}/);
+    expect(source("TransitDaysSection.tsx")).toMatch(/expected: \{ transitDays: shown\.sea, hubDays: shown\.hubTyped \}/);
+    expect(source("InlandWeightSection.tsx")).toMatch(/expected: shown \}/);
+    expect(source("HandlingAgentSection.tsx")).toMatch(/handlingAgentId: agent, expected: shown, \.\.\.\(agreed \? \{ despiteCargo: true \} : \{\}\) \}/);
     // Only companies with the Handling agent role are offered (owner's request, 30 Dec 2026).
-    expect(source("HandlingAgentModal.tsx")).toMatch(/<AgentCompanySelect [^\n]*handlingAgents /);
-    expect(source("ServiceMoneyModal.tsx")).toMatch(/expected: moneyRequest\(shown\)/);
+    expect(source("HandlingAgentSection.tsx")).toMatch(/<AgentCompanySelect [^\n]*handlingAgents /);
+    expect(source("ServiceMoneySection.tsx")).toMatch(/expected: moneyRequest\(shown\)/);
     expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(3);
   });
 
   it("says the handling agent's waiting bookings before the agent is changed, the service is closed or the sailing leaves", () => {
-    expect(source("HandlingAgentModal.tsx")).toMatch(/shown !== null && waiting > 0 && \([\s\S]*?waitingOnServiceWords\(waiting\)/);
-    expect(source("CoLoadingServicePage.tsx")).toMatch(/: closingWarning\(sailings, service\.direction, service\.agentWaiting\)/);
+    expect(source("HandlingAgentSection.tsx")).toMatch(/shown !== null && waiting > 0 && \([\s\S]*?waitingOnServiceWords\(waiting\)/);
+    expect(source("CloseServiceSection.tsx")).toMatch(/: closingWarning\(sailings, service\.direction, service\.agentWaiting\)/);
     expect(source("SailingStageControl.tsx")).toMatch(/\{leaving && \([\s\S]*?waitingBookingsWords\(waiting\.length\)/);
   });
 
@@ -52,7 +52,7 @@ describe("the Co-Loading screens' wiring", () => {
   });
 
   it("holds a save of box costs or money settings until an amount that reads two ways was said", () => {
-    for (const file of ["BoxCostsModal.tsx", "ServiceMoneyModal.tsx"]) expect(source(file), file).toMatch(/if \(read\.hold\([^\n]+\) return;\s*try \{/);
+    for (const file of ["BoxCostsModal.tsx", "ServiceMoneySection.tsx"]) expect(source(file), file).toMatch(/if \(read\.hold\([^\n]+\) return;\s*try \{/);
   });
 
   it("Set costs keeps an amount out of range as typed and says it, and takes in a colleague's change after a refusal (_lib/boxCostForm)", () => {
@@ -247,10 +247,10 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   });
 
   it("Inland weight says a text that is no one number, and Save waits", () => {
-    const modal = source("InlandWeightModal.tsx");
+    const modal = source("InlandWeightSection.tsx");
     expect(modal).toMatch(/onInput=\{setTyped\}/);
     expect(modal).toMatch(/const unread = notOneNumber\(typed\);\s+const problem = unread \? /);
-    expect(modal).toMatch(/disabled=\{kg === shown \|\| problem !== null\}/);
+    expect(modal).toMatch(/canSave=\{kg !== shown && problem === null\}/);
   });
 
   it("a shipment's page marks the screening its sailing read carries by shipmentScreeningMarks: not read is said, a known match stays red (Test Council S2-15, Review 2 minor 8)", () => {
@@ -531,7 +531,7 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) expect(readFileSync(join(dir, file), "utf8"), file).not.toMatch(/\bformatDate\b|\bage=/);
     expect(source("AgentQueueCard.tsx")).toMatch(/age=\{\(s\) => agentAge\(/);
     // A box still open past its date is marked, and not folded away with those that left.
-    expect(source("CoLoadingSailings.tsx")).toMatch(/const shown = \[\.\.\.behind, \.\.\.coming, /);
+    expect(source("CoLoadingSailings.tsx")).toMatch(/const \{ ahead, water, done \} = sailingGroups\(sailings, today\);/);
   });
 
   it("answers what the agent asks from long lists: searched, ticked, scrolled, and refused together with one reason", () => {
@@ -547,7 +547,7 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     expect(source("AgentChangesCard.tsx")).toMatch(/list\.ticked\.filter\(\(c\) => c\.kind !== "cancel" && noAcceptWhy\(c, isManager\) === null\)/);
     expect(source("AgentChargesCard.tsx")).toMatch(/list\.ticked\.filter\(\(c\) => c\.shipmentId\)/);
     // A sailing that left with a booking still to answer is not folded away.
-    expect(source("CoLoadingSailings.tsx")).toMatch(/stageBehind\(s, today\) \|\| !!s\.agentBookings/);
+    expect(readFileSync(join(__dirname, "../_lib/servicePage.ts"), "utf8")).toMatch(/stageBehind\(s, today\) \|\| !!s\.agentBookings/);
   });
 
   it("the agent's forms ask before typed work is lost, and one word is used for each answer", () => {

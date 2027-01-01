@@ -46,6 +46,7 @@ import { coLoadingTodoRepository } from "../repositories/coLoadingTodo.repositor
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { shipmentCustomerNoticeRepository } from "../repositories/shipmentCustomerNotice.repository";
 import { customerLists, NOTICE_KINDS_READ, notToldCount, rolledRows, sailedRows } from "../lib/coLoadingNotices";
+import { fillerSailings, leftAsked, pageSailings } from "../lib/coLoadingServicePage";
 import { monthSailings, serviceMonths, type ServiceMonths } from "../lib/coLoadingMonths";
 import { accrualDays, monthAccruals, type MonthAccruals } from "../lib/coLoadingAccruals";
 import { sailingScreening, type SailingScreening, type ShipmentParties } from "../lib/coLoadingScreening";
@@ -345,18 +346,30 @@ const todayMarks = (sailingId: string, inHub: ReadonlyMap<string, { missing: num
 // A Co-Loading service's sailings: listed on its page, made with "Create new sailing" by anyone
 // in the company - not while the service is closed (requireOpen).
 class CoLoadingSailingService {
-  /** The service's sailings, the last one made first - the page orders them by departure; a closed service's too (it stays in the app). */
-  async list(serviceId: string, companyId: string): Promise<CoLoadingSailingItem[]> {
-    const service = await coLoadingServiceService.get(serviceId, companyId);
-    const rows = await repo.listByService(serviceId, companyId);
+  /**
+   * The service's sailings its page shows (Council Outlay 19, T1; lib/coLoadingServicePage), the last one made first - the
+   * page orders them by departure; a closed service's too (it stays in the app). `left`: how many of those that are done.
+   */
+  async list(serviceId: string, companyId: string, left?: number): Promise<{ data: CoLoadingSailingItem[]; older: number }> {
+    const { service, rows, older, waiting, toPutRight } = await this.ofPage(serviceId, companyId, left);
     // Each sailing with how full its box is, so every open box is seen on the one list.
-    const [toPutRight, cargo, planningPct, arrivals, waiting] = await Promise.all([toPutRightOf(rows, companyId), repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId), waitingOn(rows, companyId)]);
-    return rows.map((r) => {
+    const [cargo, planningPct, arrivals] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId), masterJobArrivalsOf(rows, () => service, companyId)]);
+    const data = rows.map((r) => {
       const box = fillOf(r, service, planningPct, cargo.get(r.id) ?? [], waiting.get(r.id)?.inBox);
       const agentBookings = waiting.get(r.id)?.toAnswer ?? 0;
       // Its short-shipped cargo as the board counts it (COL-1022); who is still to be told is not read for the list.
       return { ...toItem(r, service), direction: service.direction, ...arrivals.get(r.id), ...boardMarks(r.id, box, null, toPutRight), ...(agentBookings > 0 ? { agentBookings } : {}), fill: boxFillOf(box) };
     });
+    return { data, older };
+  }
+
+  /** The sailings a service's page shows, chosen before their cargo or money is read, with what waits on each. */
+  private async ofPage(serviceId: string, companyId: string, left?: number) {
+    const service = await coLoadingServiceService.get(serviceId, companyId);
+    const all = await repo.listByService(serviceId, companyId);
+    const [waiting, toPutRight] = await Promise.all([waitingOn(all, companyId), toPutRightOf(all, companyId)]);
+    const { shown, older } = pageSailings(all, service.direction, leftAsked(left), (id) => (waiting.get(id)?.toAnswer ?? 0) > 0 || (toPutRight?.get(id) ?? 0) > 0);
+    return { service, rows: shown, older, waiting, toPutRight };
   }
 
   /** One sailing, for its own page (Box utilization, Linked shipments, Earnings). */
@@ -444,9 +457,9 @@ class CoLoadingSailingService {
    * one per sailing that has costs: the four at a time keep them from taking every connection of
    * the rates service.
    */
-  async profits(serviceId: string, companyId: string): Promise<SailingProfit[]> {
-    const service = await coLoadingServiceService.get(serviceId, companyId);
-    return (await this.earningsOf(await repo.listByService(serviceId, companyId), [service], companyId)).map(({ row, earnings }) => sailingProfit(row.id, earnings));
+  async profits(serviceId: string, companyId: string, left?: number): Promise<SailingProfit[]> {
+    const { service, rows } = await this.ofPage(serviceId, companyId, left);
+    return (await this.earningsOf(rows, [service], companyId)).map(({ row, earnings }) => sailingProfit(row.id, earnings));
   }
 
   /**
@@ -457,7 +470,9 @@ class CoLoadingSailingService {
   async fillers(serviceId: string, companyId: string): Promise<ServiceFillers> {
     const service = await coLoadingServiceService.get(serviceId, companyId);
     // Those still to come too: a customer booked on one is not missing.
-    const rows = await repo.listByService(serviceId, companyId);
+    const all = await repo.listByService(serviceId, companyId);
+    const counted = await this.maybeBlank(all, companyId);
+    const rows = fillerSailings(all, today(), (r) => counted.get(r.id) ?? 0);
     const [cargo, planningPct] = await Promise.all([repo.boxShipmentsOf(rows.map((r) => r.id), companyId), coLoadingServiceService.planningVolumePct(companyId)]);
     const shipments = [...cargo.values()].flat();
     const customerOf = new Map(shipments.map((s) => [s.id, s.customerId]));
@@ -492,6 +507,13 @@ class CoLoadingSailingService {
     return { names, companies };
   }
 
+  /** The counted shipments of the sailings that may never have sailed: left by their date, not by their stage. A count, no money. */
+  private async maybeBlank(all: readonly CoLoadingSailingRecord[], companyId: string): Promise<Map<string, number>> {
+    const day = today();
+    const ids = all.filter((r) => !stageHasLeft(r.stage) && r.departureDate !== null && r.departureDate < day).map((r) => r.id);
+    return ids.length > 0 ? repo.countedShipmentsOf(ids, companyId, CANCELLED_STATUS) : new Map<string, number>();
+  }
+
   /**
    * The service's trend (Council Outlay 14, B5): its last sailings that have left, with how full
    * each was, what it made and whether it covered its box. Live figures, worked out as the list of
@@ -505,8 +527,7 @@ class CoLoadingSailingService {
     // Review money minor 6: a box that most likely never sailed is left out BEFORE the last eight are picked, so eight
     // show when eight sailed. Only a sailing left by its date and not by its stage can be one: its counted shipments
     // are counted first - a count, no money.
-    const maybeBlank = all.filter((r) => !stageHasLeft(r.stage) && r.departureDate !== null && r.departureDate < day).map((r) => r.id);
-    const counted = maybeBlank.length > 0 ? await repo.countedShipmentsOf(maybeBlank, companyId, CANCELLED_STATUS) : new Map<string, number>();
+    const counted = await this.maybeBlank(all, companyId);
     const picked = trendSailings(all, day, (r) => counted.get(r.id) ?? 0);
     const chosen = await this.earningsOf(picked.chosen, [service], companyId);
     return serviceTrend(

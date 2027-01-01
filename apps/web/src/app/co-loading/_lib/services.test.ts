@@ -104,7 +104,7 @@ describe("two open services of one lane (Test Council S1-13)", () => {
 
 describe("a closed service's words", () => {
   it("say what can still be done, to a manager and to a user", () => {
-    expect(services.closedServiceWords(true)).toMatch(/until you reopen it\. Edit service and Money settings still work/);
+    expect(services.closedServiceWords(true)).toMatch(/until you reopen it\. The Service and Money sections of Settings still work/);
     expect(services.closedServiceWords(false)).toMatch(/until a manager reopens it\./);
     expect(services.closedServiceWords(false)).not.toMatch(/Money|box costs/i);
     expect(services.closedSailingWords(true)).toMatch(/Box costs, customers told and screenings can still be recorded\.$/);

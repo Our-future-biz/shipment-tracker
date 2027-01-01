@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Button, Input, Select } from "antd";
-import { AppModal } from "@/components/AppModal";
+import { Input, Select } from "antd";
 import { DecimalInput } from "@/components/DecimalInput";
 import { useServiceMoney } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
@@ -14,6 +13,7 @@ import { isEdited, rebase, refusedMeanwhile, startFrom, type Edited } from "../_
 import { MONEY_KINDS, COST_MAX, FLOOR_MAX, moneyForm, moneyNowWords, moneyProblem, moneyRequest, type MoneyForm, type MoneyLine } from "../_lib/serviceMoney";
 import { AmountRead, AmountsHeld } from "./AmountRead";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { SettingsPane } from "./SettingsPane";
 import { useAmountsRead, type AmountField } from "./useAmountsRead";
 
 // A service's money settings, for managers (Council Outlay 14, B4): the box costs a new sailing of
@@ -21,8 +21,8 @@ import { useAmountsRead, type AmountField } from "./useAmountsRead";
 // containers, which a manager then corrects on the sailing - and the least a shipment should earn
 // per W/M before the box. Rows below that minimum are marked on Earnings; nothing is refused.
 // Sailings that exist keep their own box costs.
-export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; onClose: () => void; service: { id: string; name: string } }) {
-  const { money, refetch, save } = useServiceMoney(service.id, open);
+export function ServiceMoneySection({ service }: { service: { id: string; name: string } }) {
+  const { money, refetch, save } = useServiceMoney(service.id, true);
   const message = useMessages();
   const [edited, setEdited] = useState<Edited<MoneyForm>>(startFrom(moneyForm(null)));
   const { form, shown } = edited;
@@ -30,8 +30,6 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
   const [error, setError] = useState<string | null>(null);
   // The settings a colleague changed meanwhile, once a save was refused over them.
   const [changed, setChanged] = useState<(keyof MoneyForm)[]>([]);
-  // Closing with settings typed and not saved asks once: the second try closes, as the box costs do.
-  const [leaving, setLeaving] = useState(false);
   const dirty = isEdited(edited);
   // An amount that reads two ways says how it was read before it is saved (useAmountsRead).
   const read = useAmountsRead();
@@ -39,12 +37,10 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
   // figure is never shown as the stored one, and a later read in the background never undoes what is being typed.
   const [reading, setReading] = useState<"reading" | "failed" | null>("reading");
   useEffect(() => {
-    if (!open) return;
     let live = true;
     setEdited(startFrom(moneyForm(null)));
     setError(null);
     setChanged([]);
-    setLeaving(false);
     read.reset();
     setReading("reading");
     void refetch({ cancelRefetch: false }).then(({ data, isError }) => {
@@ -56,25 +52,24 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
     return () => {
       live = false;
     };
-    // Only opening sets this off.
+    // Only opening the section sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, service.id]);
+  }, [service.id]);
   const set = (more: Partial<MoneyForm>) => {
     setEdited((now) => ({ ...now, form: { ...now.form, ...more } }));
     setError(null);
-    setLeaving(false);
   };
   const setLine = (kind: BoxCostKind, more: Partial<MoneyLine>) => set({ [kind]: { ...form[kind], ...more } });
-  const close = () => {
-    if (save.isPending) return;
-    if (dirty && !leaving) return setLeaving(true);
-    onClose();
+  const undo = () => {
+    setEdited(startFrom(shown));
+    setError(null);
+    setChanged([]);
+    read.reset();
   };
   const amountOf = (l: MoneyLine): AmountField => ({ field: l.kind, what: BOX_COST_LABEL[l.kind], value: l.amount, currency: l.currency });
   const floorRead: AmountField = { field: "floor", what: "Minimum earning per W/M", value: form.floor, currency: "EUR" };
 
   const handleSave = async () => {
-    setLeaving(false);
     const problem = moneyProblem(form);
     if (problem) return setError(problem);
     if (read.hold([...lines.map(amountOf), floorRead])) return;
@@ -82,7 +77,12 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
       // With what the dialog showed: a save over settings a colleague changed meanwhile is refused.
       await save.mutateAsync({ ...moneyRequest(form), expected: moneyRequest(shown) });
       message.success(`Money settings of "${service.name}" saved`);
-      onClose();
+      // As the server keeps them, with who saved them.
+      const { data } = await refetch();
+      setEdited(startFrom(data ? moneyForm(data) : form));
+      setChanged([]);
+      setError(null);
+      read.reset();
     } catch (err) {
       setError(apiErrorMessage(err));
       if (!refusedMeanwhile(apiErrorMessage(err))) return;
@@ -95,34 +95,22 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
   };
 
   return (
-    <AppModal
-      open={open}
-      onClose={close}
-      size="large"
-      title="Money settings"
+    <SettingsPane
+      id="money"
+      title="Money"
       subtitle={`What a new sailing of "${service.name}" starts with, and the least its shipments should earn.`}
-      footer={
-        <div className="flex justify-end gap-2">
-          {leaving && (
-            <span className="mr-auto self-center text-[13px] text-amber-700" role="alert">
-              The settings are not saved. Close again to discard them.
-            </span>
-          )}
-          {read.held && !leaving && <AmountsHeld />}
-          <Button onClick={close} disabled={save.isPending}>
-            {leaving ? "Discard" : "Cancel"}
-          </Button>
-          <Button type="primary" loading={save.isPending} disabled={reading !== null} onClick={handleSave}>
-            Save
-          </Button>
-        </div>
-      }
+      unsaved={dirty}
+      saving={save.isPending}
+      canSave={dirty && reading === null}
+      onSave={() => void handleSave()}
+      onUndo={undo}
+      notice={read.held && <AmountsHeld />}
     >
       <div className="flex flex-col gap-4" onFocusCapture={read.sayAll}>
         {reading === "reading" && <p className={`${HINT} m-0`}>Reading the money settings…</p>}
         {reading === "failed" && (
           <p className="m-0 text-[13px] text-red-600" role="alert">
-            The money settings could not be read. Close this and open it again to try once more.
+            The money settings could not be read. Close Settings and open it again to try once more.
           </p>
         )}
         <div className="flex flex-col gap-2">
@@ -163,6 +151,6 @@ export function ServiceMoneyModal({ open, onClose, service }: { open: boolean; o
           </p>
         )}
       </div>
-    </AppModal>
+    </SettingsPane>
   );
 }

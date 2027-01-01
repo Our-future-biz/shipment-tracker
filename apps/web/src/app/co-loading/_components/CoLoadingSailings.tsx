@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Tooltip } from "antd";
@@ -16,12 +16,15 @@ import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention"
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
 import { SailingStagePill } from "./SailingStageControl";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingHref, sailingsInOrder, stageBehind } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingDeparted, sailingHref, stageBehind } from "../_lib/sailings";
+import { LEFT_SHOWN, OLDER_STEP, olderWords, sailingGroups } from "../_lib/servicePage";
 import { canManageServices } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { CreateSailingModal } from "./CreateSailingModal";
 import { RefreshFailed } from "./ReadFailed";
+
+const MORE = `${LINK} cursor-pointer border-0 bg-transparent p-0 text-[12px]`;
 
 /** A sailing's profit in the list: the figure, with its margin and any remark underneath. */
 function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) {
@@ -43,27 +46,29 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
 }
 
 // A Co-Loading service's sailings over its shipments: those past their date and still not set to Departed,
-// those still to come by departure, the soonest first, then the ones that have left, folded away (Council Outlay 14, A2). "Create new
+// those still to come by departure, the soonest first, then those on the water and the last ones that are done; the older
+// ones are read when they are asked for (Council Outlay 19, T1). "Create new
 // sailing" on the right, above the grid's Export. A closed service takes no new sailing until it is reopened.
 export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId: string; closed: boolean; /** weekly | bi_weekly | ad_hoc: how far the next sailing is moved on */ frequency: string }) {
-  const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create } = useCoLoadingSailings(serviceId);
+  // How many of the sailings that are done are read: none given, the last eight.
+  const [left, setLeft] = useState<number>();
+  const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create, older, isReadingMore } = useCoLoadingSailings(serviceId, left);
   // Managers and admins see each sailing's profit (Council Outlay 13, D19); nobody else asks for it.
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
-  const { profits, isLoading: profitsLoading } = useSailingProfits(serviceId, isManager);
+  const { profits, isLoading: profitsLoading } = useSailingProfits(serviceId, isManager, left);
   const message = useMessages();
   const router = useRouter();
   const [creating, setCreating] = useState(false);
-  const [showDeparted, setShowDeparted] = useState(false);
   const today = businessToday();
-  const { coming, departed: past } = sailingsInOrder(sailings, today);
-  // One past its departure date that nobody set to Departed is not folded away with those that left: it needs a look, so it
-  // stands first. So does one that left with a booking of the agent still to answer.
-  const behind = past.filter((s) => stageBehind(s, today) || !!s.agentBookings);
-  const departed = past.filter((s) => !behind.includes(s));
-  // With nothing to come, the ones that left are the list.
-  const departedShown = showDeparted || coming.length + behind.length === 0;
-  const shown = [...behind, ...coming, ...(departedShown ? departed : [])];
+  // One past its departure date that nobody set to Departed, and one that left with a booking of the agent still to
+  // answer, stand first: they need a look.
+  const { ahead, water, done } = sailingGroups(sailings, today);
+  const groups = [
+    { key: "ahead", title: "", rows: ahead },
+    { key: "water", title: "On the water", rows: water },
+    { key: "done", title: "Done", rows: done },
+  ].filter((g) => g.rows.length > 0);
 
   const button = (
     <button
@@ -129,8 +134,17 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
               </tr>
             </thead>
             <tbody>
-              {shown.map((s) => {
-                const left = past.includes(s) && !stageBehind(s, today);
+              {groups.map((g) => (
+                <Fragment key={g.key}>
+                {g.title && (
+                  <tr>
+                    <th colSpan={12} scope="rowgroup" className={`${TH} !pt-4 text-left`}>
+                      {g.title} ({g.rows.length}{g.key === "done" && older > 0 ? ` of ${g.rows.length + older}` : ""})
+                    </th>
+                  </tr>
+                )}
+                {g.rows.map((s) => {
+                const left = sailingDeparted(s, today) && !stageBehind(s, today);
                 // How near the cut-off is, while the sailing is still to come: amber from 3 days before (Council Outlay 14, D9), red once passed.
                 const near = left ? "" : cutoffWords(s.cutoffDate, today);
                 const cutoffTone = CUTOFF_TONE[cutoffState(s.cutoffDate, today)];
@@ -186,14 +200,25 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                   </td>
                 </tr>
                 );
-              })}
+                })}
+                </Fragment>
+              ))}
             </tbody>
           </table>
-          {/* The sailings that have left stay in the app, a click away. */}
-          {coming.length + behind.length > 0 && departed.length > 0 && (
-            <button type="button" className={`${LINK} mt-2 cursor-pointer border-0 bg-transparent p-0 text-[12px]`} aria-expanded={departedShown} onClick={() => setShowDeparted((v) => !v)}>
-              {departedShown ? "Hide" : "Show"} the {departed.length === 1 ? "1 sailing that has left" : `${departed.length} sailings that have left`}
-            </button>
+          {/* The older sailings stay in the app, a click away. */}
+          {(older > 0 || left !== undefined) && (
+            <div className="mt-2 flex gap-4">
+              {older > 0 && (
+                <button type="button" className={MORE} disabled={isReadingMore} onClick={() => setLeft((left ?? LEFT_SHOWN) + OLDER_STEP)}>
+                  {isReadingMore ? "Reading older sailings…" : olderWords(older)}
+                </button>
+              )}
+              {left !== undefined && (
+                <button type="button" className={MORE} onClick={() => setLeft(undefined)}>
+                  Show only the last {LEFT_SHOWN}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

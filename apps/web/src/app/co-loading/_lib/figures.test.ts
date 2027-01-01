@@ -37,7 +37,7 @@ describe("Co-Loading figures", () => {
   });
 
   it("Transit days keeps the hub days typed while the days at sea are retyped, and empties them only on the way", () => {
-    const modal = readFileSync(new URL("../_components/TransitDaysModal.tsx", import.meta.url), "utf8");
+    const modal = readFileSync(new URL("../_components/TransitDaysSection.tsx", import.meta.url), "utf8");
     // The field, the check and the save read the figure through afterSeaDays; nothing overwrites the one kept aside.
     expect(modal).toMatch(/const \{ hub \} = afterSeaDays\(sea, hubTyped\);/);
     expect(modal.match(/setHubTyped\b/g)).toHaveLength(2);
@@ -60,7 +60,7 @@ describe("a text that is no one number is said, never saved as a part of it", ()
 
   it("Transit days and the planning share keep the text typed until a number is read", () => {
     const of = (file: string) => readFileSync(new URL(`../_components/${file}`, import.meta.url), "utf8");
-    expect(of("TransitDaysModal.tsx").match(/onInput=\{\(text\) => setTyped/g)).toHaveLength(2);
+    expect(of("TransitDaysSection.tsx").match(/onInput=\{\(text\) => setTyped/g)).toHaveLength(2);
     expect(of("CoLoadingSettingsModal.tsx")).toMatch(/onChange=\{setPct\}\s+onInput=\{setPctTyped\}/);
   });
 });

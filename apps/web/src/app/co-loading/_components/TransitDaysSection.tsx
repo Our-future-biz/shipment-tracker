@@ -1,41 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, InputNumber, type GetRef } from "antd";
+import { useState } from "react";
 import { DecimalInput } from "@/components/DecimalInput";
-import { AppModal } from "@/components/AppModal";
 import { useCoLoadingTransit } from "@/hooks/useCoLoadingServices";
-import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { afterSeaDays, notOneNumber, transitProblem } from "../_lib/figures";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
+import { SettingsPane } from "./SettingsPane";
 import { useMeanwhileForm } from "./useMeanwhileForm";
-
-interface TransitDaysModalProps {
-  open: boolean;
-  onClose: () => void;
-  service: { id: string; name: string; transitDays: number | null; hubDays: number | null };
-}
 
 // A service's transit days (Owl Council 2, S7: sales could promise a cut-off and a departure, never an
 // arrival): the days from departure to the port of discharge, and from there until the cargo is
 // available at the hub. Every sailing of the service then shows its ETA and "available at hub".
 // Set by managers; an estimate, not the carrier's ETA.
-export function TransitDaysModal({ open, onClose, service }: TransitDaysModalProps) {
+export function TransitDaysSection({ service }: { service: { id: string; name: string; transitDays: number | null; hubDays: number | null } }) {
   const save = useCoLoadingTransit(service.id);
   const message = useMessages();
-  const focus = useFocusOnOpen<GetRef<typeof InputNumber>>();
-  const edited = useMeanwhileForm<{ sea: number | null; hubTyped: number | null }>(open, { sea: service.transitDays, hubTyped: service.hubDays });
+  const edited = useMeanwhileForm<{ sea: number | null; hubTyped: number | null }>(true, { sea: service.transitDays, hubTyped: service.hubDays }, true);
   const { form, shown } = edited;
   const { sea, hubTyped } = form;
   // What each field was typed as: a text that is no one number ("18-20") is said, and Save waits for a number. A
   // field's onInput comes after its onChange, so the text stands until the next figure is read.
   const [typed, setTyped] = useState({ sea: "", hub: "" });
-  useEffect(() => {
-    if (open) setTyped({ sea: "", hub: "" });
-  }, [open]);
   const setSea = (days: number | null) => {
     edited.set({ sea: days });
     setTyped((now) => ({ ...now, sea: "" }));
@@ -57,7 +45,7 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
       // With what the dialog showed: a save over days a colleague changed meanwhile is refused.
       await save.mutateAsync({ transitDays: sea, hubDays: hub, expected: { transitDays: shown.sea, hubDays: shown.hubTyped } });
       message.success(sea === null ? `No transit days on "${service.name}" any more` : `Transit days of "${service.name}" saved`);
-      onClose();
+      edited.saved();
     } catch (err) {
       message.error(apiErrorMessage(err));
       edited.refused(apiErrorMessage(err));
@@ -65,28 +53,24 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
   };
 
   return (
-    <AppModal
-      open={open}
-      onClose={save.isPending ? () => undefined : onClose}
-      afterOpenChange={focus.afterOpenChange}
+    <SettingsPane
+      id="transit"
       title="Transit days"
       subtitle={`How long a sailing of "${service.name}" takes to arrive, and until its cargo is available at the hub.`}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={onClose} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="primary" loading={save.isPending} disabled={unchanged || !!problem} onClick={handleSave}>
-            Save
-          </Button>
-        </div>
-      }
+      unsaved={!unchanged || unread !== null}
+      saving={save.isPending}
+      canSave={!unchanged && !problem}
+      onSave={() => void handleSave()}
+      onUndo={() => {
+        edited.restart();
+        setTyped({ sea: "", hub: "" });
+      }}
     >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap gap-4">
           <label className="flex w-[200px] flex-col gap-1.5">
             <span className={LABEL_TEXT}>Days at sea</span>
-            <DecimalInput ref={focus.ref} aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={setSea} onInput={(text) => setTyped((now) => ({ ...now, sea: text }))} className="!w-full" />
+            <DecimalInput aria-label="Days at sea" controls={false} placeholder="not known" value={sea} onChange={setSea} onInput={(text) => setTyped((now) => ({ ...now, sea: text }))} className="!w-full" />
             <span className={HINT}>Departure to the port of discharge</span>
           </label>
           <label className="flex w-[200px] flex-col gap-1.5">
@@ -104,6 +88,6 @@ export function TransitDaysModal({ open, onClose, service }: TransitDaysModalPro
         <ChangedMeanwhile now={edited.changed.map((key) => `${key === "sea" ? "Days at sea" : "Days to the hub"} is now ${shown[key] ?? "not known"}`)} />
         <p className={`${HINT} m-0`}>Every sailing with a departure date then shows its ETA at the port and the day its cargo is available at the hub — on the board, the sailing, the schedule and a Sea LCL quote. Leave both empty for none.</p>
       </div>
-    </AppModal>
+    </SettingsPane>
   );
 }

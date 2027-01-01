@@ -122,7 +122,7 @@ export const coordinatorNames = (ids: readonly string[], users: readonly { id: s
 /** After "Closed on ... by ...": what a closed service still takes, on its own page. */
 export const closedServiceWords = (isManager: boolean): string =>
   isManager
-    ? "Users no longer see its tile, and nothing new can be put in it until you reopen it. Edit service and Money settings still work, and on its sailings the box costs, the customers told and screenings."
+    ? "Users no longer see its tile, and nothing new can be put in it until you reopen it. The Service and Money sections of Settings still work, and on its sailings the box costs, the customers told and screenings."
     : "Users no longer see its tile, and nothing new can be put in it until a manager reopens it. On its sailings, customers told and screenings can still be recorded.";
 
 /** After "The service is closed:" in a sailing's header: what stands still, and what does not. */
@@ -136,7 +136,7 @@ export const laneLock = (read: { isLoading: boolean; isError: boolean; sailings:
 
 export const LANE_LOCK_WORDS: Record<Exclude<LaneLock, null>, string> = {
   reading: "Reading the service's sailings: the Service Name, direction and mode can change only while it has none.",
-  failed: "The service's sailings could not be read, so the Service Name, direction and mode stay locked. Close this and open it again to try once more.",
+  failed: "The service's sailings could not be read, so the Service Name, direction and mode stay locked. Close Settings and open it again to try once more.",
   sailings:
     "The Service Name, direction and mode stay as they are once the service has sailings: they decide its shipments, checklist and money. For another lane, close this service and create a new one.",
 };

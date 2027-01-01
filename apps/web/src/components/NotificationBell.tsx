@@ -1072,7 +1072,7 @@ export function NotificationBell() {
       ))}
       {agentWork.waiting.length > 0 && <div className={headingClass}>Handling agents ask</div>}
       {agentWork.waiting.map((w) => (
-        <button key={`aw:${w.serviceId}`} type="button" onClick={() => go(`/co-loading/${w.serviceId}`)} className={rowClass}>
+        <button key={`aw:${w.serviceId}`} type="button" onClick={() => go(`/co-loading/${w.serviceId}${w.asked + w.proposals + (w.changes ?? 0) > 0 ? "" : "?tab=agent"}`)} className={rowClass}>
           <span className="flex items-center gap-2">
             <span role="img" aria-label="Waiting" className="shrink-0 w-2 h-2 rounded-full bg-amber-500" />
             <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{w.service}</span>

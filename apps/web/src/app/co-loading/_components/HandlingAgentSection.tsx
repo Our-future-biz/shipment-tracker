@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Checkbox } from "antd";
+import { Checkbox } from "antd";
 import { AgentCompanySelect } from "@/components/AgentCompanySelect";
-import { AppModal } from "@/components/AppModal";
 import { useAgentAccounts } from "@/hooks/useAgentAccounts";
 import { useCoLoadingHandlingAgent, useServiceAgentQueue } from "@/hooks/useCoLoadingServices";
 import { useCustomer } from "@/hooks/useCustomers";
@@ -16,45 +15,37 @@ import { agentEnd } from "../_lib/services";
 import { AgentAccountsLine } from "./AgentAccountsLine";
 import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { ReplacedAgentAccounts } from "./ReplacedAgentAccounts";
+import { SettingsPane } from "./SettingsPane";
 import { useMeanwhileForm } from "./useMeanwhileForm";
-
-interface HandlingAgentModalProps {
-  open: boolean;
-  onClose: () => void;
-  service: { id: string; name: string; direction: string; handlingAgentId: string | null; agentWaiting?: number };
-}
 
 // The handling agent a service is worked with at its other end, a company with the Handling agent role in the Customer Database: the agent
 // portal is given to that company's accounts. Set by managers.
-export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModalProps) {
+export function HandlingAgentSection({ service }: { service: { id: string; name: string; direction: string; handlingAgentId: string | null; agentWaiting?: number } }) {
   const save = useCoLoadingHandlingAgent(service.id);
   const message = useMessages();
-  const edited = useMeanwhileForm<{ agent: string | null }>(open, { agent: service.handlingAgentId });
+  const edited = useMeanwhileForm<{ agent: string | null }>(true, { agent: service.handlingAgentId }, true);
   const { agent } = edited.form;
   const shown = edited.shown.agent;
-  const { customer: stored } = useCustomer(open ? shown : null);
+  const { customer: stored } = useCustomer(shown);
   // As the page last read it: said before Save, and the server judges.
   const waiting = service.agentWaiting ?? 0;
 
   // Shipments with the agent on an import service leave its list with the service: agreed to first, for the agent they are with.
-  const { queue } = useServiceAgentQueue(service.id, open && agentRunsBoxes(service) && shown !== null);
+  const { queue } = useServiceAgentQueue(service.id, agentRunsBoxes(service) && shown !== null);
   const still = shown === null || agent === shown ? 0 : stillWithAgent(queue, service.id);
   const [agreedFor, setAgreedFor] = useState<string | null>(null);
   const agreed = still > 0 && agreedFor === `${shown} ${agent} ${still}`;
   // The accounts of the agent just replaced: what becomes of them is asked once the change is saved (D24).
-  const { accounts } = useAgentAccounts(open ? shown : null);
+  const { accounts } = useAgentAccounts(shown);
   const [replaced, setReplaced] = useState<{ customerId: string; cargo: number } | null>(null);
-  const close = () => {
-    setAgreedFor(null);
-    onClose();
-  };
 
   const handleSave = async () => {
     try {
       // With what the dialog showed: a save over an agent a colleague named meanwhile is refused.
       await save.mutateAsync({ handlingAgentId: agent, expected: shown, ...(agreed ? { despiteCargo: true } : {}) });
       message.success(agent === null ? `No handling agent on "${service.name}" any more` : `Handling agent of "${service.name}" saved`);
-      close();
+      setAgreedFor(null);
+      edited.saved();
       if (shown !== null && accounts.length > 0) setReplaced({ customerId: shown, cargo: still });
     } catch (err) {
       message.error(apiErrorMessage(err));
@@ -62,24 +53,19 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
     }
   };
 
-  if (replaced) return <ReplacedAgentAccounts {...replaced} serviceName={service.name} onClose={() => setReplaced(null)} />;
-
   return (
-    <AppModal
-      open={open}
-      onClose={save.isPending ? () => undefined : close}
+    <SettingsPane
+      id="agent"
       title="Handling agent"
       subtitle={`Who handles "${service.name}" at the ${agentEnd(service.direction)}.`}
-      footer={
-        <div className="flex justify-end gap-2">
-          <Button onClick={close} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="primary" loading={save.isPending} disabled={agent === shown || (still > 0 && !agreed)} onClick={handleSave}>
-            Save
-          </Button>
-        </div>
-      }
+      unsaved={edited.unsaved}
+      saving={save.isPending}
+      canSave={agent !== shown && (still === 0 || agreed)}
+      onSave={() => void handleSave()}
+      onUndo={() => {
+        setAgreedFor(null);
+        edited.restart();
+      }}
     >
       <div className="flex flex-col gap-3">
         <label htmlFor="co-loading-handling-agent" className={LABEL_TEXT}>
@@ -109,6 +95,7 @@ export function HandlingAgentModal({ open, onClose, service }: HandlingAgentModa
         <ChangedMeanwhile now={edited.changed.map(() => `Handling agent is now ${shown === null ? "none" : (stored?.companyName ?? "another company")}`)} />
         <p className={`${HINT} m-0`}>A company with the Handling agent role in the Customer Database. Leave it empty when the service has no handling agent.</p>
       </div>
-    </AppModal>
+      {replaced && <ReplacedAgentAccounts {...replaced} serviceName={service.name} onClose={() => setReplaced(null)} />}
+    </SettingsPane>
   );
 }

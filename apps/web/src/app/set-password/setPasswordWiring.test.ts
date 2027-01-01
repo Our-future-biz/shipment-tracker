@@ -19,7 +19,7 @@ describe("a handling agent's own password", () => {
   });
 
   it("asks what becomes of the accounts of an agent replaced, only after the change is saved", () => {
-    const dialog = source("../co-loading/_components/HandlingAgentModal.tsx");
+    const dialog = source("../co-loading/_components/HandlingAgentSection.tsx");
     expect(dialog.indexOf("setReplaced({ customerId: shown")).toBeGreaterThan(dialog.indexOf("await save.mutateAsync"));
   });
 });

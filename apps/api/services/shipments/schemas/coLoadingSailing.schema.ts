@@ -58,6 +58,10 @@ export const coLoadingSailingTable = pgTable(
     ...defaultTableIndexes("co_loading_sailing", table),
     tenantIndex("co_loading_sailing", table),
     index("co_loading_sailing_service_idx").on(table.companyId, table.serviceId, table.createdAt),
+    // The board and the boxes on the water ask for a few stages of every service; the month-end list for the departures of a
+    // month (Council Outlay 19, T1). Without these each read every sailing the company ever had.
+    index("co_loading_sailing_stage_idx").on(table.companyId, table.serviceId, table.stage).where(sql`deleted_at IS NULL`),
+    index("co_loading_sailing_departure_idx").on(table.companyId, table.departureDate).where(sql`deleted_at IS NULL`),
     check("co_loading_sailing_stage_check", sql`${table.stage} IN ('open', 'closed', 'departed', 'arrived', 'devanned')`),
     uniqueIndex("co_loading_sailing_one_master_job").on(table.companyId, table.masterJobId).where(sql`master_job_id IS NOT NULL AND deleted_at IS NULL`),
   ],

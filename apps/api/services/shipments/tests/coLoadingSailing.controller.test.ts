@@ -72,7 +72,7 @@ describe("a sailing's money, asked for over the API", () => {
     await call("coLoadingSailingEarnings");
     await call("coLoadingSailingProfits");
     expect(service.earnings).toHaveBeenCalledWith("s1", COMPANY);
-    expect(service.profits).toHaveBeenCalledWith("s1", COMPANY);
+    expect(service.profits).toHaveBeenCalledWith("s1", COMPANY, undefined);
   });
 
   it("saves box costs as the caller, with what the dialog showed", async () => {
@@ -102,7 +102,7 @@ describe("a sailing's money, asked for over the API", () => {
     await call("coLoadingSailingList");
     await call("coLoadingSailingUtilization");
     expect(service.page).toHaveBeenCalledWith("s1", COMPANY);
-    expect(service.list).toHaveBeenCalledWith("s1", COMPANY);
+    expect(service.list).toHaveBeenCalledWith("s1", COMPANY, undefined);
     expect(service.utilization).toHaveBeenCalledWith("s1", COMPANY);
   });
 

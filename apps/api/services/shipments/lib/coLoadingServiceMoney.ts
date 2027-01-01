@@ -106,6 +106,7 @@ export function trendSailings<T extends { departureDate: string | null; cutoffDa
   sailings: readonly T[],
   today: string,
   countedOf: (s: T) => number | null | undefined = () => null,
+  most = TREND_SAILINGS,
 ): { chosen: T[]; notSailed: number } {
   const left = sailings
     .filter((s) => stageHasLeft(s.stage) || (s.departureDate !== null && s.departureDate < today))
@@ -113,7 +114,7 @@ export function trendSailings<T extends { departureDate: string | null; cutoffDa
   const chosen: T[] = [];
   let notSailed = 0;
   for (const s of left) {
-    if (chosen.length === TREND_SAILINGS) break;
+    if (chosen.length === most) break;
     const counted = countedOf(s);
     if (counted != null && boxNeverSailed(s.stage, counted)) notSailed++;
     else chosen.push(s);
