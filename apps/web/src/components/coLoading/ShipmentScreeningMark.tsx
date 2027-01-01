@@ -9,7 +9,7 @@ export const SCREENING_NOT_READ = "The parties' sanctions screening could not be
 
 // A Co-Loading shipment's sanctions screening in the header of its own page, beside its sailing
 // (Test Council S2-Q2): red when its Customer, Shipper or Consignee matched, amber when one is not
-// screened - never, or not within the year - and said when it could not be read. Nothing while it is
+// screened - never, or its screening has run out - and said when it could not be read. Nothing while it is
 // read, or when every party is screened and clear. A company is screened on its page in the Customer
 // Database; a party typed by hand on the sailing's Screening card. Only shown where Co-Loading is
 // for the shipment: the screening comes with the shipment's sailing read (ShipmentSailingChip), which

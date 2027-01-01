@@ -1,0 +1,2 @@
+ALTER TABLE "co_loading_setting" ADD COLUMN "screening_valid_days" integer;--> statement-breakpoint
+ALTER TABLE "co_loading_setting" ADD CONSTRAINT "co_loading_setting_screening_days_check" CHECK ("co_loading_setting"."screening_valid_days" BETWEEN 30 AND 365);

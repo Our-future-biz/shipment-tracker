@@ -462,16 +462,19 @@ describe("marking shipments Short-shipped (Test Council S1-01, Review R1-M1)", (
 describe("what holds a stage until a manager says why (Council Outlay 19, C1, C3)", () => {
   const user = { unmarked: 0, isManager: false };
   it("holds closing and leaving for parties nobody screened", () => {
-    expect(stagePick({ stage: "open" }, "closed", { ...user, unscreened: 2 })).toEqual({ kind: "denied", why: "2 parties on this sailing were not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
+    expect(stagePick({ stage: "open" }, "closed", { ...user, unscreened: 2 })).toEqual({ kind: "denied", why: "2 parties on this sailing were not screened, or their screening has run out: only a manager sets it to Closed for cargo, with the reason." });
     expect(stagePick({ stage: "open" }, "closed", { ...user, isManager: true, unscreened: 1 })).toEqual({ kind: "reason" });
     expect(stagePick({ stage: "closed" }, "open", { ...user, unscreened: 2 })).toEqual({ kind: "set" });
   });
   it("names what the box has no record of only as it leaves, after the matches and the unscreened", () => {
     expect(goAheadHolds({ stage: "closed" }, "departed", { screeningHits: 1, unscreened: 1, boxLacking: "the seal" })).toEqual([
       "A party on this sailing matched in sanctions screening",
-      "A party on this sailing was not screened, or not within the year",
+      "A party on this sailing was not screened, or its screening has run out",
       "The box has no record of the seal",
     ]);
+    // Dangerous goods nobody named hold both, after the unscreened (C4).
+    expect(stagePick({ stage: "open" }, "closed", { ...user, dangerousUnnamed: 1 })).toEqual({ kind: "denied", why: "A dangerous shipment has no UN number and class: only a manager sets it to Closed for cargo, with the reason." });
+    expect(goAheadHolds({ stage: "closed" }, "departed", { unscreened: 1, dangerousUnnamed: 2, boxLacking: "the seal" }).slice(1)).toEqual(["2 dangerous shipments have no UN number and class", "The box has no record of the seal"]);
     expect(goAheadHolds({ stage: "open" }, "closed", { boxLacking: "the seal" })).toEqual([]);
     expect(goAheadHolds({ stage: "departed" }, "arrived", { unscreened: 4, boxLacking: "the seal" })).toEqual([]);
   });

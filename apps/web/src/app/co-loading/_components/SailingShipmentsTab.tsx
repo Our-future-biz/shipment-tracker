@@ -35,7 +35,7 @@ import { CANCELLED_STATUS } from "@/lib/enums";
 import { placeCodeOf } from "@/lib/places";
 import { useMessages } from "@/lib/toast";
 import { ADD_BTN, EMPTY_STATE, HINT, LINK, MODAL_TITLE, REF, TD, TD_TOTAL, TH } from "@/styles/ui";
-import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, leftOutWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard } from "../_lib/boxUtilization";
+import { sinceLinkedWords, boxCargoOf, cutoffWarning, movedCargo, notThisServiceWords, leftOutWords, oddInBox, oddWarning, overfillWarning, linkedCargo, removedCountWords, removedReasonWords, roomUnknownWords, tableCbm, tableKg, type BoxUtilization, isAboard, safetyPapersWords } from "../_lib/boxUtilization";
 import { downloadCsv } from "@/lib/csv";
 import { listFailedWords, listUnready, loadListCells, loadListFileName, loadListOf, manifestCells, manifestMissingOf, manifestNotReady, manifestsOf, type LoadListKind } from "@/lib/loadList";
 import { downloadLoadListPdf, NO_FONT_WORDS } from "@/lib/loadListPdf";
@@ -44,10 +44,13 @@ import { useAuth } from "@/lib/auth/AuthContext";
 import { canManageServices } from "../_lib/services";
 import { canLoadPart, NOTHING_SAID, reasonMissing, SHORT_REASONS, type Said } from "../_lib/agentRecord";
 import { LoadedPartModal } from "./LoadedPartModal";
+import { CustomsCell } from "./CustomsCell";
+import { NoMrnModal } from "./NoMrnModal";
 import { ReasonFields } from "./ReasonFields";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
 import { closedWords, cutoffState, cutoffText, lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
+import { loadedWithoutMrn } from "../_lib/customs";
 import { copyResultWords, differsWords, toCopyOf } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { SetStatusModal } from "./SetStatusModal";
@@ -147,6 +150,8 @@ export function SailingShipmentsTab({
   // warehouse answers.
   const warehouseShown = box?.warehouseShown ?? false;
   const tolerancePct = box?.tolerancePct ?? 5;
+  // What customs holds of each (Council Outlay 19, C5): while customs clears any of them, and their files were read.
+  const customsShown = (box?.rows ?? []).some((r) => r.customs);
   const warehouseCell = (w: ShipmentWarehouseState | undefined, declared: { weightKg: number; volumeCbm: number; totalKg: number }) => {
     if (!w) return <Tooltip title="The warehouse has no record of this shipment">{EMPTY_CELL}</Tooltip>;
     // What the warehouse measured beside what was declared (Owl Council 2, F4), and storage past free time (F7).
@@ -185,7 +190,7 @@ export function SailingShipmentsTab({
   // Short-shipped asks why, always (Council Outlay 18, T6) - and on the sailing's Master Job, or while that is not known yet, whether to take it off (Test Council S1-01).
   const [shortShipping, setShortShipping] = useState<{ ids: string[]; what: string; bulk: boolean } | null>(null);
   // `bulk`: the ticked ones, unticked once marked, as after a move or a removal.
-  const markNow = async (shipmentIds: string[], state: LoadState, what: string, bulk: boolean, said: { leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null } = {}) => {
+  const markNow = async (shipmentIds: string[], state: LoadState, what: string, bulk: boolean, said: { leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null; noMrnReason?: string } = {}) => {
     say(markWords(await mark.mutateAsync({ shipmentIds, state, ...said }), state, what));
     if (bulk) setTicked([]);
   };
@@ -194,8 +199,16 @@ export function SailingShipmentsTab({
     return masterJobData?.masterJob ? shipmentIds.filter((id) => onMasterJob.has(id)).length : 0;
   };
   const asksFirst = (masterJobData: SailingMasterJobRead, shipmentIds: string[]) => shortShippedAsks({ answered: !!masterJobData, onMasterJob: onMasterJobOf(masterJobData, shipmentIds) > 0 });
+  // Export cargo with no MRN is marked Loaded once it is said why (Council Outlay 19, C5).
+  const [noMrn, setNoMrn] = useState<{ ids: string[]; jobNumbers: string[]; what: string; bulk: boolean; loadedColli: number | null } | null>(null);
+  const asksMrn = (ids: string[], what: string, bulk: boolean, loadedColli: number | null) => {
+    const jobNumbers = loadedWithoutMrn(box?.rows ?? [], ids);
+    if (jobNumbers.length > 0) setNoMrn({ ids, jobNumbers, what, bulk, loadedColli });
+    return jobNumbers.length > 0;
+  };
   const setMark = async (shipmentIds: string[], state: LoadState, what: string, bulk = false) => {
     if (state === "short_shipped") return setShortShipping({ ids: shipmentIds, what, bulk });
+    if (state === "loaded" && asksMrn(shipmentIds, what, bulk, null)) return;
     try {
       // Loaded from here is all of it: "Loaded in part" is said on its own.
       await markNow(shipmentIds, state, what, bulk, state === "loaded" ? { loadedColli: null } : {});
@@ -473,7 +486,7 @@ export function SailingShipmentsTab({
       )}
       {/* Relative: a hidden heading text (sr-only) is placed by it, and stays inside its scrolling, never widening the page (COL-2622). */}
       <div className="relative px-4 py-3 overflow-x-auto">
-        <table className={`w-full ${warehouseShown ? "min-w-[1240px]" : "min-w-[1110px]"} table-fixed border-collapse`}>
+        <table className={`w-full ${["min-w-[1110px]", "min-w-[1240px]", "min-w-[1280px]", "min-w-[1410px]"][(warehouseShown ? 1 : 0) + (customsShown ? 2 : 0)]} table-fixed border-collapse`}>
           <thead>
             <tr>
               <th className={`${TH} w-10`}>
@@ -499,6 +512,13 @@ export function SailingShipmentsTab({
                 <th className={`${TH} w-[130px]`}>
                   <Tooltip title="Where the cargo stands in our own warehouse, read from the warehouse's gate record. Nothing is changed from here.">
                     <span>Warehouse</span>
+                  </Tooltip>
+                </th>
+              )}
+              {customsShown && (
+                <th className={`${TH} w-[170px]`}>
+                  <Tooltip title="The customs status, MRN and T1 customs office, as they stand on the shipment. Nothing is changed from here.">
+                    <span>Customs</span>
                   </Tooltip>
                 </th>
               )}
@@ -569,6 +589,21 @@ export function SailingShipmentsTab({
                         </span>
                       </Tooltip>
                     )}
+                    {/* Dangerous goods with their facts (Council Outlay 19, C4): without UN number and class a manager closes the box; the papers are a warning. */}
+                    {part?.dangerousUnnamed && isAboard(part) && (
+                      <Tooltip title="Dangerous goods with no UN number or no class on the cargo lines. Until both are there, only a manager closes the sailing for cargo.">
+                        <span className="rounded bg-red-100 px-1 py-0.5 text-[10px] font-semibold text-red-700" role="note" aria-label="Dangerous goods without UN number and class">
+                          DG: UN, class missing
+                        </span>
+                      </Tooltip>
+                    )}
+                    {safetyPapersWords(part?.safetyPapersMissing) && part && isAboard(part) && (
+                      <Tooltip title={`Dangerous goods, ${safetyPapersWords(part.safetyPapersMissing)}`}>
+                        <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-700" role="note" aria-label={`Dangerous goods, ${safetyPapersWords(part.safetyPapersMissing)}`}>
+                          DG papers missing
+                        </span>
+                      </Tooltip>
+                    )}
                     {/* Linked after the sailing was closed for cargo: the reason given then (Council Outlay 14, C3). */}
                     {part?.lateReason && (
                       <Tooltip title={`Linked after the sailing was closed for cargo: ${part.lateReason}`}>
@@ -615,6 +650,11 @@ export function SailingShipmentsTab({
                 </td>
                 {/* Read-only, from the warehouse (Owl Council 2, T14): expected, at the gate, received, short, released. */}
                 {warehouseShown && <td className={TD}>{warehouseCell(part?.warehouse ?? undefined, { weightKg: part?.declared?.weightKg ?? weightKg, volumeCbm: part?.declared?.volumeCbm ?? volumeCbm, totalKg: Number(shipmentDeclaredFigures(s).grossWeight) || 0 })}</td>}
+                {customsShown && (
+                  <td className={TD}>
+                    <CustomsCell customs={part?.customs} exportMrn={part && isAboard(part) ? part.exportMrn : undefined} />
+                  </td>
+                )}
                 {/* A figure that is missing is a dash, never a 0. */}
                 <td className={`${TD} text-right tabular-nums`}>{colli > 0 ? colli.toLocaleString("en-US") : EMPTY_CELL}</td>
                 <td className={`${TD} text-right tabular-nums`}>{weightKg > 0 ? tableKg(weightKg) : EMPTY_CELL}</td>
@@ -668,6 +708,7 @@ export function SailingShipmentsTab({
                 </td>
                 <td className={`${TD_TOTAL} font-normal text-slate-500`}>{marks}</td>
                 {warehouseShown && <td className={TD_TOTAL} />}
+                {customsShown && <td className={TD_TOTAL} />}
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{box.totals.colli.toLocaleString("en-US")}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableKg(box.totals.weightKg)}</td>
                 <td className={`${TD_TOTAL} text-right tabular-nums`}>{tableCbm(box.totals.volumeCbm)}</td>
@@ -793,7 +834,15 @@ export function SailingShipmentsTab({
         onClose={() => setLoadingPart(null)}
         marking={mark.isPending}
         onMark={async (loadedColli) => {
-          if (loadingPart) await markNow([loadingPart.id], "loaded", loadingPart.jobNumber, false, { loadedColli });
+          if (loadingPart && !asksMrn([loadingPart.id], loadingPart.jobNumber, false, loadedColli)) await markNow([loadingPart.id], "loaded", loadingPart.jobNumber, false, { loadedColli });
+        }}
+      />
+      <NoMrnModal
+        jobNumbers={noMrn?.jobNumbers ?? []}
+        onClose={() => setNoMrn(null)}
+        marking={mark.isPending}
+        onMark={async (noMrnReason) => {
+          if (noMrn) await markNow(noMrn.ids, "loaded", noMrn.what, noMrn.bulk, { loadedColli: noMrn.loadedColli, noMrnReason });
         }}
       />
       <MoveShipmentModal
@@ -947,7 +996,11 @@ function LinkSailingShipmentsModal({
   const odd = oddWarning(selected.flatMap((id) => cargoOf[id]?.odd ?? []));
   // A ticked shipment carrying a party that matched in screening, or a screening not read: said, the decision is the user's (Test Council S2-Q2).
   const ticked = tickedScreenings(selected, screeningOf, cargoOf);
-  const screeningWarning = linkScreeningWarning(ticked, tickedScreeningRead(ticked));
+  // In a box closed for cargo a party that matched is a manager's (Council Outlay 19, C8); one that has left asks of the Loaded ones only.
+  const { user } = useAuth();
+  const managersOnly = lateStage !== null && (!hasLeft || sailed === "loaded") && !canManageServices(user?.role);
+  const held = managersOnly && ticked.some((t) => (t.screening?.hits ?? 0) > 0);
+  const screeningWarning = linkScreeningWarning(ticked, tickedScreeningRead(ticked), managersOnly);
 
   const close = () => {
     setQuery("");
@@ -994,7 +1047,7 @@ function LinkSailingShipmentsModal({
             </Button>
             <Button
               type="primary"
-              disabled={selected.length === 0 || selected.length > LINK_AT_ONCE_MAX || odd !== null || (lateStage !== null && !reason.trim()) || (hasLeft && (sailed === null || (sailed === "short_shipped" && reasonMissing(said) !== null)))}
+              disabled={selected.length === 0 || selected.length > LINK_AT_ONCE_MAX || odd !== null || held || (lateStage !== null && !reason.trim()) || (hasLeft && (sailed === null || (sailed === "short_shipped" && reasonMissing(said) !== null)))}
               loading={linking}
               onClick={handleLink}
             >

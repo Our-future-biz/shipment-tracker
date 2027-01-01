@@ -41,16 +41,18 @@ export const screeningGoAheadNote = (reason: string): string => `screening match
 export interface GoAheadContext {
   /** Parties aboard whose screening found a match or a possible match. */
   screeningHits?: number;
-  /** Parties aboard never screened, or not within the year (Council Outlay 19, C1). */
+  /** Parties aboard never screened, or whose screening has run out (Council Outlay 19, C1). */
   unscreened?: number;
+  /** Shipments aboard that are dangerous goods with no UN number and class (Council Outlay 19, C4). */
+  dangerousUnnamed?: number;
   /** What the box lacks to leave, in words: a container number, a seal, the VGM (Council Outlay 19, C3); "" for nothing. */
   boxLacking?: string;
 }
 
 /**
  * What holds this change of stage back, each with the words said of it and the words its record keeps; none when it
- * goes ahead freely. A match and parties nobody screened hold closing for cargo and leaving; what the box lacks holds
- * leaving only.
+ * goes ahead freely. A match, parties nobody screened and dangerous goods nobody named hold closing for cargo and leaving;
+ * what the box lacks holds leaving only.
  */
 export function goAheadHolds(now: string, next: string, context: GoAheadContext): { said: string; kept: string }[] {
   if (!goesAhead(now, next)) return [];
@@ -60,8 +62,14 @@ export function goAheadHolds(now: string, next: string, context: GoAheadContext)
   const unscreened = context.unscreened ?? 0;
   if (unscreened > 0)
     holds.push({
-      said: `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or not within the year`,
+      said: `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or ${unscreened === 1 ? "its" : "their"} screening has run out`,
       kept: `${unscreened === 1 ? "1 party" : `${unscreened} parties`} not screened`,
+    });
+  const unnamed = context.dangerousUnnamed ?? 0;
+  if (unnamed > 0)
+    holds.push({
+      said: `${unnamed === 1 ? "A dangerous shipment has" : `${unnamed} dangerous shipments have`} no UN number and class`,
+      kept: `${unnamed === 1 ? "1 dangerous shipment" : `${unnamed} dangerous shipments`} without UN number and class`,
     });
   const lacking = (context.boxLacking ?? "").trim();
   if (lacking && isLeaving(now, next)) holds.push({ said: `The box has no record of ${lacking}`, kept: `left without a record of ${lacking}` });
@@ -143,6 +151,17 @@ export function loadedWithMatchRefusal(stage: string, state: LoadState, isManage
   if (state !== "loaded" || isManager || !stageHasLeft(stage) || !screened) return null;
   if (screened.hits > 0) return `A party on ${screened.hits === 1 ? "a shipment" : "shipments"} to ${doing} matched in sanctions screening: once the sailing is set to ${stageWords(stage)}, only managers and admins ${doing === "link" ? "link it as Loaded" : "mark it Loaded"}.`;
   return screened.read ? null : `The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager ${doing === "link" ? "links a shipment as Loaded to" : "marks a shipment Loaded on"} a sailing set to ${stageWords(stage)}.`;
+}
+
+/**
+ * Why this person may not put these shipments in a box that takes no more cargo, or null when they may (Council Outlay 19,
+ * C8): whoever closed it went by the parties aboard then, so one that matched joins it only by a manager. `closed`: set to
+ * Closed for cargo, or its cut-off has passed. Nothing on an open box: its closing asks.
+ */
+export function joinsClosedRefusal(closed: boolean, isManager: boolean, screened: { hits: number; read: boolean } | null): string | null {
+  if (!closed || isManager || !screened) return null;
+  if (screened.hits > 0) return `A party on ${screened.hits === 1 ? "a shipment" : "these shipments"} matched in sanctions screening: only managers and admins put ${screened.hits === 1 ? "it" : "them"} in a box that is closed for cargo.`;
+  return screened.read ? null : "The parties' sanctions screening could not be read from the Customer Database: try again in a moment. Until then only a manager puts a shipment in a box that is closed for cargo.";
 }
 
 /**

@@ -23,6 +23,10 @@ const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(), _internalCu
 const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
+// How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
+vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: { get: vi.fn(async () => null) } }));
+vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { documentTypesByShipmentIds: vi.fn(async () => []) } }));
+vi.mock("../../services/coLoadingMatchNotice.service", () => ({ coLoadingMatchNoticeService: { nameScreened: vi.fn(async () => undefined), companyScreened: vi.fn(async () => 0) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const onMasterJob = vi.hoisted(() => ({ containers: [] as { containerNumber: string; sealNumber: string }[] }));
 vi.mock("../../repositories/masterJobFiling.repository", () => ({ masterJobFilingRepository: { list: async () => [] } }));
@@ -567,7 +571,7 @@ describe("parties nobody screened hold the box as a match does (Council Outlay 1
   it("keeps a plain user from closing it, and asks a manager why", async () => {
     repo.partiesOf.mockResolvedValue([party({ consigneeId: ACME, consignee: "Acme" })]);
     underLock(sailing({ stage: "open" }));
-    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "A party on this sailing was not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "A party on this sailing was not screened, or its screening has run out: only a manager sets it to Closed for cargo, with the reason." });
     await expect(service.setStage(SAILING, "closed", MANAGER)).rejects.toMatchObject({ code: "failed_precondition" });
     const seen = underLock(sailing({ stage: "open" }));
     await service.setStage(SAILING, "closed", MANAGER, { screeningReason: "Long-standing customer, screening ordered" });
@@ -591,5 +595,72 @@ describe("parties nobody screened hold the box as a match does (Council Outlay 1
     customers._internalScreeningOf.mockResolvedValue({ parties: [clear] });
     underLock(sailing({ stage: "open" }));
     await expect(service.setStage(SAILING, "closed", USER)).resolves.toBeTruthy();
+  });
+});
+
+describe("the rules at closing, loading and leaving (Council Outlay 19, C4, C5, C7, C8)", () => {
+  const [a, b] = ["00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b"];
+  const shipment = (id: string, jobNumber: string, more: object = {}) => ({
+    id, jobNumber, customer: "Acme", status: "Booked [EXP]", loadState: "booked", department: "Sea Freight", freightMode: "Sea Freight", loadType: "Consolidation", tradeDirection: "Export", cargoDimensions: [], containers: [], pcs: "1", totalWeightTons: "1", totalVolumeCbm: "2",
+    dangerous: "No", outOfGauge: "No", temperatureControlled: "No", mrn: "", customsStatus: "", customsProcedure: "", customsOffice: "", customsDeadline: "", ...more,
+  });
+  const line = (more: object) => ({ pieces: "1", lengthCm: "", widthCm: "", heightCm: "", weightPerPcKg: "", volumePerPcM3: null, stackable: "", adrUn: "", adrClass: "", adrPackingGroup: "", adrLimitedQuantity: false, ...more });
+  const party = { sailingId: SAILING, shipmentId: a, jobNumber: "CZ1", status: "Booked [EXP]", customerId: ACME, customer: "Acme", shipperId: null, shipper: "", consigneeId: null, consignee: "" };
+  const exportService = { id: SERVICE, name: "Export", serviceName: "ISHA", transitDays: null, hubDays: null, mode: "sea_lcl", direction: "export", inlandWeightKg: null };
+  const marksOf = () => repo.setStageRecorded.mock.calls.at(-1)![5] as { loadedWords: string; screeningProof?: string };
+  beforeEach(() => {
+    services.get.mockResolvedValue(exportService);
+    services.requireOpen.mockResolvedValue(exportService);
+    repo.setLoadStates.mockResolvedValue(true);
+  });
+
+  it("closes with dangerous goods only once their UN number and class are there; a manager says why", async () => {
+    repo.boxShipments.mockResolvedValue([shipment(a, "CZ1", { dangerous: "Yes", cargoDimensions: [line({ adrUn: "1263" })] })]);
+    underLock(sailing({ stage: "open" }));
+    await expect(service.setStage(SAILING, "closed", USER)).rejects.toMatchObject({ code: "permission_denied", message: "A dangerous shipment has no UN number and class: only a manager sets it to Closed for cargo, with the reason." });
+    await expect(service.setStage(SAILING, "closed", MANAGER)).rejects.toMatchObject({ code: "failed_precondition" });
+    const seen = underLock(sailing({ stage: "open" }));
+    await service.setStage(SAILING, "closed", MANAGER, { screeningReason: "MSDS on its way" });
+    expect(seen.change?.newNote).toBe("Closed for cargo · 1 dangerous shipment without UN number and class, confirmed: MSDS on its way");
+    repo.boxShipments.mockResolvedValue([shipment(a, "CZ1", { dangerous: "Yes", cargoDimensions: [line({ adrUn: "1263", adrClass: "3" })] })]);
+    await expect(service.setStage(SAILING, "closed", USER)).resolves.toBeTruthy();
+  });
+
+  it("marks export cargo with no MRN Loaded only with a reason, kept in the record; not asked of one Loaded already, of the agent, nor on import", async () => {
+    repo.boxShipments.mockResolvedValue([shipment(a, "CZ1"), shipment(b, "CZ2", { loadState: "loaded" })]);
+    await expect(service.setLoadStates(SAILING, [a, b], "loaded", USER)).rejects.toMatchObject({ code: "failed_precondition", message: "CZ1 has no export MRN: say why it is loaded all the same." });
+    expect(repo.setLoadStates).not.toHaveBeenCalled();
+    await service.setLoadStates(SAILING, [a, b], "loaded", USER, undefined, undefined, "customs system down");
+    expect(repo.setLoadStates.mock.calls.at(-1)![8]).toBe("no export MRN on CZ1: customs system down");
+    await service.setLoadStates(SAILING, [a], "in_hub", USER);
+    await service.setLoadStates(SAILING, [a], "loaded", { ...USER, role: "agent" });
+    services.requireOpen.mockResolvedValue({ ...exportService, direction: "import" });
+    await service.setLoadStates(SAILING, [a], "loaded", USER);
+    expect(repo.setLoadStates.mock.calls.slice(1).map((c) => c[8])).toEqual(["", "", ""]);
+  });
+
+  it("asks the same of the rest marked Loaded as it leaves, and keeps how each party stood then", async () => {
+    repo.boxShipments.mockResolvedValue([shipment(a, "CZ1")]);
+    repo.partiesOf.mockResolvedValue([party]);
+    customers._internalScreeningOf.mockResolvedValue({ parties: [{ id: ACME, companyName: "Acme s.r.o.", result: "clear", screenedAt: new Date().toISOString() }] });
+    underLock(sailing(), 1);
+    // A manager: the box has no VGM on record, which holds it before this is asked.
+    const leave = { markLoaded: true, unmarkedSeen: 1, departureDate: "2026-11-25", screeningReason: "VGM sent by e-mail" };
+    await expect(service.setStage(SAILING, "departed", MANAGER, leave)).rejects.toMatchObject({ code: "failed_precondition", message: "CZ1 has no export MRN: say why it is loaded all the same." });
+    await service.setStage(SAILING, "departed", MANAGER, { ...leave, noMrnReason: "promised by the agent" });
+    expect(marksOf().loadedWords).toBe("no export MRN on CZ1: promised by the agent");
+    expect(marksOf().screeningProof).toMatch(/^Acme s\.r\.o\. \(Customer\): .* \d\d\.\d\d\.\d{4}$/);
+  });
+
+  it("lets a shipment with a matched party into a closed box only by a manager; an open one takes it", async () => {
+    repo.shipmentsToLink.mockResolvedValue([shipment(a, "CZ1", { serviceName: "ISHA", loadType: "Consolidation" })]);
+    repo.sailingsOf.mockResolvedValue([]);
+    vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValue({ read: true, shipments: [{ shipmentId: a, hits: 1, unscreened: 0, parties: [] }] } as never);
+    repo.link.mockImplementation(async (_id: string, _ids: string[], _c: string, _by: unknown, judge: (now: object) => string) => (judge(sailing()), 1));
+    await expect(service.linkShipments(SAILING, [a], USER, "Late")).rejects.toMatchObject({ code: "permission_denied", message: "A party on a shipment matched in sanctions screening: only managers and admins put it in a box that is closed for cargo." });
+    await expect(service.linkShipments(SAILING, [a], MANAGER, "Late")).resolves.toBeTruthy();
+    repo.get.mockResolvedValue(sailing({ stage: "open" }));
+    repo.link.mockImplementation(async (_id: string, _ids: string[], _c: string, _by: unknown, judge: (now: object) => string) => (judge(sailing({ stage: "open" })), 1));
+    await expect(service.linkShipments(SAILING, [a], USER)).resolves.toBeTruthy();
   });
 });

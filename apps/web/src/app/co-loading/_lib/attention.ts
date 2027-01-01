@@ -3,6 +3,7 @@
 // Every mark is a few words with a tone; none of them stops anything.
 
 import { cbm, fillOfBox, isAboard, kg, overBy, type BoxFill, type BoxUtilization, type MeterKind } from "./boxUtilization";
+import { exportMrnWords } from "./customs";
 import { formatDate } from "@/lib/date";
 import { carrierEta, cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
@@ -33,6 +34,10 @@ export interface AttentionSailing {
   cancelled?: number;
   /** Counted shipments with dangerous cargo. */
   dangerous?: number;
+  /** Of them, those with no UN number and class: only a manager closes the box with one (Council Outlay 19, C4). The server's count. */
+  dangerousUnnamed?: number;
+  /** On an export sailing: of the shipments that want an export MRN, how many have none (Council Outlay 19, C5). The server's count. */
+  exportMrn?: { missing: number; of: number } | null;
   /** Customers still to tell: of shipments rolled on from it and, once it has left, of those that sailed. The server's count, as the board's. */
   notTold?: number;
   /** Bookings still to confirm to the customer before the cut-off (Council Outlay 19, S4). Left out while not known. */
@@ -49,7 +54,7 @@ export interface AttentionSailing {
   /** Its service's direction, import | export: an Arrived export box is off the water (onTheWater). Left out while not known. */
   direction?: string | null;
   /**
-   * Its parties not screened for sanctions (never, or not within the year), and those that matched (Owl Council 2, C9).
+   * Its parties not screened for sanctions (never, or its screening has run out), and those that matched (Owl Council 2, C9).
    * `read: false` when the Customer Database could not be read (Test Council S2-15); null or left out while not known.
    */
   screening?: { unscreened: number; hits: number; read?: boolean } | null;
@@ -87,7 +92,7 @@ const screeningHitFlag = (s: AttentionSailing): AttentionFlag[] => [
   ...(s.screening?.read === false ? [{ key: "screening-unread", tone: "amber" as const, text: "Screening could not be read" }] : []),
 ];
 
-/** Parties nobody has screened, or not within the year: amber, on a sailing still to leave. */
+/** Parties nobody has screened, or whose screening has run out: amber, on a sailing still to leave. */
 const unscreenedFlag = (s: AttentionSailing): AttentionFlag[] =>
   (s.screening?.unscreened ?? 0) > 0 ? [{ key: "screening", tone: "amber", text: `${many(s.screening!.unscreened, "party", "parties")} not screened` }] : [];
 
@@ -118,7 +123,7 @@ const isHitState = (state: string) => state === "match" || state === "possible_m
 /**
  * The screening mark beside a shipment where people decide (Test Council S2-Q2): before it is linked
  * to a sailing, and on its own page. Red for a party that matched, amber for one not screened (never,
- * or not within the year); null when every party is screened and clear, or while it is not known.
+ * or its screening has run out); null when every party is screened and clear, or while it is not known.
  */
 export function shipmentScreeningMark(s: Screened | null | undefined): ScreeningMark | null {
   if (!s) return null;
@@ -162,16 +167,17 @@ export const tickedScreeningRead = (ticked: readonly { screening?: ShipmentScree
 /**
  * What Link shipments says of the ticked shipments' screening (Test Council S2-Q2): the ones carrying
  * a party that matched, by job number and party - a warning, the decision is the user's - or that the
- * screening could not be read, so no mark is no "all clear". Null when there is nothing to say.
+ * screening could not be read, so no mark is no "all clear". Null when there is nothing to say. `managersOnly`: the box is
+ * closed for cargo and who links is no manager - the server refuses such a shipment then (Council Outlay 19, C8).
  */
-export function linkScreeningWarning(ticked: readonly { jobNumber: string; screening?: ShipmentScreening | null }[], read: boolean): { tone: "red" | "amber"; text: string } | null {
+export function linkScreeningWarning(ticked: readonly { jobNumber: string; screening?: ShipmentScreening | null }[], read: boolean, managersOnly = false): { tone: "red" | "amber"; text: string } | null {
   const hit = ticked.filter((t) => (t.screening?.hits ?? 0) > 0);
   if (hit.length > 0) {
     const names = [...new Set(hit.flatMap((t) => t.screening!.parties.filter((p) => isHitState(p.state)).map((p) => p.name)))];
     const jobs = hit.map((t) => t.jobNumber).join(", ");
     return {
       tone: "red",
-      text: `${hit.length === 1 ? `${jobs} carries a party` : `${jobs} carry parties`} that matched in sanctions screening (${names.join(", ")}). One listed party holds the whole box - have it looked at before the cargo goes in.`,
+      text: `${hit.length === 1 ? `${jobs} carries a party` : `${jobs} carry parties`} that matched in sanctions screening (${names.join(", ")}). One listed party holds the whole box - ${managersOnly ? "this one is closed for cargo, so only managers and admins put it in" : "have it looked at before the cargo goes in"}.`,
     };
   }
   if (!read && ticked.length > 0) return { tone: "amber", text: "The parties' sanctions screening could not be read from the Customer Database: a match would not show here." };
@@ -211,6 +217,12 @@ function cutoffFlag(s: AttentionSailing, today: string, said: boolean): Attentio
   return [{ key: "cutoff", tone: "amber", text: of > 0 ? `${words} · all in the hub` : words }];
 }
 
+/** Export cargo with no MRN (Council Outlay 19, C5): said once its cut-off is near or passed, or it is closed for cargo - before, its papers are still to come. */
+const exportMrnFlag = (s: AttentionSailing, today: string): AttentionFlag[] => {
+  const words = exportMrnWords(s.exportMrn);
+  return words && (stageOf(s) === "closed" || ["near", "passed"].includes(cutoffState(s.cutoffDate, today, s.cutoffTime) ?? "")) ? [{ key: "mrn", tone: "amber", text: words }] : [];
+};
+
 /**
  * A sailing's marks, the most pressing first. `today` is YYYY-MM-DD. `boxCostsSet` only for
  * managers (the others never learn whether costs are set): undefined leaves that mark out.
@@ -236,7 +248,8 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   // What the handling agent booked in this box and waits for (Council Outlay 19, K4).
   if ((fill?.waiting ?? 0) > 0) flags.push({ key: "agent", tone: "amber", text: many(fill!.waiting!, "agent booking to answer", "agent bookings to answer") });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });
-  if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: many(s.dangerous!, "dangerous shipment", "dangerous shipments") });
+  if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: `${many(s.dangerous!, "dangerous shipment", "dangerous shipments")}${(s.dangerousUnnamed ?? 0) > 0 ? ` · ${s.dangerousUnnamed} without UN, class` : ""}` });
+  flags.push(...exportMrnFlag(s, today));
   flags.push(...unscreenedFlag(s));
   if (boxCostsSet === false && s.departureDate && daysBetween(today, s.departureDate) <= BOX_COSTS_DUE_DAYS) flags.push({ key: "costs", tone: "amber", text: "No box costs yet" });
   if ((s.cancelled ?? 0) > 0) flags.push({ key: "cancelled", tone: "slate", text: `${many(s.cancelled!, "cancelled shipment", "cancelled shipments")} still linked` });

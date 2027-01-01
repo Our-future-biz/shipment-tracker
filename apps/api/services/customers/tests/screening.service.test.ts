@@ -8,6 +8,8 @@ vi.mock("~encore/clients", () => ({ auth: { userLookup } }));
 const repo = vi.hoisted(() => ({ record: vi.fn(), listForCustomer: vi.fn(), lastOf: vi.fn(), matchedOf: vi.fn(), cleared: vi.fn() }));
 vi.mock("../repositories/customerScreening.repository", () => ({ customerScreeningRepository: repo }));
 const requireLive = vi.hoisted(() => vi.fn());
+const deliverCustomerEvents = vi.hoisted(() => vi.fn());
+vi.mock("../services/customerEvents.service", () => ({ deliverCustomerEvents }));
 vi.mock("../services/customer.service", () => ({ customerService: { requireLive } }));
 
 import { screeningService } from "../services/screening.service";
@@ -47,6 +49,13 @@ describe("a company's screening", () => {
     const customer = await screeningService.record("co", "c1", USER, { result: "clear", lists: "  EU, UN, OFAC ", note: " Checked on the EU map " });
     expect(repo.record).toHaveBeenCalledWith("co", "c1", { result: "clear", lists: "EU, UN, OFAC", note: "Checked on the EU map", screenedBy: "petra@ourfuture.biz", screenedByUserId: "u1" }, expect.any(Function));
     expect(customer.screening).toEqual({ result: "clear", lists: "EU, UN, OFAC", note: "Checked on the EU map", by: "petra@ourfuture.biz", at: now.toISOString() });
+  });
+
+  it("sends the event of a match at once, and none of a clear (Council Outlay 19, C6)", async () => {
+    await screeningService.record("co", "c1", USER, { result: "clear", lists: "EU", note: "" });
+    expect(deliverCustomerEvents).not.toHaveBeenCalled();
+    await screeningService.record("co", "c1", USER, { result: "possible_match", lists: "EU", note: "Same name" });
+    expect(deliverCustomerEvents).toHaveBeenCalledWith("c1");
   });
 
   it("refuses an input that says too little before anything is read", async () => {

@@ -12,7 +12,7 @@ import { shipmentTable } from "../schemas/shipment.schema";
 import { serviceNameKey, waitingForBox } from "./shipment.repository";
 import { boxFigures } from "../lib/boxUtilization";
 import { MONTH_READ_LIMIT } from "../lib/coLoadingAccruals";
-import { dueDay, onWater, slippedSince, stillHere } from "./coLoadingSailingShared";
+import { dueDay, ofExportService, onWater, slippedSince, stillHere } from "./coLoadingSailingShared";
 import { CoLoadingSailingCargo } from "./coLoadingSailingCargo";
 
 /** The lists of sailings, always read within one company. */
@@ -118,6 +118,14 @@ export class CoLoadingSailingLists extends CoLoadingSailingCargo {
       .where(onWater(serviceIds, companyId, arrivedSince))
       .orderBy(desc(sailings.departureDate), desc(sailings.createdAt))
       .limit(100);
+  }
+
+  /** Every live sailing of the company whose work is not done (Council Outlay 19, C6): not Devanned, nor an export box that has Arrived. */
+  async notFinished(companyId: string): Promise<Pick<CoLoadingSailingRecord, "id" | "serviceId" | "vessel" | "voyage" | "stage">[]> {
+    return db
+      .select({ id: sailings.id, serviceId: sailings.serviceId, vessel: sailings.vessel, voyage: sailings.voyage, stage: sailings.stage })
+      .from(sailings)
+      .where(and(eq(sailings.companyId, companyId), isNull(sailings.deletedAt), or(inArray(sailings.stage, ["open", "closed", "departed"]), and(eq(sailings.stage, "arrived"), sql`NOT ${ofExportService}`))));
   }
 
   /** How many sailings the agent portal's two lists have in all (comingOfServices with the slipped ones, onTheWaterOfServices): the lists stop at their limits. */

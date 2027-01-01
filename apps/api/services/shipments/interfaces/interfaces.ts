@@ -3485,6 +3485,8 @@ export interface LoadMarkSaid {
   reason?: string;
   note?: string;
   loadedColli?: number | null;
+  /** Why shipments with no export MRN are marked Loaded all the same (Council Outlay 19, C5). */
+  noMrnReason?: string;
 }
 
 /** A line of the record between us and a handling agent. */
@@ -3785,6 +3787,8 @@ export interface CoLoadingSettings {
    * shipment not yet departed counts.
    */
   waitingFrom: string | null;
+  /** How many days a clear sanctions screening counts for in Co-Loading, 365 until a manager sets another (Council Outlay 19, C8). */
+  screeningValidDays: number;
 }
 
 /** One kept change of a service or of the settings, in words. */
@@ -4034,6 +4038,10 @@ export interface CoLoadingSailingItem {
   toConfirm?: number;
   /** On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it. */
   shortShipped?: number;
+  /** On the same reads: shipments in the box that are dangerous goods with no UN number and class (Council Outlay 19, C4). */
+  dangerousUnnamed?: number;
+  /** On the same reads, on an export sailing: of the shipments in the box that want an export MRN, how many have none (Council Outlay 19, C5). */
+  exportMrn?: { missing: number; of: number };
   /**
    * On the sailing's own page and its service's list of sailings: its service's direction, import | export. The board keeps an
    * Arrived box on the water only on an import service (Test Council S1-Q3), and the page's marks
@@ -4435,6 +4443,16 @@ export interface AgentBookingsWaiting {
 }
 
 /** A linked shipment's part in its sailing's box. */
+/** What customs holds of a shipment, as Linked shipments shows it (Council Outlay 19, C5). */
+export interface CoLoadingCustomsFacts {
+  /** The customs status the shipment shows: it follows its papers. */
+  status: string;
+  /** As stored; "" for none. */
+  mrn: string;
+  /** The customs office of a T1, as typed; "" for none. */
+  office: string;
+}
+
 export interface BoxUtilizationRow {
   shipmentId: string;
   jobNumber: string;
@@ -4492,6 +4510,14 @@ export interface BoxUtilizationRow {
   warehouse?: CoLoadingWarehouseState | null;
   /** On the same read: its cargo is to go in the box and is not in the hub yet (Council Outlay 19, K6). Left out otherwise, and on export while the warehouse did not answer. */
   notInHub?: true;
+  /** Dangerous goods whose UN number or class is missing (Council Outlay 19, C4): only a manager closes the box with it. Left out otherwise. */
+  dangerousUnnamed?: true;
+  /** On an export sailing: whether it has the MRN it leaves the country on (Council Outlay 19, C5); left out where none is wanted. */
+  exportMrn?: "given" | "missing";
+  /** On the sailing's own utilization only: its customs facts, null where customs does not clear it; left out while its files could not be read. */
+  customs?: CoLoadingCustomsFacts | null;
+  /** On the same read, of dangerous goods: the safety papers not on file, "MSDS" and "Dangerous Goods Declaration"; left out otherwise. */
+  safetyPapersMissing?: string[];
 }
 
 /** Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouse services/warehouseState). */

@@ -19,10 +19,10 @@ import type { DepartureLinkRow, LinkedCargo } from "./coLoadingSailingShared";
 /** The shipments of the sailings' boxes, always read within one company. */
 export class CoLoadingSailingCargo {
   /** The company's live shipments of these ids, as linking judges them: reference, status, Service Name and what kind of shipment it is. */
-  async shipmentsToLink(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string; status: string; serviceName: string; freightMode: string; loadType: string; tradeDirection: string }[]> {
+  async shipmentsToLink(shipmentIds: string[], companyId: string): Promise<{ id: string; jobNumber: string; status: string; serviceName: string; freightMode: string; loadType: string; tradeDirection: string; department: string; mrn: string; customsDeadline: string; customsProcedure: string }[]> {
     if (shipmentIds.length === 0) return [];
     return db
-      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, status: shipmentTable.status, serviceName: shipmentTable.serviceName, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection })
+      .select({ id: shipmentTable.id, jobNumber: shipmentTable.jobNumber, status: shipmentTable.status, serviceName: shipmentTable.serviceName, freightMode: shipmentTable.freightMode, loadType: shipmentTable.loadType, tradeDirection: shipmentTable.tradeDirection, department: shipmentTable.department, mrn: shipmentTable.mrn, customsDeadline: shipmentTable.customsDeadline, customsProcedure: shipmentTable.customsProcedure })
       .from(shipmentTable)
       .where(and(eq(shipmentTable.companyId, companyId), inArray(shipmentTable.id, shipmentIds), isNull(shipmentTable.deletedAt)));
   }
@@ -184,6 +184,12 @@ export class CoLoadingSailingCargo {
         dangerous: shipmentTable.dangerous,
         outOfGauge: shipmentTable.outOfGauge,
         temperatureControlled: shipmentTable.temperatureControlled,
+        // What customs holds of it (Council Outlay 19, C5).
+        customsStatus: shipmentTable.customsStatus,
+        customsProcedure: shipmentTable.customsProcedure,
+        customsOffice: shipmentTable.customsOffice,
+        customsDeadline: shipmentTable.customsDeadline,
+        mrn: shipmentTable.mrn,
         linkedNote: links.linkedNote,
         linkedWeightKg: links.linkedWeightKg,
         linkedVolumeCbm: links.linkedVolumeCbm,
@@ -298,7 +304,7 @@ export class CoLoadingSailingCargo {
    * Consignee, each with its Customer Database id where one was picked, and the screenings recorded
    * for the names typed by hand (Test Council S2-Q3). Two reads whatever the number of sailings.
    */
-  async partiesOf(sailingIds: string[], companyId: string): Promise<(ShipmentParties & { sailingId: string })[]> {
+  async partiesOf(sailingIds: string[], companyId: string): Promise<(ShipmentParties & { sailingId: string; linkedAt: Date })[]> {
     if (sailingIds.length === 0) return [];
     const rows = await db
       .select({
@@ -317,6 +323,7 @@ export class CoLoadingSailingCargo {
         principalPartyId: shipmentTable.principalPartyId,
         principalParty: shipmentTable.principalParty,
         loadState: links.loadState,
+        linkedAt: links.createdAt,
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))

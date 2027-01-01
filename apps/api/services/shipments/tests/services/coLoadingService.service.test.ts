@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const repo = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), waitingOn: vi.fn(), byName: vi.fn(), setClosed: vi.fn(), setInlandWeight: vi.fn(), setTransit: vi.fn(), setHandlingAgent: vi.fn(), setMoney: vi.fn(), create: vi.fn(), update: vi.fn() }));
-const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn() }));
+const settings = vi.hoisted(() => ({ get: vi.fn(), savePlanningPct: vi.fn(), saveChecklist: vi.fn(), saveWaitingFrom: vi.fn(), saveScreeningDays: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 const customers = vi.hoisted(() => ({ _internalCustomerRefs: vi.fn(), _internalCompaniesWithRole: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
@@ -293,6 +293,19 @@ describe("the day the waiting lists count from (Owl Council 2, L3)", () => {
     await expect(service.saveWaitingFrom("2999-01-01", MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: "The day the waiting lists count from can't be in the future: no shipment would wait." });
     await expect(service.saveWaitingFrom("0026-12-28", MANAGER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("Check the year") });
     expect(settings.saveWaitingFrom).not.toHaveBeenCalled();
+  });
+});
+
+describe("how long a clear screening counts (Council Outlay 19, C8)", () => {
+  it("is a year until a manager sets another, from 30 to 365 whole days", async () => {
+    settings.get.mockResolvedValue(null);
+    expect((await service.settings(COMPANY, "user")).screeningValidDays).toBe(365);
+    settings.get.mockResolvedValue({ planningVolumePct: 85, checklistImport: null, checklistExport: null, waitingFrom: null, screeningValidDays: 180 });
+    expect((await service.saveScreeningDays(180, MANAGER, 365)).screeningValidDays).toBe(180);
+    expect(settings.saveScreeningDays).toHaveBeenLastCalledWith(COMPANY, 180, JANA, 85, 365);
+    settings.saveScreeningDays.mockClear();
+    for (const bad of [29, 366, 90.5]) await expect(service.saveScreeningDays(bad, MANAGER)).rejects.toMatchObject({ code: "invalid_argument" });
+    expect(settings.saveScreeningDays).not.toHaveBeenCalled();
   });
 });
 

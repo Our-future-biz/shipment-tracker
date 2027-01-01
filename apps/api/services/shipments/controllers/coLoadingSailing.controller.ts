@@ -194,6 +194,8 @@ interface CoLoadingSailingStageRequest {
   clearAtd?: boolean;
   /** A manager's reason to close it for cargo or let it leave while a party aboard matched in sanctions screening, kept in its record (Test Council S2-Q2) */
   screeningReason?: string & MaxLen<1200>;
+  /** With markLoaded: why the shipments with no export MRN it marks are loaded all the same; asked where there are such, kept in its record (Council Outlay 19, C5) */
+  noMrnReason?: string & MaxLen<1200>;
   /** As it leaves: the status to set its loaded shipments to, one of the Shipment Status list (Council Outlay 19, K2). Each keeps its own rules; the answer's `statuses` names those it could not be set on. Left out, no status is changed */
   shipmentStatus?: string & MaxLen<120>;
 }
@@ -205,8 +207,8 @@ interface CoLoadingSailingStageRequest {
 // manager's step with a reason (Test Council S2-Q2).
 export const coLoadingSailingStage = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/stage" },
-  async ({ id, stage, markLoaded, unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, shipmentStatus }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
-    return coLoadingDepartureService.setStage(id, stage, { markLoaded: markLoaded === true, unmarkedSeen: unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, shipmentStatus }, getAuthData()!);
+  async ({ id, stage, markLoaded, unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, noMrnReason, shipmentStatus }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
+    return coLoadingDepartureService.setStage(id, stage, { markLoaded: markLoaded === true, unmarkedSeen: unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, noMrnReason, shipmentStatus }, getAuthData()!);
   },
 );
 
@@ -247,14 +249,16 @@ interface CoLoadingSailingLoadStatesRequest {
   shortNote?: string & MaxLen<1200>;
   /** With "loaded" and one shipment: how many of its colli went in, when not all did; null for all */
   loadedColli?: number | null;
+  /** With "loaded" on an export sailing: why those with no export MRN are loaded all the same; asked where there are such (Council Outlay 19, C5) */
+  noMrnReason?: string & MaxLen<1200>;
 }
 
 // Marks where these shipments stand in the sailing's box, all or none (Owl Council 2, L1). Anyone; refused while the service is closed.
 // Once it has left, Booked and In hub are a manager's (Test Council S1-06).
 export const coLoadingSailingLoadStates = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/load-states" },
-  async ({ id, shipmentIds, state, leaveMasterJob, shortReason, shortNote, loadedColli }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
-    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob, getAuthData()!, undefined, { reason: shortReason, note: shortNote, loadedColli });
+  async ({ id, shipmentIds, state, leaveMasterJob, shortReason, shortNote, loadedColli, noMrnReason }: CoLoadingSailingLoadStatesRequest): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> => {
+    return coLoadingRollService.mark(id, shipmentIds, state, leaveMasterJob, getAuthData()!, undefined, { reason: shortReason, note: shortNote, loadedColli, noMrnReason });
   },
 );
 

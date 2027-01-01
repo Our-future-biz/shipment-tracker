@@ -423,7 +423,7 @@ describe("Remove from sailing and the Short-shipped mark, off the Master Job (S1
   it("takes a house marked Short-shipped off the Master Job, and never one marked Loaded", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
     expect(await service.mark(FROM, [A], "short_shipped", true, USER, undefined, WHY)).toEqual({ marked: 1, leftMasterJob: 1, notes: [takenBack] });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER, undefined, NO_SPACE);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", USER, undefined, NO_SPACE, undefined);
     expect(masterJobs.unlinkShipment).toHaveBeenCalledWith(MCZ, COMPANY, A, "u-user");
     vi.clearAllMocks();
     sailings.setLoadStates.mockResolvedValue({ marked: 1 });
@@ -511,7 +511,7 @@ describe("a shipment marked Short-shipped and kept on the Master Job carries non
     const within = async () => undefined;
     const byAgent = { ...USER, userID: "u-agent", role: "agent" };
     await service.mark(FROM, [A], "short_shipped", false, byAgent, within, WHY);
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", byAgent, within, NO_SPACE);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A], "short_shipped", byAgent, within, NO_SPACE, undefined);
     expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-agent", "agent"]]);
   });
 
@@ -790,7 +790,7 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
   it("marks Loaded as before where the warehouse knows nothing of them", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
-    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER, undefined, undefined);
+    expect(sailings.setLoadStates).toHaveBeenCalledWith(FROM, [A, B], "loaded", USER, undefined, undefined, undefined);
   });
 
   it("sets Departed once the house kept behind is marked Short-shipped, and when nothing is marked by the step", async () => {

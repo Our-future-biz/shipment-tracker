@@ -59,6 +59,9 @@ export const containersProblem = (n: number | null): string | null =>
 export const planningPctProblem = (pct: number | null): string | null =>
   pct === null || whole(pct, PLANNING_PCT_MIN, PLANNING_PCT_MAX) ? null : `The planning share must be a whole number from ${PLANNING_PCT_MIN} to ${PLANNING_PCT_MAX} percent.`;
 
+/** Why a clear screening cannot count for this many days, or null; null while the field is empty. The server's own range (api lib/coLoadingSettings). */
+export const screeningDaysProblem = (days: number | null): string | null => (days === null || whole(days, 30, 365) ? null : "Give a whole number of days from 30 to 365.");
+
 /**
  * Why the waiting lists cannot count from this day (YYYY-MM-DD; "" for none), or null. `half`: the date field holds a
  * part of a day only, which it gives as "" - never taken as "no day", which would clear the stored one.

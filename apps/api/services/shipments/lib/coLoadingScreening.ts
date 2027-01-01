@@ -12,8 +12,9 @@
 // shipment's party is "a different company of the same name" says nothing of the next one (Review 2,
 // R2-M1; typedNameScreening). Pure.
 
+import { businessDay } from "../../../lib/businessDate";
 import { loadStateOf } from "./coLoadingLoadState";
-import { isScreeningHit, isUnscreened, SCREENING_STATE_ORDER, screeningChangedSince, screeningNameKey, screeningState, type ScreeningResult, type ScreeningState } from "../../../lib/screening";
+import { isScreeningHit, isUnscreened, SCREENING_STATE_LABEL, SCREENING_STATE_ORDER, SCREENING_VALID_DAYS, screeningAgeDays, screeningChangedSince, screeningNameKey, screeningState, type ScreeningResult, type ScreeningState } from "../../../lib/screening";
 
 export type PartyRole = "Customer" | "Shipper" | "Consignee" | "Agent" | "Customs party" | "Handling agent";
 
@@ -114,7 +115,12 @@ export interface ScreenedParty {
   recorded?: RecordedScreening | null;
   /** A company renamed, or given another VAT number or country, after its clear screening (Test Council S2-14): why it is due again. Left out otherwise. */
   changedSince?: boolean;
+  /** Clear, and screened more than AGEING_DAYS ago (Council Outlay 19, C8): a soft mark, which holds nothing. Left out otherwise. */
+  ageing?: boolean;
 }
+
+/** A clear screening older than this gets a soft mark. */
+export const AGEING_DAYS = 90;
 
 export interface SailingScreening {
   /**
@@ -124,10 +130,12 @@ export interface SailingScreening {
    */
   read: boolean;
   parties: ScreenedParty[];
-  /** Parties never screened, or not within the year. */
+  /** Parties never screened, or not within the days a clear screening counts for. */
   unscreened: number;
   /** Parties whose last screening found a match or a possible match. */
   hits: number;
+  /** How many days a clear screening counts for (Council Outlay 19, C8); on a sailing's own read. */
+  validDays?: number;
 }
 
 /** The screening of each of these shipments' parties (Test Council S2-Q2): beside a shipment before it is linked, and on its own page. */
@@ -209,7 +217,7 @@ export function typedNameScreening(nameKey: string, entries: readonly TypedScree
 }
 
 /** Where a name typed by hand on one shipment stands: from what counts for it there (TypedScreening), or none. */
-const typedState = (recorded: TypedScreening | null, today: string): ScreeningState => (recorded ? screeningState({ result: recorded.result, screenedAt: recorded.at }, today) : "none");
+const typedState = (recorded: TypedScreening | null, today: string, validDays: number): ScreeningState => (recorded ? screeningState({ result: recorded.result, screenedAt: recorded.at }, today, validDays) : "none");
 
 /**
  * The sailing's parties with their screening, the most pressing first. `cancelledStatus` leaves a
@@ -220,7 +228,7 @@ const typedState = (recorded: TypedScreening | null, today: string): ScreeningSt
  * companies that matched, by the name key a typed name reads as (Review money M2); left out when it
  * could not be read, a typed name's own screenings still known. A name typed by hand stands on each
  * shipment as typedNameScreening says (Review 2, R2-M1), and on several shipments is one party, as
- * screened as the least screened of them.
+ * screened as the least screened of them. `validDays`: how long the company lets a clear screening count (lib/coLoadingSettings).
  */
 export function sailingScreening(
   shipments: readonly ShipmentParties[],
@@ -229,6 +237,7 @@ export function sailingScreening(
   cancelledStatus: string,
   matchedByName?: ReadonlyMap<string, readonly LastScreening[]>,
   also?: { id: string; name: string } | null,
+  validDays: number = SCREENING_VALID_DAYS,
 ): SailingScreening {
   const parties = new Map<string, ScreenedParty>();
   // A typed name's screening on each shipment it is on: its state is the most pressing of them.
@@ -244,7 +253,7 @@ export function sailingScreening(
       roles: [],
       jobNumbers: [],
       // A company not found, or one whose screening was not read: no screening to read.
-      state: known ? screeningState({ result: known.result, screenedAt: known.screenedAt }, today) : "none",
+      state: known ? screeningState({ result: known.result, screenedAt: known.screenedAt }, today, validDays) : "none",
       screenedAt: known?.screenedAt ?? null,
       ...(known && screeningChangedSince(known) ? { changedSince: true } : {}),
     };
@@ -266,9 +275,9 @@ export function sailingScreening(
   for (const [key, seen] of typedOn) {
     const party = parties.get(key)!;
     // The most pressing of its shipments; of two alike, the older screening, which runs out first.
-    const [worst] = [...seen].sort((a, b) => pressing(typedState(a, today)) - pressing(typedState(b, today)) || (a?.at ?? "").localeCompare(b?.at ?? ""));
+    const [worst] = [...seen].sort((a, b) => pressing(typedState(a, today, validDays)) - pressing(typedState(b, today, validDays)) || (a?.at ?? "").localeCompare(b?.at ?? ""));
     const recorded = worst ?? null;
-    party.state = typedState(recorded, today);
+    party.state = typedState(recorded, today, validDays);
     party.screenedAt = recorded?.at ?? null;
     party.recorded = recorded
       ? {
@@ -284,7 +293,7 @@ export function sailingScreening(
       : null;
   }
   const list = [...parties.values()]
-    .map((p) => ({ ...p, jobNumbers: [...p.jobNumbers].sort() }))
+    .map((p) => ({ ...p, jobNumbers: [...p.jobNumbers].sort(), ...(p.state === "clear" && p.screenedAt && screeningAgeDays(p.screenedAt, today) > AGEING_DAYS ? { ageing: true } : {}) }))
     .sort((a, b) => pressing(a.state) - pressing(b.state) || a.name.localeCompare(b.name));
   if (!last) {
     // The Customer Database did not answer (Test Council S2-15): its companies are left unjudged, but a
@@ -302,14 +311,30 @@ export function shipmentsScreening(
   today: string,
   cancelledStatus: string,
   matchedByName?: ReadonlyMap<string, readonly LastScreening[]>,
+  validDays: number = SCREENING_VALID_DAYS,
 ): ShipmentsScreening {
   return {
     read: last !== null,
     shipments: shipments.map((s) => {
-      const own = sailingScreening([s], last, today, cancelledStatus, matchedByName);
+      const own = sailingScreening([s], last, today, cancelledStatus, matchedByName, null, validDays);
       return { shipmentId: s.shipmentId, parties: own.parties, unscreened: own.unscreened, hits: own.hits };
     }),
   };
+}
+
+const dayWords = (iso: string) => {
+  const [y, m, d] = businessDay(new Date(iso)).split("-");
+  return `${d}.${m}.${y}`;
+};
+
+/**
+ * What the sailing's history keeps of the screening as the box leaves (Council Outlay 19, C7): each party in it, its
+ * roles, how it stood and the day it was last screened - so it can be shown later, whatever is screened since.
+ */
+export function screeningProof(screening: Pick<SailingScreening, "read" | "parties">): string {
+  const parties = screening.parties.map((p) => `${p.name} (${p.roles.join(", ")}): ${SCREENING_STATE_LABEL[p.state]}${p.screenedAt ? ` ${dayWords(p.screenedAt)}` : ""}`).join("; ");
+  if (!screening.read) return `the Customer Database could not be read${parties ? `; known all the same: ${parties}` : ""}`;
+  return parties || "no party in the box";
 }
 
 /** The shipments of these that carry `name` typed by hand as one of their parties, by id; a cancelled one is left out (Test Council S2-Q3). */

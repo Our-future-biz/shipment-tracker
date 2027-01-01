@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   mostPressingScreening,
   nameKeyOf,
+  screeningProof,
   sailingScreening,
   shipmentsScreening,
   shipmentsTyping,
@@ -248,5 +249,24 @@ describe("everyone aboard is screened (Council Outlay 19, C2)", () => {
     expect(s.parties).toHaveLength(1);
     expect(s.parties[0]!.roles).toEqual(expect.arrayContaining(["Customer", "Handling agent"]));
     expect(s.unscreened).toBe(0);
+  });
+});
+
+describe("how long a clear screening counts, and the proof kept as the box leaves (Council Outlay 19, C7, C8)", () => {
+  const read = (at: string, validDays?: number) => sailingScreening([shipment("CZ1", { shipper: "" })], acme("clear", at), TODAY, CANCELLED, undefined, null, validDays);
+
+  it("runs out after the company's days, and is softly marked after 90", () => {
+    expect(read("2026-11-01T08:00:00Z").parties[0]).not.toHaveProperty("ageing");
+    // 90 days before the day is not more than 90.
+    expect(read("2026-08-28T08:00:00Z").parties[0]).not.toHaveProperty("ageing");
+    expect(read("2026-08-27T08:00:00Z")).toMatchObject({ unscreened: 0, parties: [{ state: "clear", ageing: true }] });
+    expect(read("2026-08-27T08:00:00Z", 60)).toMatchObject({ unscreened: 1 });
+    expect(read("2026-08-27T08:00:00Z", 60).parties[0]).not.toHaveProperty("ageing");
+  });
+
+  it("names each party, its roles, its state and the day of its last screening", () => {
+    expect(screeningProof(sailingScreening([shipment("CZ1")], acme(), TODAY, CANCELLED))).toMatch(/Acme s\.r\.o\. \(Customer\): .+ 01\.06\.2026/);
+    expect(screeningProof({ read: true, parties: [] })).toBe("no party in the box");
+    expect(screeningProof({ read: false, parties: [] })).toBe("the Customer Database could not be read");
   });
 });

@@ -3,6 +3,7 @@
 // the inland leg between the port and the hub. Pure.
 
 import { PLANNING_VOLUME_SHARE } from "../../../lib/containerCapacity";
+import { SCREENING_VALID_DAYS } from "../../../lib/screening";
 import { isWorkingDay, nextWorkingDay } from "../../../lib/workingDays";
 
 /** The planning share a company starts with, in whole percent. */
@@ -30,6 +31,12 @@ export const inlandWeightProblem = (kg: number | null): string | null =>
   kg === null || (Number.isInteger(kg) && kg >= INLAND_WEIGHT_MIN_KG && kg <= INLAND_WEIGHT_MAX_KG)
     ? null
     : `The inland weight must be a whole number of kg from ${INLAND_WEIGHT_MIN_KG.toLocaleString("en-US")} to ${INLAND_WEIGHT_MAX_KG.toLocaleString("en-US")}, or left empty for none.`;
+
+/** The fewest and the most days a clear sanctions screening can count for in Co-Loading (Council Outlay 19, C8). */
+export const SCREENING_DAYS_MIN = 30;
+export const SCREENING_DAYS_MAX = SCREENING_VALID_DAYS;
+export const screeningDaysProblem = (days: number): string | null =>
+  Number.isInteger(days) && days >= SCREENING_DAYS_MIN && days <= SCREENING_DAYS_MAX ? null : `A clear screening must count for a whole number of days from ${SCREENING_DAYS_MIN} to ${SCREENING_DAYS_MAX}.`;
 
 /** The earliest day the waiting lists can count from: an earlier one is a year typed short ("26" is the year 0026). */
 export const WAITING_FROM_MIN = "2000-01-01";

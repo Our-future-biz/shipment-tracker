@@ -17,10 +17,12 @@ export const coLoadingSettingTable = pgTable(
     // The day the waiting lists count from (Owl Council 2, L3): a shipment made before it waits for
     // no box - it was handled before Co-Loading was. Null: every shipment not yet departed counts.
     waitingFrom: date("waiting_from", { mode: "string" }),
+    // How many days a clear sanctions screening counts for in Co-Loading (Council Outlay 19, C8); null: a year, as everywhere else.
+    screeningValidDays: integer("screening_valid_days"),
     updatedById: uuid("updated_by_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check("co_loading_setting_planning_pct_check", sql`${table.planningVolumePct} BETWEEN 50 AND 100`)],
+  (table) => [check("co_loading_setting_planning_pct_check", sql`${table.planningVolumePct} BETWEEN 50 AND 100`), check("co_loading_setting_screening_days_check", sql`${table.screeningValidDays} BETWEEN 30 AND 365`)],
 );
 
 export type CoLoadingSettingRecord = typeof coLoadingSettingTable.$inferSelect;

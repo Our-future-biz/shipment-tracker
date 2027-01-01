@@ -70,24 +70,28 @@ export const isSetBack = (sailing: { stage?: string | null }, next: SailingStage
 export const partiesMatchedWords = (hits: number): string => `${hits === 1 ? "A party" : `${hits} parties`} on this sailing matched in sanctions screening`;
 
 /** Parties nobody screened hold a sailing as a match does (Council Outlay 19, C1), in the words of the dialog. */
-export const partiesUnscreenedWords = (unscreened: number): string => `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or not within the year`;
+export const partiesUnscreenedWords = (unscreened: number): string => `${unscreened === 1 ? "A party on this sailing was" : `${unscreened} parties on this sailing were`} not screened, or ${unscreened === 1 ? "its" : "their"} screening has run out`;
+
+/** Dangerous goods nobody named hold it too (Council Outlay 19, C4), in the words of the dialog. */
+export const dangerousUnnamedWords = (n: number): string => `${n === 1 ? "A dangerous shipment has" : `${n} dangerous shipments have`} no UN number and class`;
 
 /**
  * What holds a change of stage back until a manager says why, in words, as the server judges it (lib/coLoadingLoadState
- * goAheadHolds): a screening match and parties nobody screened hold closing for cargo and leaving; what the box has no
+ * goAheadHolds): a screening match, parties nobody screened and dangerous goods nobody named hold closing for cargo and leaving; what the box has no
  * record of (`boxLacking`: a container number, a seal, the VGM) holds leaving only.
  */
-export function goAheadHolds(sailing: { stage?: string | null }, next: SailingStage, context: { screeningHits?: number; unscreened?: number; boxLacking?: string }): string[] {
+export function goAheadHolds(sailing: { stage?: string | null }, next: SailingStage, context: { screeningHits?: number; unscreened?: number; dangerousUnnamed?: number; boxLacking?: string }): string[] {
   const goesAhead = isLeaving(sailing, next) || (stageOf(sailing) === "open" && next === "closed");
   if (!goesAhead) return [];
   return [
     (context.screeningHits ?? 0) > 0 ? partiesMatchedWords(context.screeningHits!) : "",
     (context.unscreened ?? 0) > 0 ? partiesUnscreenedWords(context.unscreened!) : "",
+    (context.dangerousUnnamed ?? 0) > 0 ? dangerousUnnamedWords(context.dangerousUnnamed!) : "",
     isLeaving(sailing, next) && context.boxLacking ? `The box has no record of ${context.boxLacking}` : "",
   ].filter(Boolean);
 }
 
-export function stagePick(sailing: { stage?: string | null }, next: SailingStage, context: { unmarked: number; isManager: boolean; screeningHits?: number; unscreened?: number }): StagePick {
+export function stagePick(sailing: { stage?: string | null }, next: SailingStage, context: { unmarked: number; isManager: boolean; screeningHits?: number; unscreened?: number; dangerousUnnamed?: number }): StagePick {
   const now = stageOf(sailing);
   const back = SAILING_STAGES.indexOf(next) < SAILING_STAGES.indexOf(now);
   if (stageHasLeft(sailing) && back && !context.isManager) return { kind: "denied", why: `This sailing is set to ${SAILING_STAGE_LABEL[now]}: only managers and admins set it back.` };

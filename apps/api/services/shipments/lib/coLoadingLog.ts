@@ -88,6 +88,8 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   if (c.kind === "check") return { ...base, kind: "check", text: c.newNote ? `Ticked: ${c.newNote}` : `Unticked: ${c.oldNote}` };
   if (c.kind === "master_job") return { ...base, kind: "changed", text: `Master Job: ${words(c.oldNote)} → ${words(c.newNote)}` };
   if (c.kind === "load_state") return { ...base, kind: "changed", text: loadStateChangeWords(c.newNote, Number(c.newAmount ?? 0), c.reason) };
+  // The parties' screening as the box left (lib/coLoadingScreening screeningProof).
+  if (c.kind === "screening") return { ...base, kind: "changed", text: `Sanctions screening as the box left: ${c.reason ?? ""}` };
   // A handling agent's booking in the portal (lib/coLoadingBooking bookingWords): the sentence is kept whole.
   if (c.kind === "agent_booking") return { ...base, kind: "changed", text: c.newNote };
   if (c.kind === "containers") return { ...base, kind: "changed", text: `Number of containers: ${Number(c.oldAmount ?? 0)} → ${Number(c.newAmount ?? 0)}` };
@@ -141,7 +143,7 @@ function hadLeftAt(at: Date, changes: readonly Parameters<typeof changeEntry>[0]
 }
 
 /** The rows of one save carry the same time: in this order then, the stage with what it brought first, whatever else after it. */
-const SAME_TIME = ["stage", "departure", "cutoff", "docs_cutoff", "load_state", "vessel", "voyage", "pol", "pod", "hub", "container_type", "containers", "master_job"];
+const SAME_TIME = ["stage", "departure", "cutoff", "docs_cutoff", "load_state", "screening", "vessel", "voyage", "pol", "pod", "hub", "container_type", "containers", "master_job"];
 const placeOf = (kind: string) => (SAME_TIME.includes(kind) ? SAME_TIME.indexOf(kind) : SAME_TIME.length);
 
 /** A sailing's history, the latest first: its making, every kept change of it, and every shipment that came on or left. */

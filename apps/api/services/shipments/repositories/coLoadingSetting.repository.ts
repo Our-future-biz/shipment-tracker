@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { SCREENING_VALID_DAYS } from "../../../lib/screening";
 import { db } from "../db/db";
 import { changesBetween, type ChangedBy, type KeptChange } from "../lib/coLoadingChange";
 import { checklistFor } from "../lib/coLoadingLog";
@@ -58,5 +59,11 @@ export const coLoadingSettingRepository = {
    */
   async saveWaitingFrom(companyId: string, waitingFrom: string | null, by: ChangedBy, planningVolumePct: number, expected?: string | null): Promise<CoLoadingSettingRecord> {
     return writePart(companyId, by, planningVolumePct, { waitingFrom }, (now) => expected !== undefined && now.waitingFrom !== expected, (now) => changesBetween(now, { waitingFrom }, { waitingFrom: "waiting_from" }));
+  },
+
+  /** Writes how many days a clear sanctions screening counts for (Council Outlay 19, C8). `expected`: the days the dialog showed (writePart). */
+  async saveScreeningDays(companyId: string, screeningValidDays: number, by: ChangedBy, planningVolumePct: number, expected?: number): Promise<CoLoadingSettingRecord> {
+    const inUse = (now: CoLoadingSettingRecord) => now.screeningValidDays ?? SCREENING_VALID_DAYS;
+    return writePart(companyId, by, planningVolumePct, { screeningValidDays }, (now) => expected !== undefined && inUse(now) !== expected, (now) => changesBetween({ days: inUse(now) }, { days: screeningValidDays }, { days: "screening_days" }));
   },
 };

@@ -79,6 +79,10 @@ const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn(async (..._arg
 const names = vi.hoisted(() => ({ userNameOf: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
+// How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
+vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: { get: vi.fn(async () => null) } }));
+vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { documentTypesByShipmentIds: vi.fn(async () => []) } }));
+vi.mock("../../services/coLoadingMatchNotice.service", () => ({ coLoadingMatchNoticeService: { nameScreened: vi.fn(async () => undefined), companyScreened: vi.fn(async () => 0) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("../../services/coLoadingBoxSeals", () => ({ needsSeals: () => false, masterJobSeals: vi.fn(async () => []), lackingOf: () => "", needsVgm: () => false, vgmOnRecord: async () => true, ownBoxLacking: () => "", ownBoxLackingOf: async () => "" }));
 vi.mock("~encore/clients", () => ({ fx, invoicing, customers }));
@@ -897,7 +901,7 @@ describe("linking shipments to a sailing", () => {
       return sailing({ stage });
     });
     expect((await service.setStage(SAILING, "departed", USER)).stage).toBe("departed");
-    expect(repo.setStageRecorded).toHaveBeenCalledWith(SAILING, COMPANY, "departed", { id: "u-user", name: "Jana Nová" }, expect.any(Function), { cancelledStatus: "Cancelled Shipment", markLoaded: expect.any(Function) });
+    expect(repo.setStageRecorded).toHaveBeenCalledWith(SAILING, COMPANY, "departed", { id: "u-user", name: "Jana Nová" }, expect.any(Function), { cancelledStatus: "Cancelled Shipment", markLoaded: expect.any(Function), departureOnLeaving: undefined, loadedWords: "", screeningProof: expect.any(String) });
     await expect(service.setStage(SAILING, "sunk", USER)).rejects.toThrow(/Pick the stage/);
   });
 
@@ -958,7 +962,7 @@ describe("linking shipments to a sailing", () => {
       repo.setLoadStates.mockResolvedValue(true);
       expect(await service.setLoadStates(SAILING, [ids[0]!, ids[1]!, ids[0]!], "short_shipped", USER)).toEqual({ marked: 2 });
       // With the judge of the mark's rule on the stage under the sailing's lock (Review R1-m11).
-      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined, undefined);
+      expect(repo.setLoadStates).toHaveBeenCalledWith(SAILING, [ids[0], ids[1]], COMPANY, "short_shipped", { id: "u-user", name: "Jana Nová" }, expect.any(Function), undefined, undefined, "");
       await expect(service.setLoadStates(SAILING, [ids[0]!], "sunk", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the mark: Booked, In hub, Loaded, Short-shipped." });
       await expect(service.setLoadStates(SAILING, [], "loaded", USER)).rejects.toMatchObject({ code: "invalid_argument", message: "Pick the shipments to mark." });
       repo.setLoadStates.mockResolvedValue(false);

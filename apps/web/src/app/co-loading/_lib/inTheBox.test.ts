@@ -20,6 +20,14 @@ describe("the filters inside a box (Council Outlay 19, K8)", () => {
     expect([insideOf("missing"), insideOf("everything"), insideOf(null)]).toEqual(["missing", null, null]);
   });
 
+  it("offers the shipments without export MRN, in the words of the chip, only while there are any or while picked (C5)", () => {
+    const box = [row("a", "booked", { exportMrn: "missing" }), row("b", "loaded", { exportMrn: "given" }), row("c", "short_shipped", { exportMrn: "missing" }), row("d", "booked")];
+    expect(insideTabs(box, null).find((t) => t.key === "no_mrn")?.label).toBe("1 of 2 without export MRN");
+    expect(box.filter((r) => isInside(r, "no_mrn")).map((r) => r.shipmentId)).toEqual(["a"]);
+    expect(insideTabs(rows, null).some((t) => t.key === "no_mrn")).toBe(false);
+    expect(insideTabs(rows, "no_mrn").find((t) => t.key === "no_mrn")?.label).toBe("Without export MRN 0");
+  });
+
   it("searches the number and the three parties, whatever the case", () => {
     const s = { jobNumber: "CZLCL00000299", customer: "Acme", shipper: null, consignee: "Trade Praha" };
     expect([isSearched(s, " 0299 "), isSearched(s, "acme"), isSearched(s, "PRAHA"), isSearched(s, "x9"), isSearched(s, "  ")]).toEqual([true, true, true, false, true]);

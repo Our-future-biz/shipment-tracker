@@ -4,6 +4,7 @@ import { customers } from "~encore/clients";
 import { companyUsersWithRoles } from "../../../lib/companyUsers";
 import { businessDay, isRealYmd } from "../../../lib/businessDate";
 import { isUniqueViolation } from "../../../lib/db/errors";
+import { SCREENING_VALID_DAYS } from "../../../lib/screening";
 import { isUuid } from "../../../lib/uuid";
 import type { CoLoadingHistoryEntry, CoLoadingServiceItem, CoLoadingSettings, ServiceMoney } from "../interfaces/interfaces";
 import { changeText, MONEY_KIND, type ChangedBy } from "../lib/coLoadingChange";
@@ -13,7 +14,7 @@ import { checklistFor, cleanChecklist, isChecklistDirection } from "../lib/coLoa
 import { coordinatorsProblem } from "../lib/coLoadingAgentRecord";
 import { stillWithAgentRefusal } from "../lib/coLoadingAgentQueue";
 import { bookingsWaitRefusal } from "../lib/coLoadingSailing";
-import { cleanDeliverTo, DEFAULT_PLANNING_VOLUME_PCT, deliverToProblem, inlandWeightProblem, planningPctProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
+import { cleanDeliverTo, DEFAULT_PLANNING_VOLUME_PCT, deliverToProblem, inlandWeightProblem, planningPctProblem, screeningDaysProblem, transitProblem, waitingFromProblem } from "../lib/coLoadingSettings";
 import { coLoadingChangeRepository } from "../repositories/coLoadingChange.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
 import { SERVICE_RUN_LOCKED, canManageServices, checkServiceInput, closedServiceError, sameLaneError, sameLaneService, serviceEditProblem, serviceRunChanges, servicesSeenBy, type CoLoadingServiceInput, type ServiceLane } from "../lib/coLoadingService";
@@ -128,6 +129,7 @@ class CoLoadingServiceService {
       checklistImport: checklistFor(row, "import"),
       checklistExport: checklistFor(row, "export"),
       waitingFrom: row?.waitingFrom ?? null,
+      screeningValidDays: row?.screeningValidDays ?? SCREENING_VALID_DAYS,
     };
   }
 
@@ -142,6 +144,14 @@ class CoLoadingServiceService {
     const problem = waitingFrom === null ? null : waitingFromProblem(waitingFrom, businessDay(new Date()));
     if (problem) throw APIError.invalidArgument(problem);
     await unlessChanged("The day the waiting lists count from was", coLoadingSettingRepository.saveWaitingFrom(actor.companyID, waitingFrom, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected));
+    return this.settings(actor.companyID, actor.role);
+  }
+
+  /** A manager sets how many days a clear sanctions screening counts for in Co-Loading (Council Outlay 19, C8); the Customer Database and Trucking keep the year. */
+  async saveScreeningDays(days: number, actor: { userID: string; companyID: string; role: string }, expected?: number): Promise<CoLoadingSettings> {
+    const problem = screeningDaysProblem(days);
+    if (problem) throw APIError.invalidArgument(problem);
+    await unlessChanged("How long a clear screening counts was", coLoadingSettingRepository.saveScreeningDays(actor.companyID, days, await whoIs(actor.userID), await this.planningVolumePct(actor.companyID), expected));
     return this.settings(actor.companyID, actor.role);
   }
 

@@ -8,9 +8,9 @@ import { serviceDefaultCosts } from "../lib/coLoadingBoxCosts";
 import { rightNow } from "../lib/coLoadingClock";
 import { canManageServices } from "../lib/coLoadingService";
 import { coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
-import { dangerousAboard, declaredRows } from "../lib/boxUtilization";
+import { dangerousAboard, dangerousUnnamedIn, declaredRows } from "../lib/boxUtilization";
 import { boxOverNotice, dangerousSinceLinkedNotice } from "../lib/coLoadingBoxOverNotice";
-import { aboard, goesAhead, isLeaving, isLoadState, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, removalReasonRefusal, SCREENING_UNREAD_NOTE, goAheadHolds, goAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
+import { aboard, goesAhead, isLeaving, isLoadState, joinsClosedRefusal, linkMarkRefusal, LOAD_STATE_LABEL, loadedWithMatchRefusal, loadMarkRefusal, marksLoadedOnLeaving, notMarked, removalReasonRefusal, SCREENING_UNREAD_NOTE, goAheadHolds, goAheadNote, stageMoveRefusal } from "../lib/coLoadingLoadState";
 import { moneyOfRow } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
@@ -26,12 +26,13 @@ import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema"
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { hasContainers, departWithoutBoxRefusal } from "../lib/coLoadingAgentBox";
 import { lackingOf, masterJobSeals, needsVgm, ownBoxLacking, vgmOnRecord } from "./coLoadingBoxSeals";
-import { sailingScreening } from "../lib/coLoadingScreening";
+import { exportMrnOf, noMrnRefusal, noMrnWords } from "../lib/coLoadingCustoms";
+import { sailingScreening, screeningProof } from "../lib/coLoadingScreening";
 import { readAs } from "./coLoadingReadAs";
 import { datesChangedWords, stageWords } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
-import { SERVICE_DEFAULT, type StageOptions, fillOf, listWords, toItem, today } from "./coLoadingSailingShared";
+import { SERVICE_DEFAULT, type StageOptions, fillOf, listWords, rowsOf, toItem, today } from "./coLoadingSailingShared";
 import { CoLoadingSailingMoney } from "./coLoadingSailingMoney";
 export { type StageOptions, fillOf, masterJobArrivalsOf, toItem } from "./coLoadingSailingShared";
 
@@ -114,6 +115,10 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     const screeningUnread = screened?.read === false;
     // Parties nobody screened hold it as a match does (Council Outlay 19, C1); none are counted while the screening could not be read.
     const unscreened = screened?.read ? screened.unscreened : 0;
+    // Dangerous goods nobody named hold it too (C4), and the ones "the rest was loaded" marks with no export MRN ask why (C5).
+    const inBox = screened ? rowsOf(service, await repo.boxShipments(sailing.id, actor.companyID)) : [];
+    const dangerousUnnamed = dangerousUnnamedIn(inBox);
+    const noMrn = markLoaded ? inBox.filter((r) => r.counted && notMarked(r.loadState) && r.exportMrn === "missing").map((r) => r.jobNumber) : [];
     const reason = (opts.screeningReason ?? "").trim();
     const row = await repo.setStageRecorded(
       sailing.id,
@@ -123,7 +128,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
       (now, unmarked, nowRow, waitingBookings) => {
         // What a box we send ourselves has no record of as it leaves: a manager's step, with the reason (Council Outlay 19, C3).
         const boxLacking = nowRow && isLeaving(now, stage) ? ownBoxLacking(nowRow, service, seals, vgmKnown) : "";
-        const holds = { screeningHits, unscreened, boxLacking };
+        const holds = { screeningHits, unscreened, dangerousUnnamed, boxLacking };
         const judged = stageChange(now, stage, goAheadNote(goAheadHolds(now, stage, holds), reason) || (screeningUnread && goesAhead(now, stage) ? SCREENING_UNREAD_NOTE : ""));
         if ("error" in judged) throw APIError.invalidArgument(judged.error);
         // The stage is already this one - a colleague's change won, or the call was sent again: nothing is recorded,
@@ -151,9 +156,11 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
         if (leaving && !opts.departureDate && nowRow && !nowRow.departureDate) throw APIError.invalidArgument("This sailing has no departure date: give the day it left.");
         if (opts.clearAtd && !(stageHasLeft(now) && !stageHasLeft(stage))) throw APIError.invalidArgument("The actual departure is cleared only when a sailing that has left is set back.");
         refuse(stageMoveRefusal(now, stage, { ...judgedOn, ...holds, screeningReason: reason, screeningUnread }));
+        const unlicensed = marksLoadedOnLeaving(now, stage, markLoaded) ? noMrnRefusal(noMrn, opts.noMrnReason) : null;
+        if (unlicensed) throw APIError.failedPrecondition(unlicensed);
         return judged.change;
       },
-      { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate },
+      { cancelledStatus: CANCELLED_STATUS, markLoaded: (now) => isSailingStage(stage) && marksLoadedOnLeaving(now, stage, markLoaded), departureOnLeaving: opts.departureDate, loadedWords: noMrnWords(noMrn, opts.noMrnReason), screeningProof: screened ? screeningProof(screened) : undefined },
     );
     if (!row) throw APIError.notFound("Sailing not found");
     if (row.stage !== sailing.stage) await coLoadingAgentRecordService.weChanged(row.id, "stage", stageWords(row.stage, row.departureDate), actor);
@@ -166,24 +173,32 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
    * what "sailed" and the load list go by, and a Short-shipped one takes no room in the box and no share of its costs. Once the
    * sailing has left, only managers and admins set one back to Booked or In hub (Test Council
    * S1-06) - judged again on the stage under the sailing's lock, which a stage change takes too: one
-   * set to Departed while the mark waited for it holds (Review R1-m11).
+   * set to Departed while the mark waited for it holds (Review R1-m11). Export cargo with no MRN is
+   * marked Loaded only with a reason, which the history keeps (Council Outlay 19, C5).
    */
-  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox, said?: SaidOfMark): Promise<{ marked: number }> {
+  async setLoadStates(id: string, shipmentIds: string[], state: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox, said?: SaidOfMark, noMrnReason?: string): Promise<{ marked: number }> {
     const ids = this.several(shipmentIds, "mark");
     if (!isLoadState(state)) throw APIError.invalidArgument(`Pick the mark: ${Object.values(LOAD_STATE_LABEL).join(", ")}.`);
     const sailing = await this.get(id, actor.companyID);
-    await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
+    const service = await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     const isManager = canManageServices(actor.role ?? "");
     const notYours = loadMarkRefusal(sailing.stage, state, isManager);
     if (notYours) throw APIError.permissionDenied(notYours);
     // Read before the lock (it asks the Customer Database), judged under it: a Short-shipped one marked Loaded comes aboard.
     const aboard = state === "loaded" && !isManager && sailing.stage !== "open" ? await this.screeningAboard(sailing.id, ids, actor.companyID) : null;
+    // Not of one Loaded already, nor of the handling agent: our customs papers are not theirs to answer for.
+    const noMrn =
+      state === "loaded" && service.direction === "export" && actor.role !== AGENT_ROLE
+        ? rowsOf(service, await repo.boxShipments(sailing.id, actor.companyID)).filter((r) => ids.includes(r.shipmentId) && r.loadState !== "loaded" && r.exportMrn === "missing").map((r) => r.jobNumber)
+        : [];
+    const unlicensed = noMrnRefusal(noMrn, noMrnReason);
+    if (unlicensed) throw APIError.failedPrecondition(unlicensed);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
     const judged = (now: CoLoadingSailingRecord) => {
       const refusal = loadMarkRefusal(now.stage, state, isManager) ?? loadedWithMatchRefusal(now.stage, state, isManager, aboard);
       if (refusal) throw APIError.permissionDenied(refusal);
     };
-    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged, within, said))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
+    if (!(await repo.setLoadStates(sailing.id, ids, actor.companyID, state, by, judged, within, said, noMrnWords(noMrn, noMrnReason)))) throw APIError.notFound("A shipment is no longer on this sailing: nothing was marked. Read the list again.");
     // Short-shipped takes it out of the box, any other mark puts it back: the "told that it is over" mark follows.
     await this.boxTouched(sailing.id, actor.companyID, [], false);
     if (state !== "short_shipped") await this.tellDangerousAboard(sailing.id, ids, actor);
@@ -210,7 +225,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
   private async screeningAboard(sailingId: string, shipmentIds: readonly string[], companyId: string): Promise<{ hits: number; read: boolean }> {
     const parties = (await repo.partiesOf([sailingId], companyId)).filter((p) => shipmentIds.includes(p.shipmentId)).map((p) => ({ ...p, loadState: "loaded" }));
     const known = await this.lastScreenings(parties, companyId);
-    const own = sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName);
+    const own = sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName, null, known?.validDays);
     return { hits: own.hits, read: own.read };
   }
 
@@ -258,7 +273,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
    * "Move to another sailing": the shipment leaves this sailing for another of the same service,
    * with the reason it is left behind here, in one turn. Not while the service is closed.
    */
-  async moveShipment(sailingId: string, shipmentId: string, toSailingId: string, reason: string, actor: { userID: string; companyID: string }): Promise<void> {
+  async moveShipment(sailingId: string, shipmentId: string, toSailingId: string, reason: string, actor: { userID: string; companyID: string; role?: string }): Promise<void> {
     const { from, day } = await this.moveAsked(sailingId, toSailingId, reason, actor.companyID);
     // A shipment the box is not for stays out of the next box too (K3): it is taken off, not moved on.
     const service = await coLoadingServiceService.get(from.serviceId, actor.companyID);
@@ -266,7 +281,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     const odd = moved ? oddInBox(service.mode, moved, service.direction) : null;
     if (moved && odd) throw APIError.failedPrecondition(`${moved.jobNumber} is ${odd}: it cannot go on another sailing of this service. Remove it from this one instead.`);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const outcome = isUuid(shipmentId) ? await repo.move(from.id, toSailingId, shipmentId, actor.companyID, by, reason.trim(), this.moveJudged(reason, day)) : "not_on_it";
+    const outcome = isUuid(shipmentId) ? await repo.move(from.id, toSailingId, shipmentId, actor.companyID, by, reason.trim(), await this.moveJudged(reason, day, [shipmentId], toSailingId, actor)) : "not_on_it";
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "not_on_it") throw APIError.notFound("The shipment is not on this sailing.");
     await Promise.all([this.boxTouched(toSailingId, actor.companyID, [shipmentId], false), this.boxTouched(from.id, actor.companyID, [], false)]);
@@ -275,12 +290,19 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
   /**
    * A move judged again on both sailings as they are under their lock (repository moveMany): the
    * target may have left or been removed since it was read. The new links keep the reason when the
-   * target is closed for cargo (Council Outlay 14, C3) or past its cut-off.
+   * target is closed for cargo (Council Outlay 14, C3) or past its cut-off; a shipment with a party that matched goes
+   * into such a box only by a manager (Council Outlay 19, C8) - its screening is read before the lock.
    */
-  private moveJudged(reason: string, day: string): MoveJudge {
+  private async moveJudged(reason: string, day: string, shipmentIds: readonly string[], toSailingId: string, actor: { companyID: string; role?: string }): Promise<MoveJudge> {
+    const isManager = canManageServices(actor.role ?? "");
+    const closed = (s: Parameters<typeof closedByCutoff>[0]) => s.stage === "closed" || (actor.role !== AGENT_ROLE && closedByCutoff(s, rightNow()));
+    const target = isManager || !isUuid(toSailingId) ? null : await repo.get(toSailingId, actor.companyID);
+    const screened = target && closed(target) ? await this.screeningToLink(shipmentIds, actor.companyID) : null;
     return (from, to) => {
       const refusal = moveRefusal(from, to, reason, day);
       if (refusal) throw APIError.invalidArgument(refusal);
+      const matched = to ? joinsClosedRefusal(closed(to), isManager, screened) : null;
+      if (matched) throw APIError.permissionDenied(matched);
       return to && linkAsksReason(to, rightNow()) ? reason.trim() : "";
     };
   }
@@ -458,7 +480,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
    * Moves several shipments to another sailing of the service with one reason, all or none (Council
    * Outlay 14, A9): the rules of a single move hold for each. Not while the service is closed.
    */
-  async moveShipments(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, actor: { userID: string; companyID: string }, within?: WithinBox): Promise<{ moved: number }> {
+  async moveShipments(sailingId: string, shipmentIds: string[], toSailingId: string, reason: string, actor: { userID: string; companyID: string; role?: string }, within?: WithinBox): Promise<{ moved: number }> {
     const ids = this.several(shipmentIds, "move");
     const { from, day } = await this.moveAsked(sailingId, toSailingId, reason, actor.companyID, ids.length > 1);
     // A shipment the box is not for stays out of the next box too (K3): none is moved while one of them is such.
@@ -469,7 +491,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     });
     if (odd.length > 0) throw APIError.failedPrecondition(`${odd.join(", ")}: ${odd.length === 1 ? "it" : "they"} cannot go on another sailing of this service. Remove ${odd.length === 1 ? "it" : "them"} from this one instead. Nothing was moved.`);
     const by = { id: actor.userID, name: await userNameOf(actor.userID) };
-    const outcome = await repo.moveMany(from.id, toSailingId, ids, actor.companyID, by, reason.trim(), this.moveJudged(reason, day), within);
+    const outcome = await repo.moveMany(from.id, toSailingId, ids, actor.companyID, by, reason.trim(), await this.moveJudged(reason, day, ids, toSailingId, actor), within);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");
     if (outcome === "not_on_it") throw APIError.notFound("A shipment is no longer on this sailing: nothing was moved. Read the list again.");
     await Promise.all([this.boxTouched(toSailingId, actor.companyID, ids, false), this.boxTouched(from.id, actor.companyID, [], false)]);
@@ -523,7 +545,7 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     if (noMark) throw APIError.invalidArgument(noMark);
     // Closed for cargo or later: the shipment still goes on it, with the reason kept on its link (C3).
     // So does one past its cut-off though nobody closed it (Council Outlay 19, K12). Not asked of the handling agent, who runs its own boxes.
-    const late = (s: CoLoadingSailingRecord | CoLoadingSailingItem) => actor.role !== AGENT_ROLE && closedByCutoff(s, rightNow());
+    const late = (s: Parameters<typeof closedByCutoff>[0]) => actor.role !== AGENT_ROLE && closedByCutoff(s, rightNow());
     const noReason = linkReasonRefusal(sailing.stage, reason, late(sailing));
     if (noReason) throw APIError.invalidArgument(noReason);
     const found = await repo.shipmentsToLink(ids.filter(isUuid), actor.companyID);
@@ -533,13 +555,18 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     if (refusals.length > 0) throw APIError.failedPrecondition(refusals.join(" "));
     // Read before the lock (it asks the Customer Database), judged under it.
     const isManager = canManageServices(actor.role ?? "");
-    const aboard = loadState === "loaded" && !isManager ? await this.screeningToLink(ids, actor.companyID) : null;
+    // So is one put in a box closed for cargo (Council Outlay 19, C8).
+    const closed = (s: Parameters<typeof closedByCutoff>[0]) => s.stage === "closed" || late(s);
+    const aboard = !isManager && (loadState === "loaded" || closed(sailing)) ? await this.screeningToLink(ids, actor.companyID) : null;
+    // Why it joins so late is asked already; that it went without an export MRN is kept with it (C5).
+    const missing = loadState === "loaded" ? found.filter((s) => exportMrnOf(s, service.direction) === "missing").map((s) => s.jobNumber) : [];
+    const noMrn = missing.length > 0 ? `no export MRN on ${missing.sort().join(", ")}` : "";
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
       const refused = linkMarkRefusal(now.stage, loadState) ?? linkReasonRefusal(now.stage, reason, late(now));
       if (refused) throw APIError.invalidArgument(refused);
-      const matched = loadState === "loaded" ? loadedWithMatchRefusal(now.stage, loadState, isManager, aboard, "link") : null;
+      const matched = loadState === "loaded" ? loadedWithMatchRefusal(now.stage, loadState, isManager, aboard, "link") : joinsClosedRefusal(closed(now), isManager, aboard);
       if (matched) throw APIError.permissionDenied(matched);
-      const note = now.stage === "open" && !late(now) ? "" : (reason ?? "").trim();
+      const note = now.stage === "open" && !late(now) ? "" : [(reason ?? "").trim(), noMrn].filter(Boolean).join(" · ");
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
     }, within, said);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");

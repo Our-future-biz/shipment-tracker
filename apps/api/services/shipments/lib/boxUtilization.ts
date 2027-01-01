@@ -34,6 +34,8 @@ export interface BoxShipment {
   cancelled: boolean;
   /** Why it is an odd one in this box (lib/coLoadingSailing oddInBox): "Air Freight", "Full Load"; null when it belongs. */
   odd: string | null;
+  /** Whether it has the export MRN it needs (lib/coLoadingCustoms exportMrnOf); left out where none is wanted. */
+  exportMrn?: "given" | "missing";
   dangerous: string;
   outOfGauge: string;
   temperatureControlled: string;
@@ -98,6 +100,17 @@ export function adrOf(lines: readonly { adrUn?: string | null; adrClass?: string
   return [...new Set(named)];
 }
 
+const filled = (v: string | null | undefined) => !!v?.trim();
+type DangerousLine = Pick<BoxShipment["cargoDimensions"][number], "adrUn" | "adrClass" | "adrPackingGroup" | "adrLimitedQuantity">;
+
+/** A cargo line that names its dangerous goods in full: the UN number and the class. */
+export const goodsNamed = (l: DangerousLine): boolean => filled(l.adrUn) && filled(l.adrClass);
+/** A line that says it is dangerous goods, and lacks the UN number or the class. */
+export const goodsHalfNamed = (l: DangerousLine): boolean => !goodsNamed(l) && (filled(l.adrUn) || filled(l.adrClass) || !!l.adrPackingGroup || l.adrLimitedQuantity === true);
+
+/** Dangerous goods nobody named (Council Outlay 19, C4): no line gives the UN number and the class, or one that says it is dangerous lacks either. */
+const unnamedGoods = (lines: readonly DangerousLine[]): boolean => !lines.some(goodsNamed) || lines.some(goodsHalfNamed);
+
 /** The dangerous-goods classes among these marks ("UN 1263 · class 3" → "3"), each once, in order. */
 export const adrClassesOf = (adr: readonly string[]): string[] => [...new Set(adr.flatMap((a) => /class (\S+)/.exec(a)?.[1] ?? []))].sort();
 
@@ -142,6 +155,9 @@ export interface BoxPlanning {
 /** Whether a row is dangerous cargo in the box or meant for it (owner's decision, 29 Dec 2026). */
 export const dangerousAboard = (r: Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState">): boolean => r.dangerous && aboard(r);
 
+/** How many shipments in the box are dangerous goods with no UN number and class: what holds its closing. */
+export const dangerousUnnamedIn = (rows: readonly Pick<BoxUtilizationRow, "counted" | "dangerous" | "loadState" | "dangerousUnnamed">[]): number => rows.filter((r) => dangerousAboard(r) && r.dangerousUnnamed === true).length;
+
 /**
  * The fill of a box. `capacity` is null for a container type the capacity table does not have. An
  * inland weight below the box's own limit becomes the limit of the weight meter: the box is full
@@ -183,6 +199,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       // Dangerous now, and it was not on the day it was linked (Owl Council 2, C10): whoever closes the box must know.
       dangerousSinceLinked: dangerous && s.dangerousAtLink === false,
       adr: adrOf(s.cargoDimensions),
+      ...(dangerous && unnamedGoods(s.cargoDimensions) ? { dangerousUnnamed: true as const } : {}),
+      ...(s.exportMrn ? { exportMrn: s.exportMrn } : {}),
       outOfGauge: yes(s.outOfGauge),
       temperatureControlled: yes(s.temperatureControlled),
       odd: s.odd,

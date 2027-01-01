@@ -10,7 +10,7 @@ import { businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
-import { notOneNumber, planningPctProblem, waitingFromProblem } from "../_lib/figures";
+import { notOneNumber, planningPctProblem, screeningDaysProblem, waitingFromProblem } from "../_lib/figures";
 import { rebase, refusedMeanwhile, startFrom, type Edited } from "../_lib/meanwhile";
 import type { ChecklistDirection } from "../_lib/sailingLog";
 import { afterPartSave, checklistProblem, checklistSteps, partNowWords, partUnsaved, plannedCbm, settingsForm, START_PCT, unsavedWords, type SettingsForm, type SettingsPart } from "../_lib/settingsForm";
@@ -18,7 +18,7 @@ import { ChangedMeanwhile } from "./ChangedMeanwhile";
 import { ChangeHistory } from "./ChangeHistory";
 
 /** The dialog while its settings are read: empty, never the ones read last time as if they were the stored ones. */
-const NOT_READ: SettingsForm = { pct: null, from: "", import: "", export: "" };
+const NOT_READ: SettingsForm = { pct: null, from: "", days: null, import: "", export: "" };
 /** What the share means on three common boxes: their inside volumes in cbm. */
 const EXAMPLES: [string, number][] = [
   ["20' DC", 33.1],
@@ -30,7 +30,7 @@ const EXAMPLES: [string, number][] = [
 // cargo never fills the whole box, so Box utilization measures against this planning volume.
 // Everyone sees the figure; managers and admins change it.
 export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { settings, isError, refetch, save, saveChecklist, saveWaitingFrom } = useCoLoadingSettings();
+  const { settings, isError, refetch, save, saveChecklist, saveWaitingFrom, saveScreeningDays } = useCoLoadingSettings();
   const message = useMessages();
   const canEdit = settings?.canEdit ?? false;
   // The share, the day the waiting lists count from (Owl Council 2, L3) and the sailings' checklists (Council
@@ -43,6 +43,9 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
   const [pctTyped, setPctTyped] = useState("");
   const pctUnread = notOneNumber(pctTyped);
   const pctProblem = pctUnread ? `${pctUnread}: type one number.` : planningPctProblem(pct);
+  const [daysTyped, setDaysTyped] = useState("");
+  const daysUnread = notOneNumber(daysTyped);
+  const daysProblem = daysUnread ? `${daysUnread}: type one number.` : screeningDaysProblem(form.days);
   // What is wrong with the day the waiting lists count from, once it was to be saved; the field tells a half-typed day.
   const [fromProblem, setFromProblem] = useState<string | null>(null);
   const fromRef = useRef<InputRef>(null);
@@ -63,6 +66,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
     setChanged([]);
     setLeaving(false);
     setPctTyped("");
+    setDaysTyped("");
     setFromProblem(null);
     setReading(true);
     void refetch().then(({ data, isError: failed }) => {
@@ -117,6 +121,15 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
       await failed(err);
     }
   };
+  const saveDays = async () => {
+    if (form.days === null || daysProblem) return;
+    try {
+      took("days", await saveScreeningDays.mutateAsync({ days: form.days, expected: shown.days ?? undefined }));
+      message.success(`A clear screening counts for ${form.days} days in Co-Loading`);
+    } catch (err) {
+      await failed(err);
+    }
+  };
   const saveList = async (direction: ChecklistDirection) => {
     const steps = checklistSteps(form[direction]);
     const problem = checklistProblem(steps);
@@ -150,7 +163,7 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
       onClose={close}
       title="Co-Loading settings"
       size="large"
-      subtitle="How full a box is planned to, and the checklist every sailing carries."
+      subtitle="How full a box is planned to, how long a clear screening counts, and the checklist every sailing carries."
       footer={
         <div className="flex justify-end gap-2">
           {canEdit && (
@@ -235,6 +248,36 @@ export function CoLoadingSettingsModal({ open, onClose }: { open: boolean; onClo
           {fromProblem && (
             <span className="text-[12px] text-red-600" role="alert">
               {fromProblem}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
+          <span className={LABEL_TEXT}>A clear sanctions screening counts for (days)</span>
+          <span className={HINT}>
+            After that a party is to be screened again, and only a manager closes a sailing with it. From 30 to 365, for Co-Loading only: the Customer Database and Trucking go by a year.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <DecimalInput
+              aria-label="How many days a clear sanctions screening counts for"
+              controls={false}
+              disabled={!canEdit || reading}
+              value={form.days}
+              onChange={(days) => {
+                set({ days });
+                setDaysTyped("");
+              }}
+              onInput={setDaysTyped}
+              className="!w-[110px]"
+            />
+            {canEdit && (
+              <Button size="small" loading={saveScreeningDays.isPending} disabled={form.days === null || daysProblem !== null || !partUnsaved(edited, "days")} onClick={() => void saveDays()}>
+                Save the days
+              </Button>
+            )}
+          </div>
+          {daysProblem && (
+            <span className="text-[12px] text-red-600" role="alert">
+              {daysProblem}
             </span>
           )}
         </div>

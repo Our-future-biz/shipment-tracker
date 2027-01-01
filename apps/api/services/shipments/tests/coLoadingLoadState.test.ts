@@ -196,8 +196,8 @@ describe("what holds a sailing until a manager says why (Council Outlay 19, C1, 
   const manager = { ...user, isManager: true };
 
   it("holds closing and leaving for parties nobody screened, as for a match", () => {
-    expect(stageMoveRefusal("open", "closed", { ...user, unscreened: 2 })).toEqual({ denied: "2 parties on this sailing were not screened, or not within the year: only a manager sets it to Closed for cargo, with the reason." });
-    expect(stageMoveRefusal("closed", "departed", { ...manager, unscreened: 1 })).toEqual({ refused: "A party on this sailing was not screened, or not within the year: say why it goes ahead to Departed." });
+    expect(stageMoveRefusal("open", "closed", { ...user, unscreened: 2 })).toEqual({ denied: "2 parties on this sailing were not screened, or their screening has run out: only a manager sets it to Closed for cargo, with the reason." });
+    expect(stageMoveRefusal("closed", "departed", { ...manager, unscreened: 1 })).toEqual({ refused: "A party on this sailing was not screened, or its screening has run out: say why it goes ahead to Departed." });
     expect(stageMoveRefusal("closed", "departed", { ...manager, unscreened: 1, screeningReason: "ordered" })).toBeNull();
   });
 

@@ -202,7 +202,7 @@ export function rowNotes(row: Pick<BoxRow, "counted" | "weightMissing" | "volume
 /** The dangerous and special cargo of a box (Council Outlay 14, A11): what the stuffing and the co-loader must know of. */
 export interface SpecialCargo {
   /** The counted shipments with dangerous cargo, each with the UN numbers and classes its cargo lines name. */
-  dangerous: { shipmentId: string; jobNumber: string; customer: string; adr: string[] }[];
+  dangerous: { shipmentId: string; jobNumber: string; customer: string; adr: string[]; /** Its UN number or its class is missing (Council Outlay 19, C4). */ unnamed: boolean; /** "no MSDS and no Dangerous Goods Declaration on file"; "" for both there, or not known. */ papers: string }[];
   /** The classes among them, each once. */
   classes: string[];
   notStackable: number;
@@ -210,19 +210,22 @@ export interface SpecialCargo {
   temperatureControlled: number;
   /** Two or more classes share the box: segregation is to be checked. */
   mixedClasses: boolean;
-  /** A dangerous shipment whose lines name no UN number or class. */
+  /** Dangerous shipments with no UN number and class. */
   unnamed: number;
 }
+
+/** The safety papers a dangerous shipment still lacks: a warning, nothing waits for them. */
+export const safetyPapersWords = (missing: readonly string[] | undefined): string => (missing && missing.length > 0 ? `no ${missing.join(" and no ")} on file` : "");
 
 /** A box's dangerous and special cargo, from the rows aboard; null when it holds none of it. */
 export function specialCargoOf(box: BoxUtilization): SpecialCargo | null {
   const counted = box.rows.filter(isAboard);
-  const dangerous = counted.filter((r) => r.dangerous).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber, customer: r.customer, adr: r.adr ?? [] }));
+  const dangerous = counted.filter((r) => r.dangerous).map((r) => ({ shipmentId: r.shipmentId, jobNumber: r.jobNumber, customer: r.customer, adr: r.adr ?? [], unnamed: r.dangerousUnnamed ?? (r.adr ?? []).length === 0, papers: safetyPapersWords(r.safetyPapersMissing) }));
   const count = (pick: (r: BoxRow) => boolean) => counted.filter(pick).length;
   const [notStackable, outOfGauge, temperatureControlled] = [count((r) => r.notStackable), count((r) => r.outOfGauge), count((r) => r.temperatureControlled)];
   if (dangerous.length === 0 && notStackable + outOfGauge + temperatureControlled === 0) return null;
   const classes = [...new Set(dangerous.flatMap((d) => d.adr.flatMap((a) => /class (\S+)/.exec(a)?.[1] ?? [])))].sort();
-  return { dangerous, classes, notStackable, outOfGauge, temperatureControlled, mixedClasses: classes.length > 1, unnamed: dangerous.filter((d) => d.adr.length === 0).length };
+  return { dangerous, classes, notStackable, outOfGauge, temperatureControlled, mixedClasses: classes.length > 1, unnamed: dangerous.filter((d) => d.unnamed).length };
 }
 
 /** How full the box is, for the tile: "92% full", "Over: 104%", "Empty", or a dash when the type has no capacity. */

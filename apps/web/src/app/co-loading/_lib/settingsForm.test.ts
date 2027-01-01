@@ -9,8 +9,8 @@ describe("Co-Loading settings' dialog", () => {
   const typing = (more: object) => ({ ...open, form: { ...open.form, ...more } });
 
   it("shows the stored settings, and the starting figure before they are read", () => {
-    expect(settingsForm(stored)).toEqual({ pct: 85, from: "", import: "Booking confirmed\nSeal checked", export: "VGM sent" });
-    expect(settingsForm(null)).toEqual({ pct: 85, from: "", import: "", export: "" });
+    expect(settingsForm(stored)).toEqual({ pct: 85, from: "", days: 365, import: "Booking confirmed\nSeal checked", export: "VGM sent" });
+    expect(settingsForm(null)).toEqual({ pct: 85, from: "", days: 365, import: "", export: "" });
   });
 
   it("plans a box to the figure Box utilization measures against, rounded once (CO31-1795)", () => {
@@ -23,6 +23,7 @@ describe("Co-Loading settings' dialog", () => {
     expect(unsavedWords(open)).toBe("");
     expect(partUnsaved(typing({ export: "VGM sent\n" }), "export")).toBe(false);
     expect(unsavedWords(typing({ from: "2026-12-01", import: "Booking confirmed" }))).toBe("the day the waiting lists count from, the import checklist");
+    expect(unsavedWords(typing({ days: 180 }))).toBe("how long a clear screening counts");
     // An emptied share is typed too.
     expect(unsavedWords(typing({ pct: null }))).toBe("the planning share");
   });

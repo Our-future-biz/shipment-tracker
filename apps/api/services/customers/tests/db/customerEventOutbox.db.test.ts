@@ -39,6 +39,29 @@ describe.skipIf(!process.env.CUSTOMERS_DB_TESTS)("a customer's change events", (
     }
   });
 
+  it("are owed by a screening that matched, not by a clear one (Council Outlay 19, C6)", async () => {
+    const { db } = await import("../../db/db");
+    const { customerScreeningRepository } = await import("../../repositories/customerScreening.repository");
+    const { customerEventOutboxTable: outbox } = await import("../../schemas/customerEventOutbox.schema");
+    const { customerTable } = await import("../../schemas/customer.schema");
+    const { customerScreeningTable } = await import("../../schemas/customerScreening.schema");
+    const { eq } = await import("drizzle-orm");
+    const company = randomUUID();
+    const [customer] = await db.insert(customerTable).values({ companyId: company, ico: "", companyName: "Alfa" }).returning();
+    const owed = () => db.select().from(outbox).where(eq(outbox.companyId, company));
+    const write = (result: "clear" | "match") => ({ result, lists: "EU", note: "x", screenedBy: "jana@x.cz", screenedByUserId: null });
+    try {
+      await customerScreeningRepository.record(company, customer!.id, write("clear"), () => undefined);
+      expect(await owed()).toEqual([]);
+      await customerScreeningRepository.record(company, customer!.id, write("match"), () => undefined);
+      expect(await owed()).toMatchObject([{ customerId: customer!.id, status: "pending" }]);
+    } finally {
+      await db.delete(outbox).where(eq(outbox.companyId, company));
+      await db.delete(customerScreeningTable).where(eq(customerScreeningTable.companyId, company));
+      await db.delete(customerTable).where(eq(customerTable.companyId, company));
+    }
+  });
+
   // "Send again" on a company's page (review of system-30): only its own failed events, of its own company.
   it("that failed for good are found per customer and company, and sent again with a fresh count", async () => {
     const { db } = await import("../../db/db");

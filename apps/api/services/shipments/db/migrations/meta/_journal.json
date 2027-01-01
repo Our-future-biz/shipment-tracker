@@ -239,6 +239,13 @@
       "when": 1798800112373,
       "tag": "0033_hot_lifeguard",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798802051423,
+      "tag": "0034_flashy_storm",
+      "breakpoints": true
     }
   ]
 }

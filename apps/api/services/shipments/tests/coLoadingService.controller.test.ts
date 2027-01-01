@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // user comes from a stubbed getAuthData. The role check itself (lib/rbac requireRole) is the real one.
 const COMPANY = "86f202b1-7449-441b-9c5b-5bf4d89f8d88";
 const who = vi.hoisted(() => ({ role: "user" }));
-const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), setDeliverTo: vi.fn(), setHandlingAgent: vi.fn(), saveWaitingFrom: vi.fn() }));
+const services = vi.hoisted(() => ({ update: vi.fn(), money: vi.fn(), saveMoney: vi.fn(), list: vi.fn(), get: vi.fn(), settings: vi.fn(), setTransit: vi.fn(), setDeliverTo: vi.fn(), setHandlingAgent: vi.fn(), saveWaitingFrom: vi.fn(), saveScreeningDays: vi.fn() }));
 const sailings = vi.hoisted(() => ({ trend: vi.fn(), months: vi.fn(), setInlandWeight: vi.fn(), savePlanningPct: vi.fn() }));
 const calls = vi.hoisted(() => ({ called: vi.fn() }));
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
@@ -34,6 +34,7 @@ const MANAGERS_ONLY: [keyof typeof controller, () => ReturnType<typeof vi.fn>, R
   // The month view (Owl Council 2, M4), a service's transit days (S7) and the day the waiting lists count from (L3).
   ["coLoadingServiceMonths", () => sailings.months, {}],
   ["coLoadingServiceTransit", () => services.setTransit, { transitDays: 18, hubDays: 3 }],
+  ["coLoadingSettingsScreeningDays", () => services.saveScreeningDays, { days: 180 }],
   ["coLoadingSettingsWaitingFrom", () => services.saveWaitingFrom, { waitingFrom: "2026-12-01" }],
   // The service's handling agent, whose accounts get its sailings.
   ["coLoadingServiceHandlingAgent", () => services.setHandlingAgent, { handlingAgentId: "a1" }],

@@ -36,6 +36,12 @@ export type LinkedCargo = Omit<BoxShipment, "cancelled" | "odd"> & {
   actualDeparture: string | null;
   /** A Domestic or Road Department job's rates go by its delivery. */
   department: string;
+  /** What customs holds of it (Council Outlay 19, C5). */
+  customsStatus: string;
+  customsProcedure: string;
+  customsOffice: string;
+  customsDeadline: string;
+  mrn: string;
   plannedDeliveryDate: string | null;
   actualDeliveryDate: string | null;
   masterJobId: string | null;
@@ -194,14 +200,16 @@ export const heldLive = (tx: Tx, ids: string[], companyId: string): Promise<CoLo
 /** The live sailings of these services that have not left by their stage. */
 export const stillHere = (serviceIds: string[], companyId: string) => and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), inArray(sailings.stage, ["open", "closed"]));
 
+/** The sailing is of an export service: its box is unpacked abroad. */
+export const ofExportService = sql`EXISTS (SELECT 1 FROM ${coLoadingServiceTable} WHERE ${coLoadingServiceTable.id} = ${sailings.serviceId} AND ${coLoadingServiceTable.companyId} = ${sailings.companyId} AND ${coLoadingServiceTable.direction} = 'export')`;
+
 /** Those of onTheWaterOfServices. */
 export const onWater = (serviceIds: string[], companyId: string, arrivedSince?: Date) => {
-  const exportService = sql`EXISTS (SELECT 1 FROM ${coLoadingServiceTable} WHERE ${coLoadingServiceTable.id} = ${sailings.serviceId} AND ${coLoadingServiceTable.companyId} = ${sailings.companyId} AND ${coLoadingServiceTable.direction} = 'export')`;
   const lately = arrivedSince
     ? and(
         inArray(sailings.stage, ["arrived", "devanned"]),
         sql`EXISTS (SELECT 1 FROM ${costChanges} WHERE ${costChanges.companyId} = ${sailings.companyId} AND ${costChanges.sailingId} = ${sailings.id} AND ${costChanges.kind} = 'stage' AND ${costChanges.newNote} ~ '^(Arrived|Devanned)' AND ${costChanges.changedAt} >= ${arrivedSince.toISOString()}::timestamptz)`,
       )
     : undefined;
-  return and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(eq(sailings.stage, "departed"), and(eq(sailings.stage, "arrived"), sql`NOT ${exportService}`), lately));
+  return and(eq(sailings.companyId, companyId), inArray(sailings.serviceId, serviceIds), isNull(sailings.deletedAt), or(eq(sailings.stage, "departed"), and(eq(sailings.stage, "arrived"), sql`NOT ${ofExportService}`), lately));
 };

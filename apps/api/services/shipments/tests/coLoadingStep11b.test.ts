@@ -39,8 +39,8 @@ describe("the parties a sailing carries (C9)", () => {
       CANCELLED,
     );
     expect(screening.parties).toEqual([
-      { customerId: A, name: "Acme s.r.o.", roles: ["Customer", "Consignee"], jobNumbers: ["CZLCL1", "CZLCL2"], state: "clear", screenedAt: "2026-06-01T08:00:00Z" },
-      { customerId: B, name: "Ningbo Tools Co.", roles: ["Shipper"], jobNumbers: ["CZLCL2"], state: "clear", screenedAt: "2026-06-01T08:00:00Z" },
+      { customerId: A, name: "Acme s.r.o.", roles: ["Customer", "Consignee"], jobNumbers: ["CZLCL1", "CZLCL2"], state: "clear", screenedAt: "2026-06-01T08:00:00Z", ageing: true },
+      { customerId: B, name: "Ningbo Tools Co.", roles: ["Shipper"], jobNumbers: ["CZLCL2"], state: "clear", screenedAt: "2026-06-01T08:00:00Z", ageing: true },
     ]);
     expect(screening).toMatchObject({ read: true, unscreened: 0, hits: 0 });
   });

@@ -153,8 +153,10 @@ export function BoxUtilizationTab({ sailing, service, serviceClosed, onOpenShipm
                           </Pill>
                         ))
                       ) : (
-                        <Pill tone="red">Dangerous: no UN number or class on its cargo lines</Pill>
+                        <Pill tone="red" className="!whitespace-normal">Dangerous: no UN number or class on its cargo lines</Pill>
                       )}
+                      {d.unnamed && d.adr.length > 0 && <Pill tone="red">UN number or class missing</Pill>}
+                      {d.papers && <Pill tone="amber" className="!whitespace-normal">{d.papers}</Pill>}
                     </span>
                   </li>
                 ))}
@@ -167,7 +169,7 @@ export function BoxUtilizationTab({ sailing, service, serviceClosed, onOpenShipm
                 `${special.outOfGauge} out of gauge`,
                 `${special.temperatureControlled} temperature controlled`,
               ].join(" · ")}
-              . The app names them; it does not check segregation.
+              . The app names them; it does not check segregation.{special.unnamed > 0 ? " Without a UN number and class, only a manager closes the sailing for cargo, with the reason." : ""}
             </p>
           </div>
         </SectionCard>

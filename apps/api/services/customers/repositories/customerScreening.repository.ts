@@ -1,7 +1,8 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { TenantRepository } from "../../../lib/db/repository";
-import type { ScreeningResult } from "../../../lib/screening";
+import { isScreeningHit, type ScreeningResult } from "../../../lib/screening";
 import { db } from "../db/db";
+import { oweCustomerChanged } from "./customerEventOutbox.repository";
 import { customerTable, type CustomerRecord } from "../schemas/customer.schema";
 import type { ScreeningsCleared } from "../interfaces/interfaces";
 import { customerScreeningTable, type CustomerScreeningRecord } from "../schemas/customerScreening.schema";
@@ -51,6 +52,8 @@ class CustomerScreeningRepository extends TenantRepository<typeof customerScreen
         .returning();
       if (!row) return null;
       await tx.insert(customerScreeningTable).values({ companyId, customerId, ...write, createdAt: now, updatedAt: now });
+      // A match is told at once to whoever has the company in a shared box (Council Outlay 19, C6): the event is owed with it.
+      if (isScreeningHit(write.result)) await oweCustomerChanged(tx, row, false);
       return row;
     });
   }

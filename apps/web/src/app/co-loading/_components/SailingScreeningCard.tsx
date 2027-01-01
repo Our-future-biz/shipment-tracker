@@ -15,6 +15,7 @@ import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { RecordScreeningModal } from "../../customers/_components/RecordScreeningModal";
 import { SCREENING_STATE_LABEL, SCREENING_STATE_TONE } from "../../customers/_lib/screening";
 import { isTypedParty, ownReadFailed, screeningView, typedRecordWords, typedScreeningDialog, typedScreeningRequest, unreadMatchesWords } from "../_lib/screening";
+import { SCREENING_DAYS } from "../_lib/settingsForm";
 import { canManageServices } from "../_lib/services";
 import { RefreshFailed } from "./ReadFailed";
 
@@ -88,6 +89,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
   if (screening.parties.length === 0) return null;
   const open = screening.parties.filter((p) => p.state !== "clear");
   const clear = screening.parties.filter((p) => p.state === "clear");
+  const ageing = clear.filter((p) => p.ageing).length;
   const shown = showClear ? screening.parties : open;
 
   return (
@@ -109,6 +111,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
       {open.length === 0 && !showClear ? (
         <p className="m-0 px-4 py-3 text-[13px] text-slate-700">
           All {clear.length === 1 ? "1 party" : `${clear.length} parties`} of this box are screened and clear.
+          {ageing > 0 && <span className="text-amber-700"> {ageing} of them screened more than 90 days ago.</span>}
         </p>
       ) : (
         <div className="overflow-x-auto px-4 py-3">
@@ -140,6 +143,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
                   <td className={TD}>
                     <Pill tone={SCREENING_STATE_TONE[p.state]}>{SCREENING_STATE_LABEL[p.state]}</Pill>
                     {p.screenedAt && <span className="ml-1.5 text-[11px] text-slate-400">{formatDate(businessDayOf(p.screenedAt))}</span>}
+                    {p.ageing && <span className="block text-[11px] text-amber-700">Screened more than 90 days ago</span>}
                     {p.changedSince && <span className="block text-[11px] text-amber-700">Its name, VAT number or country changed since it was screened</span>}
                     {isTypedParty(p) && <TypedRecord party={p} onRecord={() => setScreeningOf(p)} />}
                   </td>
@@ -150,7 +154,7 @@ export function SailingScreeningCard({ sailingId }: { sailingId: string }) {
         </div>
       )}
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
-        One listed party holds the whole box. A Short-shipped shipment is not in it, so its parties are not listed. A company is screened on its page in the Customer Database; a party typed by hand on a shipment is screened here. A match counts wherever that name is typed by hand; a clear after a match only for the shipments it was recorded for. A clear screening counts for a year. The app checks no list itself.
+        One listed party holds the whole box. A Short-shipped shipment is not in it, so its parties are not listed. A company is screened on its page in the Customer Database; a party typed by hand on a shipment is screened here. A match counts wherever that name is typed by hand; a clear after a match only for the shipments it was recorded for. A clear screening counts for {screening.validDays ?? SCREENING_DAYS} days; one older than 90 days is marked, which holds nothing. The app checks no list itself.
         {clear.length > 0 && open.length > 0 && (
           <>
             {" "}

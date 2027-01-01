@@ -28,6 +28,9 @@ import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRea
 import { boxStripped, warehouseStatesOf } from "./coLoadingWarehouseFacts";
 import { agentWaitingOf, checklistsOf, inHubOf } from "./coLoadingToday";
 import { hubMark, toComeIn } from "../lib/coLoadingToday";
+import { customsFactsOf } from "../lib/coLoadingCustoms";
+import { missingDocumentTypes, SAFETY_PAPERWORK_TYPES } from "../lib/requiredDocuments";
+import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment.repository";
 import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 import { NAMES_AT_ONCE, type Transit, boardMarks, fillOf, masterJobArrivalsOf, toItem, toPutRightOf, today, todayMarks } from "./coLoadingSailingShared";
@@ -80,7 +83,8 @@ export class CoLoadingSailingReads {
     const service = await coLoadingServiceService.get(sailing.serviceId, companyId);
     const [planningPct, linked, waiting] = await Promise.all([coLoadingServiceService.planningVolumePct(companyId), repo.boxShipments(sailing.id, companyId), waitingInBoxes([sailing], companyId)]);
     const box = fillOf(sailing, service, planningPct, linked, waiting.get(sailing.id));
-    const warehouse = await warehouseStatesOf(box.rows.map((r) => r.shipmentId));
+    const [warehouse, papers] = await Promise.all([warehouseStatesOf(box.rows.map((r) => r.shipmentId)), this.papersOf(box.rows.map((r) => r.shipmentId), companyId)]);
+    const cargoOf = new Map(linked.map((s) => [s.id, s]));
     const stateOf = new Map(warehouse.states.map((w) => [w.shipmentId, w]));
     return {
       ...box,
@@ -90,9 +94,24 @@ export class CoLoadingSailingReads {
         // Our own warehouse is where an export box is packed: an import one is packed abroad, so only the marks tell (Council Outlay 19, K6, W3).
         const mark = hubMark(r.loadState, service.direction === "export" ? stateOf.get(r.shipmentId)?.state : undefined);
         const missing = toComeIn(r) && mark.loadState === "booked" && (service.direction !== "export" || warehouse.shown);
-        return { ...r, ...(mark.fromWarehouse ? { loadState: mark.loadState, hubFromWarehouse: true as const } : {}), ...(warehouse.shown ? { warehouse: stateOf.get(r.shipmentId) ?? null } : {}), ...(missing ? { notInHub: true as const } : {}) };
+        // Its customs facts, and the safety papers dangerous goods still lack (Council Outlay 19, C4, C5); neither while the files were not read.
+        const files = papers?.get(r.shipmentId) ?? [];
+        const rules = papers ? { customs: customsFactsOf(cargoOf.get(r.shipmentId)!, files), ...(r.dangerous ? { safetyPapersMissing: missingDocumentTypes(SAFETY_PAPERWORK_TYPES, files) } : {}) } : {};
+        return { ...r, ...rules, ...(mark.fromWarehouse ? { loadState: mark.loadState, hubFromWarehouse: true as const } : {}), ...(warehouse.shown ? { warehouse: stateOf.get(r.shipmentId) ?? null } : {}), ...(missing ? { notInHub: true as const } : {}) };
       }),
     };
+  }
+
+  /** The types of the files on each of these shipments, with their customs review; null when they could not be read (logged): nothing is said of papers then. */
+  private async papersOf(shipmentIds: string[], companyId: string): Promise<Map<string, { documentType: string; customsStatus: string }[]> | null> {
+    try {
+      const of = new Map<string, { documentType: string; customsStatus: string }[]>();
+      for (const { shipmentId, ...file } of await shipmentAttachmentRepository.documentTypesByShipmentIds(shipmentIds, companyId)) of.set(shipmentId, [...(of.get(shipmentId) ?? []), file]);
+      return of;
+    } catch (err) {
+      log.warn(err, "Co-Loading: the files on a box's shipments could not be read", { shipments: shipmentIds.length });
+      return null;
+    }
   }
 
   /**
@@ -136,7 +155,8 @@ export class CoLoadingSailingReads {
     const known = await this.lastScreenings(parties, companyId, agentId ? [agentId] : []);
     // A typed name that reads as a Customer Database company that matched is a match too (Review money M2); a
     // clear after a hit counts only on the shipments it was recorded with (Review 2, R2-M1).
-    return sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null);
+    const own = sailingScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null, known?.validDays);
+    return known ? { ...own, validDays: known.validDays } : own;
   }
 
   /**
@@ -158,7 +178,7 @@ export class CoLoadingSailingReads {
     return new Map(
       sailings.map((s) => {
         const agentId = agentOf.get(s.serviceId) ?? null;
-        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null);
+        const own = sailingScreening(parties.filter((p) => p.sailingId === s.id), last, day, CANCELLED_STATUS, known?.matchedByName, agentId ? { id: agentId, name: "The service's handling agent" } : null, known?.validDays);
         return [s.id, own.read ? { unscreened: own.unscreened, hits: own.hits } : { unscreened: 0, hits: own.hits, read: false as const }];
       }),
     );

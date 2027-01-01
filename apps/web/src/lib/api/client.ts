@@ -3873,6 +3873,7 @@ export namespace shipments {
             this.coLoadingSettingsHistory = this.coLoadingSettingsHistory.bind(this)
             this.coLoadingServiceHistory = this.coLoadingServiceHistory.bind(this)
             this.coLoadingSettingsWaitingFrom = this.coLoadingSettingsWaitingFrom.bind(this)
+            this.coLoadingSettingsScreeningDays = this.coLoadingSettingsScreeningDays.bind(this)
             this.coLoadingServiceMoney = this.coLoadingServiceMoney.bind(this)
             this.coLoadingServiceMoneySet = this.coLoadingServiceMoneySet.bind(this)
             this.coLoadingServiceTrend = this.coLoadingServiceTrend.bind(this)
@@ -4323,10 +4324,11 @@ export namespace shipments {
          * departure date and - unless writeAtd is false - is written to its Master Job and loaded shipments; replaceAtd,
          * leaveMasterJobIds (the houses to take off the Master Job first, as the dialog showed them), sailedInBoxIds (the
          * houses on no sailing said to have sailed in this box), clearAtd (a manager's set-back) and screeningReason (a
-         * manager's go-ahead with a screening match aboard) as the API says. `shipmentStatus`: on leaving, the status to set on
+         * manager's go-ahead with a screening match aboard) as the API says; noMrnReason: why those markLoaded marks with no
+         * export MRN are loaded all the same, asked where there are such. `shipmentStatus`: on leaving, the status to set on
          * the loaded shipments, each by its own rules (`statuses` on the answer).
          */
-        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; shipmentStatus?: string }): Promise<interfaces.CoLoadingSailingItem> {
+        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; noMrnReason?: string; shipmentStatus?: string }): Promise<interfaces.CoLoadingSailingItem> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/stage`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSailingItem
@@ -4354,11 +4356,11 @@ export namespace shipments {
 
         /**
          * Marks where these shipments stand in the sailing's box, all or none: "booked", "in_hub", "loaded" or "short_shipped".
-         * "short_shipped" needs its reason, "other" with a note; "loaded" of one shipment takes loadedColli when not all went in.
-         * With "short_shipped" and leaveMasterJob, off the sailing's Master Job too. leftMasterJob and notes are read with a
+         * "short_shipped" needs its reason, "other" with a note; "loaded" of one shipment takes loadedColli when not all went in, and on an
+         * export sailing noMrnReason where one has no MRN. With "short_shipped" and leaveMasterJob, off the sailing's Master Job too. leftMasterJob and notes are read with a
          * guard: an older API sends neither.
          */
-        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null }): Promise<{ marked: number; leftMasterJob?: number; notes?: string[] }> {
+        public async coLoadingSailingLoadStates(id: string, params: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null; noMrnReason?: string }): Promise<{ marked: number; leftMasterJob?: number; notes?: string[] }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/load-states`, JSON.stringify(params))
             return await resp.json() as { marked: number; leftMasterJob?: number; notes?: string[] }
@@ -5251,6 +5253,14 @@ export namespace shipments {
          */
         public async coLoadingSettingsWaitingFrom(params: { waitingFrom: string | null; expected?: string | null }): Promise<interfaces.CoLoadingSettings> {
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/waiting-from`, JSON.stringify(params))
+            return await resp.json() as interfaces.CoLoadingSettings
+        }
+
+        /**
+         * A manager sets how many days a clear sanctions screening counts for in Co-Loading, 30 to 365.
+         */
+        public async coLoadingSettingsScreeningDays(params: { days: number; expected?: number }): Promise<interfaces.CoLoadingSettings> {
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/settings/screening-days`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSettings
         }
 
@@ -21254,6 +21264,36 @@ export namespace interfaces {
          * only while the box's `warehouseShown` is true; null when the warehouse has no live gate record of it.
          */
         warehouse?: CoLoadingWarehouseState | null
+
+        /**
+         * Dangerous goods whose UN number or class is missing: only a manager closes the box with it. Left out otherwise.
+         */
+        dangerousUnnamed?: true
+
+        /**
+         * On an export sailing: whether it has the MRN it leaves the country on; left out where none is wanted.
+         */
+        exportMrn?: "given" | "missing"
+
+        /**
+         * On the sailing's own utilization only: its customs facts, null where customs does not clear it; left out while its files could not be read.
+         */
+        customs?: CoLoadingCustomsFacts | null
+
+        /**
+         * On the same read, of dangerous goods: the safety papers not on file; left out otherwise.
+         */
+        safetyPapersMissing?: string[]
+    }
+
+    /** What customs holds of a shipment, as Linked shipments shows it. */
+    export interface CoLoadingCustomsFacts {
+        /** The customs status the shipment shows: it follows its papers. */
+        status: string
+        /** As stored; "" for none. */
+        mrn: string
+        /** The customs office of a T1, as typed; "" for none. */
+        office: string
     }
 
     /**
@@ -22533,6 +22573,16 @@ export namespace interfaces {
         shortShipped?: number
 
         /**
+         * On the same reads: shipments in the box that are dangerous goods with no UN number and class.
+         */
+        dangerousUnnamed?: number
+
+        /**
+         * On the same reads, on an export sailing: of the shipments in the box that want an export MRN, how many have none.
+         */
+        exportMrn?: { missing: number; of: number }
+
+        /**
          * On the board and its own page, once its cut-off is near or passed: of the cargo that is to go in the box, how much is
          * not in the hub yet. Left out before, and when not known.
          */
@@ -22754,6 +22804,8 @@ export namespace interfaces {
          * off a sailing. Null while none is set.
          */
         waitingFrom: string | null
+        /** How many days a clear sanctions screening counts for in Co-Loading. Left out by an API from before it: 365. */
+        screeningValidDays?: number
     }
 
     /**
@@ -38660,6 +38712,8 @@ export namespace interfaces {
         parties: ScreenedParty[]
         unscreened: number
         hits: number
+        /** How many days a clear screening counts for; left out while it was not read. */
+        validDays?: number
     }
 
     /** A party of a Co-Loading shipment and how it stands in sanctions screening (Owl Council 2, C9). */
@@ -38680,6 +38734,8 @@ export namespace interfaces {
         recorded?: { result: "clear" | "possible_match" | "match"; lists: string; note: string; by: string; at: string; recordedOn?: string; company?: { id: string; name: string; formerly?: boolean } } | null
         /** A company renamed, or given another VAT number or country, after its clear screening (Test Council S2-14). Left out otherwise. */
         changedSince?: boolean
+        /** Clear, and screened more than 90 days ago: a soft mark, which holds nothing. Left out otherwise. */
+        ageing?: boolean
     }
 
     /** A shipment's parties - its Customer, Shipper and Consignee - in sanctions screening (Test Council S2-Q2). */
@@ -38687,7 +38743,7 @@ export namespace interfaces {
         /** False when the Customer Database could not be read: no mark is then not "all clear" (matches recorded for names typed by hand still count). */
         read: boolean
         parties: ScreenedParty[]
-        /** Its parties not screened (never, or not within the year), and those whose screening matched. */
+        /** Its parties not screened (never, or its screening has run out), and those whose screening matched. */
         unscreened: number
         hits: number
     }

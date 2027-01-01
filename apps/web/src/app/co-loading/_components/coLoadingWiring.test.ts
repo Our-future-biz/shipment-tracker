@@ -31,7 +31,7 @@ describe("the Co-Loading screens' wiring", () => {
     // Only companies with the Handling agent role are offered (owner's request, 30 Dec 2026).
     expect(source("HandlingAgentSection.tsx")).toMatch(/<AgentCompanySelect [^\n]*handlingAgents /);
     expect(source("ServiceMoneySection.tsx")).toMatch(/expected: moneyRequest\(shown\)/);
-    expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(3);
+    expect(source("CoLoadingSettingsModal.tsx").match(/expected: shown/g)).toHaveLength(4);
   });
 
   it("says the handling agent's waiting bookings before the agent is changed, the service is closed or the sailing leaves", () => {
@@ -182,7 +182,10 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     // What already held another value is asked about, never written over (Council Outlay 19, K1).
     expect(tab).toMatch(/if \(answer\.differs\?\.length\) setDiffering\(/);
     // The screening comes with the candidates (Test Council S2-Q2), judged by each ticked one's own read.
-    expect(tab).toMatch(/const ticked = tickedScreenings\(selected, screeningOf, cargoOf\);\s*const screeningWarning = linkScreeningWarning\(ticked, tickedScreeningRead\(ticked\)\)/);
+    expect(tab).toMatch(/const ticked = tickedScreenings\(selected, screeningOf, cargoOf\);/);
+    expect(tab).toMatch(/linkScreeningWarning\(ticked, tickedScreeningRead\(ticked\), managersOnly\)/);
+    // Export cargo with no MRN is asked why on every way to Loaded (Council Outlay 19, C5).
+    expect(tab.match(/asksMrn\(/g)).toHaveLength(2);
   });
 
   it("the hooks read again what a refused stage change and \"All invoices are in\" leave stale, whatever the answer (Review R1-m3, Review 2 money M2)", () => {

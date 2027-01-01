@@ -166,7 +166,7 @@ export function useSailingDetails(id: string) {
 }
 
 /** What a stage change sends (the API's own words in client.ts). */
-export type SailingStageInput = { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; shipmentStatus?: string };
+export type SailingStageInput = { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; noMrnReason?: string; shipmentStatus?: string };
 
 /**
  * A stage change refused: the sailing's box, its marks and Departed's preview are read again (Review R1-m3), so the
@@ -382,7 +382,7 @@ export function useSailingShipmentLinks(sailingId: string) {
   });
   // Where shipments stand in the box, marked by hand (Owl Council 2, L1): what it leaves stale, see afterMark.
   const mark = useMutation({
-    mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
+    mutationFn: (input: { shipmentIds: string[]; state: string; leaveMasterJob?: boolean; shortReason?: string; shortNote?: string; loadedColli?: number | null; noMrnReason?: string }) => api.shipments.coLoadingSailingLoadStates(sailingId, input),
     onSuccess: () => afterMark(qc),
     onError: refused,
   });

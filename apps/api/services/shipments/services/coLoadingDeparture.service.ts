@@ -46,6 +46,8 @@ export interface DepartureInput {
   clearAtd?: boolean;
   /** A manager's reason to go ahead with a screening match aboard (S2-Q2 (b)). */
   screeningReason?: string;
+  /** With markLoaded: why those with no export MRN are loaded all the same (Council Outlay 19, C5). */
+  noMrnReason?: string;
   /** As the sailing leaves: the status to set its loaded shipments to (Council Outlay 19, D3); left out, none is changed. */
   shipmentStatus?: string;
 }
@@ -236,6 +238,7 @@ class CoLoadingDepartureService {
       unmarkedSeen: input.unmarkedSeen,
       departureDate: day || undefined,
       screeningReason: input.screeningReason,
+      noMrnReason: input.noMrnReason,
       // Left out stays left out: a set-back of a sailing that has left is refused without the answer (stale page).
       clearAtd: input.clearAtd,
     });

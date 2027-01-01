@@ -49,6 +49,7 @@ describe("a sailing's history", () => {
     expect(changeEntry(change("cutoff", "2026-12-01", ""))?.text).toBe("Cut-off: 01.12.2026 → none");
     expect(changeEntry(change("containers", "", "", { oldAmount: "1.00", newAmount: "2.00" }))?.text).toBe("Number of containers: 1 → 2");
     expect(changeEntry(change("vessel", "WEEK 51", "MSC Anna"))?.text).toBe("Vessel: WEEK 51 → MSC Anna");
+    expect(changeEntry(change("screening", "", "", { reason: "Acme (Customer): Clear 01.06.2026" }))?.text).toBe("Sanctions screening as the box left: Acme (Customer): Clear 01.06.2026");
     // Money: never in the history.
     expect(changeEntry(change("ocean", "", "", { containerNo: 1, newAmount: "2100.00" }))).toBeNull();
   });

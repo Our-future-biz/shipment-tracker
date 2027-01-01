@@ -376,3 +376,17 @@ describe("bookings to confirm (Council Outlay 19, S4)", () => {
     expect(sailingAttention({ ...s, toConfirm: 0 }, TODAY).map((f) => f.key)).not.toContain("confirm");
   });
 });
+
+describe("dangerous goods nobody named, and export cargo without its MRN (Council Outlay 19, C4, C5)", () => {
+  const texts = (more: object) => sailingAttention({ stage: "open", departureDate: "2027-02-10", cutoffDate: "2027-02-01", ...more } as Parameters<typeof sailingAttention>[0], "2027-01-01").map((f) => `${f.tone}: ${f.text}`);
+  it("says both in amber; the MRN only near the cut-off, or once the box is closed", () => {
+    expect(texts({ dangerous: 3, dangerousUnnamed: 1 })).toContain("amber: 3 dangerous shipments · 1 without UN, class");
+    expect(texts({ dangerous: 1, dangerousUnnamed: 0 })).toContain("amber: 1 dangerous shipment");
+    const mrn = { exportMrn: { missing: 4, of: 12 } };
+    const said = "amber: 4 of 12 without export MRN";
+    expect(texts(mrn)).not.toContain(said);
+    expect(texts({ ...mrn, cutoffDate: "2027-01-02" })).toContain(said);
+    expect(texts({ ...mrn, stage: "closed" })).toContain(said);
+    expect(texts({ ...mrn, stage: "departed" })).not.toContain(said);
+  });
+});

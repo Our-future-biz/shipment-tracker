@@ -3,7 +3,7 @@
 // completes the line for the first time tells once more, with the full details. Pure.
 
 import type { CargoDimensionLine } from "../interfaces/interfaces";
-import { adrOf } from "./boxUtilization";
+import { adrOf, goodsHalfNamed as incomplete, goodsNamed as complete } from "./boxUtilization";
 
 /** A save of the shipment's cargo lines: the lines before it and after it. */
 export interface CargoLinesSave {
@@ -11,9 +11,6 @@ export interface CargoLinesSave {
   after: readonly CargoDimensionLine[];
 }
 
-const said = (v: string | null | undefined) => !!v?.trim();
-const complete = (l: CargoDimensionLine) => said(l.adrUn) && said(l.adrClass);
-const incomplete = (l: CargoDimensionLine) => !complete(l) && (said(l.adrUn) || said(l.adrClass) || !!l.adrPackingGroup || l.adrLimitedQuantity === true);
 const markOf = (l: CargoDimensionLine) => adrOf([l])[0] ?? "";
 const cargoOf = (l: CargoDimensionLine) => JSON.stringify([l.pieces, l.lengthCm, l.widthCm, l.heightCm, l.weightPerPcKg, l.volumePerPcM3 ?? "", l.packageType]);
 

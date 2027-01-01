@@ -3,6 +3,7 @@
 
 import type { interfaces } from "@/lib/api/client";
 import { isAboard, type BoxUtilization } from "./boxUtilization";
+import { exportMrnOf, exportMrnWords } from "./customs";
 import { LOAD_STATE_LABEL, LOAD_STATES, loadStateOf } from "./loadState";
 import { masterJobDiffers } from "./shipmentFacts";
 import { screeningView } from "./screening";
@@ -10,11 +11,11 @@ import { screeningView } from "./screening";
 type Row = BoxUtilization["rows"][number];
 
 /** What the shipments can be narrowed to, as the address keeps it (?in=). "missing": not in the hub yet (K6). */
-const INSIDE = [...LOAD_STATES, "missing", "dangerous"] as const;
+const INSIDE = [...LOAD_STATES, "missing", "dangerous", "no_mrn"] as const;
 export type Inside = (typeof INSIDE)[number];
 export const insideOf = (asked: string | null): Inside | null => INSIDE.find((i) => i === asked) ?? null;
 
-const LABEL: Record<Inside, string> = { ...LOAD_STATE_LABEL, missing: "Not in the hub", dangerous: "Dangerous" };
+const LABEL: Record<Inside, string> = { ...LOAD_STATE_LABEL, missing: "Not in the hub", dangerous: "Dangerous", no_mrn: "Without export MRN" };
 
 /** Whether a shipment is one of these; `row` is what the box holds of it. A cancelled one is under All only: it is in no box. */
 export function isInside(row: Row | undefined, inside: Inside | null): boolean {
@@ -22,17 +23,18 @@ export function isInside(row: Row | undefined, inside: Inside | null): boolean {
   if (!row?.counted) return false;
   if (inside === "missing") return !!row.notInHub;
   if (inside === "dangerous") return isAboard(row) && !!row.dangerous;
+  if (inside === "no_mrn") return isAboard(row) && row.exportMrn === "missing";
   return loadStateOf(row) === inside;
 }
 
 /**
  * The filters with their counts, "All" first. "Not in the hub" stands there only while it says more than Booked does - our warehouse
- * has some of it - or while it is picked.
+ * has some of it - or while it is picked; "4 of 12 without export MRN" while there are such (C5).
  */
 export function insideTabs(rows: readonly Row[], picked: Inside | null): { key: Inside | "all"; label: string }[] {
   const n = (i: Inside) => rows.filter((r) => isInside(r, i)).length;
-  const shown = INSIDE.filter((i) => i !== "missing" || picked === "missing" || (n("missing") > 0 && n("missing") !== n("booked")));
-  return [{ key: "all", label: `All ${rows.length}` }, ...shown.map((i) => ({ key: i, label: `${LABEL[i]} ${n(i)}` }))];
+  const shown = INSIDE.filter((i) => i !== "no_mrn" || picked === i || n(i) > 0).filter((i) => i !== "missing" || picked === "missing" || (n("missing") > 0 && n("missing") !== n("booked")));
+  return [{ key: "all", label: `All ${rows.length}` }, ...shown.map((i) => ({ key: i, label: (i === "no_mrn" && exportMrnWords(exportMrnOf(rows))) || `${LABEL[i]} ${n(i)}` }))];
 }
 
 /** Whether a shipment is what was typed in the search: in its number, its customer, shipper or consignee. */

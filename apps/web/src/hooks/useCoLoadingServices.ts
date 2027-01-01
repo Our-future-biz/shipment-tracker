@@ -6,7 +6,7 @@ import type { controllers, interfaces } from "@/lib/api/client";
 import { bellRead } from "@/lib/bellRead";
 import { isUuid } from "@/lib/uuid";
 import { useBellBeat } from "./useBellBeat";
-import { AGENT_BOOKINGS_WAITING_KEY, AGENT_WORK_KEY, BOARD_KEY, LIST_KEY, PAGE_REFRESH_MS, afterServiceRefused, refreshFailed } from "./coLoadingKeys";
+import { AGENT_BOOKINGS_WAITING_KEY, AGENT_WORK_KEY, BOARD_KEY, LIST_KEY, PAGE_REFRESH_MS, afterServiceRefused, refreshFailed, invalidateCoLoadingScreening } from "./coLoadingKeys";
 import type { CoLoadingSailingNew } from "./useCoLoadingSailing";
 export * from "./coLoadingKeys";
 export * from "./useCoLoadingSailing";
@@ -70,8 +70,13 @@ export function useCoLoadingSettings() {
     mutationFn: (input: { waitingFrom: string | null; expected?: string | null }) => api.shipments.coLoadingSettingsWaitingFrom(input),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: LIST_KEY }), qc.invalidateQueries({ queryKey: ["shipments", "co-loading-waiting"] })]),
   });
+  // How long a clear screening counts (Council Outlay 19, C8): every screening mark of Co-Loading goes by it, a shipment's own page too.
+  const saveScreeningDays = useMutation({
+    mutationFn: (input: { days: number; expected?: number }) => api.shipments.coLoadingSettingsScreeningDays(input),
+    onSuccess: () => invalidateCoLoadingScreening(qc),
+  });
   // `refetch`: Settings reads them anew each time it opens, so a colleague's change since shows (COL-0209), and after a refused save.
-  return { settings: query.data ?? null, isError: query.isError, refetch: query.refetch, save, saveChecklist, saveWaitingFrom };
+  return { settings: query.data ?? null, isError: query.isError, refetch: query.refetch, save, saveChecklist, saveWaitingFrom, saveScreeningDays };
 }
 
 /**

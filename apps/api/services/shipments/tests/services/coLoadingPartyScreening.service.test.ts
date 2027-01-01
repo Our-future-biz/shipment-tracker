@@ -4,6 +4,10 @@ const repo = vi.hoisted(() => ({ partiesOfShipments: vi.fn(), recordTyped: vi.fn
 const customers = vi.hoisted(() => ({ _internalScreeningOf: vi.fn() }));
 const emails = vi.hoisted(() => ({ userEmailOf: vi.fn(async () => "petra@ourfuture.biz") }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
+// How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
+vi.mock("../../repositories/coLoadingSetting.repository", () => ({ coLoadingSettingRepository: { get: vi.fn(async () => null) } }));
+vi.mock("../../repositories/shipmentAttachment.repository", () => ({ shipmentAttachmentRepository: { documentTypesByShipmentIds: vi.fn(async () => []) } }));
+vi.mock("../../services/coLoadingMatchNotice.service", () => ({ coLoadingMatchNoticeService: { nameScreened: vi.fn(async () => undefined), companyScreened: vi.fn(async () => 0) } }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("~encore/clients", () => ({ customers }));
 vi.mock("../../../../lib/companyUsers", () => emails);

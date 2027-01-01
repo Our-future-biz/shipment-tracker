@@ -29,6 +29,8 @@ import {
   type OffSailingGiven,
 } from "../_lib/loadState";
 import { waitingBookingsWords } from "../_lib/attention";
+import { isAboard } from "../_lib/boxUtilization";
+import { NO_MRN_REASON_MAX, noMrnWords, restWithoutMrn } from "../_lib/customs";
 import { statusWords } from "../_lib/shipmentFacts";
 import { boxStatusOptions } from "../_lib/statuses";
 import { atdDoneWords, closedByCutoff, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
@@ -81,7 +83,9 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
   const screeningHits = knownScreeningHits(screening);
   // Parties nobody screened hold it too (Council Outlay 19, C1): counted only where the screening was read.
   const unscreened = screening?.read ? screening.unscreened : 0;
-  const context = { unmarked: unmarkedCount(rows), isManager, screeningHits, unscreened };
+  // So do dangerous goods with no UN number and class (C4).
+  const dangerousUnnamed = rows.filter((r) => isAboard(r) && r.dangerousUnnamed).length;
+  const context = { unmarked: unmarkedCount(rows), isManager, screeningHits, unscreened, dangerousUnnamed };
   const { bookings: waiting } = useAgentBookingsToDecide(sailing.id);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +102,8 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
   // On a manager's set-back: clear the ATD it wrote.
   const [clearAtd, setClearAtd] = useState(true);
   const [reason, setReason] = useState("");
+  // Why those "the rest was loaded" marks with no export MRN are loaded all the same (C5).
+  const [noMrnReason, setNoMrnReason] = useState("");
   // The status the loaded shipments get as it leaves; none unless picked.
   const [shipmentStatus, setShipmentStatus] = useState<string | undefined>(undefined);
   // What the dialog shows: the Master Job's ATD, its houses that did not sail, the ATDs recorded.
@@ -135,6 +141,7 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
     setAnswerGiven(null);
     setClearAtd(true);
     setReason("");
+    setNoMrnReason("");
     setShipmentStatus(undefined);
     setAsked({ stage: next, kind });
   };
@@ -164,8 +171,9 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
   const marks = departureMarksWords(box ? rows : null, boxFailed);
   const offSailingAsk = departure?.masterJob ? offSailingWords(asks.offSailing, departure.masterJob.mczNumber) : null;
   // What holds it until a manager says why: a match, parties nobody screened, and - as it leaves - what the box has no record of (Council Outlay 19, C1, C3).
-  const holds = asked && asked.kind !== "back" ? goAheadHolds(sailing, asked.stage, { screeningHits, unscreened, boxLacking: leaving ? (departure?.boxLacking ?? "") : "" }) : [];
+  const holds = asked && asked.kind !== "back" ? goAheadHolds(sailing, asked.stage, { screeningHits, unscreened, dangerousUnnamed, boxLacking: leaving ? (departure?.boxLacking ?? "") : "" }) : [];
   const needsReason = holds.length > 0 && isManager;
+  const noMrn = leaving && plan.restLoaded ? restWithoutMrn(rows) : [];
   // On a set-back: what still carries the sailing's departure date as its ATD. Set waits until that is read.
   const back = setBackAtd({ departureDate: sailing.departureDate, departure, reading: departureReading, failed: departureFailed });
   const unreadLine = (
@@ -185,7 +193,8 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
         if (!day) return setError("Give the day the sailing left.");
         if (day > today) return setError("The day it left cannot be after today.");
         if (unanswered) return setError(`Say whether ${asks.offSailing.length === 1 ? "it" : "they"} sailed in this box.`);
-        await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined, shipmentStatus });
+        if (noMrn.length > 0 && !noMrnReason.trim()) return setError(`${noMrnWords(noMrn)} Say why ${noMrn.length === 1 ? "it is" : "they are"} loaded all the same.`);
+        await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined, noMrnReason: noMrn.length > 0 ? noMrnReason.trim() : undefined, shipmentStatus });
       } else if (asked.kind === "back") {
         // Always true or false from a page that knows the sailing has left: the server refuses a set-back that does not say (stale-set-back).
         await send({ stage: asked.stage, clearAtd: clearAtd && back.toClear.length > 0 });
@@ -350,6 +359,12 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
             <label className="flex flex-col gap-1">
               <span className="text-[12px] font-medium text-red-700">{holds.join("; ")}: say why it goes ahead. The sailing&apos;s history keeps it.</span>
               <Input.TextArea aria-label="Why the sailing goes ahead all the same" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </label>
+          )}
+          {noMrn.length > 0 && (
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] font-medium text-amber-800">{noMrnWords(noMrn)} Say why {noMrn.length === 1 ? "it is" : "they are"} loaded all the same. The sailing&apos;s history keeps it.</span>
+              <Input.TextArea aria-label="Why they are loaded without an export MRN" rows={2} maxLength={NO_MRN_REASON_MAX} value={noMrnReason} onChange={(e) => setNoMrnReason(e.target.value)} />
             </label>
           )}
           {error && (

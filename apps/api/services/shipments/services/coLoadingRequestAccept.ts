@@ -52,7 +52,7 @@ export async function screeningOfRequest(request: RequestParties, companyId: str
     of = [{ ...typed, typed: (await screenings.typedOf([typed], companyId)).get(request.id) }];
   }
   const known = await lastScreeningsOf(of, companyId);
-  const { read, parties, unscreened, hits } = sailingScreening(of, known?.byId ?? null, businessDay(new Date()), CANCELLED_STATUS, known?.matchedByName);
+  const { read, parties, unscreened, hits } = sailingScreening(of, known?.byId ?? null, businessDay(new Date()), CANCELLED_STATUS, known?.matchedByName, null, known?.validDays);
   return { read, unscreened, hits, parties: parties.map((p) => ({ name: p.name, roles: p.roles, state: p.state })) };
 }
 

@@ -17,7 +17,7 @@ export interface CustomerChangedEvent {
   deleted: boolean;
 }
 
-// Published after a customer is edited, deleted or restored, through customer_event_outbox.
+// Published after a customer is edited, deleted or restored, and after a screening that matched, through customer_event_outbox.
 export const customerChanged = new Topic<CustomerChangedEvent>("customer-changed", {
   deliveryGuarantee: "at-least-once",
 });

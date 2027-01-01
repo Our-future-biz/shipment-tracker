@@ -120,6 +120,14 @@ export const coLoadingSettingsWaitingFrom = api(
   },
 );
 
+// A manager sets how many days a clear sanctions screening counts for in Co-Loading, 30 to 365 (Council Outlay 19, C8).
+export const coLoadingSettingsScreeningDays = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/settings/screening-days" },
+  async ({ days, expected }: { days: number; expected?: number }): Promise<CoLoadingSettings> => {
+    return service.saveScreeningDays(days, managers(), expected);
+  },
+);
+
 // A service's money settings (Council Outlay 14, B4): the box costs a new sailing starts with, and the minimum earning per W/M. Managers only.
 export const coLoadingServiceMoney = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/money" },

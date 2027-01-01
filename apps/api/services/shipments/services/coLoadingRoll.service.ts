@@ -269,7 +269,7 @@ class CoLoadingRollService {
     }
     const behind = state === "short_shipped" ? [] : await repo.leftBehindAmong(shipmentIds.filter(isUuid), actor.companyID);
     const already = state === "short_shipped" ? await leftBehindBefore(shipmentIds.filter(isUuid), actor) : null;
-    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor, within, saying);
+    const { marked } = await coLoadingSailingService.setLoadStates(sailingId, shipmentIds, state, actor, within, saying, said?.noMrnReason);
     // In hub is our own hub's word: nothing of the agent's.
     if (state !== "in_hub") await coLoadingAgentRecordService.weDid(sailingId, "marked", shipmentIds, (jobs) => ({ text: markWords(state, jobs, saying?.words) }), actor);
     const answer = { marked, leftMasterJob: 0, notes: [] as string[] };

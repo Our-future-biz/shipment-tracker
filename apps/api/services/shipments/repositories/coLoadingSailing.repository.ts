@@ -1,5 +1,6 @@
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "../db/db";
+import { isLeaving } from "../lib/coLoadingLoadState";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord, type NewCoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../schemas/coLoadingSailingShipment.schema";
 import { coLoadingBoxCostChangeTable as costChanges } from "../schemas/coLoadingBoxCost.schema";
@@ -65,7 +66,8 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
    * date moved is recorded as Edit sailing records it, and so is the cut-off, moved to that day when it
    * was after it; set back, it gets the planned ones again (datesBeforeLeaving), recorded too. A sailing that leaves keeps the planning share and the inland weight it left with, and one set
    * back goes by today's again (figuresOnLeaving). `judge` also sees the whole row and how many
-   * agents' bookings wait on the sailing. The sailing as it is now; null when it is not found.
+   * agents' bookings wait on the sailing. `loadedWords`: what the record says of those marked Loaded here; `screeningProof`:
+   * how its parties stood in sanctions screening, kept as it leaves. The sailing as it is now; null when it is not found.
    */
   async setStageRecorded(
     id: string,
@@ -73,7 +75,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
     stage: string,
     by: { id: string; name: string },
     judge: (now: string, unmarked: number, row: CoLoadingSailingRecord, waitingBookings: number) => SailingChange | null,
-    marks: { cancelledStatus: string; markLoaded: (now: string) => boolean; departureOnLeaving?: string } = { cancelledStatus: "", markLoaded: () => false },
+    marks: { cancelledStatus: string; markLoaded: (now: string) => boolean; departureOnLeaving?: string; loadedWords?: string; screeningProof?: string } = { cancelledStatus: "", markLoaded: () => false },
   ): Promise<CoLoadingSailingRecord | null> {
     return db.transaction(async (tx) => {
       const live = and(eq(sailings.id, id), eq(sailings.companyId, companyId), isNull(sailings.deletedAt));
@@ -86,7 +88,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
       if (marks.markLoaded(now.stage)) {
         const at = new Date();
         const marked = await tx.update(links).set({ loadState: "loaded", loadStateByName: by.name, loadStateAt: at, shortReason: "", shortNote: "", loadedColli: null, updatedAt: at }).where(unmarked).returning({ id: links.id });
-        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", changedById: by.id, changedByName: by.name });
+        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: "loaded", reason: marks.loadedWords ?? "", changedById: by.id, changedByName: by.name });
       }
       const leaving = stageHasLeft(stage) && !stageHasLeft(now.stage);
       const setBack = !stageHasLeft(stage) && stageHasLeft(now.stage);
@@ -110,6 +112,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         .where(live)
         .returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
+      if (marks.screeningProof && isLeaving(now.stage, stage)) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "screening", oldAmount: null, newAmount: null, oldNote: "", newNote: "", reason: marks.screeningProof, changedById: by.id, changedByName: by.name });
       if (dates.departureDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: dates.departureDate ?? "", changedById: by.id, changedByName: by.name });
       if (dates.cutoffDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: cutoffStamp(now.cutoffDate, now.cutoffTime), newNote: cutoffStamp(dates.cutoffDate, dates.cutoffTime), changedById: by.id, changedByName: by.name });
       return row ?? null;
@@ -124,7 +127,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
    * (Review R1-m11). False, with nothing written, when one of them is not on the sailing or the
    * sailing is gone.
    */
-  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void, within?: WithinBox, said?: SaidOfMark): Promise<boolean> {
+  async setLoadStates(sailingId: string, shipmentIds: string[], companyId: string, state: string, by: { id: string; name: string }, judge?: (now: CoLoadingSailingRecord) => void, within?: WithinBox, said?: SaidOfMark, words = ""): Promise<boolean> {
     try {
       return await db.transaction(async (tx) => {
         const [now] = await heldLive(tx, [sailingId], companyId);
@@ -149,7 +152,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         // One taken off meanwhile undoes them all.
         if (marked.length !== other.length) throw new LinkedMeanwhile();
         if (state !== "short_shipped") await endLeftBehind(tx, companyId, shipmentIds, { sailingId, masterJobId: now.masterJobId });
-        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, reason: said?.words ?? "", changedById: by.id, changedByName: by.name });
+        if (marked.length > 0) await tx.insert(costChanges).values({ companyId, sailingId, containerNo: 0, kind: "load_state", oldAmount: null, newAmount: String(marked.length), oldNote: "", newNote: state, reason: [said?.words, words].filter(Boolean).join(" · "), changedById: by.id, changedByName: by.name });
         return true;
       });
     } catch (err) {

@@ -2,11 +2,12 @@ import { APIError } from "encore.dev/api";
 import { userEmailOf } from "../../../lib/companyUsers";
 import { isUuid } from "../../../lib/uuid";
 import { canManageSales } from "../../../lib/salesPolicy";
-import { screeningNameKey, screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
+import { isScreeningHit, screeningNameKey, screeningRefusal, type ScreeningInput, type ScreeningResult } from "../../../lib/screening";
 import type { CustomerItem, PartyScreening, ScreeningEntry, ScreeningsCleared } from "../interfaces/interfaces";
 import { toCustomerItem, toScreeningEntry } from "../lib/mappers";
 import { customerScreeningRepository as repo } from "../repositories/customerScreening.repository";
 import { customerService } from "./customer.service";
+import { deliverCustomerEvents } from "./customerEvents.service";
 
 /** How many companies another service asks about at once. */
 export const SCREENING_AT_ONCE_MAX = 2000;
@@ -47,6 +48,7 @@ class ScreeningService {
       },
     );
     if (!row) throw APIError.notFound("Customer not found");
+    if (isScreeningHit(row.screeningResult)) await deliverCustomerEvents(customerId);
     return toCustomerItem(row);
   }
 

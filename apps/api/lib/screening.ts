@@ -12,7 +12,7 @@ export const isScreeningResult = (value: unknown): value is ScreeningResult => t
 
 export const SCREENING_RESULT_LABEL: Record<ScreeningResult, string> = { clear: "Clear", possible_match: "Possible match", match: "Match" };
 
-/** A screening counts for a year: after that the party is due to be screened again. */
+/** A screening counts for a year: after that the party is due to be screened again. Co-Loading may set a shorter life (lib/coLoadingSettings). */
 export const SCREENING_VALID_DAYS = 365;
 export const SCREENING_LISTS_MAX = 200;
 export const SCREENING_NOTE_MAX = 500;
@@ -47,15 +47,18 @@ const daysBetween = (from: string, to: string): number => Math.round((Date.parse
  * rules do not know reads as none. A screening on record whose result was taken off ("") is due
  * again: the company was renamed, or given another VAT number or country, after a clear screening,
  * so the check on record was of the old details (Test Council S2-14, screeningLapses; the country:
- * Review money minor 11).
+ * Review money minor 11). `validDays`: how long a clear one counts, where it is not the year.
  */
-export function screeningState(last: { result: string; screenedAt: string | Date | null } | null | undefined, today: string): ScreeningState {
+export function screeningState(last: { result: string; screenedAt: string | Date | null } | null | undefined, today: string, validDays: number = SCREENING_VALID_DAYS): ScreeningState {
   if (!last || !last.screenedAt) return "none";
   if (last.result === "") return "due";
   if (!isScreeningResult(last.result)) return "none";
   if (last.result !== "clear") return last.result;
-  return daysBetween(dayOf(last.screenedAt), today) > SCREENING_VALID_DAYS ? "due" : "clear";
+  return screeningAgeDays(last.screenedAt, today) > validDays ? "due" : "clear";
 }
+
+/** How many days ago a screening was made, by the Prague days. */
+export const screeningAgeDays = (at: string | Date, today: string): number => daysBetween(dayOf(at), today);
 
 /**
  * A screening on record whose result was taken off: due again because the company's name, VAT number

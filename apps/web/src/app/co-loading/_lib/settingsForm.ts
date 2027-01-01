@@ -1,4 +1,4 @@
-// Co-Loading settings as its dialog holds them (Fault 6 and 7 of the system-31 test run): four parts, each
+// Co-Loading settings as its dialog holds them (Fault 6 and 7 of the system-31 test run): five parts, each
 // with its own Save, in one window. Pure, so it is tested without React.
 
 import type { interfaces } from "@/lib/api/client";
@@ -7,6 +7,8 @@ import { followStored, type Edited } from "./meanwhile";
 import { checklistTexts } from "./sailingLog";
 
 export const START_PCT = 85;
+/** How long a clear sanctions screening counts until a manager sets another (Council Outlay 19, C8). */
+export const SCREENING_DAYS = 365;
 
 /** What a box is planned to, in cbm, rounded once and in the same order as the server does for Box utilization (api lib/boxUtilization), so both show one figure (CO31-1795). */
 export const plannedCbm = (insideCbm: number, pct: number): number => Math.round(insideCbm * (pct / 100) * 10) / 10;
@@ -16,6 +18,8 @@ export interface SettingsForm {
   pct: number | null;
   /** The day the waiting lists count from; "" for none. */
   from: string;
+  /** How many days a clear sanctions screening counts for; null while its field is empty. */
+  days: number | null;
   /** The checklists, one step per line. */
   import: string;
   export: string;
@@ -23,9 +27,9 @@ export interface SettingsForm {
 export type SettingsPart = keyof SettingsForm;
 
 /** The stored settings as the dialog shows them; the starting figure before they are read. */
-export const settingsForm = (s: interfaces.CoLoadingSettings | null | undefined): SettingsForm => ({ pct: s?.planningVolumePct ?? START_PCT, from: s?.waitingFrom ?? "", ...checklistTexts(s) });
+export const settingsForm = (s: interfaces.CoLoadingSettings | null | undefined): SettingsForm => ({ pct: s?.planningVolumePct ?? START_PCT, from: s?.waitingFrom ?? "", days: s?.screeningValidDays ?? SCREENING_DAYS, ...checklistTexts(s) });
 
-const PART_WORDS: Record<SettingsPart, string> = { pct: "the planning share", from: "the day the waiting lists count from", import: "the import checklist", export: "the export checklist" };
+const PART_WORDS: Record<SettingsPart, string> = { pct: "the planning share", from: "the day the waiting lists count from", days: "how long a clear screening counts", import: "the import checklist", export: "the export checklist" };
 const trimmed = (v: string | number | null) => (typeof v === "string" ? v.trim() : v);
 
 /** A part typed in and not saved; blank lines around a checklist are no change. */
@@ -66,6 +70,6 @@ export function afterPartSave(e: Edited<SettingsForm>, part: SettingsPart, saved
 
 /** A part a colleague changed meanwhile, as it is now: "the planning share is now 80%". */
 export function partNowWords(now: SettingsForm, part: SettingsPart): string {
-  const value = part === "pct" ? `${now.pct}%` : part === "from" ? (now.from ? formatDate(now.from) : "not set") : now[part].split("\n").join(", ");
+  const value = part === "pct" ? `${now.pct}%` : part === "from" ? (now.from ? formatDate(now.from) : "not set") : part === "days" ? `${now.days} days` : now[part].split("\n").join(", ");
   return `${PART_WORDS[part]} is now ${value}`;
 }

@@ -7,6 +7,7 @@ import { isUuid } from "../../../lib/uuid";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { mostPressingScreening, nameKeyOf, shipmentsScreening, typedNameRefusal, typedNameScreening, type LastScreening, type ShipmentsScreening, type TypedScreening } from "../lib/coLoadingScreening";
 import { coLoadingPartyScreeningRepository as repo } from "../repositories/coLoadingPartyScreening.repository";
+import { coLoadingMatchNoticeService } from "./coLoadingMatchNotice.service";
 import { lastScreeningsOf, matchedByNameOf } from "./coLoadingScreeningRead";
 
 /** How many shipments' screening is asked for at once: Link shipments offers 100. */
@@ -39,7 +40,7 @@ class CoLoadingPartyScreeningService {
     if (ids.length === 0) return { read: true, shipments: [] };
     const parties = await repo.partiesOfShipments(ids, companyId);
     const known = await lastScreeningsOf(parties, companyId);
-    return shipmentsScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName);
+    return shipmentsScreening(parties, known?.byId ?? null, today(), CANCELLED_STATUS, known?.matchedByName, known?.validDays);
   }
 
   /**
@@ -99,6 +100,8 @@ class CoLoadingPartyScreeningService {
     if (outcome === "none") {
       throw APIError.failedPrecondition(`No shipment on this sailing has "${name}" typed by hand any more: its party was changed or picked from the Customer Database meanwhile. Reload the sailing.`);
     }
+    // A match is told at once, on every sailing not finished that carries the name (Council Outlay 19, C6).
+    if (input.result !== "clear") await coLoadingMatchNoticeService.nameScreened(name, companyId, actor.userID);
   }
 }
 

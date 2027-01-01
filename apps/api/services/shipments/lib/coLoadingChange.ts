@@ -65,6 +65,7 @@ const VALUES: Record<string, [label: string, read: (v: string) => string]> = {
   [COORDINATORS_KIND]: ["Coordinators", plain],
   [AGENT_MANIFEST_KIND]: ["The agent sees the whole box", (v) => (v === "true" ? "yes" : "no")],
   planning_pct: ["Planning share", (v) => `${v}%`],
+  screening_days: ["A clear screening counts for", days],
   waiting_from: ["Waiting lists count from", (v) => (v ? day(v) : "every shipment")],
 };
 

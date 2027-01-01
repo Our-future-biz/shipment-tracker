@@ -5,7 +5,7 @@ import log from "encore.dev/log";
 import { fx, invoicing } from "~encore/clients";
 import { businessDay } from "../../../lib/businessDate";
 import { capacityOf, containerCapacity } from "../../../lib/containerCapacity";
-import type { BoxWaitingBooking, CoLoadingSailingItem } from "../interfaces/interfaces";
+import type { BoxUtilization, BoxWaitingBooking, CoLoadingSailingItem } from "../interfaces/interfaces";
 import { type BoxCostStored, type BoxRates } from "../lib/coLoadingBoxCosts";
 import { coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { type ShipmentMoney } from "../lib/coLoadingEarnings";
@@ -15,13 +15,14 @@ import { type InvoicesInTick, type MasterJobLeftOut } from "../lib/coLoadingBook
 import { isBoxCostKind } from "../lib/coLoadingInvoicesIn";
 import type { CoLoadingInvoicesInRecord } from "../schemas/coLoadingInvoicesIn.schema";
 import type { BoxBooked, BoxBookingLine, BoxCostKind } from "../interfaces/interfaces";
-import { boxUtilization } from "../lib/boxUtilization";
+import { boxUtilization, dangerousUnnamedIn } from "../lib/boxUtilization";
+import { exportMrnOf, mrnMissingIn } from "../lib/coLoadingCustoms";
 import { aboard } from "../lib/coLoadingLoadState";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { isSailingStage, oddInBox } from "../lib/coLoadingSailing";
 import { coLoadingSailingRepository as repo, type LinkedCargo } from "../repositories/coLoadingSailing.repository";
 import type { CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
-import { arrivalOf, hubDayOf } from "../lib/coLoadingSettings";
+import { arrivalOf, DEFAULT_PLANNING_VOLUME_PCT, hubDayOf } from "../lib/coLoadingSettings";
 import { coLoadingTodoRepository } from "../repositories/coLoadingTodo.repository";
 
 /** The service's transit days, as a sailing's arrival is worked out from them (Owl Council 2, S7). */
@@ -111,6 +112,8 @@ export interface StageOptions {
   departureDate?: string;
   /** A manager's reason to go ahead with a screening match aboard, kept in the sailing's record (Test Council S2-Q2 (b)). */
   screeningReason?: string;
+  /** With markLoaded: why the ones with no export MRN are loaded all the same (Council Outlay 19, C5). */
+  noMrnReason?: string;
   /**
    * The Actual Departure is cleared with this change (Test Council S1-08): only a set-back of a sailing that has left.
    * Such a set-back must say true or false: left out, it is refused, as the caller did not know the sailing had left.
@@ -288,11 +291,15 @@ export const fillOf = (
   return boxUtilization(
     sailing.containerType,
     one && capacityOf(sailing.containerCount, one),
-    shipments.map((s) => ({ ...s, cancelled: s.status === CANCELLED_STATUS, odd: oddInBox(service.mode, s, service.direction) })),
+    shipments.map((s) => ({ ...s, cancelled: s.status === CANCELLED_STATUS, odd: oddInBox(service.mode, s, service.direction), exportMrn: exportMrnOf(s, service.direction) })),
     { planningPct, inlandWeightKg, containers: sailing.containerCount, ...(left === null ? {} : { asItLeft: true }) },
     waiting,
   );
 };
+
+/** The rows of a box alone, for what is judged on its shipments and not on its limits. */
+export const rowsOf = (service: Parameters<typeof fillOf>[1], shipments: LinkedCargo[]) =>
+  fillOf({ containerType: "", containerCount: 1, leftPlanningPct: null, leftInlandWeightKg: null }, service, DEFAULT_PLANNING_VOLUME_PCT, shipments).rows;
 
 /**
  * The marks the board gives a sailing from its box and its customers still to tell (Owl Council 2,
@@ -300,10 +307,11 @@ export const fillOf = (
  * counted shipments marked Short-shipped that are still on it - and what is to be put right by hand on it (Council Outlay 19, T2). The sailing's own page carries the
  * same (page), worked out here for both, so its header never says other than the board.
  */
-export const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean; loadState?: string | null }[] } | null, telling: ReadonlyMap<string, { notTold: number; toConfirm: number }> | null, toPutRight: ReadonlyMap<string, number> | null) => ({
+export const boardMarks = (sailingId: string, box: Pick<BoxUtilization, "rows"> | null, telling: ReadonlyMap<string, { notTold: number; toConfirm: number }> | null, toPutRight: ReadonlyMap<string, number> | null) => ({
   ...(toPutRight ? { toPutRight: toPutRight.get(sailingId) ?? 0 } : {}),
   ...(telling ? { notTold: telling.get(sailingId)?.notTold ?? 0, toConfirm: telling.get(sailingId)?.toConfirm ?? 0 } : {}),
-  ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length } : {}),
+  ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length, dangerousUnnamed: dangerousUnnamedIn(box.rows) } : {}),
+  ...(box && mrnMissingIn(box.rows) ? { exportMrn: mrnMissingIn(box.rows)! } : {}),
 });
 
 /** What the morning view adds to them (Council Outlay 19, K6, K11), on the board and on the sailing's own page; each left out where it is not known. */
