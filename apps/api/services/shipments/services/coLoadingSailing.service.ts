@@ -54,6 +54,8 @@ import { readAs } from "./coLoadingReadAs";
 import { datesChangedWords, stageWords } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { boxStripped, warehouseStatesOf } from "./coLoadingWarehouseFacts";
+import { agentWaitingOf, checklistsOf, inHubOf } from "./coLoadingToday";
+import { cameIn, unmarkedCargo } from "../lib/coLoadingToday";
 import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 
@@ -334,6 +336,12 @@ const boardMarks = (sailingId: string, box: { rows: readonly { counted: boolean;
   ...(box ? { shortShipped: box.rows.filter((r) => r.counted && r.loadState === "short_shipped").length } : {}),
 });
 
+/** What the morning view adds to them (Council Outlay 19, K6, K11), on the board and on the sailing's own page; each left out where it is not known. */
+const todayMarks = (sailingId: string, inHub: ReadonlyMap<string, { missing: number; of: number }> | null, checklists: ReadonlyMap<string, { done: number; of: number }> | null) => {
+  const [hub, checklist] = [inHub?.get(sailingId), checklists?.get(sailingId)];
+  return { ...(hub ? { inHub: hub } : {}), ...(checklist ? { checklist } : {}) };
+};
+
 // A Co-Loading service's sailings: listed on its page, made with "Create new sailing" by anyone
 // in the company - not while the service is closed (requireOpen).
 class CoLoadingSailingService {
@@ -377,7 +385,11 @@ class CoLoadingSailingService {
       ...box,
       warehouseShown: warehouse.shown,
       tolerancePct: warehouse.tolerancePct,
-      rows: warehouse.shown ? box.rows.map((r) => ({ ...r, warehouse: stateOf.get(r.shipmentId) ?? null })) : box.rows,
+      rows: box.rows.map((r) => {
+        // Our own warehouse is where an export box is packed: an import one is packed abroad, so only the marks tell (Council Outlay 19, K6).
+        const missing = unmarkedCargo(r) && (service.direction !== "export" || (warehouse.shown && !cameIn(stateOf.get(r.shipmentId)?.state)));
+        return { ...r, ...(warehouse.shown ? { warehouse: stateOf.get(r.shipmentId) ?? null } : {}), ...(missing ? { notInHub: true as const } : {}) };
+      }),
     };
   }
 
@@ -845,9 +857,10 @@ class CoLoadingSailingService {
       coLoadingServiceService.planningVolumePct(companyId),
     ]);
     const box = service ? fillOf(row, service, planningPct, cargo) : null;
+    const [inHub, checklists] = service && box ? await Promise.all([inHubOf([{ ...row, direction: service.direction, rows: box.rows }]), checklistsOf([{ id: row.id, direction: service.direction }], companyId)]) : [null, null];
     const arrival = await this.arrivalHeld(row, service, companyId);
     const offered = stageOfferOf(row.stage, arrival?.masterJobArrival?.actualArrival ?? null, await this.strippedAtHub(row, service), today());
-    return { ...toItem(row, service), costedContainers, ...arrival, ...(offered ? { stageOffered: offered } : {}), ...boardMarks(row.id, box, notTold, toPutRight), ...(service ? { direction: service.direction } : {}) };
+    return { ...toItem(row, service), costedContainers, ...arrival, ...(offered ? { stageOffered: offered } : {}), ...boardMarks(row.id, box, notTold, toPutRight), ...todayMarks(row.id, inHub, checklists), ...(service ? { direction: service.direction } : {}) };
   }
 
   /** The arrival its Master Job holds, as the lists give it; none when it could not be read: the page then goes by the estimate. */
@@ -1129,18 +1142,29 @@ class CoLoadingSailingService {
     // The boxes on the water (Owl Council 2, L6): left and not yet devanned, where most of an import box's work is.
     const water = await repo.onTheWaterOfServices(services.map((s) => s.id), companyId);
     const all = [...coming, ...water];
-    const [toPutRight, cargo, notTold, screening, arrivals, booked] = await Promise.all([
+    const serviceOf = (c: CoLoadingSailingRecord) => services.find((s) => s.id === c.serviceId);
+    const [toPutRight, cargo, notTold, screening, arrivals, booked, checklists, agentWaiting] = await Promise.all([
       toPutRightOf(all, companyId),
       repo.boxShipmentsOf(all.map((c) => c.id), companyId),
       this.notToldOf(all, companyId),
       this.screeningMarksOf(all, companyId),
-      masterJobArrivalsOf(all, (c) => services.find((s) => s.id === c.serviceId), companyId),
+      masterJobArrivalsOf(all, serviceOf, companyId),
       waitingInBoxes(all, companyId),
+      checklistsOf(all.map((c) => ({ id: c.id, direction: serviceOf(c)?.direction ?? "" })), companyId),
+      agentWaitingOf(companyId),
     ]);
+    const boxes = new Map(all.flatMap((c) => {
+      const service = serviceOf(c);
+      return service ? [[c.id, { service, box: fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id)) }] as const] : [];
+    }));
+    const inHub = await inHubOf(all.flatMap((c) => {
+      const own = boxes.get(c.id);
+      return own ? [{ ...c, direction: own.service.direction, rows: own.box.rows }] : [];
+    }));
     const row = (c: CoLoadingSailingRecord) => {
-      const service = services.find((s) => s.id === c.serviceId);
-      if (!service) return [];
-      const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id));
+      const own = boxes.get(c.id);
+      if (!own) return [];
+      const { service, box } = own;
       return [
         {
           ...toItem(c, service),
@@ -1151,6 +1175,8 @@ class CoLoadingSailingService {
           cancelled: box.notCounted,
           dangerous: box.rows.filter(dangerousAboard).length,
           ...boardMarks(c.id, box, notTold, toPutRight),
+          ...todayMarks(c.id, inHub, checklists),
+          direction: service.direction,
           // Its parties not screened, and those that matched (Owl Council 2, C9); left out when the Customer Database did not answer.
           ...(screening ? { screening: screening.get(c.id) ?? { unscreened: 0, hits: 0 } } : {}),
         },
@@ -1175,6 +1201,9 @@ class CoLoadingSailingService {
           waitingCbm: Math.round(sum((w) => w.volumeCbm) * 100) / 100,
           waitingKg: Math.round(sum((w) => w.weightKg)),
           ...(s.sameLaneAs ? { sameLaneAs: s.sameLaneAs } : {}),
+          direction: s.direction,
+          coordinatorIds: s.coordinatorIds,
+          ...(agentWaiting ? { agentWaiting: agentWaiting.get(s.id) ?? 0 } : {}),
         };
       }),
       slippedBefore,

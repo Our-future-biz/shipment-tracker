@@ -9,6 +9,7 @@ import { coLoadingAgentQueueRepository as repo, askedByAgent, QUEUE_MAX, queueWa
 import { coLoadingAgentRecordRepository as record, type Hearer, type NewAct } from "../../repositories/coLoadingAgentRecord.repository";
 import { coLoadingSailingRepository, type SaidOfMark } from "../../repositories/coLoadingSailing.repository";
 import { coLoadingServiceRepository } from "../../repositories/coLoadingService.repository";
+import { coLoadingAgentBookingTable as agentBookings } from "../../schemas/coLoadingAgentBooking.schema";
 import { coLoadingAgentCargoTable as cargo } from "../../schemas/coLoadingAgentCargo.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
@@ -317,6 +318,13 @@ describe("what the agent asks", () => {
     const { id } = sent.find((s) => "id" in s) as { id: string };
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(2);
     expect(await repo.waitingForUs(w.companyId, manager)).toMatchObject([{ serviceId: w.service.id, asked: 1, proposals: 1 }]);
+    // The board counts the same, with the bookings on its sailings (Council Outlay 19, K4); another company's are not among them.
+    expect([...(await repo.waitingByService(w.companyId))]).toEqual([[w.service.id, 2]]);
+    const { more: _more, charges: _charges, ...booked } = fields;
+    await db.insert(agentBookings).values({ ...booked, companyId: w.companyId, sailingId: (await w.newSailing()).id, agentCustomerId: w.agent, kind: "nominated", weightKg: "1200", volumeCbm: "5", status: "waiting", createdById: WANG.id, createdByName: WANG.name } as typeof agentBookings.$inferInsert);
+    expect([...(await repo.waitingByService(w.companyId))]).toEqual([[w.service.id, 3]]);
+    expect((await repo.waitingByService(randomUUID())).size).toBe(0);
+    await db.update(agentBookings).set({ status: "refused" }).where(eq(agentBookings.companyId, w.companyId));
     // Nor is the service turned to export meanwhile: it would have no queue to answer them in. Its other fields are free.
     const { name, serviceName, frequency, mode, origin, destination, note } = w.service;
     const values = { name, serviceName, frequency, direction: "import", mode, origin, destination, note } as Parameters<typeof coLoadingServiceRepository.update>[2];
@@ -336,7 +344,7 @@ describe("what the agent asks", () => {
         if (!(await repo.settleProposal(id, w.companyId, { status: "refused", refusedReason: "x" }, BY, tx))) throw new Error("settled");
       }),
     ).rejects.toThrow("settled");
-    expect(await db.select().from(sailings).where(eq(sailings.serviceId, w.service.id))).toHaveLength(1);
+    expect(await db.select().from(sailings).where(eq(sailings.serviceId, w.service.id))).toHaveLength(2);
     expect(await db.transaction((tx) => repo.refuseAsked(tx, (row as { id: string }).id, w.companyId, (row as { updatedAt: Date }).updatedAt.toISOString(), "Full", BY))).toBe("done");
     expect(await repo.askedOf([w.service.id], w.agent, w.companyId, long)).toMatchObject([{ status: "refused", refusedReason: "Full" }]);
     expect(await db.transaction((tx) => queueWaiting(tx, w.service.id, w.companyId))).toBe(0);

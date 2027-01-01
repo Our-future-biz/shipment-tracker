@@ -33,7 +33,8 @@ import { useSalesPermissions } from "@/hooks/useSalesPermissions";
 import { useSupplierApprovals, type SupplierApprovalItem } from "@/hooks/useSupplierApprovals";
 import { useApprovalChatsUnread } from "@/hooks/useCompanyRegistration";
 import { useImportInstructionsWaiting } from "@/hooks/useImportInstructions";
-import { useAgentBookingsWaiting, useAgentWork } from "@/hooks/useCoLoadingServices";
+import { toLookAtHref, toLookAtWords } from "@/lib/sailingsToLookAt";
+import { useAgentBookingsWaiting, useAgentWork, useSailingsToLookAt } from "@/hooks/useCoLoadingServices";
 import { ApprovalChatDrawer } from "@/components/ApprovalChatDrawer";
 import { useCustomsOfficeAnswers, type CustomsOfficeRequestItem } from "@/hooks/useCustomsOfficeRequests";
 import { useCustomsVerdictNotices, type CustomsVerdictNotice } from "@/hooks/useShipmentAlerts";
@@ -339,6 +340,8 @@ export function NotificationBell() {
   const agentBookings = useAgentBookingsWaiting();
   // On import services: what the agent asks us for, and what it did in our boxes by itself.
   const agentWork = useAgentWork();
+  // The sailings with a red mark (Council Outlay 19, K5): one line, which goes away when its cause does.
+  const toLookAt = useSailingsToLookAt();
   const [approvalChat, setApprovalChat] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   // The panel is not an antd menu, so it does not close itself when a row is chosen.
@@ -715,7 +718,7 @@ export function NotificationBell() {
   // The badge counts what is unread, whatever the view or the search.
   const total =
     importInstructions.length +
-    agentBookings.length + agentWork.waiting.length + agentWork.acts.length +
+    agentBookings.length + agentWork.waiting.length + agentWork.acts.length + (toLookAt.count > 0 ? 1 : 0) +
     approvalChats.length +
     unreadTracking.length + unreadTrucking.length + coverLines(coverNotices).length + unreadDocumentAnswers.length + unreadVerdicts.length + unreadOfficeAnswers.length + unreadReleaseAnswers.length + (approvalsLine ? 1 : 0) + (truckingLine ? 1 : 0) + (truckingNobodyLine ? 1 : 0) + (handoversFailed > 0 ? 1 : 0) + unreadMentions.length + notices.length + fxAlerts.length + unreadAnswers.length + marginWaiting.length + unreadMarginAnswers.length + sellingWaiting.length + unreadSellingAnswers.length + creditWaiting.length + unreadCreditAnswers.length + (payablesToApprove > 0 ? 1 : 0) + payablesBooked.length + receivableNotices.length + changeWaiting.length + unreadChangeAnswers.length + supplierWaiting.length + unreadSupplierAnswers.length;
   const openSupplierAnswer = (a: SupplierApprovalItem) => {
@@ -1037,6 +1040,23 @@ export function NotificationBell() {
           <span className="block text-[11px] text-slate-400 mt-0.5">{formatTime(w.submittedAt)}</span>
         </button>
       ))}
+      {toLookAt.count > 0 && (
+        <>
+          <div className={headingClass}>Co-Loading sailings</div>
+          <button type="button" onClick={() => go(toLookAtHref(toLookAt, canManageSales))} className={rowClass}>
+            <span className="flex items-center gap-2">
+              <span role="img" aria-label="Needs a look" className="shrink-0 w-2 h-2 rounded-full bg-red-500" />
+              <span className="min-w-0 flex-1 text-[13px] font-semibold text-slate-900 truncate">{toLookAtWords(toLookAt.count)}</span>
+            </span>
+            {toLookAt.sailings.map((s) => (
+              <span key={s.sailingId} className="block text-[12px] text-slate-700 line-clamp-2">
+                {[s.sailing, s.service].filter(Boolean).join(" · ")}: {s.marks.join(", ")}
+              </span>
+            ))}
+            {toLookAt.count > toLookAt.sailings.length && <span className="block text-[11px] text-slate-400 mt-0.5">and {toLookAt.count - toLookAt.sailings.length} more</span>}
+          </button>
+        </>
+      )}
       {agentBookings.length > 0 && <div className={headingClass}>Agent bookings to decide</div>}
       {agentBookings.map((w) => (
         <button key={`ab:${w.sailingId}`} type="button" onClick={() => go(`/co-loading/${w.serviceId}/sailings/${w.sailingId}?tab=box`)} className={rowClass}>
@@ -1281,7 +1301,7 @@ export function NotificationBell() {
         </button>
       ))}
       {/* Every list shown above counts, the company approval chats and Import Instructions too (CDB#26). */}
-      {importInstructions.length + agentBookings.length + agentWork.waiting.length + agentWork.acts.length + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
+      {importInstructions.length + agentBookings.length + agentWork.waiting.length + agentWork.acts.length + toLookAt.count + approvalChats.length + trackingShown.length + truckingShown.length + coverShown.length + documentAnswersShown.length + verdictsShown.length + officeAnswersShown.length + releaseAnswersShown.length + approvalsLineShown + truckingLineShown + truckingNobodyShown + listed.length + mentions.length + fxShown.length + answersShown.length + marginWaitingShown.length + marginAnswersShown.length + sellingWaitingShown.length + sellingAnswersShown.length + creditWaitingShown.length + creditAnswersShown.length + handoversShown + payablesWaitingShown + payablesBookedShown.length + receivablesShown.length + changeWaitingShown.length + changeAnswersShown.length + supplierWaitingShown.length + supplierAnswersShown.length === 0 && !noticesFailed && (
         <p className={`px-4 py-6 text-center ${HINT}`}>
           {query.trim() ? `Nothing matches “${query.trim()}”.` : view === "unread" ? "Nothing new." : `Nothing in the last ${READ_KEEP_DAYS} days.`}
         </p>

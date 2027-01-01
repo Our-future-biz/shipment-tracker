@@ -29,6 +29,7 @@ vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmen
 vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommentRepository: { createForCompany: vi.fn() } }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: vi.fn(async () => []), companyUsersWithRoles: vi.fn(async () => []) }));
+vi.mock("../../services/coLoadingToday", () => ({ inHubOf: vi.fn(async () => new Map()), checklistsOf: vi.fn(async () => null), agentWaitingOf: vi.fn(async () => null) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
 

@@ -10,6 +10,7 @@ const service = vi.hoisted(() => ({ earnings: vi.fn(), profits: vi.fn(), saveBox
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
+vi.mock("../services/coLoadingLook.service", () => ({ coLoadingLookService: {} }));
 vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { facts: vi.fn(), copy: vi.fn() } }));
 vi.mock("../services/coLoadingMoved.service", () => ({ coLoadingMovedService: { carry: vi.fn() } }));
 vi.mock("../services/coLoadingStatus.service", () => ({ coLoadingStatusService: { set: vi.fn() } }));

@@ -10,6 +10,8 @@ export interface AttentionFlag {
   key: string;
   tone: "red" | "amber" | "slate";
   text: string;
+  /** It counts cargo that is not in the hub: a click may open those shipments (Council Outlay 19, K6). */
+  missing?: boolean;
 }
 
 /** The days before departure from which a sailing with no box costs is marked for managers. */
@@ -38,6 +40,8 @@ export interface AttentionSailing {
   masterJobArrival?: { estimatedArrival: string | null; actualArrival: string | null; availableAtHub: string | null } | null;
   /** Counted shipments marked Short-shipped that are still on it. The server's count, as the board's. */
   shortShipped?: number;
+  /** As its cut-off comes: how much of its cargo is not in the hub, of all that is to go (Council Outlay 19, K6). Left out while not known. */
+  inHub?: { missing: number; of: number } | null;
   /** Its service's direction, import | export: an Arrived export box is off the water (onTheWater). Left out while not known. */
   direction?: string | null;
   /**
@@ -186,6 +190,21 @@ export function waterAttention(s: AttentionSailing, today: string): AttentionFla
 }
 
 /**
+ * The cut-off's mark (Council Outlay 19, K6): "Cut-off tomorrow · 3 of 9 not in the hub" from 3 days before, and red once it has
+ * passed with cargo missing. Passed with nothing known to be missing it is amber on an Open sailing - to be closed for cargo - and in
+ * order on a Closed one. `said`: the sailing is late by this very cut-off, which is said already, so only the cargo is added.
+ */
+function cutoffFlag(s: AttentionSailing, today: string, said: boolean): AttentionFlag[] {
+  const state = cutoffState(s.cutoffDate, today);
+  if (state !== "passed" && state !== "near") return [];
+  const { missing, of } = s.inHub ?? { missing: 0, of: 0 };
+  const words = state === "passed" ? `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` : `Cut-off ${cutoffWords(s.cutoffDate, today)}`;
+  if (missing > 0) return [{ key: "cutoff", tone: state === "passed" ? "red" : "amber", text: `${said ? "" : `${words} · `}${missing} of ${of} not in the hub`, missing: true }];
+  if (said || (state === "passed" && linkNeedsReason(s))) return [];
+  return [{ key: "cutoff", tone: "amber", text: of > 0 ? `${words} · all in the hub` : words }];
+}
+
+/**
  * A sailing's marks, the most pressing first. `today` is YYYY-MM-DD. `boxCostsSet` only for
  * managers (the others never learn whether costs are set): undefined leaves that mark out.
  * A sailing that has left and is still on the water (onTheWater) gets the marks the board gives it
@@ -206,10 +225,9 @@ export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });
-  const cutoff = cutoffState(s.cutoffDate, today);
-  // Closed for cargo, a cut-off that has passed is in order; one the sailing is late by is said above.
-  if (cutoff === "passed" && !linkNeedsReason(s) && !(late && !s.departureDate)) flags.push({ key: "cutoff", tone: "red", text: `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` });
-  else if (cutoff === "near") flags.push({ key: "cutoff", tone: "amber", text: `Cut-off ${cutoffWords(s.cutoffDate, today)}` });
+  flags.push(...cutoffFlag(s, today, late && !s.departureDate));
+  // What the handling agent booked in this box and waits for (Council Outlay 19, K4).
+  if ((fill?.waiting ?? 0) > 0) flags.push({ key: "agent", tone: "amber", text: many(fill!.waiting!, "agent booking to answer", "agent bookings to answer") });
   if (fill && fill.missing > 0) flags.push({ key: "missing", tone: "amber", text: `${fill.missing} without weight or volume` });
   if ((s.dangerous ?? 0) > 0) flags.push({ key: "dangerous", tone: "amber", text: many(s.dangerous!, "dangerous shipment", "dangerous shipments") });
   flags.push(...unscreenedFlag(s));
@@ -244,13 +262,14 @@ export function waitingSizeWords(service: { waitingCbm?: number; waitingKg?: num
 }
 
 /**
- * A service's marks: shipments waiting for a box, and - on a service that sails every week or every
+ * A service's marks: shipments waiting for a box, what its handling agent waits for (Council Outlay 19, K4), and - on a service that sails every week or every
  * other week - no sailing ahead to put them on.
  */
-export function serviceAttention(service: { frequency: string; waiting: number; waitingCbm?: number; waitingKg?: number }, comingSailings: number): AttentionFlag[] {
+export function serviceAttention(service: { frequency: string; waiting: number; waitingCbm?: number; waitingKg?: number; agentWaiting?: number }, comingSailings: number): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
   if (comingSailings === 0 && (sailingStepDays(service.frequency) !== null || service.waiting > 0)) flags.push({ key: "none-ahead", tone: "amber", text: "No sailing ahead" });
   if (service.waiting > 0) flags.push({ key: "waiting", tone: comingSailings === 0 ? "amber" : "slate", text: `${service.waiting} waiting for a sailing${waitingSizeWords(service)}` });
+  if ((service.agentWaiting ?? 0) > 0) flags.push({ key: "agent", tone: "amber", text: `Handling agent waits for ${many(service.agentWaiting!, "answer", "answers")}` });
   return flags;
 }
 

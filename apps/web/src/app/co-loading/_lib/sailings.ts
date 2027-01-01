@@ -333,6 +333,9 @@ export const slippedBeforeWords = (n: number): string =>
 export const sailingHref = (s: { id: string; serviceId: string }, fromQuote?: string) =>
   `/co-loading/${s.serviceId}/sailings/${s.id}${fromQuote ? `?quote=${encodeURIComponent(fromQuote)}` : ""}`;
 
+/** The sailing's page with only the shipments that are not in the hub yet (Council Outlay 19, K6). */
+export const notInHubHref = (s: { id: string; serviceId: string }) => `${sailingHref(s)}?tab=shipments&in=missing`;
+
 // A sales quote's reference (QCZLCL20261204003, -2, -R1), as sales/_lib/salesQuote.ts checks it.
 const QUOTE_REF = /^QCZ(?:RAIL|ROAD|AIR|FCL|LCL|BB)?[0-9]{8}[0-9]{3,}(-[0-9]+)?(-R[0-9]+)?$/;
 

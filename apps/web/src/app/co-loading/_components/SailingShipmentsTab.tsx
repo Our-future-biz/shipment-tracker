@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Checkbox, Dropdown, Input, Modal, Radio, Space, Spin, Tooltip, type InputRef } from "antd";
 import {
   CopyOutlined,
@@ -25,7 +26,8 @@ import { EMPTY_CELL } from "@/components/EmptyCell";
 import { Pill } from "@/components/Pill";
 import { isWarehouseState, measuredLines, storageWords, WAREHOUSE_STATE_TONE, warehouseStateHint, warehouseStateWords, type ShipmentWarehouseState } from "../_lib/warehouseState";
 import { countedText } from "../_lib/agentCargo";
-import { CountChip, SectionCard } from "@/components/SectionCard";
+import { insideOf, insideTabs, isInside, isSearched, type Inside } from "../_lib/inTheBox";
+import { CountChip, PillTabs, SectionCard } from "@/components/SectionCard";
 import { shipmentDeclaredFigures } from "@/lib/cargo";
 import { businessToday, formatDate, businessDateTime } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
@@ -117,7 +119,27 @@ export function SailingShipmentsTab({
   // What a move of these brings to the other sailing's box, and what stands against cargo on the next one.
   const cargoOf = (moved: readonly ShipmentItem[]) => movedCargo(moved.map((s) => partOf.get(s.id) ?? { counted: s.status !== CANCELLED_STATUS, ...boxCargoOf(s) }));
   const nextLate = next ? lateWords(next, businessToday()) : "";
-  const shipments = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
+  const inOrder = sortBy ? [...linked].sort((a, b) => figuresOf(b)[sortBy] - figuresOf(a)[sortBy]) : linked;
+  // Which of them are shown (Council Outlay 19, K8): by the mark in the box, kept in the address, and by a search. A ticked one always
+  // is, so nothing is done with a shipment that is not on the screen; what a new filter leaves out is unticked. The marks are the
+  // box's: until it is read, all are shown.
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const inside = box ? insideOf(searchParams.get("in")) : null;
+  const [search, setSearch] = useState("");
+  const matches = (s: ShipmentItem, by: Inside | null, query: string) => isInside(partOf.get(s.id), by) && isSearched(s, query);
+  const shipments = inOrder.filter((s) => matches(s, inside, search) || ticked.includes(s.id));
+  const narrowed = inside !== null || search.trim() !== "";
+  const narrow = (by: Inside | null, query: string) => {
+    setSearch(query);
+    setTicked((prev) => prev.filter((id) => linked.some((s) => s.id === id && matches(s, by, query))));
+    if (by === inside) return;
+    const params = new URLSearchParams(searchParams.toString());
+    if (by) params.set("in", by);
+    else params.delete("in");
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
   // Where each one's cargo stands in our own warehouse, on the box's own rows: shown for every company, while the
   // warehouse answers.
   const warehouseShown = box?.warehouseShown ?? false;
@@ -223,7 +245,7 @@ export function SailingShipmentsTab({
   const bulkBusy = moveMany.isPending || unlinkMany.isPending;
   const bulkLeft = bulk && !bulkBusy ? leftMeanwhileWords(bulkOpened, linked) : null;
   const bulkCount = bulkBusy ? ticked.length || bulkOpened.length : ticked.length;
-  const allTicked = linked.length > 0 && ticked.length === linked.length;
+  const allTicked = shipments.length > 0 && ticked.length === shipments.length;
   const sortHead = (key: "weightKg" | "volumeCbm", label: string) => (
     <button
       type="button"
@@ -290,12 +312,12 @@ export function SailingShipmentsTab({
       bodyClassName="p-0"
       extra={
         <>
-          {shipments.length > 0 && <CountChip count={Math.max(linkedTotal, shipments.length)} />}
+          {linked.length > 0 && <CountChip count={Math.max(linkedTotal, linked.length)} />}
           {/* What goes out of a sailing and onto its shipments. */}
           <Dropdown
             trigger={["click"]}
             placement="bottomRight"
-            disabled={!box || shipments.length === 0}
+            disabled={!box || linked.length === 0}
             menu={{
               items: [
                 { key: "pdf", label: "PDF" },
@@ -314,7 +336,7 @@ export function SailingShipmentsTab({
             </Button>
           </Dropdown>
           <Tooltip title={closed ? closedHint : factsUnread ?? (factsLoading ? "Reading what the shipments hold…" : "The sailing's vessel, voyage, departure, cut-off and the ETA worked out, written to its shipments after a preview")}>
-            <Button size="small" icon={<CopyOutlined />} disabled={closed || shipments.length === 0 || factsLoading || factsFailed} onClick={() => setCopying(true)}>
+            <Button size="small" icon={<CopyOutlined />} disabled={closed || linked.length === 0 || factsLoading || factsFailed} onClick={() => setCopying(true)}>
               Copy to shipments{toCopy > 0 ? ` (${toCopy})` : ""}
             </Button>
           </Tooltip>
@@ -348,7 +370,14 @@ export function SailingShipmentsTab({
           {closed ? (
             "Open each to set its status."
           ) : (
-            <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold`} onClick={() => setTicked(behind.map((s) => s.id))}>
+            <button
+              type="button"
+              className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold`}
+              onClick={() => {
+                narrow(null, "");
+                setTicked(behind.map((s) => s.id));
+              }}
+            >
               Tick {behind.length === 1 ? "it" : "them"} to set the status
             </button>
           )}
@@ -382,6 +411,22 @@ export function SailingShipmentsTab({
           <Button size="small" onClick={() => void refetchBox()}>
             Try again
           </Button>
+        </div>
+      )}
+      {/* Which of them to look at: where each stands in the box, with how many, and a search. */}
+      {linked.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 px-4 py-2">
+          {box && <PillTabs tabs={insideTabs(box.rows, inside)} active={inside ?? "all"} onChange={(key) => narrow(key === "all" || key === inside ? null : key, search)} />}
+          <Input
+            size="small"
+            className="!ml-auto !w-[240px] max-w-full"
+            placeholder="Number, customer, shipper…"
+            aria-label="Search the linked shipments"
+            prefix={<SearchOutlined className="text-slate-400" />}
+            value={search}
+            onChange={(e) => narrow(inside, e.target.value)}
+            allowClear
+          />
         </div>
       )}
       {/* What is ticked, and what can be done with it together. */}
@@ -420,11 +465,11 @@ export function SailingShipmentsTab({
             <tr>
               <th className={`${TH} w-10`}>
                 <Checkbox
-                  aria-label="Tick all linked shipments"
+                  aria-label={narrowed ? "Tick all shipments shown" : "Tick all linked shipments"}
                   checked={allTicked}
                   indeterminate={ticked.length > 0 && !allTicked}
-                  disabled={closed || linked.length === 0}
-                  onChange={(e) => setTicked(e.target.checked ? linked.map((s) => s.id) : [])}
+                  disabled={closed || shipments.length === 0}
+                  onChange={(e) => setTicked(e.target.checked ? shipments.map((s) => s.id) : [])}
                 />
               </th>
               <th className={`${TH} w-[210px]`}>Internal Reference</th>
@@ -601,11 +646,11 @@ export function SailingShipmentsTab({
               );
             })}
           </tbody>
-          {box && shipments.length > 0 && (
+          {box && linked.length > 0 && (
             <tfoot>
               <tr>
                 <td className={TD_TOTAL} colSpan={6}>
-                  Total{leftOutWords(box) ? ` (${leftOutWords(box)})` : ""}
+                  {narrowed ? "Total of the whole box" : "Total"}{leftOutWords(box) ? ` (${leftOutWords(box)})` : ""}
                 </td>
                 <td className={`${TD_TOTAL} font-normal text-slate-500`}>{marks}</td>
                 {warehouseShown && <td className={TD_TOTAL} />}
@@ -630,7 +675,17 @@ export function SailingShipmentsTab({
             </Button>
           </div>
         ) : (
-          shipments.length === 0 && <div className={EMPTY_STATE}>No shipments linked yet.</div>
+          shipments.length === 0 &&
+          (linked.length === 0 ? (
+            <div className={EMPTY_STATE}>No shipments linked yet.</div>
+          ) : (
+            <div className={EMPTY_STATE} role="status">
+              None of the {linked.length} linked shipments is shown.{" "}
+              <Button size="small" onClick={() => narrow(null, "")}>
+                Show all
+              </Button>
+            </div>
+          ))
         )}
         {/* The list endpoint's maximum: the newest ones only, while the total row and the box count them all. */}
         {linkedTotal > linked.length && linked.length > 0 && (

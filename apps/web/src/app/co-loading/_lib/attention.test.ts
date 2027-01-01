@@ -37,11 +37,27 @@ describe("what needs a look on a sailing (Council Outlay 14, A7)", () => {
     expect(texts(sailingAttention(sailing({ cutoffDate: "2026-11-23", departureDate: null, stage: "closed" }), TODAY))).toEqual(["Cut-off passed yesterday, still closed for cargo", "No departure date"]);
   });
 
-  it("marks a cut-off amber from 3 days before and red once passed", () => {
+  it("marks a cut-off amber from 3 days before, and once passed while the sailing is Open", () => {
     expect(sailingAttention(sailing({ cutoffDate: "2026-11-26" }), TODAY)).toEqual([{ key: "cutoff", tone: "amber", text: "Cut-off in 2 days" }]);
     expect(sailingAttention(sailing({ cutoffDate: TODAY }), TODAY)).toEqual([{ key: "cutoff", tone: "amber", text: "Cut-off today" }]);
-    expect(sailingAttention(sailing({ cutoffDate: "2026-11-21" }), TODAY)).toEqual([{ key: "cutoff", tone: "red", text: "Cut-off passed 3 days ago" }]);
+    expect(sailingAttention(sailing({ cutoffDate: "2026-11-21" }), TODAY)).toEqual([{ key: "cutoff", tone: "amber", text: "Cut-off passed 3 days ago" }]);
     expect(sailingAttention(sailing({ cutoffDate: "2026-11-28" }), TODAY)).toEqual([]);
+  });
+
+  it("counts the cargo not in the hub as the cut-off comes, red once it has passed with some missing (Council Outlay 19, K6)", () => {
+    const at = (cutoffDate: string, missing: number, more = {}) => sailingAttention(sailing({ cutoffDate, inHub: { missing, of: 9 }, ...more }), TODAY);
+    expect(at("2026-11-25", 3)).toEqual([{ key: "cutoff", tone: "amber", text: "Cut-off tomorrow · 3 of 9 not in the hub", missing: true }]);
+    expect(at("2026-11-25", 0)).toEqual([{ key: "cutoff", tone: "amber", text: "Cut-off tomorrow · all in the hub" }]);
+    const passed = { key: "cutoff", tone: "red", text: "Cut-off passed yesterday · 3 of 9 not in the hub", missing: true };
+    expect([at("2026-11-23", 3), at("2026-11-23", 3, { stage: "closed" })]).toEqual([[passed], [passed]]);
+    expect(at("2026-11-23", 0, { stage: "closed" })).toEqual([]);
+    // Late by this very cut-off, which is said already: only the cargo is added.
+    expect(texts(at("2026-11-23", 3, { departureDate: null }))).toEqual(["Cut-off passed yesterday, still open", "3 of 9 not in the hub", "No departure date"]);
+  });
+
+  it("names the handling agent's bookings that wait, on the sailing and on its service (Council Outlay 19, K4)", () => {
+    expect(texts(sailingAttention(sailing({ fill: fill({ waiting: 2 }) }), TODAY))).toEqual(["2 agent bookings to answer"]);
+    expect(texts(serviceAttention({ frequency: "weekly", waiting: 0, agentWaiting: 1 }, 1))).toEqual(["Handling agent waits for 1 answer"]);
   });
 
   it("says nothing of a cut-off that has passed once the sailing is Closed for cargo (CO31-0560)", () => {

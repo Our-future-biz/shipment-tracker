@@ -19,6 +19,7 @@ vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSail
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: { openOf: vi.fn(async () => new Map()), add: vi.fn(async () => undefined) } }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
 vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: {} }));
+vi.mock("../../services/coLoadingToday", () => ({ inHubOf: vi.fn(async () => new Map()), checklistsOf: vi.fn(async () => null), agentWaitingOf: vi.fn(async () => null) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 
 // Its parties' screening is the party screening service's (its own repository): a stand-in, nothing screened.

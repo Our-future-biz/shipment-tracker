@@ -23,6 +23,12 @@ export const coLoadingLogRepository = {
     return db.select().from(checks).where(and(eq(checks.companyId, companyId), eq(checks.sailingId, sailingId))).orderBy(asc(checks.doneAt));
   },
 
+  /** The ticks of several sailings in one read. */
+  async ticksOf(sailingIds: readonly string[], companyId: string): Promise<CoLoadingSailingCheckRecord[]> {
+    if (sailingIds.length === 0) return [];
+    return db.select().from(checks).where(and(eq(checks.companyId, companyId), inArray(checks.sailingId, [...sailingIds]))).orderBy(asc(checks.doneAt));
+  },
+
   /**
    * Ticks or unticks a step, and records it; false when it already stood that way, or the sailing is
    * gone (nothing is written). A step is matched whatever its case, as the checklist reads its ticks

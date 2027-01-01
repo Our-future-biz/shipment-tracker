@@ -6,10 +6,13 @@ import { useBoardProfits, useCoLoadingBoard } from "@/hooks/useCoLoadingServices
 import { businessToday, formatDate } from "@/lib/date";
 import { BTN, CARD, EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { apiErrorMessage } from "@/lib/api";
-import { byCutoff, freeWords, sailingAttention, sailingsAhead, serviceAttention, waterAttention } from "../_lib/attention";
+import { PillTabs } from "@/components/SectionCard";
+import { byCutoff, freeWords } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle, slippedBeforeWords } from "../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, notInHubHref, sailingHref, sailingTitle } from "../_lib/sailings";
+import { checklistCount } from "../_lib/inTheBox";
+import { BOARD_FILTERS, boardRows, scopedBoard, type BoardDirection, type BoardShow } from "../_lib/today";
 import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { ReadAt } from "./ReadAt";
@@ -22,7 +25,16 @@ import { BoxFillChip } from "./BoxFillChip";
 // "what closes this week?" and sales' "can I still take 8 cbm?" without opening a service. Above it,
 // the services that have shipments waiting or no sailing ahead. For everyone, without money; managers
 // and admins also see each sailing's profit (D8).
-export function SailingsBoard({ isManager }: { isManager: boolean }) {
+// It is narrowed by the Today strip's counts and its own filters (Council Outlay 19, K4 and K8): `show`, `direction` and `mineOf`,
+// the services that person coordinates. Each list then holds only its own matches, and one with none is left out.
+interface SailingsBoardProps {
+  isManager: boolean;
+  show: BoardShow | null;
+  direction: BoardDirection | null;
+  mineOf: string | null;
+  onNarrow: (to: { show: BoardShow | null; direction: BoardDirection | null }) => void;
+}
+export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: SailingsBoardProps) {
   const { board, isLoading, error, refreshFailed, refetch, readAt } = useCoLoadingBoard();
   const { profits, isLoading: profitsLoading } = useBoardProfits(isManager);
   const router = useRouter();
@@ -39,19 +51,41 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
       </p>
     );
 
-  const sailings = byCutoff(board.sailings);
-  // Older slipped sailings are counted per service, not listed (Test Council S1-09); an older API sends none.
-  const slippedBefore = new Map((board.slippedBefore ?? []).map((s) => [s.serviceId, s.sailings]));
-  // A late sailing stays in the table, marked, but it is none to put the waiting shipments on.
-  const ahead = sailingsAhead(board.sailings, today);
-  const services = board.services
-    .map((s) => ({ ...s, flags: serviceAttention(s, ahead.filter((x) => x.serviceId === s.id).length), clash: sameLaneWords(s, isManager), older: slippedBeforeWords(slippedBefore.get(s.id) ?? 0) }))
-    .filter((s) => s.flags.length > 0 || s.clash || s.older);
+  // Managers also hear of a box with no costs close to its departure; nobody else learns whether costs are set.
+  const shown = boardRows(scopedBoard(board, { direction, mineOf }), show, today, (id) => (isManager ? profits.get(id)?.boxCostsSet : undefined));
+  const sailings = byCutoff(shown.sailings);
+  const services = shown.services.map((s) => ({ ...s, clash: sameLaneWords(s, isManager) }));
+  const narrowed = show !== null || direction !== null || mineOf !== null;
+  const nothing = show !== null && sailings.length + shown.onTheWater.length + services.length === 0;
+  const directionTabs = [
+    { key: "both", label: "Import and export" },
+    { key: "import", label: "Import" },
+    { key: "export", label: "Export" },
+  ] as const;
 
   return (
     <div className="flex flex-col gap-4">
       {refreshFailed && <RefreshFailed boxed what="list of sailings to come" onRetry={refetch} />}
-      <ReadAt at={readAt} />
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <PillTabs
+          tabs={[{ key: "all" as const, label: "All" }, ...BOARD_FILTERS]}
+          // A count of the strip picked above is none of these: nothing is pressed here then.
+          active={show ?? "all"}
+          onChange={(key) => onNarrow({ show: key === "all" || key === show ? null : key, direction })}
+        />
+        <PillTabs tabs={directionTabs} active={direction ?? "both"} onChange={(key) => onNarrow({ show, direction: key === "both" ? null : key })} />
+        <span className="ml-auto">
+          <ReadAt at={readAt} />
+        </span>
+      </div>
+      {nothing && (
+        <p className={`${CARD} ${EMPTY_STATE} m-0 !py-6`} role="status">
+          Nothing here to look at.{" "}
+          <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 font-semibold`} onClick={() => onNarrow({ show: null, direction })}>
+            Show all
+          </button>
+        </p>
+      )}
       {services.length > 0 && (
         <section className={`${CARD} px-4 py-3`} aria-label="Services that need a look">
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
@@ -70,9 +104,10 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
         </section>
       )}
 
+      {(show === null || sailings.length > 0) && (
       <section className={`${CARD} px-4 py-3`} aria-label="Sailings to come">
         {sailings.length === 0 ? (
-          <p className={`${EMPTY_STATE} m-0 !py-4`}>No sailing is still to come. Create the next one on its service&apos;s page.</p>
+          <p className={`${EMPTY_STATE} m-0 !py-4`}>{narrowed ? "No sailing of these services is still to come." : "No sailing is still to come. Create the next one on its service's page."}</p>
         ) : (
           <div className="relative overflow-x-auto">
             <table className="w-full border-collapse">
@@ -94,8 +129,6 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                   const near = cutoffWords(s.cutoffDate, today);
                   const profit = profits.get(s.id);
                   const glance = isManager && !profitsLoading ? profitGlance(profit) : null;
-                  // Managers also hear of a box with no costs close to its departure; nobody else learns whether costs are set.
-                  const flags = sailingAttention(s, today, isManager && profit ? profit.boxCostsSet : undefined);
                   return (
                     // A sailing opens its own page: by its name (a link, so it also opens in a new tab) or anywhere on its row.
                     <tr key={s.id} onClick={() => router.push(sailingHref(s))} className="cursor-pointer hover:bg-slate-50">
@@ -105,7 +138,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                           {sailingTitle(s)}
                         </Link>{" "}
                         <SailingStagePill sailing={s} />
-                        <span className="block text-[11px] text-slate-500">{containersWords(s)}</span>
+                        <BoxLine sailing={s} />
                       </td>
                       <td className={`${TD} whitespace-nowrap tabular-nums`}>
                         {formatDate(s.cutoffDate) || "—"}
@@ -119,7 +152,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                       <td className={`${TD} hidden md:table-cell whitespace-nowrap tabular-nums ${(s.free.cbm ?? 0) < 0 || (s.free.kg ?? 0) < 0 ? "font-semibold !text-red-600" : ""}`}>{freeWords(s.free)}</td>
                       <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                       <td className={TD}>
-                        <AttentionChips flags={flags} quiet="In order" />
+                        <AttentionChips flags={s.flags} quiet="In order" onMissing={() => router.push(notInHubHref(s))} />
                       </td>
                       {isManager && (
                         <td className={`${TD} whitespace-nowrap text-right tabular-nums`}>
@@ -145,10 +178,12 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
           </div>
         )}
       </section>
+      )}
       {/* The boxes on the water (Owl Council 2, L6): left and not yet devanned - where most of an import box's work is. An export box leaves it at Arrived (Test Council S1-Q3). */}
+      {(show === null || shown.onTheWater.length > 0) && (
       <section className={`${CARD} px-4 py-3`} aria-label="Sailings on the water, not yet devanned">
-        <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">On the water, not devanned ({board.onTheWater.length})</h3>
-        {board.onTheWater.length === 0 ? (
+        <h3 className="m-0 mb-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">On the water, not devanned ({shown.onTheWater.length})</h3>
+        {shown.onTheWater.length === 0 ? (
           <p className={`${EMPTY_STATE} m-0 !py-3`}>No box is on the water.</p>
         ) : (
           <div className="relative overflow-x-auto">
@@ -163,7 +198,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                 </tr>
               </thead>
               <tbody>
-                {board.onTheWater.map((s) => (
+                {shown.onTheWater.map((s) => (
                   <tr key={s.id} onClick={() => router.push(sailingHref(s))} className="cursor-pointer hover:bg-slate-50">
                     <td className={TD}>{s.serviceLabel}</td>
                     <td className={TD}>
@@ -171,7 +206,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                         {sailingTitle(s)}
                       </Link>{" "}
                       <SailingStagePill sailing={s} />
-                      <span className="block text-[11px] text-slate-500">{containersWords(s)}</span>
+                      <BoxLine sailing={s} />
                     </td>
                     <td className={`${TD} whitespace-nowrap tabular-nums`}>
                       {formatDate(s.departureDate) || "—"}
@@ -179,7 +214,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                     <td className={TD}>
-                      <AttentionChips flags={waterAttention(s, today)} quiet="In order" />
+                      <AttentionChips flags={s.flags} quiet="In order" />
                     </td>
                   </tr>
                 ))}
@@ -188,9 +223,21 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
           </div>
         )}
       </section>
+      )}
       <p className={`${HINT} m-0`}>
         Every open service&apos;s sailings that have not left yet, by cut-off. A sailing stays on the board until it is set to Departed. One whose departure date (or, without one, its cut-off) has passed in the last 60 days is marked in red: move its date if the vessel slipped, or set its stage; older ones are counted above, by service. Below them, the boxes that have left and are not devanned yet, each with its arrival worked out from the day it left: set a sailing to Devanned and it leaves the board - an export box, unpacked abroad, once it has Arrived.
       </p>
     </div>
+  );
+}
+
+/** Under a sailing's name: its containers, and how far its checklist is (Council Outlay 19, K11). */
+function BoxLine({ sailing }: { sailing: Parameters<typeof containersWords>[0] & { checklist?: { done: number; of: number } } }) {
+  const checklist = checklistCount(sailing.checklist);
+  return (
+    <span className="block text-[11px] text-slate-500">
+      <span className="block whitespace-nowrap">{containersWords(sailing)}</span>
+      {checklist && <span className="block whitespace-nowrap">Checklist {checklist}</span>}
+    </span>
   );
 }

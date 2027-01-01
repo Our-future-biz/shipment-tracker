@@ -91,7 +91,7 @@ describe("the Co-Loading screens' wiring", () => {
   it("says a failed read on Linked shipments instead of 'nothing to copy' or 'no other sailing to come'", () => {
     const tab = source("SailingShipmentsTab.tsx");
     expect(tab).toMatch(/isError: factsFailed, error: factsError/);
-    expect(tab).toMatch(/disabled=\{closed \|\| shipments\.length === 0 \|\| factsLoading \|\| factsFailed\}/);
+    expect(tab).toMatch(/disabled=\{closed \|\| linked\.length === 0 \|\| factsLoading \|\| factsFailed\}/);
     expect(tab).toMatch(/isError: siblingsFailed, error: siblingsError/);
     expect(tab).toMatch(/The service's sailings could not be read - \$\{apiErrorMessage\(siblingsError\)\}/);
     // Waiting shipments: a failed read is said, never an empty space.
@@ -285,7 +285,7 @@ describe("the medium faults of the system-31 run", () => {
 
   it("a hand-over note not saved yet is asked about on the way out, the sailing's own tabs too", () => {
     expect(readFileSync(join(__dirname, "../../../components/HandoverNoteCard.tsx"), "utf8")).toMatch(/useUnsavedGuard\(noteUnsaved\(editor, stored\), "handover-note"\)/);
-    expect(source("CoLoadingSailingPage.tsx")).toMatch(/if \(key === tab \|\| !confirmLeave\(\)\) return;/);
+    expect(source("CoLoadingSailingPage.tsx")).toMatch(/if \(\(key === tab && !inside\) \|\| \(key !== tab && !confirmLeave\(\)\)\) return;/);
   });
 
   it("a Short-shipped mark refused over a Master Job the page did not know of reads it again and asks", () => {
@@ -366,7 +366,8 @@ describe("the low faults of the system-31 run: dialogs, board and cards", () => 
   });
 
   it("a tile marks a box without costs for managers, as the board does (CO31-0610)", () => {
-    for (const file of ["CoLoadingOverview.tsx", "SailingsBoard.tsx"]) expect(source(file), file).toMatch(/today, isManager && profit \? profit\.boxCostsSet : undefined\)/);
+    expect(source("CoLoadingOverview.tsx")).toMatch(/today, isManager && profit \? profit\.boxCostsSet : undefined\)/);
+    expect(source("SailingsBoard.tsx")).toMatch(/\(id\) => \(isManager \? profits\.get\(id\)\?\.boxCostsSet : undefined\)/);
   });
 
   it("the service's shipments are the kind its box takes, asked so and held to it (CO31-0878)", () => {
@@ -569,5 +570,21 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
     expect(source("PhoneCards.tsx")).toMatch(/<div data-phone-bar className="fixed/);
     expect(agent("AgentFrame.tsx")).toMatch(/has-\[\[data-phone-bar\]\]:pb-/);
     expect(agent("AgentMoneyCard.tsx")).toMatch(/note=\{isAgent && <ChargeFromHome /);
+  });
+});
+
+describe("the morning view (Council Outlay 19, step 3)", () => {
+  it("does nothing with a shipment that a filter hides: a ticked one stays shown, and what a new filter leaves out is unticked", () => {
+    const tab = source("SailingShipmentsTab.tsx");
+    expect(tab).toMatch(/inOrder\.filter\(\(s\) => matches\(s, inside, search\) \|\| ticked\.includes\(s\.id\)\)/);
+    expect(tab).toMatch(/setTicked\(\(prev\) => prev\.filter\(\(id\) => linked\.some\(\(s\) => s\.id === id && matches\(s, by, query\)\)\)\)/);
+    expect(tab).toMatch(/setTicked\(e\.target\.checked \? shipments\.map/);
+    // The load list and the manifest stay those of the whole box.
+    expect(tab).toMatch(/loadListOf\(sailing, serviceLabel, linked, box\.rows/);
+  });
+
+  it("puts no button in a tile, which is a link itself", () => {
+    expect(source("CoLoadingOverview.tsx")).not.toMatch(/onMissing/);
+    expect(source("SailingsBoard.tsx").match(/onMissing=/g)).toHaveLength(1);
   });
 });

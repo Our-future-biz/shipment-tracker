@@ -13,6 +13,7 @@ import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
+import { checklistCount, tabLabel } from "../_lib/inTheBox";
 import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle, stageHasLeft } from "../_lib/sailings";
 import { canManageServices, closedLine, closedSailingWords } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
@@ -23,10 +24,8 @@ import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
-import { SailingMasterJobCard } from "./SailingMasterJobCard";
+import { SailingCards } from "./SailingCards";
 import { SailingMovedModal } from "./SailingMovedModal";
-import { SailingAgentBoxCard } from "./SailingAgentBoxCard";
-import { SailingScreeningCard } from "./SailingScreeningCard";
 import { ReadAt } from "./ReadAt";
 import { SailingStageOffer } from "./SailingStageOffer";
 import { SailingStageControl } from "./SailingStageControl";
@@ -113,10 +112,13 @@ export function CoLoadingSailingPage() {
     sailing && (box || boxFailed)
       ? sailingPageAttention(sailing, box, screeningForMarks(screening, screeningFailed), businessToday(), isManager && earnings ? sailingProfitOf(sailing.id, earnings).boxCostsSet : undefined)
       : [];
-  const openTab = (key: string) => {
+  const openTab = (key: string, inside?: string) => {
     // A hand-over note not saved yet is not dropped without asking.
-    if (key === tab || !confirmLeave()) return;
+    if ((key === tab && !inside) || (key !== tab && !confirmLeave())) return;
     const params = new URLSearchParams(searchParams.toString());
+    // Which of the linked shipments are shown belongs to their tab only (Council Outlay 19, K8).
+    params.delete("in");
+    if (inside) params.set("in", inside);
     if (key === SAILING_TABS[0].key) params.delete("tab");
     else params.set("tab", key);
     const qs = params.toString();
@@ -146,6 +148,12 @@ export function CoLoadingSailingPage() {
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
             {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} direction={service.direction} />}
+            {/* How far its checklist is, on every tab (Council Outlay 19, K11). */}
+            {checklistCount(sailing?.checklist) && (
+              <button type="button" className={BTN} title="Open the checklist" onClick={() => openTab("log")}>
+                Checklist {checklistCount(sailing?.checklist)}
+              </button>
+            )}
             {sailing && <ReadAt at={readAt} className="whitespace-nowrap" />}
             {/* All of the sailing: vessel, ports, containers and dates; not while the service is closed. */}
             {sailing && service && !service.closedAt && (
@@ -227,7 +235,7 @@ export function CoLoadingSailingPage() {
             {flags.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2">
                 <span className={LABEL_TEXT}>Needs a look</span>
-                <AttentionChips flags={flags} />
+                <AttentionChips flags={flags} onMissing={() => openTab("shipments", "missing")} />
               </div>
             )}
             {!box && boxFailed && (
@@ -255,7 +263,7 @@ export function CoLoadingSailingPage() {
                         : "font-medium text-slate-500 border-transparent hover:text-slate-900"
                     }`}
                   >
-                    {t.label}
+                    {tabLabel(t, { shipments: box?.rows.length ?? null, checklist: sailing.checklist })}
                   </button>
                 );
               })}
@@ -272,9 +280,7 @@ export function CoLoadingSailingPage() {
           // one takes nothing new.
           service ? (
             <div className="flex flex-col gap-4">
-              <SailingMasterJobCard sailingId={sailing.id} sailingName={sailingTitle(sailing)} closed={!!service.closedAt} />
-              <SailingAgentBoxCard sailingId={sailing.id} closed={!!service.closedAt} />
-              <SailingScreeningCard sailingId={sailing.id} />
+              <SailingCards sailingId={sailing.id} sailingName={sailingTitle(sailing)} closed={!!service.closedAt} />
               <SailingShipmentsTab
               sailing={sailing}
               serviceLabel={service.name}

@@ -70,6 +70,11 @@ describe("a sailing's checklist", () => {
     await repo.setTick(s.id, companyId, "Pre-alert", true, JANA);
     expect(await repo.setTick(s.id, randomUUID(), "Pre-alert", false, JANA)).toBe(false);
     expect(await repo.ticks(s.id, companyId)).toHaveLength(1);
+    // Several sailings' in one read, as the board counts them: the company's own only.
+    const other = await newSailing(companyId);
+    await repo.setTick(other.id, companyId, "B/L received", true, EVA);
+    expect((await repo.ticksOf([s.id, other.id], companyId)).map((t) => [t.sailingId, t.step])).toEqual([[s.id, "Pre-alert"], [other.id, "B/L received"]]);
+    expect([await repo.ticksOf([s.id], randomUUID()), await repo.ticksOf([], companyId)]).toEqual([[], []]);
     await coLoadingSailingRepository.removeJudged(s.id, companyId, NOBODY, () => undefined);
     expect(await repo.setTick(s.id, companyId, "Booking confirmed", true, JANA)).toBe(false);
   });

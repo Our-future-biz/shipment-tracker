@@ -4833,6 +4833,14 @@ export namespace shipments {
         }
 
         /**
+         * The bell: the sailings with a red mark, for managers and the coordinators of their services.
+         */
+        public async coLoadingToLookAt(): Promise<interfaces.SailingsToLookAt> {
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/to-look-at`)
+            return await resp.json() as interfaces.SailingsToLookAt
+        }
+
+        /**
          * The bell: what handling agents wait for, and what they did by themselves.
          */
         public async coLoadingAgentWork(): Promise<interfaces.AgentWork> {
@@ -21165,6 +21173,11 @@ export namespace interfaces {
         loadNote?: string
 
         /**
+         * On the sailing's own read: its cargo is to go in the box and is not in the hub yet.
+         */
+        notInHub?: boolean
+
+        /**
          * Dangerous goods now, and not on the day it was linked; false or left out otherwise.
          */
         dangerousSinceLinked?: boolean
@@ -22141,6 +22154,25 @@ export namespace interfaces {
          * Another open service that takes the same shipments, by its name; left out when there is none.
          */
         sameLaneAs?: string
+
+        /**
+         * import | export, and who coordinates it, by user id. An older API leaves these three out.
+         */
+        direction?: string
+        coordinatorIds?: string[]
+
+        /**
+         * How much of its handling agent waits for our answer; left out when it could not be counted.
+         */
+        agentWaiting?: number
+    }
+
+    /**
+     * The sailings with a red mark, for the bell: how many, and the first few by name.
+     */
+    export interface SailingsToLookAt {
+        count: number
+        sailings: { sailingId: string; serviceId: string; sailing: string; service: string; marks: string[] }[]
     }
 
     /**
@@ -22413,6 +22445,17 @@ export namespace interfaces {
          * On the board and the sailing's own page: counted shipments marked Short-shipped that are still on it.
          */
         shortShipped?: number
+
+        /**
+         * On the board and its own page, once its cut-off is near or passed: of the cargo that is to go in the box, how much is
+         * not in the hub yet. Left out before, and when not known.
+         */
+        inHub?: { missing: number; of: number }
+
+        /**
+         * On the board and its own page: the steps of its checklist ticked, of all; left out when not read.
+         */
+        checklist?: { done: number; of: number }
 
         /**
          * On the sailing's own page and its service's list of sailings: its service's direction, import | export. The board keeps an Arrived box on the

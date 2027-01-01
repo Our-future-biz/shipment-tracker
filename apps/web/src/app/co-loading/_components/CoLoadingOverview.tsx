@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Input } from "antd";
+import { Input, Switch } from "antd";
 import { PlusOutlined, SearchOutlined, SettingOutlined } from "@ant-design/icons";
 import { ArrowsMergeIcon, CaretRightIcon } from "@phosphor-icons/react";
 import { LoadFailed } from "@/components/LoadFailed";
 import { Pill } from "@/components/Pill";
 import { useBoardProfits, useCoLoadingBoard, useCoLoadingServices } from "@/hooks/useCoLoadingServices";
+import { useMyServicesOnly } from "@/hooks/useMyServicesOnly";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessToday, formatDate } from "@/lib/date";
@@ -17,6 +18,7 @@ import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/style
 import { canManageServices, closedLine, sameLaneWords, searchServices, tileLine, tilesInOrder } from "../_lib/services";
 import { byCutoff, lateSailingsFlag, sailingAttention, sailingsAhead, serviceAttention } from "../_lib/attention";
 import { cutoffWords, sailingTitle } from "../_lib/sailings";
+import { boardDirectionOf, boardShowOf, coordinatedBy, scopedBoard, todayCounts, type BoardDirection, type BoardShow } from "../_lib/today";
 import { AgentPortalAs } from "../agent/_components/AgentPortalAs";
 import { AttentionChips } from "./AttentionChips";
 import { CoLoadingSettingsModal } from "./CoLoadingSettingsModal";
@@ -24,6 +26,7 @@ import { AccrualsModal } from "./AccrualsModal";
 import { RefreshFailed } from "./ReadFailed";
 import { SailingsBoard } from "./SailingsBoard";
 import { NewServiceModal } from "./NewServiceModal";
+import { TodayStrip } from "./TodayStrip";
 
 // Co-Loading's own page: the consolidation hub customer service works in. The bar (New Service on
 // the left, the search in the middle, as on Master Jobs) and the company's services as tiles to pick
@@ -39,7 +42,6 @@ export function CoLoadingOverview() {
   const [adding, setAdding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accrualsOpen, setAccrualsOpen] = useState(false);
-  const shown = useMemo(() => tilesInOrder(searchServices(services, query)), [services, query]);
   // Three views of the same work: the services as tiles, every coming sailing in one table (Council Outlay 14, A6), or the
   // agent portal as a handling agent sees it. Kept in the address (?view=sailings, ?view=agent).
   const router = useRouter();
@@ -47,12 +49,33 @@ export function CoLoadingOverview() {
   const searchParams = useSearchParams();
   const asked = searchParams.get("view");
   const view = asked === "sailings" || asked === "agent" ? asked : "services";
-  const openView = (next: "services" | "sailings" | "agent") => router.replace(next === "services" ? pathname : `${pathname}?view=${next}`, { scroll: false });
+  // What the board is narrowed to stands in the address too, so a reload, the way back and the bell's link keep it (Council Outlay 19, K8).
+  const show = view === "sailings" ? boardShowOf(searchParams.get("show")) : null;
+  const direction = view === "sailings" ? boardDirectionOf(searchParams.get("dir")) : null;
+  const openWith = (next: "services" | "sailings" | "agent", narrowed: { show?: BoardShow | null; direction?: BoardDirection | null } = {}) => {
+    const params = new URLSearchParams();
+    if (next !== "services") params.set("view", next);
+    if (narrowed.show) params.set("show", narrowed.show);
+    if (narrowed.direction) params.set("dir", narrowed.direction);
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
+  // "My services": only those the person coordinates, remembered in this browser; the bell's link asks for them by itself (?mine=1).
+  const coordinates = coordinatedBy(services.filter((s) => !s.closedAt), user?.id).length > 0;
+  const [mineKept, keepMine] = useMyServicesOnly(user?.id);
+  const mine = coordinates && (mineKept || searchParams.get("mine") === "1");
+  const setMine = (on: boolean) => {
+    keepMine(on);
+    if (searchParams.has("mine")) openWith(view, { show, direction });
+  };
+  // A search looks through all of them.
+  const shown = useMemo(() => tilesInOrder(searchServices(mine && !query.trim() ? coordinatedBy(services, user?.id) : services, query)), [services, query, mine, user?.id]);
   // Each tile says what is next on its service: read with the board, so the tiles need no read of their own.
   const { board, isError: boardFailed, refetch: refetchBoard } = useCoLoadingBoard();
   // Managers' tiles also mark a box with no costs close to its departure, as the board does.
   const { profits } = useBoardProfits(isManager);
   const today = businessToday();
+  const scoped = useMemo(() => board && scopedBoard(board, { direction, mineOf: mine ? user?.id : null }), [board, direction, mine, user?.id]);
 
   let empty: string | null = null;
   if (isLoading) empty = "Loading services…";
@@ -109,11 +132,14 @@ export function CoLoadingOverview() {
           </div>
         </div>
 
+        {/* What waits this morning (Council Outlay 19, K4): over the services and the sailings; the agent portal is the agent's own page. */}
+        {scoped && view !== "agent" && <TodayStrip counts={todayCounts(scoped, today)} picked={show} onPick={(next) => openWith("sailings", { show: next, direction })} />}
+
         <nav aria-label="Views" className="flex gap-0 max-sm:flex-wrap border-b border-slate-200">
           {(
             [
               ["services", "Services"],
-              ["sailings", `Sailings to come${board ? ` (${sailingsAhead(board.sailings, today).length})` : ""}`],
+              ["sailings", `Sailings to come${scoped ? ` (${sailingsAhead(scoped.sailings, today).length})` : ""}`],
               ["agent", "Agent portal"],
             ] as const
           ).map(([key, label]) => (
@@ -121,7 +147,7 @@ export function CoLoadingOverview() {
               key={key}
               type="button"
               aria-current={view === key ? "page" : undefined}
-              onClick={() => openView(key)}
+              onClick={() => openWith(key)}
               className={`-mb-px cursor-pointer border-0 border-b-2 bg-transparent px-3.5 py-2.5 text-[13px] whitespace-nowrap transition-colors ${
                 view === key ? "border-indigo-600 font-semibold text-indigo-600" : "border-transparent font-medium text-slate-500 hover:text-slate-900"
               }`}
@@ -129,10 +155,17 @@ export function CoLoadingOverview() {
               {label}
             </button>
           ))}
+          {/* Everyone sees every service; who coordinates some can look at those only. */}
+          {coordinates && view !== "agent" && (
+            <label className="ml-auto flex cursor-pointer items-center gap-2 self-center py-1.5 text-[13px] text-slate-700 max-sm:ml-0 max-sm:basis-full">
+              <Switch size="small" checked={mine} onChange={setMine} aria-label="Only the services you coordinate" />
+              My services
+            </label>
+          )}
         </nav>
 
         {view === "sailings" ? (
-          <SailingsBoard isManager={isManager} />
+          <SailingsBoard isManager={isManager} show={show} direction={direction} mineOf={mine ? (user?.id ?? null) : null} onNarrow={(narrowed) => openWith("sailings", narrowed)} />
         ) : view === "agent" ? (
           <AgentPortalAs />
         ) : isError ? (

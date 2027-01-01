@@ -65,6 +65,9 @@ export const invalidateSailingNotices = (qc: QueryClient) =>
 /** A tick or a note saved: the log as the server gives it back, and the Earnings record of changes, which words a tick and a note too. */
 export function afterSailingLogWrite(qc: QueryClient, id: string, log: interfaces.SailingLog) {
   qc.setQueryData(sailingKey(id, "log"), log);
+  // How far its checklist is stands in the sailing's header, on its tab and on the board (Council Outlay 19, K11).
+  void qc.invalidateQueries({ queryKey: sailingKey(id), exact: true });
+  void qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true });
   return qc.invalidateQueries({ queryKey: sailingKey(id, "box-cost-changes") });
 }
 
@@ -902,6 +905,15 @@ export function useServiceAgentActions(serviceId: string) {
   const approveBox = useMutation({ mutationFn: ({ id, corrected }: { id: string; corrected?: interfaces.AgentBoxCorrected }) => api.shipments.coLoadingAgentBoxApprove(id, { corrected }), onSettled });
   const refuseBox = (id: string, reason: string) => api.shipments.coLoadingAgentBoxRefuse(id, { reason });
   return { confirm, note, remind, takeBack, acceptMeasured, accept, acceptOne, refuseOne, approveBox, refuseBox, refresh: onSettled };
+}
+
+const TO_LOOK_AT_KEY = [...LIST_KEY, "to-look-at"];
+
+/** The bell: the sailings with a red mark. Nobody marks them as read, so it is read again as the sailings are (every two minutes). */
+export function useSailingsToLookAt() {
+  useBellBeat(TO_LOOK_AT_KEY, PAGE_REFRESH_MS);
+  const query = useQuery({ queryKey: TO_LOOK_AT_KEY, queryFn: () => bellRead("sailingsToLookAt", () => api.shipments.coLoadingToLookAt()) });
+  return query.data ?? { count: 0, sailings: [] };
 }
 
 /** The bell: what handling agents wait for on import services, and what they did in our boxes. */

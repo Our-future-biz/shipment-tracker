@@ -25,6 +25,7 @@ const READS = {
   importInstructions: () => shipments.importInstructionsWaiting(),
   agentBookings: () => shipments.coLoadingAgentBookingsWaiting(),
   agentWork: () => shipments.coLoadingAgentWork(),
+  sailingsToLookAt: () => shipments.coLoadingToLookAt(),
   sellingAmounts: () => invoicing.sellingAmountRequestForMe(),
   creditNotes: () => invoicing.creditNoteRequestForMe(),
   invoiceChanges: () => invoicing.invoiceChangeRequestForMe(),

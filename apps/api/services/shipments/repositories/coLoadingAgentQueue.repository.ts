@@ -12,6 +12,7 @@ import type { SailingValues } from "../lib/coLoadingSailing";
 import { sameFigures } from "../lib/coLoadingAgentMeasure";
 import { AGENT_MEASURED_ACCEPTED_FIELD, AGENT_MEASURED_FIELD, AGENT_RECEIVED_FIELD } from "../lib/shipmentHistory";
 import type { MeasuredFigures } from "../interfaces/interfaces";
+import { coLoadingAgentBookingTable as agentBookings } from "../schemas/coLoadingAgentBooking.schema";
 import { coLoadingAgentCargoTable as cargo, type CoLoadingAgentCargoRecord } from "../schemas/coLoadingAgentCargo.schema";
 import { coLoadingAgentChangeTable as changes } from "../schemas/coLoadingAgentChange.schema";
 import { coLoadingBoxProposalTable as proposals, type CoLoadingBoxProposalRecord } from "../schemas/coLoadingBoxProposal.schema";
@@ -512,6 +513,21 @@ class CoLoadingAgentQueueRepository {
       WHERE (${hearsService(hearer, eq(services.createdById, hearer.userId))} OR w.mine)
       GROUP BY w.service_id, ${services.name} ORDER BY min(w.created_at) LIMIT 50`);
     return rows.map((r) => ({ serviceId: r.service_id, service: r.name, asked: r.asked, dangerous: r.dangerous, proposals: r.proposed, changes: r.changed, charges: r.charged, files: r.filed, since: new Date(r.since) }));
+  }
+
+  /** All that waits for our answer, by service, for the board (Council Outlay 19, K4): the same as queueWaiting and the bookings on its sailings. */
+  async waitingByService(companyId: string): Promise<Map<string, number>> {
+    const { rows } = await db.execute<{ service_id: string; n: number }>(sql`
+      SELECT w.service_id, count(*)::int AS n FROM (
+        SELECT service_id FROM ${cargo} WHERE ${cargo.companyId} = ${companyId} AND ${cargo.status} = 'asked' AND ${cargo.deletedAt} IS NULL
+        UNION ALL SELECT service_id FROM ${proposals} WHERE ${proposals.companyId} = ${companyId} AND ${proposals.status} = 'waiting' AND ${proposals.deletedAt} IS NULL
+        UNION ALL SELECT service_id FROM ${changes} WHERE ${changes.companyId} = ${companyId} AND ${changes.status} = 'waiting' AND ${changes.deletedAt} IS NULL
+        UNION ALL SELECT service_id FROM ${charges} WHERE ${waitingCharges(companyId)}
+        UNION ALL SELECT service_id FROM ${files} WHERE ${waitingFiles(companyId)}
+        UNION ALL SELECT ${sailings.serviceId} FROM ${agentBookings} JOIN ${sailings} ON ${sailings.id} = ${agentBookings.sailingId} AND ${sailings.companyId} = ${companyId} AND ${sailings.deletedAt} IS NULL
+          WHERE ${agentBookings.companyId} = ${companyId} AND ${agentBookings.status} = 'waiting' AND ${agentBookings.deletedAt} IS NULL
+      ) w GROUP BY w.service_id`);
+    return new Map(rows.map((r) => [r.service_id, r.n]));
   }
 }
 

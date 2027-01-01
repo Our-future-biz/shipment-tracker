@@ -106,6 +106,7 @@ vi.mock("../../repositories/shipmentComment.repository", () => ({
 }));
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: { listByShipmentId: chat.history } }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: boxCosts.repo, BoxCostsChangedMeanwhile: boxCosts.BoxCostsChangedMeanwhile }));
+vi.mock("../../services/coLoadingToday", () => ({ inHubOf: vi.fn(async () => new Map()), checklistsOf: vi.fn(async () => null), agentWaitingOf: vi.fn(async () => null) }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: services }));
 // A change no person made is written in a chat as the company's service identity.
 vi.mock("../../../../lib/outbox/serviceIdentity", () => ({ serviceActor: async (companyID: string) => ({ userID: "u-system", companyID, role: "user" }) }));
@@ -1347,7 +1348,7 @@ describe("moving or removing several shipments at once (Council Outlay 14, A9)",
 });
 
 describe("the board of all services (Council Outlay 14, A6)", () => {
-  const svc = (more = {}) => ({ id: SERVICE, name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", mode: "sea_lcl", inlandWeightKg: null, closedAt: null, origin: "Shanghai (CNSHA)", destination: "Praha (CZPRG)", note: "", ...more });
+  const svc = (more = {}) => ({ id: SERVICE, name: "Import from Shanghai", serviceName: "ISHA", frequency: "weekly", mode: "sea_lcl", inlandWeightKg: null, closedAt: null, direction: "import", coordinatorIds: [], origin: "Shanghai (CNSHA)", destination: "Praha (CZPRG)", note: "", ...more });
   beforeEach(() => {
     services.list.mockResolvedValue([svc()]);
     services.planningVolumePct.mockResolvedValue(85);
@@ -1372,7 +1373,7 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
       { serviceName: "isha", freightMode: "Air Freight", loadType: "", shipments: 1 },
       { serviceName: "domestic", freightMode: "Sea Freight", loadType: "Consolidation", shipments: 9 },
     ]);
-    expect((await service.board(COMPANY)).services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 3, waitingCbm: 12.4, waitingKg: 3400 }]);
+    expect((await service.board(COMPANY)).services).toEqual([{ id: SERVICE, name: "Import from Shanghai", frequency: "weekly", waiting: 3, waitingCbm: 12.4, waitingKg: 3400, direction: "import", coordinatorIds: [] }]);
   });
 
   it("marks how many customers are still to tell, and lists the boxes on the water with what is left on them (Owl Council 2, S2, L6)", async () => {

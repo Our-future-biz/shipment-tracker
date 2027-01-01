@@ -3972,6 +3972,13 @@ export interface CoLoadingSailingItem {
   /** In the lists, on the board and on its own page: how many things on it are to be put right by hand (Council Outlay 19, T2); left out when it could not be counted. */
   toPutRight?: number;
   /**
+   * On the board and its own page, once its cut-off is near or passed (Council Outlay 19, K6): of the cargo that is to go in the
+   * box, how much is not in the hub yet - neither marked so nor, on export, received in our own warehouse. Left out before, and when not known.
+   */
+  inHub?: { missing: number; of: number };
+  /** On the board and its own page: the steps of its checklist ticked, of all (Council Outlay 19, K11); left out when not read. */
+  checklist?: { done: number; of: number };
+  /**
    * On its own page (Council Outlay 19, K3): a stage others have reported already - Arrived, as its Master Job holds the
    * arrival day; Devanned, as our warehouse has stripped its containers - with why, in words. A person sets it.
    */
@@ -4060,6 +4067,17 @@ export interface CoLoadingBoardService {
   waitingKg?: number;
   /** Another open service that takes the same shipments, by its name (Test Council S1-13); left out when there is none. */
   sameLaneAs?: string;
+  /** import | export, and who coordinates it, by user id: what the board is narrowed by (Council Outlay 19, K8). */
+  direction: string;
+  coordinatorIds: string[];
+  /** How much of its handling agent waits for our answer (K4): bookings, proposed boxes, changes, charges and files; left out when it could not be counted. */
+  agentWaiting?: number;
+}
+
+/** The sailings with a red mark, for the bell (Council Outlay 19, K5): how many, and the first few by name. */
+export interface SailingsToLookAt {
+  count: number;
+  sailings: { sailingId: string; serviceId: string; sailing: string; service: string; marks: string[] }[];
 }
 
 /** The board: every open service's sailings still to come, and each service's waiting shipments. */
@@ -4382,6 +4400,8 @@ export interface BoxUtilizationRow {
    * only while the box's `warehouseShown` is true; null when the warehouse has no live gate record of it.
    */
   warehouse?: CoLoadingWarehouseState | null;
+  /** On the same read: its cargo is to go in the box and is not in the hub yet (Council Outlay 19, K6). Left out otherwise, and on export while the warehouse did not answer. */
+  notInHub?: true;
 }
 
 /** Where a shipment's cargo stands in our own warehouse, as Co-Loading reads it (warehouse services/warehouseState). */

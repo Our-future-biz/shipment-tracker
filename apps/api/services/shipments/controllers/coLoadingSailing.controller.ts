@@ -6,6 +6,7 @@ import { requireRole } from "../../../lib/rbac";
 import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingDepartureService, coLoadingRollService } from "../services/coLoadingRoll.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
+import { coLoadingLookService } from "../services/coLoadingLook.service";
 import { coLoadingLogService } from "../services/coLoadingLog.service";
 import { coLoadingMasterJobService } from "../services/coLoadingMasterJob.service";
 import { coLoadingMovedService } from "../services/coLoadingMoved.service";
@@ -14,7 +15,7 @@ import { coLoadingTodoService } from "../services/coLoadingTodo.service";
 import { coLoadingNoticesService } from "../services/coLoadingNotices.service";
 import { coLoadingSailingService as service } from "../services/coLoadingSailing.service";
 import type { MonthAccruals } from "../lib/coLoadingAccruals";
-import type { BoxCostBooking } from "../interfaces/interfaces";
+import type { BoxCostBooking, SailingsToLookAt } from "../interfaces/interfaces";
 import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading service's sailings (lib/coLoadingSailing), for everyone in the company.
@@ -413,6 +414,11 @@ export const coLoadingSailingCreate = api(
 // The board of all services: their sailings still to come and the shipments waiting for a box (Council Outlay 14, A6). No money.
 export const coLoadingBoard = api({ expose: true, auth: true, method: "GET", path: "/co-loading/board" }, async (): Promise<CoLoadingBoard> => {
   return service.board(getAuthData()!.companyID);
+});
+
+/** The bell: the sailings with a red mark on the board, for managers and the coordinators of their services; none for anyone else. No money. */
+export const coLoadingToLookAt = api({ expose: true, auth: true, method: "GET", path: "/co-loading/to-look-at" }, async (): Promise<SailingsToLookAt> => {
+  return coLoadingLookService.forBell(getAuthData()!);
 });
 
 // The profit of the board's sailings. Managers and admins.
