@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { afterFactsSaved, closingHourCleared, copyResultWords, differsWords, factShown, masterJobDiffers, otherVessels, stillFree } from "./shipmentFacts";
+import { afterFactsSaved, afterSailingSaved, closingHourCleared, copyResultWords, differsWords, factShown, masterJobDiffers, movedWords, otherVessels, statusWords, stillFree } from "./shipmentFacts";
 
 describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => {
   it("shows a date the app's way, a text as it is, a dash for nothing", () => {
     expect(factShown("estimatedDeparture", "2026-11-20")).toBe("20.11.2026");
     expect(factShown("closingDate", "2026-12-01")).toBe("01.12.2026");
+    expect(factShown("estimatedArrival", "2027-01-09")).toBe("09.01.2027");
     expect(factShown("vessel", "MSC Anna")).toBe("MSC Anna");
     expect(factShown("estimatedDeparture", "")).toBe("—");
   });
@@ -75,5 +76,33 @@ describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => 
     expect(copyResultWords({ copied: 1, refused: [] })).toBe("Copied to 1 shipment.");
     expect(copyResultWords({ copied: 0, refused: [{ jobNumber: "CZLCL00000002", reason: "It is invoiced" }] })).toBe("Nothing was copied. 1 not changed: CZLCL00000002 (It is invoiced)");
     expect(copyResultWords({ copied: 2, refused: [{ jobNumber: "A", reason: "x" }, { jobNumber: "B", reason: "y" }] })).toBe("Copied to 2 shipments. 2 not changed: A (x); B (y)");
+  });
+});
+
+describe("after a sailing was changed (Council Outlay 19, K1, K2)", () => {
+  const change = { field: "vessel", label: "Vessel", old: "", next: "MSC Anna" };
+  const facts = (changes: (typeof change)[], skipped: string | null = null) => ({ changes, mismatches: [], skipped });
+
+  it("asks once its Master Job or a shipment has it otherwise, and says what could not be read", () => {
+    const none = { isError: false, data: { masterJob: null } };
+    expect(afterSailingSaved(none, { isError: false, data: [facts([change])] })).toEqual({ ask: true, unread: [] });
+    expect(afterSailingSaved({ isError: false, data: { masterJob: { changes: [change] } } }, { isError: false, data: [] })).toEqual({ ask: true, unread: [] });
+    // One left alone is no reason to ask.
+    expect(afterSailingSaved(none, { isError: false, data: [facts([change], "It has departed."), facts([])] })).toEqual({ ask: false, unread: [] });
+    expect(afterSailingSaved({ isError: true }, { isError: true, data: [facts([change])] })).toEqual({ ask: false, unread: ["its Master Job", "its shipments"] });
+  });
+
+  it("says what was changed and, each on its own, what was not", () => {
+    expect(movedWords({ copied: 2, refused: [], masterJob: { changed: true }, told: 3, notTold: [] }, "MCZ1")).toEqual({ done: "MCZ1 and its shipments changed · written to 2 shipments · a line in 3 chats", left: [] });
+    expect(movedWords({ copied: 0, refused: [{ jobNumber: "CZ1", reason: "Locked." }], masterJob: { changed: false, reason: "Not yours." }, told: 0, notTold: ["CZ2"] }, "MCZ1")).toEqual({
+      done: null,
+      left: ["MCZ1 was not changed: Not yours.", "CZ1 was not changed: Locked.", "No line could be written in the chat of CZ2."],
+    });
+  });
+
+  it("says on how many a status was set, and which refused it", () => {
+    expect(statusWords({ set: 2, refused: [] }, "Billing")).toEqual({ done: 'Status "Billing" set on 2 shipments', refused: [] });
+    expect(statusWords({ set: 0, refused: [] }, "Billing").done).toBe('They have the status "Billing" already.');
+    expect(statusWords({ set: 0, refused: [{ jobNumber: "CZ1", reason: "Locked." }] }, "Billing")).toEqual({ done: "No status was set.", refused: ["CZ1: the status was not set - Locked."] });
   });
 });

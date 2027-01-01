@@ -9,12 +9,12 @@ import { businessDateTime } from "@/lib/date";
 export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows: readonly T[]): T[] => rows.filter((r) => r.told === null);
 
 /**
- * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it and,
- * once it has left, of those that sailed. Customers to tell's count of its own lists; the board and the sailing's header
+ * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it, left
+ * behind by it or told dates that have moved and, once it has left, of those that sailed. Customers to tell's count of its own lists; the board and the sailing's header
  * take the server's count (`notTold`).
  */
-export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled">): number =>
-  (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length;
+export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled" | "leftBehind" | "datesChanged">): number =>
+  (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length + toTell(n.leftBehind ?? []).length + toTell(n.datesChanged ?? []).length;
 
 /**
  * What a recording says of the notices that did not reach the customers' Communication log (COL-2785); null when all did.

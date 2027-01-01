@@ -485,6 +485,8 @@ export interface ShipmentFacts {
   vessel: string;
   voyage: string;
   estimatedDeparture: string | null;
+  /** Its ETA; left out, it is not compared. */
+  estimatedArrival?: string | null;
   closingDate: string | null;
   actualDeparture: string | null;
   pol: string;
@@ -492,7 +494,7 @@ export interface ShipmentFacts {
 }
 
 /** The shipment fields "Copy to linked shipments" writes. */
-export type CopiedField = "vessel" | "voyage" | "estimatedDeparture" | "closingDate";
+export type CopiedField = "vessel" | "voyage" | "estimatedDeparture" | "closingDate" | "estimatedArrival";
 
 /** One field the copy would change on a shipment: what it holds now and what the sailing gives. */
 export interface FactChange {
@@ -544,9 +546,11 @@ export const placeKey = (place: string) => (/\(([A-Za-z]{5})\)\s*$/.exec(place)?
  * vessel is named (a week is no vessel), the departure date as the shipment's ETD and the cut-off as
  * its Closing Date - each only where the sailing has it, so nothing on a shipment is ever blanked.
  * A shipment in a master job takes these from its master job; a cancelled one, and one that has
- * departed, are left as they are. The ports are compared and never written.
+ * departed, are left as they are. The ports are compared and never written. `etaPort`: the sailing's ETA worked out from
+ * its service's transit days (Council Outlay 19, K1), offered where the shipment has none or its ETD moves with it - an
+ * ETA beside the right ETD is the carrier's own word, closer than our count of days.
  */
-export function shipmentFactsDiff(sailing: SailingStored, shipment: ShipmentFacts, cancelledStatus: string): ShipmentFactsDiff {
+export function shipmentFactsDiff(sailing: SailingStored, shipment: ShipmentFacts, cancelledStatus: string, etaPort: string | null = null): ShipmentFactsDiff {
   const mismatches: ShipmentFactsDiff["mismatches"] = [];
   for (const [label, mine, theirs] of [
     ["Port of Loading", shipment.pol, sailing.pol],
@@ -562,5 +566,33 @@ export function shipmentFactsDiff(sailing: SailingStored, shipment: ShipmentFact
         : null;
   // A skipped shipment still shows what differs: the row says why nothing will be written.
   const fromMasterJob = !!shipment.masterJobId && shipment.status !== cancelledStatus && !shipment.actualDeparture;
-  return { changes: factChanges(sailing, shipment), mismatches, skipped, ...(fromMasterJob ? { fromMasterJob: true as const } : {}) };
+  const changes = factChanges(sailing, shipment);
+  const eta = shipment.estimatedArrival;
+  if (etaPort && eta !== undefined && eta !== etaPort && (!eta || changes.some((c) => c.field === "estimatedDeparture"))) changes.push({ field: "estimatedArrival", label: "ETA", old: eta ?? "", next: etaPort });
+  return { changes, mismatches, skipped, ...(fromMasterJob ? { fromMasterJob: true as const } : {}) };
+}
+
+/**
+ * Of what the sailing would change on a shipment just put on it, what is written at once (Council Outlay 19, K1, D1): only
+ * what the shipment has empty. The rest is asked. A voyage never goes beside another vessel, nor a vessel beside another
+ * voyage, nor an ETA beside another ETD: those stay with the field that differs.
+ */
+export function emptyToFill(changes: readonly FactChange[]): { fill: FactChange[]; ask: FactChange[] } {
+  const differs = (field: CopiedField) => changes.some((c) => c.field === field && c.old !== "");
+  const ship = differs("vessel") || differs("voyage");
+  const fill = changes.filter((c) => c.old === "" && !(ship && (c.field === "vessel" || c.field === "voyage")) && !(c.field === "estimatedArrival" && differs("estimatedDeparture")));
+  return { fill, ask: changes.filter((c) => !fill.includes(c)) };
+}
+
+const czDay = (day: string) => `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`;
+
+/**
+ * The stage others have reported already, for a person to set with one click (Council Outlay 19, K3): Devanned once our
+ * warehouse has stripped the box, Arrived once its Master Job holds the day it arrived. Null when there is none to offer.
+ */
+export function stageOfferOf(stage: string, actualArrival: string | null, stripped: boolean, today: string): { stage: "arrived" | "devanned"; why: string } | null {
+  if (stage !== "departed" && stage !== "arrived") return null;
+  if (stripped) return { stage: "devanned", why: "Our warehouse has stripped its containers." };
+  if (stage === "departed" && actualArrival && actualArrival <= today) return { stage: "arrived", why: `Its Master Job holds the arrival ${czDay(actualArrival)}.` };
+  return null;
 }

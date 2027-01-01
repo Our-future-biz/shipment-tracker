@@ -25,11 +25,16 @@ class ShipmentCustomerNoticeRepository extends TenantRepository<typeof t> {
 
   /** These shipments' notices of one kind, all of them, the latest first: who told the customer what, and when. One left out would read as "not told". */
   async ofKind(shipmentIds: readonly string[], kind: string, companyId: string): Promise<ShipmentCustomerNoticeRecord[]> {
+    return this.ofKinds(shipmentIds, [kind], companyId);
+  }
+
+  /** The same of several kinds, in one read. */
+  async ofKinds(shipmentIds: readonly string[], kinds: readonly string[], companyId: string): Promise<ShipmentCustomerNoticeRecord[]> {
     if (shipmentIds.length === 0) return [];
     return this.db
       .select()
       .from(t)
-      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), eq(t.kind, kind), isNull(t.deletedAt)))
+      .where(and(eq(t.companyId, companyId), inArray(t.shipmentId, [...shipmentIds]), inArray(t.kind, [...kinds]), isNull(t.deletedAt)))
       .orderBy(desc(t.createdAt), desc(t.id));
   }
 

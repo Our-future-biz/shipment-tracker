@@ -4,10 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Button, Checkbox, Input, Select } from "antd";
 import { useCoLoadingSailings, useLinkToSailing, useSailingUtilization, useWaitingShipments } from "@/hooks/useCoLoadingServices";
+import { LinkedDiffersModal, type LinkedDiffers } from "@/components/coLoading/LinkedDiffersModal";
 import { EMPTY_CELL } from "@/components/EmptyCell";
 import { CountChip, SectionCard } from "@/components/SectionCard";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, businessToday, formatDate } from "@/lib/date";
+import { filledWords } from "@/lib/sailingFacts";
 import { statusLabel } from "@/lib/shipmentStatus";
 import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
@@ -44,6 +46,8 @@ export function WaitingShipments({
   const [to, setTo] = useState<string | null>(null);
   // Asked only for a sailing closed for cargo (Council Outlay 14, C3).
   const [reason, setReason] = useState("");
+  // Just put on a sailing, and holding another vessel or date than it: asked with old and new (Council Outlay 19, K1).
+  const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
   // The soonest sailing is the one offered, a late one only when there is no other, until another is picked; one that left the list is forgotten.
   const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
   const { box, isError: boxFailed } = useSailingUtilization(target?.id ?? "");
@@ -73,14 +77,18 @@ export function WaitingShipments({
   const allTicked = waiting.length > 0 && ticked.length === waiting.length;
   const late = target !== null && linkNeedsReason(target);
 
+  // Asked after the last one was put on a sailing too, when nothing waits any more.
+  const differsAsk = <LinkedDiffersModal linked={differing} onClose={() => setDiffering(null)} />;
+
   const put = async () => {
     if (!target || picked.length === 0) return;
     try {
-      const { notes } = await link.mutateAsync({ sailingId: target.id, shipmentIds: picked.map((s) => s.id), reason: late ? reason.trim() : undefined });
+      const { notes, filled, differs } = await link.mutateAsync({ sailingId: target.id, shipmentIds: picked.map((s) => s.id), reason: late ? reason.trim() : undefined });
       setReason("");
-      message.success(`${picked.length === 1 ? picked[0]!.jobNumber : `${picked.length} shipments`} put on ${sailingTitle(target)}`);
+      message.success(`${picked.length === 1 ? picked[0]!.jobNumber : `${picked.length} shipments`} put on ${sailingTitle(target)}${filledWords(filled)}`);
       for (const note of notes ?? []) message.warning(note);
       setTicked([]);
+      if (differs?.length) setDiffering({ sailingId: target.id, sailingName: sailingTitle(target), shipmentIds: differs });
     } catch (err) {
       message.error(apiErrorMessage(err));
     }
@@ -89,9 +97,12 @@ export function WaitingShipments({
   // Nothing waits: one quiet line, so the page says it rather than leaving it to be guessed.
   if (waiting.length === 0)
     return (
-      <p className={`${HINT} m-0`} role="status">
-        No shipment of this service is waiting for a sailing.
-      </p>
+      <>
+        <p className={`${HINT} m-0`} role="status">
+          No shipment of this service is waiting for a sailing.
+        </p>
+        {differsAsk}
+      </>
     );
 
   return (
@@ -214,6 +225,7 @@ export function WaitingShipments({
         </table>
         {total > all.length && <p className={`${HINT} m-0 mt-2`}>The {all.length} waiting longest of {total} shipments on no sailing are read here.</p>}
       </div>
+      {differsAsk}
     </SectionCard>
   );
 }

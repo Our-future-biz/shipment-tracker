@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button, Checkbox, Input, Select } from "antd";
 import { CountChip, SectionCard } from "@/components/SectionCard";
-import { useSailingNotices } from "@/hooks/useCoLoadingServices";
+import { useSailingNotices, type SailingNoticeKind } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { businessDateTime } from "@/lib/date";
+import { businessDateTime, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell } from "../_lib/sailingLog";
@@ -20,7 +20,7 @@ const CHANNELS = [
 ];
 const CHANNEL_WORD: Record<string, string> = { email: "e-mail", phone: "phone", other: "another way" };
 
-function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | "rolled"; rows: Row[]; sailingId: string; intro: string; empty: string }) {
+function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoticeKind; rows: Row[]; sailingId: string; intro: string; empty: string }) {
   const { record } = useSailingNotices(sailingId);
   const message = useMessages();
   const [ticked, setTicked] = useState<string[]>([]);
@@ -33,7 +33,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
 
   // One recording at a time: a double click is one, said once (COL-1952). A ref, as `isPending` only follows a render later.
   const sending = useRef(false);
-  // A customer told it sailed already is told again only on a second click, once who told them and when is said. A roll told already is not recorded again.
+  // A customer told it sailed already is told again only on a second click, once who told them and when is said. Any other told already is not recorded again.
   const [asked, setAsked] = useState(false);
   const toldAgain = kind === "sailed" ? toldAgainWords(rows, ticked) : null;
   const tick = (next: (now: string[]) => string[]) => {
@@ -46,7 +46,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
     sending.current = true;
     try {
       const answer = await record.mutateAsync({ kind, shipmentIds: ticked, channel, note: note.trim() || undefined, seen: seenOf(rows, ticked) });
-      // What the server wrote, not what was ticked: a customer told of a roll already gets no second notice.
+      // What the server wrote, not what was ticked: a customer told already gets no second notice.
       const { done, already } = recordedWords(ticked.length, answer.recorded ?? ticked.length);
       if (done) message.success(done);
       if (already) message.warning(already);
@@ -98,6 +98,8 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
               <th className={`${TH} w-[180px]`}>Internal Reference</th>
               <th className={TH}>Customer</th>
               {kind === "rolled" && <th className={TH}>Moved to</th>}
+              {kind === "left_behind" && <th className={TH}>Why</th>}
+              {kind === "dates_changed" && <th className={TH}>Told, and now</th>}
               <th className={`${TH} w-[300px]`}>Customer told</th>
             </tr>
           </thead>
@@ -120,6 +122,17 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
                       {r.movedTo || "Another sailing"}
                       {r.movedAt && <span className="text-slate-500"> · {businessDateTime(r.movedAt)}</span>}
                       {r.reason && <span className="block text-[12px] text-slate-500">{r.reason}</span>}
+                    </td>
+                  )}
+                  {kind === "left_behind" && <td className={TD}>{r.reason || <span className="text-slate-500">No reason given</span>}</td>}
+                  {kind === "dates_changed" && (
+                    <td className={TD}>
+                      {(r.moved ?? []).map((m) => (
+                        <span key={m.what} className="block">
+                          {m.what} {formatDate(m.told)} → <b>{formatDate(m.now)}</b>
+                        </span>
+                      ))}
+                      {!r.moved?.length && <span className="text-slate-500">{r.toldWhat}</span>}
                     </td>
                   )}
                   <td className={TD}>
@@ -145,8 +158,8 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: "sailed" | 
   );
 }
 
-// "Customers to tell" on a sailing (Council Outlay 14, C6): after a departure, and after shipments
-// were moved on to a later sailing, one list per case says which customers were told and records
+// "Customers to tell" on a sailing (Council Outlay 14, C6; Outlay 19, S1, S2): after a departure, after
+// shipments were moved on or left behind, and after its dates moved by 3 days or more, one list per case says which customers were told and records
 // the rest together. Each record is the shipment's own customer notice - it stands on the shipment's
 // Tracking tab too. The app sends no e-mail: it keeps your word that the customer was told.
 export function CustomersToldCard({ sailingId }: { sailingId: string }) {
@@ -171,6 +184,10 @@ export function CustomersToldCard({ sailingId }: { sailingId: string }) {
       )}
       <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Rolled to a later sailing</h3>
       <NoticeList kind="rolled" rows={notices.rolled} sailingId={sailingId} intro="These shipments were moved on from this sailing: record which customers were told." empty="No shipment was moved on from this sailing." />
+      <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Left behind</h3>
+      <NoticeList kind="left_behind" rows={notices.leftBehind ?? []} sailingId={sailingId} intro="These shipments are marked Short-shipped and still on this sailing: record which customers were told. It goes to the customer's Communication log too." empty="No shipment on this sailing is marked Short-shipped." />
+      <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Dates changed</h3>
+      <NoticeList kind="dates_changed" rows={notices.datesChanged ?? []} sailingId={sailingId} intro="These customers were told another departure or ETA, 3 days or more away from the one now: record which were told the new one. It goes to the customer's Communication log too." empty="No customer was told a date that has moved by 3 days or more since." />
       <p className={`${HINT} m-0 border-t border-slate-100 px-4 py-2.5`}>
         The app sends nothing: it records your word that the customer was told, on each shipment&apos;s own Tracking tab. To write the message, open the shipment and use Tell the customer.
       </p>

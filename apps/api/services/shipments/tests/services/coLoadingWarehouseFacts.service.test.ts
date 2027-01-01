@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // What Co-Loading reads of our own warehouse (Owl Council 2, T14; Test Council S5-Q4 (b)), against a stand-in for
 // Warehouse: shown, and an empty,
 // unshown answer - logged - when the warehouse does not answer: a page never fails for it.
-const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn(), _internalWarehouseBoxes: vi.fn() }));
+const warehouse = vi.hoisted(() => ({ _internalWarehouseStates: vi.fn(), _internalWarehouseBoxes: vi.fn(), _internalMasterJobBoxesStanding: vi.fn() }));
 const logged = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("encore.dev/api", () => import("../../../../lib/tests/encoreApi.stub"));
 vi.mock("encore.dev/log", () => ({ default: logged }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("~encore/clients", () => ({ warehouse }));
 
-import { warehouseStatesOf, warehouseVgmOf } from "../../services/coLoadingWarehouseFacts";
+import { boxStripped, warehouseStatesOf, warehouseVgmOf } from "../../services/coLoadingWarehouseFacts";
 
 const [A, B] = ["00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"];
 const state = (shipmentId: string, more = {}) => ({
@@ -64,5 +64,27 @@ describe("the VGM of a Master Job's boxes", () => {
     warehouse._internalWarehouseBoxes.mockRejectedValue(new Error("unavailable"));
     expect(await warehouseVgmOf("mj-1")).toEqual({ shown: false, boxes: [] });
     expect(logged.warn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("whether the box was stripped at our hub (Council Outlay 19, K3)", () => {
+  const box = (status: string, more = {}) => ({ kind: "import", status, houses: 3, housesDone: 3, ...more });
+  const said = (boxes: object[]) => warehouse._internalMasterJobBoxesStanding.mockResolvedValue({ boxes });
+
+  it("is so once each of its containers is, and not before", async () => {
+    said([box("Stripped"), box("Gone out")]);
+    expect(await boxStripped("m-1", 2)).toBe(true);
+    said([box("Stripped"), box("Stripping", { housesDone: 1 })]);
+    expect(await boxStripped("m-1", 2)).toBe(false);
+    // One of two not made in the warehouse yet; gone out again unopened; an export box; none at all.
+    for (const [boxes, count] of [[[box("Stripped")], 2], [[box("Gone out", { housesDone: 0 })], 1], [[box("Stripped", { kind: "export" })], 1], [[], 1]] as const) {
+      said([...boxes]);
+      expect(await boxStripped("m-1", count)).toBe(false);
+    }
+  });
+
+  it("is not known, and nothing is offered, when the warehouse does not answer", async () => {
+    warehouse._internalMasterJobBoxesStanding.mockRejectedValue(new Error("down"));
+    expect(await boxStripped("m-1", 1)).toBe(false);
   });
 });

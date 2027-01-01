@@ -8,6 +8,9 @@ const service = vi.hoisted(() => ({ referenceOf: vi.fn(), planCargo: vi.fn() }))
 vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/encoreApi.stub")), api: (_opts: unknown, handler: unknown) => handler }));
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: "user" }) }));
 vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: {} }));
+vi.mock("../services/coLoadingMoved.service", () => ({ coLoadingMovedService: { carry: vi.fn() } }));
+vi.mock("../services/coLoadingStatus.service", () => ({ coLoadingStatusService: { set: vi.fn() } }));
+vi.mock("../services/coLoadingTodo.service", () => ({ coLoadingTodoService: { list: vi.fn(), setDone: vi.fn() } }));
 vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: {}, coLoadingDepartureService: {} }));
 vi.mock("../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: {} }));
 vi.mock("../services/coLoadingNotices.service", () => ({ coLoadingNoticesService: {} }));

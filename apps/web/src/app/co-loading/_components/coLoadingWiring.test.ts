@@ -175,7 +175,10 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     const tab = source("SailingShipmentsTab.tsx");
     expect(tab).toMatch(/const manifestUnready = manifestNotReady\(\{ answered: !!masterJobData, failed: masterJobFailed \}\)/);
     expect(tab).toMatch(/listUnready\(kind, \{ answered: !!masterJobData, failed: masterJobFailed \}\)/);
-    expect(tab).toMatch(/say\(linkWords\(await link\.mutateAsync\(/);
+    expect(tab).toMatch(/const answer = await link\.mutateAsync\(/);
+    expect(tab).toMatch(/say\(linkWords\(answer, ids\.length, name\)\)/);
+    // What already held another value is asked about, never written over (Council Outlay 19, K1).
+    expect(tab).toMatch(/if \(answer\.differs\?\.length\) setDiffering\(/);
     // The screening comes with the candidates (Test Council S2-Q2), judged by each ticked one's own read.
     expect(tab).toMatch(/const ticked = tickedScreenings\(selected, screeningOf, cargoOf\);\s*const screeningWarning = linkScreeningWarning\(ticked, tickedScreeningRead\(ticked\)\)/);
   });
@@ -234,7 +237,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
 
   it("a link's notes are said wherever shipments are put on a sailing", () => {
     for (const [name, file] of [["WaitingShipments", source("WaitingShipments.tsx")], ["ShipmentSailingChip", chip()]] as const)
-      expect(file, name).toMatch(/const \{ notes \} = await link\.mutateAsync\([^\n]+\);\s+(setReason\(""\);\s+)?message\.success\([^\n]+\);\s+for \(const note of notes \?\? \[\]\) message\.warning\(note\);/);
+      expect(file, name).toMatch(/const \{ notes, filled, differs \} = await link\.mutateAsync\([^\n]+\);\s+(setReason\(""\);\s+)?message\.success\([^\n]+\);\s+for \(const note of notes \?\? \[\]\) message\.warning\(note\);/);
   });
 
   it("every write that changes a Master Job's shipments reads the Master Jobs again, where they stand too (afterShipmentSailingWrite)", () => {

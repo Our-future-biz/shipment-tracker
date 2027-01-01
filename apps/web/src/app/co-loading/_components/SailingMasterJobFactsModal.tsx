@@ -3,14 +3,37 @@
 import { useEffect, useState } from "react";
 import { Button } from "antd";
 import { AppModal } from "@/components/AppModal";
-import type { useSailingMasterJob } from "@/hooks/useCoLoadingServices";
+import { ChangeCells } from "@/components/coLoading/SailingFactsTable";
+import type { MasterJobChange, useSailingMasterJob } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
-import { HINT, TD, TH } from "@/styles/ui";
-import { closingHourCleared, factShown } from "../_lib/shipmentFacts";
+import { HINT, TH } from "@/styles/ui";
+import { closingHourCleared } from "../_lib/shipmentFacts";
+
+/** What the sailing would change on its Master Job: each field as it is there now, and as it would be. */
+export function MasterJobChanges({ changes }: { changes: readonly MasterJobChange[] }) {
+  return (
+    <table className="w-full border-collapse">
+      <thead>
+        <tr>
+          <th className={TH}>Field</th>
+          <th className={TH}>Now on the Master Job</th>
+          <th className={TH}>Becomes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {changes.map((c) => (
+          <tr key={c.field}>
+            <ChangeCells change={c} />
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
 
 /**
- * "Change the Master Job too?": asked after the sailing was edited, and from its Master Job card while the two differ. Shows
+ * "Change the Master Job too?": asked from its Master Job card while the two differ (after an edit of the sailing, "The sailing moved" asks). Shows
  * what the Master Job holds and what the sailing gives; nothing is written until it is confirmed. The Master Job writes it
  * onto its shipments, by its own rules.
  */
@@ -68,24 +91,7 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
             The Master Job has what this sailing gives.
           </p>
         ) : (
-          <table className="w-full border-collapse">
-            <thead>
-              <tr>
-                <th className={TH}>Field</th>
-                <th className={TH}>Now on the Master Job</th>
-                <th className={TH}>Becomes</th>
-              </tr>
-            </thead>
-            <tbody>
-              {changes.map((c) => (
-                <tr key={c.field}>
-                  <td className={TD}>{c.label}</td>
-                  <td className={`${TD} ${c.old ? "font-medium !text-amber-700" : "!text-slate-400"}`}>{factShown(c.field, c.old)}</td>
-                  <td className={`${TD} font-medium`}>{factShown(c.field, c.next)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <MasterJobChanges changes={changes} />
         )}
         {hourCleared && (
           <p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">

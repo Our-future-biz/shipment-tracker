@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Button, Spin } from "antd";
 import { BackLink } from "@/components/BackLink";
-import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingUtilization } from "@/hooks/useCoLoadingServices";
+import { useCoLoadingSailing, useCoLoadingService, useSailingEarnings, useSailingMasterJob, useSailingScreening, useSailingShipmentFacts, useSailingUtilization } from "@/hooks/useCoLoadingServices";
 import { useTabTitle } from "@/hooks/useTabTitle";
 import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
@@ -18,16 +18,17 @@ import { canManageServices, closedLine, closedSailingWords } from "../_lib/servi
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingPageAttention } from "../_lib/attention";
 import { screeningForMarks } from "../_lib/screening";
-import { afterFactsSaved } from "../_lib/shipmentFacts";
+import { afterSailingSaved } from "../_lib/shipmentFacts";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { EditSailingModal } from "./EditSailingModal";
 import { SailingLogTab } from "./SailingLogTab";
 import { SailingMasterJobCard } from "./SailingMasterJobCard";
-import { SailingMasterJobFactsModal } from "./SailingMasterJobFactsModal";
+import { SailingMovedModal } from "./SailingMovedModal";
 import { SailingAgentBoxCard } from "./SailingAgentBoxCard";
 import { SailingScreeningCard } from "./SailingScreeningCard";
 import { ReadAt } from "./ReadAt";
+import { SailingStageOffer } from "./SailingStageOffer";
 import { SailingStageControl } from "./SailingStageControl";
 import { BoxUtilizationTab } from "./BoxUtilizationTab";
 import { EarningsTab } from "./EarningsTab";
@@ -96,13 +97,14 @@ export function CoLoadingSailingPage() {
   // The carrier's ETA or the ATA once the sailing's Master Job carries one (Test Council S2-12): the arrival in the header.
   const sailingMasterJob = useSailingMasterJob(sailing?.id ?? "");
   const { data: masterJob } = sailingMasterJob;
-  // Its vessel or dates were edited: the Master Job is read again and, where it differs now, asked about.
-  const [askingMasterJob, setAskingMasterJob] = useState(false);
-  const askMasterJob = async () => {
-    const read = await sailingMasterJob.refetch();
-    const next = afterFactsSaved(read);
-    if (next === "ask") setAskingMasterJob(true);
-    if (next === "unread") message.warning(`The sailing is saved, but its Master Job could not be read again - ${apiErrorMessage(read.error)}. It may still have the old vessel or dates: see its card on Linked shipments.`);
+  // Its vessel or dates were edited: its Master Job and its shipments are read again and, where one differs now, asked about in one dialog (Council Outlay 19, K1).
+  const [moved, setMoved] = useState(false);
+  const { refetch: readFacts } = useSailingShipmentFacts(sailing?.id ?? "", false);
+  const askMoved = async () => {
+    const [job, shipments] = await Promise.all([sailingMasterJob.refetch(), readFacts()]);
+    const { ask, unread } = afterSailingSaved(job, { isError: shipments.isError, data: shipments.data?.data });
+    if (ask) setMoved(true);
+    if (unread.length > 0) message.warning(`The sailing is saved, but ${unread.join(" and ")} could not be read again - ${apiErrorMessage(job.isError ? job.error : shipments.error)}. The old vessel or dates may still be there: see Linked shipments.`);
   };
   const arrival = sailing ? arrivalWords(sailing, formatDate, masterJob?.masterJob) : "";
   // What needs a look on this sailing, on every tab (Council Outlay 14, A7): the sailing's read brings the board's own counts of
@@ -143,7 +145,7 @@ export function CoLoadingSailingPage() {
           </span>
           <span className="flex flex-wrap items-center gap-2">
             {/* Where the sailing stands, set by hand; read-only while the service is closed. */}
-            {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} />}
+            {sailing && service && <SailingStageControl sailing={sailing} readOnly={!!service.closedAt} isManager={isManager} direction={service.direction} />}
             {sailing && <ReadAt at={readAt} className="whitespace-nowrap" />}
             {/* All of the sailing: vessel, ports, containers and dates; not while the service is closed. */}
             {sailing && service && !service.closedAt && (
@@ -153,8 +155,8 @@ export function CoLoadingSailingPage() {
             )}
           </span>
           {/* A removed sailing has no page: back to its service's list. */}
-          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} masterJob={masterJob?.masterJob?.mczNumber} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMasterJob()} />}
-          {sailing && <SailingMasterJobFactsModal open={askingMasterJob} onClose={() => setAskingMasterJob(false)} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
+          {sailing && <EditSailingModal open={editing} onClose={() => setEditing(false)} sailing={sailing} isManager={isManager} masterJob={masterJob?.masterJob?.mczNumber} onRemoved={() => router.replace(`/co-loading/${sailing.serviceId}`)} onFactsSaved={() => void askMoved()} />}
+          {sailing && <SailingMovedModal open={moved} onClose={() => setMoved(false)} sailingId={sailing.id} sailingName={sailingTitle(sailing)} sailingMasterJob={sailingMasterJob} />}
         </div>
 
         {sailing && (
@@ -218,6 +220,9 @@ export function CoLoadingSailingPage() {
                 <span className="font-semibold">The service is closed:</span> {closedSailingWords(isManager)} {closedLine(service, formatDate)}.
               </p>
             )}
+
+            {/* A stage others have reported already, set with one click (Council Outlay 19, K3). */}
+            {sailing.stageOffered && service && !service.closedAt && <SailingStageOffer sailingId={sailing.id} offer={sailing.stageOffered} />}
 
             {flags.length > 0 && (
               <div className="mt-2.5 flex flex-wrap items-center gap-2">

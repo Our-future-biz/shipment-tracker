@@ -179,7 +179,7 @@ export function SailingsBoard({ isManager }: { isManager: boolean }) {
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                     <td className={TD}>
-                      <AttentionChips flags={waterAttention(s)} quiet="In order" />
+                      <AttentionChips flags={waterAttention(s, today)} quiet="In order" />
                     </td>
                   </tr>
                 ))}

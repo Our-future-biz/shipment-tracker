@@ -3864,6 +3864,10 @@ export interface SailingNoticeRow {
   movedTo?: string;
   reason?: string;
   movedAt?: string;
+  /** For changed dates (Council Outlay 19, S2): what moved since the customer was told, the day told and the day now (YYYY-MM-DD). `movedAt` is then when the departure was changed last. */
+  moved?: { what: "Departure" | "ETA"; told: string; now: string }[];
+  /** For changed dates told already: what was told, as recorded. */
+  toldWhat?: string;
   /** Who told the customer, how ("email", "phone", "other") and when (ISO); null while nobody has. */
   told: { at: string; byName: string; channel: string } | null;
 }
@@ -3876,6 +3880,10 @@ export interface SailingCustomerNotices {
   sailed: SailingNoticeRow[];
   /** The shipments moved on from this sailing to another, the last moved first. */
   rolled: SailingNoticeRow[];
+  /** The shipments on the sailing marked Short-shipped, each with why, by job number (Council Outlay 19, S1). */
+  leftBehind: SailingNoticeRow[];
+  /** The shipments on the sailing whose customer was told a departure or an ETA that has moved by 3 days or more since, by job number (S2). */
+  datesChanged: SailingNoticeRow[];
   /** On a recording's answer: on how many shipments a notice was written; one told already gets no second one. */
   recorded?: number;
   /** On a recording's answer: the shipments, by job number, whose notice did not reach the customer's Communication log. Left out when all did. */
@@ -3934,7 +3942,7 @@ export interface CoLoadingSailingItem {
   costedContainers?: number[];
   /**
    * On the board and the sailing's own page (Owl Council 2, S2): how many customers are still to
-   * tell - of the shipments rolled on from it, and, once it has left, of those that sailed; a
+   * tell - of the shipments rolled on from it, left behind by it or told dates that have moved, and, once it has left, of those that sailed; a
    * cancelled shipment's are not counted. Both are worked out by the same code, so the page says
    * what the board says. Left out where it is not worked out, or could not be read.
    */
@@ -3959,6 +3967,34 @@ export interface CoLoadingSailingItem {
    * manager's set-back that cleared it (Test Council S1-08): `cleared`, the shipments it was taken off.
    */
   atd?: { written: number; cleared?: number; notes: string[] };
+  /** On the answer of a stage change that set the loaded shipments' status too (Council Outlay 19, K2). */
+  statuses?: SailingStatusResult;
+  /** In the lists, on the board and on its own page: how many things on it are to be put right by hand (Council Outlay 19, T2); left out when it could not be counted. */
+  toPutRight?: number;
+  /**
+   * On its own page (Council Outlay 19, K3): a stage others have reported already - Arrived, as its Master Job holds the
+   * arrival day; Devanned, as our warehouse has stripped its containers - with why, in words. A person sets it.
+   */
+  stageOffered?: { stage: "arrived" | "devanned"; why: string };
+}
+
+/** What setting the status of several shipments of a sailing did (Council Outlay 19, K2). */
+export interface SailingStatusResult {
+  /** The shipments it was set on; one that had it already is not counted. */
+  set: number;
+  /** The shipments it could not be set on, each with why. */
+  refused: { jobNumber: string; reason: string }[];
+}
+
+/** One thing to put right by hand on a sailing (Council Outlay 19, T2): what a step could not write, who took the step and when. */
+export interface SailingTodo {
+  id: string;
+  text: string;
+  byName: string;
+  /** ISO */
+  at: string;
+  /** Who ticked it and when; null while it is open. */
+  done: { byName: string; at: string } | null;
 }
 
 /** A sailing as a shipment's page shows it: with its service's name and how full its box is. */
@@ -4123,6 +4159,15 @@ export interface SailingCopyResult {
   copied: number;
   /** The shipments it could not write to, each with why (its Person in Charge only, a locked field). */
   refused: { jobNumber: string; reason: string }[];
+}
+
+/** What "The sailing moved" did (Council Outlay 19, K1): the copy to the shipments, its Master Job, and the lines in the chats. */
+export interface SailingMovedResult extends SailingCopyResult {
+  /** When it was asked for: whether the Master Job was changed, and why not. */
+  masterJob?: { changed: boolean; reason?: string };
+  /** When it was asked for: in how many shipments' chats a line was written, and the shipments it could not be. */
+  told?: number;
+  notTold?: string[];
 }
 
 /** One cargo line of a shipment in a sailing's box, for the Loading Planner: a Dimensions row, or the shipment's totals where it has none. Sizes in cm, weight in kg per piece. */

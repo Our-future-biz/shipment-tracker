@@ -158,16 +158,16 @@ describe("customers not told, and the boxes on the water (Owl Council 2, S2, L6)
   });
 
   it("marks a box on the water for cargo left behind that is still on it, and for customers not told", () => {
-    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 3 })).toEqual([
+    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 3 }, TODAY)).toEqual([
       { key: "short", tone: "red", text: "1 short-shipped shipment still on it" },
       { key: "told", tone: "amber", text: "3 shipments not told" },
     ]);
-    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 })).toEqual([]);
+    expect(waterAttention({ cutoffDate: null, departureDate: "2026-11-12", stage: "arrived", shortShipped: 0, notTold: 0 }, TODAY)).toEqual([]);
   });
 
   it("gives a sailing that has left, on its own page, the marks the board gives it on the water (COL-2295)", () => {
     const left = { cutoffDate: null, departureDate: "2026-11-12", stage: "departed", shortShipped: 1, notTold: 2 };
-    expect(sailingAttention(left, TODAY)).toEqual(waterAttention(left));
+    expect(sailingAttention(left, TODAY)).toEqual(waterAttention(left, TODAY));
     expect(texts(sailingAttention(left, TODAY))).toEqual(["1 short-shipped shipment still on it", "2 shipments not told"]);
     // Not read yet: no mark rather than a 0.
     expect(sailingAttention({ ...left, shortShipped: 0, notTold: undefined }, TODAY)).toEqual([]);
@@ -246,7 +246,7 @@ describe("the parties' sanctions screening on a sailing (Owl Council 2, C9)", ()
   it("keeps a match on a sailing that has left and on the water, but no longer asks for the screening of the rest", () => {
     const gone = { cutoffDate: null, departureDate: "2026-11-20", stage: "departed", screening: { unscreened: 3, hits: 2 } };
     expect(texts(sailingAttention(gone, TODAY))).toEqual(["2 parties matched in screening"]);
-    expect(texts(waterAttention(gone))).toEqual(["2 parties matched in screening"]);
+    expect(texts(waterAttention(gone, TODAY))).toEqual(["2 parties matched in screening"]);
     // Late, not yet Departed: the rest is still asked for (CO31-0569).
     expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "2 parties matched in screening", "3 parties not screened"]);
   });
@@ -262,7 +262,7 @@ describe("the parties' sanctions screening on a sailing (Owl Council 2, C9)", ()
     // On a sailing that has left, on one whose date passed, and on the water: where a match is kept, so is this.
     const gone = { cutoffDate: null, departureDate: "2026-11-20", stage: "departed", screening: { ...unread, hits: 1 } };
     expect(texts(sailingAttention(gone, TODAY))).toEqual(["1 party matched in screening", "Screening could not be read"]);
-    expect(texts(waterAttention(gone))).toEqual(["1 party matched in screening", "Screening could not be read"]);
+    expect(texts(waterAttention(gone, TODAY))).toEqual(["1 party matched in screening", "Screening could not be read"]);
     expect(texts(sailingAttention({ ...gone, stage: "open" }, TODAY))).toEqual(["Departure date passed, still open", "1 party matched in screening", "Screening could not be read"]);
   });
 });
@@ -328,5 +328,27 @@ describe("a shipment's screening where people decide (Test Council S2-Q2)", () =
     // Read: the mark as before, and no "not read".
     expect(shipmentScreeningMarks(matched, true)).toEqual({ known: shipmentScreeningMark(matched), notRead: false });
     expect(shipmentScreeningMarks({ parties: [party("Acme", "clear")], hits: 0, unscreened: 0 }, true)).toEqual({ known: null, notRead: false });
+  });
+});
+
+describe("a sailing that has arrived, and what is to be put right by hand (Council Outlay 19, K3, T2)", () => {
+  const left = (more = {}) => sailing({ cutoffDate: "2026-10-20", departureDate: "2026-10-25", stage: "departed", direction: "import", ...more });
+
+  it("marks one still at Departed once its ETA has passed, the carrier's before the one worked out", () => {
+    expect(texts(waterAttention(left({ etaPort: "2026-11-21" }), TODAY))).toEqual(["ETA passed 3 days ago, still Departed"]);
+    expect(texts(waterAttention(left({ etaPort: "2026-11-23" }), TODAY))).toEqual(["ETA passed yesterday, still Departed"]);
+    expect(waterAttention(left({ etaPort: TODAY }), TODAY)).toEqual([]);
+    expect(waterAttention(left({ etaPort: "2026-11-21", masterJobArrival: { estimatedArrival: "2026-11-30", actualArrival: null, availableAtHub: null } }), TODAY)).toEqual([]);
+    expect(waterAttention(left({ stage: "arrived", etaPort: "2026-11-21" }), TODAY)).toEqual([]);
+  });
+
+  it("says the day it arrived once the Master Job holds it", () => {
+    const held = { estimatedArrival: "2026-11-19", actualArrival: "2026-11-20", availableAtHub: null };
+    expect(texts(waterAttention(left({ etaPort: "2026-11-21", masterJobArrival: held }), TODAY))).toEqual(["Arrived 20.11.2026, still Departed"]);
+  });
+
+  it("marks what is to be put right red on every sailing, coming, on the water or done", () => {
+    for (const s of [sailing({ toPutRight: 2 }), left({ toPutRight: 2 }), left({ toPutRight: 2, stage: "devanned" })]) expect(sailingAttention(s, TODAY)).toEqual([{ key: "put-right", tone: "red", text: "2 to put right by hand" }]);
+    expect(sailingAttention(sailing({ toPutRight: 0 }), TODAY)).toEqual([]);
   });
 });

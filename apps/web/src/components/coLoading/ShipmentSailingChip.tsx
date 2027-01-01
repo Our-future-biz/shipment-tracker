@@ -11,10 +11,12 @@ import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromS
 import { boxCargoOf, containersWords, fillWords, movedCargo, moveFillWords, putFillWords } from "@/app/co-loading/_lib/boxUtilization";
 import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingDeparted, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
 import { shipmentSailingKind, useSailingUtilization, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
+import { LinkedDiffersModal, type LinkedDiffers } from "./LinkedDiffersModal";
 import { ShipmentScreeningMark } from "./ShipmentScreeningMark";
 import { apiErrorMessage, ErrCode, isAPIError } from "@/lib/api";
 import { businessToday, formatDate } from "@/lib/date";
 import { CANCELLED_STATUS } from "@/lib/enums";
+import { filledWords } from "@/lib/sailingFacts";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT, LINK } from "@/styles/ui";
 
@@ -95,6 +97,8 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
   const [picked, setPicked] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Just put on a sailing, and it holds another vessel or date: asked with old and new (Council Outlay 19, K1).
+  const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
   // What it counts in the box it is on: that is what a move brings to the other one (ownCargo while that box is not read).
   const { box: boxNow } = useSailingUtilization(dialog === "move" ? (place?.on?.id ?? "") : "");
   const { box: boxThere, isError: boxThereFailed } = useSailingUtilization(dialog === "move" || dialog === "put" ? (picked ?? "") : "");
@@ -142,9 +146,10 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         for (const note of result.notes) message.warning(note);
       } else {
         if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
-        const { notes } = await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
-        message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}`);
+        const { notes, filled, differs } = await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
+        message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}${filledWords(filled)}`);
         for (const note of notes ?? []) message.warning(note);
+        if (differs?.length) setDiffering({ sailingId: to.id, sailingName: sailingTitle(to), shipmentIds: differs });
       }
       setDialog(null);
     } catch (err) {
@@ -271,6 +276,8 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
           )}
         </div>
       </AppModal>
+
+      <LinkedDiffersModal linked={differing} onClose={() => setDiffering(null)} />
 
       {/* Off an Open sailing with one click; off one closed for cargo or gone only with the reason (Owl Council 2, C11). */}
       <RemoveFromSailingModal

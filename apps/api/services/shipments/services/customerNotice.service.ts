@@ -100,7 +100,7 @@ class CustomerNoticeService {
    */
   private async writeUnlessTold(companyId: string, notice: Parameters<typeof shipmentCustomerNoticeRepository.createUnlessTold>[1] & { kind: NoticeKind }, seenTold: string): Promise<ShipmentCustomerNoticeRecord> {
     const since = isSailingNoticeKind(notice.kind) ? sameThingSince(notice.kind, await coLoadingLogRepository.standingLinks([notice.shipmentId], companyId)) : null;
-    const byDates = !isSailingNoticeKind(notice.kind) || (notice.kind === "rolled" && since === null);
+    const byDates = !isSailingNoticeKind(notice.kind) || notice.kind === "dates_changed" || (notice.kind === "rolled" && since === null);
     const written = await shipmentCustomerNoticeRepository.createUnlessTold(companyId, notice, since, seenTold, byDates);
     if (!written) throw APIError.notFound("Shipment not found");
     if ("row" in written) return written.row;

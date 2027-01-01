@@ -20,6 +20,8 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     const rows = (...t: (typeof told | null)[]) => t.map((x, i) => ({ shipmentId: String(i), told: x })) as unknown as interfaces.SailingNoticeRow[];
     expect(notToldOf({ hasSailed: true, sailed: rows(null, told, null), rolled: rows(null) })).toBe(3);
     expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
+    // Left behind, and told dates that have moved (Council Outlay 19, S1, S2).
+    expect(notToldOf({ hasSailed: false, sailed: [], rolled: [], leftBehind: rows(null, told), datesChanged: rows(null, null) })).toBe(3);
   });
 
   it("told already are named with who told them and when before they are recorded again, and what the list showed goes with it (system-31 no. 192)", () => {

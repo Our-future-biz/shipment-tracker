@@ -1,15 +1,16 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Button, Checkbox } from "antd";
+import { Button } from "antd";
 import { AppModal } from "@/components/AppModal";
+import { SailingFactsTable } from "@/components/coLoading/SailingFactsTable";
 import type { SailingShipmentFacts } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
-import { HINT, REF, TD, TH } from "@/styles/ui";
-import { changeWords, copyResultWords, factShown as shown } from "../_lib/shipmentFacts";
+import { HINT, REF } from "@/styles/ui";
+import { changeWords, copyResultWords, toCopyOf } from "../_lib/shipmentFacts";
 
 // "Copy to linked shipments" (Council Outlay 14, A3): the sailing's vessel, voyage, departure (as
-// ETD) and cut-off (as Closing Date) written to its shipments by hand, after seeing what each holds
+// ETD), cut-off (as Closing Date) and the ETA worked out written to its shipments by hand, after seeing what each holds
 // now and what it would get. Only the shipments that differ are listed to tick; one in a master job,
 // a cancelled one and one that has departed are named and left alone. Each shipment is saved by its
 // own rules: one that refuses is said, with why, and the others are still written.
@@ -28,7 +29,7 @@ export function CopyToShipmentsModal({
   onCopy: (shipmentIds: string[]) => Promise<{ copied: number; refused: { jobNumber: string; reason: string }[] }>;
   copying: boolean;
 }) {
-  const toChange = useMemo(() => facts.filter((f) => !f.skipped && f.changes.length > 0), [facts]);
+  const toChange = useMemo(() => toCopyOf(facts), [facts]);
   const skipped = facts.filter((f) => f.skipped && f.changes.length > 0);
   const [ticked, setTicked] = useState<string[]>([]);
   const [said, setSaid] = useState<{ text: string; tone: "red" | "amber" } | null>(null);
@@ -59,7 +60,7 @@ export function CopyToShipmentsModal({
       onClose={copying ? () => undefined : onClose}
       size="large"
       title={`Copy ${sailingName} to its shipments`}
-      subtitle="The vessel, the voyage, the departure as ETD and the cut-off as Closing Date. Nothing is written until you press Copy."
+      subtitle="The vessel, the voyage, the departure as ETD, the cut-off as Closing Date and the ETA worked out from the days at sea. Nothing is written until you press Copy."
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} disabled={copying}>
@@ -77,52 +78,7 @@ export function CopyToShipmentsModal({
             {skipped.length > 0 ? "Nothing to copy: the shipments that differ from this sailing are left alone, as below." : "Every shipment already has what this sailing gives."} A week is not copied as a vessel, and a date the sailing does not have is not copied either.
           </p>
         ) : (
-          <div className="max-h-[50vh] overflow-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <th className={`${TH} w-10`}>
-                    <Checkbox
-                      aria-label="Tick all shipments"
-                      checked={picked.length === toChange.length}
-                      indeterminate={picked.length > 0 && picked.length < toChange.length}
-                      onChange={(e) => setTicked(e.target.checked ? toChange.map((f) => f.shipmentId) : [])}
-                    />
-                  </th>
-                  <th className={TH}>Shipment</th>
-                  <th className={TH}>Field</th>
-                  <th className={TH}>Now</th>
-                  <th className={TH}>Becomes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {toChange.flatMap((f) =>
-                  f.changes.map((c, i) => (
-                    <tr key={`${f.shipmentId}-${c.field}`}>
-                      {i === 0 && (
-                        <>
-                          <td className={TD} rowSpan={f.changes.length}>
-                            <Checkbox
-                              aria-label={`Tick ${f.jobNumber}`}
-                              checked={ticked.includes(f.shipmentId)}
-                              onChange={(e) => setTicked((prev) => (e.target.checked ? [...prev, f.shipmentId] : prev.filter((id) => id !== f.shipmentId)))}
-                            />
-                          </td>
-                          <td className={`${TD} ${REF} font-semibold align-top`} rowSpan={f.changes.length}>
-                            {f.jobNumber}
-                          </td>
-                        </>
-                      )}
-                      <td className={TD}>{c.label}</td>
-                      {/* A value that would be overwritten stands out; an empty one is only filled in. */}
-                      <td className={`${TD} ${c.old ? "font-medium !text-amber-700" : "!text-slate-400"}`}>{shown(c.field, c.old)}</td>
-                      <td className={`${TD} font-medium`}>{shown(c.field, c.next)}</td>
-                    </tr>
-                  )),
-                )}
-              </tbody>
-            </table>
-          </div>
+          <SailingFactsTable facts={toChange} ticked={ticked} onTick={setTicked} />
         )}
         {toChange.some((f) => f.changes.some((c) => c.old)) && <p className={`${HINT} m-0`}>A value in amber is on the shipment now and would be replaced.</p>}
         {skipped.length > 0 && (

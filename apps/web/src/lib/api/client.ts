@@ -3772,6 +3772,10 @@ export namespace shipments {
             this.coLoadingSailingPlanCargo = this.coLoadingSailingPlanCargo.bind(this)
             this.coLoadingSailingShipmentFacts = this.coLoadingSailingShipmentFacts.bind(this)
             this.coLoadingSailingCopyToShipments = this.coLoadingSailingCopyToShipments.bind(this)
+            this.coLoadingSailingMoved = this.coLoadingSailingMoved.bind(this)
+            this.coLoadingSailingShipmentStatus = this.coLoadingSailingShipmentStatus.bind(this)
+            this.coLoadingSailingTodos = this.coLoadingSailingTodos.bind(this)
+            this.coLoadingSailingTodoDone = this.coLoadingSailingTodoDone.bind(this)
             this.coLoadingAgentBook = this.coLoadingAgentBook.bind(this)
             this.coLoadingAgentBookingChange = this.coLoadingAgentBookingChange.bind(this)
             this.coLoadingAgentBookingWithdraw = this.coLoadingAgentBookingWithdraw.bind(this)
@@ -4199,17 +4203,22 @@ export namespace shipments {
         /**
          * Links shipments to the sailing (its box), all or none: the service's own (its Service Name), each on
          * no sailing yet. Refused while the service is closed; one that has left takes them with their mark.
-         * `notes`: what could not be written with it (read with a guard: an older API sends none).
+         * `notes`: what could not be written with it (read with a guard: an older API sends none). `filled`: on how many the
+         * sailing's vessel and dates were written where they had none; `differs`: the shipments that hold another value, left as it is.
          */
         public async coLoadingSailingLinkShipments(id: string, params: controllers.CoLoadingSailingLinkRequest): Promise<{
     linked: number
     notes?: string[]
+    filled?: number
+    differs?: string[]
 }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/shipments`, JSON.stringify(params))
             return await resp.json() as {
     linked: number
     notes?: string[]
+    filled?: number
+    differs?: string[]
 }
         }
 
@@ -4300,9 +4309,10 @@ export namespace shipments {
          * departure date and - unless writeAtd is false - is written to its Master Job and loaded shipments; replaceAtd,
          * leaveMasterJobIds (the houses to take off the Master Job first, as the dialog showed them), sailedInBoxIds (the
          * houses on no sailing said to have sailed in this box), clearAtd (a manager's set-back) and screeningReason (a
-         * manager's go-ahead with a screening match aboard) as the API says.
+         * manager's go-ahead with a screening match aboard) as the API says. `shipmentStatus`: on leaving, the status to set on
+         * the loaded shipments, each by its own rules (`statuses` on the answer).
          */
-        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string }): Promise<interfaces.CoLoadingSailingItem> {
+        public async coLoadingSailingStage(id: string, params: { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; shipmentStatus?: string }): Promise<interfaces.CoLoadingSailingItem> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/stage`, JSON.stringify(params))
             return await resp.json() as interfaces.CoLoadingSailingItem
@@ -4912,6 +4922,43 @@ export namespace shipments {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/copy-to-shipments`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingCopyResult
+        }
+
+        /**
+         * "The sailing moved": its new vessel and dates on its Master Job (`masterJob`: the differences as they were shown), on the
+         * shipments picked, and with `chat` a line in the chat of each one changed. What refuses is named, the rest is done.
+         */
+        public async coLoadingSailingMoved(id: string, params: { shipmentIds: string[]; masterJob?: { field: string; old: string; next: string }[]; chat?: boolean }): Promise<interfaces.SailingMovedResult> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/moved`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingMovedResult
+        }
+
+        /**
+         * Sets one status on several shipments of the sailing, each by its own rules: one that refuses is named. Not Cancelled.
+         */
+        public async coLoadingSailingShipmentStatus(id: string, params: { shipmentIds: string[]; status: string }): Promise<interfaces.SailingStatusResult> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/shipment-status`, JSON.stringify(params))
+            return await resp.json() as interfaces.SailingStatusResult
+        }
+
+        /**
+         * What is to be put right by hand on the sailing: the open ones, then the last ticked.
+         */
+        public async coLoadingSailingTodos(id: string): Promise<{ data: interfaces.SailingTodo[] }> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/sailings/${encodeURIComponent(id)}/to-do`)
+            return await resp.json() as { data: interfaces.SailingTodo[] }
+        }
+
+        /**
+         * Ticks one of them done, or opens it again; the list as it is then.
+         */
+        public async coLoadingSailingTodoDone(id: string, todoId: string, params: { done: boolean }): Promise<{ data: interfaces.SailingTodo[] }> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}/to-do/${encodeURIComponent(todoId)}`, JSON.stringify(params))
+            return await resp.json() as { data: interfaces.SailingTodo[] }
         }
 
         /**
@@ -22213,6 +22260,39 @@ export namespace interfaces {
     }
 
     /**
+     * What "The sailing moved" did: the copy to the shipments and, when asked for, its Master Job and the lines in the chats.
+     */
+    export interface SailingMovedResult {
+        copied: number
+        refused: { jobNumber: string; reason: string }[]
+        masterJob?: { changed: boolean; reason?: string }
+        told?: number
+        /**
+         * The shipments whose chat could not be written.
+         */
+        notTold?: string[]
+    }
+
+    /**
+     * What setting the status of several shipments of a sailing did; one that had it already is not counted.
+     */
+    export interface SailingStatusResult {
+        set: number
+        refused: { jobNumber: string; reason: string }[]
+    }
+
+    /**
+     * One thing to put right by hand on a sailing: what a step could not write, who took the step and when; who ticked it, null while it is open.
+     */
+    export interface SailingTodo {
+        id: string
+        text: string
+        byName: string
+        at: string
+        done: { byName: string; at: string } | null
+    }
+
+    /**
      * One cargo line of a shipment in a sailing's box, for the Loading Planner. Sizes in cm, weight in kg per piece.
      */
     export interface SailingPlanLine {
@@ -22324,7 +22404,7 @@ export namespace interfaces {
 
         /**
          * On the board and the sailing's own page: how many customers are still to tell - of the shipments rolled on from
-         * it and, once it has left, of those that sailed; a cancelled shipment's are not counted. Both are worked out by the
+         * it, left behind by it or told dates that have moved and, once it has left, of those that sailed; a cancelled shipment's are not counted. Both are worked out by the
          * same code, so the page says what the board says. Left out where it is not worked out, or could not be read.
          */
         notTold?: number
@@ -22359,6 +22439,21 @@ export namespace interfaces {
          * was taken off.
          */
         atd?: { written: number; cleared?: number; notes: string[] }
+
+        /**
+         * On the answer of a stage change that set the loaded shipments' status too.
+         */
+        statuses?: SailingStatusResult
+
+        /**
+         * In the lists, on the board and on its own page: how many things on it are to be put right by hand; left out when not counted.
+         */
+        toPutRight?: number
+
+        /**
+         * On its own page: a stage others have reported already, with why, in words. A person sets it.
+         */
+        stageOffered?: { stage: "arrived" | "devanned"; why: string }
     }
 
     /**
@@ -22615,18 +22710,25 @@ export namespace interfaces {
         reason?: string
         movedAt?: string
         /**
+         * For changed dates: what moved since the customer was told, the day told and the day now; `toldWhat`, what was told, once it was.
+         */
+        moved?: { what: "Departure" | "ETA"; told: string; now: string }[]
+        toldWhat?: string
+        /**
          * Who told the customer, how ("email", "phone", "other") and when (ISO); null while nobody has.
          */
         told: { at: string; byName: string; channel: string } | null
     }
 
     /**
-     * A sailing's customer notices: who was told the cargo sailed, and who that it was rolled to a later sailing.
+     * A sailing's customer notices: who was told the cargo sailed, was rolled to a later sailing or left behind, or that its dates have changed. An older API leaves the last two out.
      */
     export interface SailingCustomerNotices {
         hasSailed: boolean
         sailed: SailingNoticeRow[]
         rolled: SailingNoticeRow[]
+        leftBehind?: SailingNoticeRow[]
+        datesChanged?: SailingNoticeRow[]
         /**
          * On a recording's answer: on how many shipments a notice was written; one told already gets no second one.
          */

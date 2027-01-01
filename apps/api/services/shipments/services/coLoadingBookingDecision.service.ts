@@ -17,6 +17,7 @@ import { sentences } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { inChargeOf, requireScreened, moneyOfRequest, screeningOfRequest } from "./coLoadingRequestAccept";
 import { backInBox } from "./coLoadingRoll.service";
+import { coLoadingTodoService } from "./coLoadingTodo.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { inBox } from "./coLoadingWaiting";
@@ -161,6 +162,7 @@ class CoLoadingBookingDecisionService {
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
     if (booking.shipmentId) await this.writeDeclaredGoods(booking, shipment, actor, notes);
+    await coLoadingTodoService.keep(sailing.id, notes, actor);
     return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, notes };
   }
 
@@ -182,6 +184,7 @@ class CoLoadingBookingDecisionService {
     });
     const notes: string[] = [];
     await this.writeDeclaredGoods(booking, shipment, actor, notes);
+    await coLoadingTodoService.keep(sailing.id, notes, actor);
     return { shipmentId: shipment.id, jobNumber: shipment.jobNumber, notes };
   }
 

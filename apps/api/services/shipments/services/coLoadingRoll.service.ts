@@ -52,6 +52,9 @@ import { isLeaving, notMarked } from "../lib/coLoadingLoadState";
 import { keptCargo } from "../lib/masterJobSync";
 import { markWords, sentences } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
+import { coLoadingCopyService } from "./coLoadingCopy.service";
+import { coLoadingStatusService } from "./coLoadingStatus.service";
+import { coLoadingTodoService } from "./coLoadingTodo.service";
 import { saidOf } from "./coLoadingLoadSaid";
 import { readAs } from "./coLoadingReadAs";
 import { warehouseFactsOf } from "./coLoadingWarehouseFacts";
@@ -441,8 +444,19 @@ async function leftOutOfBox(shipmentIds: string[], before: readonly { id: string
 // departure too where it did not sail in the box (Review R1-M1), the new sailing's facts on the
 // shipments, and a line in each shipment's chat for its Person in Charge and Sales Person saying
 // exactly what was done (S1-03).
+// What a step could not write is kept on the sailing it was taken on, to be put right by hand (Council Outlay 19, T2).
 class CoLoadingRollService {
+  /** The answer of a step, once its notes are kept on the sailing. */
+  private async kept<T extends { notes: string[] }>(sailingId: string, answer: T, actor: Actor): Promise<T> {
+    await coLoadingTodoService.keep(sailingId, answer.notes, actor);
+    return answer;
+  }
+
   async move(sailingId: string, asked: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single = false, within?: WithinBox): Promise<RollOutcome> {
+    return this.kept(sailingId, await this.moveNow(sailingId, asked, toSailingId, reason, options, actor, single, within), actor);
+  }
+
+  private async moveNow(sailingId: string, asked: string[], toSailingId: string, reason: string, options: RollOptions, actor: Actor, single: boolean, within?: WithinBox): Promise<RollOutcome> {
     const shipmentIds = asStored(asked);
     // What nobody may do comes first: no one is sent to a colleague or a manager over a move that is refused anyway.
     await coLoadingSailingService.moveAsked(sailingId, toSailingId, reason, actor.companyID, shipmentIds.length > 1);
@@ -575,6 +589,10 @@ class CoLoadingRollService {
    * as its ATD (Review R1-M1).
    */
   async remove(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single = false): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
+    return this.kept(sailingId, await this.removeNow(sailingId, asked, reason, leaveMasterJob, actor, single), actor);
+  }
+
+  private async removeNow(sailingId: string, asked: string[], reason: string | undefined, leaveMasterJob: boolean, actor: Actor, single: boolean): Promise<{ removed: number; leftMasterJob: number; notes: string[] }> {
     const shipmentIds = asStored(asked);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
     // Read before they leave the sailing: once off it, they are not its shipments. Always - it may be set to Departed meanwhile.
@@ -618,6 +636,10 @@ class CoLoadingRollService {
    * `said`: Short-shipped takes its reason, always (Council Outlay 18, T6); Loaded may take how many colli went in.
    */
   async mark(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor, within?: WithinBox, said?: LoadMarkSaid): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
+    return this.kept(sailingId, await this.markNow(sailingId, ids, state, leaveMasterJob, actor, within, said), actor);
+  }
+
+  private async markNow(sailingId: string, ids: string[], state: string, leaveMasterJob: boolean | undefined, actor: Actor, within?: WithinBox, said?: LoadMarkSaid): Promise<{ marked: number; leftMasterJob: number; notes: string[] }> {
     const shipmentIds = asStored(ids);
     const saying = await saidOf(state, shipmentIds, said, actor.companyID);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
@@ -689,8 +711,15 @@ class CoLoadingRollService {
   /**
    * Links shipments to the sailing (the sailing service's rules): one linked Loaded to a sailing that has left takes the day it
    * left (Test Council S1-07). The link is saved first: a read after it that fails is said, never a raw error (second review, Minor 8).
+   * What a shipment has empty of the sailing's vessel and dates is filled in (Council Outlay 19, K1): `filled` of them;
+   * `differs`, those that hold another value, which the page asks about. Not one linked as left behind, and nothing of
+   * what an agent's account links: it may change no shipment - our people see the difference on Linked shipments.
    */
-  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox, said?: LoadMarkSaid): Promise<{ linked: number; notes: string[] }> {
+  async link(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox, said?: LoadMarkSaid): Promise<{ linked: number; notes: string[]; filled: number; differs: string[] }> {
+    return this.kept(sailingId, await this.linkNow(sailingId, asked, actor, reason, loadState, within, said), actor);
+  }
+
+  private async linkNow(sailingId: string, asked: string[], actor: Actor, reason?: string, loadState?: string, within?: WithinBox, said?: LoadMarkSaid): Promise<{ linked: number; notes: string[]; filled: number; differs: string[] }> {
     const shipmentIds = asStored(asked);
     const saying = loadState === "short_shipped" ? await saidOf(loadState, shipmentIds, said, actor.companyID) : undefined;
     // A Loaded link to a sailing that has left asks the warehouse first, as a Loaded mark given by hand does: it would
@@ -714,6 +743,8 @@ class CoLoadingRollService {
     const notes: string[] = [];
     await backInBox(behind, actor, notes);
     if (loadState === "short_shipped") await leftOutOfBox(shipmentIds.filter(isUuid), already, actor);
+    // Before the day it left is written: a shipment that has departed takes nothing more.
+    const { filled, differs } = loadState === "short_shipped" || actor.role === AGENT_ROLE ? { filled: 0, differs: [] } : await coLoadingCopyService.fillEmpty(sailingId, shipmentIds, actor, notes);
     if (loadState === "loaded") {
       try {
         const sailing = await repo.get(sailingId, actor.companyID);
@@ -733,7 +764,7 @@ class CoLoadingRollService {
         log.warn(err, "Co-Loading: shipments linked as Short-shipped could not be read for what the box gave them", { sailingId });
       }
     }
-    return { linked, notes };
+    return { linked, notes, filled, differs };
   }
 }
 
@@ -761,6 +792,8 @@ export interface DepartureInput {
   clearAtd?: boolean;
   /** A manager's reason to go ahead with a screening match aboard (S2-Q2 (b)). */
   screeningReason?: string;
+  /** As the sailing leaves: the status to set its loaded shipments to (Council Outlay 19, D3); left out, none is changed. */
+  shipmentStatus?: string;
 }
 
 /** What the dialog asks the departure preview for: the day typed and its ticks and answers, as the stage change would send them (Review R1-m10). */
@@ -894,6 +927,16 @@ class CoLoadingDepartureService {
   }
 
   async setStage(id: string, stage: string, input: DepartureInput, actor: Actor): Promise<CoLoadingSailingItem> {
+    // Checked before anything is set: a stage is not set over a status that cannot be.
+    const status = input.shipmentStatus?.trim() ? coLoadingStatusService.check(input.shipmentStatus) : null;
+    if (status && !stageHasLeft(stage)) throw APIError.invalidArgument("The loaded shipments' status is set as the sailing leaves.");
+    const sailing = await this.stageNow(id, stage, input, actor);
+    if (status) sailing.statuses = await coLoadingStatusService.setLoaded(sailing.id, status, actor);
+    await coLoadingTodoService.keep(sailing.id, [...(sailing.atd?.notes ?? []), ...(sailing.statuses?.refused ?? []).map((r) => `${r.jobNumber}: the status "${status}" was not set - ${r.reason}`)], actor);
+    return sailing;
+  }
+
+  private async stageNow(id: string, stage: string, input: DepartureInput, actor: Actor): Promise<CoLoadingSailingItem> {
     const day = (input.actualDeparture ?? "").trim();
     // No stage at all is said first, not that its day does not go with it.
     const picked = stageChange("", stage);

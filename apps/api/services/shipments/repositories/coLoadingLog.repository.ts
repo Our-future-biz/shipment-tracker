@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
-import { sailingsNowOf, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
+import { sailingsNowOf, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingCheckTable as checks, type CoLoadingSailingCheckRecord } from "../schemas/coLoadingSailingCheck.schema";
@@ -98,6 +98,11 @@ export const coLoadingLogRepository = {
         removedReason: links.removedReason,
         removedNote: links.removedNote,
         loadState: links.loadState,
+        loadStateAt: links.loadStateAt,
+        shortReason: links.shortReason,
+        shortNote: links.shortNote,
+        estimatedArrival: shipmentTable.estimatedArrival,
+        actualArrival: shipmentTable.actualArrival,
         customerId: shipmentTable.customerId,
         movedToVessel: movedTo.vessel,
         movedToVoyage: movedTo.voyage,
@@ -109,6 +114,16 @@ export const coLoadingLogRepository = {
       .orderBy(asc(shipmentTable.jobNumber), desc(links.createdAt))
       .limit(1000);
     return this.withSailingNow(rows, companyId);
+  },
+
+  /** The kept changes of these sailings' departure dates, the earliest first: which one a customer was told (lib/coLoadingNotices departureAt). */
+  async departureChangesOf(sailingIds: string[], companyId: string): Promise<(DepartureChange & { sailingId: string })[]> {
+    if (sailingIds.length === 0) return [];
+    return db
+      .select({ sailingId: changes.sailingId, from: changes.oldNote, to: changes.newNote, changedAt: changes.changedAt })
+      .from(changes)
+      .where(and(eq(changes.companyId, companyId), inArray(changes.sailingId, sailingIds), eq(changes.kind, "departure")))
+      .orderBy(asc(changes.changedAt), asc(changes.id));
   },
 
   /** These links, each moved shipment's with the sailing it is on now (lib/coLoadingNotices sailingsNowOf): it may have been moved on again. */
@@ -166,6 +181,11 @@ export const coLoadingLogRepository = {
         removedReason: links.removedReason,
         removedNote: links.removedNote,
         loadState: links.loadState,
+        loadStateAt: links.loadStateAt,
+        shortReason: links.shortReason,
+        shortNote: links.shortNote,
+        estimatedArrival: shipmentTable.estimatedArrival,
+        actualArrival: shipmentTable.actualArrival,
       })
       .from(links)
       .innerJoin(shipmentTable, eq(shipmentTable.id, links.shipmentId))

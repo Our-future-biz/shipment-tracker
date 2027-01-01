@@ -70,7 +70,7 @@ const boxCosts = vi.hoisted(() => {
     repo: { list: vi.fn(), listOf: vi.fn(), save: vi.fn(), changes: vi.fn(), costedContainers: vi.fn(), lapseInvoicesIn: vi.fn(async (..._args: unknown[]): Promise<void> => {}), invoicesInOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), setInvoicesIn: vi.fn(), setChecked: vi.fn() },
   };
 });
-const told = vi.hoisted(() => ({ log: { noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
+const told = vi.hoisted(() => ({ log: { departureChangesOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []), noticeLinksOf: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }, notices: { ofKind: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) } }));
 const chat = vi.hoisted(() => ({ users: vi.fn(async () => [] as { id: string; email: string; displayName: string }[]), usersWithRoles: vi.fn(async () => [] as { id: string; email: string; displayName: string; role: string }[]), post: vi.fn(), messages: [] as string[], history: vi.fn(async (..._args: unknown[]): Promise<object[]> => []) }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), requireOpen: vi.fn(), planningVolumePct: vi.fn(), money: vi.fn(), setInlandWeight: vi.fn(), saveSettings: vi.fn() }));
 const fx = vi.hoisted(() => ({ fxRatesOn: vi.fn() }));
@@ -88,7 +88,12 @@ vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSail
 // A cargo change that takes a box over is told in the shipment's chat: the users and the chat are stand-ins.
 vi.mock("../../../../lib/companyUsers", () => ({ companyUsers: chat.users, companyUsersWithRoles: chat.usersWithRoles }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: told.log }));
-vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: told.notices }));
+const toPutRight = vi.hoisted(() => ({ openOf: vi.fn(async (..._args: unknown[]) => new Map<string, number>()) }));
+vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: toPutRight }));
+vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({
+  // Every kind in one read (ofKinds), from what a test says of each.
+  shipmentCustomerNoticeRepository: { ofKind: told.notices.ofKind, ofKinds: async (ids: string[], kinds: string[], c: string) => (await Promise.all(kinds.map(async (kind) => (await told.notices.ofKind(ids, kind, c)).map((n) => ({ kind, ...n }))))).flat() },
+}));
 vi.mock("../../repositories/shipmentComment.repository", () => ({
   shipmentCommentRepository: {
     createForCompany: chat.post,
@@ -1380,7 +1385,7 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     told.log.noticeLinksOf.mockResolvedValue([
       // Rolled on from the coming sailing, its customer not told yet.
       link(SAILING, rolledAway, { removedAt: new Date("2026-11-20T08:00:00Z"), removedReason: "moved" }),
-      // On the water: one sailed and its customer was told, one was left behind (never on "sailed").
+      // On the water: one sailed and its customer was told, one was left behind (never on "sailed") and its customer was not (Council Outlay 19, S1).
       link(WATER, loaded, { loadState: "loaded" }),
       link(WATER, behind, { loadState: "short_shipped" }),
     ]);
@@ -1388,7 +1393,7 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     const board = await service.board(COMPANY);
     expect(repo.onTheWaterOfServices).toHaveBeenCalledWith([SERVICE], COMPANY);
     expect(board.sailings).toMatchObject([{ id: SAILING, notTold: 1, shortShipped: 0 }]);
-    expect(board.onTheWater).toMatchObject([{ id: WATER, serviceLabel: "Import from Shanghai", stage: "departed", notTold: 0, shortShipped: 1 }]);
+    expect(board.onTheWater).toMatchObject([{ id: WATER, serviceLabel: "Import from Shanghai", stage: "departed", notTold: 1, shortShipped: 1 }]);
     expect(told.log.noticeLinksOf).toHaveBeenCalledWith([SAILING, WATER], COMPANY);
     // The count could not be read: no mark at all, never a 0.
     told.log.noticeLinksOf.mockRejectedValue(new Error("db down"));
@@ -1414,7 +1419,7 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     const link = (shipmentId: string, more = {}) => ({ sailingId: SAILING, shipmentId, jobNumber: "CZLCL1", customer: "Alfa", status: "Booked [IMP]", linkedAt: new Date("2026-11-10T08:00:00Z"), removedAt: null, removedReason: "", removedNote: "", loadState: "loaded", ...more });
     const moved = { removedAt: new Date("2026-11-11T08:00:00Z"), removedReason: "moved" };
     told.log.noticeLinksOf.mockResolvedValue([
-      // Sailed and rolled on, their customers not told yet; the one left behind never sailed.
+      // Sailed and rolled on, and left behind, their customers not told yet.
       link(sailedOn),
       link(behind, { loadState: "short_shipped" }),
       link(rolledAway, moved),
@@ -1424,12 +1429,12 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     ]);
     told.notices.ofKind.mockResolvedValue([]);
     const [onBoard] = (await service.board(COMPANY)).onTheWater;
-    expect(onBoard).toMatchObject({ id: SAILING, notTold: 2, shortShipped: 1 });
+    expect(onBoard).toMatchObject({ id: SAILING, notTold: 3, shortShipped: 1 });
     expect(await service.page(SAILING, COMPANY)).toMatchObject({ id: SAILING, notTold: onBoard!.notTold, shortShipped: onBoard!.shortShipped, direction: "import", costedContainers: [] });
     // The service could not be read: no short-shipped mark and no direction, never a 0 - the customers to tell are counted all the same.
     services.get.mockRejectedValue(new Error("db down"));
     const serviceUnread = await service.page(SAILING, COMPANY);
-    expect(serviceUnread.notTold).toBe(2);
+    expect(serviceUnread.notTold).toBe(3);
     expect(serviceUnread).not.toHaveProperty("shortShipped");
     expect(serviceUnread).not.toHaveProperty("direction");
     // The customers to tell could not be counted: no such mark, as on the board.
@@ -1440,6 +1445,17 @@ describe("the board of all services (Council Outlay 14, A6)", () => {
     repo.onTheWaterOfServices.mockResolvedValue([]);
     told.log.noticeLinksOf.mockResolvedValue([]);
     told.notices.ofKind.mockResolvedValue([]);
+  });
+
+  it("gives a sailing what is to be put right by hand on it, and no mark when that cannot be counted (Council Outlay 19, T2)", async () => {
+    repo.get.mockResolvedValue(sailing());
+    repo.boxShipments.mockResolvedValue([]);
+    toPutRight.openOf.mockResolvedValue(new Map([[SAILING, 2]]));
+    expect(await service.page(SAILING, COMPANY)).toMatchObject({ toPutRight: 2 });
+    toPutRight.openOf.mockRejectedValue(new Error("db down"));
+    expect(await service.page(SAILING, COMPANY)).not.toHaveProperty("toPutRight");
+    toPutRight.openOf.mockResolvedValue(new Map());
+    expect(await service.page(SAILING, COMPANY)).toMatchObject({ toPutRight: 0 });
   });
 
   it("gives managers the profit of the coming sailings only", async () => {

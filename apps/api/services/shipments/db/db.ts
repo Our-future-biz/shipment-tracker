@@ -33,6 +33,7 @@ import * as coLoadingSailingCheckSchema from "../schemas/coLoadingSailingCheck.s
 import * as coLoadingSettingSchema from "../schemas/coLoadingSetting.schema";
 import * as coLoadingPartyScreeningSchema from "../schemas/coLoadingPartyScreening.schema";
 import * as coLoadingInvoicesInSchema from "../schemas/coLoadingInvoicesIn.schema";
+import * as coLoadingTodoSchema from "../schemas/coLoadingTodo.schema";
 import * as coLoadingAgentBookingSchema from "../schemas/coLoadingAgentBooking.schema";
 
 export const DB = new SQLDatabase("shipments", {
@@ -76,6 +77,7 @@ export const db = drizzle(pool, {
     ...coLoadingPartyScreeningSchema,
     ...coLoadingInvoicesInSchema,
     ...coLoadingAgentBookingSchema,
+    ...coLoadingTodoSchema,
   },
 });
 

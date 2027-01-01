@@ -204,6 +204,13 @@
       "when": 1798756276212,
       "tag": "0028_perfect_madame_hydra",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798792213214,
+      "tag": "0029_strong_crystal",
+      "breakpoints": true
     }
   ]
 }

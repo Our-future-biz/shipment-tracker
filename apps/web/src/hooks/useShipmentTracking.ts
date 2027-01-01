@@ -92,11 +92,11 @@ export type FreeTimeSeen = services.FreeTimeSeen;
 export const shipmentTrackingKey = (shipmentId: string) => ["shipment-tracking", shipmentId] as const;
 
 /** The notice kinds a Co-Loading sailing's Customers to tell lists (Council Outlay 14, C6). */
-const SAILING_NOTICE_KINDS = new Set(["sailed", "rolled"]);
+const SAILING_NOTICE_KINDS = new Set(["sailed", "rolled", "left_behind", "dates_changed"]);
 
 /**
  * What a customer notice recorded on the shipment leaves stale, beside its tracking (`settled`): the
- * customer's Communication log, and - for a "sailed" or "rolled" notice - its sailing's Customers to tell.
+ * customer's Communication log, and - for a notice of a sailing - its sailing's Customers to tell.
  */
 export function afterCustomerNotice(queryClient: QueryClient, kind: string, settled: () => void = () => undefined) {
   settled();

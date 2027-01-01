@@ -27,6 +27,8 @@ export const NOTICE_KIND_OPTIONS = [
   // Also recorded from a Co-Loading sailing, for several shipments at once (Council Outlay 14, C6).
   { value: "sailed", label: "Sailed" },
   { value: "rolled", label: "Rolled to a later sailing" },
+  { value: "left_behind", label: "Left behind" },
+  { value: "dates_changed", label: "Sailing dates changed" },
 ] as const;
 
 export type NoticeKindValue = (typeof NOTICE_KIND_OPTIONS)[number]["value"];
@@ -85,6 +87,14 @@ const BODY: Record<NoticeKindValue, Record<NoticeLanguage, { subject: string; le
   rolled: {
     en: { subject: "moved to a later sailing", lead: "We are sorry to inform you that your shipment {reference} has been moved to a later sailing: {sailing}." },
     cs: { subject: "přesun na pozdější odjezd", lead: "omlouváme se, Vaše zásilka {reference} byla přesunuta na pozdější odjezd: {sailing}." },
+  },
+  left_behind: {
+    en: { subject: "not loaded", lead: "We are sorry to inform you that your shipment {reference} was not loaded on the planned sailing. We will let you know the new sailing." },
+    cs: { subject: "zásilka nebyla naložena", lead: "omlouváme se, Vaše zásilka {reference} nebyla naložena na plánovaný odjezd. O novém odjezdu Vás budeme informovat." },
+  },
+  dates_changed: {
+    en: { subject: "new sailing dates", lead: "The sailing dates of your shipment {reference} have changed: {sailing}." },
+    cs: { subject: "změna termínu odjezdu", lead: "termíny odjezdu Vaší zásilky {reference} se změnily: {sailing}." },
   },
 };
 

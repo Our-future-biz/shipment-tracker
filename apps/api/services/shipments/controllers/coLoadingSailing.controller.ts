@@ -3,11 +3,14 @@ import type { MaxLen } from "encore.dev/validate";
 import { getAuthData } from "~encore/auth";
 import { mainSearchInput } from "../../../lib/mainSearch";
 import { requireRole } from "../../../lib/rbac";
-import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMoveResult, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxCostChange, BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, SearchCoLoadingItem, SearchMasterJobsRequest, SailingDeparture, SailingEarnings, SailingLog, SailingMasterJob, SailingMovedResult, SailingMoveResult, SailingStatusResult, SailingTodo, SailingProfit, SailingCopyResult, SailingCustomerNotices, SailingPlanCargo, SailingRemovedShipment, SailingShipmentFacts, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingDepartureService, coLoadingRollService } from "../services/coLoadingRoll.service";
 import { coLoadingCopyService } from "../services/coLoadingCopy.service";
 import { coLoadingLogService } from "../services/coLoadingLog.service";
 import { coLoadingMasterJobService } from "../services/coLoadingMasterJob.service";
+import { coLoadingMovedService } from "../services/coLoadingMoved.service";
+import { coLoadingStatusService } from "../services/coLoadingStatus.service";
+import { coLoadingTodoService } from "../services/coLoadingTodo.service";
 import { coLoadingNoticesService } from "../services/coLoadingNotices.service";
 import { coLoadingSailingService as service } from "../services/coLoadingSailing.service";
 import type { MonthAccruals } from "../lib/coLoadingAccruals";
@@ -162,7 +165,7 @@ interface CoLoadingSailingLinkRequest {
 // and one that has left only with their mark (Test Council S1-07, Review R1-m5). `notes`: what could not be written with it.
 export const coLoadingSailingLinkShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/shipments" },
-  async ({ id, shipmentIds, reason, loadState, shortReason, shortNote }: CoLoadingSailingLinkRequest): Promise<{ linked: number; notes: string[] }> => {
+  async ({ id, shipmentIds, reason, loadState, shortReason, shortNote }: CoLoadingSailingLinkRequest): Promise<{ linked: number; notes: string[]; filled: number; differs: string[] }> => {
     return coLoadingRollService.link(id, shipmentIds, getAuthData()!, reason, loadState, undefined, { reason: shortReason, note: shortNote });
   },
 );
@@ -188,6 +191,8 @@ interface CoLoadingSailingStageRequest {
   clearAtd?: boolean;
   /** A manager's reason to close it for cargo or let it leave while a party aboard matched in sanctions screening, kept in its record (Test Council S2-Q2) */
   screeningReason?: string & MaxLen<1200>;
+  /** As it leaves: the status to set its loaded shipments to, one of the Shipment Status list (Council Outlay 19, K2). Each keeps its own rules; the answer's `statuses` names those it could not be set on. Left out, no status is changed */
+  shipmentStatus?: string & MaxLen<120>;
 }
 
 // Sets the sailing's stage by hand (Council Outlay 14, C3): open, closed (for cargo), departed, arrived or devanned.
@@ -197,8 +202,8 @@ interface CoLoadingSailingStageRequest {
 // manager's step with a reason (Test Council S2-Q2).
 export const coLoadingSailingStage = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/stage" },
-  async ({ id, stage, markLoaded, unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
-    return coLoadingDepartureService.setStage(id, stage, { markLoaded: markLoaded === true, unmarkedSeen: unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason }, getAuthData()!);
+  async ({ id, stage, markLoaded, unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, shipmentStatus }: CoLoadingSailingStageRequest): Promise<CoLoadingSailingItem> => {
+    return coLoadingDepartureService.setStage(id, stage, { markLoaded: markLoaded === true, unmarkedSeen: unmarked, actualDeparture, writeAtd, replaceAtd, leaveMasterJobIds, sailedInBoxIds, clearAtd, screeningReason, shipmentStatus }, getAuthData()!);
   },
 );
 
@@ -434,13 +439,53 @@ export const coLoadingSailingShipmentFacts = api(
   },
 );
 
-// "Copy to linked shipments": the sailing's vessel, voyage, departure (ETD) and cut-off (Closing Date) written to the shipments
+// "Copy to linked shipments": the sailing's vessel, voyage, departure (ETD), cut-off (Closing Date) and the ETA worked out written to the shipments
 // picked. Each through its own rules: one that refuses is named. Refused while the service is closed.
 export const coLoadingSailingCopyToShipments = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/copy-to-shipments" },
   async ({ id, shipmentIds }: { id: string; shipmentIds: string[] & MaxLen<200> }): Promise<SailingCopyResult> => {
     return coLoadingCopyService.copy(id, shipmentIds, getAuthData()!);
   },
+);
+
+interface CoLoadingSailingMovedRequest {
+  id: string;
+  /** The shipments of no Master Job to write the sailing's facts to; may be none when the Master Job is changed */
+  shipmentIds: string[] & MaxLen<200>;
+  /** Change the sailing's Master Job too: the differences as the dialog showed them, others by now are refused (coLoadingSailingMasterJobFacts) */
+  masterJob?: { field: string & MaxLen<30>; old: string & MaxLen<400>; next: string & MaxLen<400> }[] & MaxLen<10>;
+  /** Write a line in the chat of each shipment that was changed, to its Person in Charge and Sales Person */
+  chat?: boolean;
+}
+
+// "The sailing moved" (Council Outlay 19, K1): its new vessel and dates on its Master Job, its shipments and in their chats, in one
+// step. Each through its own rules: what refuses is named, the rest is done. Refused while the service is closed.
+export const coLoadingSailingMoved = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/moved" },
+  async ({ id, shipmentIds, masterJob, chat }: CoLoadingSailingMovedRequest): Promise<SailingMovedResult> => {
+    return coLoadingMovedService.carry(id, { shipmentIds, masterJob, chat: chat === true }, getAuthData()!);
+  },
+);
+
+// Sets one status on several shipments of the sailing (Council Outlay 19, K2): each through its own rules, one that refuses is
+// named. Not Cancelled. Refused while the service is closed.
+export const coLoadingSailingShipmentStatus = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/shipment-status" },
+  async ({ id, shipmentIds, status }: { id: string; shipmentIds: string[] & MaxLen<200>; status: string & MaxLen<120> }): Promise<SailingStatusResult> => {
+    return coLoadingStatusService.set(id, shipmentIds, status, getAuthData()!);
+  },
+);
+
+// What is to be put right by hand on the sailing (Council Outlay 19, T2): what its steps could not write; the open ones, then the last ticked. For everyone.
+export const coLoadingSailingTodos = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/to-do" },
+  async ({ id }: { id: string }): Promise<{ data: SailingTodo[] }> => ({ data: await coLoadingTodoService.list(id, getAuthData()!.companyID) }),
+);
+
+// Ticks one of them done, or opens it again; the list as it is then.
+export const coLoadingSailingTodoDone = api(
+  { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id/to-do/:todoId" },
+  async ({ id, todoId, done }: { id: string; todoId: string; done: boolean }): Promise<{ data: SailingTodo[] }> => ({ data: await coLoadingTodoService.setDone(id, todoId, done, getAuthData()!) }),
 );
 
 // The sailing's box as the Loading Planner takes it: its shipments' cargo lines, by job number (Council Outlay 14, C1).
@@ -495,7 +540,7 @@ export const coLoadingSailingNote = api(
   },
 );
 
-// A sailing's customer notices (Council Outlay 14, C6): who was told the cargo sailed, and who that it was rolled. For everyone.
+// A sailing's customer notices (Council Outlay 14, C6): who was told the cargo sailed, was rolled or left behind, or that its dates moved. For everyone.
 export const coLoadingSailingNotices = api(
   { expose: true, auth: true, method: "GET", path: "/co-loading/sailings/:id/customer-notices" },
   async ({ id }: { id: string }): Promise<SailingCustomerNotices> => {
@@ -505,8 +550,8 @@ export const coLoadingSailingNotices = api(
 
 interface SailingNoticesRecordRequest {
   id: string;
-  /** "sailed" or "rolled" */
-  kind: string & MaxLen<10>;
+  /** "sailed", "rolled", "left_behind" or "dates_changed" */
+  kind: string & MaxLen<20>;
   shipmentIds: string[] & MaxLen<200>;
   /** How they were told: "email", "phone" or "other" */
   channel: string & MaxLen<10>;

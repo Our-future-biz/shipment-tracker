@@ -3,7 +3,8 @@
 // Every mark is a few words with a tone; none of them stops anything.
 
 import { cbm, fillOfBox, isAboard, kg, overBy, type BoxFill, type BoxUtilization, type MeterKind } from "./boxUtilization";
-import { cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
+import { formatDate } from "@/lib/date";
+import { carrierEta, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
 export interface AttentionFlag {
   key: string;
@@ -30,6 +31,11 @@ export interface AttentionSailing {
   dangerous?: number;
   /** Customers still to tell: of shipments rolled on from it and, once it has left, of those that sailed. The server's count, as the board's. */
   notTold?: number;
+  /** Things on it to put right by hand (Council Outlay 19, T2). The server's count, as the board's. */
+  toPutRight?: number;
+  /** Its arrival worked out from its departure, and what its Master Job holds, which goes before it. */
+  etaPort?: string | null;
+  masterJobArrival?: { estimatedArrival: string | null; actualArrival: string | null; availableAtHub: string | null } | null;
   /** Counted shipments marked Short-shipped that are still on it. The server's count, as the board's. */
   shortShipped?: number;
   /** Its service's direction, import | export: an Arrived export box is off the water (onTheWater). Left out while not known. */
@@ -43,6 +49,22 @@ export interface AttentionSailing {
 
 /** The mark for shipments whose customer nobody has told yet (Owl Council 2, S2), counted by shipment; none when all were told, or the count was not read. */
 const notToldFlag = (s: AttentionSailing): AttentionFlag[] => ((s.notTold ?? 0) > 0 ? [{ key: "told", tone: "amber", text: many(s.notTold!, "shipment not told", "shipments not told") }] : []);
+
+/** What a step on the sailing could not write (Council Outlay 19, T2): red on every sailing, coming or gone, until each is ticked. */
+const putRightFlag = (s: AttentionSailing): AttentionFlag[] => ((s.toPutRight ?? 0) > 0 ? [{ key: "put-right", tone: "red", text: `${s.toPutRight} to put right by hand` }] : []);
+
+/**
+ * A sailing still at Departed though it has arrived (Council Outlay 19, K3), or should have: by the arrival day its Master Job
+ * holds, else by the carrier's ETA or the one worked out, once it has passed. A mark only: a person sets the stage.
+ */
+export function arrivedFlag(s: AttentionSailing, today: string): AttentionFlag[] {
+  if (stageOf(s) !== "departed") return [];
+  const arrived = s.masterJobArrival?.actualArrival;
+  if (arrived && arrived <= today) return [{ key: "arrival", tone: "amber", text: `Arrived ${formatDate(arrived)}, still Departed` }];
+  const eta = arrived ? null : carrierEta(s.masterJobArrival, s.departureDate) || s.etaPort;
+  const days = eta ? daysBetween(eta, today) : 0;
+  return days > 0 ? [{ key: "arrival", tone: "amber", text: `ETA passed ${days === 1 ? "yesterday" : `${days} days ago`}, still Departed` }] : [];
+}
 
 /**
  * A party whose screening matched (Owl Council 2, C9): red on every sailing, coming or gone - one
@@ -154,13 +176,13 @@ export function linkScreeningWarning(ticked: readonly { jobNumber: string; scree
 export const onTheWater = (s: Pick<AttentionSailing, "stage" | "direction">): boolean => stageOf(s) === "departed" || (stageOf(s) === "arrived" && s.direction !== "export");
 
 /**
- * The marks of a sailing on the water (onTheWater): cargo left behind that is still on it, and
- * customers not yet told that theirs sailed or was rolled.
+ * The marks of a sailing on the water (onTheWater): cargo left behind that is still on it, one
+ * that has arrived but still stands at Departed, and customers not yet told.
  */
-export function waterAttention(s: AttentionSailing): AttentionFlag[] {
+export function waterAttention(s: AttentionSailing, today: string): AttentionFlag[] {
   const flags: AttentionFlag[] = [];
   if ((s.shortShipped ?? 0) > 0) flags.push({ key: "short", tone: "red", text: `${many(s.shortShipped!, "short-shipped shipment", "short-shipped shipments")} still on it` });
-  return [...screeningHitFlag(s), ...flags, ...notToldFlag(s)];
+  return [...screeningHitFlag(s), ...putRightFlag(s), ...flags, ...arrivedFlag(s, today), ...notToldFlag(s)];
 }
 
 /**
@@ -170,17 +192,17 @@ export function waterAttention(s: AttentionSailing): AttentionFlag[] {
  * there (waterAttention): a party that matched in screening, short-shipped cargo still on it and
  * customers not told - so its own page says what the board says. Off the water - Devanned, or an
  * export box that has Arrived - it is off the board and its work here is done: only a match in
- * screening stays. A late one (stageBehind) says so first and keeps its other marks until it is set to
+ * screening and what is to be put right by hand stay. A late one (stageBehind) says so first and keeps its other marks until it is set to
  * Departed: its box may still be loaded.
  */
 export function sailingAttention(s: AttentionSailing, today: string, boxCostsSet?: boolean): AttentionFlag[] {
   const late = stageBehind(s, today);
-  if (!late && sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s) : screeningHitFlag(s);
+  if (!late && sailingDeparted(s, today)) return onTheWater(s) ? waterAttention(s, today) : [...screeningHitFlag(s), ...putRightFlag(s)];
   const flags: AttentionFlag[] = [];
   // Its date has passed and its stage was not moved on (C3); with no departure date, its cut-off has. Red: until its date
   // or its stage is moved, no quote offers it, and past its departure date nothing can be moved onto it (Owl Council 2, L5).
   if (late) flags.push({ key: "stage", tone: "red", text: `${s.departureDate ? "Departure date passed" : `Cut-off passed ${cutoffWords(s.cutoffDate, today)}`}, still ${SAILING_STAGE_LABEL[stageOf(s)].toLowerCase()}` });
-  flags.push(...screeningHitFlag(s));
+  flags.push(...screeningHitFlag(s), ...putRightFlag(s));
   const fill = s.fill ?? null;
   const over = [fill?.volume, fill?.weight].some((m) => m && (m.state === "over" || m.state === "beyond"));
   if (over) flags.push({ key: "over", tone: "red", text: "Over the limit" });

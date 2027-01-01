@@ -82,3 +82,17 @@ export async function warehouseVgmOf(masterJobId: string): Promise<{ shown: bool
     return { shown: false, boxes: [] };
   }
 }
+
+/**
+ * Whether our warehouse has stripped the import box made from this Master Job (Council Outlay 19, K3): as many containers as
+ * the sailing has, each stripped, or gone out again with every house tallied. False when the warehouse did not answer: then nothing is offered.
+ */
+export async function boxStripped(masterJobId: string, containerCount: number): Promise<boolean> {
+  try {
+    const own = (await warehouse._internalMasterJobBoxesStanding({ masterJobId })).boxes.filter((b) => b.kind === "import");
+    return own.length > 0 && own.length >= containerCount && own.every((b) => b.status === "Stripped" || (b.status === "Gone out" && b.houses > 0 && b.housesDone >= b.houses));
+  } catch (err) {
+    log.warn(err, "co-loading: where a sailing's containers stand in the warehouse could not be read; no stage is offered", { masterJobId });
+    return false;
+  }
+}

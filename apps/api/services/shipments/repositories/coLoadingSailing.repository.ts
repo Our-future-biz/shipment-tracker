@@ -1328,6 +1328,7 @@ class CoLoadingSailingRepository {
         vessel: shipmentTable.vessel,
         voyage: shipmentTable.voyage,
         estimatedDeparture: shipmentTable.estimatedDeparture,
+        estimatedArrival: shipmentTable.estimatedArrival,
         closingDate: shipmentTable.closingDate,
         actualDeparture: shipmentTable.actualDeparture,
         pol: shipmentTable.pol,

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn() }));
+const logRepo = vi.hoisted(() => ({ noticeLinks: vi.fn(), departureChangesOf: vi.fn() }));
 const sailings = vi.hoisted(() => ({ get: vi.fn() }));
 const notices = vi.hoisted(() => ({ ofKind: vi.fn(), createForShipments: vi.fn() }));
 const customerLog = vi.hoisted(() => ({ _internalNoteFromShipment: vi.fn() }));
@@ -10,7 +10,10 @@ vi.mock("~encore/clients", () => ({ customers: customerLog }));
 vi.mock("../../lib/userName", () => ({ userNamesOf: async (ids: (string | null)[]) => new Map(ids.flatMap((id) => (id && id !== "u-gone" ? [[id, "Jana Nová"]] : []))) }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: logRepo }));
 vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: sailings }));
-vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({ shipmentCustomerNoticeRepository: notices }));
+vi.mock("../../repositories/shipmentCustomerNotice.repository", () => ({
+  // Every kind in one read (ofKinds), from what a test says of each.
+  shipmentCustomerNoticeRepository: { ...notices, ofKinds: async (ids: string[], kinds: string[], c: string) => (await Promise.all(kinds.map(async (kind) => ((await notices.ofKind(ids, kind, c)) as object[]).map((n) => ({ kind, ...n }))))).flat() },
+}));
 
 import { coLoadingNoticesService as service } from "../../services/coLoadingNotices.service";
 
@@ -33,6 +36,7 @@ beforeEach(() => {
     link(A, "CZLCL1"),
     link(B, "CZLCL2", { removedAt: new Date("2026-11-22T08:00:00Z"), removedReason: "moved", removedNote: "Box full", movedToVessel: "WEEK 52", movedToVoyage: "" }),
   ]);
+  logRepo.departureChangesOf.mockResolvedValue([]);
   notices.ofKind.mockResolvedValue([]);
   // Writes what it is given: nobody told the customers meanwhile.
   notices.createForShipments.mockImplementation(async (_company: string, written: unknown[]) => written);
@@ -169,5 +173,42 @@ describe("recording that a sailing's customers were told", () => {
   it("is not found for another company's sailing", async () => {
     sailings.get.mockResolvedValue(null);
     await expect(service.record(SAILING, { kind: "sailed", shipmentIds: [A], channel: "email" }, USER)).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("left behind and changed dates (Council Outlay 19, S1, S2)", () => {
+  const departed = { id: SAILING, vessel: "MSC Anna", voyage: "445W", stage: "closed", departureDate: "2026-12-10" };
+  beforeEach(() => {
+    sailings.get.mockResolvedValue(departed);
+    logRepo.noticeLinks.mockResolvedValue([
+      { ...link(A, "CZLCL1"), customerId: "c-1", loadState: "short_shipped", loadStateAt: new Date("2026-11-25T08:00:00Z"), shortReason: "no_space", shortNote: "" },
+      { ...link(B, "CZLCL2"), customerId: "c-2", loadState: "booked" },
+    ]);
+    logRepo.departureChangesOf.mockResolvedValue([{ sailingId: SAILING, from: "2026-12-05", to: "2026-12-10", changedAt: new Date("2026-11-26T08:00:00Z") }]);
+    // B's customer was told a status while the departure was 05.12.
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "status" ? [{ id: "n-1", shipmentId: B, createdAt: new Date("2026-11-24T09:00:00Z"), toldById: null, channel: "email", etaPod: null, subject: "" }] : []));
+  });
+
+  it("lists who was left behind with why, and whose dates moved with the day told and the day now", async () => {
+    const lists = await service.list(SAILING, COMPANY);
+    expect(lists.leftBehind).toEqual([{ shipmentId: A, jobNumber: "CZLCL1", customer: " Alfa s.r.o. ", reason: "No space", told: null }]);
+    expect(lists.datesChanged).toMatchObject([{ shipmentId: B, moved: [{ what: "Departure", told: "2026-12-05", now: "2026-12-10" }], told: null }]);
+  });
+
+  it("records each on its shipment and in the customer's Communication log", async () => {
+    await service.record(SAILING, { kind: "left_behind", shipmentIds: [A], channel: "phone" }, USER);
+    await service.record(SAILING, { kind: "dates_changed", shipmentIds: [B], channel: "email" }, USER);
+    expect(notices.createForShipments.mock.calls.map((c) => (c[1] as { kind: string; subject: string }[])[0])).toMatchObject([
+      { kind: "left_behind", subject: expect.stringMatching(/^Left behind by MSC Anna 445W: /) },
+      { kind: "dates_changed", subject: "New dates of MSC Anna 445W: departure 10.12.2026, was 05.12.2026" },
+    ]);
+    expect(customerLog._internalNoteFromShipment.mock.calls.map((c) => (c[0] as { customerId: string }).customerId)).toEqual(["c-1", "c-2"]);
+  });
+
+  it("refuses one that is not on that list, and writes no second notice to one told", async () => {
+    await expect(service.record(SAILING, { kind: "left_behind", shipmentIds: [B], channel: "phone" }, USER)).rejects.toMatchObject({ code: "invalid_argument", message: expect.stringContaining("no longer marked Short-shipped") });
+    notices.ofKind.mockImplementation(async (_ids: unknown, kind: unknown) => (kind === "left_behind" ? [{ id: "n-2", shipmentId: A, createdAt: new Date("2026-11-25T09:00:00Z"), toldById: null, channel: "phone" }] : []));
+    expect(await service.record(SAILING, { kind: "left_behind", shipmentIds: [A], channel: "phone" }, USER)).toMatchObject({ recorded: 0 });
+    expect(notices.createForShipments).not.toHaveBeenCalled();
   });
 });

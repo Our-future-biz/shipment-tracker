@@ -5,6 +5,8 @@ import { eq } from "drizzle-orm";
 import { db } from "../../db/db";
 import { coLoadingLogRepository as repo, NoteChangedMeanwhile } from "../../repositories/coLoadingLog.repository";
 import { coLoadingSailingRepository } from "../../repositories/coLoadingSailing.repository";
+import { coLoadingTodoRepository as todos } from "../../repositories/coLoadingTodo.repository";
+import { shipmentCustomerNoticeRepository as notices } from "../../repositories/shipmentCustomerNotice.repository";
 import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
@@ -158,5 +160,52 @@ describe("what a sailing's customer notices and history are read from", () => {
     ]);
     expect((await repo.sailingChanges(s.id, companyId)).map((c) => [c.containerNo, c.kind])).toEqual([[0, "stage"]]);
     expect(await repo.sailingChanges(s.id, randomUUID())).toEqual([]);
+  });
+});
+
+describe("what is to be put right by hand (Council Outlay 19, T2)", () => {
+  it("is kept once while it is open, counted, ticked with who and when, and kept anew when it comes again", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    await Promise.all([todos.add(s.id, companyId, ["CZ1: not written", "CZ2: not written"], JANA), todos.add(s.id, companyId, ["CZ1: not written"], EVA)]);
+    expect(await todos.openOf([s.id], companyId)).toEqual(new Map([[s.id, 2]]));
+    const first = (await todos.list(s.id, companyId, 20)).find((t) => t.text === "CZ1: not written")!;
+    expect(await todos.setDone(first.id, s.id, companyId, true, EVA)).toBe(true);
+    // A second tick keeps who was first.
+    expect(await todos.setDone(first.id, s.id, companyId, true, JANA)).toBe(true);
+    expect((await todos.list(s.id, companyId, 20)).map((t) => [t.text, t.doneByName])).toEqual([
+      ["CZ2: not written", ""],
+      ["CZ1: not written", "Eva Malá"],
+    ]);
+    await todos.add(s.id, companyId, ["CZ1: not written"], JANA);
+    expect((await todos.openOf([s.id], companyId)).get(s.id)).toBe(2);
+  });
+
+  it("is nobody else's: another company reads, counts, keeps and ticks nothing", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    await todos.add(s.id, companyId, ["CZ1: not written"], JANA);
+    const [one] = await todos.list(s.id, companyId, 20);
+    const other = randomUUID();
+    await todos.add(s.id, other, ["x"], EVA);
+    expect(await todos.list(s.id, other, 20)).toEqual([]);
+    expect((await todos.openOf([s.id], other)).size).toBe(0);
+    expect(await todos.setDone(one!.id, s.id, other, true, EVA)).toBe(false);
+    expect((await todos.openOf([s.id], companyId)).get(s.id)).toBe(1);
+  });
+});
+
+describe("the notices of a sailing that moved or left cargo behind (Council Outlay 19, S1, S2)", () => {
+  it("are kinds the database takes, read together; the departure's changes come in order, the company's own only", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId);
+    const shipment = await newShipment(companyId, "CZLCL1");
+    const notice = (kind: string) => ({ shipmentId: shipment.id, kind, channel: "email", toldTo: "", subject: kind, note: "", toldById: JANA.id });
+    for (const kind of ["left_behind", "dates_changed"]) expect(await notices.createForShipments(companyId, [notice(kind)], new Map())).toHaveLength(1);
+    expect((await notices.ofKinds([shipment.id], ["left_behind", "dates_changed", "sailed"], companyId)).map((n) => n.kind).sort()).toEqual(["dates_changed", "left_behind"]);
+    const change = (oldNote: string, newNote: string, changedAt: string) => ({ companyId, sailingId: s.id, containerNo: 0, kind: "departure", oldNote, newNote, changedByName: "", changedAt: new Date(changedAt) });
+    await db.insert(changes).values([change("2026-12-08", "2026-12-12", "2026-11-25T08:00:00Z"), change("2026-12-05", "2026-12-08", "2026-11-22T08:00:00Z")]);
+    expect((await repo.departureChangesOf([s.id], companyId)).map((c) => [c.from, c.to])).toEqual([["2026-12-05", "2026-12-08"], ["2026-12-08", "2026-12-12"]]);
+    expect(await repo.departureChangesOf([s.id], randomUUID())).toEqual([]);
   });
 });

@@ -11,6 +11,9 @@ vi.mock("encore.dev/api", async () => ({ ...(await import("../../../lib/tests/en
 vi.mock("~encore/auth", () => ({ getAuthData: () => ({ userID: "u1", companyID: COMPANY, role: who.role }) }));
 // The copy to shipments goes through the shipment service, which needs the database: a stand-in keeps this file to the controller.
 vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { facts: vi.fn(), copy: vi.fn() } }));
+vi.mock("../services/coLoadingMoved.service", () => ({ coLoadingMovedService: { carry: vi.fn() } }));
+vi.mock("../services/coLoadingStatus.service", () => ({ coLoadingStatusService: { set: vi.fn() } }));
+vi.mock("../services/coLoadingTodo.service", () => ({ coLoadingTodoService: { list: vi.fn(), setDone: vi.fn() } }));
 vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: departure }));
 // The checklist, note and history read the database: a stand-in, as for the copy.
 vi.mock("../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: { get: vi.fn(), create: vi.fn(), link: vi.fn(), unlink: vi.fn(), putOn: vi.fn() } }));

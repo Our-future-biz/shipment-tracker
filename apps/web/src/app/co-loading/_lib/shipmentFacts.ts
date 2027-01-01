@@ -2,23 +2,18 @@
 // shipments" would write, what differs and is never written (the ports), and what a copy did. Pure,
 // so it is tested without React.
 
-import { formatDate } from "@/lib/date";
+import { changeWords, factShown, type FactChange } from "@/lib/sailingFacts";
+
+export { changeWords, copyResultWords, factShown } from "@/lib/sailingFacts";
 
 /** What the server compares a shipment with its sailing by (api lib/coLoadingSailing shipmentFactsDiff). */
 export interface ShipmentFactsWords {
-  changes: { field: string; label: string; old: string; next: string }[];
+  changes: FactChange[];
   mismatches: { label: string; shipment: string; sailing: string }[];
   skipped: string | null;
   /** Skipped as it takes these from its master job, and still going: what differs is shown all the same. */
   fromMasterJob?: boolean;
 }
-
-/** A copied value as it is shown: a date in the app's way, a text as it is, a dash for nothing. */
-export const factShown = (field: string, value: string): string => (!value ? "—" : field === "estimatedDeparture" || field === "closingDate" ? formatDate(value) || value : value);
-
-/** What the sailing has otherwise, in words: "Vessel: MSC Old, the sailing's is MSC Anna", dates in the app's way. */
-export const changeWords = (changes: ShipmentFactsWords["changes"]): string[] =>
-  changes.map((c) => `${c.label}: ${c.old ? factShown(c.field, c.old) : "empty"}, the sailing's is ${factShown(c.field, c.next)}`);
 
 /** The hour of the cargo closing goes with its day: what "Change them" clears besides on the Master Job, in words; null when there is no hour, or its day stays. */
 export function closingHourCleared(changes: ShipmentFactsWords["changes"], closingTime: string | null | undefined): string | null {
@@ -66,9 +61,38 @@ export function differsWords(f: ShipmentFactsWords): string {
   return [...ports, ...changes].join(" · ");
 }
 
-/** What a copy did, in a sentence: "Copied to 3 shipments. 1 not changed: CZLCL… (why)". */
-export function copyResultWords(result: { copied: number; refused: { jobNumber: string; reason: string }[] }): string {
-  const copied = result.copied === 0 ? "Nothing was copied." : `Copied to ${result.copied === 1 ? "1 shipment" : `${result.copied} shipments`}.`;
-  if (result.refused.length === 0) return copied;
-  return `${copied} ${result.refused.length} not changed: ${result.refused.map((r) => `${r.jobNumber} (${r.reason})`).join("; ")}`;
+/** The shipments a copy would change: not the ones it leaves alone. */
+export const toCopyOf = <T extends ShipmentFactsWords>(facts: readonly T[]): T[] => facts.filter((f) => !f.skipped && f.changes.length > 0);
+
+/**
+ * What follows once a sailing's vessel or dates were saved and what carries them was read again (Council Outlay 19, K1):
+ * `ask` - its Master Job or a shipment has them otherwise, so "The sailing moved" opens; `unread` - what could not be read,
+ * so nobody knows whether it still has the old ones.
+ */
+export function afterSailingSaved(masterJob: Parameters<typeof afterFactsSaved>[0], shipments: { isError: boolean; data?: readonly ShipmentFactsWords[] }): { ask: boolean; unread: ("its Master Job" | "its shipments")[] } {
+  const job = afterFactsSaved(masterJob);
+  return {
+    ask: job === "ask" || (!shipments.isError && toCopyOf(shipments.data ?? []).length > 0),
+    unread: [...(job === "unread" ? (["its Master Job"] as const) : []), ...(shipments.isError ? (["its shipments"] as const) : [])],
+  };
+}
+
+/** What setting a status on several shipments did (Council Outlay 19, K2): `done` for its message; `refused`, each with why. */
+export const statusWords = (result: { set: number; refused: readonly { jobNumber: string; reason: string }[] }, status: string): { done: string; refused: string[] } => ({
+  done: result.set === 0 ? (result.refused.length > 0 ? "No status was set." : `They have the status "${status}" already.`) : `Status "${status}" set on ${result.set === 1 ? "1 shipment" : `${result.set} shipments`}`,
+  refused: result.refused.map((r) => `${r.jobNumber}: the status was not set - ${r.reason}`),
+});
+
+/** What "The sailing moved" did (Council Outlay 19, K1): `done` for its message, null when nothing was changed; `left`, what it could not do, each a sentence. */
+export function movedWords(result: { copied: number; refused: readonly { jobNumber: string; reason: string }[]; masterJob?: { changed: boolean; reason?: string }; told?: number; notTold?: readonly string[] }, mczNumber: string): { done: string | null; left: string[] } {
+  const many = (n: number) => (n === 1 ? "1 shipment" : `${n} shipments`);
+  const done = [result.masterJob?.changed ? `${mczNumber} and its shipments changed` : "", result.copied > 0 ? `written to ${many(result.copied)}` : "", result.told ? `a line in ${result.told === 1 ? "1 chat" : `${result.told} chats`}` : ""].filter(Boolean);
+  return {
+    done: done.length > 0 ? done.join(" · ") : null,
+    left: [
+      ...(result.masterJob && !result.masterJob.changed ? [`${mczNumber} was not changed: ${result.masterJob.reason ?? "it could not be saved."}`] : []),
+      ...result.refused.map((r) => `${r.jobNumber} was not changed: ${r.reason}`),
+      ...(result.notTold?.length ? [`No line could be written in the chat of ${result.notTold.join(", ")}.`] : []),
+    ],
+  };
 }

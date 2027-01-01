@@ -107,6 +107,7 @@ describe("what a move to another sailing did (Owl Council 2, L4)", () => {
 
   it("says a link and a mark the same way: what was done, and what was not, each sentence to be read (Review R1-m5)", () => {
     expect(linkWords({ notes: ["CZLCL00000301: its ATD was not written."] }, 2, "WEEK 51")).toEqual({ done: "Linked 2 shipments to WEEK 51", notes: ["CZLCL00000301: its ATD was not written."] });
+    expect(linkWords({ filled: 2 }, 3, "WEEK 51").done).toBe("Linked 3 shipments to WEEK 51 · empty vessel and dates filled in on 2");
     expect(linkWords({}, 1, "WEEK 51")).toEqual({ done: "Linked 1 shipment to WEEK 51", notes: [] });
     expect(markWords({ marked: 2, leftMasterJob: 1, notes: ["n"] } as { leftMasterJob: number; notes: string[] }, "short_shipped", "2 shipments")).toEqual({ done: "2 shipments marked Short-shipped · 1 taken off the Master Job", notes: ["n"] });
     expect(markWords({ leftMasterJob: 0 }, "loaded", "CZLCL00000301")).toEqual({ done: "CZLCL00000301 marked Loaded", notes: [] });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Checkbox, Dropdown, Input, Radio, Tooltip } from "antd";
+import { Button, Checkbox, Dropdown, Input, Radio, Select, Tooltip } from "antd";
 import { CheckOutlined, DownOutlined } from "@ant-design/icons";
 import { AppModal } from "@/components/AppModal";
 import { Pill } from "@/components/Pill";
@@ -29,6 +29,8 @@ import {
   type OffSailingGiven,
 } from "../_lib/loadState";
 import { waitingBookingsWords } from "../_lib/attention";
+import { statusWords } from "../_lib/shipmentFacts";
+import { boxStatusOptions } from "../_lib/statuses";
 import { atdDoneWords, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
 
 const HINTS: Record<SailingStage, string> = {
@@ -60,11 +62,11 @@ type Asked = { stage: SailingStage; kind: "leave" | "back" | "reason" };
 //   its loaded shipments in none - never over an ATD already recorded unasked (S1-02), never through
 //   the Master Job onto a house that did not sail (S1-01), and only where the person may change the
 //   house (S1-04). Only the houses the person agreed to are taken off the Master Job, and whether a
-//   house on it but on no sailing sailed in this box is asked (Review R1-M2). A shipment's status is
-//   not changed here: its own page offers it.
+//   house on it but on no sailing sailed in this box is asked (Review R1-M2). The loaded shipments'
+//   status is set with it only when the person picks one (Council Outlay 19, K2, D3).
 // - It does not leave while bookings of its handling agent wait: nobody could accept them any more.
 // - With a screening match aboard, closing for cargo and leaving are a manager's, with the reason (S2-Q2).
-export function SailingStageControl({ sailing, readOnly, isManager }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null }; readOnly: boolean; isManager: boolean }) {
+export function SailingStageControl({ sailing, readOnly, isManager, direction }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null }; readOnly: boolean; isManager: boolean; /** Its service's, import | export: which statuses fit. */ direction: string }) {
   const stage = stageOf(sailing);
   const set = useSailingStage(sailing.id);
   const message = useMessages();
@@ -93,6 +95,8 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   // On a manager's set-back: clear the ATD it wrote.
   const [clearAtd, setClearAtd] = useState(true);
   const [reason, setReason] = useState("");
+  // The status the loaded shipments get as it leaves; none unless picked.
+  const [shipmentStatus, setShipmentStatus] = useState<string | undefined>(undefined);
   // What the dialog shows: the Master Job's ATD, its houses that did not sail, the ATDs recorded.
   const { departure, isFetching: departureReading, failed: departureFailed, refetch: readDeparture } = useSailingDeparture(sailing.id, !!asked && asked.kind !== "reason");
   const leaving = asked?.kind === "leave";
@@ -109,9 +113,10 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
   const send = async (input: SailingStageInput) => {
     const answer = await set.mutateAsync(input);
     const next = stageOf({ stage: input.stage });
-    message.success(`Stage set to ${SAILING_STAGE_LABEL[next]}${isSetBack(sailing, next) ? datesBackWords(sailing, answer, formatDate) : ""}${atdDoneWords(answer.atd)}`);
-    // What was not written stays to be read: it is put right by hand.
-    for (const note of answer.atd?.notes ?? []) message.warning(note);
+    const statuses = answer.statuses && input.shipmentStatus ? statusWords(answer.statuses, boxStatusOptions(direction).find((o) => o.value === input.shipmentStatus)?.label ?? input.shipmentStatus) : null;
+    message.success(`Stage set to ${SAILING_STAGE_LABEL[next]}${isSetBack(sailing, next) ? datesBackWords(sailing, answer, formatDate) : ""}${atdDoneWords(answer.atd)}${statuses ? ` · ${statuses.done}` : ""}`);
+    // What was not written stays to be read, and on the sailing under "To put right by hand".
+    for (const note of [...(answer.atd?.notes ?? []), ...(statuses?.refused ?? [])]) message.warning(note);
   };
   const open = (next: SailingStage, kind: Asked["kind"]) => {
     setError(null);
@@ -122,6 +127,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
     setAnswerGiven(null);
     setClearAtd(true);
     setReason("");
+    setShipmentStatus(undefined);
     setAsked({ stage: next, kind });
   };
   const pick = async (next: SailingStage) => {
@@ -171,7 +177,7 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
         if (!day) return setError("Give the day the sailing left.");
         if (day > today) return setError("The day it left cannot be after today.");
         if (unanswered) return setError(`Say whether ${asks.offSailing.length === 1 ? "it" : "they"} sailed in this box.`);
-        await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined });
+        await send({ stage: asked.stage, ...plan.send, screeningReason: needsReason ? reason.trim() : undefined, shipmentStatus });
       } else if (asked.kind === "back") {
         // Always true or false from a page that knows the sailing has left: the server refuses a set-back that does not say (stale-set-back).
         await send({ stage: asked.stage, clearAtd: clearAtd && back.toClear.length > 0 });
@@ -306,7 +312,11 @@ export function SailingStageControl({ sailing, readOnly, isManager }: { sailing:
                 )}
                 {departureFailed && unreadLine}
                 {reading && (writeAtd || !departure) && <span className="text-[12px] text-slate-500">Reading what the Master Job and the shipments carry…</span>}
-                <span className="text-[12px] text-slate-500">A shipment left behind gets none. The shipments&apos; statuses are not changed: set them on each shipment.</span>
+                <span className="text-[12px] text-slate-500">A shipment left behind gets none.</span>
+                <label className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+                  <span>Set the status of the loaded shipments to</span>
+                  <Select aria-label="Set the status of the loaded shipments to" className="w-[320px] max-w-full" allowClear placeholder="Leave as it is" value={shipmentStatus} onChange={setShipmentStatus} options={boxStatusOptions(direction)} />
+                </label>
               </div>
             </>
           )}

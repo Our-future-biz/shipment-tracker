@@ -39,6 +39,50 @@ export const dayWords = (day: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(day
 /** A list in words: "a", "a and b", "a, b and c". */
 export const listWords = (items: readonly string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
+/** Who a line in a shipment's chat tags: its Person in Charge and its Sales Person, never the one who writes it. */
+function toTag(shipment: { personInCharge: string; salesPerson: string }, users: readonly CompanyUser[], authorId: string): CompanyUser[] {
+  const tagged: CompanyUser[] = [];
+  for (const field of [shipment.personInCharge, shipment.salesPerson]) {
+    const user = userByEmail(personOf(field), [...users]);
+    if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
+  }
+  return tagged;
+}
+const tagLine = (tagged: readonly CompanyUser[]) => tagged.map((u) => `@${u.displayName || u.email}`).join(" ");
+
+/** The fields a moved sailing writes onto a shipment, as its chat names them. */
+const MOVED_FIELDS = [
+  ["vessel", "Vessel"],
+  ["voyage", "Voyage"],
+  ["estimatedDeparture", "ETD"],
+  ["closingDate", "Closing Date"],
+  ["estimatedArrival", "ETA"],
+] as const;
+export type MovedFacts = Partial<Record<(typeof MOVED_FIELDS)[number][0], string | null>>;
+
+/**
+ * The line in a shipment's chat after its sailing moved (Council Outlay 19, K1): what really changed on the shipment, read
+ * before and after the writing. Null when nothing did: then there is nothing to tell.
+ */
+export function sailingMovedNotice(
+  shipment: { jobNumber: string; personInCharge: string; salesPerson: string },
+  sailing: string,
+  before: MovedFacts,
+  after: MovedFacts,
+  users: readonly CompanyUser[],
+  authorId: string,
+): { message: string; tagged: CompanyUser[] } | null {
+  const changed = MOVED_FIELDS.flatMap(([field, label]) => {
+    const [was, now] = [(before[field] ?? "").trim(), (after[field] ?? "").trim()];
+    return was === now ? [] : [`${label} ${was ? dayWords(was) : "none"} → ${now ? dayWords(now) : "none"}`];
+  });
+  if (changed.length === 0) return null;
+  const tagged = toTag(shipment, users, authorId);
+  const lines = [`${shipment.jobNumber || "This shipment"}: its Co-Loading sailing ${sailing} was changed. ${changed.join(", ")}.`, "Check whether the customer is to be told."];
+  if (tagged.length) lines.push(tagLine(tagged));
+  return { message: lines.join("\n"), tagged };
+}
+
 /**
  * The line in a moved shipment's chat, tagging its Person in Charge and its Sales Person (decision
  * D11) - never the one who moved it: they know. It says where the shipment went and why, what was
@@ -52,16 +96,12 @@ export function rolledNotice(
   users: readonly CompanyUser[],
   authorId: string,
 ): { message: string; tagged: CompanyUser[] } {
-  const tagged: CompanyUser[] = [];
-  for (const field of [shipment.personInCharge, shipment.salesPerson]) {
-    const user = userByEmail(personOf(field), [...users]);
-    if (user && user.id !== authorId && !tagged.includes(user)) tagged.push(user);
-  }
+  const tagged = toTag(shipment, users, authorId);
   const lines = [`${shipment.jobNumber || "This shipment"} was moved from Co-Loading sailing ${move.from} to ${move.to}: ${move.reason}`];
   if (done.written.length) lines.push(`Written from ${move.to}: ${listWords(done.written)}.`);
   if (done.cleared.length) lines.push(`Taken off it as the old box's: ${listWords(done.cleared)}.`);
   lines.push(done.stale.length > 0 ? `Check before the customer is told: ${done.stale.join(", and ")}.` : "The customer is still to be told.");
-  if (tagged.length) lines.push(tagged.map((u) => `@${u.displayName || u.email}`).join(" "));
+  if (tagged.length) lines.push(tagLine(tagged));
   return { message: lines.join("\n"), tagged };
 }
 

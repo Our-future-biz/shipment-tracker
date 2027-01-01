@@ -3,6 +3,7 @@
 // lib/coLoadingLoadState) and judges them again under the sailing's lock.
 
 import { CANCELLED_STATUS } from "@/lib/enums";
+import { filledWords } from "@/lib/sailingFacts";
 import { SAILING_STAGE_LABEL, SAILING_STAGES, stageHasLeft, stageOf, type SailingStage } from "./sailings";
 
 export const LOAD_STATES = ["booked", "in_hub", "loaded", "short_shipped"] as const;
@@ -453,8 +454,8 @@ export function moveWords(result: { moved: number; copied: number; leftMasterJob
  * What a link did, for the message after it, and - `notes` - what could not be written with it (an ATD refused by its
  * own rule, another Master Job's), each a sentence that stays to be read as a move's do (Review R1-m5).
  */
-export const linkWords = (answer: { notes?: readonly string[] }, linked: number, toName: string): { done: string; notes: string[] } => ({
-  done: `Linked ${linked === 1 ? "1 shipment" : `${linked} shipments`} to ${toName}`,
+export const linkWords = (answer: { notes?: readonly string[]; filled?: number }, linked: number, toName: string): { done: string; notes: string[] } => ({
+  done: `Linked ${linked === 1 ? "1 shipment" : `${linked} shipments`} to ${toName}${filledWords(answer.filled)}`,
   notes: [...(answer.notes ?? [])],
 });
 

@@ -18,6 +18,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useDebounced } from "@/hooks/useDebounced";
 import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { useShipments, type ShipmentItem } from "@/hooks/useShipments";
+import { LinkedDiffersModal, type LinkedDiffers } from "@/components/coLoading/LinkedDiffersModal";
 import { useCoLoadingSailings, useSailingCandidates, useSailingMasterJob, useSailingRemoved, useSailingShipmentFacts, useSailingShipmentLinks, useSailingUtilization, type CoLoadingSailing } from "@/hooks/useCoLoadingServices";
 import { linkedCount } from "@/app/shipments/_components/MasterJobDialog";
 import { EMPTY_CELL } from "@/components/EmptyCell";
@@ -44,8 +45,9 @@ import { ReasonFields } from "./ReasonFields";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
 import { lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, linkNeedsReason, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
-import { copyResultWords, differsWords } from "../_lib/shipmentFacts";
+import { copyResultWords, differsWords, toCopyOf } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
+import { SetStatusModal } from "./SetStatusModal";
 import { MoveShipmentModal } from "./MoveShipmentModal";
 import { RemoveFromSailingModal } from "./RemoveFromSailingModal";
 
@@ -90,6 +92,10 @@ export function SailingShipmentsTab({
   const [bulk, setBulk] = useState<"move" | "roll" | "remove" | null>(null);
   // The ticked ones as the dialog was opened: one that leaves the sailing behind it is named there, never dropped without a word.
   const [bulkOpened, setBulkOpened] = useState<{ id: string; jobNumber: string }[]>([]);
+  // The ticked ones' status, set together (Council Outlay 19, K2).
+  const [settingStatus, setSettingStatus] = useState(false);
+  // Just linked, and holding another vessel or date than the sailing: asked with old and new (Council Outlay 19, K1).
+  const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
   const openBulk = (kind: "move" | "roll" | "remove") => {
     setBulkOpened(linked.filter((s) => ticked.includes(s.id)).map((s) => ({ id: s.id, jobNumber: s.jobNumber })));
     setBulk(kind);
@@ -234,7 +240,7 @@ export function SailingShipmentsTab({
   // The sailing's facts beside each shipment's own (Council Outlay 14, A3): what a copy would change, and a port that differs.
   const { facts, isLoading: factsLoading, isError: factsFailed, error: factsError, copy } = useSailingShipmentFacts(sailing.id);
   const factsOf = new Map(facts.map((f) => [f.shipmentId, f]));
-  const toCopy = facts.filter((f) => !f.skipped && f.changes.length > 0).length;
+  const toCopy = toCopyOf(facts).length;
   // Not read: then nothing is known to differ, which is not "nothing differs".
   const factsUnread = factsFailed ? `What the shipments hold could not be read - ${apiErrorMessage(factsError)}.` : null;
   const [copying, setCopying] = useState(false);
@@ -307,7 +313,7 @@ export function SailingShipmentsTab({
               Load list <DownOutlined className="text-[10px]" />
             </Button>
           </Dropdown>
-          <Tooltip title={closed ? closedHint : factsUnread ?? (factsLoading ? "Reading what the shipments hold…" : "The sailing's vessel, voyage, departure and cut-off, written to its shipments after a preview")}>
+          <Tooltip title={closed ? closedHint : factsUnread ?? (factsLoading ? "Reading what the shipments hold…" : "The sailing's vessel, voyage, departure, cut-off and the ETA worked out, written to its shipments after a preview")}>
             <Button size="small" icon={<CopyOutlined />} disabled={closed || shipments.length === 0 || factsLoading || factsFailed} onClick={() => setCopying(true)}>
               Copy to shipments{toCopy > 0 ? ` (${toCopy})` : ""}
             </Button>
@@ -338,7 +344,14 @@ export function SailingShipmentsTab({
               </Link>
             </span>
           ))}
-          . Open each to set its status.
+          .{" "}
+          {closed ? (
+            "Open each to set its status."
+          ) : (
+            <button type="button" className={`${LINK} cursor-pointer border-0 bg-transparent p-0 text-[13px] font-semibold`} onClick={() => setTicked(behind.map((s) => s.id))}>
+              Tick {behind.length === 1 ? "it" : "them"} to set the status
+            </button>
+          )}
         </div>
       )}
       {/* Cargo left behind is still on a sailing that has left: its customers are not on "sailed", and it waits to be moved on. */}
@@ -389,6 +402,9 @@ export function SailingShipmentsTab({
               Mark as <DownOutlined className="text-[10px]" />
             </Button>
           </Dropdown>
+          <Button size="small" disabled={closed} onClick={() => setSettingStatus(true)}>
+            Set status
+          </Button>
           <Button size="small" danger disabled={closed} onClick={() => openBulk("remove")}>
             Remove from sailing
           </Button>
@@ -783,8 +799,14 @@ export function SailingShipmentsTab({
         onClose={() => setPicking(false)}
         lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
         hasLeft={stageHasLeft(sailing)}
-        onLink={async (ids, reason, loadState, said) => say(linkWords(await link.mutateAsync({ shipmentIds: ids, reason, loadState, shortReason: said?.reason, shortNote: said?.note }), ids.length, name))}
+        onLink={async (ids, reason, loadState, said) => {
+          const answer = await link.mutateAsync({ shipmentIds: ids, reason, loadState, shortReason: said?.reason, shortNote: said?.note });
+          say(linkWords(answer, ids.length, name));
+          if (answer.differs?.length) setDiffering({ sailingId: sailing.id, sailingName: name, shipmentIds: answer.differs });
+        }}
       />
+      <LinkedDiffersModal linked={differing} onClose={() => setDiffering(null)} />
+      <SetStatusModal open={settingStatus} onClose={() => setSettingStatus(false)} sailingId={sailing.id} direction={serviceDirection} shipmentIds={ticked} onDone={() => setTicked([])} />
     </SectionCard>
   );
 }

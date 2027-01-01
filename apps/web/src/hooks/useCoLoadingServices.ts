@@ -415,7 +415,7 @@ export function useSailingDetails(id: string) {
 }
 
 /** What a stage change sends (the API's own words in client.ts). */
-export type SailingStageInput = { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string };
+export type SailingStageInput = { stage: string; markLoaded?: boolean; unmarked?: number; actualDeparture?: string; writeAtd?: boolean; replaceAtd?: boolean; leaveMasterJobIds?: string[]; sailedInBoxIds?: string[]; clearAtd?: boolean; screeningReason?: string; shipmentStatus?: string };
 
 /**
  * A stage change refused: the sailing's box, its marks and Departed's preview are read again (Review R1-m3), so the
@@ -554,6 +554,41 @@ export function useShipmentSailingOnPage(shipment: { id: string; serviceName?: s
     enabled: false,
   });
   return { sailing: query.data?.on ?? null, isRead: !!query.data };
+}
+
+/** What is to be put right by hand on a sailing (Council Outlay 19, T2): what its steps could not write, each ticked once it is done. Its count stands on the sailing, its lists and the board. */
+export function useSailingTodos(id: string) {
+  const qc = useQueryClient();
+  const key = sailingKey(id, "to-do");
+  const query = useQuery({ queryKey: key, queryFn: async () => (await api.shipments.coLoadingSailingTodos(id)).data, enabled: isUuid(id), staleTime: 0 });
+  const setDone = useMutation({
+    mutationFn: (input: { todoId: string; done: boolean }) => api.shipments.coLoadingSailingTodoDone(id, input.todoId, { done: input.done }),
+    onSuccess: ({ data }) => {
+      qc.setQueryData(key, data);
+      return Promise.all([qc.invalidateQueries({ queryKey: sailingKey(id), exact: true }), qc.invalidateQueries({ queryKey: [...LIST_KEY, "sailings"] }), qc.invalidateQueries({ queryKey: BOARD_KEY, exact: true })]);
+    },
+    onError: () => qc.invalidateQueries({ queryKey: key }),
+  });
+  return { todos: query.data ?? [], isError: query.isLoadingError, error: query.error, refetch: query.refetch, setDone };
+}
+
+/** "The sailing moved" (Council Outlay 19, K1): its vessel and dates on its Master Job, its shipments and in their chats. Whatever the answer, all of them are read again. */
+export function useSailingMoved(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { shipmentIds: string[]; masterJob?: MasterJobChange[]; chat: boolean }) =>
+      api.shipments.coLoadingSailingMoved(id, { ...input, masterJob: input.masterJob?.map(({ field, old, next }) => ({ field, old, next })) }),
+    onSettled: () => afterShipmentSailingWrite(qc),
+  });
+}
+
+/** One status on several shipments of a sailing (Council Outlay 19, K2). Some may be set when others are refused, so the shipments are read again either way. */
+export function useSailingShipmentStatus(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { shipmentIds: string[]; status: string }) => api.shipments.coLoadingSailingShipmentStatus(id, input),
+    onSettled: () => afterShipmentSailingWrite(qc),
+  });
 }
 
 /** The shipments taken off a sailing, the last one first: who took each off, when and why. */
@@ -1030,14 +1065,14 @@ export function useBoardProfits(enabled: boolean) {
 /**
  * A sailing's shipments beside its facts (Council Outlay 14, A3): what "Copy to linked shipments"
  * would change on each, and the ports that differ. Shipments are edited on their own pages, so it is
- * read again on opening and on coming back to the window.
+ * read again on opening and on coming back to the window. `enabled` false: read only when asked to (`refetch`).
  */
-export function useSailingShipmentFacts(sailingId: string) {
+export function useSailingShipmentFacts(sailingId: string, enabled = true) {
   const qc = useQueryClient();
   const query = useQuery({
     queryKey: sailingKey(sailingId, "shipment-facts"),
     queryFn: () => api.shipments.coLoadingSailingShipmentFacts(sailingId),
-    enabled: isUuid(sailingId),
+    enabled: enabled && isUuid(sailingId),
     staleTime: 0,
     refetchOnWindowFocus: true,
   });
@@ -1050,7 +1085,7 @@ export function useSailingShipmentFacts(sailingId: string) {
     },
   });
   // A failed first read is said (isLoadingError): no facts then is not "nothing differs". A failed refresh keeps them as last read.
-  return { facts: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isLoadingError, error: query.error, copy };
+  return { facts: query.data?.data ?? [], isLoading: query.isLoading, isError: query.isLoadingError, error: query.error, refetch: query.refetch, copy };
 }
 export type SailingShipmentFacts = ReturnType<typeof useSailingShipmentFacts>["facts"][number];
 
@@ -1071,13 +1106,16 @@ export function afterSailingNotices(qc: QueryClient, id: string, notices: interf
   ]);
 }
 
-/** A sailing's customer notices (Council Outlay 14, C6): who was told the cargo sailed or was rolled, and the recording of it for several shipments. */
+/** What a sailing's customers are told of: a list each on Customers to tell. */
+export type SailingNoticeKind = "sailed" | "rolled" | "left_behind" | "dates_changed";
+
+/** A sailing's customer notices (Council Outlay 14, C6; Outlay 19, S1, S2): who was told the cargo sailed, was rolled or left behind, or that its dates changed, and the recording of it for several shipments. */
 export function useSailingNotices(id: string) {
   const qc = useQueryClient();
   const key = sailingKey(id, "notices");
   const query = useQuery({ queryKey: key, queryFn: () => api.shipments.coLoadingSailingNotices(id), enabled: !!id });
   const record = useMutation({
-    mutationFn: (input: { kind: "sailed" | "rolled"; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
+    mutationFn: (input: { kind: SailingNoticeKind; shipmentIds: string[]; channel: string; note?: string; seen?: { shipmentId: string; toldAt?: string; movedAt?: string }[] }) => api.shipments.coLoadingSailingNoticesRecord(id, input),
     onSuccess: (notices) => afterSailingNotices(qc, id, notices),
     // Refused as a ticked shipment left the list meanwhile, was moved on or its customer told: read again, so it goes and takes its tick with it, or shows who told them.
     onError: () => qc.invalidateQueries({ queryKey: key }),

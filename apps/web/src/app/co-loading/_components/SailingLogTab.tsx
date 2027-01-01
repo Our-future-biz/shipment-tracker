@@ -13,6 +13,7 @@ import { checklistCount, logEditing } from "../_lib/sailingLog";
 import { AgentRecordCard } from "./AgentRecordCard";
 import { CustomersToldCard } from "./CustomersToldCard";
 import { RefreshFailed } from "./ReadFailed";
+import { SailingTodoCard } from "./SailingTodoCard";
 
 /** The dot before a history line, by what happened. */
 const KIND_DOT: Record<string, string> = {
@@ -77,6 +78,7 @@ export function SailingLogTab({
           </Button>
         </p>
       )}
+      <SailingTodoCard sailingId={sailingId} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 items-start">
         <SectionCard title="Checklist" extra={<CountChip count={checklistCount(log.checklist)} />}>
           <ul className="m-0 flex list-none flex-col gap-2 p-0">

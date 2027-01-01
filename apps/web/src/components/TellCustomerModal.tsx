@@ -114,9 +114,9 @@ export function TellCustomerModal({ shipment, tracking, initialKind, initialPart
   const picId = toConsignee ? shipment.consigneeContactId : shipment.customerPicContactId;
   const contact = useMemo(() => findContact(contacts, picId, pic), [contacts, picId, pic]);
   const contactName = contact ? [contact.firstName, contact.lastName].filter(Boolean).join(" ") || contact.name : (pic ?? "");
-  // The Co-Loading sailing it is on now, as the page's header has read it (no request of its own): a roll notice names it and its departure.
+  // The Co-Loading sailing it is on now, as the page's header has read it (no request of its own): a roll notice, and one of changed dates, names it and its departure.
   const { sailing: sailingNow, isRead: sailingRead } = useShipmentSailingOnPage(shipment);
-  const rolledTo = kind === "rolled" ? sailingNow : null;
+  const rolledTo = kind === "rolled" || kind === "dates_changed" ? sailingNow : null;
   // On none, its own vessel and ETD are the sailing it was rolled to (a master job's new schedule), while it has not left.
   const ownSailing = sailingRead && !sailingNow && !shipment.actualDeparture;
   const datesNow = useMemo(() => noticeDates(shipment, tracking.milestones), [shipment, tracking.milestones]);
