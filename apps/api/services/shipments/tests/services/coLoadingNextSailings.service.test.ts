@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A service's next sailings for a Sea LCL quote (Council Outlay 14, C7), against stand-ins for the
 // database and the services: which service is asked for, how many sailings come, and what each holds.
-const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn(), partiesOf: vi.fn(async () => []) }));
+const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), getKept: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn(), partiesOf: vi.fn(async () => []) }));
 const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn(), minEarnings: vi.fn() }));
 vi.mock("../../repositories/masterJobContainer.repository", () => ({ masterJobContainerRepository: { listByMasterJobIds: vi.fn(async () => []) } }));
 vi.mock("../../services/containerParts", () => ({ containerPartsOf: vi.fn(async () => []) }));
@@ -21,7 +21,7 @@ vi.mock("../../repositories/shipmentComment.repository", () => ({ shipmentCommen
 vi.mock("../../repositories/shipmentAudit.repository", () => ({ shipmentAuditRepository: {} }));
 vi.mock("../../repositories/coLoadingBoxCost.repository", () => ({ coLoadingBoxCostRepository: {}, BoxCostsChangedMeanwhile: class extends Error {} }));
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: { waitingOf: vi.fn(async () => new Map()) } }));
-vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { cancelledOf: async () => [], restsSaidFor: async () => [], getKept: (...of: unknown[]) => (repo as Record<string, (...a: unknown[]) => unknown>).get!(...of), ...repo } }));
+vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSailingRepository: { cancelledOf: async () => [], restsSaidFor: async () => [], ...repo } }));
 vi.mock("../../repositories/coLoadingTodo.repository", () => ({ coLoadingTodoRepository: { openOf: vi.fn(async () => new Map()), add: vi.fn(async () => undefined) } }));
 vi.mock("../../repositories/coLoadingFillerCall.repository", () => ({ coLoadingFillerCallRepository: { latestOf: vi.fn(async () => new Map()) } }));
 vi.mock("../../repositories/coLoadingLog.repository", () => ({ coLoadingLogRepository: {} }));
@@ -155,18 +155,26 @@ describe("nextOfService", () => {
 
 describe("forQuote (Council Outlay 19, S6-S8)", () => {
   it("gives the sailing the quote names wherever it stands, of this service and company only, and the minimum", async () => {
-    repo.get.mockResolvedValue({ ...sailing(1), id: OTHER, stage: "departed" });
+    repo.getKept.mockResolvedValue({ ...sailing(1), id: OTHER, stage: "departed" });
     const answer = await service.forQuote(SERVICE, OTHER, COMPANY, 3);
-    expect(repo.get).toHaveBeenCalledWith(OTHER, COMPANY);
+    expect(repo.getKept).toHaveBeenCalledWith(OTHER, COMPANY);
     expect(answer).toMatchObject({ open: true, minEarningPerWm: 45, named: { id: OTHER, stage: "departed" } });
     expect(answer.sailings).toHaveLength(3);
-    repo.get.mockResolvedValue({ ...sailing(1), serviceId: OTHER });
+    expect(answer).not.toHaveProperty("namedCancelled");
+    repo.getKept.mockResolvedValue({ ...sailing(1), serviceId: OTHER });
     expect((await service.forQuote(SERVICE, OTHER, COMPANY, 3)).named).toBeNull();
+  });
+
+  it("says that the one asked for was cancelled, and gives nothing of it", async () => {
+    repo.getKept.mockResolvedValue({ ...sailing(1), id: OTHER, cancelledAt: new Date("2026-11-20T08:00:00Z") });
+    expect(await service.forQuote(SERVICE, OTHER, COMPANY, 3)).toMatchObject({ named: null, namedCancelled: true });
+    repo.getKept.mockResolvedValue({ ...sailing(1), id: OTHER, serviceId: OTHER, cancelledAt: new Date("2026-11-20T08:00:00Z") });
+    expect(await service.forQuote(SERVICE, OTHER, COMPANY, 3)).not.toHaveProperty("namedCancelled");
   });
 
   it("names none when none is asked for, and nothing of a service that is not open", async () => {
     expect((await service.forQuote(SERVICE, undefined, COMPANY, 3)).named).toBeNull();
-    expect(repo.get).not.toHaveBeenCalled();
+    expect(repo.getKept).not.toHaveBeenCalled();
     services.list.mockResolvedValue([]);
     expect(await service.forQuote(SERVICE, OTHER, COMPANY, 3)).toMatchObject({ open: false, named: null, minEarningPerWm: null });
   });

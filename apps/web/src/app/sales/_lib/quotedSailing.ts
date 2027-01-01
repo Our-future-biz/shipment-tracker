@@ -6,8 +6,8 @@ import { formatDate } from "@/lib/date";
 import type { ExchangeRates } from "@/lib/exchangeRates";
 import { formatNumber } from "@/lib/number";
 import { cutoffState, cutoffText, sailingTitle, stageHasLeft, stageOf } from "@/lib/sailingWords";
-import { computeCargo, computeTotals, convertLine, quoteCurrencyFactor, type LivePricing } from "./salesQuote";
-import type { QuotedSailing, SalesQuoteData } from "./types";
+import { computeCargo, computeTotals, convertLine, isWonRevision, quoteCurrencyFactor, type LivePricing } from "./salesQuote";
+import { AWAITING_QUOTE_STATUSES, type QuotedSailing, type SalesQuoteData } from "./types";
 
 /** A sailing as Co-Loading has it now. */
 interface LiveSailing {
@@ -36,13 +36,19 @@ export function quotedSailingWords(s: QuotedSailing): string {
   return `Quoted for sailing ${s.name}: ${[...dates, "subject to space"].join(", ")}.`;
 }
 
-/** What is no longer as the quote says; null while it is. `moved`: the sailing still takes cargo, so the quote can take its new dates. */
-export function quotedSailingChange(s: QuotedSailing, live: LiveSailing | null, today: string, now?: string): { text: string; moved: boolean } | null {
-  if (!live) return { text: `${s.name} is no longer there. Pick another sailing for this quote.`, moved: false };
+/** What is no longer as the quote says. `moved`: the sailing still takes cargo, so the quote can take its new dates. */
+export interface SailingChange {
+  text: string;
+  moved: boolean;
+}
+
+/** What is no longer as the quote says; null while it is. `cancelled`: the sailing is gone because it was cancelled. */
+export function quotedSailingChange(s: QuotedSailing, live: LiveSailing | null, today: string, cancelled = false, now?: string): SailingChange | null {
+  if (!live) return { text: cancelled ? `${s.name} was cancelled.` : `${s.name} is no longer there.`, moved: false };
   const name = sailingTitle(live);
-  if (stageHasLeft(live)) return { text: `${name} has left. Pick another sailing for this quote.`, moved: false };
-  if (stageOf(live) !== "open") return { text: `${name} is closed for cargo. Pick another sailing for this quote.`, moved: false };
-  if (cutoffState(live.cutoffDate, today, live.cutoffTime, now) === "passed") return { text: `The cut-off of ${name} has passed. Pick another sailing for this quote.`, moved: false };
+  if (stageHasLeft(live)) return { text: `${name} has left.`, moved: false };
+  if (stageOf(live) !== "open") return { text: `${name} is closed for cargo.`, moved: false };
+  if (cutoffState(live.cutoffDate, today, live.cutoffTime, now) === "passed") return { text: `The cut-off of ${name} has passed.`, moved: false };
   const cut = (d: { cutoffDate: string | null; cutoffTime?: string }) => cutoffText(d.cutoffDate, d.cutoffTime, formatDate) || "none";
   const leaves = (d: { departureDate: string | null }) => formatDate(d.departureDate) || "none";
   const changed = [
@@ -52,6 +58,21 @@ export function quotedSailingChange(s: QuotedSailing, live: LiveSailing | null, 
   ].filter(Boolean);
   return changed.length > 0 ? { text: `${s.name} has changed since it was picked: ${changed.join("; ")}.`, moved: true } : null;
 }
+
+/** What a quote that can still be changed says of it. */
+export const draftChangeWords = (c: SailingChange): string => (c.moved ? c.text : `${c.text} Pick another sailing for this quote.`);
+
+/** What a quote the customer has says of it: the quote stays as it went out, so only its revision gives the change. */
+export const sentChangeWords = (c: SailingChange, canRevise: boolean): string =>
+  `${c.text} The customer has the quote as it was.${canRevise ? ` Revise it to ${c.moved ? "bring it up to date" : "name another sailing"}.` : ""}`;
+
+/**
+ * The sailing of a quote the customer has and may still act on, which is watched for them: one Quoted or in Feedback, or Won
+ * with no shipment made from it yet - from then on the shipment is on a sailing of its own, and its customer is told from
+ * there. Null for any other, and for a revision of a Won quote, which can be changed.
+ */
+export const sentQuoteSailing = (quote: { effectiveStatus: string; shipmentId: string | null }, data: SalesQuoteData): QuotedSailing | null =>
+  AWAITING_QUOTE_STATUSES.includes(quote.effectiveStatus) || (quote.effectiveStatus === "won" && !quote.shipmentId && !isWonRevision("won", data)) ? quotedSailing(data) : null;
 
 /**
  * The charges a box itself pays for: a quote's buying line under one of these is no cost of the shipment's own. The

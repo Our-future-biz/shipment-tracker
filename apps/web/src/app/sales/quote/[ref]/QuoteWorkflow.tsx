@@ -166,8 +166,9 @@ import { OVERWEIGHT_PAIR_ID, overweightUnexplained, staleOverweightReason, withO
 import { QuoteHeavyPiecesDialogs } from "./_components/QuoteHeavyPiecesDialogs";
 import { QuoteChatDrawer, quoteThreadOf, useQuoteChatUnread } from "../../_components/QuoteChat";
 import { QuoteSection, QuoteStepTiles, type SectionStatus } from "./_components/QuoteSection";
-import { quotedSailing, quoteEarnsPerWm } from "../../_lib/quotedSailing";
+import { quotedSailing, quoteEarnsPerWm, sentQuoteSailing } from "../../_lib/quotedSailing";
 import { QuoteNextSailings } from "./_components/QuoteNextSailings";
+import { QuotedSailingNotice } from "./_components/QuotedSailingNotice";
 import { QuoteRoadCard } from "./_components/QuoteRoadCard";
 import { QuoteRoadPriceDrawer } from "./_components/QuoteRoadPriceDrawer";
 import { RailTariffsDrawer } from "./_components/RailTariffsDrawer";
@@ -2332,6 +2333,7 @@ export function QuoteWorkflow() {
         }
       />
     );
+  const sentSailing = sentQuoteSailing(quote, draft);
   // What becomes of the changes kept aside when the quote closed meanwhile.
   const pendingOnClosed =
     wayOut === "revise"
@@ -2504,6 +2506,8 @@ export function QuoteWorkflow() {
             />
           </div>
         )}
+
+        {sentSailing && <QuotedSailingNotice sailing={sentSailing} canRevise={!editBlocked && quote.allowedTransitions.includes("revised")} />}
 
         {/* Without this the page would look like that of a quote without variants. */}
         {variants.isError && (

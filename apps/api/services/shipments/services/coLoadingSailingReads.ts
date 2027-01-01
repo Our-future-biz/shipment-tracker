@@ -609,10 +609,11 @@ export class CoLoadingSailingReads {
   async forQuote(serviceId: string, sailingId: string | undefined, companyId: string, count: number): Promise<SailingsForQuote> {
     const next = await this.nextOfService(serviceId, companyId, count);
     if (!next.open) return { ...next, named: null, minEarningPerWm: null };
-    const [service, floors, row] = await Promise.all([coLoadingServiceService.get(serviceId, companyId), coLoadingServiceService.minEarnings(companyId), sailingId && isUuid(sailingId) ? repo.get(sailingId, companyId) : null]);
-    const own = row && row.serviceId === service.id ? row : null;
+    const [service, floors, row] = await Promise.all([coLoadingServiceService.get(serviceId, companyId), coLoadingServiceService.minEarnings(companyId), sailingId && isUuid(sailingId) ? repo.getKept(sailingId, companyId) : null]);
+    const kept = row && row.serviceId === service.id ? row : null;
+    const own = kept?.cancelledAt ? null : kept;
     const named = own ? (next.sailings.find((s) => s.id === own.id) ?? (await this.asOnBoard([own], [service], await coLoadingServiceService.planningVolumePct(companyId), companyId))[0] ?? null) : null;
-    return { ...next, named, minEarningPerWm: floors.get(service.id) ?? null };
+    return { ...next, named, ...(kept?.cancelledAt ? { namedCancelled: true as const } : {}), minEarningPerWm: floors.get(service.id) ?? null };
   }
 
   /** The LCL space sales can sell now (Council Outlay 19, S8): the open services' sailings that take cargo and have room, by cut-off, the soonest first; those with none last. */

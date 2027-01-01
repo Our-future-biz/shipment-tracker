@@ -11,7 +11,7 @@ import { businessDateTime, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { CustomerMessagesModal, type MessagesAsked } from "./CustomerMessagesModal";
-import { bookingsToConfirm, notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell } from "../_lib/sailingLog";
+import { bookingsToConfirm, notLoggedWords, notToldOf, recordedWords, seenOf, toldAgainWords, toTell, whereNow } from "../_lib/sailingLog";
 
 type Row = interfaces.SailingNoticeRow;
 const CHANNELS = [
@@ -104,7 +104,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
               </th>
               <th className={`${TH} w-[180px]`}>Internal Reference</th>
               <th className={TH}>Customer</th>
-              {kind === "rolled" && <th className={TH}>Moved to</th>}
+              {kind === "rolled" && <th className={TH}>Where it is now</th>}
               {kind === "left_behind" && <th className={TH}>Why</th>}
               {kind === "dates_changed" && <th className={TH}>Told, and now</th>}
               <th className={`${TH} w-[300px]`}>Customer told</th>
@@ -126,7 +126,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
                   <td className={TD}>{r.customer || <span className="text-amber-700">No customer on the shipment</span>}</td>
                   {kind === "rolled" && (
                     <td className={TD}>
-                      {r.movedTo || (r.sailingCancelled ? <span className="text-slate-500">Waiting for another sailing</span> : "Another sailing")}
+                      {whereNow(r)}
                       {r.movedAt && <span className="text-slate-500"> · {businessDateTime(r.movedAt)}</span>}
                       {r.reason && <span className="block text-[12px] text-slate-500">{r.reason}</span>}
                     </td>
@@ -170,7 +170,7 @@ function NoticeList({ kind, rows, sailingId, intro, empty }: { kind: SailingNoti
 }
 
 // "Customers to tell" on a sailing (Council Outlay 14, C6; Outlay 19, S1, S2): after a departure, after
-// shipments were moved on or left behind, and after its dates moved by 3 days or more, one list per case says which customers were told and records
+// shipments were moved on, taken off or left behind, and after its dates moved by 3 days or more, one list per case says which customers were told and records
 // the rest together. Each record is the shipment's own customer notice - it stands on the shipment's
 // Tracking tab too. The app sends no e-mail: it keeps your word that the customer was told.
 // `cancelled`: a cancelled sailing has only those who were to sail on it.
@@ -210,8 +210,8 @@ export function CustomersToldCard({ sailingId, cancelled = false }: { sailingId:
       ) : (
         <p className={`${EMPTY_STATE} m-0`}>Once the sailing&apos;s stage is set to Departed, its customers are listed here to be told.</p>
       )}
-      <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Rolled to a later sailing</h3>
-      <NoticeList kind="rolled" rows={notices.rolled} sailingId={sailingId} intro="These shipments were moved on from this sailing: record which customers were told." empty="No shipment was moved on from this sailing." />
+      <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Rolled to another sailing, or taken off</h3>
+      <NoticeList kind="rolled" rows={notices.rolled} sailingId={sailingId} intro="These shipments were moved on from this sailing, or taken off it by hand after their customers were told of it: record which customers were told." empty="No shipment was moved on from this sailing, and none was taken off whose customer was told of it." />
       <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Left behind</h3>
       <NoticeList kind="left_behind" rows={notices.leftBehind ?? []} sailingId={sailingId} intro="These shipments are marked Short-shipped and still on this sailing: record which customers were told. It goes to the customer's Communication log too." empty="No shipment on this sailing is marked Short-shipped." />
       <h3 className="m-0 border-y border-slate-100 bg-slate-50 px-4 py-2 text-[12px] font-semibold uppercase tracking-wide text-slate-600">Dates changed</h3>

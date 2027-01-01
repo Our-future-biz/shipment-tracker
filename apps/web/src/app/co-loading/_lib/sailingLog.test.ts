@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { interfaces } from "@/lib/api/client";
-import { checklistCount, checklistTexts, logEditing, notLoggedWords, notToldOf, recordedWords, sailedToldWords, seenOf, toldAgainWords, toTell } from "./sailingLog";
+import { checklistCount, checklistTexts, logEditing, notLoggedWords, notToldOf, recordedWords, sailedToldWords, seenOf, toldAgainWords, toTell, whereNow } from "./sailingLog";
 
 describe("the customers still to tell (Council Outlay 14, C6)", () => {
   it("are the rows nobody has told yet", () => {
@@ -22,6 +22,14 @@ describe("the customers still to tell (Council Outlay 14, C6)", () => {
     expect(notToldOf({ hasSailed: false, sailed: rows(null), rolled: rows(told) })).toBe(0);
     // Left behind, and told dates that have moved (Council Outlay 19, S1, S2).
     expect(notToldOf({ hasSailed: false, sailed: [], rolled: [], leftBehind: rows(null, told), datesChanged: rows(null, null) })).toBe(3);
+  });
+
+  it("says where a shipment that left is now", () => {
+    expect(whereNow({ movedTo: "WEEK 53" })).toBe("WEEK 53");
+    expect(whereNow({ movedTo: "" })).toBe("Another sailing");
+    expect(whereNow({ movedTo: "", sailingCancelled: true })).toBe("Waiting for another sailing");
+    expect(whereNow({ movedTo: "", takenOff: true })).toBe("Taken off by hand, waiting for another sailing");
+    expect(whereNow({ movedTo: "WEEK 53", takenOff: true })).toBe("Taken off by hand, now on WEEK 53");
   });
 
   it("told already are named with who told them and when before they are recorded again, and what the list showed goes with it (system-31 no. 192)", () => {

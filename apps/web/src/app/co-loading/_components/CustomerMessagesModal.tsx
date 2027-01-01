@@ -22,7 +22,7 @@ import { LanguageSwitch } from "./ScheduleTable";
 const TITLE: Record<SailingNoticeKind, string> = {
   booking_confirmed: "Booking confirmations",
   sailed: "Messages: sailed",
-  rolled: "Messages: rolled to a later sailing",
+  rolled: "Messages: rolled to another sailing, or taken off",
   left_behind: "Messages: left behind",
   dates_changed: "Messages: dates changed",
 };

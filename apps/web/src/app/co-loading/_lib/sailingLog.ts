@@ -9,12 +9,16 @@ import { businessDateTime } from "@/lib/date";
 export const toTell = <T extends Pick<interfaces.SailingNoticeRow, "told">>(rows: readonly T[]): T[] => rows.filter((r) => r.told === null);
 
 /**
- * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it, left
+ * How many customers are still to tell on a sailing, as the board counts them: of the shipments rolled on from it or taken off it, left
  * behind by it or told dates that have moved and, once it has left, of those that sailed. Customers to tell's count of its own lists; the board and the sailing's header
  * take the server's count (`notTold`).
  */
 export const notToldOf = (n: Pick<interfaces.SailingCustomerNotices, "hasSailed" | "sailed" | "rolled" | "leftBehind" | "datesChanged">): number =>
   (n.hasSailed ? toTell(n.sailed).length : 0) + toTell(n.rolled).length + toTell(n.leftBehind ?? []).length + toTell(n.datesChanged ?? []).length;
+
+/** Where a shipment that left the sailing is now, in words. */
+export const whereNow = (r: Pick<interfaces.SailingNoticeRow, "movedTo" | "sailingCancelled" | "takenOff">): string =>
+  r.takenOff ? `Taken off by hand, ${r.movedTo ? `now on ${r.movedTo}` : "waiting for another sailing"}` : r.movedTo || (r.sailingCancelled ? "Waiting for another sailing" : "Another sailing");
 
 /** How many bookings are still to confirm to the customer (Council Outlay 19, S4), as the board's `toConfirm` counts them. */
 export const bookingsToConfirm = (n: Pick<interfaces.SailingCustomerNotices, "booked">): number => (n.booked ?? []).filter((r) => r.due).length;

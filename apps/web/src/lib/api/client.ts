@@ -22479,6 +22479,10 @@ export namespace interfaces {
          * The sailing asked for, wherever it stands now; null when it is no longer there, or none was asked for.
          */
         named: CoLoadingBoardSailing | null
+        /**
+         * The one asked for was cancelled: `named` is null then.
+         */
+        namedCancelled?: true
         minEarningPerWm: number | null
     }
 
@@ -23175,6 +23179,8 @@ export namespace interfaces {
         movedAt?: string
         /** For a rolled one: the sailing was cancelled and it went to the waiting list; `movedTo` is then the sailing it is on since, "" while it waits. */
         sailingCancelled?: true
+        /** Among the rolled: taken off this sailing by hand after its customer was told of it; `movedTo` is the sailing it is on since, "" while it waits. */
+        takenOff?: true
         /**
          * For changed dates: what moved since the customer was told, the day told and the day now; `toldWhat`, what was told, once it was.
          */

@@ -11,6 +11,7 @@ import { coLoadingBoxCostChangeTable as changes } from "../../schemas/coLoadingB
 import { coLoadingSailingTable as sailings } from "../../schemas/coLoadingSailing.schema";
 import { coLoadingSailingShipmentTable as links } from "../../schemas/coLoadingSailingShipment.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
+import { TAKEN_OFF } from "../../lib/coLoadingNotices";
 
 // The SQL a sailing's checklist, hand-over note and history rely on (migration 0105), against the
 // shipments database (Council Outlay 14, C5, C6): a tick matched whatever its case, written with its
@@ -154,6 +155,19 @@ describe("what a sailing's customer notices and history are read from", () => {
     expect(await repo.standingLinks([a.id], randomUUID())).toEqual([]);
     await db.update(links).set({ deletedAt: new Date(), removedReason: "removed" }).where(eq(links.sailingId, z.id));
     expect((await repo.noticeLinks(x.id, companyId))[0]).not.toHaveProperty("onNow");
+  });
+
+  it("gives one taken off by hand the sailing it is on since, and keeps the removal among where it stood", async () => {
+    const companyId = randomUUID();
+    const [x, y] = [await newSailing(companyId), await newSailing(companyId, { vessel: "WEEK 53" })];
+    const a = await newShipment(companyId, "CZLCL1");
+    await coLoadingSailingRepository.link(x.id, [a.id], companyId, JANA, open);
+    await coLoadingSailingRepository.unlink(x.id, a.id, companyId, EVA);
+    expect((await repo.noticeLinks(x.id, companyId))[0]).toMatchObject({ removedReason: TAKEN_OFF });
+    expect((await repo.noticeLinks(x.id, companyId))[0]).not.toHaveProperty("onNow");
+    expect(await repo.standingLinks([a.id], companyId)).toMatchObject([{ sailingId: x.id, removedReason: TAKEN_OFF, movedToSailingId: null }]);
+    await coLoadingSailingRepository.link(y.id, [a.id], companyId, JANA, open);
+    expect((await repo.noticeLinksOf([x.id], companyId))[0]!.onNow).toMatchObject({ name: "WEEK 53", booked: true });
   });
 
   it("gives the history the changes of the sailing itself, never a container's box costs", async () => {

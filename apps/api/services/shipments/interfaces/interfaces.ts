@@ -3917,6 +3917,8 @@ export interface SailingNoticeRow {
   movedAt?: string;
   /** For a rolled one: the sailing was cancelled and it went to the waiting list (Council Outlay 19, K14); `movedTo` is then the sailing it is on since, "" while it waits. */
   sailingCancelled?: true;
+  /** Among the rolled: taken off this sailing by hand after its customer was told of it; `movedTo` is the sailing it is on since, "" while it waits. */
+  takenOff?: true;
   /** For changed dates (Council Outlay 19, S2): what moved since the customer was told, the day told and the day now (YYYY-MM-DD). `movedAt` is then when the departure was changed last. */
   moved?: { what: "Departure" | "ETA"; told: string; now: string }[];
   /** For bookings: still to be confirmed to the customer, while cargo can come in. Not set for one moved here, nor one linked before confirmations were kept. */
@@ -3933,7 +3935,7 @@ export interface SailingCustomerNotices {
   hasSailed: boolean;
   /** The shipments on the sailing, by job number; cancelled ones left out. */
   sailed: SailingNoticeRow[];
-  /** The shipments moved on from this sailing to another, the last moved first. */
+  /** The shipments moved on from this sailing to another, and those taken off it by hand whose customers were told of it; the last one first. */
   rolled: SailingNoticeRow[];
   /** The shipments on the sailing marked Short-shipped, each with why, by job number (Council Outlay 19, S1). */
   leftBehind: SailingNoticeRow[];
@@ -4211,6 +4213,8 @@ export interface SailingsForQuote {
   sailings: CoLoadingBoardSailing[];
   /** The sailing asked for, wherever it stands now; null when it is no longer there, or none was asked for. */
   named: CoLoadingBoardSailing | null;
+  /** The one asked for was cancelled: `named` is null then. */
+  namedCancelled?: true;
   minEarningPerWm: number | null;
 }
 

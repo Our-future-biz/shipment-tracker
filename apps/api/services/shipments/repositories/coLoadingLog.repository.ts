@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/db";
-import { MOVED_ON, movedOn, sailingsNowOf, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
+import { MOVED_ON, movedOn, sailingsNowOf, TAKEN_OFF, type DepartureChange, type SailingNow, type StandingLink } from "../lib/coLoadingNotices";
 import { coLoadingBoxCostChangeTable as changes } from "../schemas/coLoadingBoxCost.schema";
 import { coLoadingSailingTable as sailings, type CoLoadingSailingRecord } from "../schemas/coLoadingSailing.schema";
 import { coLoadingSailingCheckTable as checks, type CoLoadingSailingCheckRecord } from "../schemas/coLoadingSailingCheck.schema";
@@ -165,17 +165,17 @@ export const coLoadingLogRepository = {
       .orderBy(asc(changes.changedAt), asc(changes.id));
   },
 
-  /** These links, each moved shipment's with the sailing it is on now (lib/coLoadingNotices sailingsNowOf): it may have been moved on again. */
+  /** These links, those of a shipment moved on or taken off with the sailing it is on now (lib/coLoadingNotices sailingsNowOf): it may have been moved on again. */
   async withSailingNow<L extends { shipmentId: string; removedReason: string }>(rows: L[], companyId: string): Promise<(L & { onNow?: SailingNow })[]> {
-    const moved = [...new Set(rows.filter((l) => movedOn(l.removedReason)).map((l) => l.shipmentId))];
-    const now = sailingsNowOf(await this.standingLinks(moved, companyId));
+    const left = (l: L) => movedOn(l.removedReason) || l.removedReason === TAKEN_OFF;
+    const now = sailingsNowOf(await this.standingLinks([...new Set(rows.filter(left).map((l) => l.shipmentId))], companyId));
     return rows.map((l) => {
-      const onNow = movedOn(l.removedReason) ? now.get(l.shipmentId) : undefined;
+      const onNow = left(l) ? now.get(l.shipmentId) : undefined;
       return onNow ? { ...l, onNow } : l;
     });
   },
 
-  /** Where these shipments stand: the live link of each to a live sailing, and every one it was moved on from. */
+  /** Where these shipments stand: the live link of each to a live sailing, and every one it was moved on or taken off from. */
   async standingLinks(shipmentIds: string[], companyId: string): Promise<StandingLink[]> {
     if (shipmentIds.length === 0) return [];
     return db
@@ -185,6 +185,7 @@ export const coLoadingLogRepository = {
         linkedAt: links.createdAt,
         removedAt: links.deletedAt,
         movedToSailingId: links.movedToSailingId,
+        removedReason: links.removedReason,
         vessel: sailings.vessel,
         voyage: sailings.voyage,
         toConfirm: links.toConfirm,
@@ -196,7 +197,7 @@ export const coLoadingLogRepository = {
           eq(links.companyId, companyId),
           eq(sailings.companyId, companyId),
           inArray(links.shipmentId, shipmentIds),
-          or(and(isNull(links.deletedAt), isNull(sailings.deletedAt)), and(isNotNull(links.deletedAt), inArray(links.removedReason, [...MOVED_ON]))),
+          or(and(isNull(links.deletedAt), isNull(sailings.deletedAt)), and(isNotNull(links.deletedAt), inArray(links.removedReason, [...MOVED_ON, TAKEN_OFF]))),
         ),
       );
   },

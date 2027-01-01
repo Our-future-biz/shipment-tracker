@@ -3,7 +3,7 @@ import { BOX_COVERED_CODES as SERVER_CODES } from "../../../../../api/services/i
 import { asCompanyDetails } from "./companyDetails";
 import { quoteDocument } from "./printQuote";
 import { pickSections } from "./quoteSections";
-import { BOX_COVERED_CODES, floorWords, freeSpaceWords, pickSailing, quotedSailing, quotedSailingChange, quotedSailingWords, quoteEarnsPerWm } from "./quotedSailing";
+import { BOX_COVERED_CODES, draftChangeWords, floorWords, freeSpaceWords, pickSailing, quotedSailing, quotedSailingChange, quotedSailingWords, quoteEarnsPerWm, sentChangeWords, sentQuoteSailing } from "./quotedSailing";
 import type { SalesQuoteData } from "./types";
 
 const live = { id: "s1", serviceId: "svc", vessel: "WEEK 5", voyage: "", stage: "open", cutoffDate: "2027-01-28", cutoffTime: "14:00", departureDate: "2027-02-02" };
@@ -52,7 +52,27 @@ describe("the sailing a quote is made for (Council Outlay 19, S6)", () => {
       const change = quotedSailingChange(picked, now, TODAY);
       expect(change?.text).toContain(words);
       expect(change?.moved).toBe(false);
+      expect(draftChangeWords(change!)).toMatch(/ Pick another sailing for this quote\.$/);
     }
+    expect(quotedSailingChange(picked, null, TODAY, true)?.text).toBe("WEEK 5 was cancelled.");
+    expect(draftChangeWords(quotedSailingChange(picked, { ...live, departureDate: "2027-02-05" }, TODAY)!)).toBe("WEEK 5 has changed since it was picked: departure 05.02.2027, was 02.02.2027.");
+  });
+
+  it("is watched on a quote the customer has, until it is decided or its shipment is made", () => {
+    const at = (effectiveStatus: string, shipmentId: string | null = null, data: SalesQuoteData = quote) => sentQuoteSailing({ effectiveStatus, shipmentId }, data);
+    for (const status of ["quoted", "feedback", "won"]) expect(at(status)).toEqual(picked);
+    for (const status of ["draft", "ready_to_send", "revised", "lost", "expired", "replaced"]) expect(at(status)).toBeNull();
+    expect(at("won", "shipment-1")).toBeNull();
+    // The revision of a Won quote can be changed: its Routing says it.
+    expect(at("won", null, { ...quote, wonRevisionOf: "Q0" } as SalesQuoteData)).toBeNull();
+    expect(at("quoted", null, { ...quote, coLoadingSailing: undefined })).toBeNull();
+  });
+
+  it("says on a sent quote what to do, to who may do it", () => {
+    const gone = quotedSailingChange(picked, null, TODAY, true)!;
+    expect(sentChangeWords(gone, true)).toBe("WEEK 5 was cancelled. The customer has the quote as it was. Revise it to name another sailing.");
+    expect(sentChangeWords(gone, false)).toBe("WEEK 5 was cancelled. The customer has the quote as it was.");
+    expect(sentChangeWords(quotedSailingChange(picked, { ...live, departureDate: "2027-02-05" }, TODAY)!, true)).toMatch(/was 02\.02\.2027\. The customer has the quote as it was\. Revise it to bring it up to date\.$/);
   });
 });
 

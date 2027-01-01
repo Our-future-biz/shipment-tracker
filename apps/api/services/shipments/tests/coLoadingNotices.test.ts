@@ -89,6 +89,70 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     expect(rolledRows([{ ...first, onNow: undefined }], [ofFirst], CANCELLED)[0]).toMatchObject({ movedTo: "WEEK 53", told: { byName: "Jana" } });
   });
 
+  describe("taken off by hand", () => {
+    const OFF = "2026-11-22T08:00:00Z";
+    const off = (more: Partial<NoticeLink> = {}) => link("1", { removedAt: at(OFF), removedReason: "removed", removedNote: "No papers", ...more });
+    const confirmed = told("1", "2026-11-21T09:00:00Z", { kind: "booking_confirmed" });
+    const lists = (links: NoticeLink[], notices: ToldNotice[]) => customerLists(links, notices, NO_DATES, CANCELLED);
+
+    it("lists the one whose customer was told of this sailing, until they are told", () => {
+      const [row] = lists([off()], [confirmed]).rolled;
+      expect(row).toEqual({ shipmentId: "1", jobNumber: "CZ1", customer: "Customer 1", movedTo: "", reason: "No papers", movedAt: at(OFF).toISOString(), takenOff: true, told: null });
+      expect(notToldCount(lists([off()], [confirmed]), false)).toBe(1);
+      expect(noticeSubject("rolled", "WEEK 52", row!)).toBe("Taken off WEEK 52, waiting for another sailing: No papers");
+      const after = lists([off()], [confirmed, told("1", "2026-11-22T10:00:00Z", { kind: "rolled", toldByName: "Petr" })]);
+      expect(after.rolled[0]!.told?.byName).toBe("Petr");
+      expect(notToldCount(after, false)).toBe(0);
+      for (const kind of ["rolled", "dates_changed", "sailed"]) expect(lists([off()], [{ ...confirmed, kind }]).rolled).toHaveLength(1);
+    });
+
+    it("leaves out who was never told of it, was told it was left behind, is back on it or cancelled", () => {
+      expect(lists([off()], []).rolled).toEqual([]);
+      // A status e-mail is no word of this sailing; nor is a booking on the sailing before.
+      expect(lists([off()], [{ ...confirmed, kind: "status" }, told("1", "2026-11-19T09:00:00Z", { kind: "booking_confirmed" })]).rolled).toEqual([]);
+      expect(lists([off()], [confirmed, told("1", "2026-11-21T10:00:00Z", { kind: "left_behind" })]).rolled).toEqual([]);
+      expect(lists([off(), link("1", { linkedAt: at("2026-11-23T08:00:00Z") })], [confirmed]).rolled).toEqual([]);
+      expect(lists([off({ status: CANCELLED })], [confirmed]).rolled).toEqual([]);
+      expect(lists([off({ removedReason: "shipment_deleted" })], [confirmed]).rolled).toEqual([]);
+    });
+
+    it("is settled by the confirmation on the sailing it is put on next", () => {
+      const onNow = { name: "WEEK 1", since: at("2026-11-23T08:00:00Z"), booked: true as const };
+      const [row] = lists([off({ onNow })], [confirmed]).rolled;
+      expect(row).toMatchObject({ movedTo: "WEEK 1", movedAt: onNow.since.toISOString(), told: null });
+      expect(noticeSubject("rolled", "WEEK 52", row!)).toBe("Taken off WEEK 52, now on WEEK 1: No papers");
+      expect(lists([off({ onNow })], [confirmed, told("1", "2026-11-23T09:00:00Z", { kind: "booking_confirmed" })]).rolled[0]!.told).not.toBeNull();
+    });
+
+    it("goes by the last time it was on the sailing, and lists it once", () => {
+      // Moved away, back, and then taken off by hand: one row, as taken off.
+      const moved = link("1", { removedAt: at("2026-11-21T08:00:00Z"), removedReason: "moved", movedTo: "WEEK 53" });
+      const back = off({ linkedAt: at("2026-11-21T12:00:00Z") });
+      const again = told("1", "2026-11-21T13:00:00Z", { kind: "rolled" });
+      expect(lists([moved, back], [confirmed, again]).rolled).toMatchObject([{ takenOff: true, told: null }]);
+      // Told of the move away only: they do not think it is here, and the move is told.
+      expect(lists([moved, back], [told("1", "2026-11-21T10:00:00Z", { kind: "rolled" })]).rolled).toMatchObject([{ movedTo: "WEEK 53" }]);
+      // Confirmed, taken off, put back unsaid and taken off again: they still think it is here.
+      const first = off({ removedAt: at("2026-11-21T12:00:00Z") });
+      expect(lists([first, off({ linkedAt: at("2026-11-21T14:00:00Z") })], [confirmed]).rolled).toMatchObject([{ takenOff: true, movedAt: at(OFF).toISOString(), told: null }]);
+      // Told it is off in between: nothing new.
+      expect(lists([first, off({ linkedAt: at("2026-11-21T14:00:00Z") })], [confirmed, told("1", "2026-11-21T13:00:00Z", { kind: "rolled" })]).rolled).toEqual([]);
+    });
+
+    it("does not count as a move: neither where it is now, nor since when a move was told, changes by it", () => {
+      const standing = (sailingId: string, linkedAt: string, removedAt: string | null, more: Partial<StandingLink> = {}): StandingLink => ({ shipmentId: "1", sailingId, linkedAt: at(linkedAt), removedAt: removedAt ? at(removedAt) : null, movedToSailingId: null, vessel: `WEEK ${sailingId}`, voyage: "", ...more });
+      const a = standing("A", "2026-11-20T08:00:00Z", "2026-11-21T08:00:00Z", { movedToSailingId: "B", removedReason: "moved" });
+      const b = standing("B", "2026-11-21T08:00:01Z", OFF, { removedReason: "removed" });
+      const c = standing("C", "2026-11-23T08:00:00Z", null, { removedReason: "", toConfirm: true });
+      expect(sailingsNowOf([a, b, c]).get("1")).toEqual({ name: "WEEK C", since: c.linkedAt, booked: true });
+      expect(sameThingSince("rolled", [a, b, c])).toEqual(c.linkedAt);
+      expect(sameThingSince("rolled", [b, c])).toBeNull();
+      // On none: what was told of the move before is not what there is to tell now.
+      expect(sameThingSince("rolled", [a, b])).toEqual(b.removedAt);
+      expect(sameThingSince("rolled", [b])).toEqual(b.removedAt);
+    });
+  });
+
   it("reads where a shipment is now, and since when, from its links", () => {
     const standing = (sailingId: string, linkedAt: string, removedAt: string | null, movedToSailingId: string | null): StandingLink => ({ shipmentId: "1", sailingId, linkedAt: at(linkedAt), removedAt: removedAt ? at(removedAt) : null, movedToSailingId, vessel: `WEEK ${sailingId}`, voyage: "" });
     const [a, b, c] = [standing("A", "2026-11-20T08:00:00Z", "2026-11-21T08:00:00Z", "B"), standing("B", "2026-11-21T08:00:01Z", "2026-11-23T08:00:00Z", "C"), standing("C", "2026-11-23T08:00:01Z", null, null)];
@@ -125,7 +189,7 @@ describe("a sailing's customer notices (Council Outlay 14, C6)", () => {
     expect(recordRefusal([], rows, "sailed")).toContain("Tick the shipments");
     // The ones that left the list are named, by the sailing's own links.
     expect(recordRefusal(["1", "9"], rows, "sailed", [link("1"), link("9")])).toBe("CZ9: no longer on this list (taken off the sailing, cancelled or not marked Loaded now). Nothing was recorded: read the list again.");
-    expect(recordRefusal(["8", "9"], [], "rolled", [link("8"), link("9"), link("9")])).toBe("CZ8, CZ9: no longer on this list (back on this sailing, taken off or cancelled). Nothing was recorded: read the list again.");
+    expect(recordRefusal(["8", "9"], [], "rolled", [link("8"), link("9"), link("9")])).toBe("CZ8, CZ9: no longer on this list (back on this sailing or cancelled). Nothing was recorded: read the list again.");
     expect(recordRefusal(["9"], rows, "sailed")).toContain("A ticked shipment: no longer on this list");
   });
 

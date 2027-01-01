@@ -13,7 +13,7 @@ import { businessToday, formatDate } from "@/lib/date";
 import { HINT, LABEL_TEXT, LINK, REF, TD, TH } from "@/styles/ui";
 import { useSailingsForQuote } from "@/hooks/useSailingsToSell";
 import { lclServicesFor, namedServiceLabel, nextSailingsEmpty, nextSailingsHidden, sailingsAnswer, servicesProblem } from "../../../_lib/nextSailings";
-import { floorWords, pickSailing, quotedSailingChange, quotedSailingWords } from "../../../_lib/quotedSailing";
+import { draftChangeWords, floorWords, pickSailing, quotedSailingChange, quotedSailingWords } from "../../../_lib/quotedSailing";
 import type { QuotedSailing } from "../../../_lib/types";
 
 interface QuoteNextSailingsProps {
@@ -51,8 +51,8 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
   const empty = nextSailingsEmpty(serviceId, answer, servicesFailed);
   const sailings = empty ? [] : (answer?.sailings ?? []);
   const pickProblem = servicesProblem(serviceId, servicesFailed);
-  // Judged only once Co-Loading has answered for this very sailing, and only while the quote can still be changed.
-  const change = sailing && !readOnly && live.namedKnown && live.answer?.open ? quotedSailingChange(sailing, live.answer.named, today) : null;
+  // Judged only once Co-Loading has answered for this very sailing, and only while the quote can still be changed: a sent one says it over its steps (QuotedSailingNotice).
+  const change = sailing && !readOnly && live.namedKnown && live.answer?.open ? quotedSailingChange(sailing, live.answer.named, today, !!live.answer.namedCancelled) : null;
   const floor = floorWords(live.answer?.minEarningPerWm ?? null, earnsPerWm);
 
   return (
@@ -91,7 +91,7 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
           )}
           {change && (
             <span className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 text-amber-700" role="status">
-              {change.text}
+              {draftChangeWords(change)}
               {change.moved && live.answer?.named && (
                 <Button size="small" onClick={() => onPickSailing(pickSailing(live.answer!.named!))}>
                   Use the new dates
