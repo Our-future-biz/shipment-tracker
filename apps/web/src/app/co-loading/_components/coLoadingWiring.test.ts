@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 // What the Co-Loading screens wire up, read from their source: what the pure helpers' tests can't show (review of system-25).
 const source = (file: string) => readFileSync(join(__dirname, file), "utf8");
 const chip = () => readFileSync(join(__dirname, "../../../components/coLoading/ShipmentSailingChip.tsx"), "utf8");
+// The Co-Loading hooks, in the files they are split in.
+const hooksSource = () => ["coLoadingKeys", "useCoLoadingServices", "useCoLoadingSailing", "useCoLoadingAgent"].map((f) => readFileSync(join(__dirname, `../../../hooks/${f}.ts`), "utf8")).join("\n");
 const hook = (name: string) => {
-  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+  const hooks = hooksSource();
   const from = hooks.indexOf(`export function ${name}(`);
   return hooks.slice(from, hooks.indexOf("\n}\n", from));
 };
@@ -112,7 +114,7 @@ describe("the Co-Loading screens' wiring", () => {
     // A read of the log never simply overwrites the box.
     expect(tab).not.toMatch(/useEffect\(\(\) => setText\(stored\)/);
     expect(tab).toMatch(/setEditor\(\(now\) => noteEditorOnRead\(now, stored\)\)/);
-    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const hooks = hooksSource();
     expect(hooks).toMatch(/mutationFn: \(input: \{ note: string; expected: string \}\) => api\.shipments\.coLoadingSailingNote\(id, input\)/);
   });
 
@@ -184,7 +186,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
   });
 
   it("the hooks read again what a refused stage change and \"All invoices are in\" leave stale, whatever the answer (Review R1-m3, Review 2 money M2)", () => {
-    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const hooks = hooksSource();
     const stage = hooks.slice(hooks.indexOf("export function useSailingStage"), hooks.indexOf("export type SailingDepartureAsk"));
     expect(stage).toMatch(/onError: \(\) => afterStageRefused\(qc, id\)/);
     expect(hooks.slice(hooks.indexOf("export function useSailingInvoicesIn"))).toMatch(/onSettled: \(_answer, _error, \{ sailingId \}\) => afterInvoicesIn\(qc, sailingId\)/);
@@ -268,7 +270,7 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
 
 // The medium faults of the same run: each screen's call of the helper its fix lives in.
 describe("the medium faults of the system-31 run", () => {
-  const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+  const hooks = hooksSource();
 
   it("the shipments waiting for a box are asked by the service's kind, before the list is cut to 100", () => {
     expect(source("WaitingShipments.tsx")).toMatch(/useWaitingShipments\(serviceName, serviceMode, serviceDirection\)/);
@@ -451,7 +453,7 @@ describe("the small faults of the system-31 run", () => {
   });
 
   it("the sailing and what was taken off it are read again on coming back, and a removal's reason goes in the body", () => {
-    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const hooks = hooksSource();
     for (const hook of ["useCoLoadingSailing", "useSailingRemoved"]) {
       const from = hooks.indexOf(`export function ${hook}(`);
       expect(hooks.slice(from, hooks.indexOf("\n}\n", from)), hook).toMatch(/staleTime: 0,\s+refetchOnWindowFocus: true/);
@@ -466,7 +468,7 @@ describe("the small faults of the system-31 run", () => {
   });
 
   it("a refused Record as told reads the customers to tell again, and a failed refresh keeps them", () => {
-    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const hooks = hooksSource();
     const notices = hooks.slice(hooks.indexOf("export function useSailingNotices"), hooks.indexOf("export type MasterJobPick"));
     expect(notices).toMatch(/onError: \(\) => qc\.invalidateQueries\(\{ queryKey: key \}\)/);
     expect(notices).toMatch(/isError: query\.isLoadingError/);
@@ -498,7 +500,7 @@ describe("the history, and the costs checked after a move (owner's decisions, 29
 
   it("Costs checked is sent for the date the note names, and the record is read again even when refused", () => {
     expect(source("EarningsTab.tsx")).toMatch(/confirmChecked\(moved\.to \|\| null\)/);
-    const hooks = readFileSync(join(__dirname, "../../../hooks/useCoLoadingServices.ts"), "utf8");
+    const hooks = hooksSource();
     const from = hooks.indexOf("export function useSailingCostsChecked(");
     expect(hooks.slice(from, hooks.indexOf("\n}\n", from))).toMatch(/onSettled: \(\) => qc\.invalidateQueries/);
   });

@@ -35,7 +35,8 @@ import { masterJobTable } from "../../schemas/masterJob.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { shipmentAuditTable } from "../../schemas/shipmentAudit.schema";
 import type { ContainerLine } from "../../interfaces/interfaces";
-import { coLoadingDepartureService, coLoadingRollService } from "../../services/coLoadingRoll.service";
+import { coLoadingDepartureService } from "../../services/coLoadingDeparture.service";
+import { coLoadingRollService } from "../../services/coLoadingRoll.service";
 import { masterJobService } from "../../services/masterJob.service";
 import { shipmentService } from "../../services/shipment.service";
 

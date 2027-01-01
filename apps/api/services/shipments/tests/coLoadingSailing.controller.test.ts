@@ -15,7 +15,8 @@ vi.mock("../services/coLoadingCopy.service", () => ({ coLoadingCopyService: { fa
 vi.mock("../services/coLoadingMoved.service", () => ({ coLoadingMovedService: { carry: vi.fn() } }));
 vi.mock("../services/coLoadingStatus.service", () => ({ coLoadingStatusService: { set: vi.fn() } }));
 vi.mock("../services/coLoadingTodo.service", () => ({ coLoadingTodoService: { list: vi.fn(), setDone: vi.fn() } }));
-vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: departure }));
+vi.mock("../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll }));
+vi.mock("../services/coLoadingDeparture.service", () => ({ coLoadingDepartureService: departure }));
 // The checklist, note and history read the database: a stand-in, as for the copy.
 vi.mock("../services/coLoadingMasterJob.service", () => ({ coLoadingMasterJobService: { get: vi.fn(), create: vi.fn(), link: vi.fn(), unlink: vi.fn(), putOn: vi.fn() } }));
 vi.mock("../services/coLoadingNotices.service", () => ({ coLoadingNoticesService: { list: vi.fn(), record: vi.fn() } }));

@@ -40,7 +40,8 @@ import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
 import { actualDepartureRefusal, atdToCheckWords, departurePlan, departureTakenBack, notSailedWords, rolledNotice, rollWrite, type DepartureHouse, type DepartureLink, type RolledShipment } from "../../lib/coLoadingRoll";
 import { CONTAINERS_CHANGED } from "../../lib/cargoLinesGuard";
-import { coLoadingDepartureService as departure, coLoadingRollService as service } from "../../services/coLoadingRoll.service";
+import { coLoadingDepartureService as departure } from "../../services/coLoadingDeparture.service";
+import { coLoadingRollService as service } from "../../services/coLoadingRoll.service";
 
 // A roll (Owl Council 2, L4, T3, S1, S2): the move is the sailing service's; what is asked with it
 // - off the old Master Job, the new sailing's dates - is best effort and said, and the shipment's

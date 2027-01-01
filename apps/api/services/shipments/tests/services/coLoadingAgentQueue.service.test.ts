@@ -32,7 +32,8 @@ vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoading
 vi.mock("../../repositories/coLoadingService.repository", () => ({ coLoadingServiceRepository: lanes }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: lanes }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: { create: box.create, boxTouched: box.boxTouched }, fillOf: box.fillOf, toItem: (r: object) => r, masterJobArrivalsOf: async () => new Map() }));
-vi.mock("../../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll, coLoadingDepartureService: departure }));
+vi.mock("../../services/coLoadingRoll.service", () => ({ coLoadingRollService: roll }));
+vi.mock("../../services/coLoadingDeparture.service", () => ({ coLoadingDepartureService: departure }));
 vi.mock("../../../../lib/email", () => mail);
 vi.mock("../../services/coLoadingAgentMail.service", () => ({ coLoadingAgentMailService: mails }));
 vi.mock("../../services/coLoadingWaiting", () => booked);

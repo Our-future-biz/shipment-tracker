@@ -31,7 +31,8 @@ import { coLoadingAgentMailService as mails } from "./coLoadingAgentMail.service
 import { coLoadingAgentRecordService as record } from "./coLoadingAgentRecord.service";
 import { saidOf } from "./coLoadingLoadSaid";
 import { inChargeOf, requireScreened, moneyOfRequest, screeningOfRequest } from "./coLoadingRequestAccept";
-import { coLoadingDepartureService, coLoadingRollService } from "./coLoadingRoll.service";
+import { coLoadingDepartureService } from "./coLoadingDeparture.service";
+import { coLoadingRollService } from "./coLoadingRoll.service";
 import { coLoadingSailingService, fillOf } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { waitingInBoxes } from "./coLoadingWaiting";

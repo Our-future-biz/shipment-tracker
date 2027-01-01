@@ -22,7 +22,7 @@ vi.mock("../../repositories/coLoadingSailing.repository", () => ({ coLoadingSail
 vi.mock("../../repositories/coLoadingAgentBooking.repository", () => ({ coLoadingAgentBookingRepository: bookings }));
 vi.mock("../../services/coLoadingService.service", () => ({ coLoadingServiceService: lanes }));
 vi.mock("../../services/coLoadingSailing.service", () => ({ coLoadingSailingService: box }));
-vi.mock("../../services/coLoadingRoll.service", () => roll);
+vi.mock("../../services/coLoadingRollShared", () => roll);
 vi.mock("../../services/coLoadingWaiting", () => ({ inBox: (b: { id: string }) => ({ id: b.id }) }));
 vi.mock("../../services/shipment.service", () => ({ shipmentService: shipments }));
 vi.mock("../../services/shipmentPush.service", () => push);
