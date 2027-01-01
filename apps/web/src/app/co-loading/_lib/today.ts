@@ -65,7 +65,7 @@ export function todayCounts(board: Board, today: string): TodayCount[] {
   const both = [...board.sailings, ...board.onTheWater];
   const known = <T,>(list: readonly T[], of: (x: T) => number | undefined): number | null => (list.length > 0 && list.every((x) => of(x) === undefined) ? null : sum(list.map((x) => of(x) ?? 0)));
   return [
-    { key: "cutoff", label: "Cut-off within 3 days", n: board.sailings.filter((s) => cutoffState(s.cutoffDate, today) === "near").length, tone: "amber", hint: "Sailings whose cut-off is today or in the next 3 days" },
+    { key: "cutoff", label: "Cut-off within 3 days", n: board.sailings.filter((s) => cutoffState(s.cutoffDate, today, s.cutoffTime) === "near").length, tone: "amber", hint: "Sailings whose cut-off is today or in the next 3 days" },
     {
       key: "late",
       label: "Date passed, still open",
@@ -116,7 +116,7 @@ export function boardRows(board: Board, show: BoardShow | null, today: string, c
     case "week":
       return { services: [], sailings: sailings.filter((s) => s.cutoffDate !== null && s.cutoffDate >= week.from && s.cutoffDate <= week.to), onTheWater: [] };
     case "cutoff":
-      return { services: [], sailings: sailings.filter((s) => cutoffState(s.cutoffDate, today) === "near"), onTheWater: [] };
+      return { services: [], sailings: sailings.filter((s) => cutoffState(s.cutoffDate, today, s.cutoffTime) === "near"), onTheWater: [] };
     case "late":
       return { services: services.filter((s) => !!s.older), sailings: sailings.filter((s) => stageBehind(s, today)), onTheWater: [] };
     case "over":

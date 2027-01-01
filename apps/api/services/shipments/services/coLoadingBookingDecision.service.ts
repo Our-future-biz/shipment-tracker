@@ -6,7 +6,7 @@ import { db, type Tx } from "../db/db";
 import type { AgentBookingsWaiting, AgentBookingToDecide, RequestScreening } from "../interfaces/interfaces";
 import { adrOf, boxFigures, countedFigures } from "../lib/boxUtilization";
 import { chargeItem, acceptRefusal, acceptRoleRefusal, bookingAdr, declaredGoods, notCountedWhy, packingGroupOf, refusalReasonProblem, shipmentOfBooking } from "../lib/coLoadingBooking";
-import { linkRefusal } from "../lib/coLoadingSailing";
+import { closedByCutoff, linkAsksReason, linkRefusal } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { userNameOf } from "../lib/userName";
 import { coLoadingAgentBookingRepository as bookings } from "../repositories/coLoadingAgentBooking.repository";
@@ -17,6 +17,7 @@ import { sentences } from "../lib/coLoadingAgentRecord";
 import { coLoadingAgentRecordService } from "./coLoadingAgentRecord.service";
 import { inChargeOf, requireScreened, moneyOfRequest, screeningOfRequest } from "./coLoadingRequestAccept";
 import { backInBox } from "./coLoadingRollShared";
+import { rightNow } from "../lib/coLoadingClock";
 import { coLoadingTodoService } from "./coLoadingTodo.service";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
@@ -118,12 +119,12 @@ class CoLoadingBookingDecisionService {
     const held = async (tx: Parameters<typeof bookings.hold>[0]) => {
       const now = await bookings.hold(tx, booking, expected);
       if (typeof now === "string") throw this.outcome(now);
-      const refused = acceptRefusal(now.sailing.stage, note);
+      const refused = acceptRefusal(now.sailing.stage, note, closedByCutoff(now.sailing, rightNow()));
       if (refused) throw APIError.failedPrecondition(refused);
       return now;
     };
     const taken = async (tx: Parameters<typeof bookings.hold>[0], now: Awaited<ReturnType<typeof held>>, shipment: { id: string; jobNumber: string }) => {
-      if (!(await bookings.accept(tx, now, shipment, note, by))) throw APIError.alreadyExists(LINKED_MEANWHILE);
+      if (!(await bookings.accept(tx, now, shipment, linkAsksReason(now.sailing, rightNow()) ? note : "", by))) throw APIError.alreadyExists(LINKED_MEANWHILE);
       await this.answered(tx, booking, sailing, shipment, "", actor, by, screened);
     };
 

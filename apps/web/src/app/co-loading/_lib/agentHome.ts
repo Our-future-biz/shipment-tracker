@@ -6,6 +6,7 @@ import { agentRunsBoxes, countsOf, QUEUE_STATUS_LABEL } from "./agentQueue";
 import { takesCargo } from "./agentPortal";
 import { LOAD_STATE_LABEL } from "./loadState";
 import { arrivalFacts } from "./manifest";
+import { cutoffState } from "./sailings";
 
 // The agent portal's home (Council Outlay 18, H1-H8): one service at a time, what there is to do on it, and its lists. Pure.
 
@@ -50,7 +51,7 @@ export interface HomeCount {
 
 export const CLOSING_DAYS = 7;
 /** Still takes cargo, and its cut-off is today or within a week. */
-export const closesSoon = (s: Pick<Sailing, "stage" | "departureDate" | "cutoffDate">, today: string): boolean => takesCargo(s, today) && s.cutoffDate !== null && s.cutoffDate >= today && s.cutoffDate <= addDays(today, CLOSING_DAYS);
+export const closesSoon = (s: Pick<Sailing, "stage" | "departureDate" | "cutoffDate"> & { cutoffTime?: string }, today: string): boolean => takesCargo(s, today) && s.cutoffDate !== null && cutoffState(s.cutoffDate, today, s.cutoffTime) !== "passed" && s.cutoffDate <= addDays(today, CLOSING_DAYS);
 
 const ofService = <T extends { serviceId: string }>(list: readonly T[] | undefined, serviceId: string): T[] => (list ?? []).filter((x) => x.serviceId === serviceId);
 

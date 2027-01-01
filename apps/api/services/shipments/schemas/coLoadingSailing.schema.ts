@@ -25,6 +25,12 @@ export const coLoadingSailingTable = pgTable(
     containerCount: integer("container_count").notNull().default(1),
     // The day cargo must be in by; null while none is set. A warning when linking after it, never a refusal (D16).
     cutoffDate: date("cutoff_date", { mode: "string" }),
+    // The hour of that day, "HH:MM" in Prague; "" while none is given: the whole day counts (Council Outlay 19, W1). The hub's
+    // own cut-off, never the carrier's: that is the Master Job's Closing Date, and neither is written onto the other.
+    cutoffTime: text("cutoff_time").notNull().default(""),
+    // The day the customer's documents must be in by, with its hour; null and "" while none is set. Shown only: nothing is refused after it.
+    docsCutoffDate: date("docs_cutoff_date", { mode: "string" }),
+    docsCutoffTime: text("docs_cutoff_time").notNull().default(""),
     // The day the sailing leaves; null while not known. Its ČNB rates value the box costs on Earnings (Council Outlay 13, D10).
     departureDate: date("departure_date", { mode: "string" }),
     // Where the sailing stands, set by hand (Council Outlay 14, C3): open, closed (for cargo), departed,

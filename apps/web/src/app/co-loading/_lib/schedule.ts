@@ -1,4 +1,4 @@
-import { carrierEta, sailingTitle, stageOf, type MasterJobArrival } from "./sailings";
+import { carrierEta, cutoffState, cutoffText, sailingTitle, stageOf, type MasterJobArrival } from "./sailings";
 
 // The schedule to send (Owl Council 2, S11: the cheapest selling tool here; the owner's answer: dates
 // only). A service's next six sailings a customer can still book: cut-off, departure, ETA at the
@@ -14,6 +14,9 @@ export interface ScheduleSailing {
   hub: string;
   stage?: string | null;
   cutoffDate: string | null;
+  cutoffTime?: string;
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string;
   departureDate: string | null;
   etaPort?: string | null;
   availableAtHub?: string | null;
@@ -25,7 +28,10 @@ export interface ScheduleRow {
   sailing: string;
   /** Its own route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)". */
   route: string;
+  /** When the cargo must be in by, with the hour where there is one. */
   cutoff: string;
+  /** When the documents must be in by. */
+  documents: string;
   departure: string;
   eta: string;
   atHub: string;
@@ -40,6 +46,8 @@ export interface Schedule {
   route: string;
   /** The sailings take different routes: each row says its own, and nothing is said on top. */
   rowRoutes: boolean;
+  /** A sailing listed has a documents cut-off: their column is shown. */
+  withDocuments: boolean;
   /** The day it was made, as the app writes dates. */
   madeOn: string;
   /** The footnote: where the cargo must be by the cut-off, by the service's direction (scheduleNote). */
@@ -54,7 +62,7 @@ export interface Schedule {
  */
 export function bookableSailings<S extends ScheduleSailing>(sailings: readonly S[], today: string, count = SCHEDULE_SAILINGS): S[] {
   return sailings
-    .filter((s) => stageOf(s) === "open" && !!s.departureDate && s.departureDate >= today && (!s.cutoffDate || s.cutoffDate >= today))
+    .filter((s) => stageOf(s) === "open" && !!s.departureDate && s.departureDate >= today && cutoffState(s.cutoffDate, today, s.cutoffTime) !== "passed")
     .sort((a, b) => a.departureDate!.localeCompare(b.departureDate!) || (a.cutoffDate ?? "").localeCompare(b.cutoffDate ?? ""))
     .slice(0, count);
 }
@@ -82,6 +90,7 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
     title: `${serviceName} — sailing schedule`,
     route: rowRoutes ? "" : (routes[0] ?? ""),
     rowRoutes,
+    withDocuments: next.some((s) => !!s.docsCutoffDate),
     madeOn: fmt(today),
     note: scheduleNote(direction),
     rows: next.map((s, i) => {
@@ -89,7 +98,8 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
       return {
         sailing: sailingTitle(s),
         route: routes[i] ?? "",
-        cutoff: s.cutoffDate ? fmt(s.cutoffDate) : "—",
+        cutoff: cutoffText(s.cutoffDate, s.cutoffTime, fmt) || "—",
+        documents: cutoffText(s.docsCutoffDate, s.docsCutoffTime, fmt) || "—",
         departure: fmt(s.departureDate!),
         eta: eta ? fmt(eta) : "—",
         atHub: atHub ? fmt(atHub) : "—",
@@ -98,9 +108,9 @@ export function scheduleOf(serviceName: string, sailings: readonly ScheduleSaili
   };
 }
 
-export const SCHEDULE_NOTE = "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our warehouse.";
+export const SCHEDULE_NOTE = "Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our warehouse.";
 /** An import box is filled by our agent at origin (Council Outlay 19, S5): the cargo goes to its warehouse, not ours. */
-export const SCHEDULE_NOTE_IMPORT = "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our agent's warehouse at origin.";
+export const SCHEDULE_NOTE_IMPORT = "Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our agent's warehouse at origin.";
 /** The footnote of a service's schedule, by its direction. */
 export const scheduleNote = (direction: string | null | undefined): string => ((direction ?? "").trim().toLowerCase() === "import" ? SCHEDULE_NOTE_IMPORT : SCHEDULE_NOTE);
 
@@ -129,7 +139,7 @@ export function missingDaysWords(service: { transitDays: number | null; hubDays:
 export function scheduleText(s: Schedule): string {
   const lines = [s.title, ...(s.route ? [s.route] : []), `As of ${s.madeOn}`, ""];
   if (!s.rows.length) lines.push("No sailing open for booking at the moment.");
-  for (const r of s.rows) lines.push(`${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: cut-off ${r.cutoff}, departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
+  for (const r of s.rows) lines.push(`${r.sailing}${s.rowRoutes && r.route ? ` (${r.route})` : ""}: cargo in by ${r.cutoff},${s.withDocuments ? ` documents by ${r.documents},` : ""} departure ${r.departure}, ETA ${r.eta}, available at the hub ${r.atHub}`);
   lines.push("", s.note);
   return lines.join("\n");
 }

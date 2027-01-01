@@ -31,7 +31,7 @@ import {
 import { waitingBookingsWords } from "../_lib/attention";
 import { statusWords } from "../_lib/shipmentFacts";
 import { boxStatusOptions } from "../_lib/statuses";
-import { atdDoneWords, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
+import { atdDoneWords, closedByCutoff, datesBackWords, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, SAILING_STAGES, stageOf, type SailingStage } from "../_lib/sailings";
 
 const HINTS: Record<SailingStage, string> = {
   open: "Cargo is still taken",
@@ -41,10 +41,13 @@ const HINTS: Record<SailingStage, string> = {
   devanned: "The box is unpacked",
 };
 
-/** A sailing's stage as a pill, for lists: nothing for an open one, which is the usual. */
-export function SailingStagePill({ sailing }: { sailing: { stage?: string | null } }) {
+/** "Closed by cut-off" (Council Outlay 19, K12): still Open, past its cut-off; a late link asks why. Nothing otherwise - its stage stays a person's to set. */
+const CutoffPill = ({ sailing }: { sailing: { stage?: string | null; cutoffDate?: string | null; cutoffTime?: string } }) => (closedByCutoff(sailing) ? <Pill tone="amber">Closed by cut-off</Pill> : null);
+
+/** A sailing's stage as a pill, for lists: nothing for an open one still taking cargo, which is the usual. */
+export function SailingStagePill({ sailing }: { sailing: { stage?: string | null; cutoffDate?: string | null; cutoffTime?: string } }) {
   const stage = stageOf(sailing);
-  return stage === "open" ? null : <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>;
+  return stage === "open" ? <CutoffPill sailing={sailing} /> : <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>;
 }
 
 /** What the open dialog is for: the sailing leaves, a manager sets one that left back, or a manager closes it past what holds it (a screening match, parties nobody screened). */
@@ -66,7 +69,7 @@ type Asked = { stage: SailingStage; kind: "leave" | "back" | "reason" };
 //   status is set with it only when the person picks one (Council Outlay 19, K2, D3).
 // - It does not leave while bookings of its handling agent wait: nobody could accept them any more.
 // - With a screening match aboard, closing for cargo and leaving are a manager's, with the reason (S2-Q2).
-export function SailingStageControl({ sailing, readOnly, isManager, direction }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null }; readOnly: boolean; isManager: boolean; /** Its service's, import | export: which statuses fit. */ direction: string }) {
+export function SailingStageControl({ sailing, readOnly, isManager, direction }: { sailing: { id: string; stage?: string | null; departureDate?: string | null; cutoffDate?: string | null; cutoffTime?: string }; readOnly: boolean; isManager: boolean; /** Its service's, import | export: which statuses fit. */ direction: string }) {
   const stage = stageOf(sailing);
   const set = useSailingStage(sailing.id);
   const message = useMessages();
@@ -107,7 +110,12 @@ export function SailingStageControl({ sailing, readOnly, isManager, direction }:
   const { day, asks, offSailing: offSailingAnswer, unanswered } = plan;
   // What the step would really change for this day and these ticks and answers, as the server weighs it (Review R1-m10).
   const weighed = useSailingDeparture(sailing.id, leaving && !!departure && plan.preview !== null, plan.preview ?? {});
-  const pill = <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>;
+  const pill = (
+    <>
+      <Pill tone={SAILING_STAGE_TONE[stage]}>{SAILING_STAGE_LABEL[stage]}</Pill>
+      <CutoffPill sailing={sailing} />
+    </>
+  );
   if (readOnly) return pill;
 
   const send = async (input: SailingStageInput) => {

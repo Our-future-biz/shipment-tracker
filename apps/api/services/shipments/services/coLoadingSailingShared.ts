@@ -38,6 +38,9 @@ export const toItem = (r: CoLoadingSailingRecord, transit?: Transit): CoLoadingS
   containerType: r.containerType,
   containerCount: r.containerCount,
   cutoffDate: r.cutoffDate,
+  cutoffTime: r.cutoffTime,
+  docsCutoffDate: r.docsCutoffDate,
+  docsCutoffTime: r.docsCutoffTime,
   departureDate: r.departureDate,
   stage: isSailingStage(r.stage) ? r.stage : "open",
   createdByName: r.createdByName,
@@ -89,6 +92,8 @@ const RATE_DAYS_AT_ONCE = 4;
 
 /** Today in Prague, YYYY-MM-DD: the day a departure date is judged against. */
 export const today = () => businessDay(new Date());
+
+;
 
 /** Who wrote a service's default box costs on a new sailing, or on a container added to one (Council Outlay 14, B4): nobody - the service gave them. */
 export const SERVICE_DEFAULT = { id: null, name: "Service default" };

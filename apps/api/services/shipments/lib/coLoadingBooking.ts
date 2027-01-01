@@ -266,9 +266,9 @@ export function refusalReasonProblem(reason: string): string | null {
 }
 
 /** Why cargo cannot be accepted on a sailing at this stage with this reason, or null: as a shipment is linked, but never once it has left. */
-export function acceptRefusal(stage: string, reason: string | undefined): string | null {
+export function acceptRefusal(stage: string, reason: string | undefined, byCutoff = false): string | null {
   if (stageHasLeft(stage)) return "This sailing has left: the booking can only be refused.";
-  return linkReasonRefusal(stage, reason);
+  return linkReasonRefusal(stage, reason, byCutoff);
 }
 
 /** Figures as a shipment's Cargo Details keeps its totals. */

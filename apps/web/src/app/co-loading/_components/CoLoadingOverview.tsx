@@ -17,7 +17,7 @@ import { useMessages } from "@/lib/toast";
 import { BTN, BTN_PRIMARY, CARD, HINT, PAGE_SUBTITLE, PAGE_TITLE } from "@/styles/ui";
 import { canManageServices, closedLine, sameLaneWords, searchServices, tileLine, tilesInOrder } from "../_lib/services";
 import { byCutoff, lateSailingsFlag, sailingAttention, sailingsAhead, serviceAttention } from "../_lib/attention";
-import { cutoffWords, sailingTitle } from "../_lib/sailings";
+import { cutoffText, cutoffWords, sailingTitle } from "../_lib/sailings";
 import { boardDirectionOf, boardShowOf, coordinatedBy, scopedBoard, todayCounts, type BoardDirection, type BoardShow } from "../_lib/today";
 import { AgentPortalAs } from "../agent/_components/AgentPortalAs";
 import { AttentionChips } from "./AttentionChips";
@@ -221,7 +221,7 @@ export function CoLoadingOverview() {
                           {next && (
                             <span className="text-[12px] text-slate-700">
                               Next: <span className="font-semibold">{sailingTitle(next)}</span>
-                              {next.cutoffDate ? ` · cut-off ${formatDate(next.cutoffDate)}${near ? ` (${near})` : ""}` : " · no cut-off"}
+                              {next.cutoffDate ? ` · cut-off ${cutoffText(next.cutoffDate, next.cutoffTime, formatDate)}${near ? ` (${near})` : ""}` : " · no cut-off"}
                               {next.fill && next.fill.fullPct !== null ? ` · box ${next.fill.fullPct}%` : ""}
                               {mine.length > 1 ? ` · ${mine.length} sailings to come` : ""}
                             </span>

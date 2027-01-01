@@ -291,14 +291,14 @@ class CoLoadingAgentBookingRepository {
 
   /**
    * Accepts a held booking (`hold`) as this shipment: into the box, and the booking accepted, in the caller's
-   * transaction. False when the shipment was linked to a sailing meanwhile: the caller undoes the transaction.
+   * transaction. `reason`: why it still goes on a sailing closed for cargo or past its cut-off, "" for one that takes it freely. False when the shipment was linked to a sailing meanwhile: the caller undoes the transaction.
    */
   async accept(tx: Tx, held: { sailing: CoLoadingSailingRecord; now: CoLoadingAgentBookingRecord }, shipment: { id: string; jobNumber: string }, reason: string, by: By): Promise<boolean> {
     const { sailing, now } = held;
     const { companyId } = now;
     const [link] = await tx
       .insert(links)
-      .values({ companyId, sailingId: sailing.id, shipmentId: shipment.id, createdById: by.id, createdByName: by.name, linkedNote: sailing.stage === "open" ? "" : reason })
+      .values({ companyId, sailingId: sailing.id, shipmentId: shipment.id, createdById: by.id, createdByName: by.name, linkedNote: reason })
       .onConflictDoNothing()
       .returning({ id: links.id });
     if (!link) return false;

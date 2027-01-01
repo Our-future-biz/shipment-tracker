@@ -22,3 +22,7 @@ export const stillDue = (picked: readonly string[], jobs: readonly { shipmentId:
   const listed = new Set(jobs.map((j) => j.shipmentId));
   return picked.filter((id) => listed.has(id));
 };
+
+/** By when an export sailing's cargo must be in: "cut-off 12.01.2027 14:00", "cut-off passed 09.01.2027". */
+export const dueInCutoffWords = (s: { cutoffDate: string | null; cutoffTime: string; late: boolean }, dayWords: (day: string) => string): string =>
+  s.cutoffDate ? `cut-off ${s.late ? "passed " : ""}${[dayWords(s.cutoffDate), s.cutoffTime].filter(Boolean).join(" ")}` : "";

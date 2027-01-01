@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DUE_IN_HEIGHT, dueInJobHref, dueInView, stillDue } from "./dueIn";
+import { DUE_IN_HEIGHT, dueInCutoffWords, dueInJobHref, dueInView, stillDue } from "./dueIn";
 
 describe("the Due in list's state", () => {
   it("says nothing is due only when nothing more is due", () => {
@@ -36,4 +36,10 @@ describe("the ticks of Due in", () => {
     expect(stillDue([], jobs)).toEqual([]);
     expect(stillDue(["a"], [])).toEqual([]);
   });
+});
+
+it("says by when an export sailing's cargo must be in, and that it is late", () => {
+  const s = { cutoffDate: "2027-01-12", cutoffTime: "14:00", late: false };
+  expect(dueInCutoffWords(s, (d) => d)).toBe("cut-off 2027-01-12 14:00");
+  expect(dueInCutoffWords({ ...s, cutoffTime: "", late: true }, (d) => d)).toBe("cut-off passed 2027-01-12");
 });

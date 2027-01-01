@@ -12,7 +12,7 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { BOOKING_KIND_LABEL, bookingForm, bookingOverWords, bookingProblem, bookingRequest, PACKING_GROUPS, withShipment, type BookingForm, type BookingKind } from "../../_lib/agentBooking";
 import { routeWords } from "../../_lib/agentQueue";
-import { cutoffState, sailingTitle } from "../../_lib/sailings";
+import { cutoffState, cutoffText, sailingTitle } from "../../_lib/sailings";
 import { AmountsHeld } from "../../_components/AmountRead";
 import { useAmountsRead } from "../../_components/useAmountsRead";
 import { amountsOf, ChargesFields, Field, FiguresFields, PackagesFields } from "./CargoFields";
@@ -101,7 +101,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
     }
   };
 
-  const late = on !== null && cutoffState(on.sailing.cutoffDate, businessToday()) === "passed";
+  const late = on !== null && cutoffState(on.sailing.cutoffDate, businessToday(), on.sailing.cutoffTime) === "passed";
   const over = on && bookingOverWords(on.box, form, shown && !shown.notCounted ? shown : null);
   const fields = { id: "agent-booking", form, edit, read };
   const words = (name: "shipper" | "consignee" | "reference", label: string, fixed = false) => (
@@ -233,7 +233,7 @@ export function AgentBookingModal({ open, onClose, on, service, booking }: Agent
 
         {late && on && (
           <p className="m-0 text-[13px] text-amber-700" role="status">
-            The cut-off was on {formatDayWords(on.sailing.cutoffDate)}. You can still send it, but it may not be accepted.
+            The cut-off was on {cutoffText(on.sailing.cutoffDate, on.sailing.cutoffTime, formatDayWords)}. You can still send it, but it may not be accepted.
           </p>
         )}
         {over && (

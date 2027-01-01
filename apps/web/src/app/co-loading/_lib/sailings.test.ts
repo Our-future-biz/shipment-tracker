@@ -3,50 +3,7 @@ import { CONTAINER_TYPES } from "@/lib/cargo";
 // The server's list of the types a sailing takes (shipments lib/coLoadingSailing): pure, so it is read here.
 import { DEPARTURE_NOT_YET, LINK_AT_ONCE_MAX as SERVER_LINK_MAX, SAILING_CONTAINER_TYPES } from "../../../../../api/services/shipments/lib/coLoadingSailing";
 import { sailingAttention } from "./attention";
-import {
-  atdDoneWords,
-  datesBackWords,
-  stillToLink,
-  arrivalWords,
-  quoteBackOf,
-  masterJobKeepsSailing,
-  mayMoveDeparture,
-  putBackLocked,
-  rebaseEdit,
-  slippedBeforeWords,
-  lateWords,
-  linkNeedsReason,
-  SAILING_STAGES,
-  stageBehind,
-  stageHasLeft,
-  stageOf,
-  statusBeforeDeparture,
-  cutoffState,
-  isoWeek,
-  nextSailingAfter,
-  noNextWords,
-  leftMeanwhileWords,
-  LINK_AT_ONCE_MAX,
-  tooManyWords,
-  departureNotYet,
-  halfDayProblem,
-  droppedCostsWords,
-  sameSailingWords,
-  weekMismatchWords,
-  nextSailingStart,
-  cutoffWords,
-  sailingDeparted,
-  sailingEditOf,
-  sailingsInOrder,
-  SAILING_TABS,
-  sailingFormError,
-  sailingHref,
-  sailingTabOf,
-  sailingTabsFor,
-  sailingTitle,
-  sailingWeek,
-  voyageNeeded,
-} from "./sailings";
+import { arrivalWords, atdDoneWords, closedByCutoff, closedWords, cutoffState, cutoffText, cutoffWords, datesBackWords, departureNotYet, droppedCostsWords, halfDayProblem, isoWeek, lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, linkNeedsReason, masterJobKeepsSailing, mayMoveDeparture, nextSailingAfter, nextSailingStart, noNextWords, putBackLocked, quoteBackOf, rebaseEdit, SAILING_STAGES, SAILING_TABS, sailingDeparted, sailingEditOf, sailingFormError, sailingHref, sailingsInOrder, sailingTabOf, sailingTabsFor, sailingTitle, sailingWeek, sameSailingWords, slippedBeforeWords, stageBehind, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords, voyageNeeded, weekMismatchWords } from "./sailings";
 
 const FILLED = {
   vessel: "MSC Anna",
@@ -192,13 +149,12 @@ describe("a cut-off beside today", () => {
 });
 
 describe("what Edit sailing sends", () => {
-  const details = { containerCount: 1, cutoffDate: null, departureDate: null };
-  it("sends only the facts that changed, trimmed, with the three details always", () => {
+  const details = { containerCount: 1, cutoffDate: null, cutoffTime: "", docsCutoffDate: null, docsCutoffTime: "", departureDate: null };
+  it("sends only the facts that changed, trimmed, with the details always", () => {
     expect(sailingEditOf(FILLED, { ...FILLED, ...details })).toEqual(details);
     expect(sailingEditOf({ ...FILLED, vessel: "WEEK 51", voyage: "" }, { ...FILLED, vessel: " MSC Anna ", ...details, cutoffDate: "2026-12-03" })).toEqual({
-      containerCount: 1,
+      ...details,
       cutoffDate: "2026-12-03",
-      departureDate: null,
       vessel: "MSC Anna",
       voyage: "445W",
     });
@@ -222,8 +178,10 @@ describe("the next sailing, pre-filled (Council Outlay 14, A4)", () => {
   it("takes the last sailing's ports and box, and moves the week and the dates on by a week", () => {
     expect(nextSailingStart([{ ...last, vessel: "WEEK 50", departureDate: "2026-12-10", cutoffDate: "2026-12-03" }, last], "weekly", "2026-11-24")).toEqual({
       from: "WEEK 51",
-      values: { vessel: "WEEK 52", voyage: "", pol: last.pol, pod: last.pod, hub: last.hub, containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-17", departureDate: "2026-12-24" },
+      values: { vessel: "WEEK 52", voyage: "", pol: last.pol, pod: last.pod, hub: last.hub, containerType: "40' HC", containerCount: 2, cutoffDate: "2026-12-17", cutoffTime: "", docsCutoffDate: null, docsCutoffTime: "", departureDate: "2026-12-24" },
     });
+    // Both cut-offs keep their hour.
+    expect(nextSailingStart([{ ...last, cutoffTime: "14:00", docsCutoffDate: "2026-12-09", docsCutoffTime: "12:00" }], "weekly", "2026-11-24")?.values).toMatchObject({ cutoffTime: "14:00", docsCutoffDate: "2026-12-16", docsCutoffTime: "12:00" });
   });
 
   it("moves on by two weeks on a bi-weekly service, into the next year's weeks", () => {
@@ -554,5 +512,24 @@ describe("the ticked shipments that left the sailing while their dialog was open
     expect(leftMeanwhileWords(opened, opened)).toBeNull();
     expect(leftMeanwhileWords(opened, [{ id: "a" }])).toBe("CZ2 is no longer on this sailing: it was moved or taken off meanwhile.");
     expect(leftMeanwhileWords(opened, [])).toBe("CZ1, CZ2 are no longer on this sailing: they were moved or taken off meanwhile. Nothing is left to do here.");
+  });
+});
+
+describe("a cut-off with an hour (Council Outlay 19, K12)", () => {
+  const DAY = "2026-12-20";
+  const s = (cutoffDate: string | null, cutoffTime = "", stage = "open") => ({ stage, cutoffDate, cutoffTime });
+
+  it("passes at its hour, and without one at the end of its day", () => {
+    expect([cutoffState(DAY, DAY, "14:00", "13:59"), cutoffState(DAY, DAY, "14:00", "14:00"), cutoffState(DAY, DAY, "", "23:59")]).toEqual(["near", "passed", "near"]);
+    expect(cutoffWords(DAY, DAY, "14:00")).toBe("today at 14:00");
+    expect(cutoffText(DAY, "14:00", (d) => d)).toBe("2026-12-20 14:00");
+    expect(cutoffText(null, "", (d) => d)).toBe("");
+  });
+
+  it("then closes an Open sailing for linking, with a reason asked; its stage stays as it is", () => {
+    expect(closedByCutoff(s(DAY, "14:00"), DAY, "15:00")).toBe(true);
+    expect(closedByCutoff(s(DAY, "14:00", "closed"), DAY, "15:00")).toBe(false);
+    expect([linkNeedsReason(s(DAY, "14:00"), DAY, "15:00"), linkNeedsReason(s(DAY, "14:00"), DAY, "13:00"), linkNeedsReason(s(null, "", "closed"), DAY, "13:00")]).toEqual([true, false, true]);
+    expect([closedWords(s(DAY, "14:00"), DAY, "15:00"), closedWords(s(DAY, "14:00", "closed"), DAY, "15:00"), closedWords(s(null), DAY, "15:00")]).toEqual(["closed by its cut-off", "closed for cargo", ""]);
   });
 });

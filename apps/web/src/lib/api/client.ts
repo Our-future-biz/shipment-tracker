@@ -4305,9 +4305,9 @@ export namespace shipments {
         }
 
         /**
-         * "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its cut-off and its departure date. Refused while the service is closed.
+         * "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its two cut-offs and its departure date. Refused while the service is closed.
          */
-        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; costedContainers?: number[] } }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
+        public async coLoadingSailingDetails(id: string, params: { containerCount: number; cutoffDate: string | null; cutoffTime?: string; docsCutoffDate?: string | null; docsCutoffTime?: string; departureDate?: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime?: string; docsCutoffDate?: string | null; docsCutoffTime?: string; departureDate: string | null; costedContainers?: number[] } }): Promise<{ sailing: interfaces.CoLoadingSailingItem }> {
             // Now make the actual call to the API
             const resp = await this.baseClient.callTypedAPI("PUT", `/co-loading/sailings/${encodeURIComponent(id)}`, JSON.stringify(params))
             return await resp.json() as { sailing: interfaces.CoLoadingSailingItem }
@@ -11351,9 +11351,16 @@ export namespace controllers {
         containerCount?: number
 
         /**
-         * The day cargo must be in by, YYYY-MM-DD; none when left out
+         * The day cargo must be in the hub by, YYYY-MM-DD; none when left out. Its hour, "HH:MM", or "" for the whole day
          */
         cutoffDate?: string | null
+        cutoffTime?: string
+
+        /**
+         * The day the documents must be in by, and its hour; none when left out
+         */
+        docsCutoffDate?: string | null
+        docsCutoffTime?: string
 
         /**
          * The day the sailing leaves, YYYY-MM-DD; none when left out
@@ -20912,7 +20919,7 @@ export namespace interfaces {
         /**
          * A box cost, or a change of the sailing that moves them: "containers" (numbers in the amounts) or "departure" (dates in the notes).
          */
-        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state"
+        kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state"
         oldAmount: number | null
         oldCurrency: string
         oldNote: string
@@ -21179,6 +21186,11 @@ export namespace interfaces {
         loadState?: "booked" | "in_hub" | "loaded" | "short_shipped"
 
         /**
+         * The Booked or In hub above is our warehouse's word, not a mark given by hand: export cargo the warehouse has a record of. Left out otherwise.
+         */
+        hubFromWarehouse?: true
+
+        /**
          * Why it was left behind, or how many of its colli were loaded, in words; "" or left out for neither.
          */
         loadNote?: string
@@ -21417,7 +21429,11 @@ export namespace interfaces {
       hub: string
       containerType: string
       containerCount: number
+      /** The day cargo must be in by and its hour ("" for the whole day), and the same for the documents. */
       cutoffDate: string | null
+      cutoffTime: string
+      docsCutoffDate: string | null
+      docsCutoffTime: string
       departureDate: string | null
       /** From the departure and the service's transit days; null where not known. */
       etaPort: string | null
@@ -21924,7 +21940,7 @@ export namespace interfaces {
       adr: string[]
       status: AgentQueueStatus
       /** The box it is in; null while it waits for one. */
-      sailing: { id: string; name: string; stage: string; cutoffDate?: string | null; departureDate: string | null } | null
+      sailing: { id: string; name: string; stage: string; cutoffDate?: string | null; cutoffTime?: string; departureDate: string | null } | null
       /** The day the cargo came to the agent's warehouse; null while it has not. */
       receivedOn: string | null
       confirmedAt: string | null
@@ -22411,9 +22427,16 @@ export namespace interfaces {
          */
         containerCount: number
         /**
-         * The day cargo must be in by, YYYY-MM-DD; null while none is set.
+         * The day cargo must be in the hub by, YYYY-MM-DD; null while none is set. Ours, not the carrier's closing. Its hour in Prague, "HH:MM"; "" for the whole day.
          */
         cutoffDate: string | null
+        cutoffTime: string
+
+        /**
+         * The day the documents must be in by, with its hour; null and "" while none is set.
+         */
+        docsCutoffDate: string | null
+        docsCutoffTime: string
 
         /**
          * The day the sailing leaves, YYYY-MM-DD; null while not known. Its ČNB rates value the box costs.
@@ -22746,6 +22769,10 @@ export namespace interfaces {
              * sailing's Master Job; left out otherwise, and when the warehouse did not answer.
              */
             vgm?: { boxes: WarehouseVgmBox[] }
+            /**
+             * The containers our warehouse made from it, of the service's direction, and how far each is; left out for none, and when the warehouse did not answer.
+             */
+            hub?: { boxes: MasterJobWarehouseBox[] }
         } | null
         /**
          * The sailing's shipments, by job number: "on" its Master Job, in an"other", or in "none". `shortShipped`: marked so, it is not offered for the Master Job.
@@ -41391,9 +41418,14 @@ export namespace interfaces {
         jobNumber: string
         customerName: string
         /**
-         * YYYY-MM-DD.
+         * YYYY-MM-DD; "" for one listed by its sailing's cut-off alone.
          */
         etaWarehouse: string
+
+        /**
+         * The export sailing it is booked on, until that leaves, with the day and hour its cargo must be in by; `late`: that has passed. Left out for none.
+         */
+        sailing?: { name: string; hub: string; cutoffDate: string | null; cutoffTime: string; late: boolean }
 
         status: string
         /**

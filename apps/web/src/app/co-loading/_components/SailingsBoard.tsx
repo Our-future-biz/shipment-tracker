@@ -10,13 +10,14 @@ import { PillTabs } from "@/components/SectionCard";
 import { byCutoff, freeWords } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, notInHubHref, sailingHref, sailingTitle } from "../_lib/sailings";
+import { arrivalWords, notInHubHref, sailingHref, sailingTitle } from "../_lib/sailings";
 import { checklistCount } from "../_lib/inTheBox";
 import { BOARD_FILTERS, boardRows, scopedBoard, type BoardDirection, type BoardShow } from "../_lib/today";
 import { sameLaneWords } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { ReadAt } from "./ReadAt";
 import { RefreshFailed } from "./ReadFailed";
+import { CutoffCell } from "./CutoffCell";
 import { SailingStagePill } from "./SailingStageControl";
 import { BoxFillChip } from "./BoxFillChip";
 
@@ -126,7 +127,6 @@ export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: 
               </thead>
               <tbody>
                 {sailings.map((s) => {
-                  const near = cutoffWords(s.cutoffDate, today);
                   const profit = profits.get(s.id);
                   const glance = isManager && !profitsLoading ? profitGlance(profit) : null;
                   return (
@@ -141,8 +141,7 @@ export function SailingsBoard({ isManager, show, direction, mineOf, onNarrow }: 
                         <BoxLine sailing={s} />
                       </td>
                       <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                        {formatDate(s.cutoffDate) || "—"}
-                        {near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{near}</span>}
+                        <CutoffCell sailing={s} today={today} />
                       </td>
                       <td className={`${TD} whitespace-nowrap tabular-nums`}>
                         {formatDate(s.departureDate) || "—"}

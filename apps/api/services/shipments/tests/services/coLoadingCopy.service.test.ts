@@ -20,7 +20,7 @@ const SAILING = "22222222-2222-4222-8222-222222222222";
 const USER = { userID: "u-user", companyID: COMPANY, role: "user" };
 const sailing = { id: SAILING, serviceId: "svc", vessel: "MSC Anna", voyage: "445W", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: "2026-12-03", departureDate: "2026-12-10" };
 const job = (n: number, more = {}) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, jobNumber: `CZLCL0000000${n}`, status: "Booked [IMP]", masterJobId: null, vessel: "", voyage: "", estimatedDeparture: null, closingDate: null, actualDeparture: null, pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", ...more });
-const ALL = { vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-10", closingDate: "2026-12-03" };
+const ALL = { vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-10" };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -35,9 +35,9 @@ describe("a sailing's shipments beside its facts", () => {
     repo.shipmentFacts.mockResolvedValue([job(1), job(2, { ...ALL }), job(3, { masterJobId: "m1" })]);
     const facts = await service.facts(SAILING, COMPANY);
     expect(facts.map((f) => [f.jobNumber, f.changes.length, f.skipped])).toEqual([
-      ["CZLCL00000001", 4, null],
+      ["CZLCL00000001", 3, null],
       ["CZLCL00000002", 0, null],
-      ["CZLCL00000003", 4, "In a master job: its vessel and dates come from there."],
+      ["CZLCL00000003", 3, "In a master job: its vessel and dates come from there."],
     ]);
   });
 
@@ -50,7 +50,7 @@ describe("a sailing's shipments beside its facts", () => {
 
 describe("Copy to linked shipments", () => {
   it("writes only what differs, to the shipments picked, as the one who asks, through the shipment's own update", async () => {
-    repo.shipmentFacts.mockResolvedValue([job(1), job(2, { vessel: "MSC Anna", voyage: "445W", closingDate: "2026-12-03" }), job(3)]);
+    repo.shipmentFacts.mockResolvedValue([job(1), job(2, { vessel: "MSC Anna", voyage: "445W" }), job(3)]);
     const result = await service.copy(SAILING, [job(1).id, job(2).id], USER);
     expect(result).toEqual({ copied: 2, refused: [] });
     expect(shipments.update.mock.calls).toEqual([
@@ -103,7 +103,7 @@ describe("the ETA worked out (Council Outlay 19, K1)", () => {
   it("is left out when the service cannot be read: the rest is still shown", async () => {
     services.get.mockRejectedValue(new Error("db down"));
     repo.shipmentFacts.mockResolvedValue([job(1, { estimatedArrival: null })]);
-    expect((await service.facts(SAILING, COMPANY))[0]!.changes.map((c) => c.field)).toEqual(["vessel", "voyage", "estimatedDeparture", "closingDate"]);
+    expect((await service.facts(SAILING, COMPANY))[0]!.changes.map((c) => c.field)).toEqual(["vessel", "voyage", "estimatedDeparture"]);
   });
 
   it("fills only what is empty on a shipment just linked, and names those that hold another value", async () => {
@@ -115,10 +115,9 @@ describe("the ETA worked out (Council Outlay 19, K1)", () => {
       job(4, { estimatedArrival: null }),
     ]);
     const notes: string[] = [];
-    expect(await service.fillEmpty(SAILING, [job(1).id, job(2).id, job(3).id], USER, notes)).toEqual({ filled: 2, differs: [job(2).id] });
+    expect(await service.fillEmpty(SAILING, [job(1).id, job(2).id, job(3).id], USER, notes)).toEqual({ filled: 1, differs: [job(2).id] });
     expect(shipments.update.mock.calls.map((c) => [c[0], c[2]])).toEqual([
       [job(1).id, { ...ALL, estimatedArrival: "2027-01-09" }],
-      [job(2).id, { closingDate: "2026-12-03" }],
     ]);
     expect(notes).toEqual([]);
   });

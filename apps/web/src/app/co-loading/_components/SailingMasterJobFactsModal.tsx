@@ -8,7 +8,6 @@ import type { MasterJobChange, useSailingMasterJob } from "@/hooks/useCoLoadingS
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, TH } from "@/styles/ui";
-import { closingHourCleared } from "../_lib/shipmentFacts";
 
 /** What the sailing would change on its Master Job: each field as it is there now, and as it would be. */
 export function MasterJobChanges({ changes }: { changes: readonly MasterJobChange[] }) {
@@ -44,7 +43,6 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
   useEffect(() => setError(null), [open]);
   const masterJob = data?.masterJob;
   const changes = masterJob?.changes ?? [];
-  const hourCleared = closingHourCleared(changes, masterJob?.closingTime);
   // Unlinked or deleted by a colleague while this asks: said, and closed for good, so it does not come back by itself with the next Master Job.
   const gone = open && !!data && !masterJob;
   useEffect(() => {
@@ -92,11 +90,6 @@ export function SailingMasterJobFactsModal({ open, onClose, sailingName, sailing
           </p>
         ) : (
           <MasterJobChanges changes={changes} />
-        )}
-        {hourCleared && (
-          <p className="m-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800" role="status">
-            {hourCleared}
-          </p>
         )}
         <p className={`${HINT} m-0`}>
           The Master Job writes these onto its shipments.

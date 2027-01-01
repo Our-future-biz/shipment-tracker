@@ -92,7 +92,9 @@ export function changeEntry(c: { containerNo: number; kind: string; oldAmount: s
   if (c.kind === "agent_booking") return { ...base, kind: "changed", text: c.newNote };
   if (c.kind === "containers") return { ...base, kind: "changed", text: `Number of containers: ${Number(c.oldAmount ?? 0)} → ${Number(c.newAmount ?? 0)}` };
   if (c.kind === "departure") return { ...base, kind: "changed", text: `Departure date: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };
-  if (c.kind === "cutoff") return { ...base, kind: "changed", text: `Cut-off: ${c.oldNote ? day(c.oldNote) : "none"} → ${c.newNote ? day(c.newNote) : "none"}` };
+  // "2026-12-20 14:00": the day, and its hour where it has one (lib/coLoadingSailing cutoffStamp).
+  const stamp = (note: string) => (note ? [day(note.slice(0, 10)), note.slice(11)].filter(Boolean).join(" ") : "none");
+  if (c.kind === "cutoff" || c.kind === "docs_cutoff") return { ...base, kind: "changed", text: `${c.kind === "cutoff" ? "Cut-off" : "Documents cut-off"}: ${stamp(c.oldNote)} → ${stamp(c.newNote)}` };
   const fact = FACT_LABEL[c.kind];
   return fact ? { ...base, kind: "changed", text: `${fact}: ${words(c.oldNote)} → ${words(c.newNote)}` } : null;
 }
@@ -139,7 +141,7 @@ function hadLeftAt(at: Date, changes: readonly Parameters<typeof changeEntry>[0]
 }
 
 /** The rows of one save carry the same time: in this order then, the stage with what it brought first, whatever else after it. */
-const SAME_TIME = ["stage", "departure", "cutoff", "load_state", "vessel", "voyage", "pol", "pod", "hub", "container_type", "containers", "master_job"];
+const SAME_TIME = ["stage", "departure", "cutoff", "docs_cutoff", "load_state", "vessel", "voyage", "pol", "pod", "hub", "container_type", "containers", "master_job"];
 const placeOf = (kind: string) => (SAME_TIME.includes(kind) ? SAME_TIME.indexOf(kind) : SAME_TIME.length);
 
 /** A sailing's history, the latest first: its making, every kept change of it, and every shipment that came on or left. */

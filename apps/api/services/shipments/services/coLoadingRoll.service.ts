@@ -231,6 +231,18 @@ class CoLoadingRollService {
     const shipmentIds = asStored(ids);
     const saying = await saidOf(state, shipmentIds, said, actor.companyID);
     const from = isUuid(sailingId) ? await repo.get(sailingId, actor.companyID) : null;
+    // In hub is the warehouse's word where it has a record of the cargo (Council Outlay 19, W3): only the others are marked.
+    if (state === "in_hub" && from) {
+      const known = await this.knownToWarehouse(from, shipmentIds, actor.companyID);
+      if (known.length > 0) {
+        const one = known.length === 1;
+        const why = `${jobsOf(known)} ${one ? "has" : "have"} a record in our warehouse: In hub is shown from there, not marked by hand.`;
+        const others = shipmentIds.filter((id) => !known.some((k) => k.id === id));
+        if (others.length === 0) throw APIError.failedPrecondition(`${why} Nothing was marked.`);
+        const answer = await this.markNow(sailingId, others, state, leaveMasterJob, actor, within, said);
+        return { ...answer, notes: [why, ...answer.notes] };
+      }
+    }
     const asked = from && (state === "short_shipped" || state === "loaded") ? (await repo.shipmentFacts(from.id, actor.companyID)).filter((s) => shipmentIds.includes(s.id)) : [];
     const onMj = state === "short_shipped" && leaveMasterJob && from?.masterJobId ? asked.filter((s) => s.masterJobId === from.masterJobId) : [];
     const refused = await notYours(onMj, actor);
@@ -283,6 +295,13 @@ class CoLoadingRollService {
       await lateDeparture(now, sailed, actor, answer.notes);
     }
     return answer;
+  }
+
+  /** Those of these shipments on an export sailing that our warehouse has a record of; none while it does not answer. */
+  private async knownToWarehouse(sailing: CoLoadingSailingRecord, shipmentIds: readonly string[], companyId: string): Promise<{ id: string; jobNumber: string }[]> {
+    if ((await coLoadingServiceService.get(sailing.serviceId, companyId)).direction !== "export") return [];
+    const hub = await warehouseFactsOf(shipmentIds);
+    return hub.size === 0 ? [] : (await repo.shipmentFacts(sailing.id, companyId)).filter((s) => shipmentIds.includes(s.id) && hub.has(s.id));
   }
 
   /** These shipments of the sailing as they stand now; none when they cannot be read, and that is said: the mark stands. */

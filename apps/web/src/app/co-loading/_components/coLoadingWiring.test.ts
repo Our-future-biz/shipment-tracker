@@ -132,8 +132,8 @@ describe("the Co-Loading screens call the helpers their rules live in", () => {
     for (const file of ["CreateSailingModal.tsx", "EditSailingModal.tsx"]) {
       const modal = source(file);
       expect(modal).not.toContain('type="date"');
-      expect(modal).toMatch(/disabled=\{countProblem !== null \|\| cutoffProblem !== null \|\| departureProblem !== null/);
-      expect(modal).toContain("countProblem || cutoffProblem || departureProblem) return;");
+      expect(modal).toMatch(/disabled=\{countProblem !== null \|\| cutoffProblem !== null \|\| docsProblem !== null \|\| departureProblem !== null/);
+      expect(modal).toContain("countProblem || cutoffProblem || docsProblem || departureProblem) return;");
     }
     expect(source("SailingDayInput.tsx")).toContain("onBlur={(e) => onHalf(e.target.validity.badInput)}");
   });
@@ -330,10 +330,10 @@ describe("the low faults of the system-31 run: dialogs, board and cards", () => 
 
   it("a day typed in part counts as typed: the dialog asks before it closes, and a list read again does not empty it", () => {
     const [create, edit] = [source("CreateSailingModal.tsx"), source("EditSailingModal.tsx")];
-    expect(create).toMatch(/const typed = isEdited\(edited\) \|\| !!cutoffProblem \|\| !!departureProblem;/);
+    expect(create).toMatch(/const typed = isEdited\(edited\) \|\| !!cutoffProblem \|\| !!docsProblem \|\| !!departureProblem;/);
     expect(create).toMatch(/unsaved: typed,/);
     expect(create).toMatch(/if \(open && !saving && !typed\) fillIn\(\);/);
-    expect(edit).toMatch(/const unsaved = !same \|\| !!cutoffProblem \|\| !!departureProblem;/);
+    expect(edit).toMatch(/const unsaved = !same \|\| !!cutoffProblem \|\| !!docsProblem \|\| !!departureProblem;/);
     expect(edit).toMatch(/maskClosable=\{!unsaved\}/);
     // Esc pressed in the field itself never leaves it first.
     expect(source("SailingDayInput.tsx")).toMatch(/e\.key !== "Escape" \|\| half \|\| !e\.currentTarget\.validity\.badInput\) return;\s+e\.stopPropagation\(\);\s+onHalf\(true\);/);

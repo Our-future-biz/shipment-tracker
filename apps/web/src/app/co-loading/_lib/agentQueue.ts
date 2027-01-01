@@ -64,7 +64,7 @@ const agoWords = (n: number) => (n <= 0 ? "today" : n === 1 ? "yesterday" : `${n
  * Loaded, amber after three days received without a box. `confirmedDay`: the day we confirmed it, on Prague's calendar. Null when there is nothing to say.
  */
 export function agentAge(s: Pick<Shipment, "status" | "receivedOn" | "sailing">, confirmedDay: string, today: string): { tone: "red" | "amber" | "plain"; text: string } | null {
-  if (s.status === "in_box" && s.sailing && cutoffState(s.sailing.cutoffDate ?? null, today) === "passed") return { tone: "red", text: `Cut-off passed ${cutoffWords(s.sailing.cutoffDate!, today)}, not marked Loaded` };
+  if (s.status === "in_box" && s.sailing && cutoffState(s.sailing.cutoffDate ?? null, today, s.sailing.cutoffTime) === "passed") return { tone: "red", text: `Cut-off passed ${cutoffWords(s.sailing.cutoffDate!, today, s.sailing.cutoffTime)}, not marked Loaded` };
   if (s.status !== "waiting_box") return null;
   if (s.receivedOn) {
     const days = daysSince(s.receivedOn, today);

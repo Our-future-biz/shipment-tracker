@@ -18,7 +18,7 @@ import { agentSailingHref, agentSailingMarks, noSailingsWords, notAllWords, take
 import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { freeWords } from "../../_lib/attention";
 import { containersWords } from "../../_lib/boxUtilization";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingTitle } from "../../_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffText, cutoffWords, sailingTitle } from "../../_lib/sailings";
 import { BoxFillChip } from "../../_components/BoxFillChip";
 import { PhoneCard, PhoneCards } from "../../_components/PhoneCards";
 import { SailingStagePill } from "../../_components/SailingStageControl";
@@ -86,7 +86,7 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                 `${s.pol} → ${s.pod} · ${containersWords(s)}`,
                 !left && s.cutoffDate && (
                   <>
-                    Cut-off {formatDayWords(s.cutoffDate)} <span className={`font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{r.near}</span>
+                    Cut-off {cutoffText(s.cutoffDate, s.cutoffTime, formatDayWords)} <span className={`font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today, s.cutoffTime)]}`}>{r.near}</span>
                   </>
                 ),
                 [s.departureDate && `Departure ${formatDayWords(s.departureDate)}`, r.arrival].filter(Boolean).join(" · "),
@@ -134,8 +134,9 @@ function SailingsTable({ sailings, agent, left }: { sailings: AgentSailing[]; ag
                 </td>
                 {!left && (
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                    {formatDayWords(s.cutoffDate) || "—"}
-                    {r.near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{r.near}</span>}
+                    {cutoffText(s.cutoffDate, s.cutoffTime, formatDayWords) || "—"}
+                    {r.near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today, s.cutoffTime)]}`}>{r.near}</span>}
+                    {s.docsCutoffDate && <span className="block text-[11px] text-slate-500">documents {cutoffText(s.docsCutoffDate, s.docsCutoffTime, formatDayWords)}</span>}
                   </td>
                 )}
                 <td className={`${TD} whitespace-nowrap tabular-nums`}>

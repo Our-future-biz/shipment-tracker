@@ -14,7 +14,7 @@ import { coLoadingServiceService } from "./coLoadingService.service";
 import { containerPartsOf } from "./containerParts";
 import { masterJobService } from "./masterJob.service";
 import { shipmentService } from "./shipment.service";
-import { warehouseVgmOf } from "./coLoadingWarehouseFacts";
+import { hubBoxesOf, warehouseVgmOf } from "./coLoadingWarehouseFacts";
 
 type Actor = { userID: string; companyID: string; role: string };
 
@@ -73,7 +73,7 @@ class CoLoadingMasterJobService {
     // "VGM sent" as the warehouse marked it on the boxes it made from the Master Job (Test Council S5-Q4 (b)), read with
     // the card: only an export box has one.
     const parts = detail ? await containerPartsOf(detail.containers, companyId) : [];
-    const vgm = detail && service?.direction === "export" ? await warehouseVgmOf(detail.masterJob.id) : null;
+    const [vgm, hub] = detail && service ? await Promise.all([service.direction === "export" ? warehouseVgmOf(detail.masterJob.id) : null, hubBoxesOf(detail.masterJob.id, service.direction)]) : [null, null];
     return {
       masterJob: detail && {
         id: detail.masterJob.id,
@@ -97,6 +97,7 @@ class CoLoadingMasterJobService {
         availableAtHub: arrival && typeof hubDays === "number" ? hubDayOf(arrival, hubDays) : null,
         ...masterJobFactsDiff(sailing, detail.masterJob),
         ...(vgm?.shown ? { vgm: { boxes: vgm.boxes } } : {}),
+        ...(hub ? { hub: { boxes: hub } } : {}),
       },
       shipments: this.rowsOf(shipments, detail ? detail.masterJob.id : null),
     };

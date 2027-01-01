@@ -414,13 +414,8 @@ export function removedReasonWords(r: { reason: string; note?: string; movedTo?:
 /** A sailing's containers in words: "40' HC", or "2 × 40' HC" when it has several. */
 export const containersWords = (s: { containerType: string; containerCount?: number }): string => ((s.containerCount ?? 1) > 1 ? `${s.containerCount} × ${s.containerType}` : s.containerType);
 
-/**
- * The remark when shipments are linked after the sailing's cut-off; null before it, on the day
- * itself, and when the sailing has none. `cutoffDate` and `today` are YYYY-MM-DD; `shown` is the
- * cut-off as the app writes dates.
- */
-export const cutoffWarning = (cutoffDate: string | null | undefined, today: string, shown: string): string | null =>
-  cutoffDate && today > cutoffDate ? `The cut-off of this sailing was ${shown}. You can still link shipments.` : null;
+/** The remark when shipments are linked after the sailing's cut-off (`passed`), `shown` as the app writes it; null before it. The reason is asked for beside it. */
+export const cutoffWarning = (passed: boolean, shown: string): string | null => (passed ? `The cut-off of this sailing was ${shown}.` : null);
 
 
 /** A shipment's change since it was linked, in words: "+2.4 cbm, +350 kg since linked"; "" for none (Council Outlay 14, C4). The server words its alert the same. */

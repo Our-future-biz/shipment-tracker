@@ -55,7 +55,6 @@ const MOVED_FIELDS = [
   ["vessel", "Vessel"],
   ["voyage", "Voyage"],
   ["estimatedDeparture", "ETD"],
-  ["closingDate", "Closing Date"],
   ["estimatedArrival", "ETA"],
 ] as const;
 export type MovedFacts = Partial<Record<(typeof MOVED_FIELDS)[number][0], string | null>>;
@@ -207,8 +206,7 @@ const filled = (v: string | null | undefined): v is string => typeof v === "stri
  *   or a container of its own stays. Without `next`, its vessel, voyage and ETD go the same way (Review R1-m7). Its
  *   departure (ATD, ATA) is taken back before this, in an update of its own (departureTakenBack).
  * - `next` (given when the new sailing's facts are asked for): its vessel and voyage as they are -
- *   none while it is only a week ("WEEK 52" names no vessel) - its departure as ETD, its cut-off as
- *   Closing Date and, when its service has transit days, its ETA. A date the new sailing does not
+ *   none while it is only a week ("WEEK 52" names no vessel) - its departure as ETD and, when its service has transit days, its ETA. A date the new sailing does not
  *   have is cleared where the shipment holds the old sailing's; otherwise it stays, named as one to
  *   check. Not to a shipment still in a Master Job (it takes its vessel and dates from there), nor
  *   one cancelled or departed.
@@ -266,7 +264,8 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
     // A date the new sailing has is written; one it lacks is cleared where it is still the old sailing's (or its Master Job's), else named.
     const dates: [string, string, string | null, (string | null | undefined)[]][] = [
       ["estimatedDeparture", "ETD", next.departureDate, [old.sailing.departureDate, old.masterJob?.estimatedDeparture]],
-      ["closingDate", "Closing Date", next.cutoffDate, [old.sailing.cutoffDate, old.masterJob?.closingDate]],
+      // None is given: the cut-off is the hub's, the Closing Date the carrier's (Council Outlay 19, W1). One the old sailing once wrote is cleared.
+      ["closingDate", "Closing Date", null, [old.sailing.cutoffDate, old.masterJob?.closingDate]],
       ["estimatedArrival", "ETA", next.etaPort, [old.sailing.etaPort, old.masterJob?.estimatedArrival]],
     ];
     for (const [field, label, value, oldOnes] of dates) {
@@ -279,7 +278,7 @@ export function rollWrite(shipment: RolledShipment, old: { sailing: RollSailing;
       const unread = field === "estimatedArrival" && next.transitUnread === true;
       if (filled(mine) && oldOnes.some((o) => filled(o) && o === mine)) set(field, null, label, "cleared");
       else if (filled(mine)) {
-        stale.push(`its ${label} ${dayWords(mine)} was kept: ${field !== "estimatedArrival" ? "the new sailing has none" : unread ? "the new sailing's service's transit days could not be read" : !next.departureDate ? "the new sailing has no departure date yet" : "the new sailing's service has no transit days"}`);
+        stale.push(`its ${label} ${dayWords(mine)} was kept: ${field === "closingDate" ? "it is the carrier's closing, which a sailing does not give" : field !== "estimatedArrival" ? "the new sailing has none" : unread ? "the new sailing's service's transit days could not be read" : !next.departureDate ? "the new sailing has no departure date yet" : "the new sailing's service has no transit days"}`);
         continue;
       }
       if (unread) stale.push("no ETA of the new sailing was written: its service's transit days could not be read");

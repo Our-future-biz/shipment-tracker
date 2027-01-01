@@ -15,7 +15,7 @@ import { checkMeasured, measuredItem, measuredWords } from "../lib/coLoadingAgen
 import { agentPlan } from "../lib/coLoadingAgentPlan";
 import { holdReasonProblem, holdReasonWords, isHoldReason, jobsWords, loadNoteOf, NEWS_SHOWN_DAYS, noteProblem, sentences, type ActKind } from "../lib/coLoadingAgentRecord";
 import { chargeItem, NO_MORE, acceptRoleRefusal, bookingFreightTons, checkBooking, isBookingKind, shipmentOfBooking, type BookingFields, type BookingKind } from "../lib/coLoadingBooking";
-import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput } from "../lib/coLoadingSailing";
+import { checkSailingInput, LINK_AT_ONCE_MAX, stageHasLeft, linkRefusal, MOVE_REASON_MAX, type SailingInput, type ProposedBoxValues } from "../lib/coLoadingSailing";
 import { canManageServices } from "../lib/coLoadingService";
 import { requestIdOf } from "../lib/requestId";
 import { userNameOf } from "../lib/userName";
@@ -139,7 +139,7 @@ class CoLoadingAgentQueueService {
       const own = cargo.get(r.id);
       const figures = own ? boxFigures(own) : { colli: 0, weightKg: 0, volumeCbm: 0 };
       const adr = own ? adrOf(own.cargoDimensions) : [];
-      const sailing = r.sailingId ? { id: r.sailingId, name: nameOf({ vessel: r.vessel ?? "", voyage: r.voyage ?? "" }), stage: r.stage ?? "open", cutoffDate: r.cutoffDate, departureDate: r.departureDate } : null;
+      const sailing = r.sailingId ? { id: r.sailingId, name: nameOf({ vessel: r.vessel ?? "", voyage: r.voyage ?? "" }), stage: r.stage ?? "open", cutoffDate: r.cutoffDate, cutoffTime: r.cutoffTime ?? "", departureDate: r.departureDate } : null;
       const status = queueStatus({ cancelled: r.cancelled, sailing: sailing && { stage: sailing.stage, loadState: r.loadState ?? "booked" } });
       return {
         id: r.id,
@@ -505,17 +505,19 @@ class CoLoadingAgentQueueService {
     const request = requestIdOf(requestId);
     const checked = checkSailingInput(input, today());
     if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    const { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate } = checked.values;
+    const box: ProposedBoxValues = { vessel, voyage, pol, pod, hub, containerType, containerCount, cutoffDate, departureDate };
     const words = note.trim();
     if (words.length > PROPOSAL_NOTE_MAX) throw APIError.invalidArgument(`Keep the note to ${PROPOSAL_NOTE_MAX} characters.`);
     const still = this.stillRuns(agent);
-    const made = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, requestId: request, ...checked.values }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
+    const made = await withDailyLimit({ serviceId: service.id, agentCustomerId: agent }, caller, async () => queueRepo.propose({ serviceId: service.id, agentCustomerId: agent, note: words, requestId: request, ...box }, caller.companyID, await this.by(caller), (now, waiting, requests) => {
       still(now);
       requireUnderDaily(requests);
       if (waiting >= PROPOSALS_MAX) throw APIError.failedPrecondition(`You have ${waiting} proposed boxes waiting for us: no more can be added until some are answered.`);
     }, dayStart()));
     if ("earlier" in made) {
       const { earlier } = made;
-      const same = earlier.status !== "withdrawn" && earlier.serviceId === service.id && earlier.note === words && (Object.keys(checked.values) as (keyof typeof checked.values)[]).every((k) => earlier[k] === checked.values[k]);
+      const same = earlier.status !== "withdrawn" && earlier.serviceId === service.id && earlier.note === words && (Object.keys(box) as (keyof typeof box)[]).every((k) => earlier[k] === box[k]);
       if (!same) throw APIError.failedPrecondition("This box was proposed already, before your last changes: close this form and look at it in your list.");
       return { id: earlier.id };
     }

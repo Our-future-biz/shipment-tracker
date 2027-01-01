@@ -8,7 +8,7 @@ import { useSailingMoved, useSailingShipmentFacts, type useSailingMasterJob } fr
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT, REF } from "@/styles/ui";
-import { changeWords, closingHourCleared, movedWords, toCopyOf } from "../_lib/shipmentFacts";
+import { changeWords, movedWords, toCopyOf } from "../_lib/shipmentFacts";
 import { MasterJobChanges } from "./SailingMasterJobFactsModal";
 
 /**
@@ -35,7 +35,6 @@ export function SailingMovedModal({ open, onClose, sailingId, sailingName, saili
 
   const masterJob = sailingMasterJob.data?.masterJob;
   const changes = masterJob?.changes ?? [];
-  const hourCleared = closingHourCleared(changes, masterJob?.closingTime);
   const rows = toCopyOf(facts);
   const ticked = rows.map((f) => f.shipmentId).filter((id) => !unticked.includes(id));
   // In a Master Job the facts come from there; one in another sailing's, or gone already, is left alone and named.
@@ -89,7 +88,6 @@ export function SailingMovedModal({ open, onClose, sailingId, sailingName, saili
               <b>{masterJob!.mczNumber}</b>, its Master Job, and the shipments in it
             </Checkbox>
             <MasterJobChanges changes={changes} />
-            {hourCleared && <p className="m-0 text-[13px] text-amber-800">{hourCleared}</p>}
             {changes.some((c) => c.field === "estimatedDeparture") && <p className={`${HINT} m-0`}>Its ETA stays as it is: correct it on the Master Job once the carrier gives a new one. A Short-shipped one keeps its own vessel, voyage and ETD.</p>}
           </div>
         )}

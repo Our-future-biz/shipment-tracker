@@ -4,7 +4,7 @@
 
 import { cbm, fillOfBox, isAboard, kg, overBy, type BoxFill, type BoxUtilization, type MeterKind } from "./boxUtilization";
 import { formatDate } from "@/lib/date";
-import { carrierEta, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
+import { carrierEta, cutoffState, cutoffWords, SAILING_STAGE_LABEL, sailingDeparted, sailingStepDays, sailingTitle, stageBehind, stageHasLeft, stageOf } from "./sailings";
 
 export interface AttentionFlag {
   key: string;
@@ -23,6 +23,8 @@ const many = (n: number, one: string, more: string) => (n === 1 ? `1 ${one}` : `
 /** What a sailing's marks are worked out from: its dates, its box in short, and what the box holds. */
 export interface AttentionSailing {
   cutoffDate: string | null;
+  /** The hour of the cut-off, "HH:MM"; "" or left out for the whole day. */
+  cutoffTime?: string;
   departureDate: string | null;
   /** Where it stands, set by hand; open when left out. */
   stage?: string | null;
@@ -195,12 +197,12 @@ export function waterAttention(s: AttentionSailing, today: string): AttentionFla
  * order on a Closed one. `said`: the sailing is late by this very cut-off, which is said already, so only the cargo is added.
  */
 function cutoffFlag(s: AttentionSailing, today: string, said: boolean): AttentionFlag[] {
-  const state = cutoffState(s.cutoffDate, today);
+  const state = cutoffState(s.cutoffDate, today, s.cutoffTime);
   if (state !== "passed" && state !== "near") return [];
   const { missing, of } = s.inHub ?? { missing: 0, of: 0 };
-  const words = state === "passed" ? `Cut-off passed ${cutoffWords(s.cutoffDate, today)}` : `Cut-off ${cutoffWords(s.cutoffDate, today)}`;
+  const words = state === "passed" ? `Cut-off passed ${cutoffWords(s.cutoffDate, today, s.cutoffTime)}` : `Cut-off ${cutoffWords(s.cutoffDate, today, s.cutoffTime)}`;
   if (missing > 0) return [{ key: "cutoff", tone: state === "passed" ? "red" : "amber", text: `${said ? "" : `${words} · `}${missing} of ${of} not in the hub`, missing: true }];
-  if (said || (state === "passed" && linkNeedsReason(s))) return [];
+  if (said || (state === "passed" && stageOf(s) !== "open")) return [];
   return [{ key: "cutoff", tone: "amber", text: of > 0 ? `${words} · all in the hub` : words }];
 }
 

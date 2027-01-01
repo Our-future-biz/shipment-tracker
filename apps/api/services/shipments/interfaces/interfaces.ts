@@ -2999,7 +2999,11 @@ export interface AgentSailing {
   hub: string;
   containerType: string;
   containerCount: number;
+  /** The day cargo must be in by and its hour ("" for the whole day), and the same for the documents. */
   cutoffDate: string | null;
+  cutoffTime: string;
+  docsCutoffDate: string | null;
+  docsCutoffTime: string;
   departureDate: string | null;
   /** From the departure and the service's transit days; null where not known. */
   etaPort: string | null;
@@ -3524,7 +3528,7 @@ export interface AgentQueueShipment {
   adr: string[];
   status: AgentQueueStatus;
   /** The box it is in; null while it waits for one. */
-  sailing: { id: string; name: string; stage: string; cutoffDate: string | null; departureDate: string | null } | null;
+  sailing: { id: string; name: string; stage: string; cutoffDate: string | null; cutoffTime: string; departureDate: string | null } | null;
   /** The day the cargo came to the agent's warehouse; null while it has not. */
   receivedOn: string | null;
   confirmedAt: string | null;
@@ -3850,6 +3854,8 @@ export interface SailingMasterJob {
      * sailing's Master Job; left out otherwise, and when the warehouse did not answer.
      */
     vgm?: { boxes: WarehouseVgmBox[] };
+    /** The containers our warehouse made from it, of the service's direction, and how far each is (Council Outlay 19, W6); left out for none, and when the warehouse did not answer. */
+    hub?: { boxes: MasterJobWarehouseBox[] };
   } | null;
   /** The sailing's shipments (cancelled ones left out), by job number: "on" its Master Job, in an"other", or in "none". `shortShipped`: marked so, it is not offered for the Master Job. */
   shipments: { shipmentId: string; jobNumber: string; customer: string; place: "on" | "other" | "none"; shortShipped?: true }[];
@@ -3918,8 +3924,13 @@ export interface CoLoadingSailingItem {
   containerType: string;
   /** How many containers of that type it has; their capacity is added up. */
   containerCount: number;
-  /** The day cargo must be in by, YYYY-MM-DD; null while none is set. */
+  /** The day cargo must be in the hub by, YYYY-MM-DD; null while none is set. Ours, not the carrier's closing. */
   cutoffDate: string | null;
+  /** Its hour in Prague, "HH:MM"; "" for the whole day. */
+  cutoffTime: string;
+  /** The day the documents must be in by, with its hour; null and "" while none is set. */
+  docsCutoffDate: string | null;
+  docsCutoffTime: string;
   /** The day the sailing leaves, YYYY-MM-DD; null while not known. Its ČNB rates value the box costs. */
   departureDate: string | null;
   /**
@@ -4391,6 +4402,11 @@ export interface BoxUtilizationRow {
    * short-shipped one is not in the box: it is listed, but takes no room in it and no share of its costs.
    */
   loadState?: "booked" | "in_hub" | "loaded" | "short_shipped";
+  /**
+   * The Booked or In hub above is our warehouse's word, not a mark given by hand (Council Outlay 19, W3): on the sailing's own
+   * utilization read, for export cargo the warehouse has a record of. Left out otherwise.
+   */
+  hubFromWarehouse?: true;
   /** Why it was left behind, or how many of its colli were loaded, in words: "No space: 3 pallets too high", "6 of 10 colli"; "" or left out for neither. */
   loadNote?: string;
   /** Dangerous goods now, and not on the day it was linked (Owl Council 2, C10); false or left out otherwise, and for a link from before this was remembered. */
@@ -4838,14 +4854,14 @@ export interface BoxCostChange {
   containerNo: number;
   /**
    * A box cost, or a change of the sailing itself: "containers" (old and new number in the amounts), "departure" and
-   * "cutoff" (old and new date in the notes), "vessel", "voyage", "pol", "pod", "hub", "container_type" (old and new words in the notes).
+   * "cutoff" and "docs_cutoff" (old and new day in the notes, with the hour where there is one: "2026-12-20 14:00"), "vessel", "voyage", "pol", "pod", "hub", "container_type" (old and new words in the notes).
    * "invoices_in": a manager's "All invoices are in" of a box cost ticked (the cost and its invoices in the new note) or
    * taken back (in the old note) (Review 2 money M2).
    * "costs_checked": a manager checked the box costs for the departure date in the new note, and left them as they are.
    * "agent_booking": a handling agent's booking, the whole sentence in the new note. "load_state": shipments marked in the
    * box, how many in the new amount and the mark in the new note.
    */
-  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state";
+  kind: BoxCostKind | "containers" | "departure" | "cutoff" | "docs_cutoff" | "vessel" | "voyage" | "pol" | "pod" | "hub" | "container_type" | "stage" | "note" | "check" | "master_job" | "invoices_in" | "costs_checked" | "agent_booking" | "load_state";
   oldAmount: number | null;
   oldCurrency: string;
   oldNote: string;
@@ -4952,8 +4968,10 @@ export interface WarehouseDueInShipment {
   shipmentId: string;
   jobNumber: string;
   customerName: string;
-  /** YYYY-MM-DD. */
+  /** YYYY-MM-DD; "" for one listed by its sailing's cut-off alone. */
   etaWarehouse: string;
+  /** The export sailing it is booked on, until that leaves, with the day and hour its cargo must be in by; `late`: that has passed. Left out for none. */
+  sailing?: { name: string; hub: string; cutoffDate: string | null; cutoffTime: string; late: boolean };
   status: string;
   /** The declared cargo in one line: pieces and packing, weight, volume. "" when nothing is declared. */
   dimensionsSummary: string;

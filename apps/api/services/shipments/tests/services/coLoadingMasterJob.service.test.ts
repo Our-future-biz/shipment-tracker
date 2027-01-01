@@ -21,8 +21,8 @@ vi.mock("../../repositories/container.repository", () => ({ containerRepository:
 vi.mock("../../repositories/cargoItem.repository", () => ({ cargoItemRepository: { listByShipmentIds: cargoLines.items } }));
 vi.mock("../../repositories/cargoDimension.repository", () => ({ cargoDimensionRepository: { listByShipmentIds: cargoLines.dimensions } }));
 // What the warehouse says of the Master Job's export boxes (Test Council S5-Q4 (b)): nothing, unless a test says so.
-const warehouse = vi.hoisted(() => ({ vgm: vi.fn() }));
-vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseVgmOf: warehouse.vgm }));
+const warehouse = vi.hoisted(() => ({ vgm: vi.fn(), hub: vi.fn() }));
+vi.mock("../../services/coLoadingWarehouseFacts", () => ({ warehouseVgmOf: warehouse.vgm, hubBoxesOf: warehouse.hub }));
 
 import { APIError } from "../../../../lib/tests/encoreApi.stub";
 import { coLoadingMasterJobService as service } from "../../services/coLoadingMasterJob.service";
@@ -82,7 +82,7 @@ describe("\"Create master job\" from a sailing", () => {
     expect(repo.setMasterJobJudged).toHaveBeenCalledWith(SAILING, COMPANY, { id: "u-user", name: "Jana Nová" }, expect.any(Function), expect.any(Function));
     // Made in the transaction that gives it to the sailing: both are kept, or neither.
     expect(masterJobService.create).toHaveBeenCalledWith(COMPANY, "u-user", [A, B], {}, {}, TX);
-    expect(masterJobService.update).toHaveBeenCalledWith("mj-new", COMPANY, { vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-05", closingDate: "2026-12-01" }, "u-user");
+    expect(masterJobService.update).toHaveBeenCalledWith("mj-new", COMPANY, { vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-05" }, "u-user");
     expect(masterJobService.linkShipments).toHaveBeenCalledWith("mj-new", COMPANY, [A, B], "u-user");
   });
 

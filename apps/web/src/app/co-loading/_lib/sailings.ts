@@ -1,6 +1,7 @@
 // A Co-Loading service's sailings as the module shows them. Pure, so it is tested without React.
 // The server checks the same (api lib/coLoadingSailing).
 
+import { businessTime, businessToday } from "@/lib/date";
 import { SAILING_STAGES, WEEK, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage } from "@/lib/sailingWords";
 
 export { SAILING_STAGES, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage };
@@ -17,6 +18,7 @@ export function sailingFormError(f: {
   hub: string;
   containerType: string;
   cutoffDate?: string | null;
+  docsCutoffDate?: string | null;
   departureDate?: string | null;
 }): string | null {
   if (!f.vessel.trim()) return "Give the vessel, or the week it sails (WEEK 44).";
@@ -31,21 +33,31 @@ export function sailingFormError(f: {
   if (!f.containerType) return "Pick the container type.";
   // Said before sending, as the server would (both YYYY-MM-DD, so they compare as text).
   if (f.cutoffDate && f.departureDate && f.cutoffDate > f.departureDate) return "The cut-off cannot be after the departure date.";
+  if (f.docsCutoffDate && f.departureDate && f.docsCutoffDate > f.departureDate) return "The documents cut-off cannot be after the departure date.";
   return null;
 }
 
 /** Which of a sailing form's date fields were left with a part of a day in them. */
-export type HalfDays = { cutoffDate?: boolean; departureDate?: boolean };
+export type HalfDays = { cutoffDate?: boolean; docsCutoffDate?: boolean; departureDate?: boolean };
 
 /** Why this date field cannot be saved, or null: a day typed in part reads as none, and would be saved as none - over the stored one (MJ31-3874). */
-export const halfDayProblem = (half: HalfDays, form: { cutoffDate?: string | null; departureDate?: string | null }, field: keyof HalfDays): string | null =>
+export const halfDayProblem = (half: HalfDays, form: { cutoffDate?: string | null; docsCutoffDate?: string | null; departureDate?: string | null }, field: keyof HalfDays): string | null =>
   half[field] && !form[field] ? "The date is not complete. Finish it, or empty the whole field for none." : null;
 
 export const SAILING_STAGE_LABEL: Record<SailingStage, string> = { open: "Open", closed: "Closed for cargo", departed: "Departed", arrived: "Arrived", devanned: "Devanned" };
 /** A stage's colour as a pill: open says nothing, closed warns, the rest are done. */
 export const SAILING_STAGE_TONE: Record<SailingStage, "green" | "amber" | "slate"> = { open: "green", closed: "amber", departed: "slate", arrived: "slate", devanned: "slate" };
-/** Linking to it asks for a reason: closed for cargo, or any later stage. */
-export const linkNeedsReason = (s: { stage?: string | null }): boolean => stageOf(s) !== "open";
+type CutOff = { stage?: string | null; cutoffDate?: string | null; cutoffTime?: string };
+/** The time now on the company's clock, "HH:MM". */
+const clock = () => businessTime(new Date());
+/** Still Open, and past the day and hour its cargo had to be in by (Council Outlay 19, K12): a person still sets the stage. */
+export const closedByCutoff = (s: CutOff, today = businessToday(), now = clock()): boolean => stageOf(s) === "open" && cutoffState(s.cutoffDate ?? null, today, s.cutoffTime, now) === "passed";
+/** Linking to it asks for a reason: closed for cargo, any later stage, or past its cut-off. */
+export const linkNeedsReason = (s: CutOff, today = businessToday(), now = clock()): boolean => stageOf(s) !== "open" || closedByCutoff(s, today, now);
+/** Why linking to it asks for a reason, after "It is": "closed for cargo", "closed by its cut-off"; "" when it does not. */
+export const closedWords = (s: CutOff, today = businessToday(), now = clock()): string => (stageOf(s) !== "open" ? SAILING_STAGE_LABEL[stageOf(s)].toLowerCase() : closedByCutoff(s, today, now) ? "closed by its cut-off" : "");
+/** A cut-off as it is shown, with its hour where it has one: "20.12.2026 14:00"; "" for none. */
+export const cutoffText = (day: string | null | undefined, time: string | null | undefined, dayWords: (day: string) => string): string => (day ? [dayWords(day), time].filter(Boolean).join(" ") : "");
 /**
  * It is late: its departure date - without one, its cut-off - has passed and nobody has set it to Departed: a stage to bring
  * up to date, or a date to correct. Late by its cut-off it has not left (sailingDeparted). The server's board reads it the
@@ -159,10 +171,10 @@ export const sailingStepDays = (frequency: string): number | null => (frequency 
  * service has no sailing yet. Everything stays editable.
  */
 export function nextSailingStart(
-  sailings: readonly { vessel: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; createdAt: string }[],
+  sailings: readonly { vessel: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime?: string; docsCutoffDate?: string | null; docsCutoffTime?: string; departureDate: string | null; createdAt: string }[],
   frequency: string,
   today: string,
-): { from: string; values: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null } } | null {
+): { from: string; values: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime: string; docsCutoffDate: string | null; docsCutoffTime: string; departureDate: string | null } } | null {
   if (sailings.length === 0) return null;
   const madeLast = <T extends { createdAt: string }>(list: T[]) => [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const dated = [...sailings.filter((s) => s.departureDate !== null)].sort((a, b) => b.departureDate!.localeCompare(a.departureDate!) || b.createdAt.localeCompare(a.createdAt))[0];
@@ -188,9 +200,12 @@ export function nextSailingStart(
     vessel = `WEEK ${isoWeek(departureDate ?? thursday)}`;
   }
   if (cutoffDate && cutoffDate < today) cutoffDate = null;
+  // The documents' cut-off goes on by as many steps, and each keeps its hour.
+  let docsCutoffDate = step && last.docsCutoffDate ? addDays(last.docsCutoffDate, steps * step) : null;
+  if (docsCutoffDate && docsCutoffDate < today) docsCutoffDate = null;
   return {
     from: last.vessel,
-    values: { vessel, voyage: "", pol: last.pol, pod: last.pod, hub: last.hub, containerType: last.containerType, containerCount: last.containerCount, cutoffDate, departureDate },
+    values: { vessel, voyage: "", pol: last.pol, pod: last.pod, hub: last.hub, containerType: last.containerType, containerCount: last.containerCount, cutoffDate, cutoffTime: (cutoffDate && last.cutoffTime) || "", docsCutoffDate, docsCutoffTime: (docsCutoffDate && last.docsCutoffTime) || "", departureDate },
   };
 }
 
@@ -221,12 +236,12 @@ export function leftMeanwhileWords(opened: readonly { id: string; jobNumber: str
   return `${gone.map((g) => g.jobNumber).join(", ")} ${one ? "is" : "are"} no longer on this sailing: ${one ? "it was" : "they were"} moved or taken off meanwhile.${gone.length === opened.length ? " Nothing is left to do here." : ""}`;
 }
 
-/** The cut-off beside today, in words: "today", "in 2 days", "3 days ago"; "" with no cut-off. Both YYYY-MM-DD. */
-export function cutoffWords(cutoffDate: string | null, today: string): string {
+/** The cut-off beside today, in words: "today" ("today at 14:00" with its hour given), "in 2 days", "3 days ago"; "" with no cut-off. Both YYYY-MM-DD. */
+export function cutoffWords(cutoffDate: string | null, today: string, time = ""): string {
   if (!cutoffDate) return "";
   const days = Math.round((Date.parse(`${cutoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
   if (Number.isNaN(days)) return "";
-  if (days === 0) return "today";
+  if (days === 0) return time ? `today at ${time}` : "today";
   if (days === 1) return "tomorrow";
   if (days === -1) return "yesterday";
   return days > 0 ? `in ${days} days` : `${-days} days ago`;
@@ -235,30 +250,30 @@ export function cutoffWords(cutoffDate: string | null, today: string): string {
 /** The days before a cut-off from which it shows amber (Council Outlay 14, D9). */
 export const CUTOFF_NEAR_DAYS = 3;
 
-/** How a cut-off stands beside today: "passed" (red), "near" (amber, within 3 days), or "far". "" with no cut-off. */
-export function cutoffState(cutoffDate: string | null, today: string): "passed" | "near" | "far" | "" {
+/** How a cut-off stands beside today: "passed" (red), "near" (amber, within 3 days), or "far". "" with no cut-off. With an hour ("HH:MM") it passes at that hour, without one at the end of its day. */
+export function cutoffState(cutoffDate: string | null, today: string, time = "", now = clock()): "passed" | "near" | "far" | "" {
   if (!cutoffDate) return "";
   const days = Math.round((Date.parse(`${cutoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
   if (Number.isNaN(days)) return "";
-  return days < 0 ? "passed" : days <= CUTOFF_NEAR_DAYS ? "near" : "far";
+  return days < 0 || (days === 0 && !!time && time <= now) ? "passed" : days <= CUTOFF_NEAR_DAYS ? "near" : "far";
 }
 
 /** What stands against cargo still going on a sailing: "closed for cargo, cut-off passed 3 days ago"; "" when nothing does. */
-export function lateWords(sailing: { stage?: string; cutoffDate: string | null }, today: string): string {
-  const passed = cutoffState(sailing.cutoffDate, today) === "passed";
-  return [linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : "", passed ? `cut-off passed ${cutoffWords(sailing.cutoffDate, today)}` : ""].filter(Boolean).join(", ");
+export function lateWords(sailing: { stage?: string; cutoffDate: string | null; cutoffTime?: string }, today: string): string {
+  const passed = cutoffState(sailing.cutoffDate, today, sailing.cutoffTime) === "passed";
+  return [stageOf(sailing) !== "open" ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : "", passed ? `cut-off passed ${cutoffWords(sailing.cutoffDate, today, sailing.cutoffTime)}` : ""].filter(Boolean).join(", ");
 }
 
 /** The colour of a cut-off's remark. */
 export const CUTOFF_TONE = { passed: "text-red-600", near: "text-amber-700", far: "text-slate-500", "": "" } as const;
 
-/** What "Edit sailing" would change, as the request sends it: only the facts that differ, with the three details always. */
+/** What "Edit sailing" would change, as the request sends it: only the facts that differ, with the details always. */
 export function sailingEditOf(
   sailing: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string },
-  form: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null },
+  form: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime: string; docsCutoffDate: string | null; docsCutoffTime: string; departureDate: string | null },
 ) {
   const facts = (["vessel", "voyage", "pol", "pod", "hub", "containerType"] as const).filter((k) => form[k].trim() !== sailing[k]);
-  return { containerCount: form.containerCount, cutoffDate: form.cutoffDate, departureDate: form.departureDate, ...Object.fromEntries(facts.map((k) => [k, form[k].trim()])) };
+  return { containerCount: form.containerCount, cutoffDate: form.cutoffDate, cutoffTime: form.cutoffDate ? form.cutoffTime : "", docsCutoffDate: form.docsCutoffDate, docsCutoffTime: form.docsCutoffDate ? form.docsCutoffTime : "", departureDate: form.departureDate, ...Object.fromEntries(facts.map((k) => [k, form[k].trim()])) };
 }
 
 /** The fields "Edit sailing" shows, with their names in words. */
@@ -271,10 +286,13 @@ const EDIT_FIELDS = [
   ["containerType", "Container type"],
   ["containerCount", "Containers"],
   ["cutoffDate", "Cut-off"],
+  ["cutoffTime", "Cut-off hour"],
+  ["docsCutoffDate", "Documents cut-off"],
+  ["docsCutoffTime", "Documents cut-off hour"],
   ["departureDate", "Departure date"],
 ] as const;
 type EditField = (typeof EDIT_FIELDS)[number][0];
-type EditValues = Record<EditField, string | number | null>;
+type EditValues = Partial<Record<EditField, string | number | null>>;
 
 /**
  * "Edit sailing" refused because a colleague changed the sailing meanwhile, and the sailing read

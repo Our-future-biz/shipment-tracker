@@ -52,12 +52,20 @@ export interface SailingInput {
   containerCount?: number;
   /** The day cargo must be in by, YYYY-MM-DD; none when left out. */
   cutoffDate?: string | null;
+  /** Its hour, "HH:MM"; "" or left out for the whole day. */
+  cutoffTime?: string;
+  /** The day the documents must be in by, and its hour; none when left out. */
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string;
   /** The day it leaves, YYYY-MM-DD; none when left out. */
   departureDate?: string | null;
 }
 
 /** A sailing as it is saved: every field trimmed, a week written "WEEK 44", one container, no cut-off and no departure date unless given. */
-export type SailingValues = Required<Omit<SailingInput, "cutoffDate" | "departureDate">> & { cutoffDate: string | null; departureDate: string | null };
+export type SailingValues = Required<Omit<SailingInput, "cutoffDate" | "docsCutoffDate" | "departureDate">> & { cutoffDate: string | null; docsCutoffDate: string | null; departureDate: string | null };
+
+/** A box as a handling agent proposes it: its cut-off is a day alone; the hour and the documents cut-off are ours to add on the sailing. */
+export type ProposedBoxValues = Omit<SailingValues, "cutoffTime" | "docsCutoffDate" | "docsCutoffTime">;
 
 const tidy = (s: string | undefined) => (s ?? "").trim().replace(/\s+/g, " ");
 
@@ -99,7 +107,7 @@ export function checkSailingFacts(input: Partial<SailingFacts>): { facts: Sailin
 export function checkSailingInput(input: SailingInput, today: string): { values: SailingValues } | { error: string } {
   const checked = checkSailingFacts(input);
   if ("error" in checked) return checked;
-  const details = { containerCount: input.containerCount ?? 1, cutoffDate: input.cutoffDate || null, departureDate: input.departureDate || null };
+  const details = { containerCount: input.containerCount ?? 1, cutoffDate: input.cutoffDate || null, cutoffTime: input.cutoffTime ?? "", docsCutoffDate: input.docsCutoffDate || null, docsCutoffTime: input.docsCutoffTime ?? "", departureDate: input.departureDate || null };
   const wrong = sailingDetailsProblem(details, today);
   if (wrong) return { error: wrong };
   return { values: { ...checked.facts, ...details } };
@@ -125,6 +133,18 @@ export const sailingLate = (s: { stage: string; departureDate: string | null; cu
   const due = s.departureDate ?? s.cutoffDate;
   return !stageHasLeft(s.stage) && due !== null && due < today;
 };
+/** A moment in Prague: its day, YYYY-MM-DD, and its time, "HH:MM". */
+export interface Moment {
+  day: string;
+  time: string;
+}
+/** Cargo had to be in by now: the cut-off's day is over, or its hour has come where it has one. */
+export const cutoffPassed = (s: { cutoffDate: string | null; cutoffTime?: string }, now: Moment): boolean =>
+  s.cutoffDate !== null && (s.cutoffDate < now.day || (s.cutoffDate === now.day && !!s.cutoffTime && s.cutoffTime <= now.time));
+/** Still Open and past its cut-off (Council Outlay 19, K12): it counts as closed for linking. Its stage stays a person's to change. */
+export const closedByCutoff = (s: { stage: string; cutoffDate: string | null; cutoffTime?: string }, now: Moment): boolean => s.stage === "open" && cutoffPassed(s, now);
+/** Whether a shipment linked to it now keeps the reason why it still goes on it. */
+export const linkAsksReason = (s: { stage: string; cutoffDate: string | null; cutoffTime?: string }, now: Moment): boolean => s.stage !== "open" || cutoffPassed(s, now);
 export const LINK_REASON_MAX = 300;
 
 /**
@@ -140,12 +160,14 @@ export function stageChange(now: string, next: unknown, note = ""): { change: Sa
 
 /**
  * Why shipments cannot be linked to a sailing at this stage with this reason, or null: an open
- * sailing takes them without one; from "Closed for cargo" on, the reason is asked.
+ * sailing takes them without one; from "Closed for cargo" on, and once an Open one is past its
+ * cut-off (`byCutoff`), the reason is asked.
  */
-export function linkReasonRefusal(stage: string, reason: string | undefined): string | null {
+export function linkReasonRefusal(stage: string, reason: string | undefined, byCutoff = false): string | null {
   const text = (reason ?? "").trim();
   if (text.length > LINK_REASON_MAX) return `Keep the reason to ${LINK_REASON_MAX} characters.`;
   if (stage !== "open" && !text) return `This sailing is ${(isSailingStage(stage) ? SAILING_STAGE_LABEL[stage] : stage).toLowerCase()}: say why the shipment still goes on it.`;
+  if (byCutoff && !text) return "The cut-off of this sailing has passed: say why the shipment still goes on it.";
   return null;
 }
 
@@ -159,6 +181,11 @@ export interface SailingDetails {
   containerCount: number;
   /** YYYY-MM-DD, or null for none. */
   cutoffDate: string | null;
+  /** "HH:MM", or "" for the whole day; left out, it stays with its day and goes when the day is changed. */
+  cutoffTime?: string;
+  /** YYYY-MM-DD, or null for none; left out, it stays as it is, and so does its hour. */
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string;
   /** YYYY-MM-DD, or null for none; left out, it stays as it is. */
   departureDate?: string | null;
   /** The sailing's own facts: each one left out stays as it is. */
@@ -171,7 +198,31 @@ export interface SailingDetails {
 }
 
 /** A sailing as "Edit sailing" finds it; its stage, where known, decides who moves its departure date. */
-export type SailingStored = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null; stage?: string };
+export type SailingStored = SailingFacts & { containerCount: number; cutoffDate: string | null; cutoffTime?: string; docsCutoffDate?: string | null; docsCutoffTime?: string; departureDate: string | null; stage?: string };
+
+/** A sailing's two cut-offs: the cargo's into the hub, and the documents'. */
+export interface Cutoffs {
+  cutoffDate: string | null;
+  cutoffTime: string;
+  docsCutoffDate: string | null;
+  docsCutoffTime: string;
+}
+
+/** The cut-offs these details leave the sailing with. A page opened before the hour was there sends only the day: the hour stays with its own day. */
+export function cutoffsOf(d: Pick<SailingDetails, "cutoffDate" | "cutoffTime" | "docsCutoffDate" | "docsCutoffTime">, stored: Partial<Cutoffs> | null = null): Cutoffs {
+  const docsCutoffDate = d.docsCutoffDate === undefined ? (stored?.docsCutoffDate ?? null) : d.docsCutoffDate;
+  const hour = (given: string | undefined, day: string | null, was: string | null | undefined, held: string | undefined) => given ?? (day !== null && day === was ? (held ?? "") : "");
+  return {
+    cutoffDate: d.cutoffDate,
+    cutoffTime: hour(d.cutoffTime, d.cutoffDate, stored?.cutoffDate, stored?.cutoffTime),
+    docsCutoffDate,
+    docsCutoffTime: hour(d.docsCutoffTime, docsCutoffDate, stored?.docsCutoffDate, stored?.docsCutoffTime),
+  };
+}
+
+/** A cut-off as the record of changes keeps it: "2026-12-20 14:00", without an hour the day alone, "" for none. */
+export const cutoffStamp = (day: string | null, time = ""): string => (day ? [day, time].filter(Boolean).join(" ") : "");
+const stampParts = (stamp: string): { day: string; time: string } => ({ day: stamp.slice(0, 10), time: stamp.slice(11) });
 
 /** One change of a sailing as the record of changes keeps it: numbers in the amounts, words and dates in the notes. */
 export interface SailingChangeNote {
@@ -193,12 +244,16 @@ const FACT_KINDS: readonly (readonly [keyof SailingFacts, string])[] = [
 
 /**
  * What "Edit sailing" changed besides the number of containers and the departure date: the vessel,
- * the voyage, the ports, the HUB, the container type and the cut-off, old and new in the notes.
+ * the voyage, the ports, the HUB, the container type and the two cut-offs, old and new in the notes.
  */
-export function sailingFactChanges(before: SailingStored, facts: SailingFacts, cutoffDate: string | null): SailingChangeNote[] {
+export function sailingFactChanges(before: SailingStored, facts: SailingFacts, cutoffs: Cutoffs): SailingChangeNote[] {
   const out: SailingChangeNote[] = [];
   for (const [field, kind] of FACT_KINDS) if (facts[field] !== before[field]) out.push({ kind, oldAmount: null, newAmount: null, oldNote: before[field], newNote: facts[field] });
-  if (cutoffDate !== before.cutoffDate) out.push({ kind: "cutoff", oldAmount: null, newAmount: null, oldNote: before.cutoffDate ?? "", newNote: cutoffDate ?? "" });
+  for (const [kind, was, now] of [
+    ["cutoff", cutoffStamp(before.cutoffDate, before.cutoffTime), cutoffStamp(cutoffs.cutoffDate, cutoffs.cutoffTime)],
+    ["docs_cutoff", cutoffStamp(before.docsCutoffDate ?? null, before.docsCutoffTime), cutoffStamp(cutoffs.docsCutoffDate, cutoffs.docsCutoffTime)],
+  ] as const)
+    if (was !== now) out.push({ kind, oldAmount: null, newAmount: null, oldNote: was, newNote: now });
   return out;
 }
 
@@ -206,13 +261,14 @@ export function sailingFactChanges(before: SailingStored, facts: SailingFacts, c
 const farFrom = (day: string, today: string) => Math.abs(Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) > 2 * 366 * 86_400_000;
 // A day that does not exist (31 February) is no date either: Date.parse would roll it into March, and the database refuse it.
 const notADay = (day: string) => !isRealYmd(day);
+const HH_MM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
  * Why these details cannot be saved, in words for the form; null when they can. `today` is
  * YYYY-MM-DD. `stored` is the sailing as it is, null for a new one: a departure date left out stays
  * the stored one, so the cut-off is checked against that too.
  */
-export function sailingDetailsProblem(d: SailingDetails, today: string, stored: { departureDate: string | null; cutoffDate?: string | null } | null = null): string | null {
+export function sailingDetailsProblem(d: SailingDetails, today: string, stored: ({ departureDate: string | null; stage?: string } & Partial<Cutoffs>) | null = null): string | null {
   if (!Number.isInteger(d.containerCount) || d.containerCount < 1 || d.containerCount > CONTAINER_COUNT_MAX) return `Give the number of containers, from 1 to ${CONTAINER_COUNT_MAX}.`;
   if (d.cutoffDate !== null && notADay(d.cutoffDate)) return "The cut-off is not a date.";
   if (d.departureDate != null && notADay(d.departureDate)) return "The departure date is not a date.";
@@ -225,6 +281,22 @@ export function sailingDetailsProblem(d: SailingDetails, today: string, stored: 
   // The same slip in the cut-off. One beside the departure of a sailing that left long ago is right.
   if (d.cutoffDate !== null && d.cutoffDate !== (stored?.cutoffDate ?? null) && farFrom(d.cutoffDate, today) && (departure === null || farFrom(d.cutoffDate, departure)))
     return "The cut-off is more than two years from today: check the year.";
+  const cut = cutoffsOf(d, stored);
+  for (const [name, day, time] of [
+    ["cut-off", cut.cutoffDate, cut.cutoffTime],
+    ["documents cut-off", cut.docsCutoffDate, cut.docsCutoffTime],
+  ] as const) {
+    if (time && !HH_MM.test(time)) return `The hour of the ${name} is not a time: write it as 14:00.`;
+    if (time && day === null) return `Give the day of the ${name} too, or clear its hour.`;
+  }
+  const docs = cut.docsCutoffDate;
+  if (docs === null) return null;
+  if (notADay(docs)) return "The documents cut-off is not a date.";
+  const docsTyped = docs !== (stored?.docsCutoffDate ?? null);
+  // A sailing that left sooner than planned keeps the documents day it had: only a day being typed is judged then.
+  const planned = departure !== storedDeparture && !(stored?.stage !== undefined && stageHasLeft(stored.stage));
+  if (departure !== null && docs > departure && (docsTyped || planned)) return "The documents cut-off cannot be after the departure date.";
+  if (docsTyped && farFrom(docs, today) && (departure === null || farFrom(docs, departure))) return "The documents cut-off is more than two years from today: check the year.";
   return null;
 }
 
@@ -246,17 +318,17 @@ const leftAs = (note: string): boolean => SAILING_STAGES.some((s) => stageHasLef
  */
 export function datesBeforeLeaving(
   record: readonly { kind: string; oldNote: string; newNote: string; changedAt: Date }[],
-  now: { departureDate: string | null; cutoffDate: string | null },
-): { departureDate?: string | null; cutoffDate?: string | null } {
+  now: { departureDate: string | null; cutoffDate: string | null; cutoffTime?: string },
+): { departureDate?: string | null; cutoffDate?: string | null; cutoffTime?: string } {
   const left = record.find((c) => c.kind === "stage" && leftAs(c.newNote) && !leftAs(c.oldNote));
   if (!left) return {};
   const moved = (kind: string, stored: string | null) => record.find((c) => c.kind === kind && c.changedAt.getTime() === left.changedAt.getTime() && c.newNote === (stored ?? ""));
-  const out: { departureDate?: string | null; cutoffDate?: string | null } = {};
+  const out: { departureDate?: string | null; cutoffDate?: string | null; cutoffTime?: string } = {};
   const departure = moved("departure", now.departureDate);
   if (departure) out.departureDate = departure.oldNote || null;
-  const cutoff = moved("cutoff", now.cutoffDate)?.oldNote;
+  const cutoff = stampParts(moved("cutoff", cutoffStamp(now.cutoffDate, now.cutoffTime))?.oldNote ?? "");
   const sails = departure ? out.departureDate : now.departureDate;
-  if (cutoff && !(sails && cutoff > sails)) out.cutoffDate = cutoff;
+  if (cutoff.day && !(sails && cutoff.day > sails)) Object.assign(out, { cutoffDate: cutoff.day, cutoffTime: cutoff.time });
   return out;
 }
 
@@ -325,7 +397,7 @@ export function sailingEdit(
     return { invalid: DEPARTURE_NOT_YET };
   const notShown = context.costsShown && details.containerCount < stored.containerCount ? costsNotShown(context.costedContainers, context.costsShown, details.containerCount) : null;
   if (notShown) return { invalid: notShown };
-  return { changes: [...moving, ...sailingFactChanges(stored, checked.facts, details.cutoffDate)], facts: checked.facts };
+  return { changes: [...moving, ...sailingFactChanges(stored, checked.facts, cutoffsOf(details, stored))], facts: checked.facts };
 }
 
 /**
@@ -487,14 +559,13 @@ export interface ShipmentFacts {
   estimatedDeparture: string | null;
   /** Its ETA; left out, it is not compared. */
   estimatedArrival?: string | null;
-  closingDate: string | null;
   actualDeparture: string | null;
   pol: string;
   pod: string;
 }
 
 /** The shipment fields "Copy to linked shipments" writes. */
-export type CopiedField = "vessel" | "voyage" | "estimatedDeparture" | "closingDate" | "estimatedArrival";
+export type CopiedField = "vessel" | "voyage" | "estimatedDeparture" | "estimatedArrival";
 
 /** One field the copy would change on a shipment: what it holds now and what the sailing gives. */
 export interface FactChange {
@@ -518,13 +589,13 @@ export interface ShipmentFactsDiff {
 
 /**
  * What a sailing gives that its holder (a shipment, or the sailing's Master Job) has otherwise: the vessel and the
- * voyage once the vessel is named (a week is no vessel), the departure date as the ETD and the cut-off as the Closing
- * Date - each only where the sailing has it. Capitals alone make no other vessel or voyage, as where a Master Job is made
+ * voyage once the vessel is named (a week is no vessel) and the departure date as the ETD - each only where the sailing has
+ * it. Its cut-off is not given: it is the hub's, and the Closing Date is the carrier's (Council Outlay 19, W1). Capitals alone make no other vessel or voyage, as where a Master Job is made
  * (lib/coLoadingMasterJob factsForMasterJob).
  */
 export function factChanges(
-  sailing: Pick<SailingStored, "vessel" | "voyage" | "departureDate" | "cutoffDate">,
-  holder: { vessel?: string | null; voyage?: string | null; estimatedDeparture?: string | null; closingDate?: string | null },
+  sailing: Pick<SailingStored, "vessel" | "voyage" | "departureDate">,
+  holder: { vessel?: string | null; voyage?: string | null; estimatedDeparture?: string | null },
 ): FactChange[] {
   const changes: FactChange[] = [];
   const give = (field: CopiedField, label: string, old: string | null | undefined, next: string | null) => {
@@ -534,7 +605,6 @@ export function factChanges(
   give("vessel", "Vessel", holder.vessel, named ? sailing.vessel : null);
   give("voyage", "Voyage", holder.voyage, named ? sailing.voyage : null);
   give("estimatedDeparture", "ETD", holder.estimatedDeparture, sailing.departureDate);
-  give("closingDate", "Closing Date", holder.closingDate, sailing.cutoffDate);
   return changes;
 }
 
@@ -543,8 +613,8 @@ export const placeKey = (place: string) => (/\(([A-Za-z]{5})\)\s*$/.exec(place)?
 
 /**
  * A sailing's facts beside one of its shipments. The copy writes the vessel and the voyage once the
- * vessel is named (a week is no vessel), the departure date as the shipment's ETD and the cut-off as
- * its Closing Date - each only where the sailing has it, so nothing on a shipment is ever blanked.
+ * vessel is named (a week is no vessel) and the departure date as the shipment's ETD - each only
+ * where the sailing has it, so nothing on a shipment is ever blanked. Never its Closing Date (factChanges).
  * A shipment in a master job takes these from its master job; a cancelled one, and one that has
  * departed, are left as they are. The ports are compared and never written. `etaPort`: the sailing's ETA worked out from
  * its service's transit days (Council Outlay 19, K1), offered where the shipment has none or its ETD moves with it - an

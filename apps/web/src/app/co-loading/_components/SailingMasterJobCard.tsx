@@ -11,6 +11,7 @@ import { useSailingMasterJob, useSailingShipmentFacts } from "@/hooks/useCoLoadi
 import { apiErrorMessage } from "@/lib/api";
 import { useMessages } from "@/lib/toast";
 import { formatDate, businessDateTime } from "@/lib/date";
+import { hubBoxWords } from "../_lib/hubBoxes";
 import { vgmBoxLine } from "../_lib/masterJobVgm";
 import { HINT, LABEL_TEXT, LINK, REF } from "@/styles/ui";
 import { masterJobDiffers, otherVessels, stillFree } from "../_lib/shipmentFacts";
@@ -165,6 +166,17 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
               )}
             </div>
           </div>
+          {/* How far our warehouse is with the box (Council Outlay 19, W6): read from its records, nothing is changed from here. */}
+          {(masterJob.hub?.boxes ?? []).length > 0 && (
+            <div className="text-[13px] text-slate-900">
+              <span className={LABEL_TEXT}>At our hub</span>
+              {masterJob.hub!.boxes.map((b) => (
+                <div key={b.id}>
+                  <span className={REF}>{b.number || "No number yet"}</span>: {hubBoxWords(b)}
+                </div>
+              ))}
+            </div>
+          )}
           {differs.length > 0 && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-amber-700" role="status">
               <span>Differs from the sailing: {differs.join(" · ")}</span>

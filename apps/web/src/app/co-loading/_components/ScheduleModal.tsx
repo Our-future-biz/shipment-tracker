@@ -80,7 +80,8 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
             <thead>
               <tr>
                 <th className={TH}>Sailing</th>
-                <th className={TH}>Cut-off</th>
+                <th className={TH}>Cargo in by</th>
+                {schedule.withDocuments && <th className={TH}>Documents by</th>}
                 <th className={TH}>Departure</th>
                 <th className={TH}>ETA</th>
                 <th className={TH}>Available at hub</th>
@@ -95,6 +96,7 @@ export function ScheduleModal({ open, onClose, service }: { open: boolean; onClo
                     {schedule.rowRoutes && r.route && <span className="block text-[12px] text-slate-500">{r.route}</span>}
                   </td>
                   <td className={`${TD} tabular-nums`}>{r.cutoff}</td>
+                  {schedule.withDocuments && <td className={`${TD} tabular-nums`}>{r.documents}</td>}
                   <td className={`${TD} tabular-nums`}>{r.departure}</td>
                   <td className={`${TD} tabular-nums`}>{r.eta}</td>
                   <td className={`${TD} tabular-nums`}>{r.atHub}</td>

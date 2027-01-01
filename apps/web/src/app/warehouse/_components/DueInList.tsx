@@ -12,7 +12,7 @@ import { formatDate } from "@/lib/date";
 import { useToast } from "@/lib/toast";
 import type { interfaces } from "@/lib/api/client";
 import { BTN_PRIMARY, BTN_SM, EMPTY, HINT, LINK, REF } from "@/styles/ui";
-import { DUE_IN_HEIGHT, dueInJobHref, dueInView, stillDue } from "../_lib/dueIn";
+import { DUE_IN_HEIGHT, dueInCutoffWords, dueInJobHref, dueInView, stillDue } from "../_lib/dueIn";
 import { ImportOutcomeTag } from "./ShipmentImportPicker";
 
 type Job = interfaces.WarehouseDueInShipment;
@@ -22,8 +22,8 @@ type ImportResult = interfaces.WarehouseImportResult;
 const IMPORT_MAX = 200;
 
 /**
- * The jobs due at the warehouse (not received, not cancelled, ETA Warehouse less than 7 days away or passed) that
- * are not positions yet. "Bring in" makes each an expected position, so its pick-up can be arranged before the cargo
+ * The jobs due at the warehouse (not received, not cancelled, ETA Warehouse less than 7 days away or passed, or booked on an
+ * export sailing with its cut-off within 7 days or passed) that are not positions yet. "Bring in" makes each an expected position, so its pick-up can be arranged before the cargo
  * arrives. Collapses to one line while nothing is due; a long list scrolls inside the card.
  */
 export function DueInList() {
@@ -94,7 +94,20 @@ export function DueInList() {
             ),
           },
           { title: "Customer", dataIndex: "customerName", key: "customer", render: (v: string) => v || <span className={EMPTY}>—</span> },
-          { title: "ETA Warehouse", dataIndex: "etaWarehouse", key: "eta", render: (v: string) => formatDate(v) },
+          { title: "ETA Warehouse", dataIndex: "etaWarehouse", key: "eta", render: (v: string) => formatDate(v) || <span className={EMPTY}>—</span> },
+          {
+            title: "Sailing",
+            key: "sailing",
+            render: (_: unknown, { sailing: s }: Job) =>
+              s ? (
+                <>
+                  {[s.name, s.hub].filter(Boolean).join(" · ")}
+                  {s.cutoffDate && <span className={`block text-[12px] ${s.late ? "font-medium text-red-600" : "text-slate-500"}`}>{dueInCutoffWords(s, formatDate)}</span>}
+                </>
+              ) : (
+                <span className={EMPTY}>—</span>
+              ),
+          },
           { title: "Cargo", dataIndex: "dimensionsSummary", key: "cargo", render: (v: string) => v || <span className={EMPTY}>—</span> },
           { title: "Status", dataIndex: "status", key: "status" },
           { title: "", key: "result", render: (_: unknown, j: Job) => {

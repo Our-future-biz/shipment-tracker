@@ -30,7 +30,7 @@ const box: BoxUtilization = {
 const facts = { shipper: "Shanghai Tools", consignee: "Praha Trade", houseBolNumber: "HBL1" };
 const own = new Map([["mine", facts], ["mine-off", facts]]);
 const item: CoLoadingSailingItem = {
-  id: "sail", serviceId: "svc", vessel: "WEEK 2", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: "2027-01-05", departureDate: null,
+  id: "sail", serviceId: "svc", vessel: "WEEK 2", voyage: "", pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC", containerCount: 1, cutoffDate: "2027-01-05", cutoffTime: "", docsCutoffDate: null, docsCutoffTime: "", departureDate: null,
   stage: "open", createdByName: "SECRET COLLEAGUE", createdAt: "2026-12-29T00:00:00Z", costedContainers: [1], notTold: 7,
 };
 

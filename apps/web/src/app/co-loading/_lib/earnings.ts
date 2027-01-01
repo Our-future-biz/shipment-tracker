@@ -6,6 +6,7 @@ import { businessDayOf, formatDate } from "@/lib/date";
 import { fmtMoney } from "@/lib/money";
 import { lapsedTickWords, TICK_WAITS_WORDS, tickWaits } from "./accruals";
 import { LOAD_STATE_LABEL, loadStateOf } from "./loadState";
+import { cutoffText } from "./sailings";
 
 export type SailingEarnings = interfaces.SailingEarnings;
 export type EarningsRow = interfaces.EarningsRow;
@@ -233,7 +234,9 @@ export function changeWords(c: BoxCostChange, severalContainers: boolean, format
   if (c.kind === "containers") return `Number of containers: ${c.oldAmount ?? "—"} → ${c.newAmount ?? "—"}`;
   if (c.kind === "departure") return `Departure date: ${c.oldNote ? formatDate(c.oldNote) : "none"} → ${c.newNote ? formatDate(c.newNote) : "none"}`;
   if (c.kind === "costs_checked") return `Box costs checked for the departure date ${c.newNote ? formatDate(c.newNote) : "none"} and left as they are`;
-  if (c.kind === "cutoff") return `Cut-off: ${c.oldNote ? formatDate(c.oldNote) : "none"} → ${c.newNote ? formatDate(c.newNote) : "none"}`;
+  // With the hour behind the day where there is one: "2026-12-20 14:00".
+  const cutoff = (note: string) => cutoffText(note.slice(0, 10), note.slice(11), formatDate) || "none";
+  if (c.kind === "cutoff" || c.kind === "docs_cutoff") return `${c.kind === "cutoff" ? "Cut-off" : "Documents cut-off"}: ${cutoff(c.oldNote)} → ${cutoff(c.newNote)}`;
   // What the sailing's own history keeps in the same record (Council Outlay 14, C3 and C5).
   if (c.kind === "stage") return `Stage: ${c.oldNote || "none"} → ${c.newNote || "none"}`;
   if (c.kind === "note") return c.newNote ? (c.oldNote ? "Hand-over note changed" : "Hand-over note written") : "Hand-over note cleared";

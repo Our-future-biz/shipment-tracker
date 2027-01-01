@@ -37,6 +37,14 @@ describe("the sailings a customer can still book", () => {
 });
 
 describe("the schedule", () => {
+  it("says both cut-offs with their hour, the documents' only where a sailing has one, and leaves out one past its hour", () => {
+    const two = scheduleOf("X", [sailing("WEEK 50", "2026-12-10", { cutoffTime: "14:00", docsCutoffDate: "2026-12-02", docsCutoffTime: "12:00" }), sailing("WEEK 51", "2026-12-17")], "2026-11-26", (d) => d);
+    expect(two.withDocuments).toBe(true);
+    expect(two.rows.map((r) => [r.cutoff, r.documents])).toEqual([["2026-12-01 14:00", "2026-12-02 12:00"], ["2026-12-01", "—"]]);
+    expect(scheduleText(two)).toContain("WEEK 50: cargo in by 2026-12-01 14:00, documents by 2026-12-02 12:00, departure 2026-12-10");
+    expect(bookableSailings([sailing("PAST", "2026-12-10", { cutoffDate: "2026-11-26", cutoffTime: "00:00" })], "2026-11-26")).toEqual([]);
+  });
+
   it("gives each sailing's cut-off, departure, ETA and the day at the hub - no room, no money", () => {
     const s = scheduleOf("Import from Shanghai", [sailing("WEEK 50", "2026-12-10")], today, fmt);
     expect(s).toEqual({
@@ -44,17 +52,18 @@ describe("the schedule", () => {
       route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)",
       rowRoutes: false,
       madeOn: "26.11.2026",
+      withDocuments: false,
       note: SCHEDULE_NOTE,
-      rows: [{ sailing: "WEEK 50", route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", cutoff: "01.12.2026", departure: "10.12.2026", eta: "21.12.2026", atHub: "24.12.2026" }],
+      rows: [{ sailing: "WEEK 50", route: "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", cutoff: "01.12.2026", documents: "—", departure: "10.12.2026", eta: "21.12.2026", atHub: "24.12.2026" }],
     });
     expect(scheduleText(s).split("\n")).toEqual([
       "Import from Shanghai — sailing schedule",
       "Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)",
       "As of 26.11.2026",
       "",
-      "WEEK 50: cut-off 01.12.2026, departure 10.12.2026, ETA 21.12.2026, available at the hub 24.12.2026",
+      "WEEK 50: cargo in by 01.12.2026, departure 10.12.2026, ETA 21.12.2026, available at the hub 24.12.2026",
       "",
-      "Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our warehouse.",
+      "Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our warehouse.",
     ]);
     expect(scheduleText(scheduleOf("X", [], today, fmt))).toContain("No sailing open for booking at the moment.");
     expect(scheduleFileName("Import from Shanghai", today)).toBe("Import_from_Shanghai_schedule_2026-11-26");
@@ -65,7 +74,7 @@ describe("the schedule", () => {
     const same = scheduleOf("X", [sailing("WEEK 50", "2026-12-10"), sailing("WEEK 51", "2026-12-17")], today, fmt);
     expect(same.route).toBe("Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)");
     expect(same.rowRoutes).toBe(false);
-    expect(scheduleText(same)).toContain("\nWEEK 51: cut-off");
+    expect(scheduleText(same)).toContain("\nWEEK 51: cargo in by");
 
     const differ = scheduleOf("X", [sailing("WEEK 50", "2026-12-10"), sailing("WEEK 51", "2026-12-17", { pod: "Rotterdam (NLRTM)" })], today, fmt);
     expect(differ.route).toBe("");
@@ -73,8 +82,8 @@ describe("the schedule", () => {
     expect(differ.rows.map((r) => r.route)).toEqual(["Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)", "Shanghai (CNSHA) → Rotterdam (NLRTM) → Praha (CZPRG)"]);
     const lines = scheduleText(differ).split("\n");
     expect(lines.slice(0, 2)).toEqual(["X — sailing schedule", "As of 26.11.2026"]);
-    expect(lines).toContain("WEEK 50 (Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)): cut-off 01.12.2026, departure 10.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
-    expect(lines).toContain("WEEK 51 (Shanghai (CNSHA) → Rotterdam (NLRTM) → Praha (CZPRG)): cut-off 01.12.2026, departure 17.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
+    expect(lines).toContain("WEEK 50 (Shanghai (CNSHA) → Hamburg (DEHAM) → Praha (CZPRG)): cargo in by 01.12.2026, departure 10.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
+    expect(lines).toContain("WEEK 51 (Shanghai (CNSHA) → Rotterdam (NLRTM) → Praha (CZPRG)): cargo in by 01.12.2026, departure 17.12.2026, ETA 21.12.2026, available at the hub 24.12.2026");
     expect(buildSchedulePdf(differ).getNumberOfPages()).toBe(1);
   });
 
@@ -149,6 +158,6 @@ describe("the schedule's footnote (Council Outlay 19, S5)", () => {
     expect(scheduleNote("export")).toBe(SCHEDULE_NOTE);
     expect(scheduleNote(" Import ")).toBe(SCHEDULE_NOTE_IMPORT);
     expect(scheduleNote(undefined)).toBe(SCHEDULE_NOTE);
-    expect(scheduleText(scheduleOf("X", [], "2026-11-26", (d) => d, "import")).split("\n").at(-1)).toBe("Planned dates; they may change with the carrier. The cut-off is the day the cargo must be at our agent's warehouse at origin.");
+    expect(scheduleText(scheduleOf("X", [], "2026-11-26", (d) => d, "import")).split("\n").at(-1)).toBe("Planned dates; they may change with the carrier. “Cargo in by” is when the cargo must be at our agent's warehouse at origin.");
   });
 });

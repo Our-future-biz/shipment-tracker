@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checklistProgress, hubDue, missingInHub, redMarks } from "../lib/coLoadingToday";
+import { checklistProgress, hubDue, hubMark, missingInHub, redMarks } from "../lib/coLoadingToday";
 
 // The morning view's rules (Council Outlay 19, step 3).
 const TODAY = "2027-01-04";
@@ -8,6 +8,15 @@ describe("cargo not in the hub (K6)", () => {
   it("is asked about from three days before the cut-off until the sailing leaves", () => {
     const at = (stage: string, cutoffDate: string | null) => hubDue({ stage, cutoffDate }, TODAY);
     expect([at("open", "2027-01-07"), at("closed", "2027-01-02"), at("open", "2027-01-08"), at("open", null), at("departed", "2027-01-02")]).toEqual([true, true, false, false, false]);
+  });
+
+  it("goes by our warehouse where it has a record of the cargo, whatever was marked; Loaded and Short-shipped stay a person's (W3)", () => {
+    const shown = (mark: string, warehouse?: string) => hubMark(mark, warehouse);
+    expect(shown("in_hub", "expected")).toEqual({ loadState: "booked", fromWarehouse: true });
+    expect(shown("booked", "received")).toEqual({ loadState: "in_hub", fromWarehouse: true });
+    expect(shown("in_hub")).toEqual({ loadState: "in_hub", fromWarehouse: false });
+    expect([shown("loaded", "expected"), shown("short_shipped", "received")].map((m) => m.loadState)).toEqual(["loaded", "short_shipped"]);
+    expect(missingInHub([{ shipmentId: "a", counted: true, loadState: "in_hub" }], new Map([["a", "expected"]]))).toEqual({ missing: 1, of: 1 });
   });
 
   it("counts what is neither marked nor in our warehouse; cancelled and short-shipped cargo is not waited for", () => {
@@ -36,6 +45,12 @@ describe("what rings the bell (K5)", () => {
   it("is silent for a sailing in order, and for amber marks only", () => {
     expect(redMarks({ ...sailing, screening: { unscreened: 2, hits: 0 }, inHub: { missing: 3, of: 9 }, toPutRight: 0, shortShipped: 1 }, TODAY)).toEqual([]);
     expect(redMarks({ ...sailing, cutoffDate: "2027-01-02", inHub: { missing: 0, of: 9 } }, TODAY)).toEqual([]);
+  });
+
+  it("rings for cargo missing once the hour of the cut-off has passed, not before", () => {
+    const today = { ...sailing, cutoffDate: TODAY, cutoffTime: "12:00", inHub: { missing: 3, of: 9 } };
+    expect(redMarks(today, TODAY, "11:59")).toEqual([]);
+    expect(redMarks(today, TODAY, "12:00")).toEqual(["Cut-off passed, 3 of 9 not in the hub"]);
   });
 
   it("names each red mark", () => {

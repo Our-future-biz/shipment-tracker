@@ -8,7 +8,7 @@ import { coLoadingAgentFileTable as files } from "../schemas/coLoadingAgentFile.
 import { waitingFiles } from "./coLoadingAgentFile.repository";
 import type { BookingFields } from "../lib/coLoadingBooking";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
-import type { SailingValues } from "../lib/coLoadingSailing";
+import type { ProposedBoxValues } from "../lib/coLoadingSailing";
 import { sameFigures } from "../lib/coLoadingAgentMeasure";
 import { AGENT_MEASURED_ACCEPTED_FIELD, AGENT_MEASURED_FIELD, AGENT_RECEIVED_FIELD } from "../lib/shipmentHistory";
 import type { MeasuredFigures } from "../interfaces/interfaces";
@@ -115,6 +115,7 @@ class CoLoadingAgentQueueRepository {
         voyage: sailings.voyage,
         stage: sailings.stage,
         cutoffDate: sailings.cutoffDate,
+        cutoffTime: sailings.cutoffTime,
         departureDate: sailings.departureDate,
         loadState: links.loadState,
         shortReason: links.shortReason,
@@ -463,7 +464,7 @@ class CoLoadingAgentQueueRepository {
   // ─── The boxes the agent proposes ───
 
   /** Keeps a box the agent proposes. "earlier": this form (`requestId`) was sent before. */
-  async propose(values: { serviceId: string; agentCustomerId: string; note: string; requestId: string | null } & SailingValues, companyId: string, by: By, judge: ServiceJudge, dayStart: Date): Promise<{ id: string } | { earlier: CoLoadingBoxProposalRecord }> {
+  async propose(values: { serviceId: string; agentCustomerId: string; note: string; requestId: string | null } & ProposedBoxValues, companyId: string, by: By, judge: ServiceJudge, dayStart: Date): Promise<{ id: string } | { earlier: CoLoadingBoxProposalRecord }> {
     return db.transaction(async (tx) => {
       const service = await heldService(tx, values.serviceId, companyId);
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-agent-ask:${companyId}:${values.agentCustomerId}`}))`);

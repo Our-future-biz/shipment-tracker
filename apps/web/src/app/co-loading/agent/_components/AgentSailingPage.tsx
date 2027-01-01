@@ -27,7 +27,7 @@ import { agentRunsBoxes } from "../../_lib/agentQueue";
 import { containersWords, isAboard, noVolumeWords, rowNotes, tableCbm, tableFreightTons, tableKg } from "../../_lib/boxUtilization";
 import { LOAD_STATE_LABEL } from "../../_lib/loadState";
 import { dangerousText } from "../../_lib/manifest";
-import { arrivalWords, cutoffState, sailingTitle } from "../../_lib/sailings";
+import { arrivalWords, cutoffState, cutoffText, sailingTitle } from "../../_lib/sailings";
 import { AgentRecordCard } from "../../_components/AgentRecordCard";
 import { Meter, NoMeter } from "../../_components/BoxMeters";
 import { PhoneCard, PhoneCards } from "../../_components/PhoneCards";
@@ -66,7 +66,8 @@ function SailingFacts({ sailing }: { sailing: AgentSailing }) {
         <BoxFact label="Port of Discharge">{sailing.pod}</BoxFact>
         <BoxFact label="HUB">{sailing.hub}</BoxFact>
         <BoxFact label="Container Type">{containersWords(sailing)}</BoxFact>
-        <BoxFact label="Cut-off">{formatDayWords(sailing.cutoffDate)}</BoxFact>
+        <BoxFact label="Cargo in by">{cutoffText(sailing.cutoffDate, sailing.cutoffTime, formatDayWords)}</BoxFact>
+        {sailing.docsCutoffDate && <BoxFact label="Documents by">{cutoffText(sailing.docsCutoffDate, sailing.docsCutoffTime, formatDayWords)}</BoxFact>}
         <BoxFact label="Departure">{formatDayWords(sailing.departureDate)}</BoxFact>
         <BoxFact label="Arrival">{arrivalWords(sailing, formatDayWords)}</BoxFact>
       </div>
@@ -362,7 +363,7 @@ export function AgentSailingPage() {
   const back = useTakeBack((b: AgentBooking) => withdraw.mutateAsync({ id: b.id, expected: b.updatedAt }), "Booking withdrawn");
   const today = businessToday();
   const openForCargo = !!data && takesCargo(data.sailing, today);
-  const late = openForCargo && cutoffState(data.sailing.cutoffDate, today) === "passed";
+  const late = openForCargo && cutoffState(data.sailing.cutoffDate, today, data.sailing.cutoffTime) === "passed";
   const fills = !!data && agentRunsBoxes(data.sailing);
   const missing = box ? agentMissingWords(box.missing) : "";
   // "Book cargo" on the home leads here with the form open, once: a reload or the way back does not open it again.

@@ -15,7 +15,7 @@ import { NO_REASON } from "../_lib/refuseReasons";
 import { InChargeField, MoneyNote, ScreenedNote, useInCharge, useScreenedAccept } from "./AcceptWith";
 import { MoreOfBooking } from "./MoreOfBooking";
 import { RefuseReason } from "./RefuseReason";
-import { linkNeedsReason, SAILING_STAGE_LABEL, stageOf } from "../_lib/sailings";
+import { closedWords, linkNeedsReason } from "../_lib/sailings";
 
 interface DecideBookingModalProps {
   asked: { booking: interfaces.AgentBookingToDecide; answer: "accept" | "refuse" } | null;
@@ -155,7 +155,7 @@ export function DecideBookingModal({ asked, sailing, coordinatorIds, onClose, on
                   setError(null);
                 }}
               />
-              <span className={HINT}>This sailing is {SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}: its history keeps the reason. The agent does not see it.</span>
+              <span className={HINT}>This sailing is {closedWords(sailing)}: its history keeps the reason. The agent does not see it.</span>
             </label>
           )}
           {error && (

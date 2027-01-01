@@ -26,7 +26,7 @@ import { sailingScreening, type SailingScreening, type ShipmentParties } from ".
 import { lastScreeningsOf, type PartiesScreening } from "./coLoadingScreeningRead";
 import { boxStripped, warehouseStatesOf } from "./coLoadingWarehouseFacts";
 import { agentWaitingOf, checklistsOf, inHubOf } from "./coLoadingToday";
-import { cameIn, unmarkedCargo } from "../lib/coLoadingToday";
+import { hubMark, toComeIn } from "../lib/coLoadingToday";
 import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 import { NAMES_AT_ONCE, type Transit, boardMarks, fillOf, masterJobArrivalsOf, toItem, toPutRightOf, today, todayMarks } from "./coLoadingSailingShared";
@@ -86,9 +86,10 @@ export class CoLoadingSailingReads {
       warehouseShown: warehouse.shown,
       tolerancePct: warehouse.tolerancePct,
       rows: box.rows.map((r) => {
-        // Our own warehouse is where an export box is packed: an import one is packed abroad, so only the marks tell (Council Outlay 19, K6).
-        const missing = unmarkedCargo(r) && (service.direction !== "export" || (warehouse.shown && !cameIn(stateOf.get(r.shipmentId)?.state)));
-        return { ...r, ...(warehouse.shown ? { warehouse: stateOf.get(r.shipmentId) ?? null } : {}), ...(missing ? { notInHub: true as const } : {}) };
+        // Our own warehouse is where an export box is packed: an import one is packed abroad, so only the marks tell (Council Outlay 19, K6, W3).
+        const mark = hubMark(r.loadState, service.direction === "export" ? stateOf.get(r.shipmentId)?.state : undefined);
+        const missing = toComeIn(r) && mark.loadState === "booked" && (service.direction !== "export" || warehouse.shown);
+        return { ...r, ...(mark.fromWarehouse ? { loadState: mark.loadState, hubFromWarehouse: true as const } : {}), ...(warehouse.shown ? { warehouse: stateOf.get(r.shipmentId) ?? null } : {}), ...(missing ? { notInHub: true as const } : {}) };
       }),
     };
   }

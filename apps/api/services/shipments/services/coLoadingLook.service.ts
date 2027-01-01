@@ -1,8 +1,8 @@
-import { businessDay } from "../../../lib/businessDate";
 import type { CoLoadingBoard, SailingsToLookAt } from "../interfaces/interfaces";
 import { canManageServices } from "../lib/coLoadingService";
 import { redMarks } from "../lib/coLoadingToday";
 import { coLoadingSailingService } from "./coLoadingSailing.service";
+import { rightNow } from "../lib/coLoadingClock";
 import { coLoadingServiceService } from "./coLoadingService.service";
 
 /** How long one reading of the company's board answers every bell of it: many people's bells ask at the same moment. */
@@ -37,10 +37,10 @@ class CoLoadingLookService {
     const own = canManageServices(actor.role ?? "") ? services : services.filter((s) => s.coordinatorIds.includes(actor.userID));
     if (own.length === 0) return none;
     const board = await boardOf(actor.companyID);
-    const today = businessDay(new Date());
+    const { day: today, time } = rightNow();
     const mine = new Set(own.map((s) => s.id));
     const red = [...board.sailings, ...board.onTheWater].flatMap((s) => {
-      const marks = mine.has(s.serviceId) ? redMarks(s, today) : [];
+      const marks = mine.has(s.serviceId) ? redMarks(s, today, time) : [];
       return marks.length > 0 ? [{ sailingId: s.id, serviceId: s.serviceId, sailing: [s.vessel, s.voyage].filter(Boolean).join(" "), service: s.serviceLabel, marks }] : [];
     });
     return { count: red.length, sailings: red.slice(0, NAMED_IN_BELL) };

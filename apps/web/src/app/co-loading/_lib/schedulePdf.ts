@@ -1,7 +1,7 @@
 import { jsPDF } from "jspdf";
 import { fontFile } from "@/lib/pdfFonts";
 import { oneLine, twoLines } from "@/lib/loadListPdf";
-import type { Schedule } from "./schedule";
+import type { Schedule, ScheduleRow } from "./schedule";
 
 // The schedule to send as a PDF (Owl Council 2, S11): A4 upright, the service and route on top, one
 // row per sailing - each with its own route under it when the sailings take different ones. Made in
@@ -14,8 +14,18 @@ const INK = "#0f172a";
 const MUTED = "#64748b";
 const LINE = "#cbd5e1";
 const HEAD = "#eef2ff";
-const COLUMNS = ["Sailing", "Cut-off", "Departure", "ETA", "Available at hub"] as const;
-const WIDTHS = [60, 28, 28, 28, 36] as const;
+/** The columns with their widths, and what each says of a sailing; the documents' only where a sailing has such a cut-off. */
+const columnsOf = (s: Schedule): { head: string; width: number; of: (r: ScheduleRow) => string }[] => {
+  const docs = s.withDocuments;
+  return [
+    { head: "Sailing", width: docs ? 40 : 52, of: (r) => r.sailing },
+    { head: "Cargo in by", width: docs ? 32 : 38, of: (r) => r.cutoff },
+    ...(docs ? [{ head: "Documents by", width: 32, of: (r: ScheduleRow) => r.documents }] : []),
+    { head: "Departure", width: docs ? 21 : 27, of: (r) => r.departure },
+    { head: "ETA", width: docs ? 21 : 27, of: (r) => r.eta },
+    { head: "Available at hub", width: docs ? 34 : 36, of: (r) => r.atHub },
+  ];
+};
 
 const toHelvetica = (v: string) => v.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[–—]/g, "-").replace(/→/g, "->").replace(/[^ -~ -ÿ]/g, "?");
 
@@ -52,24 +62,27 @@ export function buildSchedulePdf(s: Schedule, fonts?: { regular: string; bold: s
   font("normal", 8, MUTED);
   doc.text(clean(`As of ${s.madeOn}`), MARGIN, y);
   y += 7;
-  const xs = WIDTHS.reduce<number[]>((acc, w, i) => [...acc, (acc[i - 1] ?? MARGIN) + (i > 0 ? WIDTHS[i - 1]! : 0)], []);
+  const columns = columnsOf(s);
+  const xs = columns.map((_, i) => MARGIN + columns.slice(0, i).reduce((sum, c) => sum + c.width, 0));
   doc.setFillColor(HEAD);
   doc.rect(MARGIN, y, WIDTH, 8, "F");
   font("bold", 7.5, MUTED);
-  COLUMNS.forEach((c, i) => doc.text(clean(c.toUpperCase()), xs[i]! + 2, y + 5.2));
+  columns.forEach((c, i) => doc.text(clean(c.head.toUpperCase()), xs[i]! + 2, y + 5.2));
   y += 8;
-  font("normal", 9.5);
+  // Six columns take a smaller letter, so that a day with its hour is never cut.
+  const size = s.withDocuments ? 8 : 9.5;
+  font("normal", size);
   if (!s.rows.length) {
     doc.text(clean("No sailing open for booking at the moment."), MARGIN + 2, y + 6);
     y += 9;
   }
   for (const r of s.rows) {
-    [r.sailing, r.cutoff, r.departure, r.eta, r.atHub].forEach((v, i) => doc.text(fit(v, WIDTHS[i]! - 3), xs[i]! + 2, y + 6));
+    columns.forEach((c, i) => doc.text(fit(c.of(r), c.width - 3), xs[i]! + 2, y + 6));
     if (s.rowRoutes && r.route) {
       font("normal", 7.5, MUTED);
       const route = doc.splitTextToSize(clean(r.route), WIDTH - 4) as string[];
       route.forEach((line, n) => doc.text(line, MARGIN + 2, y + 10.5 + n * 3.6));
-      font("normal", 9.5);
+      font("normal", size);
       y += 4 + (route.length - 1) * 3.6;
     }
     y += 9;

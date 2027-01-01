@@ -7,11 +7,14 @@ vi.mock("../../topics", () => ({ shipmentDeleted: { publish: vi.fn() }, shipment
 
 import { db } from "../../db/db";
 import { CANCELLED_STATUS } from "../../lib/fieldDefaults";
+import { coLoadingSailingTable } from "../../schemas/coLoadingSailing.schema";
+import { coLoadingSailingShipmentTable } from "../../schemas/coLoadingSailingShipment.schema";
+import { coLoadingServiceTable } from "../../schemas/coLoadingService.schema";
 import { shipmentTable } from "../../schemas/shipment.schema";
 import { warehouseDueIn } from "../../services/warehouseDueIn.service";
 
 // The jobs due at the warehouse, against the shipments database: not received, not released, not cancelled, ETA
-// Warehouse set and less than 7 days from the Prague day (or passed). Runs only under the Encore test runner
+// Warehouse set and less than 7 days from the Prague day (or passed), or booked on an export sailing with its cut-off within 7 days or passed. Runs only under the Encore test runner
 // (SHIPMENTS_DB_TESTS=1, services/shipments/tests/db).
 
 let jobs = 0;
@@ -86,5 +89,52 @@ describe("the jobs due at the warehouse", () => {
     const three = await warehouseDueIn(company, 2, 4);
     expect([...one.shipments, ...two.shipments, ...three.shipments].map((s) => s.shipmentId)).toEqual(ids);
     expect([one.truncated, two.truncated, three.truncated]).toEqual([true, true, false]);
+  });
+});
+
+describe("cargo of an export sailing (Council Outlay 19, W2)", () => {
+  const newSailing = async (companyId: string, more: Partial<typeof coLoadingSailingTable.$inferInsert> = {}, direction: "import" | "export" = "export") => {
+    const [service] = await db.insert(coLoadingServiceTable).values({ companyId, name: `TEST ${randomUUID()}`, serviceName: `T ${randomUUID()}`, mode: "sea_lcl", direction, origin: "Praha (CZPRG)", destination: "Shanghai (CNSHA)", frequency: "weekly" }).returning();
+    const [row] = await db
+      .insert(coLoadingSailingTable)
+      .values({ companyId, serviceId: service!.id, vessel: "MSC Anna", voyage: "445W", pol: "Hamburg (DEHAM)", pod: "Shanghai (CNSHA)", hub: "Praha (CZPRG)", containerType: "40' HC", ...more })
+      .returning();
+    return row!.id;
+  };
+  const booked = async (companyId: string, sailingId: string, more: Partial<typeof coLoadingSailingShipmentTable.$inferInsert> = {}, shipment: Partial<typeof shipmentTable.$inferInsert> = {}) => {
+    const shipmentId = await newShipment(companyId, { tradeDirection: "Export", ...shipment });
+    await db.insert(coLoadingSailingShipmentTable).values({ companyId, sailingId, shipmentId, ...more });
+    return shipmentId;
+  };
+
+  it("is due from 7 days before the cut-off until the sailing leaves, with the sailing named, the earliest day first", async () => {
+    const company = randomUUID();
+    const late = await booked(company, await newSailing(company, { cutoffDate: await pragueDay(-2), stage: "closed" }));
+    const edge = await booked(company, await newSailing(company, { cutoffDate: await pragueDay(7), cutoffTime: "14:00" }));
+    const byEta = await newShipment(company, { etaWarehouse: await pragueDay(1) });
+    // Too far, no cut-off, gone, and an import sailing: none is waited for.
+    await booked(company, await newSailing(company, { cutoffDate: await pragueDay(8) }));
+    await booked(company, await newSailing(company));
+    await booked(company, await newSailing(company, { cutoffDate: await pragueDay(-2), stage: "departed" }));
+    await booked(company, await newSailing(company, { cutoffDate: await pragueDay(1) }, "import"));
+    const { shipments } = await warehouseDueIn(company);
+    expect(shipments.map((s) => s.shipmentId)).toEqual([late, byEta, edge]);
+    expect(shipments.map((s) => s.sailing)).toEqual([
+      { name: "MSC Anna 445W", hub: "Praha (CZPRG)", cutoffDate: await pragueDay(-2), cutoffTime: "", late: true },
+      undefined,
+      { name: "MSC Anna 445W", hub: "Praha (CZPRG)", cutoffDate: await pragueDay(7), cutoffTime: "14:00", late: false },
+    ]);
+    expect(shipments[0]!.etaWarehouse).toBe("");
+  });
+
+  it("is not once it is received, marked in the hub or left behind, taken off the sailing, or another company's", async () => {
+    const [company, other] = [randomUUID(), randomUUID()];
+    const sailing = await newSailing(company, { cutoffDate: await pragueDay(1) });
+    const due = await booked(company, sailing);
+    await booked(company, sailing, {}, { warehouseReceivedDate: await pragueDay(0) });
+    for (const loadState of ["in_hub", "loaded", "short_shipped"]) await booked(company, sailing, { loadState });
+    await booked(company, sailing, { deletedAt: new Date() });
+    await booked(other, await newSailing(other, { cutoffDate: await pragueDay(1) }));
+    expect(await idsOf(company)).toEqual([due]);
   });
 });

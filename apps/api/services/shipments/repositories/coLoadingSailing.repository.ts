@@ -9,7 +9,7 @@ import { coLoadingBoxCostRepository } from "./coLoadingBoxCost.repository";
 import { coLoadingChangeRepository } from "./coLoadingChange.repository";
 import type { BoxCostLineInput } from "../lib/coLoadingBoxCosts";
 import { removedSailingWords, type ChangedBy } from "../lib/coLoadingChange";
-import { cutoffOnLeaving, datesBeforeLeaving, isSailingStage, SAILING_STAGE_LABEL, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
+import { cutoffOnLeaving, cutoffsOf, cutoffStamp, datesBeforeLeaving, isSailingStage, SAILING_STAGE_LABEL, stageHasLeft, type SailingDetails, type SailingFacts } from "../lib/coLoadingSailing";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { type LinkOutcome, LinkedMeanwhile, type MoveJudge, type MoveOutcome, type RemovalJudge, SHOWN_CHANGE, SHOWN_FIELDS, type SaidOfMark, type SailingChange, SailingChangedMeanwhile, type SailingShown, type WithinBox, bookingsWaiting, endLeftBehind, figuresOnLeaving, heldLive, keepLeftBehind, unmarkedOf } from "./coLoadingSailingShared";
 import { CoLoadingSailingLists } from "./coLoadingSailingLists";
@@ -103,7 +103,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
       const departure = leaving && marks.departureOnLeaving && marks.departureOnLeaving !== now.departureDate ? marks.departureOnLeaving : null;
       // A day it left before its cut-off takes the cut-off with it, as Edit sailing keeps it never after the departure date.
       const cutoff = departure ? cutoffOnLeaving(now.cutoffDate, departure) : null;
-      const dates: { departureDate?: string | null; cutoffDate?: string | null } = { ...planned, ...(departure ? { departureDate: departure } : {}), ...(cutoff ? { cutoffDate: cutoff } : {}) };
+      const dates: { departureDate?: string | null; cutoffDate?: string | null; cutoffTime?: string } = { ...planned, ...(departure ? { departureDate: departure } : {}), ...(cutoff ? { cutoffDate: cutoff, cutoffTime: "" } : {}) };
       const [row] = await tx
         .update(sailings)
         .set({ stage, ...(leaving ? await figuresOnLeaving(tx, now) : stageHasLeft(stage) ? {} : { leftPlanningPct: null, leftInlandWeightKg: null }), ...dates, updatedAt: new Date() })
@@ -111,7 +111,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         .returning();
       await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: change.kind, oldAmount: null, newAmount: null, oldNote: change.oldNote, newNote: change.newNote, changedById: by.id, changedByName: by.name });
       if (dates.departureDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "departure", oldAmount: null, newAmount: null, oldNote: now.departureDate ?? "", newNote: dates.departureDate ?? "", changedById: by.id, changedByName: by.name });
-      if (dates.cutoffDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: now.cutoffDate ?? "", newNote: dates.cutoffDate ?? "", changedById: by.id, changedByName: by.name });
+      if (dates.cutoffDate !== undefined) await tx.insert(costChanges).values({ companyId, sailingId: id, containerNo: 0, kind: "cutoff", oldAmount: null, newAmount: null, oldNote: cutoffStamp(now.cutoffDate, now.cutoffTime), newNote: cutoffStamp(dates.cutoffDate, dates.cutoffTime), changedById: by.id, changedByName: by.name });
       return row ?? null;
     });
   }
@@ -318,7 +318,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
       // change - a new cut-off - is not written over unseen. Named: what differs, and who made the
       // last change of one of those fields - not whoever last ticked or marked something on it
       // (Test Council S1-10).
-      const differ = expected ? SHOWN_FIELDS.filter((f) => now[f] !== expected[f]) : [];
+      const differ = expected ? SHOWN_FIELDS.filter((f) => expected[f] !== undefined && now[f] !== expected[f]) : [];
       if (differ.length > 0) {
         const [last] = await tx
           .select({ by: costChanges.changedByName })
@@ -326,7 +326,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
           .where(and(eq(costChanges.companyId, companyId), eq(costChanges.sailingId, id), eq(costChanges.containerNo, 0), inArray(costChanges.kind, differ.map((f) => SHOWN_CHANGE[f].kind))))
           .orderBy(desc(costChanges.changedAt))
           .limit(1);
-        throw new SailingChangedMeanwhile(last?.by ?? "", differ.map((f) => SHOWN_CHANGE[f].words));
+        throw new SailingChangedMeanwhile(last?.by ?? "", [...new Set(differ.map((f) => SHOWN_CHANGE[f].words))]);
       }
       const { changes, facts } = judge(now, await coLoadingBoxCostRepository.costedContainers(id, companyId, tx));
       const [row] = await tx
@@ -334,7 +334,7 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
         .set({
           ...facts,
           containerCount: details.containerCount,
-          cutoffDate: details.cutoffDate,
+          ...cutoffsOf(details, now),
           ...(details.departureDate !== undefined ? { departureDate: details.departureDate } : {}),
           updatedAt: new Date(),
         })

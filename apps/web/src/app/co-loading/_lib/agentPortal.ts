@@ -15,7 +15,7 @@ export const agentSailingHref = (sailingId: string, agent?: string, book = false
 /** The portal's home, at one of its services. */
 export const agentHomeHref = (agent?: string, service?: string): string => `${AGENT_HOME}${query({ agent, service })}`;
 
-type Dated = { stage: string; direction: string; cutoffDate: string | null; departureDate: string | null };
+type Dated = { stage: string; direction: string; cutoffDate: string | null; cutoffTime?: string; departureDate: string | null };
 
 /** Its departure day has passed and it has not left: nothing goes on it until it gets a new date (the server refuses it too). */
 export const awaitsDeparture = (s: Pick<Dated, "stage" | "departureDate">, today: string): boolean => (s.stage === "open" || s.stage === "closed") && s.departureDate !== null && s.departureDate < today;
@@ -29,7 +29,7 @@ export function agentSailingMarks(s: Dated, today: string): { tone: "amber" | "s
   const waits = s.stage === "open" || s.stage === "closed";
   return [
     ...(waits && s.departureDate === today ? [{ tone: "amber" as const, text: "Departs today" }] : []),
-    ...(s.stage === "open" && cutoffState(s.cutoffDate, today) === "passed" ? [{ tone: "amber" as const, text: agentRunsBoxes(s) ? "Cut-off passed" : "Cut-off passed: late booking on request" }] : []),
+    ...(s.stage === "open" && cutoffState(s.cutoffDate, today, s.cutoffTime) === "passed" ? [{ tone: "amber" as const, text: agentRunsBoxes(s) ? "Cut-off passed" : "Cut-off passed: late booking on request" }] : []),
   ];
 }
 

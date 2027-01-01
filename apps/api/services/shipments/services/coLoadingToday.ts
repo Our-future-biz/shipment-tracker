@@ -1,7 +1,7 @@
 import log from "encore.dev/log";
 import { businessDay } from "../../../lib/businessDate";
 import { checklistFor } from "../lib/coLoadingLog";
-import { checklistProgress, hubDue, missingInHub, unmarkedCargo } from "../lib/coLoadingToday";
+import { checklistProgress, hubDue, missingInHub, toComeIn } from "../lib/coLoadingToday";
 import { coLoadingAgentQueueRepository } from "../repositories/coLoadingAgentQueue.repository";
 import { coLoadingLogRepository } from "../repositories/coLoadingLog.repository";
 import { coLoadingSettingRepository } from "../repositories/coLoadingSetting.repository";
@@ -29,11 +29,11 @@ const quietly = async <T>(what: string, read: () => Promise<T>): Promise<T | nul
 
 /**
  * How much of each box's cargo is not in the hub, for the sailings whose cut-off is near or passed (hubDue). Our own warehouse is asked
- * about export cargo nobody marked yet, once for all of them; while it does not answer, those boxes are left out.
+ * about export cargo not marked Loaded or Short-shipped, once for all of them; while it does not answer, those boxes are left out.
  */
 export async function inHubOf(boxes: readonly Box[], today = businessDay(new Date())): Promise<Map<string, { missing: number; of: number }>> {
   const due = boxes.filter((b) => hubDue(b, today));
-  const toAsk = (b: Box) => (b.direction === "export" ? b.rows.filter(unmarkedCargo).map((r) => r.shipmentId) : []);
+  const toAsk = (b: Box) => (b.direction === "export" ? b.rows.filter(toComeIn).map((r) => r.shipmentId) : []);
   const ids = due.flatMap(toAsk);
   const warehouse = ids.length > 0 ? await warehouseStatesOf(ids) : null;
   const states = new Map((warehouse?.states ?? []).map((w) => [w.shipmentId, w.state]));

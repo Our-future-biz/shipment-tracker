@@ -140,7 +140,7 @@ export function loadListMarks(row: Pick<BoxRow, "dangerous" | "adr" | "notStacka
  * `formatDate` writes a day (YYYY-MM-DD) the app's way; `madeOn` is the day it is made.
  */
 export function loadListOf(
-  sailing: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null },
+  sailing: { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime?: string; departureDate: string | null },
   serviceName: string,
   shipments: readonly LoadListShipment[],
   boxRows: readonly BoxRow[],
@@ -184,7 +184,7 @@ export function loadListOf(
       ["Port of Discharge", sailing.pod],
       ["HUB", sailing.hub],
       ["Containers", sailing.containerCount > 1 ? `${sailing.containerCount} × ${sailing.containerType}` : sailing.containerType],
-      ["Cut-off", sailing.cutoffDate ? formatDate(sailing.cutoffDate) : "—"],
+      ["Cut-off", sailing.cutoffDate ? [formatDate(sailing.cutoffDate), sailing.cutoffTime].filter(Boolean).join(" ") : "—"],
       ["Departure", sailing.departureDate ? formatDate(sailing.departureDate) : "—"],
     ],
     rows,

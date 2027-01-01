@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkSailingInput, cutoffOnLeaving, datesBeforeLeaving, DEPARTURE_KEPT, isSailingStage, otherDirection, LINK_REASON_MAX, linkReasonRefusal, linkRefusal, SAILING_STAGES, sailingLate, stageChange, stageHasLeft, moveRefusal, oddInBox, sailingDetailsProblem, sailingEdit, sailingRemovalRefusal, shipmentFactsDiff, SAILING_CONTAINER_TYPES, sailingWeek, checkSailingFacts, VESSEL_MAX } from "../lib/coLoadingSailing";
+import { DEPARTURE_KEPT, LINK_REASON_MAX, SAILING_CONTAINER_TYPES, SAILING_STAGES, VESSEL_MAX, checkSailingFacts, checkSailingInput, closedByCutoff, cutoffOnLeaving, cutoffPassed, cutoffsOf, datesBeforeLeaving, isSailingStage, linkAsksReason, linkReasonRefusal, linkRefusal, moveRefusal, oddInBox, otherDirection, sailingDetailsProblem, sailingEdit, sailingLate, sailingRemovalRefusal, sailingWeek, shipmentFactsDiff, stageChange, stageHasLeft } from "../lib/coLoadingSailing";
 
 const PORTS = { pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", hub: "Praha (CZPRG)", containerType: "40' HC" };
 // A sailing made without them has one container and no cut-off.
-const ONE_BOX = { containerCount: 1, cutoffDate: null, departureDate: null };
+const ONE_BOX = { containerCount: 1, cutoffDate: null, cutoffTime: "", docsCutoffDate: null, docsCutoffTime: "", departureDate: null };
 // The day the rules are judged on: every date below is read against it, never against the clock.
 const TODAY = "2026-11-23";
 
@@ -378,13 +378,12 @@ describe("a sailing's facts beside one of its shipments (Council Outlay 14, A3)"
   const named = { vessel: "MSC Anna", voyage: "445W", ...PORTS, containerCount: 1, cutoffDate: "2026-12-03", departureDate: "2026-12-10" };
   const job = (more = {}) => ({ status: "Booked [IMP]", masterJobId: null, vessel: "", voyage: "", estimatedDeparture: null, closingDate: null, actualDeparture: null, pol: "Shanghai (CNSHA)", pod: "Hamburg (DEHAM)", ...more });
 
-  it("gives the vessel, the voyage, the departure as ETD and the cut-off as Closing Date", () => {
+  it("gives the vessel, the voyage, and the departure as ETD - never the cut-off, which is not the carrier's closing", () => {
     expect(shipmentFactsDiff(named, job(), CANCELLED)).toEqual({
       changes: [
         { field: "vessel", label: "Vessel", old: "", next: "MSC Anna" },
         { field: "voyage", label: "Voyage", old: "", next: "445W" },
         { field: "estimatedDeparture", label: "ETD", old: "", next: "2026-12-10" },
-        { field: "closingDate", label: "Closing Date", old: "", next: "2026-12-03" },
       ],
       mismatches: [],
       skipped: null,
@@ -473,7 +472,9 @@ describe("datesBeforeLeaving", () => {
   ];
 
   it("gives back the planned dates the latest leaving wrote over, whatever stage it has come to since", () => {
-    expect(datesBeforeLeaving(record, { departureDate: "2026-12-29", cutoffDate: "2026-12-29" })).toEqual({ departureDate: "2027-01-08", cutoffDate: "2027-01-06" });
+    expect(datesBeforeLeaving(record, { departureDate: "2026-12-29", cutoffDate: "2026-12-29" })).toEqual({ departureDate: "2027-01-08", cutoffDate: "2027-01-06", cutoffTime: "" });
+    // With the hour it had.
+    expect(datesBeforeLeaving(record.map((r) => (r.kind === "cutoff" ? { ...r, oldNote: "2027-01-06 14:00" } : r)), { departureDate: "2026-12-29", cutoffDate: "2026-12-29" })).toMatchObject({ cutoffDate: "2027-01-06", cutoffTime: "14:00" });
   });
 
   it("keeps a date changed by hand since, and a cut-off that would then be after the departure", () => {
@@ -486,5 +487,37 @@ describe("datesBeforeLeaving", () => {
     expect(datesBeforeLeaving(unplanned, { departureDate: "2026-12-29", cutoffDate: null })).toEqual({ departureDate: null });
     expect(datesBeforeLeaving([record[1]!, record[4]!], { departureDate: "2027-01-08", cutoffDate: null })).toEqual({});
     expect(datesBeforeLeaving([], { departureDate: "2027-01-08", cutoffDate: null })).toEqual({});
+  });
+});
+
+describe("two cut-offs, each with an hour (Council Outlay 19, K12)", () => {
+  const now = { day: "2026-12-20", time: "14:00" };
+  const at = (cutoffDate: string | null, cutoffTime = "", stage = "open") => ({ stage, cutoffDate, cutoffTime });
+
+  it("pass at their hour, and without one at the end of their day", () => {
+    expect([at("2026-12-20", "13:59"), at("2026-12-20", "14:00"), at("2026-12-20", "14:01"), at("2026-12-20"), at("2026-12-19"), at(null)].map((s) => cutoffPassed(s, now))).toEqual([true, true, false, false, true, false]);
+  });
+
+  it("close an Open sailing for linking: a reason is asked, never a refusal", () => {
+    expect([closedByCutoff(at("2026-12-19"), now), closedByCutoff(at("2026-12-19", "", "closed"), now)]).toEqual([true, false]);
+    expect([linkAsksReason(at("2026-12-19"), now), linkAsksReason(at("2026-12-21"), now), linkAsksReason(at("2026-12-21", "", "closed"), now)]).toEqual([true, false, true]);
+    expect(linkReasonRefusal("open", " ", true)).toBe("The cut-off of this sailing has passed: say why the shipment still goes on it.");
+    expect(linkReasonRefusal("open", "Carrier took it", true)).toBeNull();
+    expect(linkReasonRefusal("open", undefined)).toBeNull();
+  });
+
+  it("keep their hour with their day: left out it stays, and goes when the day changes", () => {
+    const stored = { cutoffDate: "2026-12-20", cutoffTime: "14:00", docsCutoffDate: "2026-12-18", docsCutoffTime: "12:00" };
+    expect(cutoffsOf({ cutoffDate: "2026-12-20" }, stored)).toEqual(stored);
+    expect(cutoffsOf({ cutoffDate: "2026-12-21" }, stored)).toMatchObject({ cutoffDate: "2026-12-21", cutoffTime: "", docsCutoffTime: "12:00" });
+    expect(cutoffsOf({ cutoffDate: null, docsCutoffDate: null }, stored)).toEqual({ cutoffDate: null, cutoffTime: "", docsCutoffDate: null, docsCutoffTime: "" });
+  });
+
+  it("are refused with a wrong hour, an hour without its day, and documents after the departure", () => {
+    const problem = (more: object) => sailingDetailsProblem({ containerCount: 1, cutoffDate: "2026-12-14", departureDate: "2026-12-18", ...more }, TODAY);
+    expect(problem({ cutoffTime: "14:00", docsCutoffDate: "2026-12-18", docsCutoffTime: "09:30" })).toBeNull();
+    expect(problem({ cutoffTime: "25:00" })).toBe("The hour of the cut-off is not a time: write it as 14:00.");
+    expect(problem({ docsCutoffTime: "09:30" })).toBe("Give the day of the documents cut-off too, or clear its hour.");
+    expect(problem({ docsCutoffDate: "2026-12-19" })).toBe("The documents cut-off cannot be after the departure date.");
   });
 });

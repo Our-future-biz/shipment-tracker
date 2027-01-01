@@ -113,14 +113,14 @@ export interface MasterJobFactsDiff {
 }
 
 /**
- * What differs between a sailing and its Master Job. The vessel, voyage, ETD and Closing Date may be changed from the
+ * What differs between a sailing and its Master Job. The vessel, voyage and ETD may be changed from the
  * sailing after a question; the ports, the HUB and the ATD are only shown. Once the Master Job has an ATD, the sailing's
- * departure date is the day it left, no plan: its ETD and Closing Date are then left as they are. A sailing that has
+ * departure date is the day it left, no plan: its ETD is then left as it is. A sailing that has
  * left beside a Master Job with no ATD is said too (only shown): its shipments have none from it.
  */
 export function masterJobFactsDiff(
-  sailing: { vessel: string; voyage: string; departureDate: string | null; cutoffDate: string | null; pol: string; pod: string; hub: string; stage: string },
-  masterJob: { vessel?: string | null; voyage?: string | null; estimatedDeparture?: string | null; closingDate?: string | null; actualDeparture?: string | null; pol?: string | null; pod?: string | null; hub?: string | null },
+  sailing: { vessel: string; voyage: string; departureDate: string | null; pol: string; pod: string; hub: string; stage: string },
+  masterJob: { vessel?: string | null; voyage?: string | null; estimatedDeparture?: string | null; actualDeparture?: string | null; pol?: string | null; pod?: string | null; hub?: string | null },
 ): MasterJobFactsDiff {
   const left = !!masterJob.actualDeparture;
   const changes = factChanges(sailing, masterJob).filter((c) => !left || c.field === "vessel" || c.field === "voyage");
@@ -175,20 +175,19 @@ export interface MasterJobFacts {
   vessel: string;
   voyage: string;
   estimatedDeparture: string | null;
-  closingDate: string | null;
 }
 
 /**
  * What a Master Job made from a sailing takes from it: the vessel and voyage (not a week, which
- * names no vessel), the departure date as its ETD and the cut-off as its Closing Date - the four
- * facts "Copy to shipments" writes - and only where the Master Job has none of its own. The vessel
+ * names no vessel) and the departure date as its ETD - the facts "Copy to shipments" writes; the
+ * Closing Date is the carrier's, and the sailing's cut-off is the hub's - and only where the Master Job has none of its own. The vessel
  * and the voyage go as a pair to a Master Job that has neither; one that names the sailing's own ship
  * and no voyage takes the voyage (SHP-2821). The voyage never goes beside another ship's vessel: it
  * would name a voyage of that ship, and the Master Job writes the pair onto every house. Beside another ship's vessel the sailing's dates are not taken either: they belong
  * to the sailing's ship, and the card shows what differs. The ports and the HUB are not taken: a Master Job writes them onto every shipment,
  * and a shipment's own may rightly differ.
  */
-export function factsForMasterJob(sailing: { vessel: string; voyage: string; departureDate: string | null; cutoffDate: string | null }, has: MasterJobFacts): Partial<MasterJobFacts> {
+export function factsForMasterJob(sailing: { vessel: string; voyage: string; departureDate: string | null }, has: MasterJobFacts): Partial<MasterJobFacts> {
   const named = sailingWeek(sailing.vessel) === null;
   const out: Partial<MasterJobFacts> = {};
   if (named && sailing.vessel && !has.vessel.trim() && !has.voyage.trim()) {
@@ -200,6 +199,5 @@ export function factsForMasterJob(sailing: { vessel: string; voyage: string; dep
   const otherShip = named && !!has.vessel.trim() && !sameShip;
   if (otherShip) return out;
   if (sailing.departureDate && !has.estimatedDeparture) out.estimatedDeparture = sailing.departureDate;
-  if (sailing.cutoffDate && !has.closingDate) out.closingDate = sailing.cutoffDate;
   return out;
 }

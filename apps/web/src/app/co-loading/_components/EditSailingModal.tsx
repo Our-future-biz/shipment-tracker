@@ -15,6 +15,7 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { containersProblem } from "../_lib/figures";
 import { departureNotYet, droppedCostsWords, halfDayProblem, type HalfDays, masterJobKeepsSailing, mayMoveDeparture, putBackLocked, rebaseEdit, sailingEditOf, sailingFormError, sailingTitle, sailingWeek, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
 import { CutoffDayHint } from "./CutoffDayHint";
+import { CutoffInput } from "./CutoffInput";
 import { SailingDayInput } from "./SailingDayInput";
 
 // The container types grouped by size, as Create new sailing offers them.
@@ -29,6 +30,9 @@ interface Form {
   containerType: string;
   containerCount: number | null;
   cutoffDate: string;
+  cutoffTime: string;
+  docsCutoffDate: string;
+  docsCutoffTime: string;
   departureDate: string;
 }
 
@@ -42,6 +46,9 @@ const shownOf = (s: CoLoadingSailing): SailingShown => ({
   containerType: s.containerType,
   containerCount: s.containerCount,
   cutoffDate: s.cutoffDate ?? null,
+  cutoffTime: s.cutoffTime ?? "",
+  docsCutoffDate: s.docsCutoffDate ?? null,
+  docsCutoffTime: s.docsCutoffTime ?? "",
   departureDate: s.departureDate ?? null,
 });
 
@@ -54,6 +61,9 @@ const formOf = (s: CoLoadingSailing): Form => ({
   containerType: s.containerType,
   containerCount: s.containerCount,
   cutoffDate: s.cutoffDate ?? "",
+  cutoffTime: s.cutoffTime ?? "",
+  docsCutoffDate: s.docsCutoffDate ?? "",
+  docsCutoffTime: s.docsCutoffTime ?? "",
   departureDate: s.departureDate ?? "",
 });
 
@@ -67,7 +77,7 @@ const formOf = (s: CoLoadingSailing): Form => ({
 // refused because a colleague changed the sailing meanwhile reads it again: the form takes their
 // values where nothing was typed, keeps what was, and says what they changed (Test Council S1-10).
 // A field that became locked meanwhile goes back to its stored value, and that is said, so the rest can be saved.
-export function EditSailingModal({ open, onClose, sailing, isManager, masterJob, onRemoved, onFactsSaved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; /** The MCZ number of its Master Job, where the page knows it: the sailing is not removed while it has one. */ masterJob?: string | null; onRemoved?: () => void; /** Saved with another vessel, voyage, cut-off or departure date: what its Master Job holds too. */ onFactsSaved?: () => void }) {
+export function EditSailingModal({ open, onClose, sailing, isManager, masterJob, onRemoved, onFactsSaved }: { open: boolean; onClose: () => void; sailing: CoLoadingSailing; isManager: boolean; /** The MCZ number of its Master Job, where the page knows it: the sailing is not removed while it has one. */ masterJob?: string | null; onRemoved?: () => void; /** Saved with another vessel, voyage or departure date: what its Master Job holds too. */ onFactsSaved?: () => void }) {
   // Once a container has box costs, these move the managers' figures: only they change them (Council Review 7, K13).
   const costed = sailing.costedContainers ?? [];
   const locked = costed.length > 0 && !isManager;
@@ -87,6 +97,9 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
   const [putBack, setPutBack] = useState<{ label: string; now: string; why: string }[]>([]);
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
+    touched();
+  };
+  const touched = () => {
     setError(null);
     ask.stay();
   };
@@ -108,7 +121,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
     if (rebased.changed.length === 0) return;
     setForm(rebased.form);
     setShown(rebased.shown);
-    setChangedMeanwhile(rebased.changed.map((c) => ({ label: c.label, now: c.now === null ? "none" : c.field === "cutoffDate" || c.field === "departureDate" ? formatDate(c.now) : c.now })));
+    setChangedMeanwhile(rebased.changed.map((c) => ({ label: c.label, now: c.now === null ? "none" : c.field === "cutoffDate" || c.field === "docsCutoffDate" || c.field === "departureDate" ? formatDate(c.now) : c.now })));
     setMeanwhile(false);
     // The sailing read again after the refusal sets this off.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -140,13 +153,15 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
   const week = sailingWeek(form.vessel);
   const needsVoyage = voyageNeeded(form.vessel);
   const wrongOrder = !!form.cutoffDate && !!form.departureDate && form.cutoffDate > form.departureDate;
+  const docsWrongOrder = !!form.docsCutoffDate && !!form.departureDate && form.docsCutoffDate > form.departureDate;
   const count = form.containerCount;
   // Out of range or empty is said under the field and Save waits, as Create new sailing does - never changed to 1 or 20.
   const countProblem = containersProblem(count);
   const cutoffProblem = halfDayProblem(half, form, "cutoffDate");
+  const docsProblem = halfDayProblem(half, form, "docsCutoffDate");
   const departureProblem = halfDayProblem(half, form, "departureDate");
   // A day typed in part is a change typed too, though the form does not have it.
-  const unsaved = !same || !!cutoffProblem || !!departureProblem;
+  const unsaved = !same || !!cutoffProblem || !!docsProblem || !!departureProblem;
   // Costs of a container the sailing would no longer have are kept and not counted: said before saving.
   const dropped = count === null ? [] : costed.filter((n) => n > count);
   const typeChanged = form.containerType !== sailing.containerType;
@@ -159,15 +174,15 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
 
   const handleSave = async () => {
     ask.stay();
-    if (count === null || countProblem || cutoffProblem || departureProblem) return;
+    if (count === null || countProblem || cutoffProblem || docsProblem || departureProblem) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
     try {
       // With the sailing as this form opened on it: a save over a colleague's change since then is refused, in the server's words (Owl Council 2, T6).
-      await save.mutateAsync({ ...sailingEditOf(sailing, { ...form, containerCount: count, cutoffDate: form.cutoffDate || null, departureDate: form.departureDate || null }), expected: { ...shown, costedContainers: costed } });
+      await save.mutateAsync({ ...sailingEditOf(sailing, { ...form, containerCount: count, cutoffDate: form.cutoffDate || null, docsCutoffDate: form.docsCutoffDate || null, departureDate: form.departureDate || null }), expected: { ...shown, costedContainers: costed } });
       message.success(`Sailing ${sailingTitle({ vessel: week ?? form.vessel.trim(), voyage: form.voyage.trim() })} saved`);
       onClose();
-      if ((["vessel", "voyage", "cutoffDate", "departureDate"] as const).some((k) => form[k].trim() !== start[k])) onFactsSaved?.();
+      if ((["vessel", "voyage", "departureDate"] as const).some((k) => form[k].trim() !== start[k])) onFactsSaved?.();
     } catch (err) {
       const words = apiErrorMessage(err);
       setError(words);
@@ -187,6 +202,9 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
     }
   };
 
+  // An emptied day takes its hour with it.
+  const setCutoff = (day: string) => setForm((f) => ({ ...f, cutoffDate: day, cutoffTime: day ? f.cutoffTime : "" }));
+  const setDocs = (day: string) => setForm((f) => ({ ...f, docsCutoffDate: day, docsCutoffTime: day ? f.docsCutoffTime : "" }));
   const field = (label: string, input: React.ReactNode, hint?: React.ReactNode, tone: "hint" | "amber" | "red" = "hint") => (
     <label className="flex flex-col gap-1.5">
       <span className={LABEL_TEXT}>{label}</span>
@@ -204,7 +222,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
       open={open}
       onClose={ask.close}
       title={`Edit sailing ${sailingTitle(sailing)}`}
-      subtitle="Its vessel, ports and containers, its cut-off and its departure date. Every change is kept."
+      subtitle="Its vessel, ports and containers, its cut-offs and its departure date. Every change is kept."
       size="large"
       maskClosable={!unsaved}
       footer={
@@ -236,7 +254,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
             <Button onClick={ask.close} disabled={busy}>
               {ask.leaving ? "Discard" : "Cancel"}
             </Button>
-            <Button type="primary" loading={save.isPending} disabled={countProblem !== null || cutoffProblem !== null || departureProblem !== null || same || wrongOrder || notYet !== null || remove.isPending} onClick={handleSave}>
+            <Button type="primary" loading={save.isPending} disabled={countProblem !== null || cutoffProblem !== null || docsProblem !== null || departureProblem !== null || same || wrongOrder || docsWrongOrder || notYet !== null || remove.isPending} onClick={handleSave}>
               Save
             </Button>
           </div>
@@ -265,7 +283,7 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
             "amber",
           )}
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 items-start">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
           {field(
             "Containers",
             <DecimalInput aria-label="Number of containers" value={count} onChange={(v) => set("containerCount", v)} status={countProblem ? "error" : undefined} disabled={locked} className="!w-full" />,
@@ -273,10 +291,16 @@ export function EditSailingModal({ open, onClose, sailing, isManager, masterJob,
             countProblem ? "red" : dropped.length > 0 ? "amber" : "hint",
           )}
           {field(
-            "Cut-off",
-            <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
-            cutoffProblem ?? <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="The day cargo must be in by. Leave it empty for none." />,
+            "Cargo in by (cut-off)",
+            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day) => { setCutoff(day); touched(); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            cutoffProblem ?? <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="Into the hub. Without an hour, the whole day counts. Empty for none." />,
             cutoffProblem ? "red" : "hint",
+          )}
+          {field(
+            "Documents by",
+            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day) => { setDocs(day); touched(); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
+            docsWrongOrder ? "The documents cut-off cannot be after the departure date." : (docsProblem ?? "When the shipping documents must be in. Empty for none."),
+            docsWrongOrder || docsProblem ? "red" : "hint",
           )}
           {field(
             "Departure date",

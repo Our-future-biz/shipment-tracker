@@ -80,14 +80,20 @@ interface SailingFacts {
   vessel: string;
   voyage: string;
   cutoffDate: string | null;
+  cutoffTime?: string;
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string;
   departureDate: string | null;
 }
+const dayHour = (d: string | null | undefined, time = "") => [day(d ?? null), d ? time : ""].filter(Boolean).join(" ");
 /** What the agent plans by that changed on a sailing: "Cut-off 05.01.2027 → 07.01.2027"; "" when nothing of it did. */
 export function datesChangedWords(was: SailingFacts, now: SailingFacts): string {
   const name = (s: SailingFacts) => [s.vessel, s.voyage].filter(Boolean).join(" ");
+  const changed = (what: string, before: string, after: string) => (before === after ? "" : `${what} ${before} → ${after}`);
   const parts = [
     name(was) === name(now) ? "" : `sailing ${name(was)} → ${name(now)}`,
-    was.cutoffDate === now.cutoffDate ? "" : `cut-off ${day(was.cutoffDate)} → ${day(now.cutoffDate)}`,
+    changed("cut-off", dayHour(was.cutoffDate, was.cutoffTime), dayHour(now.cutoffDate, now.cutoffTime)),
+    changed("documents cut-off", dayHour(was.docsCutoffDate, was.docsCutoffTime), dayHour(now.docsCutoffDate, now.docsCutoffTime)),
     was.departureDate === now.departureDate ? "" : `departure ${day(was.departureDate)} → ${day(now.departureDate)}`,
   ].filter(Boolean);
   const words = parts.join(", ");

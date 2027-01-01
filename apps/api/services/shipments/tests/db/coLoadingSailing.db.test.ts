@@ -227,6 +227,17 @@ describe("Edit sailing", () => {
   const factsOf = (now: CoLoadingSailingRecord) => ({ vessel: now.vessel, voyage: now.voyage, pol: now.pol, pod: now.pod, hub: now.hub, containerType: now.containerType });
   const twoContainers = (now: CoLoadingSailingRecord) => ({ facts: factsOf(now), changes: [{ kind: "containers", oldAmount: now.containerCount, newAmount: 2, oldNote: "", newNote: "" }] });
 
+  it("keeps the hours and the documents cut-off of a page opened before they were there, and refuses over a colleague's (Council Outlay 19, K12)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { cutoffDate: "2026-12-05" });
+    const shown = { ...factsOf(s), containerCount: 1, cutoffDate: "2026-12-05", departureDate: null };
+    const judge = (now: CoLoadingSailingRecord) => ({ facts: factsOf(now), changes: [] });
+    expect(await repo.setDetailsRecorded(s.id, companyId, { containerCount: 1, cutoffDate: "2026-12-05", cutoffTime: "14:00", docsCutoffDate: "2026-12-04", docsCutoffTime: "12:00" }, EVA, judge, shown)).toMatchObject({ cutoffTime: "14:00", docsCutoffDate: "2026-12-04", docsCutoffTime: "12:00" });
+    expect(await repo.setDetailsRecorded(s.id, companyId, { containerCount: 2, cutoffDate: "2026-12-05" }, EVA, judge, shown)).toMatchObject({ containerCount: 2, cutoffTime: "14:00", docsCutoffTime: "12:00" });
+    const refused = repo.setDetailsRecorded(s.id, companyId, { containerCount: 2, cutoffDate: "2026-12-05" }, EVA, judge, { ...shown, containerCount: 2, cutoffTime: "09:00" });
+    await expect(refused).rejects.toBeInstanceOf(SailingChangedMeanwhile);
+  });
+
   it("writes the details and their record of changes together", async () => {
     const companyId = randomUUID();
     const s = await newSailing(companyId, { departureDate: "2026-12-10" });
@@ -939,6 +950,16 @@ describe("Test Council S1: the board's slipped sailings, export boxes on the wat
     // A change that does not make it leave moves no date.
     const back = await repo.setStageRecorded(s.id, companyId, "arrived", EVA, () => ({ ...stage, oldNote: "Departed", newNote: "Arrived" }), { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving: "2026-11-26" });
     expect(back?.departureDate).toBe("2026-11-25");
+  });
+
+  it("gives a cut-off back with its hour, which the day it left did not have (Council Outlay 19, K12)", async () => {
+    const companyId = randomUUID();
+    const s = await newSailing(companyId, { stage: "closed", cutoffDate: "2026-11-24", cutoffTime: "14:00", docsCutoffDate: "2026-11-23", docsCutoffTime: "12:00", departureDate: "2026-11-26" });
+    const set = (stage: string, oldNote: string, newNote: string, departureOnLeaving?: string) =>
+      repo.setStageRecorded(s.id, companyId, stage, EVA, () => ({ kind: "stage", oldAmount: null, newAmount: null, oldNote, newNote }), { cancelledStatus: "Cancelled Shipment", markLoaded: () => false, departureOnLeaving });
+    expect(await set("departed", "Closed for cargo", "Departed", "2026-11-22")).toMatchObject({ cutoffDate: "2026-11-22", cutoffTime: "", docsCutoffDate: "2026-11-23" });
+    expect((await recordOf(s.id, companyId)).filter((c) => c.kind === "cutoff").map((c) => [c.oldNote, c.newNote])).toEqual([["2026-11-24 14:00", "2026-11-22"]]);
+    expect(await set("open", "Departed", "Open")).toMatchObject({ cutoffDate: "2026-11-24", cutoffTime: "14:00", docsCutoffTime: "12:00" });
   });
 
   it("moves a cut-off after the day it left to that day, in the same turn, recorded as Edit sailing records it", async () => {

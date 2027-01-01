@@ -1,6 +1,6 @@
 import log from "encore.dev/log";
 import { warehouse } from "~encore/clients";
-import type { CoLoadingWarehouseState, WarehouseVgmBox } from "../interfaces/interfaces";
+import type { CoLoadingWarehouseState, MasterJobWarehouseBox, WarehouseVgmBox } from "../interfaces/interfaces";
 import type { WarehouseFact } from "../lib/coLoadingWarehouseRule";
 
 /** The warehouse's tolerance on weight and volume, in percent, when it cannot be read: the warehouse's own default. */
@@ -80,6 +80,21 @@ export async function warehouseVgmOf(masterJobId: string): Promise<{ shown: bool
   } catch (err) {
     log.warn(err, "co-loading: the warehouse's boxes of a master job could not be read; the VGM line is left out", { masterJobId });
     return { shown: false, boxes: [] };
+  }
+}
+
+/**
+ * The hub's state of the box, for the sailing's Master Job card (Council Outlay 19, W6): the containers the warehouse made
+ * from this Master Job, with how many of their shipments are tallied or stuffed. Read only. Null when the warehouse did not
+ * answer (logged), and when it has none of this direction: the card then says nothing of the hub.
+ */
+export async function hubBoxesOf(masterJobId: string, direction: string): Promise<MasterJobWarehouseBox[] | null> {
+  try {
+    const own = (await warehouse._internalMasterJobBoxesStanding({ masterJobId })).boxes.filter((b) => b.kind === direction);
+    return own.length > 0 ? own : null;
+  } catch (err) {
+    log.warn(err, "co-loading: where a master job's containers stand in the warehouse could not be read; the card says nothing of the hub", { masterJobId });
+    return null;
   }
 }
 

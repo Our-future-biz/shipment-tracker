@@ -15,7 +15,7 @@ import { useMessages } from "@/lib/toast";
 import { HINT, LINK, REF, TD, TH } from "@/styles/ui";
 import { boxCargoOf, cutoffWarning, fillWords, putFillWords, tableCbm, tableKg, waitingForBox } from "../_lib/boxUtilization";
 import { waitingDays, waitingDaysWords, waitingTotalsWords } from "../_lib/waiting";
-import { cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, sailingsInOrder, sailingTitle, stageBehind, stageOf } from "../_lib/sailings";
+import { closedWords, cutoffState, cutoffText, cutoffWords, linkNeedsReason, sailingsInOrder, sailingTitle, stageBehind } from "../_lib/sailings";
 
 // "Not on a sailing yet" on a service's page (Council Outlay 14, A5): the service's shipments that
 // are in no box, with what each would bring, to tick and put on one of the sailings still to come.
@@ -49,7 +49,7 @@ export function WaitingShipments({
   // Just put on a sailing, and holding another vessel or date than it: asked with old and new (Council Outlay 19, K1).
   const [differing, setDiffering] = useState<LinkedDiffers | null>(null);
   // The soonest sailing is the one offered, a late one only when there is no other, until another is picked; one that left the list is forgotten.
-  const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
+  const target = coming.find((s) => s.id === to) ?? coming.find((s) => !stageBehind(s, today) && !linkNeedsReason(s, today)) ?? coming.find((s) => !stageBehind(s, today)) ?? coming[0] ?? null;
   const { box, isError: boxFailed } = useSailingUtilization(target?.id ?? "");
   // A shipment linked meanwhile leaves the list: its tick goes with it.
   useEffect(() => {
@@ -73,7 +73,7 @@ export function WaitingShipments({
     { shipments: 0, weightKg: 0, volumeCbm: 0 },
   );
   const overfill = picked.length > 0 ? putFillWords(box, boxFailed, target ?? undefined, added) : null;
-  const pastCutoff = target ? cutoffWarning(target.cutoffDate, today, formatDate(target.cutoffDate)) : null;
+  const pastCutoff = target ? cutoffWarning(cutoffState(target.cutoffDate, today, target.cutoffTime) === "passed", cutoffText(target.cutoffDate, target.cutoffTime, formatDate)) : null;
   const allTicked = waiting.length > 0 && ticked.length === waiting.length;
   const late = target !== null && linkNeedsReason(target);
 
@@ -141,7 +141,7 @@ export function WaitingShipments({
               disabled={closed}
               options={coming.map((s) => {
                 const near = cutoffWords(s.cutoffDate, today);
-                return { value: s.id, label: [sailingTitle(s), linkNeedsReason(s) ? SAILING_STAGE_LABEL[stageOf(s)].toLowerCase() : "", s.cutoffDate ? `cut-off ${formatDate(s.cutoffDate)}${near ? ` (${near})` : ""}` : "no cut-off", s.fill ? fillWords(s.fill) : ""].filter(Boolean).join(" · ") };
+                return { value: s.id, label: [sailingTitle(s), closedWords(s), s.cutoffDate ? `cut-off ${cutoffText(s.cutoffDate, s.cutoffTime, formatDate)}${near ? ` (${near})` : ""}` : "no cut-off", s.fill ? fillWords(s.fill) : ""].filter(Boolean).join(" · ") };
               })}
             />
             {late && (
@@ -149,7 +149,7 @@ export function WaitingShipments({
                 aria-label="Why the shipments still go on this sailing"
                 className="!w-[300px]"
                 maxLength={300}
-                placeholder={`It is ${SAILING_STAGE_LABEL[stageOf(target!)].toLowerCase()}: say why they still go on it`}
+                placeholder={`It is ${closedWords(target!)}: say why they still go on it`}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 disabled={closed}

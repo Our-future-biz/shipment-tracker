@@ -342,11 +342,9 @@ describe("several containers and the cut-off", () => {
     expect(meterWords("weight", meter(57000, 52400, 56800, "beyond"), two)).toBe("Over the standard limit by 4,600 kg: 200 kg more than 2 × 40' HC can take (56,800 kg).");
   });
 
-  it("remarks on linking after the cut-off, not on the day or before", () => {
-    expect(cutoffWarning("2026-11-20", "2026-11-23", "20.11.2026")).toBe("The cut-off of this sailing was 20.11.2026. You can still link shipments.");
-    expect(cutoffWarning("2026-11-23", "2026-11-23", "23.11.2026")).toBeNull();
-    expect(cutoffWarning("2026-11-30", "2026-11-23", "30.11.2026")).toBeNull();
-    expect(cutoffWarning(null, "2026-11-23", "")).toBeNull();
+  it("remarks on linking after the cut-off, not before", () => {
+    expect(cutoffWarning(true, "20.11.2026 14:00")).toBe("The cut-off of this sailing was 20.11.2026 14:00.");
+    expect(cutoffWarning(false, "20.11.2026")).toBeNull();
   });
 });
 

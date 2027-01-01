@@ -20,6 +20,8 @@ import { lockShipments } from "./rowLocks";
 import { againOnDeadlock } from "../../../lib/db/errors";
 import { masterJobTable } from "../schemas/masterJob.schema";
 import { coLoadingSailingShipmentTable } from "../schemas/coLoadingSailingShipment.schema";
+import { coLoadingSailingTable } from "../schemas/coLoadingSailing.schema";
+import { coLoadingServiceTable } from "../schemas/coLoadingService.schema";
 import { coLoadingSettingTable } from "../schemas/coLoadingSetting.schema";
 import { containerTable } from "../schemas/container.schema";
 import { shipmentClaimTable } from "../schemas/shipmentClaim.schema";
@@ -507,12 +509,19 @@ export function boxKindMatch(boxMode: string | undefined, boxDirection: string |
  * than 7 days away (or passed), and not cancelled: no cargo comes on a cancelled job.
  */
 const WAREHOUSE_PREDICATES = {
-  in: sql`${shipmentTable.warehouseReceivedDate} IS NULL
+  /** Neither received nor released, and not cancelled. */
+  stillOut: sql`${shipmentTable.warehouseReceivedDate} IS NULL
     AND ${shipmentTable.warehouseReleasedDate} IS NULL
-    AND ${NOT_CANCELLED}
-    AND ${shipmentTable.etaWarehouse} IS NOT NULL
-    AND ${shipmentTable.etaWarehouse} < ${TODAY} + 7`,
+    AND ${NOT_CANCELLED}`,
+  etaNear: sql`(${shipmentTable.etaWarehouse} IS NOT NULL
+    AND ${shipmentTable.etaWarehouse} < ${TODAY} + 7)`,
 } as const;
+
+/** A job due at the warehouse, with the export sailing it is booked on; null for none. */
+export interface DueInRow {
+  shipment: ShipmentRecord;
+  sailing: { vessel: string; voyage: string; hub: string; cutoffDate: string | null; cutoffTime: string } | null;
+}
 
 /**
  * Customs page filters. "urgent": an Urgent shipment whose deadline (a Prague wall time,
@@ -1223,16 +1232,34 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
   }
 
   /**
-   * The jobs due at the warehouse: not received, not released, not cancelled, ETA Warehouse/HUB set and less
-   * than 7 days away or passed (on the Prague business day), earliest first (a total order, so pages of it do
-   * not overlap).
+   * The jobs due at the warehouse: not received, not released, not cancelled, and either ETA Warehouse/HUB less than
+   * 7 days away or passed (on the Prague business day), or booked on an export sailing that has not left and whose cut-off
+   * is within 7 days or passed (Council Outlay 19, W2) - not one marked In hub, Loaded or Short-shipped there. With that
+   * sailing, and the earlier of the two days first (a total order, so pages of it do not overlap).
    */
-  async dueInForCompany(companyId: string, limit: number, offset = 0): Promise<ShipmentRecord[]> {
+  async dueInForCompany(companyId: string, limit: number, offset = 0): Promise<DueInRow[]> {
+    const sailing = { vessel: coLoadingSailingTable.vessel, voyage: coLoadingSailingTable.voyage, hub: coLoadingSailingTable.hub, cutoffDate: coLoadingSailingTable.cutoffDate, cutoffTime: coLoadingSailingTable.cutoffTime };
+    const byCutoff = sql`(${coLoadingSailingTable.cutoffDate} <= ${TODAY} + 7 AND ${coLoadingSailingShipmentTable.loadState} = 'booked')`;
+    // At most one live link a shipment (co_loading_sailing_shipment_one_sailing), so no job is listed twice.
     return this.db
-      .select()
+      .select({ shipment: shipmentTable, sailing })
       .from(shipmentTable)
-      .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), WAREHOUSE_PREDICATES.in))
-      .orderBy(asc(shipmentTable.etaWarehouse), asc(shipmentTable.jobNumber), asc(shipmentTable.id))
+      .leftJoin(coLoadingSailingShipmentTable, and(eq(coLoadingSailingShipmentTable.shipmentId, shipmentTable.id), eq(coLoadingSailingShipmentTable.companyId, companyId), isNull(coLoadingSailingShipmentTable.deletedAt)))
+      .leftJoin(
+        coLoadingSailingTable,
+        and(
+          eq(coLoadingSailingTable.id, coLoadingSailingShipmentTable.sailingId),
+          eq(coLoadingSailingTable.companyId, companyId),
+          isNull(coLoadingSailingTable.deletedAt),
+          inArray(coLoadingSailingTable.stage, ["open", "closed"]),
+          inArray(
+            coLoadingSailingTable.serviceId,
+            this.db.select({ id: coLoadingServiceTable.id }).from(coLoadingServiceTable).where(and(eq(coLoadingServiceTable.companyId, companyId), isNull(coLoadingServiceTable.deletedAt), eq(coLoadingServiceTable.direction, "export"))),
+          ),
+        ),
+      )
+      .where(and(eq(shipmentTable.companyId, companyId), isNull(shipmentTable.deletedAt), WAREHOUSE_PREDICATES.stillOut, or(WAREHOUSE_PREDICATES.etaNear, byCutoff)))
+      .orderBy(sql`LEAST(CASE WHEN ${WAREHOUSE_PREDICATES.etaNear} THEN ${shipmentTable.etaWarehouse} END, CASE WHEN ${byCutoff} THEN ${coLoadingSailingTable.cutoffDate} END)`, asc(shipmentTable.jobNumber), asc(shipmentTable.id))
       .limit(limit)
       .offset(offset);
   }

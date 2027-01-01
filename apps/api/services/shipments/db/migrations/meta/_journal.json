@@ -218,6 +218,13 @@
       "when": 1798795159706,
       "tag": "0030_public_tusk",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798796777731,
+      "tag": "0031_amusing_blue_blade",
+      "breakpoints": true
     }
   ]
 }

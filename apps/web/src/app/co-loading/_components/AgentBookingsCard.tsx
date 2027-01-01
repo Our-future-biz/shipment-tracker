@@ -58,7 +58,7 @@ export function AgentBookingsCard({ sailing, coordinatorIds, serviceClosed }: Ag
         </Button>
       </p>
     );
-  // Several at once only while nothing has to be said of each: a closed sailing asks for a reason.
+  // Several at once only while nothing has to be said of each: a closed sailing, or one past its cut-off, asks for a reason.
   const byTicks = !noAccept && !linkNeedsReason(sailing);
   const picked = byTicks ? list.ticked.filter((b) => isManager || b.kind !== "routed") : [];
   const words = (b: Booking) => ({ id: b.id, words: [b.jobNumber || b.shipper, `${b.colli.toLocaleString("en-US")} colli`, `${tableKg(b.weightKg)} kg`].join(" · "), waits: waitsWords(businessDayOf(b.bookedAt), today).text });

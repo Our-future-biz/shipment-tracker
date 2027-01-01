@@ -272,8 +272,13 @@ interface CoLoadingSailingDetailsRequest {
   id: string;
   /** How many containers of its type the sailing has: 1 to 20 */
   containerCount: number;
-  /** The day cargo must be in by, YYYY-MM-DD, or null for none */
+  /** The day cargo must be in the hub by, YYYY-MM-DD, or null for none */
   cutoffDate: string | null;
+  /** Its hour, "HH:MM", or "" for the whole day; left out, it stays with its day */
+  cutoffTime?: string & MaxLen<5>;
+  /** The day the documents must be in by, YYYY-MM-DD, or null for none, and its hour; left out, they stay as they are */
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string & MaxLen<5>;
   /** The day the sailing leaves, YYYY-MM-DD, or null for none; left out, it stays as it is */
   departureDate?: string | null;
   /** The vessel's name, or the week it sails ("WEEK 44"); left out, it stays as it is */
@@ -299,18 +304,22 @@ interface CoLoadingSailingDetailsRequest {
     containerCount: number;
     cutoffDate: string | null;
     departureDate: string | null;
+    /** Left out, these are not compared */
+    cutoffTime?: string & MaxLen<5>;
+    docsCutoffDate?: string | null;
+    docsCutoffTime?: string & MaxLen<5>;
     /** The containers it showed with box costs: taking off one that got costs since is refused, nothing written. Left out, it is not judged */
     costedContainers?: number[];
   };
 }
 
-// "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its cut-off and its
+// "Edit sailing": its vessel, voyage, ports, HUB and container type, its number of containers, its two cut-offs and its
 // departure date (Council Outlay 14, A2). Refused while the service is closed.
 export const coLoadingSailingDetails = api(
   { expose: true, auth: true, method: "PUT", path: "/co-loading/sailings/:id" },
-  async ({ id, containerCount, cutoffDate, departureDate, vessel, voyage, pol, pod, hub, containerType, expected }: CoLoadingSailingDetailsRequest): Promise<{ sailing: CoLoadingSailingItem }> => {
+  async ({ id, containerCount, cutoffDate, cutoffTime, docsCutoffDate, docsCutoffTime, departureDate, vessel, voyage, pol, pod, hub, containerType, expected }: CoLoadingSailingDetailsRequest): Promise<{ sailing: CoLoadingSailingItem }> => {
     const facts = Object.fromEntries(Object.entries({ vessel, voyage, pol, pod, hub, containerType }).filter(([, v]) => v !== undefined));
-    return { sailing: await service.setDetails(id, { containerCount, cutoffDate, ...(departureDate !== undefined ? { departureDate } : {}), ...facts }, getAuthData()!, expected ?? null) };
+    return { sailing: await service.setDetails(id, { containerCount, cutoffDate, cutoffTime, docsCutoffDate, docsCutoffTime, ...(departureDate !== undefined ? { departureDate } : {}), ...facts }, getAuthData()!, expected ?? null) };
   },
 );
 
@@ -399,8 +408,12 @@ interface CoLoadingSailingCreateRequest {
   containerType: string & MaxLen<20>;
   /** How many containers of that type: 1 to 20; 1 when left out */
   containerCount?: number;
-  /** The day cargo must be in by, YYYY-MM-DD; none when left out */
+  /** The day cargo must be in the hub by, YYYY-MM-DD; none when left out. Its hour, "HH:MM", or "" for the whole day */
   cutoffDate?: string | null;
+  cutoffTime?: string & MaxLen<5>;
+  /** The day the documents must be in by, and its hour; none when left out */
+  docsCutoffDate?: string | null;
+  docsCutoffTime?: string & MaxLen<5>;
   /** The day the sailing leaves, YYYY-MM-DD; none when left out */
   departureDate?: string | null;
 }

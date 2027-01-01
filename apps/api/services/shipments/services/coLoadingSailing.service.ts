@@ -1,9 +1,11 @@
 import { APIError } from "encore.dev/api";
 import log from "encore.dev/log";
+import { AGENT_ROLE } from "../../../lib/agentRole";
 import { isUuid } from "../../../lib/uuid";
 import { serviceActor } from "../../../lib/outbox/serviceIdentity";
 import type { BoxUtilization, CoLoadingSailingItem, CoLoadingServiceItem, CoLoadingSettings } from "../interfaces/interfaces";
 import { serviceDefaultCosts } from "../lib/coLoadingBoxCosts";
+import { rightNow } from "../lib/coLoadingClock";
 import { canManageServices } from "../lib/coLoadingService";
 import { coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { dangerousAboard, declaredRows } from "../lib/boxUtilization";
@@ -13,7 +15,7 @@ import { moneyOfRow } from "../lib/coLoadingServiceMoney";
 import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { stageHasLeft } from "../lib/coLoadingSailing";
-import { checkSailingInput, isSailingStage, LINK_AT_ONCE_MAX, SAILING_STAGE_LABEL, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
+import { checkSailingInput, closedByCutoff, isSailingStage, linkAsksReason, LINK_AT_ONCE_MAX, SAILING_STAGE_LABEL, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
 import { userNameOf } from "../lib/userName";
 import { companyUsers, companyUsersWithRoles } from "../../../lib/companyUsers";
 import { detailsTold, earlierSaves, goodsCompleted, isDangerousNotice, type CargoLinesSave } from "../lib/coLoadingDangerousDetails";
@@ -273,13 +275,13 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
   /**
    * A move judged again on both sailings as they are under their lock (repository moveMany): the
    * target may have left or been removed since it was read. The new links keep the reason when the
-   * target is closed for cargo (Council Outlay 14, C3).
+   * target is closed for cargo (Council Outlay 14, C3) or past its cut-off.
    */
   private moveJudged(reason: string, day: string): MoveJudge {
     return (from, to) => {
       const refusal = moveRefusal(from, to, reason, day);
       if (refusal) throw APIError.invalidArgument(refusal);
-      return to && to.stage !== "open" ? reason.trim() : "";
+      return to && linkAsksReason(to, rightNow()) ? reason.trim() : "";
     };
   }
 
@@ -520,7 +522,9 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     const noMark = linkMarkRefusal(sailing.stage, loadState);
     if (noMark) throw APIError.invalidArgument(noMark);
     // Closed for cargo or later: the shipment still goes on it, with the reason kept on its link (C3).
-    const noReason = linkReasonRefusal(sailing.stage, reason);
+    // So does one past its cut-off though nobody closed it (Council Outlay 19, K12). Not asked of the handling agent, who runs its own boxes.
+    const late = (s: CoLoadingSailingRecord | CoLoadingSailingItem) => actor.role !== AGENT_ROLE && closedByCutoff(s, rightNow());
+    const noReason = linkReasonRefusal(sailing.stage, reason, late(sailing));
     if (noReason) throw APIError.invalidArgument(noReason);
     const found = await repo.shipmentsToLink(ids.filter(isUuid), actor.companyID);
     if (found.length !== ids.length) throw APIError.notFound("A shipment to link was not found.");
@@ -531,11 +535,11 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     const isManager = canManageServices(actor.role ?? "");
     const aboard = loadState === "loaded" && !isManager ? await this.screeningToLink(ids, actor.companyID) : null;
     const outcome = await repo.link(sailing.id, ids, actor.companyID, { id: actor.userID, name: await userNameOf(actor.userID) }, (now) => {
-      const refused = linkMarkRefusal(now.stage, loadState) ?? linkReasonRefusal(now.stage, reason);
+      const refused = linkMarkRefusal(now.stage, loadState) ?? linkReasonRefusal(now.stage, reason, late(now));
       if (refused) throw APIError.invalidArgument(refused);
       const matched = loadState === "loaded" ? loadedWithMatchRefusal(now.stage, loadState, isManager, aboard, "link") : null;
       if (matched) throw APIError.permissionDenied(matched);
-      const note = now.stage === "open" ? "" : (reason ?? "").trim();
+      const note = now.stage === "open" && !late(now) ? "" : (reason ?? "").trim();
       return loadState && stageHasLeft(now.stage) ? { note, loadState } : note;
     }, within, said);
     if (outcome === "gone") throw APIError.notFound("Sailing not found");

@@ -9,7 +9,7 @@ import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
 import { MoveFillNote } from "@/components/coLoading/MoveFillNote";
 import { RemoveFromSailingModal } from "@/app/co-loading/_components/RemoveFromSailingModal";
 import { boxCargoOf, containersWords, fillWords, movedCargo, moveFillWords, putFillWords } from "@/app/co-loading/_lib/boxUtilization";
-import { CUTOFF_TONE, cutoffState, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingDeparted, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
+import { closedWords, CUTOFF_TONE, cutoffState, cutoffText, cutoffWords, linkNeedsReason, SAILING_STAGE_LABEL, SAILING_STAGE_TONE, sailingDeparted, sailingHref, sailingTitle, stageOf } from "@/app/co-loading/_lib/sailings";
 import { shipmentSailingKind, useSailingUtilization, useShipmentSailing, type ShipmentSailingItem } from "@/hooks/useCoLoadingServices";
 import { LinkedDiffersModal, type LinkedDiffers } from "./LinkedDiffersModal";
 import { ShipmentScreeningMark } from "./ShipmentScreeningMark";
@@ -31,8 +31,8 @@ type ChipShipment = Parameters<typeof boxCargoOf>[0] & {
 };
 
 /** The sailing's place in the header, in a few words: "WEEK 51 · cut-off 03.12.2026 · box 13%". */
-export function sailingChipWords(s: { vessel: string; voyage: string; cutoffDate: string | null; fill?: { fullPct: number | null } }, formatDay: (d: string) => string = (d) => d): string {
-  return [sailingTitle(s), s.cutoffDate ? `cut-off ${formatDay(s.cutoffDate)}` : "", s.fill && s.fill.fullPct !== null ? `box ${s.fill.fullPct}%` : ""].filter(Boolean).join(" · ");
+export function sailingChipWords(s: { vessel: string; voyage: string; cutoffDate: string | null; cutoffTime?: string; fill?: { fullPct: number | null } }, formatDay: (d: string) => string = (d) => d): string {
+  return [sailingTitle(s), s.cutoffDate ? `cut-off ${cutoffText(s.cutoffDate, s.cutoffTime, formatDay)}` : "", s.fill && s.fill.fullPct !== null ? `box ${s.fill.fullPct}%` : ""].filter(Boolean).join(" · ");
 }
 
 /**
@@ -69,12 +69,12 @@ function SailingChoice({ sailing, picked, onPick, today }: { sailing: ShipmentSa
         <span className="block text-[13px] font-semibold text-slate-900">{sailingTitle(sailing)}</span>
         <span className="block text-[12px] text-slate-500">
           {sailing.serviceLabel} · {containersWords(sailing)}
-          {linkNeedsReason(sailing) && <span className="ml-1 font-medium text-amber-700">· {SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase()}</span>}
+          {linkNeedsReason(sailing) && <span className="ml-1 font-medium text-amber-700">· {closedWords(sailing)}</span>}
         </span>
       </span>
       <span className="text-[12px] text-slate-700 tabular-nums">
-        Cut-off {formatDate(sailing.cutoffDate) || "—"}
-        {near && <span className={`ml-1 font-medium ${CUTOFF_TONE[cutoffState(sailing.cutoffDate, today)]}`}>{near}</span>}
+        Cut-off {cutoffText(sailing.cutoffDate, sailing.cutoffTime, formatDate) || "—"}
+        {near && <span className={`ml-1 font-medium ${CUTOFF_TONE[cutoffState(sailing.cutoffDate, today, sailing.cutoffTime)]}`}>{near}</span>}
         <span className="mx-1.5 text-slate-300">·</span>
         Departure {formatDate(sailing.departureDate) || "—"}
       </span>
@@ -145,7 +145,7 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
         // What the roll could not do with it (its dates, the old Master Job): said, to be put right by hand.
         for (const note of result.notes) message.warning(note);
       } else {
-        if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${SAILING_STAGE_LABEL[stageOf(to)].toLowerCase()}: say why the shipment still goes on it.`);
+        if (linkNeedsReason(to) && !reason.trim()) return setError(`This sailing is ${closedWords(to)}: say why the shipment still goes on it.`);
         const { notes, filled, differs } = await link.mutateAsync({ sailingId: to.id, reason: linkNeedsReason(to) ? reason.trim() : undefined });
         message.success(`${shipment.jobNumber} put on ${sailingTitle(to)}${filledWords(filled)}`);
         for (const note of notes ?? []) message.warning(note);
@@ -168,8 +168,9 @@ export function ShipmentSailingChip({ shipment, className }: { shipment: ChipShi
               <span className="text-slate-500">Co-Loading</span>
               <span className="min-w-0 text-left font-semibold max-sm:whitespace-normal max-sm:break-words">{sailingTitle(on)}</span>
               {on.cutoffDate && (
-                <span className={(!sailingDeparted(on, today) && CUTOFF_TONE[cutoffState(on.cutoffDate, today)]) || "text-slate-500"}>cut-off {formatDate(on.cutoffDate)}</span>
+                <span className={(!sailingDeparted(on, today) && CUTOFF_TONE[cutoffState(on.cutoffDate, today, on.cutoffTime)]) || "text-slate-500"}>cut-off {cutoffText(on.cutoffDate, on.cutoffTime, formatDate)}</span>
               )}
+              {on.docsCutoffDate && <span className="text-slate-500">documents {cutoffText(on.docsCutoffDate, on.docsCutoffTime, formatDate)}</span>}
               {on.fill && on.fill.fullPct !== null && <span className={on.fill.fullPct > 100 ? "font-semibold text-red-600" : "text-slate-500"}>box {on.fill.fullPct}%</span>}
               {stageOf(on) !== "open" && <span className={SAILING_STAGE_TONE[stageOf(on)] === "amber" ? "font-medium text-amber-700" : "text-slate-500"}>{SAILING_STAGE_LABEL[stageOf(on)].toLowerCase()}</span>}
             </Link>

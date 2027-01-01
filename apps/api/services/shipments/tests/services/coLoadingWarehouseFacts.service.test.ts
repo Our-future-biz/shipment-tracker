@@ -10,7 +10,7 @@ vi.mock("encore.dev/log", () => ({ default: logged }));
 vi.mock("~encore/auth", () => ({ getAuthData: vi.fn() }));
 vi.mock("~encore/clients", () => ({ warehouse }));
 
-import { boxStripped, warehouseStatesOf, warehouseVgmOf } from "../../services/coLoadingWarehouseFacts";
+import { boxStripped, hubBoxesOf, warehouseStatesOf, warehouseVgmOf } from "../../services/coLoadingWarehouseFacts";
 
 const [A, B] = ["00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"];
 const state = (shipmentId: string, more = {}) => ({
@@ -86,5 +86,18 @@ describe("whether the box was stripped at our hub (Council Outlay 19, K3)", () =
   it("is not known, and nothing is offered, when the warehouse does not answer", async () => {
     warehouse._internalMasterJobBoxesStanding.mockRejectedValue(new Error("down"));
     expect(await boxStripped("m-1", 1)).toBe(false);
+  });
+});
+
+describe("the box at our hub, for the Master Job card (Council Outlay 19, W6)", () => {
+  it("gives the containers of the service's direction; null for none, and - logged - when the warehouse does not answer", async () => {
+    const boxes = [{ id: "b1", kind: "import" }, { id: "b2", kind: "export" }];
+    warehouse._internalMasterJobBoxesStanding.mockResolvedValue({ boxes });
+    expect(await hubBoxesOf("mj", "export")).toEqual([boxes[1]]);
+    warehouse._internalMasterJobBoxesStanding.mockResolvedValue({ boxes: [boxes[0]] });
+    expect(await hubBoxesOf("mj", "export")).toBeNull();
+    warehouse._internalMasterJobBoxesStanding.mockRejectedValue(new Error("down"));
+    expect(await hubBoxesOf("mj", "import")).toBeNull();
+    expect(logged.warn).toHaveBeenCalled();
   });
 });

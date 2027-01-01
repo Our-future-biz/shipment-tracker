@@ -17,7 +17,7 @@ interface WarehouseDueInResponse {
 }
 
 // Internal only (Warehouse's Due in list): the company's jobs not yet received or released whose ETA Warehouse is
-// less than 7 days away or passed. The company comes from the calling service.
+// less than 7 days away or passed, or that are booked on an export sailing still to leave with its cut-off within 7 days or passed. The company comes from the calling service.
 export const _internalWarehouseDueIn = api(
   { expose: false, auth: false, method: "POST", path: "/internal/shipments/warehouse-due-in" },
   async ({ companyId, limit, offset }: WarehouseDueInRequest): Promise<WarehouseDueInResponse> => warehouseDueIn(companyId, limit, offset),

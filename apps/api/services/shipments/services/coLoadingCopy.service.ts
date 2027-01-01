@@ -11,7 +11,7 @@ import { shipmentService } from "./shipment.service";
 
 // A sailing's facts on its shipments (Council Outlay 14, A3): what differs between a sailing and the
 // shipments in its box, and "Copy to linked shipments" - the vessel, the voyage, the departure as
-// ETD, the cut-off as Closing Date and the ETA worked out from its service's transit days written to the shipments picked, by hand, after a preview.
+// ETD and the ETA worked out from its service's transit days written to the shipments picked, by hand, after a preview.
 // Each shipment is written through its own update, so its rules hold (who may change its details,
 // its locks, its history): one that refuses is named, and the others are still written.
 class CoLoadingCopyService {

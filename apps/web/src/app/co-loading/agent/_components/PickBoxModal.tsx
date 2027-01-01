@@ -12,7 +12,7 @@ import { HINT, LABEL_TEXT } from "@/styles/ui";
 import { addUp, boxesFor, overPlanWords, shipmentsWords } from "../../_lib/agentQueue";
 import { freeWords } from "../../_lib/attention";
 import { tableCbm, tableKg } from "../../_lib/boxUtilization";
-import { cutoffState, sailingTitle } from "../../_lib/sailings";
+import { cutoffState, cutoffText, sailingTitle } from "../../_lib/sailings";
 import { FormFooter } from "./FormFooter";
 
 interface PickBoxModalProps {
@@ -48,7 +48,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
   const added = addUp(shipments);
   const saving = put.isPending || move.isPending;
   const over = target && overPlanWords(target.free, added);
-  const late = target !== null && cutoffState(target.cutoffDate, today) === "passed";
+  const late = target !== null && cutoffState(target.cutoffDate, today, target.cutoffTime) === "passed";
 
   const ask = useAskToDiscard({ saving, unsaved: !!reason.trim(), onClose });
   const save = async () => {
@@ -100,11 +100,11 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
               }}
               // The room comes right after the name, and a long line wraps: on a phone the end of it was cut off.
               optionRender={(o) => <span className="whitespace-normal">{o.label}</span>}
-              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), `room ${freeWords(s.free)}`, s.cutoffDate ? `cut-off ${formatDayWords(s.cutoffDate)}` : "", s.departureDate ? `departure ${formatDayWords(s.departureDate)}` : ""].filter(Boolean).join(" · ") }))}
+              options={boxes.map((s) => ({ value: s.id, label: [sailingTitle(s), `room ${freeWords(s.free)}`, s.cutoffDate ? `cut-off ${cutoffText(s.cutoffDate, s.cutoffTime, formatDayWords)}` : "", s.departureDate ? `departure ${formatDayWords(s.departureDate)}` : ""].filter(Boolean).join(" · ") }))}
             />
             {target && (
               <span className={HINT}>
-                {[`Room left: ${freeWords(target.free)}`, target.cutoffDate && `cut-off ${formatDayWords(target.cutoffDate)}`, target.departureDate && `departure ${formatDayWords(target.departureDate)}`].filter(Boolean).join(" · ")}
+                {[`Room left: ${freeWords(target.free)}`, target.cutoffDate && `cut-off ${cutoffText(target.cutoffDate, target.cutoffTime, formatDayWords)}`, target.departureDate && `departure ${formatDayWords(target.departureDate)}`].filter(Boolean).join(" · ")}
               </span>
             )}
           </div>
@@ -128,7 +128,7 @@ export function PickBoxModal({ open, onClose, onDone, shipments, serviceId, sail
           )}
           {late && (
             <p className="m-0 text-[13px] text-amber-700" role="status">
-              The cut-off of this box was on {formatDayWords(target.cutoffDate)}.
+              The cut-off of this box was on {cutoffText(target.cutoffDate, target.cutoffTime, formatDayWords)}.
             </p>
           )}
           {over && (

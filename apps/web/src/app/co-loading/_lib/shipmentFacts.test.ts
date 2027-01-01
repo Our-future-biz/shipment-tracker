@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterFactsSaved, afterSailingSaved, closingHourCleared, copyResultWords, differsWords, factShown, masterJobDiffers, movedWords, otherVessels, statusWords, stillFree } from "./shipmentFacts";
+import { afterFactsSaved, afterSailingSaved, copyResultWords, differsWords, factShown, masterJobDiffers, movedWords, otherVessels, statusWords, stillFree } from "./shipmentFacts";
 
 describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => {
   it("shows a date the app's way, a text as it is, a dash for nothing", () => {
@@ -61,14 +61,6 @@ describe("a sailing's facts beside a shipment's (Council Outlay 14, A3)", () => 
   it("names the ticked shipments that hold another vessel, not those that hold none", () => {
     const of = (shipmentId: string, old: string) => ({ shipmentId, jobNumber: shipmentId.toUpperCase(), changes: [{ field: "vessel", label: "Vessel", old, next: "MSC Anna" }], mismatches: [], skipped: null });
     expect(otherVessels([of("a", "MSC Old"), of("b", ""), of("c", "MSC Old")], ["a", "b"])).toEqual(["A (MSC Old)"]);
-  });
-
-  it("says that the cargo closing hour is cleared with its old day, and only then", () => {
-    const day = { field: "closingDate", label: "Closing Date", old: "2026-11-28", next: "2026-12-05" };
-    expect(closingHourCleared([day], "14:00")).toBe("The cargo closing hour, 14:00, will be cleared on the Master Job and its shipments: it belonged to the old day, 28.11.2026. Type the new hour on the Master Job once you know it.");
-    expect(closingHourCleared([day], "")).toBeNull();
-    expect(closingHourCleared([day], undefined)).toBeNull();
-    expect(closingHourCleared([{ ...day, field: "vessel", label: "Vessel" }], "14:00")).toBeNull();
   });
 
   it("says what a copy did, with each refusal and why", () => {

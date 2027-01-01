@@ -81,9 +81,9 @@ export class SailingChangedMeanwhile extends Error {
 }
 
 /** What "Edit sailing" changes of a sailing, as a form shows it: compared with the stored sailing before a save over it. */
-export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null; /** The containers it showed with box costs, for the judge (lib/coLoadingSailing costsNotShown). */ costedContainers?: number[] };
+export type SailingShown = SailingFacts & { containerCount: number; cutoffDate: string | null; departureDate: string | null; /** Left out by a page opened before they were there: then not compared. */ cutoffTime?: string; docsCutoffDate?: string | null; docsCutoffTime?: string; /** The containers it showed with box costs, for the judge (lib/coLoadingSailing costsNotShown). */ costedContainers?: number[] };
 
-export const SHOWN_FIELDS = ["vessel", "voyage", "pol", "pod", "hub", "containerType", "containerCount", "cutoffDate", "departureDate"] as const;
+export const SHOWN_FIELDS = ["vessel", "voyage", "pol", "pod", "hub", "containerType", "containerCount", "cutoffDate", "cutoffTime", "docsCutoffDate", "docsCutoffTime", "departureDate"] as const;
 
 /** Each field the form shows: the kind its change is kept under in the sailing's record, and its name in words. */
 export const SHOWN_CHANGE: Record<(typeof SHOWN_FIELDS)[number], { kind: string; words: string }> = {
@@ -95,6 +95,9 @@ export const SHOWN_CHANGE: Record<(typeof SHOWN_FIELDS)[number], { kind: string;
   containerType: { kind: "container_type", words: "container type" },
   containerCount: { kind: "containers", words: "number of containers" },
   cutoffDate: { kind: "cutoff", words: "cut-off" },
+  cutoffTime: { kind: "cutoff", words: "cut-off" },
+  docsCutoffDate: { kind: "docs_cutoff", words: "documents cut-off" },
+  docsCutoffTime: { kind: "docs_cutoff", words: "documents cut-off" },
   departureDate: { kind: "departure", words: "departure date" },
 };
 

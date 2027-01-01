@@ -15,8 +15,9 @@ import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/st
 import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { profitGlance } from "../_lib/earnings";
+import { CutoffCell } from "./CutoffCell";
 import { SailingStagePill } from "./SailingStageControl";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, nextSailingStart, sailingDeparted, sailingHref, stageBehind } from "../_lib/sailings";
+import { arrivalWords, nextSailingStart, sailingDeparted, sailingHref, stageBehind } from "../_lib/sailings";
 import { LEFT_SHOWN, OLDER_STEP, olderWords, sailingGroups } from "../_lib/servicePage";
 import { canManageServices } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
@@ -145,9 +146,6 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                 )}
                 {g.rows.map((s) => {
                 const left = sailingDeparted(s, today) && !stageBehind(s, today);
-                // How near the cut-off is, while the sailing is still to come: amber from 3 days before (Council Outlay 14, D9), red once passed.
-                const near = left ? "" : cutoffWords(s.cutoffDate, today);
-                const cutoffTone = CUTOFF_TONE[cutoffState(s.cutoffDate, today)];
                 return (
                 // A sailing opens its own page: by its vessel (a link, so it also opens in a new tab) or anywhere on its row.
                 <tr
@@ -183,8 +181,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
                   <td className={TD}>{s.fill ? <BoxFillChip fill={s.fill} /> : "—"}</td>
                   <td className={`${TD} text-right tabular-nums`}>{s.fill ? s.fill.shipments : "—"}</td>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
-                    {formatDate(s.cutoffDate) || "—"}
-                    {near && <span className={`block text-[11px] font-medium ${cutoffTone}`}>{near}</span>}
+                    <CutoffCell sailing={s} today={today} gone={left} />
                   </td>
                   <td className={`${TD} whitespace-nowrap tabular-nums`}>
                     {formatDate(s.departureDate) || "—"}

@@ -4,6 +4,7 @@ import { mailtoLink } from "@/lib/mailto";
 import { agentHomeHref } from "./agentPortal";
 import { agentAge, shipmentsWords } from "./agentQueue";
 import { holdWords } from "./agentRecord";
+import { cutoffText } from "./sailings";
 
 // Our reminder to a handling agent of the cargo that waits with it (Council Outlay 18, T4): which shipments, and the text to start from. Pure.
 
@@ -39,7 +40,7 @@ const line = (s: Shipment, wait: Wait) =>
     [s.shipper, s.consignee].filter(Boolean).map((p) => cut(p, 30)).join(" → "),
     wait === "box" && s.receivedOn && `received ${formatDayWords(s.receivedOn)}`,
     wait === "hold" && s.hold && cut(holdWords(s.hold), 100),
-    wait === "cutoff" && s.sailing && `box ${s.sailing.name}, cut-off ${formatDayWords(s.sailing.cutoffDate)}`,
+    wait === "cutoff" && s.sailing && `box ${s.sailing.name}, cut-off ${cutoffText(s.sailing.cutoffDate, s.sailing.cutoffTime, formatDayWords)}`,
   ]
     .filter(Boolean)
     .join(", ")}`;

@@ -38,30 +38,30 @@ describe("a sailing's Master Job (Council Outlay 14, C2)", () => {
     expect(putOnRefusal(["a"], rows)).toBeNull();
   });
 
-  it("gives a new Master Job the sailing's vessel and dates where it has none, never a week or the ports", () => {
-    const empty = { vessel: "", voyage: "", estimatedDeparture: null, closingDate: null };
-    const sailing = { vessel: "MSC Anna", voyage: "445W", departureDate: "2026-12-05", cutoffDate: "2026-12-01" };
-    expect(factsForMasterJob(sailing, empty)).toEqual({ vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-05", closingDate: "2026-12-01" });
+  it("gives a new Master Job the sailing's vessel and dates where it has none, never a week, the ports or the cut-off", () => {
+    const empty = { vessel: "", voyage: "", estimatedDeparture: null };
+    const sailing = { vessel: "MSC Anna", voyage: "445W", departureDate: "2026-12-05" };
+    expect(factsForMasterJob(sailing, empty)).toEqual({ vessel: "MSC Anna", voyage: "445W", estimatedDeparture: "2026-12-05" });
     // What its shipments already agreed on stays.
-    expect(factsForMasterJob(sailing, { vessel: "msc anna", voyage: "445W", estimatedDeparture: "2026-12-04", closingDate: null })).toEqual({ closingDate: "2026-12-01" });
+    expect(factsForMasterJob(sailing, { vessel: "msc anna", voyage: "445W", estimatedDeparture: "2026-12-04" })).toEqual({});
     // Another ship's vessel never gets this sailing's dates.
-    expect(factsForMasterJob(sailing, { vessel: "MSC Other", voyage: "77E", estimatedDeparture: null, closingDate: null })).toEqual({});
-    expect(factsForMasterJob({ ...sailing, vessel: "WEEK 51", voyage: "" }, { vessel: "MSC Other", voyage: "77E", estimatedDeparture: null, closingDate: null })).toEqual({ estimatedDeparture: "2026-12-05", closingDate: "2026-12-01" });
+    expect(factsForMasterJob(sailing, { vessel: "MSC Other", voyage: "77E", estimatedDeparture: null })).toEqual({});
+    expect(factsForMasterJob({ ...sailing, vessel: "WEEK 51", voyage: "" }, { vessel: "MSC Other", voyage: "77E", estimatedDeparture: null })).toEqual({ estimatedDeparture: "2026-12-05" });
     // A week names no vessel.
-    expect(factsForMasterJob({ ...sailing, vessel: "WEEK 51", voyage: "" }, empty)).toEqual({ estimatedDeparture: "2026-12-05", closingDate: "2026-12-01" });
-    expect(factsForMasterJob({ vessel: "WEEK 51", voyage: "", departureDate: null, cutoffDate: null }, empty)).toEqual({});
+    expect(factsForMasterJob({ ...sailing, vessel: "WEEK 51", voyage: "" }, empty)).toEqual({ estimatedDeparture: "2026-12-05" });
+    expect(factsForMasterJob({ vessel: "WEEK 51", voyage: "", departureDate: null }, empty)).toEqual({});
   });
 
   it("takes the vessel and the voyage as a pair: never the sailing's voyage beside the shipments' vessel", () => {
-    const sailing = { vessel: "MSC Anna", voyage: "445W", departureDate: null, cutoffDate: null };
-    expect(factsForMasterJob(sailing, { vessel: "MSC Other", voyage: "", estimatedDeparture: null, closingDate: null })).toEqual({});
-    expect(factsForMasterJob(sailing, { vessel: "", voyage: "77E", estimatedDeparture: null, closingDate: null })).toEqual({});
-    expect(factsForMasterJob(sailing, { vessel: " ", voyage: "", estimatedDeparture: null, closingDate: null })).toEqual({ vessel: "MSC Anna", voyage: "445W" });
+    const sailing = { vessel: "MSC Anna", voyage: "445W", departureDate: null };
+    expect(factsForMasterJob(sailing, { vessel: "MSC Other", voyage: "", estimatedDeparture: null })).toEqual({});
+    expect(factsForMasterJob(sailing, { vessel: "", voyage: "77E", estimatedDeparture: null })).toEqual({});
+    expect(factsForMasterJob(sailing, { vessel: " ", voyage: "", estimatedDeparture: null })).toEqual({ vessel: "MSC Anna", voyage: "445W" });
   });
 
   it("gives the sailing's voyage to a Master Job that names the same ship and no voyage (SHP-2821)", () => {
-    const sailing = { vessel: "TEST VESSEL", voyage: "TV01", departureDate: "2026-12-20", cutoffDate: null };
-    const has = { vessel: " test vessel", voyage: "", estimatedDeparture: "2026-12-20", closingDate: null };
+    const sailing = { vessel: "TEST VESSEL", voyage: "TV01", departureDate: "2026-12-20" };
+    const has = { vessel: " test vessel", voyage: "", estimatedDeparture: "2026-12-20" };
     expect(factsForMasterJob(sailing, has)).toEqual({ voyage: "TV01" });
     expect(factsForMasterJob({ ...sailing, voyage: "" }, has)).toEqual({});
     expect(factsForMasterJob(sailing, { ...has, voyage: "TV00" })).toEqual({});

@@ -46,7 +46,7 @@ import { LoadedPartModal } from "./LoadedPartModal";
 import { ReasonFields } from "./ReasonFields";
 import { ShortShippedModal } from "./ShortShippedModal";
 import { linkScreeningWarning, shipmentScreeningMarks, tickedScreeningRead, tickedScreenings, type ShipmentScreening } from "../_lib/attention";
-import { lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, linkNeedsReason, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
+import { closedWords, cutoffState, cutoffText, lateWords, leftMeanwhileWords, LINK_AT_ONCE_MAX, nextSailingAfter, noNextWords, SAILING_STAGE_LABEL, sailingTitle, stageHasLeft, stageOf, statusBeforeDeparture, stillToLink, tooManyWords } from "../_lib/sailings";
 import { copyResultWords, differsWords, toCopyOf } from "../_lib/shipmentFacts";
 import { CopyToShipmentsModal } from "./CopyToShipmentsModal";
 import { SetStatusModal } from "./SetStatusModal";
@@ -237,6 +237,15 @@ export function SailingShipmentsTab({
       </span>
     ),
   }));
+  // In hub is our warehouse's word for export cargo it has a record of (Council Outlay 19, W3): then not offered by hand, nor Booked while it stands by that.
+  const markItemsOf = (row: { hubFromWarehouse?: true; warehouse?: unknown } | undefined) =>
+    serviceDirection !== "export" || !row?.warehouse
+      ? markItems
+      : markItems.map((item) =>
+          item.key === "in_hub" || (item.key === "booked" && row.hubFromWarehouse)
+            ? { ...item, disabled: true, label: <span title="The warehouse has a record of it: In hub is shown from there once the cargo is received.">{LOAD_STATE_LABEL[item.key]} <span className="text-[12px] text-slate-500">· From our warehouse</span></span> }
+            : item,
+        );
   // A shipment taken off meanwhile leaves the list: its tick goes with it.
   useEffect(() => {
     setTicked((prev) => (prev.every((id) => linked.some((s) => s.id === id)) ? prev : prev.filter((id) => linked.some((s) => s.id === id))));
@@ -587,7 +596,7 @@ export function SailingShipmentsTab({
                     EMPTY_CELL
                   ) : (
                     <>
-                    <Dropdown trigger={["click"]} disabled={closed} menu={{ items: canLoadPart(colli) ? [...markItems, loadPartItem] : markItems, selectedKeys: [loadStateOf(part)], onClick: ({ key }) => (key === LOAD_PART ? setLoadingPart({ id: s.id, jobNumber: s.jobNumber, colli }) : void setMark([s.id], key as LoadState, s.jobNumber)) }}>
+                    <Dropdown trigger={["click"]} disabled={closed} menu={{ items: canLoadPart(colli) ? [...markItemsOf(part), loadPartItem] : markItemsOf(part), selectedKeys: [loadStateOf(part)], onClick: ({ key }) => (key === LOAD_PART ? setLoadingPart({ id: s.id, jobNumber: s.jobNumber, colli }) : void setMark([s.id], key as LoadState, s.jobNumber)) }}>
                       <button type="button" className="cursor-pointer border-0 bg-transparent p-0 disabled:cursor-default" disabled={closed} aria-label={`${s.jobNumber} is ${LOAD_STATE_LABEL[loadStateOf(part)]} in the box. Change the mark`}>
                         <Pill tone={LOAD_STATE_TONE[loadStateOf(part)]}>
                           {LOAD_STATE_LABEL[loadStateOf(part)]}
@@ -595,6 +604,7 @@ export function SailingShipmentsTab({
                         </Pill>
                       </button>
                     </Dropdown>
+                      {part.hubFromWarehouse && loadStateOf(part) === "in_hub" && <span className="block text-[11px] text-slate-500">from our warehouse</span>}
                       {part.loadNote && <span className="block text-[11px] text-slate-600 [overflow-wrap:anywhere]">{part.loadNote}</span>}
                     </>
                   )}
@@ -844,7 +854,7 @@ export function SailingShipmentsTab({
       />
       <LinkSailingShipmentsModal
         open={picking}
-        cutoff={cutoffWarning(sailing.cutoffDate, businessToday(), formatDate(sailing.cutoffDate))}
+        cutoff={cutoffWarning(cutoffState(sailing.cutoffDate, businessToday(), sailing.cutoffTime) === "passed", cutoffText(sailing.cutoffDate, sailing.cutoffTime, formatDate))}
         sailingName={name}
         serviceName={serviceName}
         serviceMode={serviceMode}
@@ -852,7 +862,7 @@ export function SailingShipmentsTab({
         box={box}
         boxFailed={boxFailed}
         onClose={() => setPicking(false)}
-        lateStage={linkNeedsReason(sailing) ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : null}
+        lateStage={closedWords(sailing) || null}
         hasLeft={stageHasLeft(sailing)}
         onLink={async (ids, reason, loadState, said) => {
           const answer = await link.mutateAsync({ shipmentIds: ids, reason, loadState, shortReason: said?.reason, shortNote: said?.note });
@@ -887,7 +897,7 @@ function LinkSailingShipmentsModal({
   open: boolean;
   /** The sailing has left: linking asks whether the shipments sailed on it (Test Council S1-07). */
   hasLeft: boolean;
-  /** The sailing is closed for cargo or at a later stage, in words ("closed for cargo"): linking then asks why. Null while it is open. */
+  /** The sailing is closed for cargo, at a later stage or past its cut-off, in words ("closed for cargo"): linking then asks why. Null while it takes cargo. */
   lateStage: string | null;
   /** The remark when the sailing's cut-off has passed; null otherwise. */
   cutoff: string | null;

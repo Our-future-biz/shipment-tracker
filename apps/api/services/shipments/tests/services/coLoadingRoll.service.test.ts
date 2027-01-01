@@ -135,7 +135,7 @@ describe("a roll with everything asked", () => {
     expect(outcome).toEqual({ moved: 2, copied: 2, leftMasterJob: 1, notes: [] });
     const [, , written] = shipments.update.mock.calls[0] as unknown as [string, string, Record<string, unknown>];
     // The old box taken off where it is still its own; the new sailing's facts written - a week names no vessel.
-    expect(written).toMatchObject({ masterBolNumber: "", bookingNumber: "", vessel: "", voyage: "", estimatedDeparture: "2026-12-08", closingDate: "2026-12-05", estimatedArrival: "2026-12-26" });
+    expect(written).toMatchObject({ masterBolNumber: "", bookingNumber: "", vessel: "", voyage: "", estimatedDeparture: "2026-12-08", closingDate: null, estimatedArrival: "2026-12-26" });
     expect(written.containers).toEqual([line("c2", "OWNU7654320")]);
     // Through its own rules, as the one who rolled it; the box's container gives its cargo lines to the shipment (Review R1-M3).
     expect(shipments.update.mock.calls[0]!.slice(3)).toEqual(["u-user", "user", undefined, undefined, { keepCargoOfRemovedContainers: true, expectedContainers: [line("c1", "MSKU1234567"), line("c2", "OWNU7654320")] }]);
@@ -143,8 +143,8 @@ describe("a roll with everything asked", () => {
     expect(first).toMatchObject({ shipmentId: A, authorId: "u-user", mentionedUserIds: ["u-pic", "u-sales"] });
     expect(first.message).toBe(
       "CZLCL00000001 was moved from Co-Loading sailing WEEK 51 to WEEK 52: Box full\n" +
-        "Written from WEEK 52: no vessel yet (WEEK 52 names none), ETD 08.12.2026, Closing Date 05.12.2026 and ETA 26.12.2026.\n" +
-        "Taken off it as the old box's: container MSKU1234567, Master B/L and booking number.\n" +
+        "Written from WEEK 52: no vessel yet (WEEK 52 names none), ETD 08.12.2026 and ETA 26.12.2026.\n" +
+        "Taken off it as the old box's: container MSKU1234567, Master B/L, booking number and Closing Date.\n" +
         "The customer is still to be told.\n@Petra @Standa",
     );
   });
@@ -771,6 +771,22 @@ describe("a house the warehouse has in a box, or kept behind (Test Council S5-05
     expect(agentRecord.weDid).toHaveBeenCalledTimes(1);
   });
 
+  it("leaves In hub to our warehouse for export cargo it has a record of, and marks the others (Council Outlay 19, W3)", async () => {
+    serviceOf.get.mockResolvedValue({ direction: "export", transitDays: 18, hubDays: 3 });
+    sailings.setLoadStates.mockResolvedValue({ marked: 1 });
+    hub.facts.mockResolvedValue(new Map([[A, { state: "expected" }]]));
+    const answer = await service.mark(FROM, [A, B], "in_hub", false, USER);
+    expect(sailings.setLoadStates.mock.calls.map((c) => c.slice(0, 3))).toEqual([[FROM, [B], "in_hub"]]);
+    expect(answer.notes[0]).toMatch(/has a record in our warehouse: In hub is shown from there/);
+    sailings.setLoadStates.mockClear();
+    await expect(service.mark(FROM, [A], "in_hub", false, USER)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("Nothing was marked") });
+    expect(sailings.setLoadStates).not.toHaveBeenCalled();
+    // An import box is packed abroad: our warehouse has no say in it.
+    serviceOf.get.mockResolvedValue({ direction: "import", transitDays: 18, hubDays: 3 });
+    await service.mark(FROM, [A], "in_hub", false, USER);
+    expect(sailings.setLoadStates).toHaveBeenCalledTimes(1);
+  });
+
   it("marks Loaded as before where the warehouse knows nothing of them", async () => {
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     expect(await service.mark(FROM, [A, B], "loaded", false, USER)).toMatchObject({ marked: 2, leftMasterJob: 0 });
@@ -1209,7 +1225,7 @@ describe("a house that did not sail gives back what the box gave it, its departu
     const rolled = await service.move(FROM, [A], TO, "Left behind in Shanghai", both, USER, true);
     expect(rolled).toMatchObject({ moved: 1, copied: 1 });
     expect(rolled.notes).toEqual([]);
-    expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08", closingDate: "2026-12-05", estimatedArrival: "2026-12-26" });
+    expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08", closingDate: null, estimatedArrival: "2026-12-26" });
   });
 
   it("rolled straight off the Master Job, gives back the box's ATD first, then takes the new sailing's facts, and its chat says so", async () => {
@@ -1220,7 +1236,7 @@ describe("a house that did not sail gives back what the box gave it, its departu
     expect(store.get(A)).toMatchObject({ actualDeparture: null, estimatedDeparture: "2026-12-08", estimatedArrival: "2026-12-26" });
     const [, posted] = chat.post.mock.calls[0] as unknown as [string, { message: string }];
     // The box's shipping line too: the new sailing names none (second review, Minor 6).
-    expect(posted.message).toContain("Taken off it as the old box's: ATD 20.11.2026, container MSKU1234567, shipping line, Master B/L and booking number.");
+    expect(posted.message).toContain("Taken off it as the old box's: ATD 20.11.2026, container MSKU1234567, shipping line, Master B/L, booking number and Closing Date.");
   });
 
   it("in no Master Job, Loaded at Departed and found left behind later: marked Short-shipped, removed or rolled off, it gives back the day the sailing left", async () => {

@@ -14,7 +14,7 @@ import { useMessages } from "@/lib/toast";
 import { BTN, CARD, EMPTY, LABEL_TEXT, PAGE_TITLE, REF } from "@/styles/ui";
 import { containersWords, fillOfBox } from "../_lib/boxUtilization";
 import { checklistCount, tabLabel } from "../_lib/inTheBox";
-import { arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle, stageHasLeft } from "../_lib/sailings";
+import { cutoffText, arrivalWords, SAILING_TABS, quoteBackOf, sailingTabOf, sailingTabsFor, sailingTitle, stageHasLeft } from "../_lib/sailings";
 import { canManageServices, closedLine, closedSailingWords } from "../_lib/services";
 import { profitGlance, sailingProfitOf } from "../_lib/earnings";
 import { sailingPageAttention } from "../_lib/attention";
@@ -193,14 +193,15 @@ export function CoLoadingSailingPage() {
                 <Fact label="HUB">{text(sailing.hub)}</Fact>
                 <Fact label="Box utilization">{box ? <BoxFillChip fill={fillOfBox(box)} /> : text(null)}</Fact>
                 {/* One fact for the two dates, so a manager's Profit closes the second row instead of standing alone on a third. */}
-                <Fact label="Cut-off · Departure">
+                <Fact label="Cargo in by · Departure">
                   {/* The arrival under the dates: the Master Job's ATA or carrier's ETA, else worked out from the service's transit days (Owl Council 2, S7; Test Council S2-12). */}
                   <span className="flex min-w-0 flex-col">
                     {/* Two lines where one has no room: cut off, the departure was not to be read on a phone. */}
                     <span className="flex flex-wrap gap-x-1">
-                      <span className="whitespace-nowrap">{formatDate(sailing.cutoffDate) || "—"} ·</span>
+                      <span className="whitespace-nowrap">{cutoffText(sailing.cutoffDate, sailing.cutoffTime, formatDate) || "—"} ·</span>
                       <span className="whitespace-nowrap">{formatDate(sailing.departureDate) || "—"}</span>
                     </span>
+                    {sailing.docsCutoffDate && <span className="text-[12px] font-normal text-slate-500">Documents by {cutoffText(sailing.docsCutoffDate, sailing.docsCutoffTime, formatDate)}</span>}
                     {arrival && <span className="truncate text-[12px] font-normal text-slate-500" title={arrival}>{arrival}</span>}
                   </span>
                 </Fact>

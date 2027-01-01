@@ -342,6 +342,34 @@ describe("marking and linking once the sailing has left (Test Council S1-06, S1-
   });
 });
 
+describe("linking past the cut-off while the sailing is still Open (Council Outlay 19, K12)", () => {
+  const id = "00000000-0000-4000-8000-0000000000a1";
+  const notes: unknown[] = [];
+  beforeEach(() => {
+    notes.length = 0;
+    repo.shipmentsToLink.mockResolvedValue([{ id, jobNumber: "CZLCL1", serviceName: "ISHA", freightMode: "Sea Freight", loadType: "Consolidation" }]);
+    repo.sailingsOf.mockResolvedValue([]);
+    const late = sailing({ stage: "open", cutoffDate: "2020-01-02", cutoffTime: "14:00" });
+    repo.get.mockResolvedValue(late);
+    repo.link.mockImplementation(async (_s: string, _ids: string[], _c: string, _by: unknown, judge: (n: object) => unknown) => {
+      notes.push(judge(late));
+      return "linked";
+    });
+  });
+
+  it("asks our people why, and keeps the reason", async () => {
+    await expect(service.linkShipments(SAILING, [id], USER)).rejects.toMatchObject({ message: "The cut-off of this sailing has passed: say why the shipment still goes on it." });
+    expect(repo.link).not.toHaveBeenCalled();
+    await service.linkShipments(SAILING, [id], USER, " Carrier took it late ");
+    expect(notes).toEqual(["Carrier took it late"]);
+  });
+
+  it("asks nothing of the handling agent, who runs the box", async () => {
+    await service.linkShipments(SAILING, [id], { ...USER, role: "agent" });
+    expect(notes).toEqual([""]);
+  });
+});
+
 describe("a link as Loaded to a sailing that has left, with a party that matched in sanctions screening", () => {
   const id = "00000000-0000-4000-8000-0000000000a1";
   const screened = (hits: number, read = true) => vi.mocked(coLoadingPartyScreeningService.ofShipments).mockResolvedValueOnce({ read, shipments: [{ shipmentId: id, parties: [], unscreened: 0, hits }] });

@@ -2,7 +2,7 @@
 // shipments" would write, what differs and is never written (the ports), and what a copy did. Pure,
 // so it is tested without React.
 
-import { changeWords, factShown, type FactChange } from "@/lib/sailingFacts";
+import { changeWords, type FactChange } from "@/lib/sailingFacts";
 
 export { changeWords, copyResultWords, factShown } from "@/lib/sailingFacts";
 
@@ -13,13 +13,6 @@ export interface ShipmentFactsWords {
   skipped: string | null;
   /** Skipped as it takes these from its master job, and still going: what differs is shown all the same. */
   fromMasterJob?: boolean;
-}
-
-/** The hour of the cargo closing goes with its day: what "Change them" clears besides on the Master Job, in words; null when there is no hour, or its day stays. */
-export function closingHourCleared(changes: ShipmentFactsWords["changes"], closingTime: string | null | undefined): string | null {
-  const day = changes.find((c) => c.field === "closingDate");
-  if (!day || !closingTime?.trim()) return null;
-  return `The cargo closing hour, ${closingTime.trim()}, will be cleared on the Master Job and its shipments: it belonged to the old day${day.old ? `, ${factShown("closingDate", day.old)}` : ""}. Type the new hour on the Master Job once you know it.`;
 }
 
 /** How a sailing's Master Job differs from it, for its card: the ports, the HUB and the ATD (only shown), then what may be written onto it. */

@@ -6,7 +6,7 @@ import { BoxFillChip } from "@/app/co-loading/_components/BoxFillChip";
 import { SailingStagePill } from "@/app/co-loading/_components/SailingStageControl";
 import { freeWords } from "@/app/co-loading/_lib/attention";
 import { containersWords } from "@/app/co-loading/_lib/boxUtilization";
-import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffWords, sailingHref, sailingTitle } from "@/app/co-loading/_lib/sailings";
+import { arrivalWords, CUTOFF_TONE, cutoffState, cutoffText, cutoffWords, sailingHref, sailingTitle } from "@/app/co-loading/_lib/sailings";
 import { useCoLoadingServices } from "@/hooks/useCoLoadingServices";
 import type { interfaces } from "@/lib/api/client";
 import { businessToday, formatDate } from "@/lib/date";
@@ -104,8 +104,9 @@ export function QuoteNextSailings({ serviceId, direction, nextSailings, onPick, 
                       <span className="block text-[11px] text-slate-500">{containersWords(s)}</span>
                     </td>
                     <td className={`${TD} tabular-nums`}>
-                      {formatDate(s.cutoffDate) || "—"}
-                      {near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today)]}`}>{near}</span>}
+                      {cutoffText(s.cutoffDate, s.cutoffTime, formatDate) || "—"}
+                      {near && <span className={`block text-[11px] font-medium ${CUTOFF_TONE[cutoffState(s.cutoffDate, today, s.cutoffTime)]}`}>{near}</span>}
+                      {s.docsCutoffDate && <span className="block text-[11px] text-slate-500">documents {cutoffText(s.docsCutoffDate, s.docsCutoffTime, formatDate)}</span>}
                     </td>
                     <td className={`${TD} tabular-nums`}>
                       {formatDate(s.departureDate) || "—"}

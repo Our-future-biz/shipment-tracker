@@ -15,10 +15,11 @@ import { containersProblem } from "../_lib/figures";
 import { isEdited, startFrom, type Edited } from "../_lib/meanwhile";
 import { halfDayProblem, type HalfDays, sailingFormError, sailingWeek, sameSailingWords, voyageNeeded, weekMismatchWords } from "../_lib/sailings";
 import { CutoffDayHint } from "./CutoffDayHint";
+import { CutoffInput } from "./CutoffInput";
 import { SailingDayInput } from "./SailingDayInput";
 
 /** The form: as the sailing is sent, but an emptied Containers field stays empty - never taken as 1 (COL-2480). */
-type Form = Omit<CoLoadingSailingNew, "containerCount"> & { containerCount: number | null };
+type Form = Omit<CoLoadingSailingNew, "containerCount" | "cutoffTime" | "docsCutoffTime"> & { containerCount: number | null; cutoffTime: string; docsCutoffTime: string };
 
 const EMPTY: Form = {
   vessel: "",
@@ -29,6 +30,9 @@ const EMPTY: Form = {
   containerType: "",
   containerCount: 1,
   cutoffDate: null,
+  cutoffTime: "",
+  docsCutoffDate: null,
+  docsCutoffTime: "",
   departureDate: null,
 };
 
@@ -37,8 +41,8 @@ const CONTAINER_TYPE_GROUPS = containerTypeOptions("");
 
 // "Create new sailing" on a Co-Loading service's page: the vessel its cargo goes on. For an
 // import whose vessel is not known yet, the Vessel is the week it sails (WEEK 44) and the Voyage may
-// be left out. Every other field is needed, but the cut-off and the departure date: a sailing has one
-// container unless more are given, and the three can be changed later with Edit sailing.
+// be left out. Every other field is needed, but the two cut-offs and the departure date: a sailing has one
+// container unless more are given, and these can be changed later with Edit sailing.
 export function CreateSailingModal({
   open,
   onClose,
@@ -66,9 +70,10 @@ export function CreateSailingModal({
   const countProblem = containersProblem(form.containerCount);
   const [half, setHalf] = useState<HalfDays>({});
   const cutoffProblem = halfDayProblem(half, form, "cutoffDate");
+  const docsProblem = halfDayProblem(half, form, "docsCutoffDate");
   const departureProblem = halfDayProblem(half, form, "departureDate");
   // A day typed in part is something typed too, though the form does not have it.
-  const typed = isEdited(edited) || !!cutoffProblem || !!departureProblem;
+  const typed = isEdited(edited) || !!cutoffProblem || !!docsProblem || !!departureProblem;
   const [error, setError] = useState<string | null>(null);
   // Each opening starts from the last sailing as it is then (Council Outlay 14, A4). The sailings are read again as it
   // opens: until something is typed, the form follows a sailing a colleague made meanwhile (CO31-0985).
@@ -114,7 +119,7 @@ export function CreateSailingModal({
     if (saving || sending.current) return;
     const missing = sailingFormError(form);
     if (missing) return setError(missing);
-    if (form.containerCount === null || countProblem || cutoffProblem || departureProblem) return;
+    if (form.containerCount === null || countProblem || cutoffProblem || docsProblem || departureProblem) return;
     sending.current = true;
     ask.stay();
     try {
@@ -153,7 +158,7 @@ export function CreateSailingModal({
           <Button onClick={ask.close} disabled={saving}>
             {ask.leaving ? "Discard" : "Cancel"}
           </Button>
-          <Button type="primary" loading={saving} disabled={countProblem !== null || cutoffProblem !== null || departureProblem !== null} onClick={save}>
+          <Button type="primary" loading={saving} disabled={countProblem !== null || cutoffProblem !== null || docsProblem !== null || departureProblem !== null} onClick={save}>
             Create sailing
           </Button>
         </Space>
@@ -256,9 +261,14 @@ export function CreateSailingModal({
             countProblem ? <span className="text-red-600">{countProblem}</span> : "How many of that type, 1 to 20. Box utilization adds their capacity up.",
           )}
           {field(
-            "Cut-off (optional)",
-            <SailingDayInput label="Cut-off date" value={form.cutoffDate} onChange={(day) => set("cutoffDate", day || null)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
-            cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="The day cargo must be in by." />,
+            "Cargo in by, the cut-off (optional)",
+            <CutoffInput label="Cut-off" day={form.cutoffDate} time={form.cutoffTime} onDay={(day) => { set("cutoffDate", day || null); if (!day) set("cutoffTime", ""); }} onTime={(time) => set("cutoffTime", time)} half={!!cutoffProblem} onHalf={(on) => setHalf((h) => ({ ...h, cutoffDate: on }))} />,
+            cutoffProblem ? <span className="text-red-600" role="alert">{cutoffProblem}</span> : <CutoffDayHint day={form.cutoffDate} onMove={(day) => set("cutoffDate", day)} otherwise="Into the hub. Without an hour, the whole day counts." />,
+          )}
+          {field(
+            "Documents by (optional)",
+            <CutoffInput label="Documents cut-off" day={form.docsCutoffDate} time={form.docsCutoffTime} onDay={(day) => { set("docsCutoffDate", day || null); if (!day) set("docsCutoffTime", ""); }} onTime={(time) => set("docsCutoffTime", time)} half={!!docsProblem} onHalf={(on) => setHalf((h) => ({ ...h, docsCutoffDate: on }))} />,
+            docsProblem ? <span className="text-red-600" role="alert">{docsProblem}</span> : "When the shipping documents must be in.",
           )}
           {field(
             "Departure date (optional)",

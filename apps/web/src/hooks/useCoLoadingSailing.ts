@@ -146,10 +146,10 @@ export function useSailingCostsChecked(id: string) {
 }
 
 /** The sailing as "Edit sailing" showed it when it opened: sent with the save, so one over a colleague's change since then is refused (Owl Council 2, T6). */
-export type SailingShown = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; departureDate: string | null; /** The containers it knew to have box costs. */ costedContainers?: number[] };
+export type SailingShown = { vessel: string; voyage: string; pol: string; pod: string; hub: string; containerType: string; containerCount: number; cutoffDate: string | null; cutoffTime: string; docsCutoffDate: string | null; docsCutoffTime: string; departureDate: string | null; /** The containers it knew to have box costs. */ costedContainers?: number[] };
 
 /** What "Edit sailing" sends: the sailing's facts with its number of containers and its dates, and the sailing as the form showed it. */
-export type SailingEditInput = { containerCount: number; cutoffDate: string | null; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: SailingShown };
+export type SailingEditInput = { containerCount: number; cutoffDate: string | null; cutoffTime: string; docsCutoffDate: string | null; docsCutoffTime: string; departureDate: string | null; vessel?: string; voyage?: string; pol?: string; pod?: string; hub?: string; containerType?: string; expected?: SailingShown };
 
 /**
  * "Edit sailing": all of the sailing. Every view of it is read again, and the shipments lists, which name it. A save
