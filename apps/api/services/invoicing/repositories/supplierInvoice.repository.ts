@@ -229,7 +229,7 @@ class SupplierInvoiceRepository {
       );
       // …and a new line of the same master job, supplier text and number joins that linked invoice too (a minus the
       // credit note's).
-      const onMasterJobs = masterLines.map((l) => ({ masterJobId: l.masterJobId ?? "", vendor: l.vendor, invoiceNumber: l.invoiceNumber, supplierInvoiceId: l.supplierInvoiceId }));
+      const onMasterJobs = await this.withEarlierVendors(tx, companyId, masterLines.map((l) => ({ masterJobId: l.masterJobId ?? "", vendor: l.vendor, invoiceNumber: l.invoiceNumber, supplierInvoiceId: l.supplierInvoiceId })));
       const masterSiblings = linkedMasterSiblings(onMasterJobs, linkedById);
       const creditSiblings = linkedMasterSiblings(onMasterJobs, linkedById, "credit_note");
       // A line naming nobody is told by its job - but a record of no name that has a line on that job already is its
@@ -720,8 +720,22 @@ class SupplierInvoiceRepository {
       .from(m)
       .innerJoin(t, eq(t.id, m.supplierInvoiceId))
       .where(and(eq(m.companyId, companyId), eq(m.masterJobId, masterJobId), isNull(m.deletedAt), LIVE(companyId), ne(t.status, "refused"), eq(t.numberKey, recordNumberKey(numberKey, kind))));
-    const siblings = linkedMasterSiblings(rows, new Map(rows.map((r) => [r.id, r])), kind);
+    const siblings = linkedMasterSiblings(await this.withEarlierVendors(reader, companyId, rows), new Map(rows.map((r) => [r.id, r])), kind);
     return siblings.get(masterSiblingKey({ masterJobId, vendor, invoiceNumber: numberKey }))?.id ?? null;
+  }
+
+  /**
+   * Master job lines, each also by the texts that named its invoice's supplier before it was linked (linkSupplier puts the
+   * company's name over them): a new line typed with the old text still joins that invoice. The lines' own texts come last, so they win.
+   */
+  private async withEarlierVendors<T extends { vendor: string; supplierInvoiceId: string | null }>(reader: Tx | typeof db, companyId: string, lines: T[]): Promise<T[]> {
+    const ids = [...new Set(lines.flatMap((l) => (l.supplierInvoiceId ? [l.supplierInvoiceId] : [])))];
+    if (!ids.length) return lines;
+    const linked = await reader
+      .select({ invoiceId: ev.invoiceId, vendors: sql<string[]>`${ev.payload} -> 'earlierVendors'` })
+      .from(ev)
+      .where(and(eq(ev.companyId, companyId), inArray(ev.invoiceId, ids), sql`jsonb_typeof(${ev.payload} -> 'earlierVendors') = 'array'`));
+    return [...linked.flatMap(({ invoiceId, vendors }) => lines.filter((l) => l.supplierInvoiceId === invoiceId).flatMap((l) => vendors.map((vendor) => ({ ...l, vendor })))), ...lines];
   }
 
   /** The day each of these live invoices was marked paid; the unpaid ones are left out. */
@@ -1047,7 +1061,8 @@ class SupplierInvoiceRepository {
   }
 
   /**
-   * Links a booked invoice's supplier (D13): its job lines name the company, and the invoice is keyed by it. When
+   * Links a booked invoice's supplier (D13): its lines name the company, by its name too, and so do the shares a master
+   * job's line has on its shipments; the invoice is keyed by it. When
    * the supplier has an invoice of that number already, the lines join it and this one goes. Answers the invoice
    * the lines are on, or null when this one changed meanwhile.
    */
@@ -1078,13 +1093,29 @@ class SupplierInvoiceRepository {
         .for("update");
       // Lines don't join an invoice that is paid already: it would bill more than was paid. Nothing is written then.
       if (other?.paidOn) return "paid";
+      const ofMasterJobs = await tx
+        .selectDistinct({ vendor: m.vendor })
+        .from(m)
+        .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, row.id)));
+      const earlierVendors = ofMasterJobs.map((l) => l.vendor).filter((v) => v.trim() && v !== supplier.name);
+      const named = { ...event, payload: { ...event.payload, ...(supplier.name && earlierVendors.length ? { earlierVendors } : {}) } };
+      const link = { supplierCustomerId: supplier.id, ...(supplier.name ? { vendor: supplier.name } : {}), updatedAt: now };
       await tx
         .update(c)
-        .set({ supplierCustomerId: supplier.id, updatedAt: now })
+        .set(link)
         .where(and(eq(c.companyId, companyId), isNull(c.deletedAt), eq(c.supplierInvoiceId, row.id)));
+      // The shares before their lines move on: with the old name they stayed, and the split had nothing to process.
+      if (supplier.name) {
+        await tx.execute(sql`
+          UPDATE invoice_cost s SET vendor = ${supplier.name}, updated_at = now()
+          FROM master_job_cost l
+          WHERE l.company_id = ${companyId}::uuid AND l.supplier_invoice_id = ${row.id}::uuid AND l.deleted_at IS NULL
+            AND s.company_id = l.company_id AND s.deleted_at IS NULL
+            AND s.source_master_job_ref = 'master:' || l.master_job_id::text || ':' || l.id::text`);
+      }
       await tx
         .update(m)
-        .set({ supplierCustomerId: supplier.id, updatedAt: now })
+        .set(link)
         .where(and(eq(m.companyId, companyId), isNull(m.deletedAt), eq(m.supplierInvoiceId, row.id)));
       if (other) {
         await tx.update(c).set({ supplierInvoiceId: other.id, updatedAt: now }).where(and(eq(c.companyId, companyId), eq(c.supplierInvoiceId, row.id)));
@@ -1102,7 +1133,7 @@ class SupplierInvoiceRepository {
           })
           .where(eq(t.id, other.id))
           .returning();
-        await this.addEvent(tx, companyId, other.id, { ...event, payload: { ...event.payload, mergedFrom: row.id, ...(await this.typedTotalsOnto(tx, companyId, row, other)) } });
+        await this.addEvent(tx, companyId, other.id, { ...named, payload: { ...named.payload, mergedFrom: row.id, ...(await this.typedTotalsOnto(tx, companyId, row, other)) } });
         return merged ?? other;
       }
       const [linked] = await tx
@@ -1110,7 +1141,7 @@ class SupplierInvoiceRepository {
         .set({ supplierKey, supplierCustomerId: supplier.id, haulierId: null, vendor: supplier.name || row.vendor, version: row.version + 1, updatedAt: now })
         .where(eq(t.id, row.id))
         .returning();
-      await this.addEvent(tx, companyId, row.id, event);
+      await this.addEvent(tx, companyId, row.id, named);
       return linked ?? null;
     });
   }

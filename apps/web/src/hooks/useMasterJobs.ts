@@ -101,7 +101,7 @@ export function useMasterJobShipments(id: string, enabled: boolean) {
 
 // Master-job writes also change the linked shipments (synced fields, containers,
 // the "Master job" column), so both caches are refreshed after every write.
-export function useMasterJob(id: string | null) {
+export function useMasterJob(id: string | null, { rereadOnFocus = false }: { rereadOnFocus?: boolean } = {}) {
   const qc = useQueryClient();
   // Anything else cannot name a master job, and the server would answer it with an error of its own.
   const isId = !!id && isUuid(id);
@@ -109,6 +109,8 @@ export function useMasterJob(id: string | null) {
     queryKey: detailKey(id ?? ""),
     queryFn: () => api.shipments.masterJobGet(id as string),
     enabled: isId,
+    // For a page that only picks among its shipments: one a colleague linked meanwhile is there on coming back to it.
+    ...(rereadOnFocus ? { staleTime: 0, refetchOnWindowFocus: true } : {}),
     // "Not found" is an answer, not a failure worth asking about again.
     retry: (failures, err) => !isNotFound(err) && failures < 1,
   });

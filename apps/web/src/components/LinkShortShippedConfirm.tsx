@@ -16,7 +16,7 @@ export function LinkShortShippedConfirm({ jobNumbers, target, onClose, onConfirm
     <ConfirmModal
       open={!!jobNumbers}
       title={one ? "Link a Short-shipped shipment?" : "Link Short-shipped shipments?"}
-      description={`${jobNumbers?.join(", ") ?? ""} did not sail in the container of ${target}. ${one ? "It keeps its" : "They keep their"} own vessel and dates, but ${one ? "takes" : "take"} the Master B/L and ${one ? "shares" : "share"} the costs.`}
+      description={`${jobNumbers?.join(", ") ?? ""} did not sail in the container of ${target}. ${one ? "It keeps its" : "They keep their"} own vessel, dates and closings, but ${one ? "takes" : "take"} the Master B/L and ${one ? "shares" : "share"} the costs.`}
       confirmLabel="Link anyway"
       onClose={onClose}
       onConfirm={onConfirm}

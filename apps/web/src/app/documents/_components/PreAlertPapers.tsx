@@ -32,7 +32,7 @@ interface PreAlertPapersProps {
  * person confirms or changes it; only then the pages go to that shipment's documents.
  */
 export function PreAlertPapers({ papers, files, onRetry, retrying, masterJobId }: PreAlertPapersProps) {
-  const { shipments, isLoading, error } = useMasterJob(masterJobId);
+  const { shipments, isLoading, error } = useMasterJob(masterJobId, { rereadOnFocus: true });
   const preview = useFilePreview();
   const fileIt = useFilePreAlertPaper();
   // What the user chose, by the paper's place; what they did not touch follows the suggestion.
@@ -59,7 +59,7 @@ export function PreAlertPapers({ papers, files, onRetry, retrying, masterJobId }
         const { already } = await fileIt.mutateAsync({ shipmentId: shipmentId!, documentType: paper.documentType, file: file! });
         setFiled((f) => ({ ...f, [paper.index]: { shipmentId: shipmentId!, already } }));
       } catch (err) {
-        const said = err instanceof WriteUnclearError ? `${err.message}. Look at the Documents tab of ${jobOf(shipmentId!)} before saving it again.` : `Not saved: ${apiErrorMessage(err)}`;
+        const said = err instanceof WriteUnclearError ? `${err.message.charAt(0).toUpperCase()}${err.message.slice(1)}. Look at the Documents tab of ${jobOf(shipmentId!)} before saving it again.` : `Not saved: ${apiErrorMessage(err)}`;
         setFailed((f) => ({ ...f, [paper.index]: said }));
       }
     }

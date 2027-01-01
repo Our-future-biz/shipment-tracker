@@ -95,22 +95,30 @@ export function syncedShipmentData(
 
 /** The days a box has of its sailing, planned and actual. */
 const BOX_DAYS = ["estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival"] as const satisfies readonly MasterJobSyncedField[];
-/** What only the cargo in the box has of its sailing: the vessel and those days. */
-const BOX_FACTS = new Set<string>(["vessel", "voyage", ...BOX_DAYS] satisfies MasterJobSyncedField[]);
+/** The closings of a box's sailing, each with its hour. */
+const BOX_CLOSINGS = [
+  ["closingDate", "closingTime"],
+  ["vgmClosing", "vgmClosingTime"],
+  ["siClosing", "siClosingTime"],
+  ["amsDeadline", "amsDeadlineTime"],
+  ["isfDeadline", "isfDeadlineTime"],
+] as const satisfies readonly (readonly [MasterJobSyncedField, MasterJobSyncedField])[];
+/** What only the cargo in the box has of its sailing: the vessel, those days and the closings. */
+const BOX_FACTS = new Set<string>(["vessel", "voyage", ...BOX_DAYS, ...BOX_CLOSINGS.flat()] satisfies MasterJobSyncedField[]);
 
 /** Whether this field is one a shipment left behind keeps to itself (withoutBoxFacts). */
 export const isBoxFact = (field: string): boolean => BOX_FACTS.has(field);
 
 /**
  * The master job's values for a shipment that is on it but was not in its box: Short-shipped on the Co-Loading sailing
- * the master job belongs to (owner's decision, 24 Dec 2026). It keeps its own vessel, voyage, ETD, ETA, ATD and ATA,
- * whichever way the master job writes onto it - its link, a save, the tracking.
+ * the master job belongs to (owner's decision, 24 Dec 2026). It keeps its own vessel, voyage, ETD, ETA, ATD, ATA and
+ * closings (a closing of the sailing it missed would hide its own, MJ32), whichever way the master job writes onto it - its link, a save, the tracking.
  */
 export function withoutBoxFacts<T>(synced: Partial<Record<MasterJobSyncedField, T>>): Partial<Record<MasterJobSyncedField, T>> {
   return Object.fromEntries(Object.entries(synced).filter(([key]) => !isBoxFact(key))) as Partial<Record<MasterJobSyncedField, T>>;
 }
 
-export type BoxFacts = Partial<Record<"vessel" | "voyage" | (typeof BOX_DAYS)[number], string | null>>;
+export type BoxFacts = Partial<Record<"vessel" | "voyage" | (typeof BOX_DAYS)[number] | (typeof BOX_CLOSINGS)[number][number], string | null>>;
 
 /** Two names of vessels, both known, are of two ships: capitals, accents and spaces make no other one. */
 const otherShip = (a: unknown, b: unknown): boolean => {
@@ -120,7 +128,7 @@ const otherShip = (a: unknown, b: unknown): boolean => {
 
 /**
  * What a shipment that is in the master job's box after all takes of it at once: its vessel and voyage as one - a voyage
- * is one of its vessel, so with none on the master job the shipment's own stays on the same ship - and the days it has.
+ * is one of its vessel, so with none on the master job the shipment's own stays on the same ship - and the days and closings it has.
  */
 export function boxFactsOf(masterJob: BoxFacts, house: BoxFacts): BoxFacts {
   const { vessel, voyage } = masterJob;
@@ -128,6 +136,7 @@ export function boxFactsOf(masterJob: BoxFacts, house: BoxFacts): BoxFacts {
     ...(vessel || voyage ? { vessel: vessel ?? "" } : {}),
     ...(voyage || (house.voyage && otherShip(vessel, house.vessel)) ? { voyage: voyage ?? "" } : {}),
     ...Object.fromEntries(BOX_DAYS.filter((day) => masterJob[day]).map((day) => [day, masterJob[day]])),
+    ...Object.fromEntries(BOX_CLOSINGS.filter(([day]) => masterJob[day]).flatMap(([day, time]) => [[day, masterJob[day]], ...(masterJob[time] ? [[time, masterJob[time]]] : [])])),
   };
 }
 
@@ -145,6 +154,7 @@ export function boxFactsTakenBack(masterJob: BoxFacts, house: BoxFacts): BoxFact
     ...(sailing && house.vessel ? { vessel: "" } : {}),
     ...(sailing && house.voyage ? { voyage: "" } : {}),
     ...Object.fromEntries(BOX_DAYS.filter(same).map((day) => [day, null])),
+    ...Object.fromEntries(BOX_CLOSINGS.filter(([day]) => same(day)).flatMap(([day, time]) => [[day, null], ...(house[time] ? [[time, ""]] : [])])),
   };
 }
 

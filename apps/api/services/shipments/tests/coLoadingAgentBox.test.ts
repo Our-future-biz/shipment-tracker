@@ -42,6 +42,7 @@ describe("what the box lacks to depart", () => {
   it("is a number and a seal for every container, a seal read from either side", () => {
     expect(boxLacks(1, [], [])).toBe("the container number and the seal");
     expect(boxLacks(1, [box(ONE)], [])).toBe(`the seal of ${ONE}`);
+    expect(boxLacks(1, [], [box(ONE)])).toBe(`the seal of ${ONE}`);
     expect(boxLacks(1, [box(ONE)], [box(ONE, "S1")])).toBe("");
     expect(boxLacks(2, [box(ONE, "S1")], [])).toBe("the number and the seal of 1 of 2 containers");
     expect(boxLacks(2, [box(ONE, "S1")], [box(ONE, "S1"), box(TWO, "S2")])).toBe("");

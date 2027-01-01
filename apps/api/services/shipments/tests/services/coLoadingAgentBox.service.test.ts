@@ -108,6 +108,20 @@ describe("the copy to the Master Job", () => {
     jobs.setContainers.mockRejectedValue(APIError.invalidArgument("No."));
     await expect(service.copy(SAILING, seen, jana)).rejects.toThrow(/^No\.$/);
   });
+
+  it("asks about a Master B/L another Master Job has, and writes it once confirmed (MJ32)", async () => {
+    const seen = await ready();
+    jobs.setContainers.mockResolvedValue({});
+    jobs.update.mockResolvedValue({});
+    const duplicateMasterBol = { id: "mj2", mczNumber: "MCZ2" };
+    jobs.update.mockRejectedValueOnce(APIError.failedPrecondition("Master B/L MAEU1 is on MCZ2 already, so nothing was saved: confirm it to have it on both master jobs").withDetails({ duplicateMasterBol }));
+    await expect(service.copy(SAILING, seen, jana)).rejects.toMatchObject({
+      details: { duplicateMasterBol },
+      message: "On MCZ1 now: the containers and the weights and loading days. The rest was refused: Master B/L MAEU1 is on MCZ2 already: confirm it to have it on both master jobs",
+    });
+    await service.copy(SAILING, seen, jana, true);
+    expect(jobs.update).toHaveBeenLastCalledWith("mj", COMPANY, { masterBolNumber: "MAEU1" }, "u1", { userID: "u1", role: "user" }, { expected: { masterBolNumber: "" }, confirmDuplicateMasterBol: true });
+  });
 });
 
 describe("a correction", () => {

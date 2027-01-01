@@ -16,7 +16,7 @@ import type { interfaces } from "@/lib/api/client";
 import { businessToday, formatDate } from "@/lib/date";
 import { useLatestRates } from "@/lib/fx";
 import { answerLost } from "@/lib/masterJobLink";
-import { fmtMoney } from "@/lib/money";
+import { fmtMoney, moneyInputParser } from "@/lib/money";
 import { sentence } from "@/lib/sentence";
 import { TARIFF_PORTS } from "@/lib/tariffPorts";
 import { useMessages } from "@/lib/toast";
@@ -174,10 +174,10 @@ function Offers({ kind, masterJob, initial, untyped, onClose }: { kind: Kind; ma
       <div className="flex flex-col gap-1.5">
         {boxes.map((b, i) => (
           <div key={b.type} className="flex flex-wrap items-center gap-2 text-[13px] text-slate-700">
-            <InputNumber size="small" className="!w-[64px]" min={0} max={200} precision={0} aria-label={`How many ${b.type}`} value={b.qty} onChange={(qty) => setBox(i, { qty: qty ?? 0 })} />
+            <InputNumber size="small" className="!w-[64px]" min={0} max={200} precision={0} parser={moneyInputParser} aria-label={`How many ${b.type}`} value={b.qty} onChange={(qty) => setBox(i, { qty: qty ?? 0 })} />
             <span>× {b.type}</span>
             {kind === "inland" && (
-              <InputNumber size="small" className="!w-[190px]" min={1} max={100_000} precision={0} addonAfter="kg" placeholder="cargo in each" aria-label={`Cargo in each ${b.type}`} value={b.cargoKg} onChange={(cargoKg) => setBox(i, { cargoKg })} />
+              <InputNumber size="small" className="!w-[190px]" min={1} max={100_000} precision={0} parser={moneyInputParser} addonAfter="kg" placeholder="cargo in each" aria-label={`Cargo in each ${b.type}`} value={b.cargoKg} onChange={(cargoKg) => setBox(i, { cargoKg })} />
             )}
           </div>
         ))}

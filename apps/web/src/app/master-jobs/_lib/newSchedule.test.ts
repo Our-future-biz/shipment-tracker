@@ -12,6 +12,18 @@ describe("a new schedule", () => {
     expect(expectedOf(from, changes)).toEqual({ voyage: "445W", estimatedDeparture: "2027-01-02", closingTime: "12:00" });
   });
 
+  // MJ32-5658: only the day was sent, and the server dropped the old day's hour without a word.
+  it("sends a moved closing with the hour the window shows, for the others on the vessel too", () => {
+    const changes = scheduleChanges(from, { closingDate: "2027-01-06" });
+    expect(changes).toEqual({ closingDate: "2027-01-06", closingTime: "12:00" });
+    expect(expectedOf(from, changes)).toEqual({ closingDate: "2026-12-30", closingTime: "12:00" });
+    expect(scheduleChanges(from, { closingDate: "2027-01-06", closingTime: "15:00" })).toEqual({ closingDate: "2027-01-06", closingTime: "15:00" });
+    expect(scheduleChanges(from, { closingDate: "", closingTime: "" })).toEqual({ closingDate: "", closingTime: "" });
+    expect(scheduleChanges(from, { siClosing: "2027-01-05" })).toEqual({ siClosing: "2027-01-05" });
+    const other: MasterJobOnVessel = { id: "m2", mczNumber: "MCZ2", shipments: 1, pol: "Shanghai", pod: "", schedule: from };
+    expect(changesFor(other, { pol: "Shanghai", pod: "" }, changes)).toEqual(changes);
+  });
+
   it("looks rolled with another ship or voyage, not when the ship was not known or only its week", () => {
     expect(looksRolled(from, { voyage: "446W" })).toBe(true);
     expect(looksRolled(from, { estimatedDeparture: "2027-01-09" })).toBe(false);

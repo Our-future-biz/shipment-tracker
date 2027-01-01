@@ -80,6 +80,8 @@ const HEAD = `${TH} !px-[6px] overflow-hidden text-ellipsis`;
 const SPLIT_LINE = "border-l-[3px] border-l-slate-900";
 const FOOT_LINE = "border-t-2 border-slate-200";
 const FOOT_LABEL = `px-[6px] py-2 ${FOOT_LINE} ${LABEL_TEXT}`;
+/** The label stays in sight while the table is moved sideways, as the Category above it does. */
+const FOOT_STAYS = "sticky left-[6px] inline-block print:!static";
 const FOOT = `${TD_TOTAL} !px-[6px] text-right tabular-nums`;
 /** The currency under a total, in the Cur column. */
 const FOOT_UNIT = `px-[6px] py-2 ${FOOT_LINE} ${HINT}`;
@@ -174,6 +176,8 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
     }
     overlapped.current = false;
     void queryClient.invalidateQueries({ queryKey: masterJobCostsKey(masterJob.id) });
+    // A save before it may have gone through and waited for this one: the Result card counts it too.
+    refreshAfterMasterJobCosts(queryClient);
   };
 
   // This screen's own saves of each line, for the next one not to take them for a colleague's.
@@ -527,7 +531,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
         bodyClassName="rounded-b-xl overflow-hidden"
         extra={
           <>
-            {freightKindOf(masterJob.tradeDirection, masterJob.freightMode) === "sea" && (
+            {freightKindOf(masterJob.tradeDirection, masterJobModeOf(masterJob)) === "sea" && (
               <button type="button" onClick={() => setTariffs(true)} className={BTN_BAR} title="The containers priced by the approved tariffs, to add as estimated costs">
                 From Tariffs
               </button>
@@ -545,7 +549,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
           in it.
         </p>
         <div ref={table} className={`overflow-x-auto ${ROOM_FOR_FOCUS} print:overflow-visible`}>
-          <table className={`w-full min-w-[1510px] border-separate border-spacing-0 ${PRINTED}`}>
+          <table className={`w-full min-w-[1466px] border-separate border-spacing-0 ${PRINTED}`}>
             <thead>
               <tr>
                 <th colSpan={4} className="border-b border-slate-200" />
@@ -570,11 +574,11 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                     leave less room, so each keeps at least its width in the shipment's narrowest table (1240px). */}
                 <ResizableTh sizing={costSizing} k="category" className={`${HEAD} ${CATEGORY} ${categoryStays}`}>Category</ResizableTh>
                 <ResizableTh sizing={costSizing} k="description" className={`${HEAD} w-[12%] min-w-[150px]`}>Description</ResizableTh>
-                <ResizableTh sizing={costSizing} k="vendor" className={`${HEAD} w-[10%] min-w-[170px]`}>Vendor</ResizableTh>
-                <ResizableTh sizing={costSizing} k="estQty" className={`${HEAD} !text-center w-[6%] min-w-[80px]`}>Qty</ResizableTh>
+                <ResizableTh sizing={costSizing} k="vendor" className={`${HEAD} w-[10%] min-w-[150px]`}>Vendor</ResizableTh>
+                <ResizableTh sizing={costSizing} k="estQty" className={`${HEAD} !text-center w-[5%] min-w-[68px]`}>Qty</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estAmount" className={`${HEAD} text-right w-[8%] min-w-[100px]`}>Est. Amount</ResizableTh>
                 <ResizableTh sizing={costSizing} k="estCurrency" className={`${HEAD} w-[6%] min-w-[75px]`}>Cur</ResizableTh>
-                <ResizableTh sizing={costSizing} k="realQty" className={`${HEAD} ${SPLIT_LINE} !text-center w-[6%] min-w-[80px]`}>Qty</ResizableTh>
+                <ResizableTh sizing={costSizing} k="realQty" className={`${HEAD} ${SPLIT_LINE} !text-center w-[5%] min-w-[68px]`}>Qty</ResizableTh>
                 <ResizableTh sizing={costSizing} k="realCost" className={`${HEAD} text-right w-[8%] min-w-[100px]`}>Real Cost</ResizableTh>
                 <ResizableTh sizing={costSizing} k="realCurrency" className={`${HEAD} w-[6%] min-w-[75px]`}>Cur</ResizableTh>
                 <ResizableTh sizing={costSizing} k="invoiceNumber" className={`${HEAD} w-[8%] min-w-[100px]`}>Invoice number</ResizableTh>
@@ -666,7 +670,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                   <td className={CELL}>
                     <CostInput stored={line.description} shown={shown} onSave={saveText("description")} readOnly={locked} className={`${FIELD} ${input}`} title={fullTitle(line.description)} aria-label="Description" />
                   </td>
-                  <td className={CELL}>
+                  <td className={CELL} title={fullTitle(line.vendor)}>
                     <CostVendorCell line={line} shown={shown} locked={locked} paid={!!paidOn} onSave={(change, from) => saveTyped(from, change)} />
                   </td>
                   <td className={CELL}>
@@ -704,10 +708,10 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
                       </span>
                     </Tooltip>
                   </td>
-                  <td className={`${CELL} text-right whitespace-nowrap`}>
+                  <td className={`${CELL} text-right`}>
                     {(() => {
                       const vs = vsEstimate[line.id];
-                      return vs ? <ProfitVsEstimate delta={vs.delta} currency={vs.currency} /> : EMPTY_CELL;
+                      return vs ? <ProfitVsEstimate delta={vs.delta} currency={vs.currency} className="inline-block max-w-[120px] !whitespace-normal" /> : EMPTY_CELL;
                     })()}
                   </td>
                   <td className={CELL}>
@@ -804,7 +808,7 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
               {/* Lined up at the top: with several currencies, the label and each side's first total share a line. */}
               <tr className="bg-slate-50 align-top">
                 <td className={`${FOOT_LABEL} !leading-5`} colSpan={5}>
-                  Total buying
+                  <span className={FOOT_STAYS}>Total buying</span>
                 </td>
                 <td className={FOOT}>
                   {estTotals.length > 0 ? estTotals.map(([currency, total]) => <div key={currency} className="leading-5">{money(total)}</div>) : EMPTY_CELL}
@@ -824,11 +828,11 @@ export function MasterJobCostsTab({ masterJob, bolWord }: Props) {
               {totalVs && (
                 <tr className="bg-slate-50">
                   <td className={FOOT_LABEL} colSpan={7}>
-                    Against the estimates
+                    <span className={FOOT_STAYS}>Against the estimates</span>
                   </td>
                   <td className={`${SPLIT_LINE} ${FOOT_LINE}`} colSpan={5} />
                   <td className={FOOT}>
-                    <ProfitVsEstimate delta={totalVs.delta} currency={totalVs.currency} className="!text-[13px]" />
+                    <ProfitVsEstimate delta={totalVs.delta} currency={totalVs.currency} className="inline-block max-w-[130px] !text-[13px] !whitespace-normal" />
                   </td>
                   <td className={FOOT_LINE} colSpan={3} />
                 </tr>

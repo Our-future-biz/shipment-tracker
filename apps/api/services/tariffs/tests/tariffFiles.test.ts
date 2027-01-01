@@ -47,6 +47,8 @@ describe("suppliers", () => {
     const { offering, held } = await offeringSuppliers("rail", ["Metrans", "Idle", "New"]);
     expect(offering.map((c) => c.id)).toEqual(["Metrans"]);
     expect(held.map((c) => c.id)).toEqual(["Idle", "New"]);
+    // A declined one is asked for too, to say why it is not offered.
+    expect(withRole).toHaveBeenCalledWith({ role: "rail_operator", ids: ["Metrans", "Idle", "New"], declinedToo: true });
   });
 
   it("are all listed when they have a tariff, a tariff without any version left out", async () => {

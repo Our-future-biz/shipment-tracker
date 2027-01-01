@@ -296,9 +296,9 @@ describe("roles", () => {
   it("list the companies with a role, asking only for ids that can be customers", async () => {
     repository.listWithRole.mockResolvedValue([]);
     await customerService.listWithRole(COMPANY, "rail_operator");
-    expect(repository.listWithRole).toHaveBeenCalledWith(COMPANY, "rail_operator", undefined);
+    expect(repository.listWithRole).toHaveBeenCalledWith(COMPANY, "rail_operator", undefined, false);
     await customerService.listWithRole(COMPANY, "rail_operator", ["not-a-uuid", "6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f"]);
-    expect(repository.listWithRole).toHaveBeenLastCalledWith(COMPANY, "rail_operator", ["6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f"]);
+    expect(repository.listWithRole).toHaveBeenLastCalledWith(COMPANY, "rail_operator", ["6f1c2b9e-1d3a-4c5b-8e7f-0a1b2c3d4e5f"], false);
     repository.listWithRole.mockClear();
     await expect(customerService.listWithRole(COMPANY, "rail_operator", ["not-a-uuid"])).resolves.toEqual([]);
     await expect(customerService.listWithRole(COMPANY, "haulier", [])).resolves.toEqual([]);

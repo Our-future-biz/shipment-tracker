@@ -57,6 +57,12 @@ describe("a sailing's load list (Council Outlay 14, A8)", () => {
     expect(JSON.stringify(list)).not.toMatch(/profit|cost|selling|EUR|CZK/i);
   });
 
+  it("names the packages of the dimensions where the shipment names none (MJ32-5793)", () => {
+    const packages = (s: object, r: object) => loadListOf(sailing, "", [job("s1", s)], [row(r)], "2026-11-24", day).rows.map((l) => l.packages);
+    expect(packages({ typeOfPackages: "" }, { packages: "Cartons" })).toEqual(["Cartons"]);
+    expect(packages({}, { packages: "Cartons" })).toEqual(["Pallets"]);
+  });
+
   it("lists the counted shipments by job number with the box's own figures, and leaves a cancelled one off", () => {
     expect(list.rows.map((r) => [r.no, r.jobNumber, r.colli, r.weightKg, r.volumeCbm])).toEqual([
       [1, "CZLCL00000002", 12, 1950, 9.08],

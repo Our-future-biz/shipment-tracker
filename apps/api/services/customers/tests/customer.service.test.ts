@@ -564,6 +564,14 @@ describe("deleting a customer that shipments or quotes still name", () => {
     expect(publishOwed).not.toHaveBeenCalled();
   });
 
+  it("is brought back when a colleague picked it while it was being deleted (MJ32)", async () => {
+    customers.getByIdForCompany.mockResolvedValue(live());
+    customers.softDeleteWithChildren.mockResolvedValueOnce(live());
+    uses.shipments.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    await expect(customerService.softDelete("c1", COMPANY)).rejects.toMatchObject({ code: "failed_precondition", message: expect.stringContaining("while it has 1 shipment") });
+    expect(customers.restoreWithChildren).toHaveBeenCalledWith("c1", COMPANY);
+  });
+
   it("is refused while it is only the Consignee of a live shipment (fault 217)", async () => {
     customers.getByIdForCompany.mockResolvedValue(live());
     uses.shipments.mockResolvedValueOnce({ count: 0, asParty: { count: 1, roles: ["Consignee"] } });

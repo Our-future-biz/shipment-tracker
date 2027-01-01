@@ -11,6 +11,8 @@ import { isAirFreight } from "@/lib/chargeBasis";
 import { api, apiErrorMessage } from "@/lib/api";
 import { changedMeanwhile } from "@/lib/changedMeanwhile";
 import { answerLost } from "@/lib/masterJobLink";
+import { duplicateMasterBol } from "@/lib/duplicateMasterBol";
+import { swallowSecondClick } from "@/lib/swallowSecondClick";
 import { isPlainClick, replaceQuery } from "@/lib/urlParams";
 import {
   CalendarOutlined,
@@ -33,7 +35,7 @@ import {
   joinDateTime,
 } from "@/lib/columnConfig";
 import { loadTypeLabel } from "@/lib/enums";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
+import { colleaguesValues, dayWarning, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved, type FieldSave, type PartySaw } from "../_lib/fieldSave";
 import { masterJobFieldLabel, RELEASE_ROWS } from "../_lib/fieldLabels";
 import { stageFromShipments } from "../_lib/masterJobState";
 import { masterJobModeOf, masterJobNamesOf } from "../_lib/masterJobWords";
@@ -84,6 +86,8 @@ function ContainerNumberLinkRow({ value, pathname, params }: { value: string; pa
             onClick={(e) => {
               if (!isPlainClick(e)) return;
               e.preventDefault();
+              // The second click of a double-click would open a row of the tab that is under the pointer by then.
+              swallowSecondClick();
               replaceQuery(pathname, params);
             }}
           >
@@ -209,12 +213,14 @@ export function MblDetailsTab({ masterJob: mj, onSave }: MblDetailsTabProps) {
     qc.setQueryData<interfaces.MasterJobDetail>(cacheKey, (old) => old && { ...old, masterJob: { ...old.masterJob, ...values(old.masterJob) } });
   const save = async (fieldKey: string, change: FieldSave, confirmDuplicateMasterBol = false) => {
     // The new value shows at once, as on a shipment, while the save (which also writes every house) runs.
-    await qc.cancelQueries({ queryKey: cacheKey });
     const sent = { before: qc.getQueryData<interfaces.MasterJobDetail>(cacheKey)?.masterJob ?? mj, data: change.data };
     onTheirWay.current.push(sent);
     show(() => change.data);
     // Typed again: what is asked about the value before is answered by it.
     lastSaved.current.set(fieldKey, change);
+    // Shown before a read on its way is stopped, or the old value flashes; and again, as stopping one puts back what was there when it began.
+    await qc.cancelQueries({ queryKey: cacheKey });
+    if (lastSaved.current.get(fieldKey) === change) show(() => change.data);
     setDuplicate((asked) => (asked?.fieldKey === fieldKey ? null : asked));
     const request: MasterJobUpdate = {
       ...(change.data as MasterJobUpdate),

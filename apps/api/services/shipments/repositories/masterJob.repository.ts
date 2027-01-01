@@ -221,13 +221,17 @@ class MasterJobRepository extends TenantRepository<typeof masterJobTable> {
     );
   }
 
-  /** In `tx` when given (turn). */
+  /** In `tx` when given (turn), the row locked: a save that changes no value leaves its "last changed" as it was. */
   override async updateForCompany(id: string, companyId: string, data: Partial<NewMasterJobRecord>, tx?: Tx): Promise<MasterJobRecord | null> {
     if (!tx) return super.updateForCompany(id, companyId, data);
+    const live = and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt));
+    const values = updatable(data);
+    const [now] = await tx.select().from(masterJobTable).where(live);
+    if (now && Object.entries(values).every(([field, value]) => JSON.stringify(value ?? null) === JSON.stringify(now[field as keyof MasterJobRecord] ?? null))) return now;
     const [row] = await tx
       .update(masterJobTable)
-      .set({ ...updatable(data), updatedAt: new Date() })
-      .where(and(eq(masterJobTable.id, id), eq(masterJobTable.companyId, companyId), isNull(masterJobTable.deletedAt)))
+      .set({ ...values, updatedAt: new Date() })
+      .where(live)
       .returning();
     return row ?? null;
   }

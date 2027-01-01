@@ -29,9 +29,15 @@ export const scheduleOf = (mj: MasterJobItem): Schedule => Object.fromEntries(KE
 
 export const showsRow = (key: ScheduleKey, freightMode: string, now: Schedule): boolean => !isAirFreight(freightMode) || !SEA_ONLY.has(key) || !!now[key];
 
-/** What of `next` differs from `from`; an hour goes with its day. */
-export const scheduleChanges = (from: Record<string, string>, next: Partial<Schedule>): Partial<Schedule> =>
-  Object.fromEntries(KEYS.flatMap((key) => (next[key] !== undefined && next[key]!.trim() !== (from[key] ?? "") ? [[key, next[key]!.trim()]] : [])));
+/** What of `next` differs from `from`. A day that moves takes its hour along, also one left as it was: the server drops the hour of a day sent alone. */
+export const scheduleChanges = (from: Record<string, string>, next: Partial<Schedule>): Partial<Schedule> => {
+  const changes: Partial<Schedule> = Object.fromEntries(KEYS.flatMap((key) => (next[key] !== undefined && next[key]!.trim() !== (from[key] ?? "") ? [[key, next[key]!.trim()]] : [])));
+  for (const { day, time } of CLOSING_ROWS) {
+    const hour = next[time]?.trim() ?? from[time];
+    if (changes[day] && changes[time] === undefined && hour) changes[time] = hour;
+  }
+  return changes;
+};
 
 /** The values a save is held to: of the fields it sends, as they were shown. */
 export const expectedOf = (shown: Record<string, string>, fields: Partial<Schedule>): Record<string, string> => Object.fromEntries(Object.keys(fields).map((key) => [key, shown[key] ?? ""]));

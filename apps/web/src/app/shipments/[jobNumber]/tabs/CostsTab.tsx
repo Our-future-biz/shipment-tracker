@@ -1339,6 +1339,8 @@ export function CostsTab({ shipment, onIssueInvoice }: CostsTabProps) {
                 </td>
                 <td className={FOOT}>
                   {costsUnread ? <span className={EMPTY}>—</span> : money(t.estTotal)}
+                  {/* All that was estimated, to compare with: also a quote's estimate the master job's cost replaced, struck through above. */}
+                  {!costsUnread && buyRows.some(estimateReplaced) && <span className="block text-[11px] font-normal leading-4 text-slate-500">incl. the one not counted</span>}
                 </td>
                 <td className={FOOT_UNIT}>{billingCur}</td>
                 <td className={`${SPLIT} ${FOOT_LINE}`} />

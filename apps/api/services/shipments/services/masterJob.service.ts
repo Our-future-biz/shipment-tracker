@@ -1178,7 +1178,7 @@ class MasterJobService {
 
   /**
    * A shipment whose Short-shipped mark was taken back is in its master job's box after all: it takes that one's vessel,
-   * voyage, ETD, ETA, ATD and ATA, all of them in one write with its history, or none. Why not, for a person; null once it has them.
+   * voyage, ETD, ETA, ATD, ATA and closings, all of them in one write with its history, or none. Why not, for a person; null once it has them.
    */
   async giveBoxFacts(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<string | null> {
     await this.followItsBoxes(shipmentId, companyId, editor.userID);
@@ -1188,11 +1188,23 @@ class MasterJobService {
   /**
    * A shipment marked Short-shipped after its box left, and kept on the master job, did not sail in it: what the box gave
    * it of those same facts, where it still holds them, is taken back - all in one write with its history, or none. What was
-   * taken off it, by field; `why` not, for a person.
+   * taken off it, by field; `why` not, for a person. `ownVessel`: the vessel and voyage it keeps, as they are not the
+   * master job's; "" when it keeps none.
    */
-  async takeBoxFactsBack(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<{ why: string | null; was: BoxFacts }> {
+  async takeBoxFactsBack(shipmentId: string, companyId: string, editor: MasterJobEditor): Promise<{ why: string | null; was: BoxFacts; ownVessel: string }> {
     await this.followItsBoxes(shipmentId, companyId, editor.userID);
-    return this.writeBoxFacts(shipmentId, companyId, editor, (masterJob, house) => (isCancelledStatus(house.status) ? {} : boxFactsTakenBack(masterJob, house)));
+    let ownVessel = "";
+    const done = await this.writeBoxFacts(shipmentId, companyId, editor, (masterJob, house) => {
+      const taken = isCancelledStatus(house.status) ? {} : boxFactsTakenBack(masterJob, house);
+      ownVessel = "vessel" in taken || "voyage" in taken ? "" : [house.vessel, house.voyage].filter(Boolean).join(" ");
+      return taken;
+    });
+    return { ...done, ownVessel };
+  }
+
+  /** One just left behind of its master job (Short-shipped): what was recorded of the containers it did not go in goes off it. */
+  async leaveItsBoxes(shipmentId: string, companyId: string, userId: string): Promise<void> {
+    await this.followItsBoxes(shipmentId, companyId, userId);
   }
 
   /** Whether it sailed in its master job's containers changed: their milestones and free time go onto it, or off it. */

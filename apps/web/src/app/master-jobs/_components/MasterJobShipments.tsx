@@ -132,7 +132,7 @@ const Stackability = ({ value }: { value: string }) =>
 
 // A header cell that clips its title once its column is dragged narrower than it (ResizableTh). Its share of the page's
 // width on paper is the column's own (print:!w-…).
-const RTH = `${TH} overflow-hidden text-ellipsis print:whitespace-normal print:!px-1`;
+const RTH = `${TH} overflow-hidden text-ellipsis print:overflow-visible print:text-clip print:whitespace-normal print:!px-1 print:!text-[10px] print:!tracking-normal`;
 
 const DayCell = ({ day }: { day: string | null | undefined }) => (
   <td className={`${CELL} tabular-nums`} title={day ? formatDate(day) : undefined}>{day ? formatDate(day) : EMPTY_CELL}</td>
@@ -241,15 +241,15 @@ export function MasterJobShipments({ masterJob, shipments, bolWord, onLink, onUn
           <table className="w-full table-fixed border-separate border-spacing-0 print:!min-w-0" style={{ minWidth }}>
             <thead>
               <tr>
-                <ResizableTh sizing={sizing} k="jobNumber" className={`${RTH} w-[172px] print:!w-[18%]`}>Internal Reference</ResizableTh>
-                <ResizableTh sizing={sizing} k="customer" className={`${RTH} w-[190px] print:!w-[16%]`}>Customer</ResizableTh>
+                <ResizableTh sizing={sizing} k="jobNumber" className={`${RTH} w-[172px] print:!w-[17%]`}>Internal Reference</ResizableTh>
+                <ResizableTh sizing={sizing} k="customer" className={`${RTH} w-[190px] print:!w-[15%]`}>Customer</ResizableTh>
                 {status ? (
                   <>
-                    <ResizableTh sizing={sizing} k="departed" className={`${RTH} w-[96px] print:!w-[11%]`}>ATD Actual</ResizableTh>
-                    <ResizableTh sizing={sizing} k="arrived" className={`${RTH} w-[96px] print:!w-[11%]`}>ATA Actual</ResizableTh>
-                    <ResizableTh sizing={sizing} k="customs" className={`${RTH} w-[132px] print:!w-[11%]`}>Customs Status</ResizableTh>
-                    <ResizableTh sizing={sizing} k="gateIn" className={`${RTH} w-[156px] print:!w-[11%]`}>Warehouse Received</ResizableTh>
-                    <ResizableTh sizing={sizing} k="delivered" className={`${RTH} w-[96px] print:!w-[11%]`}>Delivered</ResizableTh>
+                    <ResizableTh sizing={sizing} k="departed" className={`${RTH} w-[96px] print:!w-[10%]`}>ATD Actual</ResizableTh>
+                    <ResizableTh sizing={sizing} k="arrived" className={`${RTH} w-[96px] print:!w-[10%]`}>ATA Actual</ResizableTh>
+                    <ResizableTh sizing={sizing} k="customs" className={`${RTH} w-[132px] print:!w-[13%]`}>Customs Status</ResizableTh>
+                    <ResizableTh sizing={sizing} k="gateIn" className={`${RTH} w-[156px] print:!w-[13%]`}>Warehouse Received</ResizableTh>
+                    <ResizableTh sizing={sizing} k="delivered" className={`${RTH} w-[96px] print:!w-[10%]`}>Delivered</ResizableTh>
                     <ResizableTh sizing={sizing} k="lastEvent" className={`${RTH} print:!w-auto`}>Last event</ResizableTh>
                   </>
                 ) : cargo ? (

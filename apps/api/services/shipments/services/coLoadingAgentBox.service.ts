@@ -143,8 +143,9 @@ class CoLoadingAgentBoxService {
    * Copies the agent's details to the sailing's Master Job, by the Master Job's own rules and only as the person saw it
    * (`seen`): its containers, their weights and loading day, then the Master B/L and the booking. Three writes of the Master
    * Job; when a later one is refused, those before it stand and it is said, and the next copy offers only the rest.
+   * `confirmDuplicateMasterBol`: the person said to have a Master B/L another Master Job has on both.
    */
-  async copy(sailingId: string, seen: { field: string; old: string; next: string }[], actor: Actor): Promise<SailingAgentBox> {
+  async copy(sailingId: string, seen: { field: string; old: string; next: string }[], actor: Actor, confirmDuplicateMasterBol = false): Promise<SailingAgentBox> {
     const sailing = await this.sailing(sailingId, actor.companyID);
     await coLoadingServiceService.requireOpen(sailing.serviceId, actor.companyID);
     if (!sailing.agentBox) throw APIError.failedPrecondition("The agent gave no box details yet.");
@@ -160,7 +161,9 @@ class CoLoadingAgentBoxService {
       } catch (err) {
         if (done.length === 0 || !(err instanceof APIError)) throw err;
         log.warn(err, "Co-Loading: the agent's box details were copied to the Master Job in part", { sailingId, what });
-        throw new APIError(err.code, `On ${mczNumber} now: ${done.join(" and ")}. The rest was refused: ${err.message}`);
+        // Its details go along: a Master B/L of another Master Job is asked about by them. Something was saved by now.
+        const refused = new APIError(err.code, `On ${mczNumber} now: ${done.join(" and ")}. The rest was refused: ${err.message.replace(", so nothing was saved", "")}`);
+        throw err.details ? refused.withDetails(err.details) : refused;
       }
     };
     if (copy.containers) {
@@ -171,7 +174,7 @@ class CoLoadingAgentBoxService {
     if (Object.keys(copy.fields).length > 0)
       await write("the Master B/L and booking", () => {
         const expected = Object.fromEntries(Object.keys(copy.fields).map((field) => [field, detail.masterJob[field as keyof typeof copy.fields]]));
-        return masterJobService.update(id, actor.companyID, copy.fields, actor.userID, { userID: actor.userID, role: actor.role }, { expected });
+        return masterJobService.update(id, actor.companyID, copy.fields, actor.userID, { userID: actor.userID, role: actor.role }, { expected, ...(confirmDuplicateMasterBol ? { confirmDuplicateMasterBol } : {}) });
       });
     return this.ofSailing(sailing.id, actor.companyID);
   }

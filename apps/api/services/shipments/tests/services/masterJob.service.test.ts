@@ -1576,21 +1576,26 @@ describe("the master job of a Co-Loading sailing", () => {
 
     it("takes back what the box gave one that did not sail in it, in one write, and says what", async () => {
       Object.assign(shipmentRepository, { getByIdForCompany: vi.fn(async () => house({ vessel: "MSC ANNA", voyage: "1000Y", actualDeparture: "2026-11-10", status: "Booked [IMP]" })) });
-      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toEqual({ why: null, was: { vessel: "MSC ANNA", voyage: "1000Y", actualDeparture: "2026-11-10" } });
+      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toEqual({ why: null, was: { vessel: "MSC ANNA", voyage: "1000Y", actualDeparture: "2026-11-10" }, ownVessel: "" });
       expect(shipmentService.prepareUpdate).toHaveBeenCalledExactlyOnceWith(S, COMPANY, { vessel: "", voyage: "", actualDeparture: null }, USER, undefined, "master_job", undefined, { judgedByMasterJob: true, invoiced: false });
       expect(write.mock.calls).toEqual([[S, TX]]);
       expect(finish.mock.calls).toEqual([[S]]);
     });
 
     it("takes nothing back from one with values of its own, a cancelled one, or an invoiced one whose tax date would go", async () => {
-      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toEqual({ why: null, was: {} });
+      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toMatchObject({ why: null, was: {} });
       const sailed = { vessel: "MSC ANNA", voyage: "1000Y", actualDeparture: "2026-11-10" };
       Object.assign(shipmentRepository, { getByIdForCompany: vi.fn(async () => house({ ...sailed, status: "Cancelled Shipment" })) });
-      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toEqual({ why: null, was: {} });
+      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toMatchObject({ why: null, was: {} });
       Object.assign(shipmentRepository, { getByIdForCompany: vi.fn(async () => house({ ...sailed, status: "Booked [EXP]" })) });
       vi.mocked(shipmentService.openInvoicesAmong).mockResolvedValue(new Set([S]));
       await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toMatchObject({ why: expect.stringContaining("credit the invoice first"), was: {} });
       expect(write).not.toHaveBeenCalled();
+    });
+
+    it("names the vessel it keeps when only its dates were the box's (MJ32-6579)", async () => {
+      Object.assign(shipmentRepository, { getByIdForCompany: vi.fn(async () => house({ vessel: "OLD SHIP", voyage: "9W", actualDeparture: "2026-11-10", status: "Booked [IMP]" })) });
+      await expect(masterJobService.takeBoxFactsBack(S, COMPANY, boss)).resolves.toEqual({ why: null, was: { actualDeparture: "2026-11-10" }, ownVessel: "OLD SHIP 9W" });
     });
 
     it("writes nothing on one that is on no master job any more", async () => {

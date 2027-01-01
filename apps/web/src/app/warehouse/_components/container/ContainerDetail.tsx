@@ -398,7 +398,7 @@ export function ContainerDetail({ id }: { id: string }) {
 
 function StampTag({ label, at, by, onVoid, voidReason }: { label: string; at: string; by: string; onVoid?: () => void; voidReason: string | null }) {
   const tag = (
-    <Badge tone="g" className={onVoid ? "cursor-pointer" : ""}>
+    <Badge tone="g" className={`max-sm:max-w-full max-sm:!whitespace-normal ${onVoid ? "cursor-pointer" : ""}`}>
       <CheckCircleOutlined />
       <span>
         <span className="font-semibold">{label}</span> <span className="tabular-nums">{formatDateTime(at)}</span>

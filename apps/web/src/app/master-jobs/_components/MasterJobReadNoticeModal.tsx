@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Button, Checkbox } from "antd";
 import { AppModal } from "@/components/AppModal";
 import { NoticeSource, canReadNotice } from "@/components/NoticeSource";
@@ -37,7 +37,11 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
     setTicked(ticks);
   };
 
+  // At once, before the buttons are drawn greyed: the second click of a double-click read or kept it twice.
+  const sending = useRef(false);
   const startReading = async () => {
+    if (sending.current) return;
+    sending.current = true;
     setError(null);
     setReading(true);
     try {
@@ -46,12 +50,14 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
     } catch (err) {
       setError(apiErrorMessage(err));
     } finally {
+      sending.current = false;
       setReading(false);
     }
   };
 
   const keep = async () => {
-    if (!read) return;
+    if (!read || sending.current) return;
+    sending.current = true;
     setError(null);
     try {
       const { kept, datesMoved } = await keepNotice.mutateAsync({
@@ -65,6 +71,8 @@ export function MasterJobReadNoticeModal({ masterJob, onClose, onKept }: MasterJ
       setError(apiErrorMessage(err));
       // Refused, or stopped part of the way: what is still left of the notice, beside the master job as it is now.
       await masterJobNoticeAsNow(masterJob.id, read).then((now) => show(now, ticksLeft(ticked, now.items)), () => {});
+    } finally {
+      sending.current = false;
     }
   };
 

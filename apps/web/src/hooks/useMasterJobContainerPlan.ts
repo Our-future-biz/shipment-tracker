@@ -14,7 +14,7 @@ export type PlannedContainer = interfaces.PlannedContainer;
 const planKey = (masterJobId: string) => ["master-jobs", "container-plan", masterJobId] as const;
 
 export function useMasterJobContainerPlan(masterJobId: string) {
-  return useQuery({ queryKey: planKey(masterJobId), queryFn: () => api.shipments.masterJobContainerPlan(masterJobId), staleTime: 0 });
+  return useQuery({ queryKey: planKey(masterJobId), queryFn: () => api.shipments.masterJobContainerPlan(masterJobId), staleTime: 0, refetchOnWindowFocus: true });
 }
 
 const typedOf = (rows: readonly interfaces.PlannedContainerInput[]) =>

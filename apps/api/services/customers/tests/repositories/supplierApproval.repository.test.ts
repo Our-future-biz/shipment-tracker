@@ -177,4 +177,12 @@ describe("listWithRole", () => {
     await customerRepository.listWithRole(COMPANY, "haulier", [ID]);
     expect(sqlOf(fake.state.selects[0]!.where).sql).not.toContain("approval_status");
   });
+
+  it("gives the declined ones, which are deleted, only when asked for, and never in the whole list", async () => {
+    fake.state.found = [[], [], []];
+    await customerRepository.listWithRole(COMPANY, "haulier", [ID]);
+    await customerRepository.listWithRole(COMPANY, "haulier", [ID], true);
+    await customerRepository.listWithRole(COMPANY, "haulier", undefined, true);
+    expect(fake.state.selects.map((s) => sqlOf(s.where).sql.includes("approval_decision"))).toEqual([false, true, false]);
+  });
 });

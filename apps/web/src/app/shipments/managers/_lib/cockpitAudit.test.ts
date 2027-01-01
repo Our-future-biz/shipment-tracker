@@ -182,6 +182,13 @@ describe("Shipments → Managers: the audit rows' keys", () => {
     expect(auditListRows([row({ what: 'Tick "imp_customs_cleared" taken back: wrong job' })])[0]!.what).toBe('Tick "Cargo customs cleared" taken back: wrong job');
   });
 
+  it("names the people in What too; one it has no name for stays as it is", () => {
+    const names = new Map([["eva@firm.cz", "Eva Malá"]]);
+    const what = (text: string) => auditListRows([row({ what: text })], names)[0]!.what;
+    expect(what("Handled By eva@firm.cz → jan@firm.cz")).toBe("Handled By Eva Malá → jan@firm.cz");
+    expect(what("Handed over · jan@firm.cz → Eva@firm.cz: leave, ask eva@firm.cz.")).toBe("Handed over · jan@firm.cz → Eva Malá: leave, ask Eva Malá.");
+  });
+
   it("gives two rows that are the same in every field keys of their own", () => {
     const keys = auditListRows([row(), row(), row()]).map((r) => r.key);
     expect(new Set(keys).size).toBe(3);

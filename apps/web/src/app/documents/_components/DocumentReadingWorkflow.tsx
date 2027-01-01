@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   Alert,
   Button,
@@ -947,7 +947,7 @@ export function DocumentReadingWorkflow() {
   })();
   // Where a post is booked on Finance → Accounts Payable (D6), and whether its PDF is kept there (D18).
   const payablesNote = (done: { supplierInvoiceId: string | null; docFiled: boolean }) =>
-    done.supplierInvoiceId ? ` Booked on Accounts Payable as Received${done.docFiled ? ", with its PDF" : ""}.` : "";
+    done.supplierInvoiceId ? ` Booked on Accounts Payable${done.docFiled ? ", with its PDF" : ""}.` : "";
   // A master job is named only once it exists (picked, created or found): a new one has no number until
   // then (mock test run F3: "Master Job MCZ…" named one that was never made).
   const masterJobNamed = masterMode === "existing" || !!batchJob;
@@ -2267,15 +2267,20 @@ export function DocumentReadingWorkflow() {
 
   // The master job's details for a house put on it: filed with the first one. Each is given the master job's containers it
   // carries, also those an earlier reading brought, so their seals reach it as well (MJ30 #190, MJ31-3434). A Full Load has
-  // none of its own: its shipment gets the seals read or typed here on its own rows (MJ31-3384).
-  const fileForHouse = async (job: { id: string; mczNumber: string }, shipmentId: string) => {
+  // none of its own: its shipment gets the seals read or typed here on its own rows (MJ31-3384). `numbersRead`: its House
+  // B/L's container numbers, for a shipment made before that has no container itself: left without one, it is said (MJ32-3820).
+  const fileForHouse = async (job: { id: string; mczNumber: string }, shipmentId: string, numbersRead?: string) => {
     if (!mblFiled) await fileMblToMasterJob(job);
     let onShipment = false;
     try {
       const current = await api.shipments.masterJobGet(job.id);
-      const house = current.shipments.find((h) => h.id === shipmentId);
-      if (!house) return;
+      const found = current.shipments.find((h) => h.id === shipmentId);
+      if (!found) return;
+      const ownless = numbersRead !== undefined && !found.containerNumber.trim();
+      const house = ownless ? { ...found, containerNumber: numbersRead } : found;
+      const sayWithout = (where: string) => ownless && toast.warning(`${found.jobNumber} is on ${job.mczNumber} without a container: ${where}.`);
       if (current.masterJob.loadType === FULL_LOAD) {
+        sayWithout("add it on the shipment");
         if (!mblFiled || !mblInfo || !mblTicked[MBL_CONTAINERS_LABEL]) return;
         onShipment = true;
         const kept = await sealHousesFromMbl([house], mblContainers(mblInfo), []);
@@ -2284,7 +2289,10 @@ export function DocumentReadingWorkflow() {
         return;
       }
       const { assigned, replaced } = await giveContainers(job.id, current, house, CANCELLED_STATUS);
-      if (assigned === 0) return;
+      if (assigned === 0) {
+        sayWithout("assign it on the master job's Containers");
+        return;
+      }
       setSealsKept((prev) => [...prev, ...replaced]);
       refreshMasterJobs();
       queryClient.invalidateQueries({ queryKey: ["shipments"] });
@@ -2371,7 +2379,7 @@ export function DocumentReadingWorkflow() {
       });
       invalidateAfterMasterJobLink(queryClient);
       // One that did not sail in the container is not put in it.
-      if (!confirmShortShipped) await fileForHouse(job, existingHouse.id);
+      if (!confirmShortShipped) await fileForHouse(job, existingHouse.id, masterFields.find((f) => f.column === "Container Number")?.extractedValue ?? "");
       madeEmpty.current = null;
       toast.success(`${existingHouse.number} was added to ${job.mczNumber}.`);
     } catch (err) {
@@ -2791,7 +2799,9 @@ export function DocumentReadingWorkflow() {
               </Radio.Group>
               {bookingMode === "new" ? (
                 <Pill tone="slate">
-                  It gets its number, <span className={REF}>MCZ…</span>, when it is created
+                  <span>
+                    It gets its number, <span className={REF}>MCZ…</span>, when it is created
+                  </span>
                 </Pill>
               ) : existingMcz.length === 0 ? (
                 <div className={`${HINT} italic`}>No existing MCZ numbers found.</div>
@@ -2825,7 +2835,9 @@ export function DocumentReadingWorkflow() {
               </Radio.Group>
               {masterMode === "new" ? (
                 <Pill tone="slate">
-                  It gets its number, <span className={REF}>MCZ…</span>, when it is created
+                  <span>
+                    It gets its number, <span className={REF}>MCZ…</span>, when it is created
+                  </span>
                 </Pill>
               ) : existingMcz.length === 0 ? (
                 <div className={`${HINT} italic`}>No existing MCZ numbers found.</div>
@@ -3605,7 +3617,7 @@ export function DocumentReadingWorkflow() {
                           </Link>
                           , so it is not created again.
                           {madeHouse && !madeHouse.masterJobId && " It is on no master job."}
-                          {madeHouse?.masterJobId && madeHouse.masterJobMczNumber && ` It is on master job ${madeHouse.masterJobMczNumber}.`} This reading writes nothing to it: check its values, containers and documents.
+                          {madeHouse?.masterJobId && madeHouse.masterJobMczNumber && ` It is on master job ${madeHouse.masterJobMczNumber}.`} This reading writes nothing to it, but the container when it is added to the master job and has none: check its values, containers and documents.
                         </>
                       }
                     />
@@ -3955,6 +3967,7 @@ interface SaveDocumentBoxProps {
 // The read file, to be saved to the shipment's documents under its document number. The user
 // approves the name and the document type here; both are saved with the fields on Write.
 function SaveDocumentBox({ checked, onCheck, name, onName, hint, type, onType, title }: SaveDocumentBoxProps) {
+  const nameId = useId();
   return (
     <div className="mt-4 border border-slate-200 rounded-lg px-3 py-3">
       <Checkbox checked={checked} onChange={(e) => onCheck(e.target.checked)}>
@@ -3963,10 +3976,10 @@ function SaveDocumentBox({ checked, onCheck, name, onName, hint, type, onType, t
       {checked && (
         <div className="mt-3 grid grid-cols-1 lg:grid-cols-[1fr_220px] gap-3">
           <div>
-            <div className={`${LABEL_TEXT} mb-1.5`}>
+            <label htmlFor={nameId} className={`${LABEL_TEXT} mb-1.5 block`}>
               File name <span className="text-red-500">*</span>
-            </div>
-            <Input value={name} onChange={(e) => onName(e.target.value)} status={name.trim() ? undefined : "error"} />
+            </label>
+            <Input id={nameId} value={name} onChange={(e) => onName(e.target.value)} status={name.trim() ? undefined : "error"} />
             <p className={`mt-1 mb-0 ${HINT}`}>{hint}</p>
           </div>
           <div>
@@ -4051,7 +4064,7 @@ function MblDetailsBox({ title = "MBL shared info", info, ticked, onToggle, file
           // A date that can be read two ways, a weight that is no clear number: not filed as it is. Seals without their containers neither.
           const unfileable = sealClash ? !ticked[MBL_CONTAINERS_LABEL] : !!doubts[label] && !checkReview([{ column: label, extractedValue: value, approved: true }]).values[label];
           return (
-            <div key={label} className="flex items-start gap-2 px-3 py-2 border-b border-slate-100 text-[13px]">
+            <div key={label} className="flex items-start gap-2 px-3 py-2 border-b border-slate-100 text-[13px] max-sm:flex-wrap">
               <span className="w-5 shrink-0 pt-0.5">
                 {fileable && !locked && (
                   <Checkbox
@@ -4062,8 +4075,9 @@ function MblDetailsBox({ title = "MBL shared info", info, ticked, onToggle, file
                   />
                 )}
               </span>
-              <span className={`w-[150px] shrink-0 pt-0.5 ${LABEL_TEXT}`}>{fieldName(label)}</span>
-              <span className="flex-1 min-w-0">
+              {/* On a phone the value goes under its label: beside it there was room for a few letters. */}
+              <span className={`w-[150px] shrink-0 pt-0.5 max-sm:w-auto max-sm:flex-1 ${LABEL_TEXT}`}>{fieldName(label)}</span>
+              <span className="flex-1 min-w-0 max-sm:basis-full max-sm:pl-7">
                 {label === MBL_SEALS_LABEL && !filed ? (
                   <Input
                     size="small"

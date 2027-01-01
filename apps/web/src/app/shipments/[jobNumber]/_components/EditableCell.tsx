@@ -122,6 +122,11 @@ function DayEditor({ fieldKey, label, value, className, onCommit, onClose }: { f
         onKeyDownCapture={(e) => {
           if (e.key === "Escape") {
             escaped.current = true;
+            // On an arrow of the calendar the picker does not read it: the box closes here, not the window it is in.
+            if (!boxRef.current?.contains(e.target as Node)) {
+              e.stopPropagation();
+              leave();
+            }
             return;
           }
           if ((e.key !== "Enter" && e.key !== "Tab") || typed.current === null) return;

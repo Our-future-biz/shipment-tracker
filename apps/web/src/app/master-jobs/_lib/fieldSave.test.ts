@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { APIError, ErrCode } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
-import { colleaguesValues, dayWarning, duplicateMasterBol, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
+import { duplicateMasterBol } from "@/lib/duplicateMasterBol";
+import { colleaguesValues, dayWarning, fieldSave, notSaved, partySave, syncedLock, undone, wasSaved } from "./fieldSave";
 
 const mj = (over: Partial<interfaces.MasterJobItem> = {}) =>
   ({ id: "m1", vessel: "ALFA", closingDate: "2026-12-20", closingTime: "12:00", totalWeightTons: "1.5", ...over }) as interfaces.MasterJobItem;
@@ -125,7 +126,8 @@ describe("a field copied onto the shipments", () => {
       expect(syncedLock(field, theirs)).toContain("can change CZ2");
       expect(syncedLock(field, theirs.slice(0, 1))).toBe("");
     }
-    expect(syncedLock("closingDate", theirs.slice(0, 1))).toContain("can change CZ1");
+    expect(syncedLock("closingDate", theirs.slice(0, 1))).toBe("");
+    expect(syncedLock("bookingNumber", theirs.slice(0, 1))).toContain("can change CZ1");
     expect(syncedLock("vessel", [])).toBe("");
   });
 });

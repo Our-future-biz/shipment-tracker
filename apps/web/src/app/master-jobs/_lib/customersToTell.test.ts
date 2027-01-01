@@ -3,7 +3,7 @@ import { isToTell, kindToTell, lastToldWords, nowWords, offersParty, tickOf, tic
 
 const told = { id: "n1", kind: "arrival_notice", label: "Arrival notice", channel: "email", toldTo: "Jana", subject: "", note: "", etaPod: "2027-01-02", etaWarehouse: null, plannedDelivery: null, by: "Eva", at: "2026-12-22T09:00:00Z" };
 const c = (over: Partial<CustomerToTell> = {}): CustomerToTell => ({
-  shipmentId: "s1", jobNumber: "CZ1", tradeDirection: "Import", customer: "Alfa", consignee: "", customerIsAgent: false, leftBehind: false, arrived: false, delivered: false,
+  shipmentId: "s1", jobNumber: "CZ1", tradeDirection: "Import", customer: "Alfa", consignee: "", customerIsAgent: false, leftBehind: false, arrivedOn: null, arrived: false, delivered: false,
   etaPod: "2027-01-06", etaWarehouse: null, plannedDelivery: null, told: null, moved: [], rolled: false, ...over,
 });
 const moved = (what: string) => [{ what, told: "2027-01-02", now: "2027-01-06" }];
@@ -75,6 +75,10 @@ describe("the row's words", () => {
     expect(nowWords(c({ told, moved: moved("ETA") }))).toBe("ETA 02.01.2027 → 06.01.2027");
     expect(nowWords(c({ rolled: true }))).toBe("Rolled to a later sailing");
     expect([nowWords(c()), nowWords(c({ etaPod: null })), nowWords(c({ delivered: true }))]).toEqual(["ETA 06.01.2027", "No dates yet", "Delivered"]);
+    // Arrived: the day it did, and no ETA beside it.
+    const arrived = { arrivedOn: "2027-01-05", arrived: true };
+    expect(nowWords(c(arrived))).toBe("Arrived 05.01.2027");
+    expect(nowWords(c({ ...arrived, told, moved: moved("ETA warehouse") }))).toBe("Arrived 05.01.2027 · ETA warehouse 02.01.2027 → 06.01.2027");
   });
 
   it("are recorded as the server knows the kind, with the dates shown", () => {

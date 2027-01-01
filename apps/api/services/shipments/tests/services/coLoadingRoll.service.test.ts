@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const repo = vi.hoisted(() => ({ get: vi.fn(), shipmentFacts: vi.fn(), peopleOf: vi.fn(), linksForDeparture: vi.fn(), sailingsOf: vi.fn(), leftBehindOf: vi.fn(async (..._args: unknown[]): Promise<Set<string>> => new Set()), shipmentsToLink: vi.fn(), leftBehindAmong: vi.fn() }));
 const sailings = vi.hoisted(() => ({ moveAsked: vi.fn(), moveShipment: vi.fn(), moveShipments: vi.fn(), setStage: vi.fn(), unlinkShipment: vi.fn(), unlinkShipments: vi.fn(), setLoadStates: vi.fn(), linkShipments: vi.fn() }));
 const shipments = vi.hoisted(() => ({ update: vi.fn() }));
-const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn(), splitFollowsBox: vi.fn(), takeBoxFactsBack: vi.fn() }));
+const masterJobs = vi.hoisted(() => ({ unlinkShipment: vi.fn(), update: vi.fn(), giveBoxFacts: vi.fn(), splitFollowsBox: vi.fn(), takeBoxFactsBack: vi.fn(), leaveItsBoxes: vi.fn() }));
 const stored = vi.hoisted(() => ({ shipment: vi.fn(), houses: vi.fn(), masterJob: vi.fn(), masterJobContainers: vi.fn(), containers: vi.fn() }));
 const chat = vi.hoisted(() => ({ post: vi.fn(), users: vi.fn(), email: vi.fn() }));
 const serviceOf = vi.hoisted(() => ({ get: vi.fn() }));
@@ -497,10 +497,11 @@ describe("a Short-shipped mark taken back while the shipment stays on the Master
 describe("a shipment marked Short-shipped and kept on the Master Job carries none of the box's costs (owner's decision, 31 Dec 2026)", () => {
   const [a, b] = [{ id: A, jobNumber: "CZLCL00000001", masterJobId: MCZ }, { id: B, jobNumber: "CZLCL00000002", masterJobId: MCZ }];
 
-  it("asks for the split once, only for one that was in the box before", async () => {
+  it("asks for the split once, only for one that was in the box before, and takes its containers' milestones off it (MJ32-6463)", async () => {
     repo.leftBehindAmong.mockResolvedValueOnce([b]).mockResolvedValue([a, b]);
     sailings.setLoadStates.mockResolvedValue({ marked: 2 });
     await service.mark(FROM, [A, B], "short_shipped", false, USER, undefined, WHY);
+    expect(masterJobs.leaveItsBoxes.mock.calls).toEqual([[A, COMPANY, "u-user"]]);
     expect(masterJobs.splitFollowsBox.mock.calls).toEqual([[MCZ, COMPANY, [a], "left_behind", "u-user", USER.role]]);
     expect(masterJobs.giveBoxFacts).not.toHaveBeenCalled();
   });
@@ -559,6 +560,14 @@ describe("a shipment marked Short-shipped after its sailing left, and kept on th
     });
     expect(masterJobs.takeBoxFactsBack.mock.calls).toEqual([[A, COMPANY, EDITOR]]);
     expect(masterJobs.unlinkShipment).not.toHaveBeenCalled();
+  });
+
+  it("names the closings taken off too, and the vessel left on it (MJ32)", async () => {
+    masterJobs.takeBoxFactsBack.mockResolvedValue({ why: null, was: { siClosing: "2026-11-15" }, ownVessel: "WEEK 50 444W" });
+    expect((await service.mark(FROM, [A], "short_shipped", false, USER, undefined, WHY)).notes).toEqual([
+      "CZLCL00000001: taken off it as the box's - SI closing 15.11.2026. It stays on the Master Job.",
+      "CZLCL00000001: its vessel WEEK 50 444W was left on it, as the Master Job has another one: check whether it is its own.",
+    ]);
   });
 
   it("does so for one linked again as Short-shipped, and says nothing when it held nothing of the box's", async () => {

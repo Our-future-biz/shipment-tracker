@@ -1,5 +1,5 @@
 import { dayEditWarning } from "@/lib/atdWarning";
-import { apiErrorMessage, isAPIError } from "@/lib/api";
+import { apiErrorMessage } from "@/lib/api";
 import type { interfaces } from "@/lib/api/client";
 import { changedMeanwhile, shown, type ChangedValue } from "@/lib/changedMeanwhile";
 import { COLUMN_MAP, dateTimeUpdate, joinDateTime } from "@/lib/columnConfig";
@@ -89,13 +89,6 @@ export function notSaved(err: unknown, save: FieldSave, mj: MasterJob, fieldKey:
   return `Someone else changed this master job meanwhile: ${save.label} is now ${now}. Your ${save.label} (${shown(save.typed)}) was not saved. If it is still right, enter it again.`;
 }
 
-/** The other master job that has the Master B/L typed here, when that is what the save asks about. */
-export function duplicateMasterBol(err: unknown): { id: string; mczNumber: string } | null {
-  if (!isAPIError(err)) return null;
-  const other = (err.details as { duplicateMasterBol?: { id: string; mczNumber: string } } | undefined)?.duplicateMasterBol;
-  return other?.mczNumber ? other : null;
-}
-
 /** The fields of a failed save as they were, but only those that still show it: a later save's value stays. */
 export function undone(now: MasterJob, before: MasterJob, data: Partial<MasterJob>): Partial<MasterJob> {
   const fields = (Object.keys(data) as (keyof MasterJob)[]).filter((k) => now[k] === data[k]);
@@ -117,7 +110,8 @@ export function wasSaved(now: MasterJob, before: MasterJob, data: Partial<Master
 }
 
 /** What a shipment that did not sail in the master job's box (Short-shipped) keeps of its own: no save writes them onto it. */
-const BOX_FACTS: ReadonlySet<string> = new Set(["vessel", "voyage", "estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival"]);
+const BOX_FACTS: ReadonlySet<string> = new Set(["vessel", "voyage", "estimatedDeparture", "estimatedArrival", "actualDeparture", "actualArrival",
+  "closingDate", "closingTime", "vgmClosing", "vgmClosingTime", "siClosing", "siClosingTime", "amsDeadline", "amsDeadlineTime", "isfDeadline", "isfDeadlineTime"]);
 
 /** Why a field copied onto the shipments is closed: the ones it would change that are not the user's to change (`notTheirs`); "" for none. */
 export function syncedLock(fieldKey: string, notTheirs: readonly { jobNumber: string; leftBehind?: boolean }[]): string {

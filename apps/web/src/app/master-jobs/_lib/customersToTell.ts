@@ -56,12 +56,15 @@ export function tickRefusal(c: CustomerToTell, party: Party): string | null {
 export const lastToldWords = ({ told }: CustomerToTell): string =>
   told ? [told.label, businessDateTime(told.at), told.toldTo && `to ${told.toldTo}`, told.by && `by ${told.by}`].filter(Boolean).join(" · ") : "";
 
-/** What it is now: the dates that moved, from and to, else the dates there are. */
+/** What it is now: that it arrived, and the dates that moved, from and to, else the dates there are. */
 export function nowWords(c: CustomerToTell): string {
   if (c.delivered) return "Delivered";
   const moved = c.moved.map((m) => `${m.what} ${formatDate(m.told)} → ${m.now ? formatDate(m.now) : "no date"}`);
   const words = [c.rolled ? "Rolled to a later sailing" : "", ...moved].filter(Boolean);
-  return words.length > 0 ? words.join(" · ") : noticeDatesText(datesOf(c)) || "No dates yet";
+  // Once it arrived its ETA is no news any more.
+  const arrived = c.arrivedOn ? `Arrived ${formatDate(c.arrivedOn)}` : "";
+  const now = words.length > 0 ? words.join(" · ") : noticeDatesText(arrived ? { ...datesOf(c), eta: null } : datesOf(c));
+  return [arrived, now].filter(Boolean).join(" · ") || "No dates yet";
 }
 
 /** What one is recorded with. `seenTold`: the notice they were already told the same by, once the person was shown it; `kind`: what was ticked. */

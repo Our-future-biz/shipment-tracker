@@ -80,10 +80,14 @@ export const coLoadingSailingAgentBox = api(
   async ({ id }: { id: string }): Promise<SailingAgentBox> => boxes.ofSailing(id, getAuthData()!.companyID),
 );
 
-/** Copies the agent's details to the sailing's Master Job. `changes`: as they were shown; others by now, nothing is saved. */
+/**
+ * Copies the agent's details to the sailing's Master Job. `changes`: as they were shown; others by now, nothing is saved. A
+ * Master B/L another Master Job has is refused with details { duplicateMasterBol } until `confirmDuplicateMasterBol` says yes.
+ */
 export const coLoadingSailingAgentBoxCopy = api(
   { expose: true, auth: true, method: "POST", path: "/co-loading/sailings/:id/agent-box/copy" },
-  async ({ id, changes }: { id: string; changes: { field: string & MaxLen<60>; old: string & MaxLen<2000>; next: string & MaxLen<2000> }[] & MaxLen<300> }): Promise<SailingAgentBox> => boxes.copy(id, changes, getAuthData()!),
+  async ({ id, changes, confirmDuplicateMasterBol }: { id: string; changes: { field: string & MaxLen<60>; old: string & MaxLen<2000>; next: string & MaxLen<2000> }[] & MaxLen<300>; confirmDuplicateMasterBol?: boolean }): Promise<SailingAgentBox> =>
+    boxes.copy(id, changes, getAuthData()!, confirmDuplicateMasterBol),
 );
 
 /** Marks the agent's correction done. `answer`: at most 500 characters, counted by the service: this counts bytes. */

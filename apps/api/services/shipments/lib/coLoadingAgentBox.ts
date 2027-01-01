@@ -75,10 +75,11 @@ function lacks(boxes: number, of: readonly Sealed[], other: readonly Sealed[]): 
 
 /**
  * What the box still lacks before it can be set to Departed (Council Outlay 18, D12 (b)), in words; "" for nothing: every
- * container has a number and a seal, all from the agent or all on the Master Job. Said of the one that lacks less.
+ * container has a number and a seal, all from the agent or all on the Master Job. Said of the one that lacks less - of two
+ * that lack as much, the one with the numbers: a missing number is a missing seal as well.
  */
 export function boxLacks(boxes: number, agent: readonly Sealed[], masterJob: readonly Sealed[]): string {
-  const [least] = [lacks(boxes, agent, masterJob), lacks(boxes, masterJob, agent)].sort((a, b) => a.noNumber + a.noSeal.length - (b.noNumber + b.noSeal.length));
+  const [least] = [lacks(boxes, agent, masterJob), lacks(boxes, masterJob, agent)].sort((a, b) => a.noNumber + a.noSeal.length - (b.noNumber + b.noSeal.length) || a.noNumber - b.noNumber);
   const { noNumber, noSeal } = least!;
   return [
     noNumber > 0 ? (boxes === 1 ? "the container number and the seal" : `the number and the seal of ${noNumber} of ${boxes} containers`) : "",

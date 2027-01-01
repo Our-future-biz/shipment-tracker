@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, DatePicker, Input, Select, Spin } from "antd";
+import { Alert, Button, DatePicker, Input, Select, Spin, type InputRef } from "antd";
+import { useFocusOnOpen } from "@/hooks/useFocusOnOpen";
 import { CalendarOutlined, DeleteOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { AppModal } from "@/components/AppModal";
@@ -17,6 +18,10 @@ import { useMessages } from "@/lib/toast";
 import { EMPTY_STATE, HINT, LABEL_TEXT, TH } from "@/styles/ui";
 import { PLAN_DAYS, bookedTypes, keptOwnWords, planChanged, planInput, planMoved, planRow, planRowHints, planRowProblem, planRowsOf, plansContainers, withNumbers, type PlanRow } from "../_lib/containerPlan";
 import { MasterJobCard } from "./MasterJobFields";
+
+/** On paper the arrows, crosses and calendar icons give their room to the words: a type or a shipment's number was cut (MJ32-6364). */
+const ON_PAPER =
+  "print:[&_.ant-select-arrow]:!hidden print:[&_.ant-select-selection-item-remove]:!hidden print:[&_.ant-picker-suffix]:!hidden print:[&_.ant-select-selector]:!px-0.5 print:[&_.ant-select-selection-item]:!px-0.5";
 
 const TD = "px-1.5 py-1.5 align-top text-[13px] text-slate-700";
 const HEAD = `${TH} !px-1.5`;
@@ -121,24 +126,26 @@ function Plan({ masterJob, shipments, numbered, plan }: ContainerPlanCardProps &
         <div className={EMPTY_STATE}>
           <p className="m-0">Plan the containers before their numbers are known.</p>
           {booked.length > 0 && (
-            <Button className="mt-3" disabled={locked} onClick={() => setRows(() => booked.map(planRow))}>
+            <Button className="mt-3 !h-auto max-w-full !whitespace-normal" disabled={locked} onClick={() => setRows(() => booked.map(planRow))}>
               Add the booked ones ({masterJob.equipment})
             </Button>
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto px-3 pt-2 pb-2">
-          <table className="w-full min-w-[1080px] table-fixed border-collapse">
+        // relative: the hidden "Remove" stays in here, and not out on the page, which it made three times as wide on a phone.
+        // On paper the whole table has to fit: smaller, with narrower columns.
+        <div className={`relative overflow-x-auto px-3 pt-2 pb-2 print:overflow-visible print:px-1 ${ON_PAPER}`}>
+          <table className="w-full min-w-[1080px] table-fixed border-collapse print:min-w-0 print:[zoom:0.7]">
             <thead>
               <tr>
-                <th scope="col" className={`${HEAD} w-[150px]`}>Container Number</th>
-                <th scope="col" className={`${HEAD} w-[110px]`}>Type</th>
+                <th scope="col" className={`${HEAD} w-[150px] print:w-[14%]`}>Container Number</th>
+                <th scope="col" className={`${HEAD} w-[110px] print:w-[10%]`}>Type</th>
                 <th scope="col" className={HEAD}>Shipments</th>
                 {PLAN_DAYS.map(({ key, label }) => (
-                  <th key={key} scope="col" className={`${HEAD} w-[132px]`}>{label}</th>
+                  <th key={key} scope="col" className={`${HEAD} w-[132px] print:w-[13%]`}>{label}</th>
                 ))}
-                <th scope="col" className={`${HEAD} w-[92px]`}>Tare (kg)</th>
-                <th scope="col" className={`${HEAD} w-[92px]`}>VGM (kg)</th>
+                <th scope="col" className={`${HEAD} w-[92px] print:w-[9%]`}>Tare (kg)</th>
+                <th scope="col" className={`${HEAD} w-[92px] print:w-[9%]`}>VGM (kg)</th>
                 <th scope="col" className={`${HEAD} w-9 print:hidden`}><span className="sr-only">Remove</span></th>
               </tr>
             </thead>
@@ -241,6 +248,7 @@ function NumberModal({ masterJobId, row, onClose }: { masterJobId: string; row: 
   const message = useMessages();
   const give = useGiveContainerNumber(masterJobId);
   const [typed, setTyped] = useState({ containerNumber: "", sealNumber: "" });
+  const focus = useFocusOnOpen<InputRef>();
   const number = normalizeContainerNumber(typed.containerNumber);
   const valid = isValidContainerNumber(number);
   const start = () =>
@@ -257,6 +265,7 @@ function NumberModal({ masterJobId, row, onClose }: { masterJobId: string; row: 
   return (
     <AppModal
       open
+      afterOpenChange={focus.afterOpenChange}
       onClose={onClose}
       closable={!give.isPending}
       title="Give the number"
@@ -274,7 +283,7 @@ function NumberModal({ masterJobId, row, onClose }: { masterJobId: string; row: 
         {give.isError && <Alert type="error" showIcon message={apiErrorMessage(give.error)} />}
         <label className="block">
           <span className={`${LABEL_TEXT} mb-1 block`}>Container Number</span>
-          <Input autoFocus placeholder={CONTAINER_NUMBER_EXAMPLE} value={typed.containerNumber} onChange={(e) => setTyped((t) => ({ ...t, containerNumber: containerNumberInput(e.target.value, t.containerNumber) }))} onPressEnter={() => valid && !give.isPending && start()} />
+          <Input ref={focus.ref} placeholder={CONTAINER_NUMBER_EXAMPLE} value={typed.containerNumber} onChange={(e) => setTyped((t) => ({ ...t, containerNumber: containerNumberInput(e.target.value, t.containerNumber) }))} onPressEnter={() => valid && !give.isPending && start()} />
           <span className={`mt-1 block text-[12px] ${valid && !containerCheckDigitOk(number) ? "text-amber-700" : "text-slate-500"}`}>{valid && !containerCheckDigitOk(number) ? CHECK_DIGIT_HINT : CONTAINER_NUMBER_HINT}</span>
         </label>
         <label className="block">

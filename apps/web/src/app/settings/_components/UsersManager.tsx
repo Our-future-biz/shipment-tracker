@@ -275,7 +275,9 @@ export function UsersManager({
   };
 
   const submitAdd = async () => {
-    const v = await addForm.validateFields();
+    // Refused, each field says why: no error of the page.
+    const v = await addForm.validateFields().catch(() => null);
+    if (!v) return;
     setSaving(true);
     try {
       const { passwordLink } = await createUser({ email: v.email, displayName: v.displayName ?? "", role: v.role, ...(v.role === AGENT_ROLE ? { agentCustomerId: v.agentCustomerId } : { password: v.password, ...placement(v) }) });
@@ -292,7 +294,8 @@ export function UsersManager({
 
   const submitEdit = async () => {
     if (!editTarget) return;
-    const v = await editForm.validateFields();
+    const v = await editForm.validateFields().catch(() => null);
+    if (!v) return;
     setSaving(true);
     try {
       await updateUser({ id: editTarget.id, input: userChanges(editTarget, v, !!orgUnits) });

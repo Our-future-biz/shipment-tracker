@@ -1,4 +1,5 @@
 import { businessTime } from "@/lib/date";
+import { NO_NAMES, nameOf, type PeopleNames } from "@/lib/personNames";
 import { taskLabel } from "../../[jobNumber]/_components/taskDefinitions";
 import type { ManagersAuditRow } from "@/hooks/useShipmentsManagersAudit";
 import type { OpsCockpitAudit } from "@/hooks/useShipmentsManagersCockpit";
@@ -89,15 +90,19 @@ export function auditListNote(list: { rows: readonly unknown[]; capped: boolean 
 /** A row of the dialog's table, with the key the table tells its rows apart by. */
 export type AuditListRow = ManagersAuditRow & { key: string };
 
-/** What happened, a tick taken back named by its task: the server knows a task by its key only. */
-const auditWhat = (what: string): string => what.replace(/^Tick "([^"]+)"/, (all: string, key: string) => `Tick "${taskLabel(key) ?? key}"`);
+/** An e-mail in a sentence, without the full stop or the comma after it. */
+const EMAIL = /[^\s"'(),;:<>→]+@[^\s"'(),;:<>→]*[^\s"'(),;:<>→.]/g;
+
+/** What happened: a tick taken back named by its task, which the server knows by its key only, and people by name, as in Who. */
+const auditWhat = (what: string, names: PeopleNames): string =>
+  what.replace(/^Tick "([^"]+)"/, (all: string, key: string) => `Tick "${taskLabel(key) ?? key}"`).replace(EMAIL, (email) => nameOf(email, names));
 
 /**
  * The dialog's rows, each with a key of its own. The server's rows have no id, and two can be the
  * same in every field - one job, one person, the same thing twice within the same instant - so the
  * key starts with the row's place in the list, which no two rows share.
  */
-export const auditListRows = (rows: readonly ManagersAuditRow[]): AuditListRow[] => rows.map((row, index) => ({ ...row, what: auditWhat(row.what), key: `${index}:${row.shipmentId}:${row.at}` }));
+export const auditListRows = (rows: readonly ManagersAuditRow[], names: PeopleNames = NO_NAMES): AuditListRow[] => rows.map((row, index) => ({ ...row, what: auditWhat(row.what, names), key: `${index}:${row.shipmentId}:${row.at}` }));
 
 /** The figure whose rows can be acted on from the list: a missed cut-off dismissed is taken back there (N3) - from the
  * job's dismissals as they stand now, since one dismissed when it was the job's only signal leaves no card row to do it from. */

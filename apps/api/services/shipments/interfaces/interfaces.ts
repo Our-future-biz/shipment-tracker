@@ -934,7 +934,7 @@ export interface MasterJobShipmentItem {
   volumeM3Exact?: number;
   /** "Stackable / Overstowable", "Not stackable / Not overstowable" or "". */
   cargoStackability: string;
-  /** Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own. */
+  /** Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD, ATA and closings are its own. */
   leftBehind: boolean;
 }
 
@@ -1780,6 +1780,8 @@ export interface MasterJobCustomerToTell {
   customerIsAgent: boolean;
   /** Not in the master job's box (Short-shipped): its dates are its own. */
   leftBehind: boolean;
+  /** The day it arrived (ATA); null while it has not. */
+  arrivedOn: string | null;
   arrived: boolean;
   delivered: boolean;
   /** The dates as they stand. */
@@ -4629,6 +4631,8 @@ export interface BoxUtilizationRow {
   sinceLinked?: { weightKg: number; volumeCbm: number } | null;
   /** Only where the handling agent measured the cargo and we accepted it: the row's figures are the measured ones, and these the shipment's own. */
   declared?: { colli: number; weightKg: number; volumeCbm: number; weightMissing: boolean; volumeMissing: boolean };
+  /** The package types its Cargo Details dimensions name ("Pallets, Cartons"), for papers where the shipment names none itself; left out for none. */
+  packages?: string;
   /**
    * Where it stands in the box, marked by hand (Owl Council 2, L1): "booked", "in_hub", "loaded" or
    * "short_shipped". A sailing is set to Departed only once every counted shipment is loaded or

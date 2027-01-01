@@ -520,12 +520,12 @@ class CustomerService {
   // The company's companies with a role: the hauliers for the trucking service, the rail operators, first / last
   // mile hauliers and shipping lines for the tariffs service. Only `ids` among them when given (none for an empty
   // list). Ids that are not uuids cannot be a customer and are left out before they reach SQL.
-  async listWithRole(companyId: string, role: CustomerRole, ids?: string[]): Promise<RoleCompanyItem[]> {
+  async listWithRole(companyId: string, role: CustomerRole, ids?: string[], declinedToo = false): Promise<RoleCompanyItem[]> {
     if (ids) {
       ids = ids.filter(isUuid);
       if (!ids.length) return [];
     }
-    return customerRepository.listWithRole(companyId, role, ids);
+    return customerRepository.listWithRole(companyId, role, ids, declinedToo);
   }
 
   async createFromAres(
@@ -757,6 +757,15 @@ class CustomerService {
     if (refusal) throw APIError.failedPrecondition(refusal);
     const row = await customerRepository.softDeleteWithChildren(id, companyId);
     if (!row) throw APIError.notFound("Customer not found");
+    // Picked by a colleague while it was being deleted: looked at again now that nobody can pick it, and brought back if so.
+    try {
+      const used = customerDeleteRefusal(customer.companyName, await usesOf(customer, "deleted"));
+      if (used) throw APIError.failedPrecondition(used);
+    } catch (err) {
+      await customerRepository.restoreWithChildren(id, companyId);
+      await deliverCustomerEvents(id);
+      throw err;
+    }
     await deliverCustomerEvents(id);
   }
 

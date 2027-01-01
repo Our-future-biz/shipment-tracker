@@ -4625,9 +4625,10 @@ export namespace shipments {
         }
 
         /**
-         * Copies the agent's details to the sailing's Master Job, as they were shown.
+         * Copies the agent's details to the sailing's Master Job, as they were shown. A Master B/L another Master Job has is
+         * refused with details { duplicateMasterBol } until `confirmDuplicateMasterBol` says yes.
          */
-        public async coLoadingSailingAgentBoxCopy(id: string, params: { changes: { field: string; old: string; next: string }[] }): Promise<interfaces.SailingAgentBox> {
+        public async coLoadingSailingAgentBoxCopy(id: string, params: { changes: { field: string; old: string; next: string }[]; confirmDuplicateMasterBol?: boolean }): Promise<interfaces.SailingAgentBox> {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/sailings/${encodeURIComponent(id)}/agent-box/copy`, JSON.stringify(params))
             return await resp.json() as interfaces.SailingAgentBox
         }
@@ -21366,6 +21367,11 @@ export namespace interfaces {
          * Only where the handling agent measured the cargo and we accepted it: the row's figures are the measured ones, these the shipment's own.
          */
         declared?: { colli: number; weightKg: number; volumeCbm: number; weightMissing: boolean; volumeMissing: boolean }
+        /**
+         * The package types its Cargo Details dimensions name ("Pallets, Cartons"), for papers where the shipment names none itself; left out for none.
+         */
+        packages?: string
+
         dangerous: boolean
         /**
          * The dangerous goods its cargo lines name, each once: "UN 1263 · class 3". Empty when none is named.
@@ -30328,6 +30334,11 @@ export namespace interfaces {
          */
         leftBehind: boolean
 
+        /**
+         * The day it arrived (ATA); null while it has not.
+         */
+        arrivedOn: string | null
+
         arrived: boolean
         delivered: boolean
         /**
@@ -31587,7 +31598,7 @@ export namespace interfaces {
         cargoStackability: string
 
         /**
-         * Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD and ATA are its own.
+         * Whether it was not in the master job's box (Short-shipped): its vessel, voyage, ETD, ETA, ATD, ATA and closings are its own.
          */
         leftBehind: boolean
     }

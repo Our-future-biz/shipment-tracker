@@ -44,6 +44,15 @@ export async function notYours<T extends { personInCharge: string; holidayCover:
   return houses.filter((h) => !isOpenToPerson(h, "") && !isOpenToPerson(h, email));
 }
 
+/** The closings as the notes name them. */
+const CLOSING_NAMES = [
+  ["closingDate", "Closing Date"],
+  ["vgmClosing", "VGM closing"],
+  ["siClosing", "SI closing"],
+  ["amsDeadline", "AMS deadline"],
+  ["isfDeadline", "ISF deadline"],
+] as const;
+
 /** The ids a request names, in the lower case the database stores them in: it finds them in any case, a comparison here does not. */
 export const asStored = (ids: readonly string[]): string[] => ids.map((id) => id.toLowerCase());
 
@@ -286,7 +295,7 @@ export async function notInBoxAnyMore(sailing: CoLoadingSailingRecord, shipments
   }
   for (const s of onIt.filter((x) => behind.has(x.id))) {
     try {
-      const { why, was } = await masterJobService.takeBoxFactsBack(s.id, actor.companyID, { userID: actor.userID, role: actor.role });
+      const { why, was, ownVessel } = await masterJobService.takeBoxFactsBack(s.id, actor.companyID, { userID: actor.userID, role: actor.role });
       const taken = [
         ...(was.vessel ? [`Vessel ${was.vessel}`] : []),
         ...(was.voyage ? [`Voyage ${was.voyage}`] : []),
@@ -294,9 +303,14 @@ export async function notInBoxAnyMore(sailing: CoLoadingSailingRecord, shipments
         ...(was.estimatedArrival ? [`ETA ${dayWords(was.estimatedArrival)}`] : []),
         ...(was.actualDeparture ? [`ATD ${dayWords(was.actualDeparture)}`] : []),
         ...(was.actualArrival ? [`ATA ${dayWords(was.actualArrival)}`] : []),
+        ...CLOSING_NAMES.flatMap(([field, label]) => (was[field] ? [`${label} ${dayWords(was[field])}`] : [])),
       ];
       if (why) notTaken(s.jobNumber, why);
-      else if (taken.length > 0) notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(taken)}. It stays on the Master Job.`);
+      else if (taken.length > 0) {
+        notes.push(`${s.jobNumber}: taken off it as the box's - ${listWords(taken)}. It stays on the Master Job.`);
+        // The Master Job's vessel was changed in the same moment: the old one can't be told from one of its own (MJ32-6579).
+        if (ownVessel) notes.push(`${s.jobNumber}: its vessel ${ownVessel} was left on it, as the Master Job has another one: check whether it is its own.`);
+      }
     } catch (err) {
       notTaken(s.jobNumber, whyNot(err));
       if (!(err instanceof APIError)) log.warn(err, "Co-Loading: a shipment did not give back the box's vessel and days", { shipmentId: s.id });
@@ -385,14 +399,18 @@ export async function leftBehindBefore(shipmentIds: string[], actor: Actor): Pro
 }
 
 /**
- * Of these shipments, those that are left behind of the Master Job they are on now and were not `before`: only what
- * sailed carries the box's costs, so its people are asked to process the split. Best effort: the mark or link stands.
+ * Of these shipments, those that are left behind of the Master Job they are on now and were not `before`: what was recorded
+ * of its containers goes off them, also before the box leaves (MJ32-6463). Only what sailed carries the box's costs, so its
+ * people are asked to process the split. Best effort: the mark or link stands.
  */
 export async function leftOutOfBox(shipmentIds: string[], before: readonly { id: string }[] | null, actor: Actor): Promise<void> {
   if (!before) return;
   try {
     const now = await repo.leftBehindAmong(shipmentIds, actor.companyID);
-    for (const s of now.filter((n) => !before.some((b) => b.id === n.id))) await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "left_behind", actor.userID, actor.role);
+    for (const s of now.filter((n) => !before.some((b) => b.id === n.id))) {
+      await masterJobService.leaveItsBoxes(s.id, actor.companyID, actor.userID);
+      await masterJobService.splitFollowsBox(s.masterJobId, actor.companyID, [s], "left_behind", actor.userID, actor.role);
+    }
   } catch (err) {
     log.warn(err, "Co-Loading: the shipments left behind could not be read to ask for their Master Job's split", {});
   }

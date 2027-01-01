@@ -239,13 +239,16 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
   }
 
   // Live companies of the company's Customer Database with a role (all of them, or only `ids` among
-  // them), with the few fields other services show. No logo: it is a base64 image.
+  // them), with the few fields other services show. No logo: it is a base64 image. `declinedToo`: also those of `ids` a
+  // manager declined, which deletes them, so that the reader can say why one is not offered.
   async listWithRole(
     companyId: string,
     role: CustomerRole,
     ids?: string[],
+    declinedToo = false,
   ): Promise<(Pick<CustomerRecord, "id" | "companyName" | "ico" | "dic" | "city" | "country"> & { rating: number | null; ratingReason: string; inUse: boolean; approvalStatus: string })[]> {
-    const clauses = [eq(customerTable.companyId, companyId), isNull(customerTable.deletedAt), arrayContains(customerTable.roles, [role])];
+    const declined = eq(customerTable.approvalDecision, "declined");
+    const clauses = [eq(customerTable.companyId, companyId), ids && declinedToo ? or(isNull(customerTable.deletedAt), declined) : isNull(customerTable.deletedAt), arrayContains(customerTable.roles, [role])];
     // Looked up by id, a company is found whatever it is; the whole list (Trucking's and Tariffs' pickers)
     // offers only approved ones: not a new supplier still waiting for a manager, nor one declined.
     if (ids) clauses.push(inArray(customerTable.id, ids));
@@ -263,7 +266,7 @@ class CustomerRepository extends TenantRepository<typeof customerTable> {
         // "Not in use" is a supplier only stored Inactive (Council Outlay 7, D1): left out of pickers (D16). A
         // company that is also a customer keeps its customer status there, which says nothing of its supply.
         inUse: sql<boolean>`not (${customerTable.status} = 'Inactive' and not (${arrayContains(customerTable.roles, ["customer"])}))`,
-        approvalStatus: customerTable.approvalStatus,
+        approvalStatus: sql<string>`CASE WHEN ${customerTable.deletedAt} IS NOT NULL THEN 'declined' ELSE ${customerTable.approvalStatus} END`,
       })
       .from(customerTable)
       .where(and(...clauses))

@@ -256,6 +256,8 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
     const volumeCbm = round(figures.volumeCbm, 3);
     const tooBig = capacity !== null && (weightKg > capacity.maxKg || (capacity.insideCbm !== null && volumeCbm > capacity.insideCbm));
     const dangerous = isDangerous(s);
+    // As the master job's manifest names them (lib/cargoProjection houseCargo).
+    const packages = [...new Set(s.cargoDimensions.map((d) => (d.packageType ?? "").trim()).filter(Boolean))].join(", ");
     return {
       shipmentId: s.id,
       jobNumber: s.jobNumber,
@@ -287,6 +289,7 @@ export function boxUtilization(containerType: string, capacity: ContainerCapacit
       ...restField(s, declared.colli),
       sinceLinked: sinceLinked({ weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3) }, { weightKg: s.linkedWeightKg == null ? null : Number(s.linkedWeightKg), volumeCbm: s.linkedVolumeCbm == null ? null : Number(s.linkedVolumeCbm) }),
       ...(s.accepted ? { declared: { colli: declared.colli, weightKg: round(declared.weightKg, 1), volumeCbm: round(declared.volumeCbm, 3), weightMissing: !(declared.weightKg > 0) || partial.weight, volumeMissing: !(declared.volumeCbm > 0) || partial.volume } } : {}),
+      ...(packages ? { packages } : {}),
     };
   });
 

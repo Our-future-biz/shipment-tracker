@@ -54,9 +54,9 @@ const columnsFor = (names: PeopleNames): ColumnsType<AuditListRow> => [
 function AuditDialog({ auditKey, days, onClose }: { auditKey: string | null; days: number; onClose: () => void }) {
   const { list, isLoading, isError } = useShipmentsManagersAudit(auditKey);
   const toast = useToast();
-  const rows = auditListRows(list?.rows ?? []);
-  const [takingBack, setTakingBack] = useState<{ id: string; jobNumber: string } | null>(null);
   const names = usePeopleNames();
+  const rows = auditListRows(list?.rows ?? [], names);
+  const [takingBack, setTakingBack] = useState<{ id: string; jobNumber: string } | null>(null);
   const columns: ColumnsType<AuditListRow> = offersTakeBack(auditKey)
     ? [
         ...columnsFor(names),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { Alert, Button, Input, Modal, Radio, type InputRef } from "antd";
 import { TERMS } from "@/app/warehouse/_lib/glossary";
@@ -275,6 +275,7 @@ export function GateOutIssues({ issues, manager, what = "leave" }: { issues: str
 /** The Master Job the box is, in the container page's header, with whether its seal went back. */
 export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
   const toast = useToast();
+  const sending = useRef(false);
   const mj = c.fromMasterJob;
   if (!mj) return null;
   // An import box's papers seal is not named before its customs step (S5-03): neither is the master job's.
@@ -310,12 +311,18 @@ export function MasterJobLine({ c, api }: { c: WarehouseContainer; api: Api }) {
           className={`${btnDefault} !py-0`}
           // A second click while the first is on its way would send the seal twice.
           disabled={api.sealBack.isPending}
-          onClick={() =>
-            api.sealBack
+          onClick={() => {
+            // At once, before the button is drawn greyed.
+            if (sending.current) return;
+            sending.current = true;
+            void api.sealBack
               .mutateAsync()
               .then(() => toast.success("Seal sent to the master job"))
               .catch((e) => toast.error(errorMessage(e, "The seal could not be sent")))
-          }
+              .finally(() => {
+                sending.current = false;
+              });
+          }}
         >
           {api.sealBack.isPending ? "Sending the seal…" : "Send the seal to the master job"}
         </button>

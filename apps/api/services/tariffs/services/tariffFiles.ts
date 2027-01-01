@@ -51,11 +51,11 @@ function requireId(id: string, what: string): string {
 
 /**
  * The caller's company's suppliers of a kind of tariff (Customer Database companies with its role),
- * or those of `ids` that have it. The customers service takes the company from the caller's sign-in.
+ * or those of `ids` that have it, with the declined ones among them when `declinedToo`. The customers service takes the company from the caller's sign-in.
  */
-export async function suppliersOf(mode: SupplierTariffMode, ids?: string[]) {
+export async function suppliersOf(mode: SupplierTariffMode, ids?: string[], declinedToo = false) {
   if (ids && !ids.length) return [];
-  const { companies } = await customers._internalCompaniesWithRole({ role: SUPPLIERS[mode].role, ids });
+  const { companies } = await customers._internalCompaniesWithRole({ role: SUPPLIERS[mode].role, ids, ...(declinedToo ? { declinedToo } : {}) });
   return companies;
 }
 
@@ -71,7 +71,7 @@ export interface OfferingSuppliers {
 
 /** The suppliers of a kind of tariff among `ids`: those whose prices are offered on quotes, and those held back. */
 export async function offeringSuppliers(mode: SupplierTariffMode, ids: string[]): Promise<OfferingSuppliers> {
-  const companies = await suppliersOf(mode, ids);
+  const companies = await suppliersOf(mode, ids, true);
   const offers = (c: SupplierCompany) => c.inUse && c.approvalStatus === "";
   return { offering: companies.filter(offers), held: companies.filter((c) => !offers(c)) };
 }

@@ -7,6 +7,7 @@ import { SectionCard } from "@/components/SectionCard";
 import { useSailingAgentBox, type AgentBoxCorrection } from "@/hooks/useCoLoadingServices";
 import { apiErrorMessage } from "@/lib/api";
 import { businessDayOf, businessTime, formatDate } from "@/lib/date";
+import { duplicateMasterBol } from "@/lib/duplicateMasterBol";
 import { useMessages } from "@/lib/toast";
 import { HINT, LABEL_TEXT, REF, TD, TH } from "@/styles/ui";
 import { containerLine, CORRECTION_KINDS, CORRECTION_MAX } from "../_lib/agentBoxDetails";
@@ -91,16 +92,22 @@ function CopyModal({ open, onClose, agentBox }: { open: boolean; onClose: () => 
   const { data, copy } = agentBox;
   const message = useMessages();
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => setError(null), [open]);
+  // Another Master Job has the agent's Master B/L: the copy goes on once the person says so.
+  const [onBoth, setOnBoth] = useState(false);
+  useEffect(() => {
+    setError(null);
+    setOnBoth(false);
+  }, [open]);
   const changes = data?.changes ?? [];
   const handleCopy = async () => {
     try {
-      await copy.mutateAsync(changes);
+      await copy.mutateAsync({ changes, confirmDuplicateMasterBol: onBoth });
       message.success(`Copied to ${data?.mczNumber}`);
       onClose();
     } catch (err) {
       // In the server's words; the hook reads the differences again.
       setError(apiErrorMessage(err));
+      setOnBoth(duplicateMasterBol(err) !== null);
     }
   };
   return (
@@ -116,7 +123,7 @@ function CopyModal({ open, onClose, agentBox }: { open: boolean; onClose: () => 
             Cancel
           </Button>
           <Button type="primary" loading={copy.isPending} disabled={changes.length === 0} onClick={() => void handleCopy()}>
-            Copy
+            {onBoth ? "Copy anyway" : "Copy"}
           </Button>
         </div>
       }

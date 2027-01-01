@@ -276,7 +276,7 @@ export function MasterJobDocumentsTab({ masterJob }: { masterJob: interfaces.Mas
             <div
               onClick={() => fileInputRef.current?.click()}
               className={[
-                "flex-1 min-w-[280px] flex items-center gap-3.5 flex-wrap rounded-lg border border-dashed px-4 py-4 cursor-pointer transition-colors",
+                "flex-1 min-w-0 sm:min-w-[280px] flex items-center gap-3.5 flex-wrap rounded-lg border border-dashed px-4 py-4 cursor-pointer transition-colors",
                 dragOver
                   ? "border-indigo-500 bg-indigo-50 ring-4 ring-indigo-100"
                   : "border-slate-300 bg-slate-50/60 hover:border-indigo-300 hover:bg-indigo-50/40",

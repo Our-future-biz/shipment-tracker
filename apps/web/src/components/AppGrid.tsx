@@ -341,6 +341,8 @@ export function AppGrid<T extends object>({
         visibleColumns.map(({ text, defaultVisible: _dv, filterOptions: _fo, exactFilter: _ef, matches: _m, sortEmpty: _se, ...col }, at) => ({
           ellipsis: true,
           ...col,
+          // Pinned columns took most of a phone's width: there they scroll with the rest.
+          ...(narrow ? { fixed: undefined } : {}),
           render: cellRender(col, text),
           // Sorting is done above on the whole list; the table only shows the arrow.
           ...(compareOf(col as AppGridColumn<T>) ? { sorter: true, sortOrder: sort?.key === col.key ? sort.order : null } : {}),
@@ -357,7 +359,7 @@ export function AppGrid<T extends object>({
         })),
         { widthOf, resizeProps },
       ),
-    [visibleColumns, sort, widthOf, resizeProps],
+    [visibleColumns, sort, widthOf, resizeProps, narrow],
   );
 
   const totalRows = filtered.length;
@@ -511,7 +513,7 @@ export function AppGrid<T extends object>({
                 selectedRowKeys: selectedKeys,
                 onChange: setSelectedKeys,
                 preserveSelectedRowKeys: true,
-                fixed: true,
+                fixed: !narrow,
                 columnWidth: 44,
                 // Named by the row's first column (its reference), as a screen reader reads it.
                 getCheckboxProps: (r) => ({ disabled: false, "aria-label": `Select ${columns[0]?.text(r) || "row"}` }),

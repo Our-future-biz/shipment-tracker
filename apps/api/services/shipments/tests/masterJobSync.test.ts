@@ -337,7 +337,15 @@ describe("a time and its day (MJ30-0957)", () => {
 });
 
 describe("what a shipment left behind keeps to itself", () => {
-  it("is its vessel, voyage, ETD, ETA, ATD and ATA", () => {
+  // MJ32: a later closing of the master job was written over the closings typed for the ship it goes with now.
+  it("is its closings with their hours too: kept, given back with the box, taken back where they are the box's", () => {
+    const box = { siClosing: "2026-12-31", siClosingTime: "12:00", closingDate: "2027-01-02", closingTime: "" };
+    expect(withoutBoxFacts({ ...box, bookingNumber: "B1" })).toEqual({ bookingNumber: "B1" });
+    expect(boxFactsOf(box, {})).toEqual({ siClosing: "2026-12-31", siClosingTime: "12:00", closingDate: "2027-01-02" });
+    expect(boxFactsTakenBack(box, { ...box, closingDate: "2027-01-13", closingTime: "10:00" })).toEqual({ siClosing: null, siClosingTime: "" });
+  });
+
+  it("is its vessel, voyage, ETD, ETA, ATD and ATA; its ports are not", () => {
     expect(withoutBoxFacts({ vessel: "A", voyage: "1", actualDeparture: "d", actualArrival: "a", pol: "CNSHA", estimatedArrival: "e" })).toEqual({ pol: "CNSHA" });
   });
 });

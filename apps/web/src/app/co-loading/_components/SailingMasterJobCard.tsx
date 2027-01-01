@@ -280,7 +280,7 @@ export function SailingMasterJobCard({ sailingId, sailingName, closed }: { saili
         onClose={() => setConfirmingShort(false)}
         onConfirm={() => void submitPicked(true)}
         title={`Put ${short.map((s) => s.jobNumber).join(", ")} on this Master Job?`}
-        description={`${short.length === 1 ? "It is" : "They are"} marked Short-shipped: not in this sailing's box. ${short.length === 1 ? "It keeps its" : "They keep their"} own vessel, voyage, departure and arrival dates, but ${short.length === 1 ? "takes" : "take"} the Master B/L and ${short.length === 1 ? "shares" : "share"} its costs.`}
+        description={`${short.length === 1 ? "It is" : "They are"} marked Short-shipped: not in this sailing's box. ${short.length === 1 ? "It keeps its" : "They keep their"} own vessel, voyage, departure and arrival dates and closings, but ${short.length === 1 ? "takes" : "take"} the Master B/L and ${short.length === 1 ? "shares" : "share"} its costs.`}
         confirmLabel="Put on anyway"
       />
       <SailingMasterJobFactsModal open={updating} onClose={() => setUpdating(false)} sailingName={sailingName} sailingMasterJob={sailingMasterJob} />

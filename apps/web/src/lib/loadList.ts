@@ -162,7 +162,8 @@ export function loadListOf(
       shipper: text(s?.shipper),
       consignee: text(s?.consignee),
       colli: r.colli,
-      packages: text(s?.typeOfPackages),
+      // The dimensions' own where the shipment names none, as the master job's manifest has it (MJ32-5793).
+      packages: text(s?.typeOfPackages) || text(r.packages),
       weightKg: r.weightKg,
       volumeCbm: r.volumeCbm,
       cargo: text(s?.cargoDescription),

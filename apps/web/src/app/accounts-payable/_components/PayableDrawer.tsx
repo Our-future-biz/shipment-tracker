@@ -258,7 +258,7 @@ function eventDetail(e: interfaces.PayableEventItem): string {
   if (e.action === "payment_taken_back" && typeof p.paidOn === "string") return `was paid on ${formatDate(p.paidOn)}`;
   if (e.action === "details_changed") {
     if ("supplierCustomerId" in p) return "supplier linked to the Customer Database";
-    const keys = Object.keys(p).map((k) => EVENT_KEY_LABELS[k] ?? k);
+    const keys = Object.keys(p).filter((k) => k !== "earlierVendors").map((k) => EVENT_KEY_LABELS[k] ?? k);
     return keys.length ? keys.join(", ") : "";
   }
   if (e.action === "line_changed" && Array.isArray(p.changed)) return lineChangeText(p.changed as unknown[]);

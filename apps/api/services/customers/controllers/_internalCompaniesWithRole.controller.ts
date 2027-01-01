@@ -8,10 +8,12 @@ interface CompaniesWithRoleRequest {
   role: CustomerRole;
   /** Only these customers (those of them that have the role), none for an empty list; every one with the role when left out. */
   ids?: string[] & MaxLen<2000>;
+  /** Of `ids`, also those a manager declined (deleted by that), as approvalStatus "declined": to say why, never to offer one. */
+  declinedToo?: boolean;
 }
 
 interface CompaniesWithRoleResponse {
-  /** Live companies with the role, by company name. */
+  /** Companies with the role, by company name: live ones, and declined ones when asked for. */
   companies: RoleCompanyItem[];
 }
 
@@ -23,7 +25,7 @@ interface CompaniesWithRoleResponse {
  */
 export const _internalCompaniesWithRole = api(
   { expose: false, auth: true, method: "POST", path: "/internal/customers/with-role" },
-  async ({ role, ids }: CompaniesWithRoleRequest): Promise<CompaniesWithRoleResponse> => {
-    return { companies: await customerService.listWithRole(getAuthData()!.companyID, role, ids) };
+  async ({ role, ids, declinedToo }: CompaniesWithRoleRequest): Promise<CompaniesWithRoleResponse> => {
+    return { companies: await customerService.listWithRole(getAuthData()!.companyID, role, ids, declinedToo) };
   },
 );

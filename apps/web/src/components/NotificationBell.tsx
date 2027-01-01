@@ -492,7 +492,12 @@ export function NotificationBell() {
     const before = seenTracking.current;
     const fresh = before ? trackingNotices.filter((n) => n.unread && !before.has(keyOf(n))) : [];
     seenTracking.current = new Set(trackingNotices.map(keyOf));
-    for (const n of fresh) toast.notify({ title: trackingTitle(n), description: n.text, type: n.kind === "date_moved" ? "info" : "warning" });
+    // One about the master job that is open stays under the bell: popped up, it lay over the card it speaks of (MJ32).
+    const open = window.location.pathname.startsWith("/master-jobs") ? new URLSearchParams(window.location.search).get("open") : null;
+    for (const n of fresh) {
+      if (open && n.masterJobId === open) continue;
+      toast.notify({ title: trackingTitle(n), description: n.text, type: n.kind === "date_moved" ? "info" : "warning" });
+    }
   }, [trackingNotices, trackingLoaded, toast]);
 
   // The same for a shipment the user was made to cover: by the shipment and when they were made so.

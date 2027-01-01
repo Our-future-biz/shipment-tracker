@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Alert, Button, Checkbox, DatePicker, InputNumber, Select } from "antd";
+import { moneyInputParser } from "@/lib/money";
 import dayjs, { type Dayjs } from "dayjs";
 import { AppModal } from "@/components/AppModal";
 import { useMasterJobBoxActions, type MasterJobTrackedBox } from "@/hooks/useMasterJobBoxes";
@@ -83,7 +84,7 @@ export function BoxFreeTimeModal({ masterJobId, containerNumber, boxes, onClose 
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="box-free-days" className={LABEL_TEXT}>Free days</label>
-            <InputNumber id="box-free-days" className="!w-full mt-1" min={0} max={365} precision={0} value={days} onChange={(v) => setTyped((t) => ({ ...t, days: v }))} />
+            <InputNumber id="box-free-days" className="!w-full mt-1" min={0} max={365} precision={0} parser={moneyInputParser} value={days} onChange={(v) => setTyped((t) => ({ ...t, days: v }))} />
           </div>
           <div>
             <label htmlFor="box-free-from" className={LABEL_TEXT}>Counted from</label>

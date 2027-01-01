@@ -190,13 +190,15 @@ describe("matching lines to supplier invoices (sync)", () => {
     expect(booked.companyId).toBe(a);
   });
 
-  it("puts the supplier an invoice is linked to on its master-job lines too", async () => {
+  it("puts the supplier an invoice is linked to on its master-job lines and their shares too, by its name", async () => {
     const a = randomUUID();
     const supplier = randomUUID();
     const l = await masterLine(a, { invoiceNumber: "L-1", vendor: "MSC" });
+    const share = await costLine(a, { vendor: "MSC", invoiceNumber: "L-1", sourceMasterJobRef: `master:${l.masterJobId}:${l.id}` });
     await repo.sync(a, { all: true }, ORIGIN);
     const linked = await repo.linkSupplier(a, (await invoicesOf(a))[0]!, { id: supplier, name: "MSC Czech" }, EVENT);
-    expect(await master(l.id)).toMatchObject({ supplierCustomerId: supplier, supplierInvoiceId: (linked as { id: string }).id });
+    expect(await master(l.id)).toMatchObject({ vendor: "MSC Czech", supplierCustomerId: supplier, supplierInvoiceId: (linked as { id: string }).id });
+    expect((await line(share.id)).vendor).toBe("MSC Czech");
     await repo.sync(a, { all: true }, ORIGIN);
     expect(await invoicesOf(a)).toHaveLength(1);
   });

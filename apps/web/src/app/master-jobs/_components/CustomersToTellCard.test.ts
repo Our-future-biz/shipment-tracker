@@ -9,7 +9,7 @@ import type { CustomerToTell } from "../_lib/customersToTell";
 import { CustomersToTellCard } from "./CustomersToTellCard";
 
 const customer = (over: Partial<CustomerToTell> = {}): CustomerToTell => ({
-  shipmentId: "s1", jobNumber: "CZLCL00000001", tradeDirection: "Import", customer: "Alfa", consignee: "", customerIsAgent: false, leftBehind: false, arrived: false, delivered: false,
+  shipmentId: "s1", jobNumber: "CZLCL00000001", tradeDirection: "Import", customer: "Alfa", consignee: "", customerIsAgent: false, leftBehind: false, arrivedOn: null, arrived: false, delivered: false,
   etaPod: "2027-01-06", etaWarehouse: null, plannedDelivery: null, told: null, moved: [], rolled: false, ...over,
 });
 

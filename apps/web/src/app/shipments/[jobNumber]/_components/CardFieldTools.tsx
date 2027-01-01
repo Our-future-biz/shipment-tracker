@@ -91,7 +91,7 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
         footer={null}
         width={860}
         title={
-          <span className="flex items-center gap-2">
+          <span className="flex items-center gap-2 pr-7">
             <span className="text-slate-400" aria-hidden>{icon}</span>
             <span className={MODAL_TITLE}>{title}</span>
             <span className={`ml-2 ${HINT} font-normal`}>{allKeys.length} fields</span>
@@ -107,7 +107,8 @@ export function CardFieldTools<F extends CardField>({ cardId, icon, title, field
         onCancel={closePicker}
         width={860}
         title={
-          <span className="flex items-center gap-2">
+          // pr-7: room for the window's cross.
+          <span className="flex items-center gap-2 pr-7">
             <span className="text-slate-400" aria-hidden>{icon}</span>
             <span className={MODAL_TITLE}>{title} — choose fields</span>
             <span className={`ml-2 ${HINT} font-normal`}>

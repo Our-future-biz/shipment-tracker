@@ -333,7 +333,11 @@ export function useSailingAgentBox(id: string) {
     return afterShipmentSailingWrite(qc);
   };
   // The differences as they were shown: the server refuses when they are others by now.
-  const copy = useMutation({ mutationFn: (changes: MasterJobChange[]) => api.shipments.coLoadingSailingAgentBoxCopy(id, { changes: changes.map(({ field, old, next }) => ({ field, old, next })) }), onSettled });
+  const copy = useMutation({
+    mutationFn: ({ changes, confirmDuplicateMasterBol }: { changes: MasterJobChange[]; confirmDuplicateMasterBol?: boolean }) =>
+      api.shipments.coLoadingSailingAgentBoxCopy(id, { changes: changes.map(({ field, old, next }) => ({ field, old, next })), ...(confirmDuplicateMasterBol ? { confirmDuplicateMasterBol } : {}) }),
+    onSettled,
+  });
   const answer = useMutation({ mutationFn: ({ correctionId, answer }: { correctionId: string; answer: string }) => api.shipments.coLoadingBoxCorrectionDone(correctionId, { answer }), onSettled });
   return { data: query.data ?? null, isError: query.isError, error: query.error, refetch: query.refetch, copy, answer };
 }
