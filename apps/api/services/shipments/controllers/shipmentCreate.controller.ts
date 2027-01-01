@@ -10,6 +10,7 @@ import type {
   CommercialInvoiceLine,
   CostImportOutcome,
   CustomsPriority,
+  QuotedSailingOutcome,
   QuoteLinkOutcome,
 } from "../interfaces/interfaces";
 
@@ -248,6 +249,8 @@ interface ShipmentCreateResponse {
   quoteLink?: QuoteLinkOutcome;
   /** With fromQuoteNumber: how many of the quote's cost lines were copied into Costs Breakdown. */
   costImport?: CostImportOutcome;
+  /** With fromQuoteNumber, when the quote named its Co-Loading sailing: whether the shipment is on it, and why not. */
+  quotedSailing?: QuotedSailingOutcome;
   /** With fromQuoteNumber: why containers or cargo lines were not saved although the shipment was created. */
   detailRowsError?: string;
 }

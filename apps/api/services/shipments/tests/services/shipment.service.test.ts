@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // What the shipments service does about the sales quote a shipment names - on create, on a
 // changed Sales Number and on delete - run for real against stand-ins for its repositories, for
 // the other services and for the service that tells quotes about their shipments.
+// A quote that names its Co-Loading sailing: the service has its own tests (coLoadingQuoted.service.test.ts).
+vi.mock("../../services/coLoadingQuoted.service", () => ({ coLoadingQuotedService: { put: vi.fn(async () => null) } }));
 vi.mock("../../repositories/coLoadingAgentChange.repository", () => ({ coLoadingAgentChangeRepository: {} }));
 vi.mock("../../repositories/coLoadingAgentCharge.repository", () => ({ coLoadingAgentChargeRepository: { get: vi.fn() } }));
 vi.mock("../../repositories/coLoadingAgentRecord.repository", () => ({ coLoadingAgentRecordRepository: {} }));

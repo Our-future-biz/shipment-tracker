@@ -125,6 +125,10 @@ function costsOutcome(costs: interfaces.CostImportOutcome | undefined): string |
   return lines ? `${lines} cost line${lines === 1 ? "" : "s"} copied` : "no cost lines to copy";
 }
 
+/** The Co-Loading sailing the quote named: the shipment is on it. Null where it named none, or where something of it is to be said (the "created" step). */
+const sailingOutcome = (s: interfaces.QuotedSailingOutcome | undefined): string | null => (s?.linked ? `put on ${s.sailing}` : null);
+const sailingToSay = (s: interfaces.QuotedSailingOutcome | undefined): boolean => !!s && (!s.linked || !!s.notes?.length);
+
 export const NUMBER_GIVEN_ON_CREATE = "The job number is given when the job is created";
 
 /**
@@ -360,8 +364,8 @@ export const CreateShipmentWizard = ({
     try {
       const result = await createShipment(request);
       const done = [quoteOutcome(result.quoteLink), costsOutcome(result.costImport)];
-      if (done.every(Boolean) && !result.detailRowsError) {
-        toast.success(`Shipment created from ${selectedQuote.quoteNumber} - ${done.join(", ")}`);
+      if (done.every(Boolean) && !result.detailRowsError && !sailingToSay(result.quotedSailing)) {
+        toast.success(`Shipment created from ${selectedQuote.quoteNumber} - ${[...done, sailingOutcome(result.quotedSailing)].filter(Boolean).join(", ")}`);
         closeAndOpen(result.shipment.id);
       } else {
         setCreated(result);
@@ -429,6 +433,7 @@ export const CreateShipmentWizard = ({
   // What worked of a create from a quote; the result step lists the rest.
   const createdQuote = quoteOutcome(created?.quoteLink);
   const createdCosts = costsOutcome(created?.costImport);
+  const createdDone = [createdQuote, createdCosts, sailingOutcome(created?.quotedSailing)].filter(Boolean);
 
   const footer =
     step === "ask-copy" ? (
@@ -583,7 +588,7 @@ export const CreateShipmentWizard = ({
           <p className="text-[13px] text-slate-700 mb-3">
             Shipment <strong className="text-slate-900">{created.shipment.jobNumber}</strong> was created from{" "}
             {selectedQuote?.quoteNumber}
-            {[createdQuote, createdCosts].some(Boolean) && ` - ${[createdQuote, createdCosts].filter(Boolean).join(", ")}`}.
+            {createdDone.length > 0 && ` - ${createdDone.join(", ")}`}.
           </p>
           <div className="space-y-2">
             {!createdQuote && (
@@ -607,6 +612,15 @@ export const CreateShipmentWizard = ({
                 description={created.costImport?.error}
               />
             )}
+            {created.quotedSailing && !created.quotedSailing.linked && (
+              <Alert
+                type="warning"
+                showIcon
+                message={`Shipment created, but it is not on ${created.quotedSailing.sailing}: it is on the waiting list${created.quotedSailing.told ? ", and its coordinators were told" : ""}`}
+                description={created.quotedSailing.note}
+              />
+            )}
+            {created.quotedSailing?.notes?.map((note) => <Alert key={note} type="info" showIcon message={note} />)}
             {created.detailRowsError && (
               <Alert type="warning" showIcon message="Shipment created, but some cargo lines were not saved" description={created.detailRowsError} />
             )}

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A service's next sailings for a Sea LCL quote (Council Outlay 14, C7), against stand-ins for the
 // database and the services: which service is asked for, how many sailings come, and what each holds.
-const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn() }));
-const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn() }));
+const repo = vi.hoisted(() => ({ comingOfServices: vi.fn(), get: vi.fn(), boxShipmentsOf: vi.fn(), masterJobArrivals: vi.fn(), listByService: vi.fn() }));
+const services = vi.hoisted(() => ({ get: vi.fn(), list: vi.fn(), planningVolumePct: vi.fn(), minEarnings: vi.fn() }));
 vi.mock("encore.dev/log", () => ({ default: { warn: vi.fn() } }));
 vi.mock("../../services/coLoadingAgentRecord.service", () => ({ coLoadingAgentRecordService: { ofSailing: vi.fn(async () => []), weDid: vi.fn(), weChanged: vi.fn(), add: vi.fn(), hearer: vi.fn() } }));
 // How long a clear screening counts, the files on a shipment, and the telling of a match (Council Outlay 19, C4-C8): stand-ins.
@@ -61,6 +61,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-25T10:00:00.000Z"));
   services.list.mockResolvedValue([open]);
   services.planningVolumePct.mockResolvedValue(85);
+  services.get.mockResolvedValue(open);
+  services.minEarnings.mockResolvedValue(new Map([[SERVICE, 45]]));
   repo.comingOfServices.mockResolvedValue([1, 2, 3, 4].map(sailing));
   repo.boxShipmentsOf.mockResolvedValue(new Map());
   repo.masterJobArrivals.mockResolvedValue(new Map());
@@ -119,5 +121,43 @@ describe("nextOfService", () => {
   it("fails, and does not say there are none, when the sailings cannot be read", async () => {
     repo.comingOfServices.mockRejectedValue(new Error("connection refused"));
     await expect(service.nextOfService(SERVICE, COMPANY, 3)).rejects.toThrow("connection refused");
+  });
+});
+
+describe("forQuote (Council Outlay 19, S6-S8)", () => {
+  it("gives the sailing the quote names wherever it stands, of this service and company only, and the minimum", async () => {
+    repo.get.mockResolvedValue({ ...sailing(1), id: OTHER, stage: "departed" });
+    const answer = await service.forQuote(SERVICE, OTHER, COMPANY, 3);
+    expect(repo.get).toHaveBeenCalledWith(OTHER, COMPANY);
+    expect(answer).toMatchObject({ open: true, minEarningPerWm: 45, named: { id: OTHER, stage: "departed" } });
+    expect(answer.sailings).toHaveLength(3);
+    repo.get.mockResolvedValue({ ...sailing(1), serviceId: OTHER });
+    expect((await service.forQuote(SERVICE, OTHER, COMPANY, 3)).named).toBeNull();
+  });
+
+  it("names none when none is asked for, and nothing of a service that is not open", async () => {
+    expect((await service.forQuote(SERVICE, undefined, COMPANY, 3)).named).toBeNull();
+    expect(repo.get).not.toHaveBeenCalled();
+    services.list.mockResolvedValue([]);
+    expect(await service.forQuote(SERVICE, OTHER, COMPANY, 3)).toMatchObject({ open: false, named: null, minEarningPerWm: null });
+  });
+});
+
+describe("freeSpace", () => {
+  it("is what sea LCL services can still sell, by cut-off, with the minimum and no money beside it", async () => {
+    repo.comingOfServices.mockResolvedValue([sailing(3), sailing(1), { ...sailing(2), stage: "closed" }, { ...sailing(4), cutoffDate: "2026-11-24" }, { ...sailing(5), cutoffDate: null }]);
+    const free = await service.freeSpace(COMPANY);
+    expect(free.map((s) => s.id)).toEqual(["sailing-1", "sailing-3", "sailing-5"]);
+    expect(free[0]!.minEarningPerWm).toBe(45);
+    expect(Object.keys(free[0]!).filter((k) => /cost|profit|revenue/i.test(k))).toEqual([]);
+  });
+
+  it("leaves out a full box, and other modes", async () => {
+    repo.comingOfServices.mockResolvedValue([sailing(1), sailing(2)]);
+    repo.boxShipmentsOf.mockResolvedValue(new Map([["sailing-1", [{ id: "s", jobNumber: "A", pcs: "1", totalWeightTons: "1", totalVolumeCbm: "300", status: "", freightMode: "", loadType: "", tradeDirection: "", dangerous: "", outOfGauge: "", temperatureControlled: "", cargoDimensions: [] }]]]));
+    expect((await service.freeSpace(COMPANY)).map((s) => s.id)).toEqual(["sailing-2"]);
+    services.list.mockResolvedValue([{ ...open, mode: "air" }]);
+    await service.freeSpace(COMPANY);
+    expect(repo.comingOfServices).toHaveBeenLastCalledWith([], COMPANY, "2026-11-25");
   });
 });

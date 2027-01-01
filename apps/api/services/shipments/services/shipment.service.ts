@@ -8,6 +8,7 @@ import { coLoadingSailingService } from "./coLoadingSailing.service";
 import { followBoxesInTurn, recordedOfBoxes, type RecordedOfBoxes } from "./masterJobBoxFollow";
 import { reopenTicksOfLeft, type TickedShipment } from "./masterJobFilingTicks";
 import { deliverContainerRenames, renameContainersInTurn } from "./masterJobRenames.service";
+import { coLoadingQuotedService } from "./coLoadingQuoted.service";
 import { coLoadingServiceService } from "./coLoadingService.service";
 import { quoteCoLoadingServiceId } from "../lib/coLoadingService";
 import { auth, customers, invoicing, quotes, warehouse } from "~encore/clients";
@@ -57,6 +58,7 @@ import type {
   CustomerShipmentFacts,
   PeopleNormalizeResult,
   ReferenceNormalizeResult,
+  QuotedSailingOutcome,
   QuoteLinkOutcome,
   QuoteShipments,
   QuoteSyncResult,
@@ -232,6 +234,7 @@ export interface CreatedShipment {
   shipment: ShipmentItem;
   quoteLink?: QuoteLinkOutcome;
   costImport?: CostImportOutcome;
+  quotedSailing?: QuotedSailingOutcome;
   /** Why containers or cargo lines were not saved although the shipment was created. */
   detailRowsError?: string;
 }
@@ -1611,6 +1614,7 @@ class ShipmentService {
     rows: DetailRows,
     users: UsersOnce,
     contactsOf: ContactsOnce,
+    creator: { userID: string; companyID: string; role: string },
     cancelLine: { userId: string; reason: string } | null = null,
   ): Promise<CreatedShipment> {
     customerPicFromQuote(shipmentData, quote.data);
@@ -1676,7 +1680,10 @@ class ShipmentService {
       costImport = { buying: 0, selling: 0, error: reasonOf(err) };
     }
 
-    return { shipment: (await this.getById(shipment.id, companyId))!, quoteLink, costImport, detailRowsError };
+    // Last, with its cargo saved: a quote that named its Co-Loading sailing has it put on it, or kept waiting with why.
+    const quotedSailing = (await coLoadingQuotedService.put(shipment, quote, creator)) ?? undefined;
+
+    return { shipment: (await this.getById(shipment.id, companyId))!, quoteLink, costImport, detailRowsError, quotedSailing };
   }
 
   /**
@@ -1786,7 +1793,7 @@ class ShipmentService {
     );
 
     if (sourceQuote) {
-      return this.createFromQuote(companyId, sourceQuote, allowSecondShipment === true, shipmentData, { containers, cargoItems, cargoDimensions, commercialInvoices }, users, contactsOf, cancelLine);
+      return this.createFromQuote(companyId, sourceQuote, allowSecondShipment === true, shipmentData, { containers, cargoItems, cargoDimensions, commercialInvoices }, users, contactsOf, { userID: creatorUserId ?? "", companyID: companyId, role: creatorRole ?? "" }, cancelLine);
     }
 
     // The Sales Number is stored trimmed: it is what a quote finds its shipments by.

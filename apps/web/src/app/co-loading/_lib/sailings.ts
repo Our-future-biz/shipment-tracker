@@ -1,10 +1,10 @@
 // A Co-Loading service's sailings as the module shows them. Pure, so it is tested without React.
 // The server checks the same (api lib/coLoadingSailing).
 
-import { businessTime, businessToday } from "@/lib/date";
-import { SAILING_STAGES, WEEK, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage } from "@/lib/sailingWords";
+import { businessToday } from "@/lib/date";
+import { clock, CUTOFF_NEAR_DAYS, CUTOFF_TONE, cutoffState, cutoffText, cutoffWords, SAILING_STAGES, WEEK, sailingHref, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage } from "@/lib/sailingWords";
 
-export { SAILING_STAGES, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage };
+export { CUTOFF_NEAR_DAYS, CUTOFF_TONE, cutoffState, cutoffText, cutoffWords, SAILING_STAGES, sailingHref, sailingTitle, sailingWeek, stageHasLeft, stageOf, type SailingStage };
 
 /** Whether the Voyage is needed: with a vessel's name, not with a week. */
 export const voyageNeeded = (vessel: string): boolean => !sailingWeek(vessel);
@@ -48,16 +48,12 @@ export const SAILING_STAGE_LABEL: Record<SailingStage, string> = { open: "Open",
 /** A stage's colour as a pill: open says nothing, closed warns, the rest are done. */
 export const SAILING_STAGE_TONE: Record<SailingStage, "green" | "amber" | "slate"> = { open: "green", closed: "amber", departed: "slate", arrived: "slate", devanned: "slate" };
 type CutOff = { stage?: string | null; cutoffDate?: string | null; cutoffTime?: string };
-/** The time now on the company's clock, "HH:MM". */
-const clock = () => businessTime(new Date());
 /** Still Open, and past the day and hour its cargo had to be in by (Council Outlay 19, K12): a person still sets the stage. */
 export const closedByCutoff = (s: CutOff, today = businessToday(), now = clock()): boolean => stageOf(s) === "open" && cutoffState(s.cutoffDate ?? null, today, s.cutoffTime, now) === "passed";
 /** Linking to it asks for a reason: closed for cargo, any later stage, or past its cut-off. */
 export const linkNeedsReason = (s: CutOff, today = businessToday(), now = clock()): boolean => stageOf(s) !== "open" || closedByCutoff(s, today, now);
 /** Why linking to it asks for a reason, after "It is": "closed for cargo", "closed by its cut-off"; "" when it does not. */
 export const closedWords = (s: CutOff, today = businessToday(), now = clock()): string => (stageOf(s) !== "open" ? SAILING_STAGE_LABEL[stageOf(s)].toLowerCase() : closedByCutoff(s, today, now) ? "closed by its cut-off" : "");
-/** A cut-off as it is shown, with its hour where it has one: "20.12.2026 14:00"; "" for none. */
-export const cutoffText = (day: string | null | undefined, time: string | null | undefined, dayWords: (day: string) => string): string => (day ? [dayWords(day), time].filter(Boolean).join(" ") : "");
 /**
  * It is late: its departure date - without one, its cut-off - has passed and nobody has set it to Departed: a stage to bring
  * up to date, or a date to correct. Late by its cut-off it has not left (sailingDeparted). The server's board reads it the
@@ -236,36 +232,11 @@ export function leftMeanwhileWords(opened: readonly { id: string; jobNumber: str
   return `${gone.map((g) => g.jobNumber).join(", ")} ${one ? "is" : "are"} no longer on this sailing: ${one ? "it was" : "they were"} moved or taken off meanwhile.${gone.length === opened.length ? " Nothing is left to do here." : ""}`;
 }
 
-/** The cut-off beside today, in words: "today" ("today at 14:00" with its hour given), "in 2 days", "3 days ago"; "" with no cut-off. Both YYYY-MM-DD. */
-export function cutoffWords(cutoffDate: string | null, today: string, time = ""): string {
-  if (!cutoffDate) return "";
-  const days = Math.round((Date.parse(`${cutoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
-  if (Number.isNaN(days)) return "";
-  if (days === 0) return time ? `today at ${time}` : "today";
-  if (days === 1) return "tomorrow";
-  if (days === -1) return "yesterday";
-  return days > 0 ? `in ${days} days` : `${-days} days ago`;
-}
-
-/** The days before a cut-off from which it shows amber (Council Outlay 14, D9). */
-export const CUTOFF_NEAR_DAYS = 3;
-
-/** How a cut-off stands beside today: "passed" (red), "near" (amber, within 3 days), or "far". "" with no cut-off. With an hour ("HH:MM") it passes at that hour, without one at the end of its day. */
-export function cutoffState(cutoffDate: string | null, today: string, time = "", now = clock()): "passed" | "near" | "far" | "" {
-  if (!cutoffDate) return "";
-  const days = Math.round((Date.parse(`${cutoffDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
-  if (Number.isNaN(days)) return "";
-  return days < 0 || (days === 0 && !!time && time <= now) ? "passed" : days <= CUTOFF_NEAR_DAYS ? "near" : "far";
-}
-
 /** What stands against cargo still going on a sailing: "closed for cargo, cut-off passed 3 days ago"; "" when nothing does. */
 export function lateWords(sailing: { stage?: string; cutoffDate: string | null; cutoffTime?: string }, today: string): string {
   const passed = cutoffState(sailing.cutoffDate, today, sailing.cutoffTime) === "passed";
   return [stageOf(sailing) !== "open" ? SAILING_STAGE_LABEL[stageOf(sailing)].toLowerCase() : "", passed ? `cut-off passed ${cutoffWords(sailing.cutoffDate, today, sailing.cutoffTime)}` : ""].filter(Boolean).join(", ");
 }
-
-/** The colour of a cut-off's remark. */
-export const CUTOFF_TONE = { passed: "text-red-600", near: "text-amber-700", far: "text-slate-500", "": "" } as const;
 
 /** What "Edit sailing" would change, as the request sends it: only the facts that differ, with the details always. */
 export function sailingEditOf(
@@ -346,10 +317,6 @@ export const masterJobKeepsSailing = (mczNumber: string | null | undefined): str
 /** The board's count of the sailings that slipped longer ago than it lists (Test Council S1-09), in words; "" for none. */
 export const slippedBeforeWords = (n: number): string =>
   n <= 0 ? "" : `${n === 1 ? "1 older sailing is" : `${n} older sailings are`} still Open or Closed for cargo with a departure date (or, without one, a cut-off) more than 60 days ago: set ${n === 1 ? "it" : "them"} to Departed, or correct the date, on the service's page.`;
-
-/** A sailing's own page, under its service's: /co-loading/<service>/sailings/<sailing>. */
-export const sailingHref = (s: { id: string; serviceId: string }, fromQuote?: string) =>
-  `/co-loading/${s.serviceId}/sailings/${s.id}${fromQuote ? `?quote=${encodeURIComponent(fromQuote)}` : ""}`;
 
 /** The sailing's page with only the shipments that are not in the hub yet (Council Outlay 19, K6). */
 export const notInHubHref = (s: { id: string; serviceId: string }) => `${sailingHref(s)}?tab=shipments&in=missing`;

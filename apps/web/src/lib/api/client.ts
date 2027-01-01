@@ -3756,6 +3756,9 @@ export namespace shipments {
             this.claimTimeLimitsSave = this.claimTimeLimitsSave.bind(this)
             this.claimUpdate = this.claimUpdate.bind(this)
             this.coLoadingSailingCreate = this.coLoadingSailingCreate.bind(this)
+            this.coLoadingSailingsCreate = this.coLoadingSailingsCreate.bind(this)
+            this.coLoadingSailingsForQuote = this.coLoadingSailingsForQuote.bind(this)
+            this.coLoadingFreeSpace = this.coLoadingFreeSpace.bind(this)
             this.coLoadingSailingGet = this.coLoadingSailingGet.bind(this)
             this.coLoadingSailingLinkShipments = this.coLoadingSailingLinkShipments.bind(this)
             this.coLoadingSailingList = this.coLoadingSailingList.bind(this)
@@ -4192,6 +4195,48 @@ export namespace shipments {
             const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/sailings`, JSON.stringify(params))
             return await resp.json() as {
     sailing: interfaces.CoLoadingSailingItem
+}
+        }
+
+        /**
+         * "Create several" on the service's page: all or none, without those the service has already. Refused while it is closed.
+         */
+        public async coLoadingSailingsCreate(id: string, params: controllers.CoLoadingSailingsCreateRequest): Promise<{
+    created: interfaces.CoLoadingSailingItem[]
+    skipped: number
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("POST", `/co-loading/services/${encodeURIComponent(id)}/sailings/several`, JSON.stringify(params))
+            return await resp.json() as {
+    created: interfaces.CoLoadingSailingItem[]
+    skipped: number
+}
+        }
+
+        /**
+         * What a Sea LCL quote shows of its Co-Loading service: the next sailings, the one it names, and the least a shipment should earn.
+         */
+        public async coLoadingSailingsForQuote(id: string, params: { sailing?: string }): Promise<interfaces.SailingsForQuote> {
+            // Convert our params into the objects we need for the request
+            const query = makeRecord<string, string | string[]>({
+                sailing: params.sailing,
+            })
+
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/services/${encodeURIComponent(id)}/next-sailings`, undefined, {query})
+            return await resp.json() as interfaces.SailingsForQuote
+        }
+
+        /**
+         * The LCL space there is to sell, by cut-off: the card on Sales' Quotes page.
+         */
+        public async coLoadingFreeSpace(): Promise<{
+    data: interfaces.SailingToSell[]
+}> {
+            // Now make the actual call to the API
+            const resp = await this.baseClient.callTypedAPI("GET", `/co-loading/free-space`)
+            return await resp.json() as {
+    data: interfaces.SailingToSell[]
 }
         }
 
@@ -11406,6 +11451,13 @@ export namespace controllers {
         departureDate?: string | null
     }
 
+    export interface CoLoadingSailingsCreateRequest {
+        /**
+         * The sailings, at most 12, each with its departure date
+         */
+        sailings: CoLoadingSailingCreateRequest[]
+    }
+
     export interface CoLoadingSailingLinkRequest {
         /**
          * At most 200 (lib/coLoadingSailing LINK_AT_ONCE_MAX): more is refused, never cut short
@@ -16754,6 +16806,11 @@ export namespace controllers {
          * With fromQuoteNumber: how many of the quote's cost lines were copied into Costs Breakdown.
          */
         costImport?: interfaces.CostImportOutcome
+
+        /**
+         * With fromQuoteNumber, when the quote named its Co-Loading sailing: whether the shipment is on it, and why not.
+         */
+        quotedSailing?: interfaces.QuotedSailingOutcome
 
         /**
          * With fromQuoteNumber: why containers or cargo lines were not saved although the shipment was created.
@@ -22241,6 +22298,62 @@ export namespace interfaces {
          * are counted then. Left out when read.
          */
         screening?: { unscreened: number; hits: number; read?: boolean }
+    }
+
+    /**
+     * What became of the sailing the quote named, when a shipment was created from it.
+     */
+    export interface QuotedSailingOutcome {
+        /**
+         * The sailing, by its vessel and voyage.
+         */
+        sailing: string
+        /**
+         * It is on that sailing; false when it waits for one.
+         */
+        linked: boolean
+        /**
+         * Not linked: why, in words.
+         */
+        note?: string
+        /**
+         * Not linked: a coordinator of the service, or a manager, was told in the shipment's chat.
+         */
+        told?: boolean
+        /**
+         * Linked: what could not be done along with it.
+         */
+        notes?: string[]
+    }
+
+    /**
+     * A sailing sales may sell space on, with the least its service wants a shipment to earn. No box costs and no profit.
+     */
+    export interface SailingToSell extends CoLoadingBoardSailing {
+        /**
+         * EUR per W/M a shipment must earn after its own costs, before the box; null for none set.
+         */
+        minEarningPerWm: number | null
+    }
+
+    /**
+     * A service's next sailings as a Sea LCL quote shows them now, and the one it names.
+     */
+    export interface SailingsForQuote {
+        /**
+         * One of the company's open sea LCL services; false for any other.
+         */
+        open: boolean
+        name: string
+        /**
+         * Its next three still to come, the soonest first.
+         */
+        sailings: CoLoadingBoardSailing[]
+        /**
+         * The sailing asked for, wherever it stands now; null when it is no longer there, or none was asked for.
+         */
+        named: CoLoadingBoardSailing | null
+        minEarningPerWm: number | null
     }
 
     /**
@@ -37852,6 +37965,10 @@ export namespace interfaces {
          * Cargo Details holds its Dimensions against them.
          */
         bookedDimensions: CargoDimensionLine[]
+        /**
+         * Made from a quote that named its Co-Loading sailing and not put on it: why, in words; "" for none. Written by the server.
+         */
+        quotedSailingNote?: string
 
         /**
          * Read-only projections computed from the rows above (never stored).

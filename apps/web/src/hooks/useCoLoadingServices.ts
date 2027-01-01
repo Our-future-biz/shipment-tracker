@@ -204,8 +204,13 @@ export function useCoLoadingSailings(serviceId: string, left?: number) {
     mutationFn: (input: CoLoadingSailingNew) => api.shipments.coLoadingSailingCreate(serviceId, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });
+  // The next 4, 8 or 12 at once (Council Outlay 19, K9): those the service has already are skipped.
+  const createSeveral = useMutation({
+    mutationFn: (sailings: CoLoadingSailingNew[]) => api.shipments.coLoadingSailingsCreate(serviceId, { sailings }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: key }),
+  });
   // `refetch`: a list that could not be read is read again by hand (Schedule to send, Test Council S2-10).
-  return { sailings: query.data?.data ?? [], older: query.data?.older ?? 0, isReadingMore: query.isPlaceholderData, isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create };
+  return { sailings: query.data?.data ?? [], older: query.data?.older ?? 0, isReadingMore: query.isPlaceholderData, isLoading: query.isLoading, isError: query.isError, isLoadingError: query.isLoadingError, refreshFailed: refreshFailed(query), error: query.error, refetch: query.refetch, create, createSeveral };
 }
 
 /** The profit of each of a service's sailings, by sailing id. Managers only: `enabled` keeps others from asking. */

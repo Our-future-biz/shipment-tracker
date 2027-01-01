@@ -216,7 +216,10 @@ export function WaitingShipments({
                       {s.jobNumber}
                     </Link>
                   </td>
-                  <td className={`${TD} truncate`}>{s.customer ? <span title={s.customer}>{s.customer}</span> : EMPTY_CELL}</td>
+                  <td className={`${TD} truncate`}>{s.customer ? <span title={s.customer}>{s.customer}</span> : EMPTY_CELL}
+                    {/* Made from a quote that named its sailing, and not put on it: why (Council Outlay 19, S6). */}
+                    {s.quotedSailingNote && <span className="block whitespace-normal text-[11px] text-amber-700">{s.quotedSailingNote}</span>}
+                  </td>
                   <td className={`${TD} truncate`}>{s.status ? <span title={statusLabel(s.status)}>{statusLabel(s.status)}</span> : EMPTY_CELL}</td>
                   <td className={`${TD} whitespace-nowrap`}>{waitingDaysWords(waitingDays(businessDayOf(s.createdAt), today))}</td>
                   {/* A figure that is missing is a dash, never a 0. */}

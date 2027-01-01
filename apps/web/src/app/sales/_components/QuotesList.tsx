@@ -79,6 +79,7 @@ import { QuoteNewDefaultsNotice } from "./QuoteNewDefaultsNotice";
 import { DraggableHeaderCell } from "@/components/DraggableHeaderCell";
 import { QuotesLoadError } from "./QuotesLoadError";
 import { SalesDialog } from "./SalesDialog";
+import { FreeSpaceCard } from "./FreeSpaceCard";
 import { SalesPage } from "./SalesPage";
 import { ToolbarButton, toolbarButtonClass } from "./ToolbarButton";
 import { DEFAULT_QUOTE_COLUMNS, QUOTE_COLUMNS, ValidityDot, inDrawnOrder, quoteCsvColumns, shownColumns, type SortDirection } from "./quoteListColumns";
@@ -710,6 +711,7 @@ export function QuotesList() {
         </div>
       }
     >
+      <FreeSpaceCard />
       {/* Toolbar: actions on the left, finding things on the right - search, saved views, the filters behind one button, the columns. */}
       <div className={`flex flex-wrap items-center justify-between gap-3 ${CARD} px-4 py-3`}>
         <div className="flex flex-wrap items-center gap-3 min-w-0">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lclServicesFor, namedServiceLabel, nextSailingsEmpty, nextSailingsHidden, servicesProblem, type NextSailingsAnswer } from "./nextSailings";
+import { lclServicesFor, namedServiceLabel, nextSailingsEmpty, nextSailingsHidden, sailingsAnswer, servicesProblem, type NextSailingsAnswer } from "./nextSailings";
 
 const service = (id: string, more = {}) => ({ id, name: id, mode: "sea_lcl", direction: "import", closedAt: null as string | null, ...more });
 const answer = (more: Partial<NextSailingsAnswer> = {}): NextSailingsAnswer => ({ serviceId: "s1", state: "open", serviceName: "Import from Shanghai", sailings: [{ id: "a" }], ...more });
@@ -26,8 +26,8 @@ describe("next sailings on a Sea LCL quote (Council Outlay 14, C7)", () => {
   });
 
   it("shows no sailings of the service named before under a service picked since, until the quote is saved", () => {
-    expect(nextSailingsEmpty("s2", answer(), false)).toEqual({ text: "This service's next sailings show once the quote is saved.", alert: false });
-    expect(nextSailingsEmpty("s2", null, false)?.text).toContain("once the quote is saved");
+    expect(nextSailingsEmpty("s2", answer(), false)).toEqual({ text: "Reading this service's next sailings…", alert: false });
+    expect(nextSailingsEmpty("s2", null, false)?.text).toContain("Reading this service");
   });
 
   it("says Co-Loading could not be read - not that there are no sailings, nor that the service is closed", () => {
@@ -56,5 +56,20 @@ describe("next sailings on a Sea LCL quote (Council Outlay 14, C7)", () => {
     expect(namedServiceLabel("s1", answer(), false)).toBe("Import from Shanghai");
     expect(namedServiceLabel("s1", answer({ state: "gone", serviceName: "" }), false)).toBe("A service no longer open");
     expect(namedServiceLabel("s2", answer(), false)).toBe("A service no longer open");
+  });
+});
+
+describe("what the card goes by (Council Outlay 19, S8)", () => {
+  const withQuote = { serviceId: "s1", state: "open" as const, serviceName: "Shanghai", sailings: ["old"] };
+  it("is the sailings just read, and those the quote came with until then or when that fails", () => {
+    expect(sailingsAnswer("s1", { open: true, name: "Shanghai", sailings: ["new"] }, false, withQuote)).toMatchObject({ state: "open", sailings: ["new"] });
+    expect(sailingsAnswer("s1", { open: false, name: "", sailings: [] }, false, withQuote)?.state).toBe("gone");
+    expect(sailingsAnswer("s1", null, false, withQuote)).toBe(withQuote);
+    expect(sailingsAnswer("s1", null, true, withQuote)).toBe(withQuote);
+  });
+  it("is never another service's, and says when nothing could be read", () => {
+    expect(sailingsAnswer("s2", null, false, withQuote)).toBeNull();
+    expect(sailingsAnswer("s2", null, true, withQuote)?.state).toBe("unavailable");
+    expect(sailingsAnswer(undefined, null, false, withQuote)).toBeNull();
   });
 });

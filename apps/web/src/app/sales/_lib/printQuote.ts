@@ -8,6 +8,7 @@ import { formatDate } from "@/lib/date";
 import type { RouteWhere } from "@/lib/placeWhere";
 import { unpricedOverweight } from "./overweight";
 import { hasOogEquipment, isOogType } from "./oog";
+import { quotedSailing, quotedSailingWords } from "./quotedSailing";
 import { roadBlock } from "./roadBlock";
 import { fclOfferGroups, type OfferRow } from "./fclPricing";
 import type { PickableUser } from "@/lib/people";
@@ -238,6 +239,8 @@ export function quoteDocument(
 
   // "Prepared by" and the signature name the owner for the customer: by name, not by the e-mail
   // the quote records them by (ownerNameForCustomer).
+  // The Co-Loading sailing it is quoted for, with the dates it was picked with (Council Outlay 19, S6).
+  const onSailing = quotedSailing(data);
   const preparedBy = ownerNameForCustomer(data.salesOwner, people.users);
   const signature = [preparedBy, from.name].filter(Boolean).join(" · ");
 
@@ -325,6 +328,7 @@ export function quoteDocument(
       <div><span>Port of Loading</span>${esc(data.pol) || "—"}</div>
       <div><span>Port of Discharge</span>${esc(data.pod) || "—"}</div>
     </div>
+    ${onSailing ? `<p>${esc(quotedSailingWords(onSailing))}</p>` : ""}
 
     <h2>Cargo</h2>
     <table>

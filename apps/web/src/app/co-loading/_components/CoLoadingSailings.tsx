@@ -11,7 +11,7 @@ import { apiErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth/AuthContext";
 import { businessDayOf, businessToday, formatDate } from "@/lib/date";
 import { useMessages } from "@/lib/toast";
-import { BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
+import { BTN, BTN_PRIMARY, CARD, EMPTY_STATE, HEADING, LINK, REF, TD, TH } from "@/styles/ui";
 import { onTheWater, sailingAttention, waterAttention } from "../_lib/attention";
 import { containersWords } from "../_lib/boxUtilization";
 import { BELOW_FLOOR_TITLE, belowFloorMark, profitGlance } from "../_lib/earnings";
@@ -23,6 +23,7 @@ import { canManageServices } from "../_lib/services";
 import { AttentionChips } from "./AttentionChips";
 import { BoxFillChip } from "./BoxFillChip";
 import { CreateSailingModal } from "./CreateSailingModal";
+import { CreateSeveralModal } from "./CreateSeveralModal";
 import { RefreshFailed } from "./ReadFailed";
 
 const MORE = `${LINK} cursor-pointer border-0 bg-transparent p-0 text-[12px]`;
@@ -54,7 +55,7 @@ function ProfitCell({ profit }: { profit: Parameters<typeof profitGlance>[0] }) 
 export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId: string; closed: boolean; /** weekly | bi_weekly | ad_hoc: how far the next sailing is moved on */ frequency: string }) {
   // How many of the sailings that are done are read: none given, the last eight.
   const [left, setLeft] = useState<number>();
-  const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create, older, isReadingMore } = useCoLoadingSailings(serviceId, left);
+  const { sailings, isLoading, isLoadingError, refreshFailed, error, refetch, create, createSeveral, older, isReadingMore } = useCoLoadingSailings(serviceId, left);
   // Managers and admins see each sailing's profit (Council Outlay 13, D19); nobody else asks for it.
   const { user } = useAuth();
   const isManager = canManageServices(user?.role);
@@ -62,6 +63,7 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
   const message = useMessages();
   const router = useRouter();
   const [creating, setCreating] = useState(false);
+  const [several, setSeveral] = useState(false);
   const today = businessToday();
   // One past its departure date that nobody set to Departed, and one that left with a booking of the agent still to
   // answer, stand first: they need a look.
@@ -106,7 +108,22 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
             <span className="inline-flex">{button}</span>
           </Tooltip>
         ) : (
-          button
+          <span className="flex flex-wrap justify-end gap-2">
+            {/* From the last sailing on, so there is nothing to start from on a service with none. */}
+            {sailings.length > 0 && (
+              <button
+                type="button"
+                className={BTN}
+                onClick={() => {
+                  setSeveral(true);
+                  void refetch();
+                }}
+              >
+                Create several
+              </button>
+            )}
+            {button}
+          </span>
         )}
       </div>
       {refreshFailed && (
@@ -234,6 +251,19 @@ export function CoLoadingSailings({ serviceId, closed, frequency }: { serviceId:
             `Sailing ${sailing.vessel}${sailing.voyage ? ` ${sailing.voyage}` : ""} created`,
           );
           return sailing;
+        }}
+      />
+      <CreateSeveralModal
+        open={several}
+        onClose={() => setSeveral(false)}
+        sailings={sailings}
+        frequency={frequency}
+        saving={createSeveral.isPending}
+        onCreate={async (input) => {
+          const { created, skipped } = await createSeveral.mutateAsync(input);
+          const made = `${created.length} sailing${created.length === 1 ? "" : "s"} created`;
+          if (skipped > 0) message.warning(`${made}; ${skipped} ${skipped === 1 ? "was" : "were"} there already and left as ${skipped === 1 ? "it is" : "they are"}`);
+          else message.success(made);
         }}
       />
     </section>

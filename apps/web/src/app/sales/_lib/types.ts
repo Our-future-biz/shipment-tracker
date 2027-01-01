@@ -115,6 +115,18 @@ export interface TariffMissing {
  */
 export type PricedInputs = Record<string, string>;
 
+/** The Co-Loading sailing a Sea LCL quote is made for, as it stood when it was picked: what the customer is told. */
+export interface QuotedSailing {
+  id: string;
+  serviceId: string;
+  /** Its vessel and voyage, or its week. */
+  name: string;
+  cutoffDate: string | null;
+  /** "HH:MM"; "" for the whole day. */
+  cutoffTime: string;
+  departureDate: string | null;
+}
+
 export interface CostLine {
   // The label of the charge ("Road freight"); quotes saved before the catalogue hold only this.
   type: string;
@@ -351,6 +363,9 @@ export interface SalesQuoteData {
   // A Sea LCL quote: the Co-Loading service its cargo would travel on (its id), named in
   // Routing to show that service's next sailings (_lib/nextSailings.ts). Nothing else of it is kept.
   coLoadingServiceId?: string;
+  // The sailing of that service the quote is made for, with its dates as they were when it was picked (_lib/quotedSailing).
+  // A promise of this quote alone: Copy from and Duplicate leave it behind.
+  coLoadingSailing?: QuotedSailing;
   // A Sea LCL quote of over 2 t: whether any piece is over 2 t, and the warehouse's extra handling
   // for them (heavyPieces.ts), posted to Pricing as a buying and a selling line.
   heavyPieces?: QuoteHeavyPieces;

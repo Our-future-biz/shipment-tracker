@@ -6,12 +6,13 @@ import log from "encore.dev/log";
 import { customers } from "~encore/clients";
 import { isUuid } from "../../../lib/uuid";
 import { hasEveryWord } from "../../../lib/mainSearch";
-import type { BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, SailingPlanCargo, SailingRemovedShipment, SearchCoLoadingItem, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
+import type { BoxUtilization, CoLoadingBoard, CoLoadingSailingItem, CoLoadingServiceItem, SailingPlanCargo, SailingRemovedShipment, SailingsForQuote, SailingToSell, SearchCoLoadingItem, ShipmentPartiesScreening, ShipmentSailing } from "../interfaces/interfaces";
 import { coLoadingBoxCostRepository as boxCostRepo } from "../repositories/coLoadingBoxCost.repository";
 import { boxFillOf, dangerousAboard } from "../lib/boxUtilization";
 import { planCargoOf, sailingReference } from "../lib/coLoadingPlanCargo";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { rightNow } from "../lib/coLoadingClock";
+import { quotedClosed } from "../lib/coLoadingQuoted";
 import { cutoffPassed, sailingLate, stageHasLeft } from "../lib/coLoadingSailing";
 import { oddInBox, stageOfferOf } from "../lib/coLoadingSailing";
 import { coLoadingSailingRepository as repo } from "../repositories/coLoadingSailing.repository";
@@ -34,6 +35,9 @@ import { shipmentAttachmentRepository } from "../repositories/shipmentAttachment
 import { waitingInBoxes, waitingOn } from "./coLoadingWaiting";
 import { coLoadingPartyScreeningService } from "./coLoadingPartyScreening.service";
 import { NAMES_AT_ONCE, type Transit, boardMarks, fillOf, masterJobArrivalsOf, toItem, toPutRightOf, today, todayMarks } from "./coLoadingSailingShared";
+
+/** Two days in order, one that is not known last. */
+const byDay = (a: string | null, b: string | null): number => (a ?? "9999").localeCompare(b ?? "9999");
 
 /** What is read of a company's sailings, without money. */
 export class CoLoadingSailingReads {
@@ -496,13 +500,19 @@ export class CoLoadingSailingReads {
     const [coming, planningPct] = await Promise.all([repo.comingOfServices([service.id], companyId, today()), coLoadingServiceService.planningVolumePct(companyId)]);
     // One with no departure date whose cut-off has passed is late, as the board marks it: not a next one.
     const next = coming.filter((c) => !sailingLate(c, today())).slice(0, count);
-    const [cargo, arrivals, booked] = await Promise.all([repo.boxShipmentsOf(next.map((c) => c.id), companyId), masterJobArrivalsOf(next, () => service, companyId), waitingInBoxes(next, companyId)]);
-    return {
-      open: true,
-      name: service.name,
-      sailings: next.map((c) => {
-        const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id));
-        return {
+    return { open: true, name: service.name, sailings: await this.asOnBoard(next, [service], planningPct, companyId) };
+  }
+
+  /** These sailings as the board shows them: how full each box is and the room left. No money. */
+  private async asOnBoard(rows: CoLoadingSailingRecord[], services: CoLoadingServiceItem[], planningPct: number, companyId: string): Promise<CoLoadingBoard["sailings"]> {
+    const serviceOf = (c: CoLoadingSailingRecord) => services.find((s) => s.id === c.serviceId);
+    const [cargo, arrivals, booked] = await Promise.all([repo.boxShipmentsOf(rows.map((c) => c.id), companyId), masterJobArrivalsOf(rows, serviceOf, companyId), waitingInBoxes(rows, companyId)]);
+    return rows.flatMap((c) => {
+      const service = serviceOf(c);
+      if (!service) return [];
+      const box = fillOf(c, service, planningPct, cargo.get(c.id) ?? [], booked.get(c.id));
+      return [
+        {
           ...toItem(c, service),
           ...arrivals.get(c.id),
           serviceLabel: service.name,
@@ -510,8 +520,33 @@ export class CoLoadingSailingReads {
           free: { cbm: box.volume?.free ?? null, kg: box.weight?.free ?? null },
           cancelled: box.notCounted,
           dangerous: box.rows.filter(dangerousAboard).length,
-        };
-      }),
-    };
+        },
+      ];
+    });
+  }
+
+  /**
+   * What a Sea LCL quote shows while it is open (Council Outlay 19, S6-S8): the service's next sailings as they are now,
+   * the one the quote names wherever it stands, and the least a shipment should earn. For everyone.
+   */
+  async forQuote(serviceId: string, sailingId: string | undefined, companyId: string, count: number): Promise<SailingsForQuote> {
+    const next = await this.nextOfService(serviceId, companyId, count);
+    if (!next.open) return { ...next, named: null, minEarningPerWm: null };
+    const [service, floors, row] = await Promise.all([coLoadingServiceService.get(serviceId, companyId), coLoadingServiceService.minEarnings(companyId), sailingId && isUuid(sailingId) ? repo.get(sailingId, companyId) : null]);
+    const own = row && row.serviceId === service.id ? row : null;
+    const named = own ? (next.sailings.find((s) => s.id === own.id) ?? (await this.asOnBoard([own], [service], await coLoadingServiceService.planningVolumePct(companyId), companyId))[0] ?? null) : null;
+    return { ...next, named, minEarningPerWm: floors.get(service.id) ?? null };
+  }
+
+  /** The LCL space sales can sell now (Council Outlay 19, S8): the open services' sailings that take cargo and have room, by cut-off, the soonest first; those with none last. */
+  async freeSpace(companyId: string): Promise<SailingToSell[]> {
+    const services = (await coLoadingServiceService.list(companyId, "user")).filter((s) => s.mode === "sea_lcl");
+    const [coming, planningPct, floors] = await Promise.all([repo.comingOfServices(services.map((s) => s.id), companyId, today()), coLoadingServiceService.planningVolumePct(companyId), coLoadingServiceService.minEarnings(companyId)]);
+    const now = rightNow();
+    const shown = await this.asOnBoard(coming.filter((c) => quotedClosed(c, now) === null), services, planningPct, companyId);
+    return shown
+      .filter((s) => (s.free.cbm !== null || s.free.kg !== null) && (s.free.cbm ?? 1) > 0 && (s.free.kg ?? 1) > 0)
+      .map((s) => ({ ...s, minEarningPerWm: floors.get(s.serviceId) ?? null }))
+      .sort((a, b) => byDay(a.cutoffDate, b.cutoffDate) || byDay(a.departureDate, b.departureDate));
   }
 }

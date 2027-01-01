@@ -246,6 +246,13 @@
       "when": 1798802051423,
       "tag": "0034_flashy_storm",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798803662534,
+      "tag": "0035_high_sebastian_shaw",
+      "breakpoints": true
     }
   ]
 }

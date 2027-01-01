@@ -166,6 +166,7 @@ import { OVERWEIGHT_PAIR_ID, overweightUnexplained, staleOverweightReason, withO
 import { QuoteHeavyPiecesDialogs } from "./_components/QuoteHeavyPiecesDialogs";
 import { QuoteChatDrawer, quoteThreadOf, useQuoteChatUnread } from "../../_components/QuoteChat";
 import { QuoteSection, QuoteStepTiles, type SectionStatus } from "./_components/QuoteSection";
+import { quotedSailing, quoteEarnsPerWm } from "../../_lib/quotedSailing";
 import { QuoteNextSailings } from "./_components/QuoteNextSailings";
 import { QuoteRoadCard } from "./_components/QuoteRoadCard";
 import { QuoteRoadPriceDrawer } from "./_components/QuoteRoadPriceDrawer";
@@ -1683,7 +1684,13 @@ export function QuoteWorkflow() {
           </div>
           {/* A Sea LCL quote names its Co-Loading service and sees that service's next sailings (Council Outlay 14, C7). */}
           {draft.serviceType === "Sea LCL" && (
-            <QuoteNextSailings quoteNumber={quote?.quoteNumber} serviceId={draft.coLoadingServiceId} direction={draft.direction} nextSailings={quote?.nextSailings} readOnly={locked} onPick={(coLoadingServiceId) => set({ coLoadingServiceId })} />
+            <QuoteNextSailings quoteNumber={quote?.quoteNumber} serviceId={draft.coLoadingServiceId} direction={draft.direction} nextSailings={quote?.nextSailings} readOnly={locked}
+              // Another service: the sailing of the one before goes with it.
+              onPick={(coLoadingServiceId) => set({ coLoadingServiceId, coLoadingSailing: undefined })}
+              sailing={quotedSailing(draft)}
+              onPickSailing={(coLoadingSailing) => set({ coLoadingSailing })}
+              earnsPerWm={quoteEarnsPerWm(draft, exchange.rates, exchange)}
+            />
           )}
         </>
       ),

@@ -16,7 +16,7 @@ import { coLoadingTodoService } from "../services/coLoadingTodo.service";
 import { coLoadingNoticesService } from "../services/coLoadingNotices.service";
 import { coLoadingSailingService as service } from "../services/coLoadingSailing.service";
 import type { MonthAccruals } from "../lib/coLoadingAccruals";
-import type { BoxCostBooking, SailingsToLookAt } from "../interfaces/interfaces";
+import type { BoxCostBooking, SailingsForQuote, SailingsToLookAt, SailingToSell } from "../interfaces/interfaces";
 import type { SailingScreening } from "../lib/coLoadingScreening";
 
 // A Co-Loading service's sailings (lib/coLoadingSailing), for everyone in the company.
@@ -429,6 +429,38 @@ export const coLoadingSailingCreate = api(
     return { sailing: await service.create(id, input, getAuthData()!) };
   },
 );
+
+interface CoLoadingSailingsCreateRequest {
+  id: string;
+  /** The sailings, at most 12, each with its departure date */
+  sailings: Omit<CoLoadingSailingCreateRequest, "id">[];
+}
+
+// "Create several" on the service's page (Council Outlay 19, K9): all or none, without those the service has already. For
+// whoever creates one. Refused while the service is closed.
+export const coLoadingSailingsCreate = api(
+  { expose: true, auth: true, method: "POST", path: "/co-loading/services/:id/sailings/several" },
+  async ({ id, sailings }: CoLoadingSailingsCreateRequest): Promise<{ created: CoLoadingSailingItem[]; skipped: number }> => {
+    return service.createSeveral(id, sailings, getAuthData()!);
+  },
+);
+
+/** How many sailings a quote shows. */
+const ON_A_QUOTE = 3;
+
+// What a Sea LCL quote shows of its Co-Loading service while it is open, read again without saving the quote (Council
+// Outlay 19, S6-S8): the next sailings, the one it names, and the least a shipment should earn. No box costs, no profit.
+export const coLoadingSailingsForQuote = api(
+  { expose: true, auth: true, method: "GET", path: "/co-loading/services/:id/next-sailings" },
+  async ({ id, sailing }: { id: string; sailing?: Query<string> }): Promise<SailingsForQuote> => {
+    return service.forQuote(id, sailing, getAuthData()!.companyID, ON_A_QUOTE);
+  },
+);
+
+// The LCL space there is to sell, for the card on Sales' Quotes page (Council Outlay 19, S8).
+export const coLoadingFreeSpace = api({ expose: true, auth: true, method: "GET", path: "/co-loading/free-space" }, async (): Promise<{ data: SailingToSell[] }> => {
+  return { data: await service.freeSpace(getAuthData()!.companyID) };
+});
 
 // The board of all services: their sailings still to come and the shipments waiting for a box (Council Outlay 14, A6). No money.
 export const coLoadingBoard = api({ expose: true, auth: true, method: "GET", path: "/co-loading/board" }, async (): Promise<CoLoadingBoard> => {

@@ -1,8 +1,8 @@
 // "Next sailings" on a Sea LCL quote (Council Outlay 14, C7): the quote names one of the company's
 // Co-Loading services, and shows that service's next sailings with their cut-off, departure
 // and the room left in the box - the answer to "when is the next departure?" without leaving the
-// quote. The sailings come with the quote itself (SalesQuoteItem.nextSailings): the server asks
-// Co-Loading for them whenever it reads or saves the quote. Pure.
+// quote. The card reads them by itself and again while it is open (Council Outlay 19, S8); those that come with the quote
+// (SalesQuoteItem.nextSailings) stand in until the first read is in. Pure.
 
 export interface LclService {
   id: string;
@@ -20,6 +20,19 @@ export interface NextSailingsAnswer {
   state: "open" | "gone" | "unavailable";
   serviceName: string;
   sailings: readonly unknown[];
+}
+
+/** What the card goes by: the service's sailings as just read; until then, or when that fails, those the quote came with if they are this service's. Null while nothing is known. */
+export function sailingsAnswer<T>(
+  picked: string | undefined,
+  read: { open: boolean; name: string; sailings: T[] } | null,
+  readFailed: boolean,
+  withQuote: { serviceId: string; state: "open" | "gone" | "unavailable"; serviceName: string; sailings: T[] } | null | undefined,
+): { serviceId: string; state: "open" | "gone" | "unavailable"; serviceName: string; sailings: T[] } | null {
+  if (!picked) return null;
+  if (read) return { serviceId: picked, state: read.open ? "open" : "gone", serviceName: read.name, sailings: read.sailings };
+  if (withQuote?.serviceId === picked && withQuote.state !== "unavailable") return withQuote;
+  return readFailed ? { serviceId: picked, state: "unavailable", serviceName: "", sailings: [] } : null;
 }
 
 /** What the card says in place of the table of sailings. */
@@ -46,9 +59,8 @@ export const nextSailingsHidden = (picked: string | undefined, offered: number, 
   !picked && !servicesLoading && !servicesFailed && offered === 0;
 
 /**
- * What the card says where it shows no sailings; null when it shows the table. `answer` is what the
- * quote was last read or saved with: a service picked since is not saved yet, and the sailings of the
- * service named before are not shown under the new one. A failure says that something could not be
+ * What the card says where it shows no sailings; null when it shows the table. `answer` (sailingsAnswer) is of the service
+ * picked: the sailings of the one named before are not shown under the new one. A failure says that something could not be
  * read - never that there are no sailings, or that the service is closed.
  */
 export function nextSailingsEmpty(picked: string | undefined, answer: NextSailingsAnswer | null | undefined, servicesFailed: boolean): NextSailingsNote | null {
@@ -57,8 +69,8 @@ export function nextSailingsEmpty(picked: string | undefined, answer: NextSailin
       ? { text: "The Co-Loading services could not be read, so none can be picked just now. Reload the page to try again.", alert: true }
       : { text: "Pick the Co-Loading service this cargo would travel on to see its next sailings.", alert: false };
   }
-  if (!answer || answer.serviceId !== picked) return { text: "This service's next sailings show once the quote is saved.", alert: false };
-  if (answer.state === "unavailable") return { text: "The sailings of this service could not be read just now. Open the quote again in a moment to see them.", alert: true };
+  if (!answer || answer.serviceId !== picked) return { text: "Reading this service's next sailings…", alert: false };
+  if (answer.state === "unavailable") return { text: "The sailings of this service could not be read just now. They are read again in a moment.", alert: true };
   if (answer.state === "gone") return { text: "This service is closed, no longer for Sea LCL or no longer exists: pick another to see sailings.", alert: false };
   return answer.sailings.length === 0 ? { text: "This service has no sailing still to come. Create the next one in Co-Loading.", alert: false } : null;
 }

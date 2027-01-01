@@ -465,6 +465,16 @@ class CoLoadingSailingRepository extends CoLoadingSailingLists {
     }
   }
 
+  /** Several sailings of one service in one transaction, in turns with another such call: those the service has (`same`) are left out. */
+  async createSeveral(serviceId: string, companyId: string, values: NewCoLoadingSailingRecord[], same: (a: CoLoadingSailingRecord, b: CoLoadingSailingRecord) => boolean): Promise<CoLoadingSailingRecord[]> {
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`co-loading-several:${companyId}:${serviceId}`}))`);
+      const has = await tx.select().from(sailings).where(and(eq(sailings.companyId, companyId), eq(sailings.serviceId, serviceId), isNull(sailings.deletedAt)));
+      const fresh = values.filter((v) => !has.some((s) => same(s, v as CoLoadingSailingRecord)));
+      return fresh.length > 0 ? tx.insert(sailings).values(fresh).returning() : [];
+    });
+  }
+
   /** `within`: written with it, in one transaction; it throws to undo both. */
   async create(values: NewCoLoadingSailingRecord, within?: (tx: Tx, row: CoLoadingSailingRecord) => Promise<void>): Promise<CoLoadingSailingRecord> {
     if (!within) {

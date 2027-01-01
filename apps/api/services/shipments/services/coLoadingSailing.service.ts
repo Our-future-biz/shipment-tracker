@@ -16,6 +16,7 @@ import { boxIsOver, overByHand, overStep } from "../lib/coLoadingCargoChange";
 import { CANCELLED_STATUS } from "../lib/fieldDefaults";
 import { stageHasLeft } from "../lib/coLoadingSailing";
 import { checkSailingInput, closedByCutoff, isSailingStage, linkAsksReason, LINK_AT_ONCE_MAX, SAILING_STAGE_LABEL, linkReasonRefusal, linkRefusal, moveRefusal, stageChange, oddInBox, sailingEdit, sailingRemovalRefusal, type SailingDetails, type SailingInput } from "../lib/coLoadingSailing";
+import { checkSeveral, sameSailing } from "../lib/coLoadingSeveral";
 import { userNameOf } from "../lib/userName";
 import { companyUsers, companyUsersWithRoles } from "../../../lib/companyUsers";
 import { detailsTold, earlierSaves, goodsCompleted, isDangerousNotice, type CargoLinesSave } from "../lib/coLoadingDangerousDetails";
@@ -610,6 +611,26 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
       createdById: by.id,
       createdByName: by.name,
     }, within);
+    await this.withDefaultCosts(row, service, actor.companyID);
+    return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
+  }
+
+  /**
+   * The service's next sailings made in one go (Council Outlay 19, K9), all of them or none; `skipped`: those the service
+   * has by then, by their day of departure - a colleague's, or a second press of the button.
+   */
+  async createSeveral(serviceId: string, inputs: SailingInput[], actor: { userID: string; companyID: string }): Promise<{ created: CoLoadingSailingItem[]; skipped: number }> {
+    const checked = checkSeveral(inputs, today());
+    if ("error" in checked) throw APIError.invalidArgument(checked.error);
+    const service = await coLoadingServiceService.requireOpen(serviceId, actor.companyID);
+    const by = { createdById: actor.userID, createdByName: await userNameOf(actor.userID) };
+    const rows = await repo.createSeveral(service.id, actor.companyID, checked.values.map((v) => ({ companyId: actor.companyID, serviceId: service.id, ...v, ...by })), sameSailing);
+    for (const row of rows) await this.withDefaultCosts(row, service, actor.companyID);
+    const of = await this.serviceOrNone(service.id, actor.companyID);
+    return { created: rows.map((r) => toItem(r, of)), skipped: inputs.length - rows.length };
+  }
+
+  private async withDefaultCosts(row: CoLoadingSailingRecord, service: Parameters<typeof moneyOfRow>[0], companyId: string): Promise<void> {
     // The service's default box costs, on each of the new sailing's containers (Council Outlay 14, B4):
     // it has costs from day one, which a manager corrects. Set by nobody, so they lock neither Edit
     // sailing nor a removal of a sailing made by mistake (coLoadingBoxCost.repository costedContainers).
@@ -617,12 +638,11 @@ class CoLoadingSailingService extends CoLoadingSailingMoney {
     const defaults = moneyOfRow(service).defaultBoxCosts;
     if (defaults) {
       try {
-        for (let containerNo = 1; containerNo <= row.containerCount; containerNo++) await boxCostRepo.save(row.id, actor.companyID, containerNo, defaults.map((d) => ({ ...d, note: d.note || (d.amount === null ? "" : "Service default") })), null, SERVICE_DEFAULT);
+        for (let containerNo = 1; containerNo <= row.containerCount; containerNo++) await boxCostRepo.save(row.id, companyId, containerNo, defaults.map((d) => ({ ...d, note: d.note || (d.amount === null ? "" : "Service default") })), null, SERVICE_DEFAULT);
       } catch (err) {
         log.warn(err, "Co-Loading: a new sailing did not get its service's default box costs", { sailingId: row.id });
       }
     }
-    return toItem(row, await this.serviceOrNone(row.serviceId, actor.companyID));
   }
 }
 

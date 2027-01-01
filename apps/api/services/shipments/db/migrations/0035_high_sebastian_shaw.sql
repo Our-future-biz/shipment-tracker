@@ -1,0 +1,1 @@
+ALTER TABLE "shipment" ADD COLUMN "quoted_sailing_note" text DEFAULT '' NOT NULL;

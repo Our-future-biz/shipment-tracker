@@ -365,6 +365,8 @@ export interface ShipmentItem extends ShipmentStep6Fields {
    * Cargo Details holds its Dimensions against them.
    */
   bookedDimensions: CargoDimensionLine[];
+  /** Made from a quote that named its Co-Loading sailing and not put on it: why, in words; "" for none. Written by the server. */
+  quotedSailingNote?: string;
 
   // Read-only projections computed from the rows above (never stored).
   // containerNumber/sealNumber/pcs/typeOfPackages/hsCode/cargoDescription are
@@ -1455,6 +1457,20 @@ export interface CostImportOutcome {
   selling: number;
   /** Why nothing was copied; "Copy from quote" on the Costs tab does it later. */
   error?: string;
+}
+
+/** What became of the sailing the quote named, when a shipment was created from it (Council Outlay 19, S6). */
+export interface QuotedSailingOutcome {
+  /** The sailing, by its vessel and voyage. */
+  sailing: string;
+  /** It is on that sailing; false when it waits for one. */
+  linked: boolean;
+  /** Not linked: why, in words. */
+  note?: string;
+  /** Not linked: a coordinator of the service, or a manager, was told in the shipment's chat. */
+  told?: boolean;
+  /** Linked: what could not be done along with it. */
+  notes?: string[];
 }
 
 /** What comparing the quotes' links with the shipments did. */
@@ -4145,6 +4161,24 @@ export interface CoLoadingBoardSailing extends ShipmentSailingItem {
    * counted, and the board says the screening could not be read; `read` is left out when it was read.
    */
   screening?: { unscreened: number; hits: number; read?: boolean };
+}
+
+/** A sailing sales may sell space on, with the least its service wants a shipment to earn. No box costs and no profit. */
+export interface SailingToSell extends CoLoadingBoardSailing {
+  /** EUR per W/M a shipment must earn after its own costs, before the box; null for none set. */
+  minEarningPerWm: number | null;
+}
+
+/** A service's next sailings as a Sea LCL quote shows them now, and the one it names (Council Outlay 19, S6-S8). */
+export interface SailingsForQuote {
+  /** One of the company's open sea LCL services; false for any other. */
+  open: boolean;
+  name: string;
+  /** Its next three still to come, the soonest first. */
+  sailings: CoLoadingBoardSailing[];
+  /** The sailing asked for, wherever it stands now; null when it is no longer there, or none was asked for. */
+  named: CoLoadingBoardSailing | null;
+  minEarningPerWm: number | null;
 }
 
 /** A service on the board: what waits for a box, and how often it sails. */

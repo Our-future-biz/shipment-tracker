@@ -113,6 +113,11 @@ class CoLoadingServiceService {
     return row;
   }
 
+  /** The least a shipment should earn per W/M after its own costs, in EUR, by service; those with none set are left out. Shown to sales too (Council Outlay 19, D18). */
+  async minEarnings(companyId: string): Promise<Map<string, number>> {
+    return new Map((await repo.list(companyId)).flatMap((s) => (s.minEarningPerWm == null ? [] : [[s.id, Number(s.minEarningPerWm)] as const])));
+  }
+
   /** The share of a box's inside volume the company plans with, in whole percent. */
   async planningVolumePct(companyId: string): Promise<number> {
     return (await coLoadingSettingRepository.get(companyId))?.planningVolumePct ?? DEFAULT_PLANNING_VOLUME_PCT;

@@ -238,6 +238,9 @@ export const shipmentTable = pgTable(
     // Dimensions against what was booked. [] for none; null until a shipment made from a quote before
     // there were Booked Dimensions has them filled from its quote (on its first read, shipment.service).
     bookedDimensions: jsonb("booked_dimensions").$type<CargoDimensionLine[]>().default(sql`'[]'::jsonb`),
+    // Made from a Sea LCL quote that named its sailing and not put on it: why, for Co-Loading's waiting list (Council
+    // Outlay 19, S6). Set once, only by the server (coLoadingQuoted.service); "" for none.
+    quotedSailingNote: text("quoted_sailing_note").notNull().default(""),
     // Set only by the server, under the shipment's write turn, when Invoicing takes the Internal
     // Reference for an invoice number: from then on its letters no longer follow the Freight Mode
     // and Load Type (lib/jobNumber). Never cleared - a credited invoice keeps its number.

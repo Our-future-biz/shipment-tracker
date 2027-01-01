@@ -1076,6 +1076,11 @@ class ShipmentRepository extends TenantRepository<typeof shipmentTable> {
       .where(and(eq(shipmentTable.id, id), eq(shipmentTable.companyId, companyId), isNull(shipmentTable.bookedDimensions)));
   }
 
+  /** Why it was not put on the sailing its quote named; without touching updatedAt - nobody changed the shipment. */
+  async setQuotedSailingNote(id: string, companyId: string, note: string): Promise<void> {
+    await this.db.update(shipmentTable).set({ quotedSailingNote: note }).where(and(eq(shipmentTable.id, id), eq(shipmentTable.companyId, companyId)));
+  }
+
   /**
    * The company's live shipments whose House B/L is one of `houseBols` (by billOfLadingKey), with that key and
    * their status (a cancelled one is offered last, services/readingMatch), the oldest first.
